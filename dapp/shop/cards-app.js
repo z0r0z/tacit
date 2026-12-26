@@ -3,14 +3,14 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
+import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=b84494a0';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=e738fbaf';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=e8b5402b';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=e4fda9a0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=347eed53';
+import { mountMarket } from '/shop/market.js?cb=a77d3be7';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -1141,11 +1141,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = itemRows();
-    const bought = C.done ? `<p>${C.done.pending
-      ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
-      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p>` : '';
-    const waiting = sfLines();
-    put(part('cdone'), bought || waiting ? `<div class="bought" id="bought" tabindex="-1">${bought}${waiting}</div>` : '');
+    put(part('cdone'), purchaseBanner());
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours';
@@ -1284,7 +1280,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
-      ${C.busy === x.id && (way === 'private' || way === 'starfish') ? stepsHtml() : ''}
+      ${C.busy === x.id && (way === 'private' || way === 'starfish') ? stepsHtml() + (way === 'private' ? receipts.proofButton() : '') : ''}
       <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
       ${C.noteAt === x.id ? NOTE : ''}
@@ -1492,7 +1488,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
     const paying = !mine && C.sf.find((o) => o.record.listingId === x.id && o.record.sent && (o.state === 'waiting' || o.state === 'landed'));
-    const act = paying ? `<p class="hint" role="status">You are paying for this card from Starfish: it goes to <code>${esc(paying.record.to)}</code>.</p>`
+    const warning = priv.paymentWarning(x.id);
+    const act = warning ? `<p class="cnote" role="status">${esc(warning)}</p>`
+      : paying ? `<p class="hint" role="status">You are paying for this card from Starfish: it goes to <code>${esc(paying.record.to)}</code>.</p>`
       : C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
       : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(keyOf(L.collection, L.tokenId)))}
@@ -1589,6 +1587,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.side = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (d.call) callBack(d.call);
     else if (d.usepfp) usePicture(d.usepfp);
+    else if (d.proofReceipt !== undefined) receipts.saveProof();
+    else if (d.savereceipt !== undefined) receipts.save(C.chain?.box);
     else if (d.copybox !== undefined) navigator.clipboard?.writeText(C.chain?.box || '').then(() => { t.textContent = 'Copied'; }, () => { t.textContent = 'Could not copy'; });
     else if (d.chainclose !== undefined) { C.chain = null; render(true); }
     else if (d.sfswitch !== undefined) sfSwitch();
@@ -1615,41 +1615,162 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     e.preventDefault();
     if (e.target.id === 'sellform') { list(); return; }
     const x = C.pick && C.list.find((y) => y.id === C.pick);
-    if (!x) return;
+    if (!x || priv.paymentWarning(x.id)) return;
     const way = wayNow(x);
     if (way === 'private') buyPrivately(x.id); else if (way === 'starfish') buyFromStarfish(x.id); else if (way === 'chain') buyOnChain(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else if (way === 'eth' || way === 'tac') buy(x.id, way === 'eth');
   });
 
   // ── a private buy: from shielded tETH, through an order's box (shop/cards-private.js) ──
   const priv = makePrivateBuy({ conn, rpc, esc });
+  // Only an explicit download leaves a local copy. File selection alone never queries a provider.
+  function receiptPanel(root) {
+    const file = root.querySelector('input'), check = root.querySelector('[data-check]');
+    const preview = root.querySelector('[data-preview]'), result = root.querySelector('[data-result]');
+    const downloads = root.querySelector('[data-downloads]');
+    let current = null, generation = 0, selection = 0, proofBox = null;
+    const saves = new Map();
+    function clear() {
+      if (C.noteAt && priv.paymentWarning(C.noteAt)) { C.noteAt = null; C.note = ''; }
+      priv.forgetPaymentDetails();
+      generation++; selection++; current = null; saves.clear();
+      proofBox = null;
+      file.value = ''; check.disabled = true; preview.textContent = result.textContent = '';
+      downloads.replaceChildren(); root.open = false;
+    }
+    root.querySelector('[data-clear]').onclick = () => { clear(); render(true); renderModal(true); };
+    file.value = '';
+    file.onchange = async () => {
+      const ticket = ++selection, f = file.files[0];
+      current = null; check.disabled = true; preview.textContent = result.textContent = '';
+      if (!f) return;
+      try {
+        if (f.size > 1024) throw Error('size');
+        const r = openShopReceipt(await f.text(), await keccak());
+        if (ticket !== selection) return;
+        current = r;
+        preview.textContent = `Shop v${r.board.version} · ${amountText(r.order.pay, 18)} ${r.order.eth ? 'ETH' : 'TAC'} · recipient ${r.order.recipient}. Only check your own receipts.`;
+        check.disabled = false;
+      } catch { if (ticket === selection) result.textContent = 'Invalid or unsupported shop receipt.'; }
+    };
+    check.onclick = async () => {
+      if (!current || check.disabled) return;
+      const ticket = ++selection;
+      let fullRefund = false;
+      check.disabled = true; result.textContent = 'Checking…';
+      try {
+        const { walletRpcFetch } = await import('/private-route.js?cb=4385f1c7');
+        if (ticket !== selection) return;
+        const sealed = walletRpcFetch(1, { sensitive: () => true, fetchImpl: () => Promise.reject(Error('private route unavailable')) });
+        const status = await checkShopReceipt(current, async (method, params) => {
+          if (ticket !== selection) throw Error('stale');
+          const response = await sealed('https://ethereum-rpc.publicnode.com', { method: 'POST',
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+          const j = await response.json();
+          if (!response.ok || j.error || j.id !== 1 || j.jsonrpc !== '2.0') throw Error('read');
+          return j.result;
+        }, () => { fullRefund = true; });
+        if (ticket !== selection) return;
+        result.textContent = status;
+        const release = fullRefund && priv.acknowledgeRefund(current);
+        if (release) {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'linkbtn';
+          button.textContent = 'I verified the full refund in my wallet. Clear the payment block';
+          button.onclick = () => {
+            if (ticket !== selection || C.busy || !release()) return;
+            if (C.done?.box === current.box) C.done = null;
+            if (C.noteAt === current.order.listing) { C.noteAt = null; C.note = ''; C.pick = null; }
+            result.textContent = status + ' Payment block cleared. No payment was sent.';
+            render(true); renderModal(true);
+          };
+          result.append(' ', button);
+        }
+      } catch {
+        if (ticket === selection) result.textContent = 'Status unknown. Check again later. Do not resend payment.';
+      } finally { if (ticket === selection) check.disabled = false; }
+    };
+    function addDownload(shop, order, box, session) {
+      const text = shopReceipt(shop, order, box);
+      const save = document.createElement('button');
+      save.type = 'button'; save.className = 'linkbtn';
+      save.textContent = `Save receipt · ${amountText(order.pay, 18)} ${order.eth ? 'ETH' : 'TAC'} · ${box.slice(-6)}`;
+      save.onclick = () => {
+        if (session !== generation) return;
+        const a = document.createElement('a');
+        a.download = `shop-${box.slice(-6)}.json`;
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      };
+      saves.set(box, save); downloads.prepend(save); root.open = true;
+    }
+    function capture() {
+      const session = generation;
+      return (shop, order, box) => {
+        if (session !== generation) return;
+        // A retry can reuse a box. Only the panel download is deduplicated.
+        if (!saves.has(box)) addDownload(shop, order, box, session);
+        if (order.eth) {
+          proofBox = box;
+          renderModal(true);
+        }
+      };
+    }
+    const save = box => saves.get(box)?.click();
+    return {
+      capture, clear, save, has: box => saves.has(box),
+      proofButton: () => saves.has(proofBox)
+        ? '<button type="button" class="linkbtn" data-proof-receipt>Save private receipt (contains recipient and order details)</button>' : '',
+      saveProof: () => save(proofBox),
+      endProof: () => { proofBox = null; },
+    };
+  }
+  const receipts = receiptPanel(cardsEl.querySelector('#shop-recovery'));
+  function purchaseBanner() {
+    const d = C.done, waiting = sfLines();
+    const banner = (content) => `<div class="bought" id="bought" tabindex="-1" role="status">${content}${waiting}</div>`;
+    if (!d) return waiting ? banner('') : '';
+    const name = esc(d.name), to = `<code>${esc(d.to)}</code>`;
+    let message;
+    if (d.late) message = `<b>Delivery unconfirmed for ${name}.</b> We couldn't verify delivery to ${to} before tracking ended. Check the recipient’s cards and your tETH payment before trying again.`;
+    else if (d.pending) message = `<b>Paid for ${name}</b> from your private tETH. Waiting to confirm delivery to ${to}. Keep this page open to follow the order.`;
+    else message = `<b>Yours: ${name}</b>${d.private ? `, paid from your private ${d.via || 'tETH'}` : ''}. It went to ${to}.${txLink(d.hash)}`;
+    return banner(`<p>${message}</p>`);
+  }
   async function buyPrivately(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
+    const current = () => session === C.orderSession;
+    const report = (...args) => { if (current()) say(...args); };
     pressed(id);
     const to = C.to.trim();
-    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (isAddress(to) && !checksumOk(to, await keccak())) { report('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (!current() || C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; C.stepWay = 'private'; render(); renderMine();
     try {
       // the last look at the listing goes through the private route with the rest of the buy (not from this IP to a node, just before the order)
-      const r = await priv.buy({ x, shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.buy({ x, onOrder: receipts.capture(), shop: shopFor(x), to, say: report, current, check: (read) => stillGood([x], read).then(([g]) => current() && !!g) });
+      if (!current()) return;
       // paid: the tab is free again while the relay hands the card over, and the banner says when it has
-      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true };
+      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, hash: null, private: true, pending: true };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       C.list = C.list.filter((y) => y.id !== id);
       r.arrived.then((ok) => { if (C.done === done) { done.pending = false; if (!ok) C.done = { ...done, late: true }; render(true); } });
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
-      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
-    } finally { C.busy = null; render(); renderMine(); readShelf(); }
+      report(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+    } finally { receipts.endProof(); C.busy = null; render(true); renderMine(); readShelf(); }
   }
 
   // ── from TAC held in Starfish: the Starfish wallet pays the order's box (shop/cards-private.js), and the page watches until the card is at the address ──
   async function buyFromStarfish(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
     pressed(id);
     const to = C.to.trim();
     if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; C.stepWay = 'starfish'; C.step = 0; render(true); renderMine();
     try {
       const r = await priv.buyStarfish({ x, shop: shopFor(x), to, tac: TAC, name: cardName(x.listing.collection, x.listing.tokenId), say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
@@ -1659,6 +1780,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
       if (e?.record) { C.pick = null; C.to = ''; sfWatch(e.record); }
+      // The Starfish wallet can continue after the page account changes.
+      C.noteAt = id;
+      if (session !== C.orderSession && e?.shortBalance) {
+        say('Not enough Starfish TAC in the previous wallet. <button class="linkbtn" type="button" data-sfswitch>Use another account</button>.', true);
+        return;
+      }
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(true); renderMine(); readShelf(); }
   }
@@ -1678,7 +1805,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }, () => !C.sf.includes(o));
   }
   function sfDrop(box) { C.sf = C.sf.filter((o) => o.record.box !== box); priv.forgetStarfish(box); render(true); }
-  const sfSwitch = () => priv.anotherStarfish().then(() => say('Switch your wallet to the account your Starfish TAC is under, then press Pay again.'), () => {});
+  const switchHint = 'Switch your wallet to the account your Starfish TAC is under, then press Pay again.';
+  const sfSwitch = () => {
+    const id = C.noteAt;
+    return priv.anotherStarfish().then(() => {
+      if (C.noteAt && C.noteAt !== id) return;
+      C.noteAt = id;
+      say(switchHint);
+    }, () => {});
+  };
   const SF_SAY = {
     waiting: (n, a, r) => (r.unsure || !r.sent ? `<b>Looking for your payment for ${n}.</b> Check your activity on <a href="/starfish/?asset=tac">Starfish</a>: if the payment is there, the card goes to ${a} once it lands.`
       : `<b>Paying for ${n}</b> from your private Starfish TAC. It goes to ${a} after the next Starfish block, usually within a few minutes. You can leave this page.`),
@@ -1695,19 +1830,31 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // ── a private buy from the Tacit chain: the order is made here, the buyer pays it from their Tacit wallet on the page the link opens, and this page watches ──
   async function buyOnChain(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
+    const current = () => session === C.orderSession;
+    const report = (...args) => { if (current()) say(...args); };
     pressed(id);
     const to = C.to.trim();
-    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (isAddress(to) && !checksumOk(to, await keccak())) { report('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (!current() || C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; render(true); renderMine();
     try {
-      const r = await priv.prepareChain({ x, shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.prepareChain({ x, onOrder: receipts.capture(), shop: shopFor(x), to, tac: TAC, say: report, check: (read) => stillGood([x], read).then(([g]) => current() && !!g) });
+      if (!current()) return;
       const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
-      r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') chainArrived(chain); else render(true); }, () => C.chain !== chain)
+      r.watch((state) => {
+        if (C.chain !== chain) return;
+        if (state === 'arrived') return chainArrived(chain);
+        // A later empty box cannot tell us whether the payment was spent or refunded.
+        if (state === 'landed') chain.sawPayment = true;
+        chain.state = chain.sawPayment ? 'landed' : state;
+        render(true);
+      }, () => C.chain !== chain)
         .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
     } catch (e) {
-      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+      report(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(true); renderMine(); }
   }
   // the card is at the address the buyer named: the order is done, and the shelf says so
@@ -1725,20 +1872,31 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const owner = decodeAddress(await call(chain.coll, ownerOfData(chain.tokenId)).catch(() => null));
     if (sameAddress(owner, chain.to)) chainArrived(chain);
   }
-  const CHAIN_STATE = {
-    waiting: 'Waiting for your payment. Send it from your Tacit wallet (the button above): it takes a couple of minutes to land.',
-    landed: 'Your payment landed on Ethereum. The shop is handing the card over now.',
-    expired: 'This order ran out of time before a payment landed, so nothing was taken. If you did send TAC, the shop pays it back to the address you named.',
-  };
   function chainPanel() {
     const c = C.chain;
+    const close = '<button class="linkbtn" type="button" data-chainclose>Stop tracking</button>';
+    const hint = '<p class="hint">Stopping tracking only closes this panel. It does not cancel the order or reverse a payment.</p>';
+    if (c.state !== 'waiting') {
+      const expired = c.state === 'expired';
+      const payment = c.sawPayment ? 'Your payment landed on Ethereum.' : 'We could not confirm payment.';
+      return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">${esc(c.name)} · ${esc(full(c.price))} TAC</h3>
+        <p>Recipient <code>${esc(c.to)}</code></p>
+        <p class="cnote chainstate" role="status">${payment} ${expired
+          ? 'The order expired. Neither delivery nor a refund has been confirmed. Check the recipient’s cards and your payment history.'
+          : 'Waiting to confirm delivery.'} Do not send more TAC to this order.</p>
+        ${expired ? '<button class="linkbtn" type="button" data-chainclose>Close</button>' : hint + close}
+      </div>`;
+    }
     return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">Pay ${esc(full(c.price))} TAC from your Tacit wallet</h3>
-      <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} goes to <code>${esc(c.to)}</code> once it is paid.</li>
+      <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} is for <code>${esc(c.to)}</code>.</li>
         <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
+      ${receipts.has(c.box)
+        ? '<p class="hint"><button class="linkbtn" type="button" data-savereceipt>Save order receipt</button> before paying. Keep it private. It links this order to the recipient.</p>'
+        : '<p class="hint">This page no longer has a receipt for this order. Use your saved file to check its status.</p>'}
       <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
-      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. You can keep this page open or close it: the card still goes to your address once the TAC lands.</p>
-      <p class="cnote chainstate" role="status">${esc(CHAIN_STATE[c.state] || CHAIN_STATE.waiting)}</p>
-      <button class="linkbtn" type="button" data-chainclose>${c.state === 'expired' ? 'Close' : 'Cancel this order (nothing is taken)'}</button>
+      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. Keep this page open to follow the order.</p>
+      <p class="cnote chainstate" role="status">Waiting for your payment. If you already sent TAC, wait for confirmation. Do not send it again.</p>
+      ${hint}${close}
     </div>`;
   }
 
@@ -2438,6 +2596,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (now === C.account) { if (C.tab === 'cards') { render(); renderMine(); } return; }
     // connecting for the first time keeps what was open (the buy panel the press came from); moving to another account, or away, starts over
     const first = !C.account && !!now;
+    if (!first) {
+      C.orderSession = {};
+      modal.replaceChildren();
+      C.chain = null;
+      C.to = ''; C.step = 0;
+      if (C.note !== switchHint) { C.noteAt = null; C.note = ''; }
+      receipts.clear();
+    }
     C.account = now; C.mine = null; C.sell = null;
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }

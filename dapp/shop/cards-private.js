@@ -20,7 +20,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, decodeWord, decodeBool, doneData, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=b84494a0';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=e738fbaf';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -36,6 +36,22 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
+  // Keep listing IDs and generic warnings in this page only, even across account switches.
+  const payments = new Map();
+  let details = new Map();
+  const forgetPaymentDetails = () => { details = new Map(); };
+  const paymentWarning = id => (payments.get(id) || '') + (details.get(id)?.suffix || '');
+  // Only a known settlement in this session can be acknowledged. A still-pending transfer could land later.
+  function acknowledgeRefund({ order, box }) {
+    const id = order.listing, paid = details.get(id);
+    if (!paid || paid.box !== box || !order.eth) return null;
+    return () => {
+      if (details.get(id) !== paid) return false;
+      details.delete(id);
+      return payments.delete(id);
+    };
+  }
+  const checkPayment = 'Do not pay again. Check wallet activity and any saved private order receipt.';
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 
@@ -113,7 +129,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // its way, is the page's own word).
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
   async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
-  async function buyNow({ x, shop, to, say, check = null }) {
+  async function buyNow({ x, shop, to, say, onOrder, check = null, current = () => true }) {
+    if (paymentWarning(x.id)) throw new Error(paymentWarning(x.id));
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -139,14 +156,39 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const box = await boxFor(shop, order, R.read);
 
     // the order first: the relay hands the card over once the box is paid, and pays the box back if it never can
+    if (!current()) throw new Error('Account changed before posting the order.');
     say('Posting the order to the relay, through the private route.', false, 1);
     let res = null;
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
+    try { onOrder?.(shop, order, box); } catch { /* an optional download must not interrupt payment */ }
 
     say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`, false, 2);
-    await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
+    if (!current()) throw new Error('Account changed before payment.');
+    const sessionDetails = details;
+    function rememberSettlement(txHash) {
+      if (current() && sessionDetails === details) {
+        const suffix = typeof txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(txHash) ? ' Transaction: ' + txHash : '';
+        details.set(x.id, { box, suffix });
+      }
+    }
+    try {
+      await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
+    } catch (e) {
+      if (e?.settleResult) {
+        const reason = e.memoCheck?.ok === false ? 'the emitted memos differ' : 'the memos could not be verified';
+        payments.set(x.id, "The tETH payment settled but " + reason + ". Keep the note's opening, the chain cannot recover it. " + checkPayment);
+        rememberSettlement(e.settleResult.txHash);
+      } else if (e?.broadcastHashes?.length || e?.unreachable || e?.open || e?.queued ||
+          /settle timed out|status polling for job|relay lost the job|settle held|broadcast and possibly still pending/i.test(e?.message || '')) {
+        payments.set(x.id, 'The tETH payment may still settle. ' + checkPayment);
+      } else throw e;
+      used.push(to);
+      throw new Error(paymentWarning(x.id));
+    }
+    payments.set(x.id, 'The tETH payment settled. Confirm card delivery separately. ' + checkPayment);
+    rememberSettlement();
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);
     const arrived = (async () => {
@@ -164,7 +206,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // wallet on the page the link opens, with the address and amount filled in. Nothing is paid by this call. -> { box, order, recipient, link, watch }
   // `watch(onState, stop)`: reads, through the same private route, whether the box's TAC has landed (state 'landed': owed by the chain or already in the box) and whether
   // the card is at the recipient (state 'arrived'), until the order's deadline; resolves with the last state ('arrived' or 'expired').
-  async function prepareChain({ x, shop, to, tac, say, check = null, origin = location.origin }) {
+  async function prepareChain({ x, shop, to, tac, say, onOrder, check = null, origin = location.origin }) {
     const L = x.listing, price = BigInt(L.priceTac);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from the Tacit chain.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -179,6 +221,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
+    try { onOrder?.(shop, order, box); } catch { /* an optional download must not interrupt payment */ }
     used.push(to);
     const until = Number(order.deadline);
     async function watch(onState, stop = () => false) {
@@ -230,7 +273,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const words = lack.combine
       ? `Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
       : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
-    return Object.assign(new Error(words), { html: true });
+    return Object.assign(new Error(words), { html: true, shortBalance: !lack.combine });
   }
   // what a failed send is said as. `posted`: the order was already on the board, so the spend had been made
   function sendError(e, posted) {
@@ -346,5 +389,5 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   }
   const anotherStarfish = async () => (await starfish()).another();
 
-  return { buy, prepareChain, plan, openKey, used, buyStarfish, watchStarfish, pendingStarfish, forgetStarfish: forget, anotherStarfish };
+  return { buy, prepareChain, plan, openKey, used, paymentWarning, forgetPaymentDetails, acknowledgeRefund, buyStarfish, watchStarfish, pendingStarfish, forgetStarfish: forget, anotherStarfish };
 }

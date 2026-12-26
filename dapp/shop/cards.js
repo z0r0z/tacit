@@ -722,3 +722,80 @@ export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   if (d < 14 * 86400) { const n = Math.round(d / 86400); return `${n} ${n === 1 ? 'day' : 'days'} ago`; }
   return new Date(Number(at) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
+
+// A receipt identifies one order, never the paying account or its notes. It is a lookup
+// aid, not evidence of payment and never a source for a transaction or an RPC endpoint.
+export function shopReceipt(shop, o, box) {
+  return JSON.stringify({ format: 'tacit-shop-1', chain: 1, shop: shop.toLowerCase(), box,
+    listing: o.listing.toLowerCase(), recipient: o.recipient.toLowerCase(), eth: o.eth, pay: String(o.pay), deadline: String(o.deadline) });
+}
+
+export function openShopReceipt(text, keccak) {
+  if (typeof text !== 'string' || text.length > 1024) throw Error('size');
+  const r = JSON.parse(text);
+  const addr = x => typeof x === 'string' && /^0x[0-9a-f]{40}$/i.test(x) && BigInt(x) !== 0n;
+  if (r?.format !== 'tacit-shop-1' || r.chain !== 1 || !addr(r.shop) || !addr(r.recipient) ||
+      !addr(r.box) || typeof r.listing !== 'string' || !/^0x[0-9a-f]{64}$/i.test(r.listing) ||
+      typeof r.eth !== 'boolean' || typeof r.pay !== 'string' || !/^[1-9][0-9]{0,77}$/.test(r.pay) ||
+      BigInt(r.pay) >= 2n ** 256n || typeof r.deadline !== 'string' || !/^[1-9][0-9]{9}$/.test(r.deadline)) throw Error('format');
+  const board = boardOf(r.shop);
+  if (!board) throw Error('shop');
+  // These are the only refund terms used by the page's privateOrder.
+  const order = { listing: r.listing.toLowerCase(), recipient: r.recipient.toLowerCase(), eth: r.eth,
+    pay: BigInt(r.pay), deadline: BigInt(r.deadline), refundCommit: ZERO32, refundTo: r.recipient.toLowerCase() };
+  const box = boxAddress(board.shop, order, keccak);
+  if (r.box !== box || text !== shopReceipt(board.shop, order, box)) throw Error('mismatch');
+  return { board, order, box, key: orderKeyOf(order, keccak) };
+}
+
+const REFUNDED = '0x32825a4d268a504a9d63b61c057d65d4356d5b312ff744d19d2c3f2c52b6782b';
+const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+export async function checkShopReceipt({ board, order, box, key }, read, onFullRefund) {
+  const quantity = x => {
+    if (typeof x !== 'string' || !/^0x(0|[1-9a-f][0-9a-f]{0,63})$/i.test(x)) throw Error('quantity');
+    return BigInt(x);
+  };
+  const uint = x => {
+    if (typeof x !== 'string' || !/^0x[0-9a-f]{64}$/i.test(x)) throw Error('word');
+    return BigInt(x);
+  };
+  const head = await read('eth_blockNumber', []), height = quantity(head);
+  if (height < BigInt(board.fromBlock)) throw Error('height');
+  const from = height - 9599n > BigInt(board.fromBlock) ? height - 9599n : BigInt(board.fromBlock);
+  const v2 = board.version === '2', sold = (v2 ? CARD_TOPICS_V2 : CARD_TOPICS).sold;
+  const logs = topic => read('eth_getLogs', [{ address: board.shop, fromBlock: '0x' + from.toString(16), toBlock: head, topics: topic }]);
+  const call = (to, data) => read('eth_call', [{ to, data }, head]).then(uint);
+  const [sales, refunds, balance, block] = await Promise.all([
+    logs([sold, order.listing]), logs([REFUNDED, key]),
+    order.eth ? read('eth_getBalance', [box, head]).then(quantity)
+      : Promise.all([call(TAC_TOKEN, nftBalanceData(box)), call(CARDS_CHAIN, owedData(box))]).then(([held, owed]) => held + owed),
+    read('eth_getBlockByNumber', [head, false]),
+  ]);
+  if (block?.number !== head || !Array.isArray(sales) || !Array.isArray(refunds)) throw Error('snapshot');
+  const expired = quantity(block.timestamp) > order.deadline;
+  function words(log, topic, id, count) {
+    if (log.removed || log.address?.toLowerCase() !== board.shop.toLowerCase() || log.topics?.[0] !== topic ||
+        log.topics[1] !== id || quantity(log.blockNumber) < from || quantity(log.blockNumber) > height ||
+        typeof log.data !== 'string' || log.data.length !== 2 + 64 * count || !/^0x[0-9a-f]+$/i.test(log.data)) throw Error('event');
+    return log.data.slice(2).match(/.{64}/g).map(x => BigInt('0x' + x));
+  }
+  const delivered = sales.some(log => {
+    const [id, recipient, eth, price] = words(log, sold, order.listing, v2 ? 8 : 6);
+    return id === BigInt(key) && recipient === BigInt(order.recipient) && eth === BigInt(order.eth) && price === order.pay;
+  });
+  const returned = refunds.reduce((sum, log) => {
+    const [eth, tac] = words(log, REFUNDED, key, 3);
+    return sum + (order.eth ? eth : tac);
+  }, 0n);
+  // An order can receive another transfer after a sale or a refund. Report independent observations.
+  const unit = order.eth ? 'ETH' : 'TAC';
+  const facts = [];
+  if (delivered) facts.push('Delivery recorded for this order.');
+  if (returned) facts.push(`Refund recorded for ${amountText(returned, 18)} ${unit}.`);
+  if (balance) facts.push(`Payment detected. ${amountText(balance, 18)} ${unit} held or credited${balance < order.pay ? ' (below the order amount)' : ''}.`);
+  if (!delivered && !returned) facts.push(expired ? 'Deadline passed. Delivery and refund unconfirmed.' : 'Awaiting confirmation. Delivery and refund unconfirmed.');
+  // Never infer a refund from an empty box or a sum of duplicate events.
+  if (order.eth && expired && !sales.length && !balance && refunds.length === 1 && returned === order.pay &&
+      refunds[0].topics.length === 2 && BigInt('0x' + refunds[0].data.slice(-128)) === 0n) onFullRefund?.();
+  return `Ethereum blocks ${from}–${height}. ${facts.join(' ')} Older events may be missing. Do not resend based on this check.`;
+}
