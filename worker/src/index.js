@@ -211,6 +211,8 @@ function safeInt(value, fallback, { min = -Infinity, max = Infinity } = {}) {
 }
 const HRP_BY_NETWORK = { signet: 'tb', mainnet: 'bc' };
 const DUST = 546;
+// How many KV.list calls one read of a slot log (GET /slot-rotates, /slot-mints, /slot-splits, /slot-merges) may make while it looks for its records: 20 000 keys.
+const SLOT_LOG_MAX_PAGES = 20;
 const ENVELOPE_MAGIC = new TextEncoder().encode('TACIT');
 const T_CETCH    = 0x21;
 const T_CXFER_BPP = 0x22; // BP+ variant of T_CXFER, identical wire shape
@@ -31781,24 +31783,38 @@ async function _routeFetch(req, env, ctx) {
     // pick the segment based on the network.
     const _slotLogServe = async (prefix, responseKey) => {
       const sinceHeight = parseInt(url.searchParams.get('since_height') || '0', 10) || 0;
-      const limit = Math.min(parseInt(url.searchParams.get('limit') || '500', 10) || 500, 5000);
+      // A count of records, 1 to 800 (the cap of the ceremony list, GET /ceremony/attestations): each record is one KV read, and the pages walked below are
+      // KV calls too, so the two together stay under the 1000 subrequests a request may make.
+      const limit = Math.min(800, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10) || 500));
       const sinceHStr = String(sinceHeight).padStart(10, '0');
       try {
-        const list = await env.REGISTRY_KV.list({ prefix, limit });
         // Key shape:
         //   signet:  'slotXXX:HHHHHHHHHH:...'           → height = parts[1]
         //   mainnet: 'slotXXX:mainnet:HHHHHHHHHH:...'   → height = parts[2]
         const heightIdx = network === 'signet' ? 1 : 2;
-        const wantedKeys = sinceHeight > 0
-          ? list.keys.filter(k => {
-              const parts = k.name.split(':');
-              const hPart = parts[heightIdx] || '';
-              return hPart >= sinceHStr;
-            })
-          : list.keys;
+        // The keys come oldest first, so `limit` keys cut BEFORE the height filter would be the oldest `limit` of the log, and a log longer than that never
+        // showed a record after them: the page is cut after the filter, walking the list on until `limit` keys at or after since_height are found.
+        // (With no since_height every key matches and the first call is the page.) A log too long to reach its end in SLOT_LOG_MAX_PAGES calls says so
+        // (`truncated`) rather than answering with a short page as if it were all there was.
+        const wantedKeys = [];
+        // Signet's keys have no network segment, so mainnet's ('slotXXX:mainnet:…') start with signet's prefix; they sort after every signet key (a digit comes before 'm'),
+        // so a signet read ends where they begin.
+        let cursor, truncated = false, atMainnet = false;
+        for (let pages = 0; wantedKeys.length < limit && !atMainnet; pages++) {
+          if (pages >= SLOT_LOG_MAX_PAGES) { truncated = true; break; }
+          const list = await env.REGISTRY_KV.list({ prefix, limit: sinceHeight > 0 ? 1000 : limit, cursor });
+          for (const k of list.keys) {
+            if (network === 'signet' && k.name.startsWith(`${prefix}mainnet:`)) { atMainnet = true; break; }
+            if (sinceHeight > 0 && (k.name.split(':')[heightIdx] || '') < sinceHStr) continue;
+            wantedKeys.push(k);
+            if (wantedKeys.length >= limit) break;
+          }
+          if (list.list_complete || !list.cursor) break;
+          cursor = list.cursor;
+        }
         const fetched = await Promise.all(wantedKeys.map(k => env.REGISTRY_KV.get(k.name, 'json')));
         const out = fetched.filter(Boolean);
-        return jsonResponse({ [responseKey]: out }, 200, cors);
+        return jsonResponse({ [responseKey]: out, truncated }, 200, cors);
       } catch (e) {
         return jsonResponse({ error: `${responseKey} list failed`, detail: String(e?.message || e) }, 500, cors);
       }
