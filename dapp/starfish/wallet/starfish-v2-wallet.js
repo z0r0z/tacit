@@ -2075,17 +2075,22 @@ function sendFailureText(e, asset, kind = '') {
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
 }
 // After one of these the wallet may still send the deposit, or already has: the request timed out, the connection to the wallet dropped, or the node
-// had the transaction already. Anything else a wallet throws means it did not send.
+// had the transaction already. LP deposits also retain the proof on unknown provider failures.
 const MAY_HAVE_SENT = /timed? ?out|timeout|request expired|disconnect|connection (closed|lost|reset|interrupted|terminated)|socket|no response|failed to fetch|load failed|network ?(error|request failed)|failed to publish|publish payload|already known|not (yet )?(been )?mined|econn|offline/i;
-function mayHaveSent(e) {
+function mayHaveSent(e, kind) {
   if (e?.ambiguous) return true;
   if (e?.said || e?.lowFunds || [4001, 5000, 'ACTION_REJECTED'].includes(e?.code)) return false;
   const m = String(e?.shortMessage || e?.message || e || '');
+  if (kind === 'lp') {
+    // A generic provider error can follow a broadcast. Drop only on a specific refusal.
+    if (MAY_HAVE_SENT.test(m)) return true;
+    return !lpRefusalText(e, m) && !/user (rejected|denied|cancel)|rejected the request|denied transaction|insufficient funds|insufficient balance|execution reverted|intrinsic gas too low/i.test(m);
+  }
   return MAY_HAVE_SENT.test(m) && !/user (rejected|denied|cancel)|rejected the request|denied transaction|insufficient funds|revert|allowance|gas required|estimate ?gas/i.test(m);
 }
 // What a deposit's failed send leaves behind. Its saved spend goes only when nothing left the wallet: the copy is what takes a sent deposit back.
 function sendFailed(e, short, id, asset, kind = '') {
-  if (mayHaveSent(e)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
+  if (mayHaveSent(e, kind)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
   pendingDrop(short, id);
   throw said(sendFailureText(e, asset, kind), { dropped: true, droppedId: id, cause: e });
 }

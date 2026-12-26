@@ -529,3 +529,21 @@ test('season 1\'s points by day: the days after its last one, which its service 
   assert.match(await draw({ startDay: 20719, programDays: 90, days: many }), /The latest 14 of 17 days\./, 'and the count is of the season\'s days');
   assert.match(await draw(null), /Could not load this/);
 });
+
+test('TAC/ETH pool shares put into the Tide Pool are part of what the pool line counts, as the campaign\'s own reading says', async () => {
+  const esc = (s) => String(s), asked = [];
+  let tide = null;
+  const fetchPot = async (url) => { asked.push(String(url)); return { ok: true, json: async () => (String(url).includes('/lp?address=') && tide ? { pools: [{ mineTideUsdWei: String(tide) }] } : null) }; };
+  // 10 of the pool's 1,000 shares in the wallet; the pool holds 500 ETH and 500 ETH worth of TAC, at 1,000 dollars an ETH: a share is 1,000 dollars
+  let shares = 10n * E18;
+  const m = new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', 'sfWalletPerDay', 'lpPerUsd', 'readLpS2', 'readSfPoints', 'POINTS_S2', 'farmFacts', 'spotNow', `${SRC}\nreturn { readExtras2, kept };`)(
+    fetchPot, AbortSignal, async (tx) => `0x${(tx.data.startsWith('0x70a08231') ? shares : 0n).toString(16).padStart(64, '0')}`, {}, esc, () => null, () => 0.001, async () => ({ minUsdWei: String(20n * E18) }), async () => null, 'https://points.test',
+    async () => ({ supply: 1000n * E18, r0: 500n * E18, r1: 500n * E18, tacEth: 1 }), async () => ({ ethUsd: 1000 }));
+  const read = async () => { m.kept.clear(); return (await m.readExtras2(USER, new AbortController().signal)).pool; };
+  assert.equal((await read()).usd, 10_000);
+  tide = 500n * E18;
+  assert.equal((await read()).usd, 10_500);
+  shares = 0n;
+  assert.deepEqual(await read(), { usd: 500, min: 20, perDay: 0.5 }, 'all of it in the Tide Pool: still a line');
+  assert.ok(asked.some((u) => u.endsWith(`/lp?address=${USER}`)));
+});

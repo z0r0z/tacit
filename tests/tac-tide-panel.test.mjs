@@ -272,8 +272,8 @@ await check('LP still staked in the old farm: the panel says where it is, ENTER 
   assert.equal(st.farmTx.length, 1); await sleep(3200); await tick();   // the page looks for the LP every 3 s
   assert.equal(calls.deposit.length, n0 + 1); assert.deepEqual(calls.deposit.at(-1)[2].pay, { kind: 'lp', amount: 25n * 10n ** 17n, via: 'auto' });
   assert.match(calls.asked[a0], /^Your LP is staked in the old TAC\/ETH farm, so entering takes two transactions\.\n\n1\. Take 2\.5 LP out of the farm, into your wallet\.\n2\. Deposit it in the Tide Pool\./);
-  assert.match(calls.asked[a0], /Eligible LP in your wallet or the farm earns daily TAC\. LP in the Tide Pool does not\./);
-  assert.match(calls.asked[a0 + 1], /Enter the Tide Pool with your LP\./); assert.match(calls.asked[a0 + 1], /LP in your wallet or the farm earns daily TAC\. LP in the Tide Pool does not\./);
+  assert.match(calls.asked[a0], /It keeps earning the daily TAC .*for the account that deposits it, until it is paid out to that account\. Claim on the Rewards page\./);
+  assert.match(calls.asked[a0 + 1], /Enter the Tide Pool with your LP\./); assert.match(calls.asked[a0 + 1], /It keeps earning the daily TAC that LP in your wallet earns, for the account that deposits it, until it is paid out to that account\. Claim on the Rewards page\./);
 });
 await check('LP in both places: what the wallet holds goes first, and only the rest leaves the farm', async () => {
   inWallet = 10n ** 18n; inFarm = 2n * 10n ** 18n;
@@ -311,9 +311,34 @@ await check('a lost deposit reply after unstaking gives no assurance of wallet b
     assert.equal(attempts, 1);
     const message = text(box.querySelector('.td-say'));
     assert.match(message, /deposit may already have been sent.*Check your wallet’s activity and the pool/);
+    assert.match(message, /If it was sent, it shows here once Ethereum has it/);
     assert.doesNotMatch(message, /in your wallet|press again|nothing was sent/i);
   } finally { wallet.zapDeposit = original; }
 });
+for (const [stage, reason, expected] of [
+  ['wallet', 'You cancelled the deposit in your wallet. No funds moved.', /press again to enter/],
+  ['wallet', 'The connected account changed, so nothing was sent. Press Deposit again.', /Press Deposit again/],
+  ['sent', 'Connection lost.', /returned a transaction hash.*shows here once Ethereum has it/],
+  ['accepted', 'Connection lost.', /returned a transaction hash.*shows here once Ethereum has it/],
+]) {
+  await check(`after unstaking: ${stage} – ${reason}`, async () => {
+    inWallet = 0n; inFarm = 2n * 10n ** 18n;
+    const { box, enter } = await mountAs({ onFarm: () => { inWallet = inFarm; inFarm = 0n; } });
+    const original = wallet.zapDeposit;
+    wallet.zapDeposit = async (id, units, o) => {
+      o.onStage('wallet', {});
+      if (stage !== 'wallet') o.onStage(stage, { id: 'ab'.repeat(32), txHash: '0x' + 'ac'.repeat(32) });
+      throw Object.assign(new Error(reason), { said: true, dropped: stage === 'wallet' });
+    };
+    try {
+      enter().click(); await tick();
+      const message = text(box.querySelector('.td-say'));
+      assert.match(message, expected);
+      assert.equal((message.match(/press (?:deposit )?again/ig) || []).length, stage === 'wallet' ? 1 : 0);
+      assert.doesNotMatch(message, /may already have been sent/);
+    } finally { wallet.zapDeposit = original; }
+  });
+}
 await check('no LP anywhere: the account that was looked at is named, with what to do instead', async () => {
   inWallet = 0n; inFarm = 0n;
   const { box, enter } = await mountAs({});

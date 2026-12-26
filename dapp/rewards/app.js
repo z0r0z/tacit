@@ -190,20 +190,22 @@ function afterSettle2(address, seen) {
 }
 const POOL_LP = '0x0155358241411dB868BA714aE7c83A27087e3D6E', FARM_OLD = '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0';
 // What this address is earning in season 2 now, from the service's public answers and the chain: its Starfish points with what they pay a day, the TAC/ETH pool shares it
-// holds (in the wallet or staked in the old farm: both count) at today's price with what they pay a day (nothing under the campaign's minimum, and it says so), and what
+// holds (in the wallet, staked in the old farm or put into the Tide Pool: all count) at today's price with what they pay a day (nothing under the campaign's minimum, and it says so), and what
 // its .wei names have earned so far today. Each is left out when it has nothing to say. Read beside the claim, not after it.
 let extra2 = null;   // { address, x }: the last such reading, for the row on screen
 const extra2For = (address) => (extra2?.address === address ? extra2.x : null);
 function readExtras2(address, signal) {
   return keep(`extras2:${address}`, async () => {
     const word = address.slice(2).padStart(64, '0'), sel = (to, data) => call({ to, data }).then(BigInt).catch(() => null);
-    const [v, pts, held, staked, lp, f, px] = await Promise.all([sfNow2().catch(() => null), get2(`points/${address}`, signal), sel(POOL_LP, `0x70a08231${word}`), sel(FARM_OLD, `0x98807d84${word}`),
-      lpNow2().catch(() => null), farmFacts().catch(() => null), spotNow().catch(() => null)]);
+    // what is in the Tide Pool is private on chain to anyone who was not told: the campaign's own count of it is asked for
+    const [v, pts, held, staked, lp, f, px, mine] = await Promise.all([sfNow2().catch(() => null), get2(`points/${address}`, signal), sel(POOL_LP, `0x70a08231${word}`), sel(FARM_OLD, `0x98807d84${word}`),
+      lpNow2().catch(() => null), farmFacts().catch(() => null), spotNow().catch(() => null), getPot(`lp?address=${address}`)]);
+    const tide = Number(big(mine?.pools?.[0]?.mineTideUsdWei ?? 0)) / 1e18;
     const a = v?.ledger?.accounts?.find((x) => String(x.address).toLowerCase() === address.toLowerCase()), perDay = a ? sfWalletPerDay(v, a.unlocking) : null;
     const wei = pts?.today?.tacWei && big(pts.today.tacWei) > 0n ? big(pts.today.tacWei) : 0n, shares = (held ?? 0n) + (staked ?? 0n);
     let pool = null;
-    if (shares > 0n && f && f.supply > 0n && px?.ethUsd > 0) {
-      const poolUsd = (Number(f.r0) + Number(f.r1) * f.tacEth) / 1e18 * px.ethUsd, usd = poolUsd * Number(shares) / Number(f.supply);
+    if ((shares > 0n || tide > 0) && f && f.supply > 0n && px?.ethUsd > 0) {
+      const poolUsd = (Number(f.r0) + Number(f.r1) * f.tacEth) / 1e18 * px.ethUsd, usd = poolUsd * Number(shares) / Number(f.supply) + tide;
       const min = lp?.minUsdWei ? Number(big(lp.minUsdWei)) / 1e18 : 0, per = lpPerUsd(lp, poolUsd);
       pool = { usd, min, perDay: per != null && usd >= min ? per * usd : null };
     }

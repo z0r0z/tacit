@@ -256,12 +256,12 @@ test('what the page\'s own wallet hooks say, in their own plain words, reaches t
   assert.ok(!ev.some((x) => x[0] === 'tx'), 'nothing reached Ethereum');
   // a raw wallet error still never reaches the reader as it is
   reset(); T.configure({ sendTx: async () => { throw new Error('{"code":-32603,"message":"Internal JSON-RPC error."}'); } });
-  await assert.rejects(run(2000n), (e) => /^Your wallet could not (reach Ethereum to set up this deposit|send the deposit)\. Nothing was sent\./.test(e.message) && !/[{}]|JSON/.test(e.message));
+  await assert.rejects(run(2000n), (e) => !e.dropped && /cannot tell whether the deposit was sent/.test(e.message) && !/[{}]|JSON|nothing was sent/i.test(e.message));
 });
 
 test('a wallet that times out or drops the connection may still send: the saved spend is kept and the reader is told to check, never that nothing was sent', async () => {
   const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
-  for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
+  for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), new Error('Unexpected provider response'), Object.assign(new Error('Internal JSON-RPC error.'), { code: -32603 }), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
     reset(); T.configure({ sendTx: async () => { throw err; } });
     await assert.rejects(run(2000n), (e) => e.said === true && !e.dropped && /cannot tell whether the deposit was sent/.test(e.message) && !/nothing was sent/i.test(e.message), err.message);
     assert.equal(kept(), 1, err.message);

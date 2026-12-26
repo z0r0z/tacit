@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // A page shows one slot, SPX/ETH unless it names another (`slot`): the others are built the same way and have pages of their own.
-import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, exitQuote, exitSubmit, exitStatus, txUrl } from '/spx/tide.js?cb=b3ac4ca8';
+import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, exitQuote, exitSubmit, exitStatus, txUrl } from '/spx/tide.js?cb=f556eeb0';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, exitRecord, REF_MOD, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2, EXIT_RELAYS, creditOf } from '/spx/tide-lp.js?cb=699770c1';
 
 const EXTRA = `
@@ -149,8 +149,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   ].filter(Boolean).join('\n\n') + '\n\nContinue?'); };
   // LP staked in the old farm: only the staker's own account can take it out, so entering with it is two transactions, said before the first is asked for
   const unstakeText = (amount) => `Your LP is staked in the old ${main.name} farm, so entering takes two transactions.\n\n1. Take ${sigText(amount, 18)} LP out of the farm, into your wallet.\n2. Deposit it in the Tide Pool.\n\nWhat the farm owes you stays there for you to claim.\n\n${farmPays()}\n\nContinue?`;
-  // LP in a wallet or in that farm is paid TAC every day (dapp/trade/lp-campaign.js); LP in the Tide Pool is not, and whoever is about to move some is told
-  const farmPays = () => (main?.farm ? `Eligible LP in your wallet or the farm earns daily ${main.tokenSymbol}. LP in the Tide Pool does not.` : '');
+  // LP in a wallet or in that farm is paid TAC every day (dapp/trade/lp-campaign.js), and LP put into the Tide Pool is too, for the account that put it in
+  // (worker-relay/src/lib/points-tide.js): whoever is about to move some is told, and what ends it
+  const farmPays = () => (main?.farm ? `It keeps earning the daily ${main.tokenSymbol} that LP in your wallet earns, for the account that deposits it, until it is paid out to that account. Claim on the Rewards page.` : '');
   const act = async (fn) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
@@ -536,20 +537,29 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (units <= 0n) throw said(S.hold ? 'You hold less than one unit of these liquidity tokens. Nothing was sent.' : 'Enter an amount.');
       S.lastUnits = String(units); S.payLine = `${sigText(units * S.lpLive.per, 18)} ${lpName()}, plus network gas`;
       const w = await walletNow();
-      let out = false, depositRequested = false;
+      let out = false, depositRequested = false, hasHash = false;
       const onStage = (st, info) => {
         if (st === 'unstake' && info?.step === 'done') { out = true; return; }
         // The wallet can broadcast before returning a hash. A lost reply is not a cancellation.
         if (st === 'wallet' || st === 'sent' || st === 'accepted') depositRequested = true;
+        if (st === 'sent' || st === 'accepted') {
+          const hash = info?.txHash;
+          if (/^0x[0-9a-f]{64}$/i.test(typeof hash === 'string' ? hash : hash?.hash || hash?.txHash || hash?.transactionHash || '')) hasHash = true;
+        }
         joinStage(st, info);
       };
       try { await joinLp({ ...common, wallet: w, units, host: h(), onStage }); }
       catch (e) {
         if (!out) throw e;
-        if (depositRequested && !e?.dropped) {
-          throw said('Your LP left the farm. The deposit may already have been sent. Check your wallet’s activity and the pool before trying again.');
+        if (hasHash && !e?.reverted) {
+          throw said('Your LP left the farm. Your wallet returned a transaction hash for the deposit. Check its status in your wallet before trying again. The deposit shows here once Ethereum has it.');
         }
-        throw said(`${say2(e).replace(/ ?Nothing was sent\.$/, '')} Your LP is out of the farm and in your wallet: press again to enter.`.trim());
+        if (depositRequested && !e?.dropped) {
+          throw said('Your LP left the farm. The deposit may already have been sent. Check your wallet’s activity and the pool before trying again. If it was sent, it shows here once Ethereum has it.');
+        }
+        const reason = say2(e).replace(/ ?Nothing was sent\.$/, '');
+        if (/\b(?:press|try|retry)\b/i.test(reason)) throw said(`Your LP is out of the farm. ${reason}`);
+        throw said(`${reason} Your LP is out of the farm and in your wallet: press again to enter.`.trim());
       }
     } else {
       const amt = parseUnits(S.amount, S.pay === 'eth' ? 18 : slot.tokenDecimals);
