@@ -261,7 +261,9 @@ test('what the page\'s own wallet hooks say, in their own plain words, reaches t
 
 test('LP cancellations without a wallet code clear the saved spend unless submission is uncertain', async () => {
   const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
-  for (const message of ['Request rejected', 'Request was rejected', 'Transaction cancelled', 'Transaction declined', 'Cancelled in your wallet.']) {
+  for (const message of ['Request rejected', 'Request was rejected', 'Transaction cancelled', 'Transaction declined', 'Cancelled in your wallet.',
+    'User declined transaction', 'Transaction cancelled by user', 'Transaction canceled by the user',
+    'Request rejected by user', 'Rejected by the user', 'Denied by user', 'Transaction declined by the user']) {
     reset(); T.configure({ sendTx: async () => { throw new Error(message); } });
     await assert.rejects(run(2000n), (e) => e.dropped === true && /cancelled the deposit/.test(e.message), message);
     assert.equal(kept(), 0, message);
@@ -274,6 +276,7 @@ test('LP cancellations without a wallet code clear the saved spend unless submis
 test('LP provider cancellations are not evidence that the user refused the deposit', async () => {
   const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
   for (const [message, code] of [
+    ['User declined transaction after timeout'], ['Request rejected by user: connection closed'],
     ['context canceled', -32603], ['The operation was canceled.'], ['Request rejected by upstream node'],
     ['RPC request rejected: rate limit exceeded', -32005], ['Transaction was replaced: cancelled', 'TRANSACTION_REPLACED'],
     ['Request rejected', -32603], ['Transaction cancelled', '-32000'], ['Transaction declined', 'TRANSACTION_REPLACED'],
