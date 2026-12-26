@@ -87,9 +87,9 @@ try {
   await page.click('#sheet-wallet #ws-in [data-in="eth"]');
   await opened(1);
   await page.waitForSelector('#sheet-wallet #w-key', { timeout: 30000 }).catch(async (e) => { console.log('sheet said: ' + (await text('#wallet-body')).slice(0, 700), '| toasts:', await page.evaluate(() => (window.__toasts || []).join(' // ')), '| err:', await page.evaluate(() => [...document.querySelectorAll('.err, [role="alert"], .status')].map((e) => e.textContent.trim()).filter(Boolean).join(' / ')), 'calls:', await page.evaluate(() => (window.__calls || []).join()), errors.slice(0, 3), blocked.slice(0, 2)); throw e; });
-  const how = await page.evaluate(() => document.querySelector('#w-key').nextElementSibling.textContent.replace(/\s+/g, ' ').trim());
+  const how = await page.evaluate(() => { const p = document.querySelector('#w-key').nextElementSibling, more = p.nextElementSibling; return (p.textContent + ' ' + (more.matches('details') ? more.textContent : '')).replace(/\s+/g, ' ').trim(); });   // the paragraph, and the line about another device that opens under it
   ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#pay-h'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'Back up your key sits right under the address card, ahead of the rest');
-  ok(/recovery phrase/.test(how) && /device that does not have your wallet/.test(how) && /Paste a key/.test(how), `a wallet sign-in is told its recovery phrase brings the key back, and that the copied key signs in on a device without the wallet: ${how.slice(0, 90)}…`);
+  ok(/recovery phrase/.test(how) && /device without your wallet/.test(how) && /Paste a key/.test(how), `a wallet sign-in is told its recovery phrase brings the key back, and that the copied key signs in on a device without the wallet: ${how.slice(0, 90)}…`);
   ok(!!(await page.$('#w-backup')), 'a wallet sign-in has a Copy key button');
   const tacit = (await page.evaluate(() => document.querySelector('#w-tacit .full code')?.textContent || '')).trim();
   ok(tacit.length > 100, `the Tacit address is read (${tacit.length} characters)`);

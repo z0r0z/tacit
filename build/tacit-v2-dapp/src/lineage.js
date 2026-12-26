@@ -18,9 +18,12 @@ export function makeLineage({ crossRead, endpoints, quorum = () => 2, location =
   const namehash = (name) => { let n = new Uint8Array(32); for (const l of name.split('.').reverse()) n = keccak(new Uint8Array([...n, ...keccak(utf8(l))])); return hex(n); };
   const addrOf = (w) => ('0x' + String(w || '').slice(-40)).toLowerCase();
   const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(a) && BigInt(a) !== 0n;
+  // What these reads decide is where a reader is sent to sign in, so one endpoint's word is never enough for them: `quorum()` endpoints must give the
+  // same answer, and more of them than give any other. (An endpoint that lies, alone or while the others are not answering, then shows nothing, where
+  // it could have shown a link to a page of its own.)
   const call = async (to, data) => {
     const r = await crossRead(endpoints(), 'eth_call', [{ to, data }, 'latest']);
-    if (!r.result || r.result.length < 66 || r.agree < quorum()) throw new Error('the endpoints did not agree');
+    if (!r.result || r.result.length < 66 || r.agree < quorum() || r.agree <= (r.differ || []).length) throw new Error('the endpoints did not agree');
     return r.result;
   };
   const resolve = (id, tld = 'wei') => call(tld === 'gwei' ? GNS : WNS, RESOLVE + id).then(addrOf);

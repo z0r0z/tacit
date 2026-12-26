@@ -27,10 +27,10 @@ export const localNode = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?(\
 let reader = null;
 export async function getReader(force = false) {
   if (reader && !force) return reader;
-  const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
+  const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
   const own = ownNode();
   if (own && localNode(own)) return (reader = jsonRpc([own], globalThis.fetch.bind(globalThis)));
-  const { walletRpcFetch } = await import('/private-route.js?cb=823e0689');
+  const { walletRpcFetch } = await import('/private-route.js?cb=417ff54f');
   return (reader = jsonRpc(CFG.nodes, walletRpcFetch(CFG.chainId)));
 }
 

@@ -7,8 +7,8 @@ public fallbacks, and taking our nodes out is deleting one URL.
 
 **One box, both chains** (this directory): reth (a full node cut to what we read, not an archive) + lighthouse, bitcoind (unpruned, txindex) +
 romanz/electrs (a light address index), behind one read-only gateway with TLS. ~1.6 TB of NVMe today on a 64 GB machine.
-The older **light profile** (`light/`: Nethermind's light client + a pruned bitcoind on a container host) runs today behind
-`tacit-node-gw.onrender.com`; it serves latest-state reads only and is retired once the box passes `node-check` (see Cut-over).
+`tacit-node-gw.onrender.com`, the address browsers read, answers from this box. The older **light profile** (`light/`: Nethermind's light
+client + a pruned bitcoind on a container host) serves latest-state reads only and is kept here as a smaller setup.
 
 ```
  browsers ──https──▶ tacit-node-gw.onrender.com (gateway.mjs, per-visitor budgets) ─┐
@@ -205,6 +205,9 @@ FB_LP_AGREE_RPCS=https://node.tacit.finance/k/<KEY2>/eth,https://rpc.mevblocker.
 ```
 The trace list keeps one public tracer so a claim is taken from two traces that agree. The agree list must be separate operators: once (a) is
 done `tacit-node-gw.onrender.com` IS the box, so it is not listed next to it.
+
+The wallet-read gateway (`worker-relay/src/evm-pool-rpc-gateway.js`, `RPC_GATEWAY_NODES`) reads this box first too. Behind it name at least two
+other operators for each chain: the first node leads and the rest stand behind it, and `GET /health` says how many separate groups a chain has (3 is all).
 
 **(c) Pages** (a code change, after (a) has run a few days): in `dapp/eth-nodes.js` set `LIMITS['tacit-node-gw.onrender.com/eth']` to
 `{ logs: 50000, state: true }` (this also ends the light-first promotion of that host in `dapp/trade/rpc.js`, which keys on a 512-block span:

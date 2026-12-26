@@ -2,14 +2,17 @@
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
-import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=823e0689';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78';
+import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
+import { jsonRpc } from '/json-rpc.js?cb=e832415e';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=417ff54f';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=7f3be9ed';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
+// preload-later:begin
+for (const u of ["/starfish/wallet/move.js?cb=153395a9","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+// preload-later:end
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
@@ -21,11 +24,31 @@ const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && 
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
+// The Starfish wallet opens only with an Ethereum wallet here: an opening that evm-wallet.js deriveV2Root refuses (a wallet that signs differently each time, a
+// smart-contract account) says what works on this page in place of the PQ ID it offers by default. A wallet this device keeps (remember.js) always opens; when
+// the account could not open it again, the page says so and offers to move what it holds out while it is open.
+const ONE_WAY = 'Starfish opens with an Ethereum wallet: use one that gives the same signature every time.';
+const SIGN_V2 = 'Sign the Starfish wallet message in your wallet.';
+const SIGN_V2_AGAIN = 'Sign the same message once more. The first time asks twice, so the same Starfish wallet opens every time. Step 2 of 2.';
+const LET_GO = 'once this device lets it go (a week without a visit, a disconnect or an account switch). Move what it holds out now, while it is open: Send it to an Ethereum address.';
+const KEPT_REFUSED = {
+  contract: `This device keeps this Starfish wallet open, but this account is a smart-contract wallet, so it could not open it again ${LET_GO}`,
+  changed: `This device keeps this Starfish wallet open, but this account has given a different signature before, so it may not open it again ${LET_GO}`,
+};
+const KEPT_LEAVE = 'This account may not open this Starfish wallet again once it is disconnected here. Move what it holds out first.\n\nDisconnect anyway?';
+// the note, with a button that opens Send (an Ethereum address there withdraws)
+function sayMoveOut(t) {
+  say(t);
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'pill'; b.textContent = 'Move it out now';
+  b.addEventListener('click', () => { $('card')?.querySelector('[data-v2-mode="send"]')?.click(); $('v2-recipient')?.focus(); });
+  $('note').append(' ', b);
+}
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const routed = walletRpcFetch(1);
 const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the page's other reads
 const rpc = jsonRpc(URLS, routed);
-const each = URLS.map((u) => jsonRpc([u], routed));
+const each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));
 const callData = (to, data) => [{ to, data }, 'latest'];
 const read = (to, data) => rpc('eth_call', callData(to, data));
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
@@ -35,7 +58,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=42159f77').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 // Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
@@ -86,23 +109,37 @@ configureV2Wallet({
 });
 
 async function open({ signal, onStep } = {}) {
-  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
+  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, offer: ONE_WAY, onStep: (x, i) => onStep?.(x === 'confirm' ? SIGN_V2_AGAIN : i?.of === 2 ? `${SIGN_V2} Step 1 of 2.` : SIGN_V2) });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
   keep(S.address, root);
 }
-async function connect() {
+async function connect(wc = false) {
   say('');
+  let asked = false;
   try {
-    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
+    // the one wallet this browser has is asked at once, with no list to pick from
+    S.address = String(await evm.connect(wc === true ? { pick, wc } : { pick, direct: true }).then((x) => x?.address || x)).toLowerCase();
+    asked = true;
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
     paint();
-    await open();
-  } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+    await open({ onStep: say });
+    say('');
+  } catch (e) {
+    say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e));
+    if (!asked && wc !== true && evm.canPair()) offerPair();
+  }
   paint();
+}
+// the browser's wallet did not connect: a phone's wallet app is one press away
+function offerPair() {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Use WalletConnect instead';
+  b.onclick = () => connect(true);
+  $('note').append(' ', b);
 }
 const ui = createV2Ui({
   getWallet: () => S.key,
@@ -122,9 +159,9 @@ function paint() {
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
-  if (!V2_ALPHA && moveOpen()) {
-    $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=d9357563')).then((m) => m.mountMove($('move-flow'), {
+  $('move').hidden = V2_ALPHA || !moveOpen();
+  if (!$('move').hidden) {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=153395a9')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
@@ -136,20 +173,29 @@ if (V2_ALPHA) {
 }
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
-  whenYes(askYes('Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { forget(); location.reload(); });
+  whenYes(askYes(S.kept && S.kept.root === S.key.v2Root ? KEPT_LEAVE : 'Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { forget(); location.reload(); });
 });
 window.addEventListener('tacit:evm-accounts', (e) => {
   const shown = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), a = shown[0];
   if (S.address && shown.includes(S.address)) return;                     // the wallet still shows the site this account, whichever it has in front
   if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
+// (an amount typed into the card before this script ran is kept)
+const early = $('v2-amount')?.value || '';
 paint();
-const resume = () => recall(async () => evm).then((got) => {
+if (early && $('v2-amount')) { $('v2-amount').value = early; $('v2-amount').dispatchEvent(new Event('input', { bubbles: true })); }
+const resume = () => recall(async () => evm).then(async (got) => {
   if (!got || S.key) return;
   S.address = got.address;
   S.provider = evm.provider();
   S.key = { mode: 'eth', v2Root: got.root };
   paint();
+  // weighed after it is open, never before: whatever this says, the kept wallet stays open here
+  const weighed = await evm.keptV2Root?.({ address: got.address, root: got.root, provider: S.provider }).catch(() => null);
+  if (weighed && !weighed.ok && S.key?.v2Root === got.root && KEPT_REFUSED[weighed.kind]) {
+    S.kept = { root: got.root, kind: weighed.kind };
+    sayMoveOut(KEPT_REFUSED[weighed.kind]);
+  }
 }, () => {});
 resume();
 evm.onLate(resume);

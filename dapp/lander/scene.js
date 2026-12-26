@@ -8,11 +8,11 @@
 //   5. a block closes round the bitcoin again, face by face, and stays behind on Bitcoin; what comes out of it wears a green band (txBTC)
 //   6. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note (the txBTC pool, contracts/poolv2)
 // Everything is a pure function of the clock (and of `live`, the slow drift while nobody scrolls), so it plays backwards too.
-import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=ab298180";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
+import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=4917db72";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=fc332d02";
 import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 import { T, LEAD } from "/lander/clock.js?cb=223362fc";
-import { coinSolid } from "/lander/coin-solid.js?cb=ac633d01";
+import { coinSolid } from "/lander/coin-solid.js?cb=0e2f3ed0";
 
 const BTC = markRgb("btc"), ETH = markRgb("eth"), HELD = ["eth", "tac", "dai", "wsteth"], KINDS = ["btc", "eth", "tac", "btc", "dai", "eth", "wsteth"];
 const LENS = 420;
@@ -227,7 +227,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
         stay(false);
         star.set({ tone: [0.85, 0.85, 0.85, 0.85, 0.85], glow, fold, dip, mouth, wave: q / 3.4, swell: 1 + 0.07 * clamp01(beat), curl: 1.7 });
         const view = starView(sx, sy, size, { spin: (1 - up) * -4.2 + q * 0.13 - lean * 0.3 + away * 3, tip: -0.36 - 0.16 * Math.sin(q * 0.6), sway: 0.3 * lean });
-        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), slab: star.layer, view, gain: 1.25, bound: 238, fade: show });
+        F.solid({ ...star.body(view), gain: 1.25, fade: show });
         stay(true);
         const p3 = [0, 0, 0], p2 = [0, 0], m2 = [0, 0];
         project(view, [0, 0, 24], m2);

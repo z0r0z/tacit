@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeSealedFetch, newGatewayKey, gatewayKeys } from '../../dapp/sealed-request.js';
-import { makeRpcGateway, makeNodeRequest, nodesOf } from '../src/evm-pool-rpc-gateway.js';
+import { makeRpcGateway, makeNodeRequest, nodesOf, voiceNodes } from '../src/evm-pool-rpc-gateway.js';
 
 let n = 0;
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
@@ -39,6 +39,32 @@ await check('a node that fails is skipped, the one that answered goes first next
   assert.deepEqual(hits, ['https://ok.test'], 'a revert is not asked of another node');
   assert.equal(await req('eth_getTransactionReceipt', ['0x1']), null, 'no result is null');
   await assert.rejects(makeNodeRequest(['https://down.test'], { fetchImpl })('eth_blockNumber'), /refused/);
+});
+
+await check('the first node leads: a log read another node had to answer moves nobody, and a node that was down leads again after its rest', async () => {
+  let hits = [], down = false, clock = 1e12;
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    if (url === 'https://a.test' && down) throw new Error('refused');
+    if (url === 'https://a.test' && b.method === 'eth_getLogs') return new Response(JSON.stringify({ id: b.id, error: { code: -32602, message: 'history on this node starts at block 25998000' } }));
+    return new Response(JSON.stringify({ id: b.id, result: b.method === 'eth_getLogs' ? [] : '0x1' }));
+  };
+  const req = makeNodeRequest(['https://a.test', 'https://b.test'], { fetchImpl, now: () => clock });
+  const asked = async (m) => { hits = []; await req(m, [{}]); return hits; };
+  assert.deepEqual(await asked('eth_getLogs'), ['a.test', 'b.test']);
+  assert.deepEqual(await asked('eth_getBalance'), ['a.test']);
+  down = true;
+  assert.deepEqual(await asked('eth_getBalance'), ['a.test', 'b.test']);
+  assert.deepEqual(await asked('eth_getBalance'), ['b.test'], 'it is not waited on while it rests');
+  down = false; clock += 31_000;
+  assert.deepEqual(await asked('eth_getBalance'), ['a.test']);
+});
+
+await check('the voices of a node list share no operator', () => {
+  const list = ['https://node.tacit.finance/k/x/eth', 'https://rpc.one.test', 'https://two.test', 'https://tacit-node-gw.onrender.com/eth', 'https://fast.one.test', 'https://three.test'];
+  const by = [1, 2, 3].map((v) => voiceNodes(list, v));
+  assert.deepEqual(by, [[list[0], list[3], list[5]], [list[1], list[4]], [list[2]]]);
+  assert.deepEqual(voiceNodes(list.slice(0, 1), 2), [], 'and one with no node of its own has none');
 });
 
 // a gateway of its own, and a sealed fetch to it through a forwarder stand-in
@@ -82,6 +108,12 @@ await check('a day of logs is carried here (the nodes are public), and a node th
   assert.ok(seenUrls.includes('https://narrow.test') && seenUrls.includes('https://wide.test'));
   const wide = await f(`${GW}/1/evm-pool/keeper/rpc`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'eth_getLogs', params: [{ fromBlock: hex(1), toBlock: 'latest' }] }) });
   assert.equal(wide.status, 403, 'but not the whole chain');
+});
+
+await check('health says how many node groups each chain has, and names none', async () => {
+  const g = makeRpcGateway({ secret, nodes: nodesOf('{"1":["https://node.tacit.finance/k/SECRET/eth","https://tacit-node-gw.onrender.com/eth","https://b.test"],"8453":["https://a.test","https://b.test","https://c.test","https://d.test"]}') });
+  const body = await new Promise((ok) => { g.handler({ url: '/health', method: 'GET', headers: {} }, { writeHead() {}, end: ok }); });
+  assert.deepEqual(JSON.parse(body), { ok: true, nodes: { 1: 2, 8453: 3 } });
 });
 
 await check('only reads are carried, and only for a chain it has', async () => {

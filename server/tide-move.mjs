@@ -18,7 +18,8 @@
 // A deposit that no longer buys its shares (the rate moved before its block) can never be taken in, and TidePool.reclaim sends it back to the refund
 // address it names: at once, or for any deposit after seven days. Anyone may send that, so the relay does, every TIDE_MOVE_RECLAIM_MS (default a minute,
 // 0 turns it off), at most TIDE_MOVE_RECLAIMS_PER_DAY (48) a day: nobody has to notice, or hold ETH, to have their own deposit back. It finds the deposits
-// in the chain's `Deposited` events, read from TIDE_MOVE_LOG_URLS.
+// in the chain's `Deposited` events, read from TIDE_MOVE_LOG_URLS. The Starfish chain's pending deposits are kept and given back the same way, so the relay
+// sends those back too (the chain of TIDE_MOVE_STARFISH_BOXES, default the live boxes contract; 0 turns it off), with their own count of the day's sends.
 //
 // A box the relay was tipped to complete, whose deposit then came back, is completed once more with no tip: one free send for each paid one that came
 // back, at most TIDE_MOVE_FREE_PER_DAY (12, 0 turns it off) a day in all. It is read from the two contracts' events of the last two days, a minute at a
@@ -35,7 +36,7 @@
 //
 //   TIDE_MOVE_ZAP              any address: switches the fee policy on (the pools it uses are the constants below)
 //   TIDE_MOVE_SWEEP_MS, TIDE_MOVE_SWEEP_MIN_WEI, TIDE_MOVE_SWEEP_MAX_DEV_BPS, TIDE_MOVE_SWEEP_SLIP_BPS (PEPE's minOut under the quote, default 50)
-import { makeBoxRelay, Refusal } from './starfish-move.mjs';
+import { BOXES as STARFISH_BOXES, makeBoxRelay, Refusal } from './starfish-move.mjs';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
 export const TIDE_CARRIED = [
@@ -446,8 +447,15 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
   }
   const again = env.TIDE_MOVE_RECLAIM_MS === undefined || env.TIDE_MOVE_RECLAIM_MS === '' ? RECLAIM_MS : Number(env.TIDE_MOVE_RECLAIM_MS);
   if (again > 0) {
-    handler.reclaim = makeReclaimer({ own: handler.own, boxes, now, log, logs: logs || (rpc ? null : logReader(logUrls)), perDay: Number(env.TIDE_MOVE_RECLAIMS_PER_DAY || RECLAIMS_PER_DAY) });
-    const t = setInterval(() => { handler.reclaim(); }, again); t.unref?.(); handler.stopReclaim = () => clearInterval(t);
+    const giveBack = (of, say) => makeReclaimer({ own: handler.own, boxes: of, now, log: say, logs: logs || (rpc ? null : logReader(logUrls)), perDay: Number(env.TIDE_MOVE_RECLAIMS_PER_DAY || RECLAIMS_PER_DAY) });
+    handler.reclaim = giveBack(boxes, log);
+    const starfish = String(env.TIDE_MOVE_STARFISH_BOXES ?? '').trim().toLowerCase() || STARFISH_BOXES;
+    if (/^0x[0-9a-f]{40}$/.test(starfish)) {
+      handler.reclaimStarfish = giveBack(starfish, (m) => log(`starfish: ${m}`));
+      log('the Starfish chain\u2019s stranded deposits are sent back too');
+    }
+    // one chain after the other, so the second sees the first's send in flight and waits for the next turn
+    const t = setInterval(async () => { await handler.reclaim(); await handler.reclaimStarfish?.(); }, again); t.unref?.(); handler.stopReclaim = () => clearInterval(t);
   }
   const zap = String(env.TIDE_MOVE_ZAP || '').trim().toLowerCase();
   if (zap && !/^0x[0-9a-f]{40}$/.test(zap)) log('TIDE_MOVE_ZAP is not an address: the fee policy stays off');
