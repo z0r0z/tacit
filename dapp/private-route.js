@@ -28,13 +28,22 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=9e380991');
-// The sealed fetch, with Nostr behind the forwarders when the page names relays and this browser has a WebSocket. The Nostr carrier loads only here, so a
-// page that never needs it never fetches it.
-const sealed = () => (made ||= Promise.all([
-  sealedModule(),
-  ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
-]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE.keeper, chainId: ROUTE.id, gateway: ROUTE.gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
+const sealedModule = () => import('/sealed-request.js?cb=274657ce');
+// Nostr, behind the forwarders, when the page names relays and this browser has a WebSocket. Its code and the signing it needs are four files, one behind the other, and it is
+// asked only when no forwarder answers: so no request waits for it. It is fetched a few seconds after the route is first used, to be at hand if the site cannot be reached by the
+// time it is needed, or at once when it is needed sooner.
+let nostrCode = null;
+const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=9e86a4e2').catch((e) => { nostrCode = null; throw e; }));
+function nostrCarrier() {
+  if (!ROUTE.nostr?.length || typeof WebSocket !== 'function') return null;
+  const relays = ROUTE.nostr;
+  let carrier = null;
+  setTimeout(() => { nostrModule().catch(() => { /* asked for again when it is needed */ }); }, 6000)?.unref?.();
+  return { relays, async carry(bytes, init) { carrier ||= (await nostrModule()).makeNostrCarrier({ relays }); return carrier.carry(bytes, init); } };
+}
+// The sealed fetch, made when it is first asked for
+const sealed = () => (made ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE.keeper, chainId: ROUTE.id, gateway: ROUTE.gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
   .catch((e) => { made = null; throw e; }));
 
 // fetch for a keeper's URLs. Off, it is fetch. On, a request to the route's service goes through a forwarder, and a request to any other
@@ -120,7 +129,7 @@ export const namesNote = (body) => callsOf(body).some((c) => {
 // the same, and a transaction's receipt or body (the person's own deposit or withdrawal, named by its hash)
 export const namesNoteOrTx = (body) => namesNote(body) || callsOf(body).some((c) => c.method === 'eth_getTransactionReceipt' || c.method === 'eth_getTransactionByHash');
 
-export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null } = {}) {
+export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
   let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
@@ -132,7 +141,7 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
     try {
       let timer;
       const r = await Promise.race([
-        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc`, { method: 'POST', body: init.body, signal: init.signal }),
+        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc${voice ? `?n=${voice}` : ''}`, { method: 'POST', body: init.body, signal: init.signal }),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a chain read')), RPC_WAIT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (r.status === 200) return r;
@@ -148,6 +157,8 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
 // A wallet's own reads (the connected account's balance, the simulation of its deposit, a transaction's receipt, a name it looks up) go to a gateway of their
 // own, sealed to its own key and carried by the same forwarders, and not to the relay: the relay sees a wallet's private side, this sees its public side, and no
 // one service sees both. Anything it cannot carry goes to the node the reader named, as rpcFetch does.
+// On the road the gateway picks the node, whatever url the reader names. A reader that compares answers gives each of its readers a `voice` (1 to 3): the gateway answers each from
+// nodes of its own.
 let walletMade = null;
 const walletSealed = () => (walletMade ||= sealedModule().then((m) => m.makeSealedFetch({ keeper: ROUTE.rpc.url, chainId: ROUTE.rpc.id, gateway: ROUTE.rpc.gateway, forwarders: ROUTE.forwarders }))
   .catch((e) => { walletMade = null; throw e; }));
@@ -220,7 +231,8 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   // the relay that completes a Starfish deposit box (server/starfish-move.mjs)
   // the Tide Pool's node (under /tide/, server/v2-node.mjs) and the relay that completes its deposit boxes (server/tide-move.mjs)
   ['GET', /^\/tide\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/tide\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/tide\/(spend|forced|address|register)$/],
-  ['GET', /^\/tide-move\/(quote(?:-[234])?|status\/[0-9a-f]{64})$/], ['POST', /^\/tide-move\/complete$/],
+  ['GET', /^\/tide-move\/(quote(?:-[234])?|owed-[1-4]\/0x[0-9a-f]{40}|status\/[0-9a-f]{64})$/], ['POST', /^\/tide-move\/complete$/],
+  ['GET', /^\/tide-move\/(exit-quote-[124]|exit\/0x[0-9a-f]{40})$/], ['POST', /^\/tide-move\/exit$/],
   ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
@@ -230,10 +242,8 @@ const notCarried = async (r) => r.status === 403 && (await r.clone().json().catc
 // The sealed fetch for a service the page reaches through its own gateway (ROUTE[name]: its url, id and key), made when first asked for and kept; a route that is built again after
 // setRouteEndpoints changes the forwarders is made anew.
 const routedMade = {};
-const routedSealed = (name) => (routedMade[name] ||= Promise.all([
-  sealedModule(),
-  ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
-]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
+const routedSealed = (name) => (routedMade[name] ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
   .catch((e) => { delete routedMade[name]; throw e; }));
 // fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
 // `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.

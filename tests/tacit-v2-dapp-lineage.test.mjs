@@ -50,3 +50,44 @@ test('a name under .wei is looked up by its namehash', async () => {
   assert.ok(seen.includes('0x4f896d4f' + id('pay.wei')));
   assert.ok(seen.includes('0x4f896d4f' + id('tacit.wei')));
 });
+
+// What crossRead gives for answers [{ host, word } | { host, failed }]: the most common answer, how many gave it, and who gave another (src/rpc.js).
+import { crossRead } from '../build/tacit-v2-dapp/src/rpc.js';
+const EVIL = '0x00000000000000000000000000000000000e7117';
+// endpoints by name: `lies` answers every call with the attacker's contract, `down` does not answer, the rest answer as the chain is
+const endpointsThat = ({ lies = [], down = [], home = G2 }) => async (url, init) => {
+  const host = new URL(url).host, { params: [{ to }] } = JSON.parse(init.body);
+  if (down.includes(host)) return { ok: false, status: 503, json: async () => ({}) };
+  const honest = [WNS, GNS].includes(to.toLowerCase()) ? home : to.toLowerCase();
+  return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, result: word(lies.includes(host) ? EVIL : honest) }) };
+};
+const three = ['https://first.example/', 'https://second.example/', 'https://third.example/'];
+const servedAt = (fetchImpl, { quorum = () => 2, endpoints = () => three } = {}) => {
+  const href = `https://${G2}.w4eth.io/`, u = new URL(href);
+  return makeLineage({ crossRead: (urls, m, p) => crossRead(urls, m, p, { fetchImpl }), endpoints, quorum, keccak: keccak_256, location: { hostname: u.hostname, protocol: u.protocol, href } }).done;
+};
+
+test('one endpoint cannot make the page point to another one: a lone answer, or one another endpoint contradicts, shows no newer version', async () => {
+  // honest: this version is the one tacit.wei names, no link
+  const honest = await servedAt(endpointsThat({}));
+  assert.deepEqual([honest.ok, honest.newer], [true, undefined]);
+  // the first endpoint lies and the two others answer: the two are believed
+  const outvoted = await servedAt(endpointsThat({ lies: ['first.example'] }));
+  assert.deepEqual([outvoted.ok, outvoted.newer], [true, undefined], 'two that agree outweigh one');
+  // two of four lie: no side has more, so nothing is taken
+  const four = [...three, 'https://fourth.example/'];
+  const split = await servedAt(endpointsThat({ lies: ['first.example', 'second.example'] }), { endpoints: () => four });
+  assert.deepEqual([split.ok, split.newer], [null, undefined], 'a split is no answer: no link, and sign-in asks first');
+  // the first endpoint lies and one of the others is down: 1 against 1
+  const tie = await servedAt(endpointsThat({ lies: ['first.example'], down: ['second.example'] }));
+  assert.deepEqual([tie.ok, tie.newer], [null, undefined]);
+  // the first endpoint lies and both others are down: its word alone
+  const alone = await servedAt(endpointsThat({ lies: ['first.example'], down: ['second.example', 'third.example'] }));
+  assert.deepEqual([alone.ok, alone.newer], [null, undefined], 'one endpoint alone never names a newer version');
+  // two honest endpoints and one down: enough
+  const two = await servedAt(endpointsThat({ down: ['third.example'] }));
+  assert.deepEqual([two.ok, two.newer], [true, undefined]);
+  // the reader's one node, trusted alone by their own choice
+  const own = await servedAt(endpointsThat({}), { quorum: () => 1, endpoints: () => ['https://mine.example/'] });
+  assert.equal(own.ok, true);
+});

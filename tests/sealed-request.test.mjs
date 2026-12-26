@@ -228,27 +228,40 @@ function batchGateway({ handler = (r) => ({ body: JSON.stringify({ path: r.path 
 }
 const sealedFetch = (g, extra = {}) => makeSealedFetch({ keeper: 'https://k.test', chainId: 'k', gateway: PUB, forwarders: ['https://f.test'], fetchImpl: g.f, now: () => T, batchMs: 40, ...extra });
 
-await check('reads made together share envelopes, each caller gets its own answer, and the first one is not held back', async () => {
+await check('reads made together share the first envelope and leave at once, and each caller gets its own answer', async () => {
   const g = batchGateway();
-  const sf = sealedFetch(g);
+  const sf = sealedFetch(g, { batchMs: 5000 });
   const paths = Array.from({ length: 24 }, (_, i) => `/${i % 3 ? '1' : '8453'}/evm-pool/keeper/${i % 2 ? 'quote' : 'events'}?n=${i}`);
   const t0 = Date.now();
-  const answers = await Promise.all(paths.map((p) => sf(`https://k.test${p}`).then((r) => r.json())));
+  // (asked in one turn, each a few promises deeper than the last, as a page's readers are)
+  const answers = await Promise.all(paths.map(async (p, i) => { for (let k = i % 5; k > 0; k--) await null; return sf(`https://k.test${p}`).then((r) => r.json()); }));
   assert.deepEqual(answers.map((a) => a.path), paths, 'every caller has the answer to its own request');
-  assert.ok(g.log.length <= 3, `${g.log.length} envelopes for 24 reads`);
-  assert.equal(g.log[0].requests.length, 1, 'the first read went out alone, at once');
-  assert.equal(g.log.reduce((a, e) => a + e.requests.length, 0), 24);
-  assert.ok(g.log.every((e) => e.requests.length <= 16), 'no envelope above maxBatch');
-  assert.ok(Date.now() - t0 < 400, 'and the wait behind it was bounded');
+  assert.deepEqual(g.log.map((e) => e.requests.length), [16, 8], 'the 24 reads went in two envelopes, the first one full');
+  assert.ok(Date.now() - t0 < 1000, `and nothing waited for the window (${Date.now() - t0} ms against 5000)`);
+});
+
+await check('a read asked while another is in flight waits for it, or for the window, and goes with the others waiting', async () => {
+  let let1; const held = new Promise((r) => { let1 = r; });
+  const g = batchGateway({ hold: async (rs) => { if (rs.some((r) => /first/.test(r.path))) await held; } });
+  const sf = sealedFetch(g, { batchMs: 60 });
+  const first = sf('https://k.test/1/evm-pool/keeper/first');
+  await new Promise((r) => setTimeout(r, 15));
+  const t0 = Date.now(), one = sf('https://k.test/1/evm-pool/keeper/a');
+  await new Promise((r) => setTimeout(r, 15));
+  const two = sf('https://k.test/1/evm-pool/keeper/b');
+  assert.equal((await one).status, 200); assert.equal((await two).status, 200);
+  assert.ok(Date.now() - t0 >= 45, 'they waited for the window while the first was out');
+  assert.deepEqual(g.log.map((e) => e.requests.length), [1, 2], 'and went together');
+  let1(); assert.equal((await first).status, 200);
 });
 
 await check('a read that follows another one waits for nothing, so a page after a page costs no more than it did', async () => {
   const g = batchGateway();
-  const sf = sealedFetch(g, { batchMs: 500 });
+  const sf = sealedFetch(g, { batchMs: 5000 });
   const t0 = Date.now();
   for (let i = 0; i < 12; i++) assert.equal((await sf(`https://k.test/1/evm-pool/keeper/events?from=${i}`)).status, 200);
   assert.equal(g.log.length, 12, 'one envelope each');
-  assert.ok(Date.now() - t0 < 400, `twelve in a row took ${Date.now() - t0} ms against a window of 500`);
+  assert.ok(Date.now() - t0 < 4000, `twelve in a row took ${Date.now() - t0} ms against a window of 5000 each`);
 });
 
 await check('a write goes alone and at once, and neither it nor a read held behind it waits for the other', async () => {
@@ -268,7 +281,7 @@ await check('a write goes alone and at once, and neither it nor a read held behi
 await check('a caller that gives up stops waiting alone, and the envelope goes without it', async () => {
   const g = batchGateway();
   const sf = sealedFetch(g, { batchMs: 60 });
-  const first = sf('https://k.test/1/evm-pool/keeper/head');   // leaves at once
+  const first = sf('https://k.test/1/evm-pool/keeper/head');
   const ctl = new AbortController();
   const quits = sf('https://k.test/1/evm-pool/keeper/quote', { signal: ctl.signal });
   const stays = sf('https://k.test/1/evm-pool/keeper/info');

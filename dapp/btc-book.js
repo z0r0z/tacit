@@ -103,9 +103,9 @@ export function parseAmount(text, decimals) {
   return v;
 }
 
-const NF = {};
-const NF_INT = { format: (v) => (NF.int ||= new Intl.NumberFormat('en-US')).format(v) };
-const NF_UNIT = [{ format: (v) => (NF.u0 ||= new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })).format(v) }, { format: (v) => (NF.u1 ||= new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(v) }, { format: (v) => (NF.u2 ||= new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 })).format(v) }];
+// Whole numbers and prices as Intl writes them in en-US, by hand: its first use reads the locale's data, tens of milliseconds of a phone's first draw (tests/trade-fmt.mjs holds these to it)
+const commas = (v) => String(v).replace(/\B(?=(?:\d{3})+$)/g, ',');
+const cut = (u, n) => { const s = String(Math.round(Number(`${u}e${n}`))).padStart(n + 1, '0'); return [commas(s.slice(0, -n)), s.slice(-n)]; };      // rounded half up at `n` decimals, by its shortest digits
 
 export function fmtAmount(base, decimals, maxFrac = decimals) {
   const a = toBig(base);
@@ -120,21 +120,21 @@ export function fmtAmount(base, decimals, maxFrac = decimals) {
     decimals = maxFrac;
   }
   const fracStr = decimals > 0 ? frac.toString().padStart(decimals, '0').replace(/0+$/, '') : '';
-  return (neg ? '-' : '') + NF_INT.format(whole) + (fracStr ? '.' + fracStr : '');
+  return (neg ? '-' : '') + commas(whole) + (fracStr ? '.' + fracStr : '');
 }
 
 export function fmtUnit(u) {
   if (u == null || !Number.isFinite(u)) return '—';
-  if (u >= 1000) return NF_UNIT[0].format(u);
-  if (u >= 10) return NF_UNIT[1].format(u);
-  if (u >= 1) return NF_UNIT[2].format(u);
+  if (u >= 1000) return commas(Math.round(u));
+  if (u >= 10) return cut(u, 2).join('.');
+  if (u >= 1) { const [w, f] = cut(u, 3), d = f.replace(/0+$/, ''); return d ? `${w}.${d}` : w; }
   if (u > 0) return Number(u.toPrecision(3)).toString();
   return '0';
 }
 
 export function fmtSats(n) {
   if (n == null || !Number.isFinite(n)) return '—';
-  return NF_INT.format(Math.round(n));
+  return commas(Math.round(n));
 }
 
 export function normalizeAsks(listings, ctx) {

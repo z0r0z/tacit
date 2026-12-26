@@ -1,4 +1,4 @@
-import { rpc } from '/trade/util.js?cb=9c8b4133';
+import { rpc } from '/trade/util.js?cb=d4b2bf29';
 
 const KEY = 'tacit-rewards-owed-v1', TTL = 10 * 60e3, API = 'https://api.tacit.finance', DUST = 10n ** 16n;
 // The points program's seasons, each paid by its own distributor (fixed here) and read from its own service: season 1's at the root of the API, season 2's behind /s2/.

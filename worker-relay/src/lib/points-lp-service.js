@@ -30,7 +30,7 @@
 //
 // deps: store, client (a viem public client), cfg (see below), fundingInputs() -> { heldWei, claimedWei, nextDay } | null, budgetFor(day),
 // graceSecs, nowSec, log, name ('' for the first campaign).
-//   cfg: { schedule, pools, pocketWei, endSec, reserveDays, minUsdWei, minSamples, exclude, fromBlock, usdc, ethUsdFeed, confirmations, chunk }
+//   cfg: { schedule, pools, pocketWei, endSec, reserveDays, minUsdWei, minSamples, exclude, stakedIn, tides, fromBlock, usdc, ethUsdFeed, confirmations, chunk }
 import { parseAbi, parseAbiItem } from 'viem';
 import { fundingStatus } from './points-funding.js';
 import { rateLimited } from './holding-scan.js';
@@ -39,6 +39,7 @@ import {
   classifyPool, streakOf, FARM_NAME,
 } from './points-lp.js';
 import { RECORD_VERSION, hashRecord } from './points-lp-record.js';
+import { createTide } from './points-tide-service.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const DEAD = '0x000000000000000000000000000000000000dead';
@@ -73,13 +74,15 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   const confirmations = cfg.confirmations ?? 12, chunk = cfg.chunk ?? 2000, budgetMs = cfg.budgetMs ?? 30_000;
   // Never paid: nobody's, the dead address, and the pools themselves. A contract that holds shares for others (a farm) is paid as one
   // holder unless it is listed in cfg.exclude.
-  const exclude = new Set([ZERO, DEAD, ...pools.map((p) => lower(p.pool)), ...(cfg.exclude ?? []).map(lower), ...(cfg.stakedIn ?? []).map((f) => lower(f.farm))]);
+  const exclude = new Set([ZERO, DEAD, ...pools.map((p) => lower(p.pool)), ...(cfg.exclude ?? []).map(lower), ...(cfg.stakedIn ?? []).map((f) => lower(f.farm)), ...(cfg.tides ?? []).flatMap((t) => [lower(t.wrapper), lower(t.tide)])]);
   // cfg.stakedIn: [{ pool, farm }]. The farm holds the pool's shares for those who staked them, and a staker is paid as if the shares were in
   // their own wallet. The farm's Staked and Withdrawn events are read beside the pool's transfers and stored as transfers between the farm and
   // the staker (a stake gives the shares back to the staker in the books, a withdrawal takes them away again), so the staker's lowest balance in a
   // day counts them whether they sit in the wallet or in the farm. The farm is listed in cfg.exclude as well: what is left on it is nobody's.
   const farmOf = new Map((cfg.stakedIn ?? []).map(({ pool, farm }) => [lower(pool), lower(farm)]));
   const db = store.db;
+  // cfg.tides: the Tide Pools that hold a pool's shares in a wrapper (parseLpTides). Their holders are paid as if the shares were in their own wallets too: see lib/points-tide.js.
+  const tides = enabled ? (cfg.tides ?? []).map((t) => createTide({ db, client, t, chunk, budgetMs, nowSec, log, blockTimes, transient: rateLimited })) : [];
   // The statements below are written for the first campaign's tables (lp_*); a farm's are the same under its own names.
   const named = (sql) => (name ? sql.replace(/\blp_/g, tables) : sql);
   if (enabled) {
@@ -233,6 +236,7 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
         }
       }
     }
+    for (const tide of tides) await tide.scan(safe, times, began);
   }
 
   // ── what a pool is worth ──
@@ -300,7 +304,7 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   };
 
   // Whether the day can be read for every pool yet: each pool's transfers read through the end of the day, and checked against the chain.
-  // 'wait' when not yet, 'ok', or 'skip' for a pool whose replay disagrees with the chain (it is not counted).
+  // 'wait' when not yet, 'ok', or 'skip' for a pool whose replay disagrees with the chain (it is not counted). The Tide Pools that hold shares are asked the same.
   function readiness(day) {
     const end = (day + 1) * DAY, out = new Map();
     let wait = false;
@@ -309,7 +313,8 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       if (!c || c.ts < end || c.verified == null) { wait = true; continue; }
       out.set(p, c.verified === 1 ? 'ok' : 'skip');
     }
-    return { wait, pools: out };
+    const held = new Map(tides.map((tide) => [tide, tide.state(day)]));
+    return { wait: wait || [...held.values()].includes('wait'), pools: out, tides: held };
   }
 
   // What the day pays: the day's credits for holding liquidity, and the opening bonuses now due. A day's figures are fixed once it has been read through its
@@ -338,13 +343,18 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
         ...(meta ? { quote: meta.quote, synthIs1: meta.synthIs1, quoteDec: meta.quoteDec } : {}),
         opener: q('SELECT address FROM lp_openers WHERE pool = ?').get(p)?.address ?? null,
         ...(c ? { cursor: { block: c.block, ts: c.ts, supply: c.supply } } : {}),
+        ...(farmOf.has(p) ? { farm: farmOf.get(p) } : {}),
       };
+      const inTides = tides.filter((tide) => tide.t.pool === p && ready.tides.get(tide) !== 'off');
+      if (inTides.length) rec.tides = inTides.map((tide) => tide.record(ready.tides.get(tide)));
       recPools.push(rec);
       if (ready.pools.get(p) !== 'ok') continue;
       const vps = valuePerShare(day, p);
       if (vps === null) { rec.status = 'few'; rec.samples = samplesOf(day, p); noteOnce(`few${day}${p}`, `lp day ${day}: ${p} has fewer than ${minSamples} readings of its value, its liquidity is not counted`); continue; }
       rec.vps = String(vps); rec.samples = samplesOf(day, p);
-      const held = new Map(), shares = dayMinimums(eventsOf(p, end), start, end, { batch: farmOf.has(p) });
+      const given = inTides.filter((tide) => ready.tides.get(tide) === 'ok').flatMap((tide) => tide.transfers(start, end));
+      const events = given.length ? [...eventsOf(p, end), ...given].sort((a, b) => a.ts - b.ts) : eventsOf(p, end);
+      const held = new Map(), shares = dayMinimums(events, start, end, { batch: farmOf.has(p) || given.length > 0 });
       for (const [address, s] of shares) held.set(address, (s * vps) / WAD);
       mins.set(p, held);
       for (const [address, valueUsdWei] of held) {
@@ -492,13 +502,18 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       pools: pools.map(({ pool, weightBps, spot }) => {
         const p = lower(pool), latest = q('SELECT day, hour, pool_usd, vps FROM lp_samples WHERE pool = ? ORDER BY day DESC, hour DESC LIMIT 1').get(p);
         const opener = q('SELECT address FROM lp_openers WHERE pool = ?').get(p)?.address ?? null;
-        let mine = null;
-        if (me && latest) mine = (BigInt(q('SELECT bal FROM lp_bal WHERE pool = ? AND address = ?').get(p, me)?.bal ?? 0) * BigInt(latest.vps)) / WAD;
+        const inTides = tides.filter((tide) => tide.t.pool === p), usd = (shares) => (latest ? (shares * BigInt(latest.vps)) / WAD : 0n);
+        let mine = null, mineTide = null;
+        if (me && latest) {
+          mineTide = usd(inTides.reduce((s, tide) => s + tide.sharesOf(me), 0n));
+          mine = usd(BigInt(q('SELECT bal FROM lp_bal WHERE pool = ? AND address = ?').get(p, me)?.bal ?? 0)) + mineTide;
+        }
         return {
           pool: p, weightBps: String(weightBps), ...(spot ? { spot: true } : {}), valueUsdWei: latest ? latest.pool_usd : null, sampledAt: latest ? latest.day * DAY + latest.hour * HOUR : null,
           replay: ((v) => (v === undefined ? 'unread' : v === null ? 'checking' : v === 1 ? 'ok' : 'mismatch'))(q('SELECT verified FROM lp_cursor WHERE pool = ?').get(p)?.verified),
           opened: !!opener, opener, openPaid: !!q('SELECT 1 FROM reward_adjustments WHERE id = ?').get(openId(p, prefix)),
-          ...(me ? { mineUsdWei: String(mine ?? 0n) } : {}),
+          ...(inTides.length ? { tides: inTides.map((tide) => { const { heldShares, countedShares, ...v } = tide.view(); return { ...v, fromDay: tide.t.fromDay, heldUsdWei: String(usd(heldShares)), countedUsdWei: String(usd(countedShares)) }; }) } : {}),
+          ...(me ? { mineUsdWei: String(mine ?? 0n), ...(inTides.length ? { mineTideUsdWei: String(mineTide ?? 0n) } : {}) } : {}),
         };
       }),
       today: { day, samples: q('SELECT COUNT(DISTINCT hour) AS n FROM lp_samples WHERE day = ?').get(day).n, hour: Math.floor((t % DAY) / HOUR) },
