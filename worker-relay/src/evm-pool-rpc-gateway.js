@@ -63,7 +63,10 @@ export function voiceNodes(urls, voice) {
 // A JSON-RPC request over a list of nodes, asked in the list's order: the first leads and the rest stand behind it. A node that does not answer (refused, timed out, 401, 403, 429, 5xx)
 // is asked last for REST_MS and then leads again; a log read never moves a node, for the nodes differ in the range and the history they take. A node's own error (a revert, a bad
 // parameter) is the answer, not a reason to ask the next (a log read is the exception again). → request(method, params)
-const REST_MS = 30_000;
+// The reads of one envelope are answered together and the page gives up on it after 6 s (dapp/private-route.js RPC_WAIT_MS), so a node that does not answer is left after QUICK_MS and
+// a read spends at most BUDGET_MS over all its nodes: a stuck node can fail its own group's vote, never the other votes beside it. A log read keeps `timeoutMs`.
+const REST_MS = 30_000, QUICK_MS = 2500, BUDGET_MS = 4000;
+const spent = (e) => e.code !== 3 && !/revert/i.test(e.message || '') && (e.code === -32005 || /usage limit|rate.?limit|too many requests|quota|current plan/i.test(e.message || ''));
 export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000, now = () => Date.now() } = {}) {
   const resting = new Map();   // url → until when it is asked last
   let id = 0;
@@ -72,10 +75,14 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
     const t = now(), up = urls.filter((u) => !(resting.get(u) > t));
     const rest = (url) => { if (method !== 'eth_getLogs') resting.set(url, now() + REST_MS); };
     for (const url of [...up, ...urls.filter((u) => !up.includes(u))]) {
+      const wait = method === 'eth_getLogs' ? timeoutMs : Math.min(QUICK_MS, t + BUDGET_MS - now());
+      if (wait <= 0) break;
       try {
-        const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
+        const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(wait) });
         if (!r.ok) { if ([401, 403, 429].includes(r.status) || r.status >= 500) rest(url); last = new Error(`HTTP ${r.status}`); continue; }
         const j = await r.json();
+        // (a node out of its allowance says so as an rpc error: that is no answer about the chain, so the next is asked and this one rests)
+        if (j.error && spent(j.error)) { rest(url); last = new Error(j.error.message || 'rpc error'); continue; }
         if (j.error) throw Object.assign(new Error(j.error.message || 'rpc error'), { code: j.error.code, data: j.error.data, answered: true, rpc: method !== 'eth_getLogs' });   // a log range one node refuses is another's to answer
         resting.delete(url);
         return j.result === undefined ? null : j.result;

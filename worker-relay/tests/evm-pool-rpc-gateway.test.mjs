@@ -60,6 +60,34 @@ await check('the first node leads: a log read another node had to answer moves n
   assert.deepEqual(await asked('eth_getBalance'), ['a.test']);
 });
 
+await check('a node that does not answer is left in time for the page, which gives up on a whole envelope after 6 s', async () => {
+  const hung = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+  const fetchImpl = async (url, init) => (url.includes('stuck') ? hung(init) : new Response(JSON.stringify({ id: JSON.parse(init.body).id, result: '0x1' })));
+  const awake = setInterval(() => {}, 1000);   // (an AbortSignal.timeout does not keep Node alive by itself)
+  const took = async (p) => { const t0 = Date.now(); await p; return Date.now() - t0; };
+  try {
+    const one = await took(makeNodeRequest(['https://stuck.test', 'https://ok.test'], { fetchImpl })('eth_call', [{}, 'latest']).then((r) => assert.equal(r, '0x1')));
+    assert.ok(one < 3500, `the next node answers: ${one} ms`);
+    const all = await took(assert.rejects(makeNodeRequest(['https://stuck.a.test', 'https://stuck.b.test', 'https://stuck.c.test'], { fetchImpl })('eth_call', [{}, 'latest'])));
+    assert.ok(all < 4800, `a group of stuck nodes gives up: ${all} ms`);
+  } finally { clearInterval(awake); }
+});
+
+await check('a node out of its allowance is passed over; a revert that speaks of a rate limit is still the answer', async () => {
+  const hits = [];
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    const error = url === 'https://spent.test' ? { code: -32001, message: "You've reached the usage limit for your current plan." }
+      : b.method === 'eth_estimateGas' ? { code: 3, message: 'execution reverted: rate limit', data: '0x08c379a0' } : null;
+    return new Response(JSON.stringify(error ? { id: b.id, error } : { id: b.id, result: '0x2' }));
+  };
+  const req = makeNodeRequest(['https://spent.test', 'https://ok.test'], { fetchImpl });
+  assert.equal(await req('eth_call', [{}, 'latest']), '0x2');
+  hits.length = 0; await req('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['ok.test'], 'it rests');
+  await assert.rejects(req('eth_estimateGas', [{}]), (e) => e.code === 3);
+});
+
 await check('the voices of a node list share no operator', () => {
   const list = ['https://node.tacit.finance/k/x/eth', 'https://rpc.one.test', 'https://two.test', 'https://tacit-node-gw.onrender.com/eth', 'https://fast.one.test', 'https://three.test'];
   const by = [1, 2, 3].map((v) => voiceNodes(list, v));
