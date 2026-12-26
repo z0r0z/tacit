@@ -6,8 +6,10 @@ const statuses = {
   stale: ['Status unknown', 'neutral'],
   unknown: ['Status unknown', 'neutral'],
 };
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-const fullDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+// (made when a date is first written: making one loads the browser's locale data, and most visits write none)
+let shortF, fullF;
+const shortDate = () => (shortF ||= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }));
+const fullDate = () => (fullF ||= new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
 
 function statusOf(item, inProgress) {
   if (!inProgress) return statuses[item.status] || ['View history', 'neutral'];
@@ -77,7 +79,7 @@ export function mountActivityPreview(root, { onOpen, controls, showHeading = tru
       status.dataset.tone = tone;
       date.hidden = !stamp;
       date.dateTime = stamp;
-      date.textContent = stamp ? (when.getFullYear() === new Date().getFullYear() ? shortDate : fullDate).format(when) : '';
+      date.textContent = stamp ? (when.getFullYear() === new Date().getFullYear() ? shortDate() : fullDate()).format(when) : '';
       if (item) button.setAttribute('aria-label', ['Open recent activity', title, word, date.textContent].filter(Boolean).join(', '));
       else button.removeAttribute('aria-label');
     },

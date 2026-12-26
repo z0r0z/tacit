@@ -70,3 +70,24 @@ test('a published address, or a refusal, is not lost to a leader that hangs', as
   assert.equal(refused.status, 400);
   assert.deepEqual(await refused.json(), { error: 'spent already' });
 });
+test('a leader that was not asked because its private route carried nothing: the answer says so, unless another leader answers', async () => {
+  const down = () => Promise.reject(Object.assign(new Error('The private route to the house leader is not answering, so nothing was sent.'), { routeDown: true }));
+  const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"payload":"00"}' };
+  // the one leader that is on
+  const seen = [];
+  const one = makeRouter({ onLeaders: () => [A], fetcher: (url) => { seen.push(url); return down(); } });
+  let r = await one('/spend', post);
+  assert.equal(r.status, 502);
+  assert.match((await r.json()).error, /private route to the house leader is not answering, so nothing was sent/);
+  assert.equal(seen.length, 1);
+  // a read: the same words
+  r = await one('/receipt/abc');
+  assert.match((await r.json()).error, /nothing was sent/);
+  // with a second leader that answers, its answer is the one given
+  const two = router({ 'a.example': down, 'b.example': async () => res(200, { status: 'queued' }) });
+  r = await two.route('/receipt/abc');
+  assert.equal(r.status, 200);
+  // and a leader that plainly did not answer is still "No leader answered."
+  const none = makeRouter({ onLeaders: () => [A], fetcher: () => Promise.reject(new Error('network')) });
+  assert.equal((await (await none('/receipt/abc')).json()).error, 'No leader answered.');
+});

@@ -26,7 +26,8 @@ function route(url) {
     location: { pathname: u.pathname, search: u.search, hash: u.hash, replace: (to) => { out.to = to; } },
     history: { replaceState: (_s, _t, to) => { out.replaced = to; } },
   };
-  vm.runInNewContext(ROUTE, { window, URLSearchParams });
+  const on = [], document = { addEventListener: (type, fn, capture) => on.push({ type, fn, capture }), documentElement: { dataset: {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, classList: { add() {}, remove() {}, contains: () => false, toggle() {} } } };
+  vm.runInNewContext(ROUTE, { window, document, URLSearchParams });
   return out;
 }
 const cases = [

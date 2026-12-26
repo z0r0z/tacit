@@ -93,3 +93,12 @@ test('a name that points nowhere, or that only one endpoint answers for, is refu
   T.configure({ readEach: async () => ['0x' + word(BigInt(OWNER)), '0x' + word(BigInt(OWNER) + 1n)] });
   await assert.rejects(T.resolveNameAddress('alice.wei'), /two Ethereum endpoints/);
 });
+
+test('the address a name points to is the one most endpoints give: two that agree are not taken over three that agree on another', async () => {
+  const mine = '0x' + word(BigInt(OWNER)), theirs = '0x' + word(BigInt('0x' + 'bad0'.repeat(10)));
+  T.configure({ quorum: () => 2, readEach: async () => [theirs, theirs, mine, mine, mine] });
+  assert.equal((await T.resolveNameAddress('pay.wei')).toLowerCase(), OWNER.toLowerCase());
+  // an even split is no answer
+  T.configure({ readEach: async () => [theirs, theirs, mine, mine] });
+  await assert.rejects(T.resolveNameAddress('pay.wei'), /could not be checked on two Ethereum endpoints/);
+});

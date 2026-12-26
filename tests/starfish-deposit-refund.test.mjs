@@ -12,23 +12,26 @@ const { document } = new JSDOM('<ul id="sfc-acts"></ul><main></main>').window;
 const fee = { assets: V2_ASSETS.map(a => ({ asset: a.id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000' })) };
 const S = { tab: 'deposit', root: {}, fee, asset: V2_ASSETS[1], rate: 10n ** 18n };
 let amount = 50000000000n;
-const { line, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
-  part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
+// the rows under the amount, as the page writes them: a name, its figure and the words behind the name, a row to a line
+const { rows, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
+  part('const lands =', 'const no =') + part('const pct =', 'function gainOf(') + part('const fmt =', 'function feeStop(') + ';({ rows: line, paintActs })', {
   S, VIRTUAL, V2_ASSETS, V2_CONTRACTS: { swapZap: true }, feeShown, formatValue, document, $: id => document.getElementById(id),
-  setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
+  setInterval() {}, WAIT: 'usual wait', yld: null, gainOf: () => null, typed: () => amount, available: () => null,
   zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null,
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
 });
+const line = () => { const got = rows(); return typeof got === 'string' ? got : got.map((r) => (typeof r === 'string' ? r : r.filter(Boolean).join(' | '))).join('\n'); };
 const root = document.querySelector('main');
 const ui = createV2Ui();
 ui.state.fee = fee;
 for (const asset of V2_ASSETS) {
   S.asset = ui.state.asset = asset;
-  assert.ok(line().startsWith(`≈ 498.151249 ${asset.symbol} private value\nValue shown after the 0.1% exit fee\nNode fee 0.1 ${asset.symbol}`));
+  assert.ok(line().startsWith(`You get | ≈ 498.1512 ${asset.symbol} private | Value shown after the 0.1% exit fee.\n`), line());
+  assert.ok(line().includes(`\nFee | 0.1 ${asset.symbol}\n`));
   assert.ok(line().includes(`unused ${asset.symbol} goes back to your Ethereum address as a refund or credit`));
   S.tab = 'receive';
-  assert.ok(line().startsWith(`≈ 498.151249 ${asset.symbol} private value before any relay tip`));
-  assert.match(line(), /Node fee 0\.1 /);
+  assert.ok(line().startsWith(`You get | ≈ 498.1512 ${asset.symbol} private | Value shown after the 0.1% exit fee, before any relay tip.`), line());
+  assert.match(line(), /\nFee \| 0\.1 /);
   S.tab = 'deposit';
   ui.render({ root });
   const text = root.querySelector('.v2-fee').textContent;
@@ -40,35 +43,35 @@ const tac = fee.assets[1];
 S.asset = V2_ASSETS[1];
 fee.assets[1] = { ...tac, tip: '20221212', depositFee: undefined };
 for (S.tab of ['deposit', 'receive']) {
-  assert.match(line(), /Node fee 0\.202 TAC\nUsual wait/);
+  assert.match(line(), /\nFee \| 0\.202 TAC\nLands in \| usual wait \| A block takes it in, usually within 40 minutes\./);
 }
 fee.assets[1] = tac;
 for (S.tab of ['deposit', 'receive']) {
   amount = 10035099n; // one share remains, but its exit value rounds down to zero
-  assert.match(line(), /^Amount too small to show a private balance/);
+  assert.match(line(), /^You get \| too small to show/);
   amount = 10035100n;
-  assert.match(line(), /^≈ 0\.00000001 TAC private value/);
+  assert.match(line(), /^You get \| ≈ 0\.00000001 TAC private/);
   amount = 10000000000n;
-  assert.match(line(), /^≈ 99\.550249 TAC/);
+  assert.match(line(), /^You get \| ≈ 99\.5502 TAC/);
   fee.assets[1] = { ...tac, shares: undefined };
-  assert.match(line(), /^Private value estimate unavailable/);
+  assert.match(line(), /^You get \| estimate unavailable/);
   fee.assets[1] = tac;
 }
 S.tab = 'receive';
 amount = 0n;
-assert.equal(line(), 'Node fee 0.1 TAC\nUsual wait');
+assert.equal(line(), 'Fee | 0.1 TAC\nLands in | usual wait | A block takes it in, usually within 40 minutes.');
 S.tab = 'deposit';
 amount = 500000000n;
 S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
 S.asset = V2_ASSETS[0];
 S.yield = true;
-assert.match(line(), /^≈ 3\.9 wstETH private value/);
+assert.match(line(), /^You get \| ≈ 3\.9 wstETH private/);
 assert.match(line(), /unused wstETH/);
 S.yield = false;
 amount = 50000000000n;
 S.asset = V2_ASSETS[1];
 S.swap = true;
-assert.match(line(), /500 TAC lands private\nfee 0.1 TAC, added on top\nUsual wait\nETH quote\n.*unused TAC/);
+assert.match(line(), /^You pay \| ETH quote\nAny change \| back to your wallet \| .*unused TAC goes back.*\nFee \| 0\.1 TAC, added on top\nLands in \| usual wait \| A block takes it in, usually within 40 minutes\. 500 TAC lands private\. If never picked up, it is returned in TAC after 7 days\./);
 S.swap = false;
 amount = 1n;
 assert.doesNotMatch(line(), /refund/);

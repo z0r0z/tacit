@@ -1,4 +1,4 @@
-// The first screen names the Tacit chain with its live yield: a chip in the row of live numbers under the tile, the same figure as TAC's page (the past 7 days' fees over today's pool,
+// The front page names the V1 chain with its live yield: one of the rows beside TAC, under the story, the same figure as TAC's page (the past 7 days' fees over today's pool,
 // compounded daily), read when the page is idle (from the API's newest rollup page, or a week of block pages from an API that does not send it) and kept for six hours. The page's own functions are cut out of front/main.js and run against a stubbed API.
 import { readFileSync } from 'node:fs';
 
@@ -25,7 +25,7 @@ function rig({ chain, headEth = null, cache = null, failAt = null, TACPon = fals
     fetch: async (url) => { log.fetches.push(url); if (failAt != null && log.fetches.length === failAt) throw new Error('down'); const m = /before=(\d+)/.exec(url), before = m ? Number(m[1]) : Infinity; const rows = chain.filter((b) => b.height < before).sort((x, y) => y.height - x.height).slice(0, 100); return { ok: true, json: async () => ({ rollup: rows, first: 1, kept: 1200, ...(apiYield !== undefined && !m ? { yield: apiYield } : {}) }) }; },
     requestIdleCallback: idle ? (fn) => { log.idle.push(fn); } : undefined, setTimeout: (fn, ms) => { log.timers.push([fn, ms]); },
   };
-  const names = Object.keys(env), fns = new Function(...names, `${code}; return { chainYieldOf, chainYieldLoad, chainYieldKick, chainChip, CHY };`)(...names.map((n) => env[n]));
+  const names = Object.keys(env), fns = new Function(...names, `${code}; return { chainYieldOf, chainYieldLoad, chainYieldKick, chainPct, CHY };`)(...names.map((n) => env[n]));
   return { ...fns, env, log, store };
 }
 
@@ -85,17 +85,15 @@ function rig({ chain, headEth = null, cache = null, failAt = null, TACPon = fals
   r = rig({ chain, idle: false }); r.chainYieldKick(); ok(r.log.timers.length === 1 && r.log.timers[0][1] === 2500, 'a browser with no idle callback waits 2.5 s');
 }
 
-// the chip
+// the figure
 {
-  const r = rig({ chain: mkChain(10) }), chip = (yld) => { r.env.TACP.yld = yld; return r.chainChip(); };
-  const c = chip({ young: false, apy: 0.0212 });
-  ok(c.s.includes('<b class="num">2.1%</b>') && c.s.includes('<small>APY</small>') && c.s.includes('href="/tac/#private"') && c.s.includes('<ico tk-tac>'), 'the chip says 2.1% APY, Tacit chain, and goes to TAC’s Stake tab');
-  ok(/not a promise/.test(c.s) && /past 7 days/.test(c.s), 'its hover says what the figure is, and that it is not a promise');
-  ok(chip({ young: false, apy: 0.0004 }).s.includes('<0.1%') && chip({ young: false, apy: 0.37 }).s.includes('>37%<'), 'a very small figure is under 0.1%, a large one is rounded');
-  ok(chip(null) === '' && chip({ young: true, apy: null, ppm: 5000 }) === '' && chip({ young: false, apy: 0 }) === '', 'no figure, a young chain, or a zero one: no chip');
+  const r = rig({ chain: mkChain(10) }), pct = (yld) => { r.env.TACP.yld = yld; return r.chainPct(); };
+  ok(pct({ young: false, apy: 0.0212 }) === '2.1', 'the figure is 2.1 for a yield of 2.12% a year');
+  ok(pct({ young: false, apy: 0.0004 }) === '<0.1' && pct({ young: false, apy: 0.37 }) === '37', 'a very small figure is under 0.1, a large one is rounded');
+  ok(pct(null) === '' && pct({ young: true, apy: null, ppm: 5000 }) === '' && pct({ young: false, apy: 0 }) === '', 'no figure, a young chain, or a zero one: no row');
 }
-ok(/const view = html`\$\{fmsGrp\('Tide Pool', tideChips\(\)\)\}\$\{fmsGrp\('TAC rollup v1', chainChip\(\)\)\}\$\{fmsGrp\('Precision pool', shown\.map\(/.test(src), 'the row is grouped by where the yield is earned and the two chains’ chips come first, before the farms');
-ok(/el\.classList\.toggle\('on', shown\.length > 0 \|\| !!chainChip\(\) \|\| !!view\.s\.includes\('fms-g'\)\)/.test(src), 'the row shows for the chip alone, or for the Starfish chips alone');
-ok(/FMS_SHOWN = chips\.filter\(\(c\) => !c\.off\);[\s\S]{0,200}fmsPaint\(\);/.test(src), 'the farms draw through the same function, so the chip is not lost when they load');
+const rows = src.slice(src.indexOf('function tacRows('), src.indexOf('function fmsPaint('));
+ok(/chain && \['\/tac\/#private', 'On the V1 chain'/.test(rows) && /past 7 days/.test(rows) && /not a promise/.test(rows), 'its row goes to TAC’s Stake tab, and its hover says what the figure is, and that it is not a promise');
+ok(/\['\/starfish\/\?asset=tac', 'In Starfish', by\.tac\?\.gain \?/.test(rows) && /\['\/tac\/tide\/', 'In the Tide Pool, with ETH', by\.taclp\?\.apr \?/.test(rows) && /farm && \['\/farm\/'/.test(rows), 'beside it, what TAC pays in Starfish and in the Tide Pool, rows that are always there and say what pays them until their figure is read, and in the farm, left out until it is');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

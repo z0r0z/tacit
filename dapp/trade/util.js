@@ -1,7 +1,7 @@
 
 import { hedgedRpc, shareReads } from '/trade/rpc.js';
 import { ETH_NODES } from '/eth-nodes.js';
-import { grp, sig, group } from '/trade/fmt.js?cb=172824e5';
+import { grp, sig, group } from '/trade/fmt.js?cb=5c0001b1';
 
 export const API = 'https://api.tacit.finance';
 export const RPCS = ETH_NODES;

@@ -77,7 +77,8 @@ const t = (name, fn) => test(name, async () => { try { await fn(); } catch (e) {
 const $ = (id) => document.getElementById(id);
 const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
-const settle = (ms = 900) => new Promise((r) => setTimeout(r, ms));
+// until the rows under the amount have their price and stand still: a busy machine takes longer than a fixed wait
+const settle = async () => { for (let was = null, k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 300)); const now = $('sfc-line').textContent; if (k > 1 && now === was && !/Getting the/.test(now)) return; was = now; } };
 const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 wm.configureV2Wallet({
   chainId: 1,
@@ -90,10 +91,10 @@ const TO = '0x' + 'ab'.repeat(20);
 
 // ───────────── zap in ─────────────
 
-t('USDe and BOLD are in the dropdown with their logos, and hidden while the zap is the zero address', () => {
+t('USDe and BOLD are ways to pay for DAI, with their logos, and hidden while the zap is the zero address', () => {
   globalThis.__tacitV2.contracts = { stableZap2: '0x' + '00'.repeat(20) };   // the page ships with the deployed address; this is the not-yet-deployed case
-  click(document.querySelector('[data-tab="withdraw"]'));
-  click(document.querySelector('[data-tab="deposit"]'));
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal(document.querySelector('[data-asset="usdc"]').hidden, false, 'DAI is chosen, so its other ways to pay show');
   for (const k of ['usde', 'bold']) {
     const b = document.querySelector(`[data-asset="${k}"]`);
     assert.ok(b, `${k} entry`);
@@ -115,7 +116,8 @@ t('with the zap set they show on Deposit of DAI, and the price comes from that z
   type('10');
   await settle();
   const text = document.body.textContent;
-  assert.match(text, /You pay at most 10\.\d+ USDe/);
+  assert.match(text, /You pay exactly 10 USDe/);
+  assert.match(text, /You get ≈ 9\.\d+ DAI private/);
   assert.match(text, /1 USDe ≈ 0\.99\d+ DAI/);
   assert.ok(asked.some((x) => x.to === ZAP2 && x.sel === '0x8f79306e' && x.data.slice(34, 74).toLowerCase() === USDE.slice(2)), 'the zap2 view was asked for USDe');
 });
@@ -125,7 +127,7 @@ t('BOLD is priced at its own rate, a little above a dollar', async () => {
   type('10');
   await settle();
   const text = document.body.textContent;
-  assert.match(text, /You pay at most (9\.\d+|10\.\d+) BOLD/);
+  assert.match(text, /You pay exactly 10 BOLD/);
   assert.match(text, /1 BOLD ≈ 1\.01\d+ DAI/);
 });
 
@@ -141,28 +143,29 @@ t('USDe beyond what its pool holds is refused with the way out, and BOLD (a deep
   assert.doesNotMatch(document.body.textContent, /pool holds little/);
 });
 
-t('leaving Deposit hides them again; an unset zap hides them from the picker', async () => {
+t('leaving Deposit takes the row away; an unset zap hides them from it', async () => {
   click(document.querySelector('[data-tab="withdraw"]'));
-  for (const k of ['usde', 'bold']) assert.equal(document.querySelector(`[data-asset="${k}"]`).hidden, true);
+  assert.equal($('sfc-pay').hidden, true);
   globalThis.__tacitV2.contracts = { stableZap2: '0x' + '00'.repeat(20) };
   click(document.querySelector('[data-tab="deposit"]'));
+  assert.equal($('sfc-pay').hidden, false);
   for (const k of ['usde', 'bold']) assert.equal(document.querySelector(`[data-asset="${k}"]`).hidden, true);
 });
 
 // ───────────── zap out ─────────────
 
-t('Withdraw offers Receive USDe and Receive BOLD, and prices them', async () => {
+t('Withdraw offers DAI as USDe and as BOLD, and prices them', async () => {
   click(document.querySelector('[data-tab="withdraw"]'));
   click(document.querySelector('[data-asset="dai"]'));
   for (const k of ['usde', 'bold']) assert.ok(document.querySelector(`[data-out="${k}"]`), `${k} out button`);
   click(document.querySelector('[data-out="usde"]'));
   type('30');
   await settle();
-  assert.match(document.body.textContent, /≈ 2\d\.\d+ USDe to that address/);
+  assert.match(document.body.textContent, /You get ≈ 2\d\.\d+ USDe/);
   click(document.querySelector('[data-out="bold"]'));
   type('1000');
   await settle();
-  assert.match(document.body.textContent, /≈ 9\d\d\.\d+ BOLD to that address/);
+  assert.match(document.body.textContent, /You get ≈ 9\d\d\.\d+ BOLD/);
   assert.match(document.body.textContent, /The swap is public/);
 });
 

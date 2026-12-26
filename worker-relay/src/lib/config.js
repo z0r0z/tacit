@@ -990,6 +990,8 @@ export const CFG = {
   pointsLpExclude: opt('POINTS_LP_EXCLUDE', ''),
   // A farm that holds a listed pool's shares for the people who staked them, `<pool>=<farm>,…`: stakers are paid as if the shares were in their wallets.
   pointsLpStakedIn: opt('POINTS_LP_STAKED_IN', ''),
+  // The Tide Pools that hold a listed pool's shares for the people who put them in, a JSON list (see lib/points-tide.js parseLpTides): they are paid the same way.
+  pointsLpTide: opt('POINTS_LP_TIDE', ''),
   pointsLpUsdc: opt('POINTS_LP_USDC', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'),
   pointsLpEthUsdFeed: opt('POINTS_LP_ETH_USD_FEED', '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419'),
   // The token pools' campaign (lib/points-tokpool.js): TAC for depositing into the private USDC, USDT and TAC pools, credited as ledger

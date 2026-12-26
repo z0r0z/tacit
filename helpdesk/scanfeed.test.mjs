@@ -162,5 +162,66 @@ f = mk(); const j3 = await f.next(); check('after a restart, files changed while
   check('a flush with nothing new writes nothing', readFileSync(results, 'utf8').trim().split('\n').length === 1);
   rmSync(d5, { recursive: true, force: true });
 }
+// The files of a commit are read with ONE git process, not one each: three hundred scripts were three hundred processes on the thread that answers every request
+// (twice: the windows, then the lens sites), long enough to fail the platform's health check each time a new commit was picked up.
+{
+  const d6 = mkdtempSync(path.join(tmpdir(), 'sft6-')), repo6 = path.join(d6, 'r'), bin = path.join(d6, 'bin'), calls = path.join(d6, 'git-calls.log');
+  mkdirSync(path.join(repo6, 'dapp'), { recursive: true }); mkdirSync(bin);
+  const g6 = (...a) => execFileSync('git', ['-C', repo6, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' });
+  g6('init', '-q', '-b', 'main');
+  const N = 300;   // more files than the cache used to hold (256)
+  for (let i = 0; i < N; i++) writeFileSync(path.join(repo6, `dapp/f${String(i).padStart(3, '0')}.js`), `// file ${i}\nconst v${i} = BigInt(${i}) * 10n ** 18n;\nexport const amount${i} = Number(v${i}) / 1e18;\n`);
+  const odd = '// caf\u00e9 \u2713 \u6f22\u5b57 \ud83d\ude80\nexport const label = "na\u00efve \u2192 ok";\nconst total = BigInt(1) + 2n;\n';
+  writeFileSync(path.join(repo6, 'dapp/unicode.js'), odd);
+  g6('add', '.'); g6('commit', '-qm', 'many');
+  // a `git` that writes down how it was called, ahead of the real one
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$@" >> "${calls}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const PATH0 = process.env.PATH; process.env.PATH = `${bin}:${PATH0}`;
+  try {
+    const mk6 = (extra = {}) => makeScanFeed({ repo: repo6, ref: 'main', inbox: path.join(d6, 'i.jsonl'), cursorFile: path.join(d6, 'c.json'), refreshMs: 0, lenses: true, ...extra });
+    const f6 = mk6();
+    // (the feed's own calls: the test's git, which names a user, is not counted)
+    const count = (re) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter((l) => re.test(l) && !l.includes('user.name=t')).length : 0);
+    const t0 = Date.now(); const n = f6.size(); const smp = f6.sample(); const ms = Date.now() - t0;
+    check(`${N + 1} files are windowed and their lens sites found (${n} windows) with no git show at all`, n >= N && !!smp && count(/ show /) === 0);
+    check('one git cat-file reads them all', count(/ cat-file --batch$/) === 1);
+    check(`and it is quick (${ms} ms)`, ms < 15000);
+    const head = g6('rev-parse', 'HEAD').trim();
+    check('a file read that way is byte for byte what git show gives, multi-byte characters and all', f6.source(head, 'dapp/unicode.js') === odd && f6.source(head, 'dapp/unicode.js') === g6('show', `${head}:dapp/unicode.js`) && f6.source(head, 'dapp/f000.js') === g6('show', `${head}:dapp/f000.js`) && f6.source(head, `dapp/f${N - 1}.js`) === g6('show', `${head}:dapp/f${N - 1}.js`));
+    check('every file is still in the cache after the build: reading the first and the last asks git for nothing', count(/ show /) === 0);
+    let threw = false; try { f6.source(head, 'dapp/none.js'); } catch { threw = true; }
+    check('a file that is not in the commit is refused as before', threw);
+    // a new commit: the changed file comes first, and the rebuild is one more read, not one per file
+    writeFileSync(path.join(repo6, 'dapp/f007.js'), `// file 7\nconst v7 = BigInt(7) * 10n ** 6n;\nexport const amount7 = Number(v7) / 1e6;\n`); g6('commit', '-qam', 'seven');
+    const before = { show: count(/ show /), cat: count(/ cat-file --batch$/) };
+    const j = await f6.next();
+    check('after a new commit the changed file is reviewed first', !!j && j.meta.commit === g6('rev-parse', 'HEAD').trim() && j.meta.file === 'dapp/f007.js');
+    check('and picking it up was one read of the files, no git show', count(/ cat-file --batch$/) === before.cat + 1 && count(/ show /) === before.show);
+  } finally { process.env.PATH = PATH0; rmSync(d6, { recursive: true, force: true }); }
+}
+// With fetch on, the fetch is waited for without holding the thread: a timer set before the ask fires while the ask is still waiting on git.
+{
+  const d7 = mkdtempSync(path.join(tmpdir(), 'sft7-')), origin = path.join(d7, 'o'), clone = path.join(d7, 'c'), bin = path.join(d7, 'bin');
+  mkdirSync(path.join(origin, 'dapp'), { recursive: true }); mkdirSync(bin);
+  const g7 = (...a) => execFileSync('git', ['-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' });
+  g7('init', '-q', '-b', 'main'); writeFileSync(path.join(origin, 'dapp/a.js'), body('a', 40)); g7('add', '.'); g7('commit', '-qm', 'one');
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  // a fetch that takes 600 ms, as one over a network does
+  writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *fetch*) sleep 0.6;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const PATH0 = process.env.PATH;
+  try {
+    const f7 = makeScanFeed({ repo: clone, ref: 'origin/main', inbox: path.join(d7, 'i.jsonl'), cursorFile: path.join(d7, 'c.json'), refreshMs: 0, fetch: true });
+    await f7.next();                                   // the first ask loads (a start, before the service listens)
+    process.env.PATH = `${bin}:${PATH0}`;
+    writeFileSync(path.join(origin, 'dapp/a.js'), body('a', 40).replace('a3 = 3', 'a3 = 33')); g7('commit', '-qam', 'two');
+    let ticks = 0; const iv = setInterval(() => { ticks++; }, 50);
+    const t0 = Date.now(); const first = f7.next(), second = f7.next();
+    const j2 = await second, tSecond = Date.now() - t0; const j1 = await first; clearInterval(iv);
+    check(`the thread is not held while git fetches: timers ran (${ticks}) and a second ask was answered meanwhile (${tSecond} ms)`, ticks >= 5 && tSecond < 400 && !!j2);
+    check('the ask that began the fetch sees the new commit when it is in', !!j1 && j1.meta.commit === g7('rev-parse', 'HEAD').trim());
+  } finally { process.env.PATH = PATH0; rmSync(d7, { recursive: true, force: true }); }
+}
 rmSync(d, { recursive: true, force: true });
 console.log(fails ? `${fails} scanfeed test(s) failed` : 'scanfeed: all tests passed'); process.exit(fails ? 1 : 0);

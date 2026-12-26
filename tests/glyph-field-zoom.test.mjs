@@ -36,12 +36,12 @@ for (const [vw, vh, dsf] of [[1470, 920, 2], [2940, 1840, 1], [4400, 2760, 0.67]
   const m = await page.evaluate(() => {
     const c = document.querySelector('canvas.gx-field'), x = c.getContext('2d'), W = c.width, H = c.height;
     const mean = (x0, y0, w, h) => { const d = x.getImageData(Math.floor(x0), Math.floor(y0), Math.floor(w), Math.floor(h)).data; let s = 0; for (let i = 3; i < d.length; i += 4) s += d[i]; return s / (d.length / 4); };
-    return [mean(0, H * 0.05, W * 0.15, H * 0.3), mean(0, H * 0.82, W * 0.15, H * 0.15), mean(W * 0.85, H * 0.05, W * 0.12, H * 0.3)];
+    return [mean(0, H * 0.05, W * 0.15, H * 0.3), mean(0, H * 0.82, W * 0.15, H * 0.15), mean(W * 0.85, H * 0.82, W * 0.12, H * 0.15)];
   });
   const ratio = Math.max(...m) / Math.max(0.05, Math.min(...m));
   const good = ratio < 4;
   if (!good) fails++;
-  console.log(`${good ? '  ok  ' : 'FAIL  '} ratio ${dsf}: the top left, bottom left and far right are as dense as each other (${m.map((v) => v.toFixed(2)).join(', ')}; ${ratio.toFixed(1)}x apart)`);
+  console.log(`${good ? '  ok  ' : 'FAIL  '} ratio ${dsf}: the top left, bottom left and bottom right are as dense as each other (${m.map((v) => v.toFixed(2)).join(', ')}; ${ratio.toFixed(1)}x apart)`);
   await ctx.close();
 }
 await b.close();

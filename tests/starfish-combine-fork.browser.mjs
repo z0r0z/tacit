@@ -6,6 +6,7 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 const K = await import(process.env.WK_LIB);
 const { out } = K;
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -45,6 +46,7 @@ try {
   await ctx.route((u) => u.host === 'api.tacit.finance' && u.pathname.startsWith('/v2-beta'), relay('leader'));
   await ctx.route((u) => ['tacit-node-gw.onrender.com', 'ethereum-rpc.publicnode.com', 'rpc.mevblocker.io'].includes(u.host), relay('rpc'));
   await ctx.addInitScript(() => { (globalThis.__tacitV2 ||= {}).routeFetch = (u, i) => fetch(u, i); });
+  await answerAsks(page, { accept: true, onText: (t) => S.dialogs.push(t.replace(/\s+/g, ' ')) });   // the page asks on its own sheet (ask.js): its words are kept with the browser's boxes
   await page.goto(pageUrl);
   const txt = async (sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
   const goText = () => txt('#sfc-go');
@@ -72,10 +74,12 @@ try {
   };
   const noteLine = async () => ({ bal: await txt('#sfc-bal'), combine: (await page.$('#sfc-combine:not([hidden])')) ? await txt('#sfc-combine') : '(hidden)' });
   const four = await refresh(async () => /4 notes/.test(await txt('#sfc-bal')));
+  check('where nothing is spent, the control is not shown', (await noteLine()).combine === '(hidden)');
+  await page.click('[data-tab="withdraw"]');
   const before = await noteLine();
   out(`[${el()}] BEFORE`, before);
   check('the card shows 4 notes next to the balance', four && /4 notes/.test(before.bal), before.bal);
-  check('the quiet control is shown with the split', /4 ETH notes: .*\+ 1 smaller\. One payment uses up to two\.\s*Combine notes$/.test(before.combine), before.combine);
+  check('on Withdraw the quiet control is shown with the split', /4 ETH notes: .*\+ 1 smaller\. One payment uses up to two\.\s*Combine notes$/.test(before.combine), before.combine);
   await page.screenshot({ path: K.W + '/combine-before.png', fullPage: true });
   const num = (s) => Number((s.match(/([\d.]+)\s*ETH/) || [])[1]);
   const balBefore = num(before.bal);
