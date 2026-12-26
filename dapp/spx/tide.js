@@ -9,9 +9,9 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=417ff54f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=f214914c';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=699770c1';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -51,7 +51,8 @@ const MAINNET = {
     3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d',
       lpZap: '0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb' },   // slot 3's LpDepositZap (12-24, verified): BOLD by its own permit; the slot's token is BOLD itself
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, tokenPlaces: 2, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
-      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpPerUnit: 10n ** 11n, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpPerUnit: 10n ** 11n, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5',
+      farm: '0x0000003bf4ba0b21f5e0d35119b337f4d4cf82e0' },   // the TAC/ETH farm this LP was staked in: only the staker can take it out, so the panel does it from their wallet before the deposit
   },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
@@ -378,6 +379,29 @@ async function relayQuote(id = TIDE.asset) {
 async function relayOwed(id, box) {
   try { const r = await relayFetch(`/owed-${Number(id)}/${lc(box)}`); return r.ok && (await r.json())?.owed === true; } catch { return false; }
 }
+// ---- private exits the relay settles (server/tide-exit.mjs): the page names the relay in the box's terms and hands them over, so the reader's account sends nothing
+/// The tip the relay asks now to settle an exit of slot `id`, in that slot's token. -> { relay, tip }. Throws when it takes none just now.
+export async function exitQuote(id) {
+  if (!TIDE.relay) throw said('This page names no relay.');
+  const r = await relayFetch(`/exit-quote-${Number(id)}`), j = await r.json().catch(() => null);
+  if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking exits just now.');
+  if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
+  return { relay: lc(j.relay), tip: BigInt(j.tip) };
+}
+/// Hands an exit's terms (as its record keeps them) to the relay, which settles its box once the exit lands. Asked again freely: the box is the terms'. -> { box, state, why?, txHash? }
+export async function exitSubmit(slot, terms) {
+  const r = await relayFetch('/exit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot: Number(slot), terms }) }), j = await r.json().catch(() => null);
+  if (!r.ok || !j?.state) throw said(j?.error ? `The relay answered: ${j.error}` : 'The relay is not answering just now.');
+  return j;
+}
+/// What the relay says of an exit's box; null when it holds none (it is then handed over again).
+export async function exitStatus(box) {
+  const r = await relayFetch(`/exit/${lc(box)}`);
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.state) throw said('The relay is not answering just now.');
+  return j;
+}
 /// Whether a move from V1 can be finished now, asked before its first step (V1 withdrawals into a box cannot be undone): the relay answers with a quote (or this
 /// deployment names none, and the reader's own wallet sends the last step), and the Tide Pool's node answers. Both through the private route. -> { relay, node }
 export async function moveReady() {
@@ -405,7 +429,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7f3be9ed')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=d7ae5743')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true, voice: i + 1 })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;

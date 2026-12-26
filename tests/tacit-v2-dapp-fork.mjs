@@ -168,9 +168,11 @@ await ctx.route('**/*', async (route) => {
   if (RPC_HOSTS.has(u.host)) {
     const body = JSON.parse(req.postData() || '{}');
     // The ETH price (zQuoter) is a read that walks many pools; a cold fork fetches every slot one by one and did not answer in 15 minutes. That one read goes to our real node
-    // instead (same chain, same moment); the swap itself, the zap and every transaction still run on the fork.
-    const upstream = async (b) => { const r = await fetch(FORK_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: b.id, method: b.method, params: b.params }) }); return r.json(); };
-    const one = async (b) => { if (b.method === 'eth_call' && String(b.params?.[0]?.to || '').toLowerCase() === QUOTER) return upstream(b); try { return { jsonrpc: '2.0', id: b.id, result: await rpc(b.method, b.params) }; } catch (e) { return { jsonrpc: '2.0', id: b.id, error: { code: -32000, message: String(e.message) } }; } };
+    // instead (same chain), asked at the block the fork was made at: a price read at the node's own latest block is minutes ahead of the fork, and when ETH
+    // moved in between by more than the swap's room (0.3%) the fork refused the swap (seen: 0.415% in eight blocks). The swap itself, the zap and every
+    // transaction still run on the fork.
+    const upstream = async (b) => { const r = await fetch(FORK_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: b.id, method: b.method, params: [b.params[0], '0x' + forkBlock.toString(16), ...b.params.slice(2)] }) }); return r.json(); };
+    const one = async (b) => { if (b.method === 'eth_call' && String(b.params?.[0]?.to || '').toLowerCase() === QUOTER) return upstream(b); if (log.noLogs && b.method === 'eth_getLogs') return { jsonrpc: '2.0', id: b.id, error: { code: -32000, message: 'the test serves nothing here just now' } }; try { return { jsonrpc: '2.0', id: b.id, result: await rpc(b.method, b.params) }; } catch (e) { return { jsonrpc: '2.0', id: b.id, error: { code: -32000, message: String(e.message) } }; } };
     const out = Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body);
     return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(out) });
   }
@@ -340,6 +342,8 @@ if (PATHS) {
     leader.mode = 'refuse';
     let t = '';
     const refused = await until(async () => { await page.click('[data-v2-refresh]').catch(() => {}); t = await whole(); return /refused by the stand-in leader|The leader did not accept|refused/i.test(t) && /safe on Ethereum/.test(t) && await page.locator('#card [data-v2-force]').count() === 1; }, 300000);
+    // (when the card never says so: what the wallet holds about each waiting spend, without its bytes)
+    if (!refused) console.log('   waiting spends as stored:', JSON.stringify(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tacit-v2-pending:')).flatMap((k) => { try { return JSON.parse(localStorage.getItem(k)).map(({ payload, reclaim, ...x }) => ({ ...x, id: String(x.id).slice(0, 10) })); } catch { return []; } })).catch((e) => String(e))).slice(0, 6000), '\n   card alone:', (await card()).slice(0, 700));
     const at = t.search(/refused by the stand-in leader|The leader did not accept|refused/i);
     console.log('-- taken, paid, then refused | card:', t.slice(Math.max(0, at - 200), at + 500));
     check('Taken then refused: the card says the leader refused it and that the deposit is safe on Ethereum, and offers "Send it yourself"', refused && /safe on Ethereum/.test(t), t.slice(Math.max(0, at - 100), at + 200));
@@ -680,7 +684,15 @@ try {
   for (let i = 0; i < rowsNow && dai < 0; i++) if (/ DAI deposited/.test((await page.locator('[data-held]').nth(i).locator('xpath=..').textContent()) || '')) dai = i;
   if (dai >= 0) {
     const daiBefore = await balanceOf(TOKENS.dai, address);
-    const two = await takeBack(dai);
+    // this time the endpoints serve no logs once the take-back is out, so the look that follows it fails: the list must stay, less the deposit given back
+    const sentAt = log.sent.length, off = setInterval(() => { if (log.sent.length > sentAt) log.noLogs = true; }, 50);
+    let two;
+    try { two = await takeBack(dai); } finally { clearInterval(off); }
+    const kept = await page.locator('[data-held]').count();
+    log.noLogs = false;
+    check('Held deposit (DAI): when the look after a take-back fails, the other deposits stay listed and the one given back is gone', /Taken back:/.test(two.said) && kept === two.rows - 1 && kept > 0, `${kept} of ${two.rows} rows left`);
+    const fresh = await look();
+    check('Held deposit (DAI): a fresh look finds the same deposits', fresh.rows === kept, `${fresh.rows} found`);
     const got = (await balanceOf(TOKENS.dai, address)) - daiBefore;
     check('Held deposit (DAI): one reclaim naming this wallet, and exactly the deposited DAI comes back to it', two.sent === 1 && String(two.tx.data).startsWith('0x1daa57fb') && word(two.d, 4) === BigInt(address) && word(two.d, 0) === 3n && got === word(two.d, 2) * 10n ** 10n && got > 0n && /Taken back:/.test(two.said), `back ${Number(got) / 1e18} DAI | ${two.said.slice(-120)}`);
   }

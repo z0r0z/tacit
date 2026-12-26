@@ -1,8 +1,8 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=d4b2bf29';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=c2efde8a';
 
-const BTC_MODULE = '/trade/btc.js?cb=bb96b783';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=28180787';
+const BTC_MODULE = '/trade/btc.js?cb=d3b8dae2';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=413eb354';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;

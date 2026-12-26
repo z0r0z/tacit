@@ -10,7 +10,7 @@ import { createV2Ui, formatValue, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wa
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js';
 import { askPhrase } from './phrase.js';
 import { makeLineage } from './lineage.js';
-import { jsonRpc, crossRead, onlyBacking, agreedRead } from './rpc.js';
+import { jsonRpc, crossRead, backedRead, agreedRead, ask, roll } from './rpc.js';
 import { readRegistry } from './registry.js';
 import { HOUSE, goodLeader, cleanLeaders, makeRouter } from './leaders.js';
 import { mountApp } from './app.js';
@@ -109,17 +109,18 @@ const REACHED = 'Another page on this site opened this one and can reach into it
 // the page's own endpoints and the ones the user typed are trusted: the registry's can add a witness, never make up a quorum alone.
 // With every endpoint one the user typed, one is enough (the badge says so).
 const trustedRpcs = () => new Set(settings.rpcs);
-// Each endpoint's answer to one call, for the wallet's own count (an escrow or a rate only the registry's endpoints name is never taken)
-async function readEach(to, data) {
-  const urls = endpoints();
-  const got = await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_call', callData(to, data))));
-  return onlyBacking(urls, trustedRpcs(), got.map((r) => (r.status === 'fulfilled' ? r.value : null)));
-}
+// Each endpoint's answer to one call, for the wallet's own count (an escrow or a rate only the registry's endpoints name is never taken).
+// Every endpoint of the page's own list, or the reader's, is waited for; the registry's only while their answer could still count (rpc.js `backedRead`).
+const readEach = (to, data) => backedRead(endpoints(), trustedRpcs(), 'eth_call', callData(to, data));
 // One endpoint is enough with the page's own list (Tacit's node, or a public fallback when it is down; another answer from any of them still stops
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
 const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
 const solo = () => !settings.own || ownSolo();
-const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h), minGapMs: 4000 });
+// (a first visit reads the chain's whole history in ranges of blocks: eight ranges are asked for at a time, since Tacit's node answers seven at once in the
+// time it takes for one, and a second endpoint is asked for a range only when the first is clearly late, so the same blocks are not fetched twice)
+const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onPin: (p) => globalThis.__tacitApp?.pinned?.(p), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h), minGapMs: 4000, concurrency: 8, hedgeMs: 3500 });
+// the chain is read from the first moment (the badge, the wallet's scan and the card each wait for this one read): nothing else has to ask for it first
+chain.refresh().catch(() => {});
 
 // Logs for the wallet's own check of each block against the chain's record. Only Published logs two endpoints served alike are handed out; a
 // height not held yet is refused, never read from one endpoint alone.
@@ -146,6 +147,31 @@ const leaderFetch = makeHouseFetch({
 });
 const route = makeRouter({ onLeaders, fetcher: leaderFetch });
 let readOnce = false;   // the chain was read whole, without a fault, at least once on this visit
+// The chain's height as this page read it, for the wallet's scan: { height }, with `syncing` while it is not read yet.
+async function chainState() {
+  const synced = chain.refresh();
+  let read = false; synced.then(() => { read = true; if (!chain.status().error) readOnce = true; });
+  await Promise.race([synced, new Promise((ok) => setTimeout(ok, 2500))]);
+  const height = chain.height();
+  // the wallet scans to `height`: while the chain is still being read (or has not been read at all), it is told so and waits, rather than scanning the
+  // blocks it has been given so far and showing a balance of 0 for the ones it has not (a cold page takes several seconds to read them all)
+  // (once the chain has been read whole on this visit, a later read that is only slow, one endpoint hanging, does not send the wallet back to waiting: it scans to
+  // the height already checked, and further at its next read)
+  const unread = !(read || readOnce) || (height === 0 && !!chain.status().error);
+  return { height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) };
+}
+// The leader's own state (its fees' room, its queue, when it builds next), over the route. Asks made at the same moment share one request: the card and a deposit
+// being built each ask, and each one is a round trip through a forwarder.
+let leaderAsk = null;
+function leaderState(rel) {
+  if (!onLeaders().length) return Promise.resolve(null);
+  if (leaderAsk?.rel === rel) return leaderAsk.run;
+  const run = route(rel, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const mine = leaderAsk = { rel, run };
+  const done = () => { if (leaderAsk === mine) leaderAsk = null; };
+  run.then(done, done);
+  return run;
+}
 globalThis.__tacitV2.routeFetch = async (url, init) => {
   const full = String(url);
   if (!full.startsWith(V2_NODE_URL)) throw new Error('This page only talks to the Starfish nodes you set.');
@@ -159,19 +185,10 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
   if (path === '/state') {
     // the wallet scans to the height two endpoints agree on at a pinned Ethereum block, and no higher (a leader's own count is not taken).
     // The read of the chain goes on in the background: the leader's fees and room show at once, and the wallet scans further at its next read.
-    const synced = chain.refresh();
-    let read = false; synced.then(() => { read = true; if (!chain.status().error) readOnce = true; });
-    await Promise.race([synced, new Promise((ok) => setTimeout(ok, 2500))]);
-    const height = chain.height();
-    const held = onLeaders().length ? await route(rel, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
-    // the wallet scans to `height`: while the chain is still being read (or has not been read at all), it is told so and waits, rather than scanning the
-    // blocks it has been given so far and showing a balance of 0 for the ones it has not (a cold page takes several seconds to read them all)
-    // (once the chain has been read whole on this visit, a later read that is only slow, one endpoint hanging, does not send the wallet back to waiting: it scans to
-    // the height already checked, and further at its next read)
-    const unread = !(read || readOnce) || (height === 0 && !!chain.status().error);
+    const [mine, held] = await Promise.all([chainState(), leaderState(rel)]);
     // (whether the chain has been read is this page's to say, of its own reading: a leader's `syncing` or `retryMs` is not passed on, so a leader cannot hold the scan)
     const { syncing: _s, retryMs: _r, ...shown } = held && typeof held === 'object' && !Array.isArray(held) ? held : {};
-    return json({ ...shown, height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) });
+    return json({ ...shown, ...mine });
   }
   return route(rel, init);
 };
@@ -279,14 +296,20 @@ async function sendTx({ to, data, value = 0n }) {
 }
 // A receipt asked of every trusted endpoint (not the registry's): mined if any shows it mined; refused only when two show it refused and none mined
 // (one endpoint alone is not believed).
-async function receiptVote(hash) {
-  const urls = [...trustedRpcs()];
-  const got = (await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
-  const mined = got.find((r) => r.status === '0x1');
-  if (mined) return { state: 'mined', receipt: mined };
-  const refused = got.filter((r) => r.status !== '0x1');
-  if (refused.length >= Math.min(2, urls.length)) return { state: 'reverted', receipt: refused[0] };
-  return { state: null };
+// (the first endpoint that shows it mined answers at once: the others are not waited for)
+function receiptVote(hash) {
+  const urls = [...trustedRpcs()], heard = roll(urls.length);
+  return new Promise((done) => {
+    const refused = [];
+    let left = urls.length;
+    if (!left) return done({ state: null });
+    // (an endpoint that is slow is given up on early once two others have answered, so one that is silent does not hold each look for its whole time)
+    for (const [i, u] of urls.entries()) ask(u, 'eth_getTransactionReceipt', [hash], { enough: heard.enough(i) }).then((r) => { heard.said(i); return r; }, () => null).then((r) => {
+      if (r?.status === '0x1') return done({ state: 'mined', receipt: r });
+      if (r) refused.push(r);
+      if (!--left) done(refused.length >= Math.min(2, urls.length) ? { state: 'reverted', receipt: refused[0] } : { state: null });
+    });
+  });
 }
 async function waitTx(hash) {
   for (let i = 0; i < 150; i++) {
@@ -309,6 +332,8 @@ configureV2Wallet({
   keccak: keccak_256,
   read,
   readEach,
+  // the scan's height is this page's own reading of the chain: the leader is not asked for it (its state is asked for by the card, for what it shows)
+  scanState: chainState,
   // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
   quorum: () => (ownSolo() ? 1 : 2),
   // What the emergency exit stands on (whether the chain is frozen, when a commitment was made, a settled block's time, whether an exit already paid): each asked
@@ -452,6 +477,8 @@ function deviceData() {
   return { keys, open, count: open.reduce((n, k) => n + unfinished(k), 0) };
 }
 function clearDevice(all) {
+  // (the wallet writes the blocks it scanned a moment after its scan answers: one still waiting is not written after this)
+  configureV2Wallet({ keepNothing: true });
   const ls = globalThis.localStorage, { keys } = deviceData();
   // (your endpoints and leaders are this page's settings, not the account's: clearing an account leaves them, as Settings → Reset removes them)
   for (const k of keys) if (k !== STORE && (all || !KEEPERS.test(k))) ls.removeItem(k);

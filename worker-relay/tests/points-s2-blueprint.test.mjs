@@ -26,6 +26,7 @@ test('the block is its own service: its own disk and database, no shared secrets
   assert.equal(S2.env.POINTS_DB_PATH, '/var/lib/tacit-points-s2/points.db');
   assert.notEqual(S2.env.POINTS_DB_PATH, S1.env.POINTS_DB_PATH ?? '/var/lib/tacit-points/points.db');
   assert.ok(!/^\s*- fromGroup:/m.test(block), 'a group of the relay\'s secrets is not mounted on a public service');
+  assert.ok(/^ {4}plan: standard$/m.test(text.slice(...serviceRange(text, 'tacit-points'))), 'season 1 runs on the larger plan: a sync must not take it back');
   assert.ok(/autoDeploy: false/.test(block) && /plan: starter/.test(block) && /dockerCommand: node src\/points-indexer\.js/.test(block));
   assert.equal(new Set(S2.keys).size, S2.keys.length, 'a name is declared twice');
 });
@@ -78,7 +79,7 @@ test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pock
   assert.ok(!/20751:|20781:|20789:|20754:|20782:daily|20799:daily/.test(Object.values(DECIDED).join(';')));
   for (const k of ['POINTS_LP_POOLS', 'POINTS_LP_FROM_BLOCK']) assert.ok(S2.dashboard.includes(k), `${k} is copied from tacit-points' dashboard`);
   assert.ok(S2.env.POINTS_MINE_FEED.split(',').length === 4 && S2.env.POINTS_CEREMONY_FEED.split(',').length === 3, 'the feeds are carried');
-  assert.equal(S2.env.POINTS_LP_EXCLUDE, '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', 'the old farm contract holds staked shares and is not paid as a holder');
+  assert.deepEqual(S2.env.POINTS_LP_EXCLUDE.split(','), ['0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', '0x0000000Ca78696Ca0B994dB9DeF34da83b3a5DF0'], 'the old farm and the Tide Pool\'s wrapper hold shares for others and are not paid as holders');
   // every TODO(z) marks a setting that has no value here
   const lines = block.split('\n');
   lines.forEach((l, i) => {

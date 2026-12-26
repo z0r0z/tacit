@@ -315,6 +315,108 @@ test('screen reader basics: one page heading, the leader field named, a confirm 
   } finally { await ctx.close(); }
 });
 
+test('layout: the pool total stands beside the badge; signed in, the account sits beside the card on a wide screen and under it on a narrow one', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(PAGE_URL);
+    const box = (sel) => page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, w: r.width }; }, sel);
+    const shown = (sel) => page.evaluate((q) => getComputedStyle(document.querySelector(q)).display !== 'none', sel);
+    const wide = () => page.evaluate(() => document.scrollingElement.scrollWidth - document.documentElement.clientWidth);
+    // signed out: one centred column, no account panel, and the coin tiles right under the tabs (no empty line kept for a total)
+    assert.equal(await shown('#p-activity'), false, 'no account panel while signed out');
+    const out = { main: await box('#main'), tabs: await box('#tabs'), tiles: await box('#card .v2-assets') };
+    assert.ok(Math.abs(out.main.x + out.main.w / 2 - 640) <= 2, `the card is centred: ${JSON.stringify(out.main)}`);
+    assert.ok(out.tiles.y - out.tabs.bottom <= 24, `the tiles follow the tabs: ${out.tiles.y - out.tabs.bottom} px between them`);
+    assert.equal(await page.locator('.tvl-total').count(), 0);
+    // the pool total is read at the Ethereum block the chain reader agreed on, and stands beside the badge whether or not anyone is signed in
+    await page.waitForFunction(() => /^\$[\d.,]+[kMB]? in the pool$/.test(document.querySelector('#pool')?.textContent || ''), null, { timeout: 90000 });
+    assert.equal(await shown('#pool'), true);
+    const badge = await box('#vbadge'), pool = await box('#pool');
+    assert.ok(pool.x > badge.right && Math.abs((pool.y + pool.bottom) / 2 - (badge.y + badge.bottom) / 2) <= 3, 'on the badge\'s line, to its right');
+    assert.match(await page.getAttribute('#pool', 'title'), /read from Ethereum at block [\d,]+/);
+    const tile = await page.evaluate(() => [...document.querySelectorAll('#card [data-v2-asset]')].map((b) => [b.querySelector('small.tvl')?.textContent || '', b.title]));
+    assert.equal(tile.length, 4);
+    for (const [held, title] of tile) { assert.match(held, /^[\d.,]+[kMB]?$/); assert.match(title, /^In the pool: /); }
+    // signed in on a wide screen: two columns of one height line, the account to the right of the card
+    // (what the wallet says of its scan, and what the badge says meanwhile, are kept for the progress checks below)
+    await page.evaluate(() => {
+      globalThis.__scan = { steps: [], ends: [], badge: [] };
+      addEventListener('tacit:v2-scan-step', (e) => __scan.steps.push(e.detail));
+      addEventListener('tacit:v2-scan', (e) => __scan.ends.push(e.detail));
+      new MutationObserver(() => __scan.badge.push(document.querySelector('#vtext').textContent)).observe(document.querySelector('#vtext'), { childList: true, characterData: true, subtree: true });
+    });
+    await page.click('#card [data-v2-go]');
+    await pickBrowserWallet(page);
+    await page.waitForFunction(() => /Ether/.test(document.querySelector('#acct')?.textContent || '') && !/Ether(—|Scanning…)/.test(document.querySelector('#acct')?.textContent || ''), null, { timeout: 150000 });
+    // scan progress. The wallet takes a long run of blocks a stretch at a time and says how far it is after each: the first scan of the real chain says so
+    // at least once, always short of its end and never going back; the badge, when it counts along, never counts back either; and the scan's end leaves
+    // no line over the balances.
+    await page.waitForFunction(() => __scan.ends.length > 0, null, { timeout: 60000 });
+    const real = await page.evaluate(() => __scan);
+    assert.ok(real.steps.length >= 1, 'the first scan of the chain said how far it was');
+    for (const [i, d] of real.steps.entries()) assert.ok(d.height > 0 && d.height < d.of && (i === 0 || d.height >= real.steps[i - 1].height), `a step short of its end and not behind the one before: ${JSON.stringify(real.steps.slice(0, 6))}`);
+    const counted = real.badge.map((t) => /^Syncing wallet · (\d+) of (\d+)$/.exec(t)).filter(Boolean).map((m) => [Number(m[1]), Number(m[2])]);
+    for (const [i, [at, of]] of counted.entries()) assert.ok(at <= of && (i === 0 || at >= counted[i - 1][0]), `the badge counts forward: ${JSON.stringify(counted.slice(0, 8))}`);
+    assert.equal(await page.locator('#acct .acct-scan').count(), 0, 'no line once the scan has ended');
+    // the line itself, from steps this test says: nothing for a scan that has only just begun, then a thin line across the account's head filled to the
+    // step's share, with the figures a screen reader is told; a step at its end is not one; a badge that is not saying "Syncing wallet" keeps its text
+    const step = (detail) => page.evaluate((d) => { globalThis.dispatchEvent(new CustomEvent('tacit:v2-scan-step', { detail: d })); }, detail);
+    const badgeText = await page.textContent('#vtext');
+    await step({ height: 100, of: 400 });
+    assert.equal(await page.locator('#acct .acct-scan').count(), 0, 'a scan under an eighth of a second old shows no line');
+    await page.waitForTimeout(160);
+    await step({ height: 200, of: 400 });
+    const line = await page.evaluate(() => { const b = document.querySelector('#acct .v2-account-head .acct-scan'), r = b.getBoundingClientRect(), h = b.parentElement.getBoundingClientRect(), i = b.firstChild.getBoundingClientRect(); return { role: b.getAttribute('role'), now: b.getAttribute('aria-valuenow'), max: b.getAttribute('aria-valuemax'), title: b.title, fill: b.firstChild.style.width, w: r.width, head: h.width, tall: r.height, under: r.y >= b.parentElement.querySelector('h2').getBoundingClientRect().bottom - 1, ink: i.height }; });
+    assert.deepEqual([line.role, line.now, line.max, line.fill], ['progressbar', '200', '400', '50%']);
+    assert.match(line.title, /^Reading your notes: block 200 of 400$/);
+    assert.ok(line.tall >= 1 && line.tall <= 3 && line.ink >= 1 && line.w >= line.head - 34 && line.under, `a thin line across the head, under its title: ${JSON.stringify(line)}`);
+    await step({ height: 400, of: 400 });
+    await step({ height: 300 });
+    assert.equal(await page.getAttribute('#acct .acct-scan', 'aria-valuenow'), '200', 'a step at its end, or with no end named, changes nothing');
+    assert.equal(await page.textContent('#vtext'), badgeText, 'the badge keeps what it was saying');
+    assert.ok(await wide() <= 1, 'the line widens nothing');
+    // the scan's own end (the wallet's last one, said again) takes the line away
+    await page.evaluate(() => globalThis.dispatchEvent(new CustomEvent('tacit:v2-scan', { detail: __scan.ends.at(-1) })));
+    assert.equal(await page.locator('#acct .acct-scan').count(), 0, 'the scan\'s end takes the line away');
+    let main = await box('#main'), acct = await box('#p-activity');
+    assert.ok(acct.x >= main.right + 8 && Math.abs(acct.y - main.y) <= 2, `the account is beside the card: ${JSON.stringify({ main, acct })}`);
+    assert.ok(await wide() <= 1, 'no sideways scroll at 1280 px');
+    // an account that holds nothing: every row is marked as a zero, and no sum or dollar line is made up
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#acct .v2-account-list > li')].map((li) => [li.hasAttribute('data-zero'), li.querySelector('.v2-account-value')?.textContent, !!li.querySelector('.usd')]));
+    assert.deepEqual(rows, [[true, '0', false], [true, '0', false], [true, '0', false], [true, '0', false]]);
+    assert.equal(await page.locator('#acct .acct-total').count(), 0, 'no sum for an empty account');
+    // the account stays in view beside Receive and Settings
+    await page.click('#tabs [data-tab="receive"]');
+    assert.equal(await shown('#p-activity'), true, 'beside Receive');
+    await page.click('#gear');
+    assert.equal(await shown('#p-activity'), true, 'beside Settings');
+    acct = await box('#p-activity'); main = await box('#main');
+    assert.ok(acct.x >= main.right + 8, 'still to the right');
+    await page.click('#p-settings [data-back]');
+    // a narrow screen: one column, the account under the card's form, and not shown on Receive
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click('#tabs [data-tab="deposit"]');
+    main = await box('#main'); acct = await box('#p-activity');
+    assert.ok(acct.y >= main.bottom - 1 && Math.abs(acct.x - main.x) <= 2, `the account is under the card: ${JSON.stringify({ main, acct })}`);
+    assert.ok(await wide() <= 1, 'no sideways scroll at 390 px');
+    await page.click('#tabs [data-tab="receive"]');
+    assert.equal(await shown('#p-activity'), false, 'Receive has the screen to itself on a phone');
+    // withdrawing as another coin: the choice, then the fee line, then the one button (the card's own is put away)
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.click('#tabs [data-tab="withdraw"]');
+    await page.click('#card [data-v2-asset="dai"]');
+    await page.waitForSelector('#card [data-out="usdc"]', { timeout: 15000 });
+    await page.click('#card [data-out="usdc"]');
+    await page.waitForSelector('#card [data-out-go]', { timeout: 15000 });
+    const order = { chips: await box('#card .out-chips'), fee: await box('#card .v2-fee'), go: await box('#card [data-out-go]') };
+    assert.ok(order.chips.bottom <= order.fee.y && order.fee.bottom <= order.go.y, `Receive as, then the fee, then the button: ${JSON.stringify(order)}`);
+    assert.equal(await shown('#card [data-v2-go]'), false, 'one button only');
+    assert.deepEqual(log.refused, [], 'nothing was sent');
+    assert.deepEqual(log.errors, [], 'no page errors');
+  } finally { await ctx.close(); }
+});
+
 test('the house leader is reached over the private route: its fee and state come through a forwarder, and it is never asked straight', async () => {
   const { ctx, page, log } = await session({ route: 'live' });
   try {
