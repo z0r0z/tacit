@@ -248,14 +248,16 @@ await test('through the real server: an idle claim is held, the worker is asked 
   const s = await serve();
   const t = Date.now(), r = await s.claim('m1'), took = Date.now() - t;
   assert.equal(r.status, 200); assert.equal(await r.text(), '{}'); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal(r.headers.get('access-control-allow-origin'), '*');
-  assert.ok(took >= 700 && took < 6000, `held about a second, took ${took}`);
-  assert.ok(s.asks.length >= 3 && s.asks.length <= 6, `one ask and one every 250 ms: ${s.asks.length}`);
+  // Jitter leaves 750–1000 ms divided into whole 250–275 ms waits. Allow 5 ms timer slack per wait.
+  const turns = s.asks.length - 1;
+  assert.ok(turns >= 2 && turns <= 4, `expected 2–4 re-asks, got ${turns}`);
+  assert.ok(took >= turns * 245 && took < 6000, `${turns} waits took ${took} ms`);
   assert.deepEqual([s.server.claimHold.state().held, s.server.claimHold.state().idle, s.server.claimHold.state().asks], [1, 1, s.asks.length - 1]);
   const one = s.asks[0];
   for (const a of s.asks) assert.deepEqual([a.path, a.body, a.ip, a.ua, a.type], [one.path, one.body, one.ip, one.ua, one.type]);
   assert.deepEqual(s.asks.map((a) => a.again), s.asks.map((_, i) => i > 0), 'the asks made again are marked, the machine\'s own is not');
   assert.equal(one.body, '{"worker":"m1","programs":["confidential"]}'); assert.ok(one.ip);
-  const gaps = s.asks.slice(1).map((a, i) => a.at - s.asks[i].at); assert.ok(gaps.slice(0, -1).every((g) => g >= 200), `the pace: ${gaps}`);   // (the last ask is at the deadline, so it may come sooner)
+  const gaps = s.asks.slice(1).map((a, i) => a.at - s.asks[i].at); assert.ok(gaps.every((g) => g >= 200), `the pace: ${gaps}`);
   await s.close();
 });
 
@@ -315,7 +317,8 @@ await test('through the real server: held polls take no place among the polls in
 });
 
 await test('through the real server: shutdown answers the held polls at once', async () => {
-  const s = await serve({ CLAIM_HOLD_MS: '5000' });
+  // Test immediate release here. The separate spread test covers staggered wakeups.
+  const s = await serve({ CLAIM_HOLD_MS: '5000', CLAIM_HOLD_SPREAD_MS: '0' });
   const t = Date.now(); const p = s.claim('m5'); await until(() => s.server.claimHold.state().open === 1);
   s.server.claimHold.release();
   const r = await p; assert.equal(await r.text(), '{}'); assert.ok(Date.now() - t < 4000, 'well before its five seconds');
