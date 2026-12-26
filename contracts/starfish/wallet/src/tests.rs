@@ -1445,3 +1445,28 @@ fn a_short_address_names_its_whole_address() {
     assert!(Address::decode_short("tacit1qqqq").is_err());
     assert_eq!(Address::decode(&a.encode()).unwrap(), a);
 }
+
+#[test]
+fn deposit_lookup_is_bounded_and_does_not_advance_the_wallet() {
+    let w = world();
+    let restored = Wallet::new(&[1; 32], chain());
+    let before = restored.counters();
+    for asset in [ETH, TAC, DAI, WSTETH] {
+        let t = terms(&w.leader.state, asset);
+        let amount = 90_000_000;
+        let shares = t.bought(amount, 20);
+        let make = |fee, refund| w.alice.deposit(&t, shares, amount, fee, 23, refund).unwrap().deposit.unwrap().record();
+        let record = make(300, REFUND);
+        assert_eq!(record, make(300, OUT_TO));
+        assert_ne!(record, make(0, REFUND));
+        assert_eq!(restored.lookup_deposit(&record, &[0, 300], 20, 4), Ok(Some((300, 23))));
+        assert_eq!(restored.lookup_deposit(&record, &[0, 300], 20, 3), Ok(None));
+        assert_eq!(restored.lookup_deposit(&record, &[0], 23, 1), Ok(None));
+        assert_eq!(w.bob.lookup_deposit(&record, &[300], 23, 1), Ok(None));
+        assert!(restored.lookup_deposit(&record, &[300], u64::MAX, 1).is_err());
+        assert!(restored.lookup_deposit(&record, &[0, 300], 0, 33).is_err());
+        assert!(restored.lookup_deposit(&record, &[], 0, 1).is_err());
+        assert!(restored.lookup_deposit(&record, &[300], 0, 0).is_err());
+        assert_eq!(restored.counters(), before);
+    }
+}
