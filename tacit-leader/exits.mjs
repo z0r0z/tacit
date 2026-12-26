@@ -52,6 +52,12 @@ export function makeExitLedger({ rest = 300_000 } = {}) {
       return false;
     },
     paid(to) { items.delete(to); },
+    // Recovery blocked the key before a payout was attempted. Preserve fresh-zero
+    // protection and both retry counters, however long reconciliation takes.
+    defer(to, now = Date.now()) {
+      const it = items.get(to);
+      if (it) it.next = now + FAIL_FIRST;
+    },
     /// A payout whose nonce another transaction of the same key took (the V1 leader sends from it too): nothing was paid and nothing is wrong with the
     /// address, so it is tried again after `ms` at the next nonce, without counting a failure or doubling its rest. After `max` in a row it counts as
     /// one. → { tries, dropped } as `failed`.
@@ -105,6 +111,11 @@ export async function payExits({ ledger, owed, pay, now = () => Date.now(), log 
       paid++;
       log({ paidOut: to, tx });
     } catch (e) {
+      if ((e?.transactionPending || e?.transactionJournal) && ledger.defer) {
+        ledger.defer(to, now());
+        log({ payOutDeferred: to, error: said(e) });
+        continue;
+      }
       const r = e?.nonceTaken && ledger.taken ? ledger.taken(to, now()) : ledger.failed(to, now());
       log({ payOutFailed: to, tries: r.tries, ...(e?.nonceTaken ? { nonceTaken: true } : {}), ...(r.dropped ? { gaveUp: true } : {}), error: said(e) });
     }

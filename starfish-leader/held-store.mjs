@@ -5,7 +5,7 @@
 // moves: a call's result is what the next streaming step is built from, and a settlement started again from nothing sends every call again.
 // A block loaded after a restart is held to everything a held block always is (the state it was built on, its time, its deposits, a leg that
 // accepts its proof), so a file that is stale or wrong costs a rebuilt block, never a landing.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesOf, hexOf } from './abi.mjs';
 
@@ -16,7 +16,7 @@ const isCall = (c) => c && typeof c === 'object' && (typeof c.data === 'string' 
 /// What the file holds for `h` (the leader's held block): its outputs as hex, a call not run as null.
 export function heldToJson(h) {
   const outs = Array.from({ length: h.progress.outs.length }, (_, i) => (h.progress.outs[i] == null ? null : hexOf(h.progress.outs[i])));
-  return { v: VERSION, height: h.height, pv: h.pv, lists: h.built.lists, includes: h.built.includes, proofs: h.proofs, passedOver: h.passedOver, now: h.now, calls: h.calls, progress: { outs, mined: h.progress.mined } };
+  return { v: VERSION, height: h.height, pv: h.pv, lists: h.built.lists, includes: h.built.includes, proofs: h.proofs, passedOver: h.passedOver, now: h.now, calls: h.calls, progress: { outs, mined: h.progress.mined, ...(h.progress.pending ? { pending: { index: h.progress.pending.index, hashes: [...h.progress.pending.hashes] } } : {}) } };
 }
 
 /// The held block a file's text describes, or null when it describes none this leader could land (another version, a missing or malformed field).
@@ -29,18 +29,27 @@ export function heldFromJson(text) {
   if (j.calls != null && !(Array.isArray(j.calls) && j.calls.every(isCall))) return null;
   const p = j.progress;
   if (!p || !Array.isArray(p.outs) || !p.outs.every((o) => o === null || isHex(o)) || !Number.isSafeInteger(p.mined) || p.mined < 0 || p.mined > (j.calls ? j.calls.length : 0)) return null;
+  if (p.pending != null && (!Number.isSafeInteger(p.pending.index) || p.pending.index < p.mined
+    || p.pending.index >= (j.calls?.length ?? 0) || !isHex(p.outs[p.pending.index])
+    || !Array.isArray(p.pending.hashes) || !p.pending.hashes.length
+    || !p.pending.hashes.every((h) => typeof h === 'string' && /^0x[0-9a-fA-F]{64}$/.test(h)))) return null;
   const outs = [];
   p.outs.forEach((o, i) => { if (o !== null) outs[i] = bytesOf(o); });
-  return { height: j.height, pv: j.pv, built: { publicValues: j.pv, lists: j.lists, includes: j.includes }, proofs: j.proofs, passedOver: j.passedOver, now: j.now, calls: j.calls ?? null, progress: { outs, mined: p.mined }, failed: 0 };
+  return { height: j.height, pv: j.pv, built: { publicValues: j.pv, lists: j.lists, includes: j.includes }, proofs: j.proofs, passedOver: j.passedOver, now: j.now, calls: j.calls ?? null, progress: { outs, mined: p.mined, ...(p.pending ? { pending: { index: p.pending.index, hashes: [...p.pending.hashes] } } : {}) }, failed: 0 };
 }
 
 export function heldStore(dir) {
   const file = join(dir, 'held.json');
   return {
-    save(h) {
+    save(h, { durable = false } = {}) {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(`${file}.tmp`, JSON.stringify(heldToJson(h)));
+      const fd = openSync(`${file}.tmp`, 'w', 0o600);
+      try { writeFileSync(fd, JSON.stringify(heldToJson(h))); if (durable) fsyncSync(fd); } finally { closeSync(fd); }
       renameSync(`${file}.tmp`, file);
+      if (durable) {
+        const fd = openSync(dir, 'r');
+        try { fsyncSync(fd); } finally { closeSync(fd); }
+      }
     },
     load() { try { return heldFromJson(readFileSync(file, 'utf8')); } catch { return null; } },
     clear() { rmSync(file, { force: true }); rmSync(`${file}.tmp`, { force: true }); },
