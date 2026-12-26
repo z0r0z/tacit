@@ -913,16 +913,45 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // The collections, on one line to scroll: All, then each with cards for sale (most first), then the empty ones in the page's own order. Nothing is hidden: a collection with none is
   // still there to pick, just not in the way.
+  function enableRailDrag(row) {
+    // Leave touch scrolling native. Capture on the button until a drag starts, then
+    // on the row so releasing over a collection cannot activate it.
+    let drag;
+    row.addEventListener('dragstart', (e) => e.preventDefault());
+    row.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || row.scrollWidth <= row.clientWidth) return;
+      e.target.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, x: e.clientX, left: row.scrollLeft };
+    });
+    row.addEventListener('pointermove', (e) => {
+      if (drag?.id !== e.pointerId || !(e.buttons & 1)) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 6) return;
+      if (!drag.moved) row.setPointerCapture(e.pointerId);
+      drag.moved = true;
+      row.scrollLeft = drag.left - dx;
+    });
+    const end = (e) => { if (drag?.id === e.pointerId) drag = null; };
+    row.addEventListener('pointerup', end);
+    row.addEventListener('pointercancel', end);
+  }
+
   function drawRail() {
     const counts = Object.fromEntries(KINDS.map(([k]) => [k, filterCards(C.list, k).length]));
     const shown = KINDS.filter(([k]) => !CHIP_GATE[k] || isOpen(CHIP_GATE[k]));
     const rank = (k, i) => (k === 'all' ? -1e9 : counts[k] > 0 ? -counts[k] * 1000 + i : 1e6 + i);
     const ordered = shown.map(([k, label], i) => ({ k, label, i })).sort((a, b) => rank(a.k, a.i) - rank(b.k, b.i));
     const el = part('crail'), kinds = el.querySelector('.kinds'), at = kinds?.scrollLeft || 0;
+    const previous = kinds?.querySelector('[aria-pressed="true"]')?.dataset.kind;
+    const focused = kinds?.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
     const sig = ordered.map(({ k }) => `${k}:${counts[k]}:${C.kind === k}`).join();
     if (!put(el, `<div class="kcs kinds" role="group" aria-label="Collection">${ordered.map(({ k, label }) => `<button class="kc" type="button" data-kind="${k}"${counts[k] === 0 && k !== 'all' && C.kind !== k ? ' data-zero="1"' : ''} aria-pressed="${C.kind === k}">${chipThumb(k)}${esc(label)} <small>${counts[k]}</small></button>`).join('')}</div>`, sig)) return;
     const row = el.querySelector('.kinds'), on = row.querySelector('[aria-pressed="true"]');
+    enableRailDrag(row);
     row.scrollLeft = at;
+    if (focused) [...row.children].find((button) => button.dataset.kind === focused)?.focus({ preventScroll: true });
+    // A shelf refresh can change counts and ordering while someone is browsing.
+    if (previous === C.kind) return;
     if (on && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = on.offsetLeft - 24;
   }
 
