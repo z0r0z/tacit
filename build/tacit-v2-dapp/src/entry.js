@@ -1,7 +1,8 @@
 // Tacit V2 (Starfish) wallet, one file. The wallet, the proofs and every key run in this page; this file talks to Ethereum nodes you choose and, to send a
 // spend, to a leader node you choose. Blocks are read from Ethereum's own logs by default, so a leader node cannot hide, add or change a block here.
 // first: on a shared origin the wallet's storage is this page's memory (sealed once the wallet is open), before any wallet code runs
-import { SHARED_ORIGIN, RECORDS as KEEPERS, openSealed, closeSealed, flushSealed, storageState, exportRecords } from './shared-store.js';
+import { SHARED_ORIGIN, RECORDS as KEEPERS, openSealed, closeSealed, flushSealed, storageState, exportRecords, deviceStore } from './shared-store.js';
+import { steadyRoot, forgetOpened } from './steady.js';
 import { forget } from '/starfish/wallet/remember.js';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js';
@@ -9,11 +10,14 @@ import { createV2Ui, formatValue, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wa
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js';
 import { askPhrase } from './phrase.js';
 import { makeLineage } from './lineage.js';
-import { jsonRpc, crossRead, onlyBacking } from './rpc.js';
+import { jsonRpc, crossRead, onlyBacking, agreedRead } from './rpc.js';
 import { readRegistry } from './registry.js';
 import { HOUSE, goodLeader, cleanLeaders, makeRouter } from './leaders.js';
 import { mountApp } from './app.js';
 import { review, reviewSpend } from './review.js';
+import { makeHouseFetch } from './house-route.js';
+import { apiFetch } from '/private-route.js';
+import { withCodeNote } from '/starfish/wallet/code-note.js';
 import { makeWcProvider, WC_INFO } from './wc.js';
 import { makeVerifiedChain, PUBLISHED_TOPIC, BORN_BLOCK, WINDOW } from './chain-blocks.js';
 import { idbBlockStore } from './block-store.js';
@@ -40,7 +44,7 @@ const store = globalThis.localStorage;
 // Tacit's own node serves the landing contract's whole history and is enough on its own; the public nodes after it are fallbacks for when it does
 // not answer, and a cross-check: one that answers differently stops the badge. Every one can be removed under Settings, or replaced by your own.
 const HOUSE_RPC = 'https://tacit-node-gw.onrender.com/eth';
-const DEFAULT_RPCS = [HOUSE_RPC, 'https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'];
+const DEFAULT_RPCS = [HOUSE_RPC, 'https://rpc.mevblocker.io', 'https://mainnet.rpc.buidlguidl.com', 'https://ethereum-rpc.publicnode.com'];
 const DEFAULTS = { rpcs: DEFAULT_RPCS, leaders: [{ url: HOUSE.url, name: HOUSE.name, on: true }], source: 'chain', registry: true };
 const goodUrl = goodLeader;
 function loadSettings() {
@@ -62,16 +66,19 @@ const endpoints = () => [...new Set([...settings.rpcs, ...(settings.registry && 
 const onLeaders = () => settings.leaders.filter((l) => l.on);
 
 // ---- Ethereum reads -----------------------------------------------------------------------------------------------------------------------
-const rpc = jsonRpc(endpoints);
+// (a read answered by one endpoint alone is asked of the page's own endpoints or the reader's, never of the registry's: those only ever stand beside them)
+const rpc = jsonRpc(() => [...settings.rpcs]);
 const callData = (to, data) => [{ to, data }, 'latest'];
 const read = (to, data) => rpc('eth_call', callData(to, data));
 const landing = V2_CONTRACTS.chain.toLowerCase();
 // Which tacit.wei version serves this page (when one does), a newer one tacit.wei now names, and whether this host is one to sign in on
-const lineage = makeLineage({ crossRead, endpoints, quorum: () => (solo() ? 1 : 2), keccak: keccak_256 });
+// (read from the page's own endpoints or the reader's, never the registry's, and by two of them that agree: one is enough only where the reader turned on
+// "Trust only my own node" and typed exactly one. On the page's own list one endpoint is enough for the badge, and is not for this.)
+const lineage = makeLineage({ crossRead, endpoints: () => [...settings.rpcs], quorum: () => (settings.trustOwn && settings.rpcs.length === 1 ? 1 : 2), keccak: keccak_256 });
 lineage.done.then((st) => {
   const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
   if (st.here) { const el = $('served'); if (el) { el.replaceChildren('Stored on Ethereum in ', Object.assign(document.createElement('a'), { href: `https://etherscan.io/address/${st.here}#code`, rel: 'noopener noreferrer', target: '_blank', textContent: short(st.here) }), st.here === st.home ? ' (tacit.wei)' : ''); el.hidden = false; } }
-  if (st.newer) { const el = $('newer'); if (el) { el.replaceChildren('A newer version of this page is at ', Object.assign(document.createElement('a'), { href: st.newer, rel: 'noopener', textContent: short(st.tip) }), '.'); el.hidden = false; } }
+  if (st.newer) { const el = $('newer'); if (el) { el.replaceChildren('A newer version of this page is at ', Object.assign(document.createElement('a'), { href: st.newer, rel: 'noopener', textContent: st.tip }), ' (the version tacit.wei names now).'); el.hidden = false; } }
 });
 // Before the account is opened here (a signature or the 24 words are the key): on a host that is not known, the reader is asked first
 async function hostOk() {
@@ -79,14 +86,26 @@ async function hostOk() {
   if (st.ok === true) return true;
   const where = location.hostname || 'this page';
   const here = location.hostname ? `This page is on ${where}` : 'This page was opened from an address with no name';
-  return confirm(st.ok === false
-    ? `${where} does not serve tacit.wei's page. Whoever serves it could take your key. Open tacit.wei.limo, tacit.gwei.limo or tacit.finance, or your own copy of this file, instead. Sign in here anyway?`
-    : `${here}, which has not been checked against tacit.wei. Whoever serves it could take your key. Sign in only on tacit.wei.limo, tacit.gwei.limo, tacit.finance or your own copy of this file. Sign in here anyway?`);
+  // (asked in the page's own sheet, not the browser's box: a wallet's built-in browser that shows no such box would answer no for good; Cancel has the focus)
+  return review({
+    title: st.ok === false ? `${where} does not serve tacit.wei\u2019s page` : 'This address has not been checked',
+    ok: 'Sign in here anyway', danger: true,
+    note: st.ok === false
+      ? 'Whoever serves this page could take your key. Open tacit.wei.limo, tacit.gwei.limo or tacit.finance, or your own copy of this file, instead.'
+      : `${here}, which has not been checked against tacit.wei. Whoever serves it could take your key. Sign in only on tacit.wei.limo, tacit.gwei.limo, tacit.finance or your own copy of this file.`,
+  });
 }
 const NOT_HERE = () => Object.assign(new Error('Cancelled. Nothing was signed.'), { code: 4001 });
+// A page that opened this one keeps a handle on it. Served from the same origin, it can reach into this page: read the key once the account is open, and
+// press its buttons. Nothing here can take that handle away, so on an origin this page shares with other pages no account is opened in such a window.
+// (A page of another origin cannot be read here, which is how the two are told apart, and cannot reach in either.)
+const reached = () => { try { return SHARED_ORIGIN && !!globalThis.opener && !globalThis.opener.closed && (void globalThis.opener.location.href, true); } catch { return false; } };
+const REACHED = 'Another page on this site opened this one and can reach into it, so no account is opened in this window. Open this page in a new tab yourself (copy its address into the address bar) and sign in there.';
 
 // Blocks already checked are kept in this browser (IndexedDB) for the next visit, except on a shared origin, where another page could write them.
-// publicnode answers calls but not archive log ranges, so the page's default list does not ask it for logs (any endpoint you add is asked)
+// publicnode answers calls but not archive log ranges, so the page's default list does not ask it for logs (any endpoint you add is asked).
+// Logs are served by three of the four: Tacit's gateway and two that are not Tacit's (mevblocker, BuidlGuidl), so the blocks can still be read
+// and checked with Tacit's own node gone.
 // the page's own endpoints and the ones the user typed are trusted: the registry's can add a witness, never make up a quorum alone.
 // With every endpoint one the user typed, one is enough (the badge says so).
 const trustedRpcs = () => new Set(settings.rpcs);
@@ -118,7 +137,15 @@ async function getLogs(filter) {
 
 // ---- the leader node, and the chain-only block source ---------------------------------------------------------------------------------------
 globalThis.__tacitV2 ||= {};
-const route = makeRouter({ onLeaders });
+// The house leader over the private route (house-route.js); every other leader straight.
+const leaderFetch = makeHouseFetch({
+  base: HOUSE.url,
+  routed: apiFetch({ fetchImpl: () => Promise.reject(Object.assign(new Error('the private route did not carry it'), { routeDown: true })), ask: () => false }),
+  straight: (u, i) => fetch(u, i),
+  ask: () => review({ title: 'The private route is not answering', ok: 'Reach it straight', cancel: 'Not now', note: 'This page reaches the house leader through a forwarder, so the leader does not see your internet address. No forwarder is answering now. Reach the house leader straight from this browser for the rest of this visit? It will then see your internet address together with what you send it. "Not now" sends nothing: try again in a minute, or use another leader (Settings → Leaders).' }),
+});
+const route = makeRouter({ onLeaders, fetcher: leaderFetch });
+let readOnce = false;   // the chain was read whole, without a fault, at least once on this visit
 globalThis.__tacitV2.routeFetch = async (url, init) => {
   const full = String(url);
   if (!full.startsWith(V2_NODE_URL)) throw new Error('This page only talks to the Starfish nodes you set.');
@@ -133,14 +160,18 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
     // the wallet scans to the height two endpoints agree on at a pinned Ethereum block, and no higher (a leader's own count is not taken).
     // The read of the chain goes on in the background: the leader's fees and room show at once, and the wallet scans further at its next read.
     const synced = chain.refresh();
-    let read = false; synced.then(() => { read = true; });
+    let read = false; synced.then(() => { read = true; if (!chain.status().error) readOnce = true; });
     await Promise.race([synced, new Promise((ok) => setTimeout(ok, 2500))]);
     const height = chain.height();
     const held = onLeaders().length ? await route(rel, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
     // the wallet scans to `height`: while the chain is still being read (or has not been read at all), it is told so and waits, rather than scanning the
     // blocks it has been given so far and showing a balance of 0 for the ones it has not (a cold page takes several seconds to read them all)
-    const unread = !read || (height === 0 && !!chain.status().error);
-    return json({ ...(held && typeof held === 'object' ? held : {}), height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) });
+    // (once the chain has been read whole on this visit, a later read that is only slow, one endpoint hanging, does not send the wallet back to waiting: it scans to
+    // the height already checked, and further at its next read)
+    const unread = !(read || readOnce) || (height === 0 && !!chain.status().error);
+    // (whether the chain has been read is this page's to say, of its own reading: a leader's `syncing` or `retryMs` is not passed on, so a leader cannot hold the scan)
+    const { syncing: _s, retryMs: _r, ...shown } = held && typeof held === 'object' && !Array.isArray(held) ? held : {};
+    return json({ ...shown, height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) });
   }
   return route(rel, init);
 };
@@ -173,7 +204,7 @@ function pick(list) {
   return new Promise((done) => {
     const d = document.createElement('dialog'); d.className = 'review wpick';
     const box = document.createElement('div'); box.className = 'rbox';
-    const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Connect a wallet'; box.append(h);
+    const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Connect a wallet'; d.setAttribute('aria-label', h.textContent); box.append(h);
     const ul = document.createElement('div'); ul.className = 'wlist';
     let answer = null;
     for (const w of list) {
@@ -271,14 +302,20 @@ configureV2Wallet({
   exitAndCall: true,
   exodusSources: () => globalThis.__tacitV2.exodusSources?.() ?? [],
   owner: () => S.address,
+  // a deposit the pool's price has moved past can be taken by no block, and the contract gives it back at once: the wallet asks the chain (`stale`) and
+  // offers the take-back then, where it would otherwise wait the seven days
+  staleReclaim: true,
   txStatus: async (hash) => (await receiptVote(hash)).state,
   keccak: keccak_256,
   read,
   readEach,
   // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
   quorum: () => (ownSolo() ? 1 : 2),
-  readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
-  getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
+  // What the emergency exit stands on (whether the chain is frozen, when a commitment was made, a settled block's time, whether an exit already paid): each asked
+  // of every endpoint the page trusts and taken only when two agree (one, for a reader who trusts one node of their own). The step that follows a commitment
+  // publishes two of the account's keys, so one endpoint's word that the commitment is in a block is never enough to send it.
+  readAt: (to, data, block = 'latest') => agreedRead([...trustedRpcs()], ownSolo() ? 1 : 2, 'eth_call', [{ to, data }, block]),
+  getBlock: (block = 'latest') => (block === 'latest' ? rpc('eth_getBlockByNumber', [block, false]) : agreedRead([...trustedRpcs()], ownSolo() ? 1 : 2, 'eth_getBlockByNumber', [block, false], { pick: (b) => [b?.number, b?.hash, b?.timestamp] })),
   getLogs,
   sendTx,
   waitTx,
@@ -291,10 +328,23 @@ configureV2Wallet({
 let opened = 0;
 async function open({ signal, onStep } = {}) {
   const before = opened;
+  if (reached()) throw new Error(REACHED);
   if (!(await hostOk())) throw NOT_HERE();
-  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
-  S.provider = evm.provider();
-  if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
+  // (steady.js: the first opening in this browser asks for the signature twice, and an account opens only for a wallet whose two signatures agree)
+  const tell = onStep || say;
+  const root = await steadyRoot({
+    store: deviceStore,
+    // (`guard: false`: one signature each time it is asked; the asking twice and the kept mark are steady.js's, above)
+    sign: () => evm.deriveV2Root({ pick, expect: S.address, signal, guard: false }),
+    account: async () => {
+      S.provider = evm.provider();
+      if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
+      return S.address;
+    },
+    step: (n) => tell(n === 1 ? 'Sign the Starfish wallet message in your wallet.' : 'Sign it once more. The page checks that your wallet signs the same way every time, so that this account can always be opened again.'),
+    changed: () => review({ title: 'This is not the account opened here before', ok: 'Open this account', danger: true, note: 'Your wallet signed differently from the last time this address opened a Starfish account in this browser. The signature is the key, so this opens another account, and what the earlier one holds cannot be opened with it. If you did not expect this, cancel and use the wallet as it was set up before: the same device, app and account.' }),
+  });
+  if (!onStep) say('');
   if (before !== opened) return;
   opened++;
   S.key = { mode: 'eth', v2Root: root };
@@ -304,6 +354,7 @@ async function open({ signal, onStep } = {}) {
 // The account from 24 words: no wallet signature, and the Ethereum wallet (asked for at the first deposit) only pays. The root stays in this tab.
 async function openPhrase({ start } = {}) {
   if (NOT_SECURE) { say(NOT_SECURE_NOTE); return false; }
+  if (reached()) { say(REACHED); return false; }
   if (!(await hostOk())) { say('Cancelled. Nothing was opened.'); return false; }
   const got = await askPhrase({ start });
   if (!got) return false;
@@ -332,6 +383,7 @@ globalThis.document?.addEventListener('click', async (e) => {
 }, true);
 async function connect() {
   if (NOT_SECURE) { say(NOT_SECURE_NOTE); return; }
+  if (reached()) { say(REACHED); return; }
   say('');
   try {
     announceWc(); await new Promise((ok) => setTimeout(ok, 150)); announceInjected();
@@ -346,12 +398,13 @@ async function connect() {
     if (S.chainId != null && S.chainId !== 1) say('Your wallet is on another network. Switch it to Ethereum mainnet before you deposit, send or withdraw.');
     await open();
     paint(); readNow();
-  } catch (e) { console.error('starfish connect:', e); say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  } catch (e) { if (e?.code !== 4001) console.error('starfish connect:', e); say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }   // (a reader's own Cancel is not an error)
   if (S.key?.signing) S.key = { mode: 'eth' };
   paint();
 }
 const ui = createV2Ui({
-  confirmSpend: reviewSpend,
+  // (a withdrawal of ETH to an address that runs code is said to be one the contract may have to hold: code-note.js)
+  confirmSpend: async (i) => reviewSpend(await withCodeNote(i, (a) => rpc('eth_getCode', [a, 'latest']))),
   confirmPost: ({ fee, bytes, what }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [...(what ? [['Spend', what]] : []), ['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'A block must then take your spend, in order. This does not move your funds by itself.' }),
   confirmAnyway: (reason) => review({ title: 'Post it to Ethereum anyway?', ok: 'Post anyway', danger: true, rows: [['The node said', String(reason || '')]], note: 'This page could not check that the spend\'s notes are unspent. Posting costs Ethereum gas even if the spend cannot land.' }),
   getWallet: () => S.key,
@@ -415,9 +468,10 @@ function disconnectSheet() {
   // the same sheet as every other question the page asks: a dialog, closed by Cancel, Escape or a press outside it
   const sheet = document.createElement('dialog'); sheet.className = 'review';
   const box = document.createElement('div'); box.className = 'rbox';
-  const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?';
+  const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?'; sheet.setAttribute('aria-label', p.textContent);
   const fine = document.createElement('p'); fine.className = 'rnote';
-  fine.textContent = open.length ? `Your activity list is cleared. ${count} record${count === 1 ? '' : 's'} of spends or swaps not finished yet ${count === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
+  // (this clears the browser, not one account: what is said covers every account that was opened here)
+  fine.textContent = open.length ? `The activity list of every account used in this browser is cleared. ${count} record${count === 1 ? '' : 's'} of spends or swaps not finished yet ${count === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'The activity list, and everything else this page kept in this browser for every account used here, is cleared. Your notes are on Ethereum and come back when you sign in again.';
   const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
   lab.append(all, ' Also clear unfinished spends, swaps and refund boxes (saved to a file first; Settings → Swaps → Restore a backup reads it back)');
@@ -429,6 +483,7 @@ function disconnectSheet() {
     if (all.checked && open.length) backupFile();
     clearDevice(all.checked);
     if (all.checked) closeSealed(true); else await flushSealed();
+    forgetOpened(S.key?.mode === 'eth' ? S.address : null, deviceStore);
     await wc.endSession(); await forget(); location.reload();
   });
   keepBtn.addEventListener('click', async () => { await flushSealed(); await wc.endSession(); await forget(); location.reload(); });
@@ -452,7 +507,7 @@ globalThis.addEventListener('tacit:evm-accounts', (e) => {
 
 // ---- the app around the wallet: tabs, leaders, force, receive, checks -----------------------------------------------------------------------
 const binding = () => (S.key?.v2Root ? globalThis.__tacitV2Wallet?.forRoot?.(S.key.v2Root) || globalThis.__tacitV2Wallet : null);
-const app = globalThis.__tacitApp = mountApp({ $, ui, S, settings, saveSettings, DEFAULTS, shared: SHARED_ORIGIN, endpoints, solo, registryRpcs, rpc, read, chain, landing, binding, say, keccak: keccak_256, bytesToHex, hexToBytes, crossRead, readRegistry: (urls) => readRegistry(urls, { store }), paint: () => paint(), connect: () => connect() });
+const app = globalThis.__tacitApp = mountApp({ $, ui, S, settings, saveSettings, DEFAULTS, shared: SHARED_ORIGIN, endpoints, solo, registryRpcs, rpc, read, chain, leaderFetch, landing, binding, say, keccak: keccak_256, bytesToHex, hexToBytes, crossRead, readRegistry: (urls) => readRegistry(urls, { store }), paint: () => paint(), connect: () => connect() });
 (async () => {
   const code = document.getElementById('app-code')?.textContent ?? '';
   // a data: or blob: page is not a secure context: there is no crypto.subtle, and the line that shows the script's hash is left out

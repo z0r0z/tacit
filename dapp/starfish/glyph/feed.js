@@ -2,8 +2,8 @@
 // the arm sags, bends up and over and puts the coin in its mouth; two swallows, and it opens again.
 // One loop: the sway and the grain come back to where they began.
 
-import { ease, span, lin, mix, rnd, TAU, project } from "/starfish/glyph/engine.js?cb=ab298180";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
+import { ease, span, lin, mix, rnd, TAU, project } from "/starfish/glyph/engine.js?cb=4917db72";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=fc332d02";
 import { coinSprite, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 
 const T = 10.5, HOME = [480, 224], FOOD_R = 27;
@@ -34,7 +34,7 @@ export function feed(G, accent) {
       star.set({ tone: [1, 0, 0, 0, 0], wave: t / T, swell, curl: sway, fold, dip, mouth });
       // it lies back on the page, so most of it faces away from the light: lit up by a third to read as the film does
       const view = starView(cx, cy, 0.92, { tip: -0.42, sway: 0.22 * Math.sin((t / T) * TAU) });
-      F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.3, bound: 238, drift: t * 24, loopDrift: T * 24 });
+      F.solid({ ...star.body(view), gain: 1.3, drift: t * 24, loopDrift: T * 24 });
       if (t > FEED.fall[0] && t < FEED.drop[1]) {
         // the coin rides the arm, slides out to its tip as the arm comes over, and goes into the mouth
         project(view, star.holdPoint(k, mix(0.42, 0.9, bend), p3), p2);

@@ -35,7 +35,7 @@ const TRANSFORMS = {
     return must(t, "let styled = typeof document === 'undefined';", 'let styled = true;', 'inline stylesheet');
   },
   [join(DAPP, 'vendor', 'bip39-english.js')]: packWords,
-  // the private route carries only the deposit-address relay here: the addresses of the services this file never calls are not carried
+  // the private route carries the house leader and the deposit-address relay here: the addresses of the services this file never calls are not carried
   [join(DAPP, 'private-route.js')]: (t) => {
     t = must(t, "keeper: 'https://tacit-evm-pool-keepers.onrender.com',", "keeper: '',", 'no keeper address');
     t = must(t, "rpc: { url: 'https://tacit-evm-pool-rpc.onrender.com',", "rpc: { url: '',", 'no read gateway address');
@@ -167,9 +167,11 @@ mkdirSync(join(HERE, 'dist'), { recursive: true });
 const file = join(HERE, 'dist', PACK_JS ? 'tacit-v2-packed.html' : 'tacit-v2.html');
 writeFileSync(file, html);
 const sha = createHash('sha256').update(html).digest('hex');
-if (PACK_JS) { console.log(`${file}\n${html.length} bytes\nsha256 ${sha}`); process.exit(0); }
+// (the file's size in bytes: the page holds a few characters that take more than one)
+const size = Buffer.byteLength(html);
+if (PACK_JS) { console.log(`${file}\n${size} bytes\nsha256 ${sha}`); process.exit(0); }
 const named = `tacit-v2-${sha.slice(0, 12)}.html`;
 for (const f of readdirSync(join(HERE, 'dist'))) if (/^tacit-v2-[0-9a-f]{12}\.html$/.test(f)) rmSync(join(HERE, 'dist', f));   // only this build's fingerprint copy stays
 writeFileSync(join(HERE, 'dist', named), html);
 writeFileSync(join(HERE, 'dist', 'SHA256SUMS'), `${sha}  tacit-v2.html\n${sha}  ${named}\n`);
-console.log(`${file}\n${html.length} bytes\nsha256 ${sha}\nscript sha256 (base64, the CSP hash) ${hash}`);
+console.log(`${file}\n${size} bytes\nsha256 ${sha}\nscript sha256 (base64, the CSP hash) ${hash}`);

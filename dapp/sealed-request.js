@@ -206,8 +206,9 @@ const shuffled = (xs) => {
 // A fetch for the wallet's `fetchImpl` that carries its requests to `keeper` through the forwarders: each envelope is sealed to
 // the gateway key `gateway` (33 bytes of hex, pinned by the page) and sent to a forwarder chosen at random, the next one if that
 // fails. It answers like fetch, and never falls back to a direct request, which would show the caller's address.
-// A burst of reads goes out together. A read is sent at once unless another read is in flight; then it waits for that one to come
-// back, or `batchMs`, whichever is first, and goes with the others waiting (up to `maxBatch`), so a poll of a dozen pools costs a
+// A burst of reads goes out together. With none in flight, a read leaves as soon as the turn it is asked in is over, with everything
+// else asked in that turn (up to `maxBatch`): a page that asks for six things at once has them in one round trip. With one in flight it
+// waits for that one to come back, or `batchMs`, whichever is first, and goes with the others waiting, so a poll of a dozen pools costs a
 // few envelopes and not a few dozen, while a read that follows another one (a page after a page) waits for nothing. A write
 // always goes alone and at once: a /relay can wait minutes for its turn, and must not hold the reads up. `batchMs: 0` sends
 // every request alone.
@@ -326,10 +327,9 @@ export function makeSealedFetch({ keeper, chainId, gateway, forwarders = [], nos
       // a read goes in a shared envelope; so does a chain read (POST …/rpc), which is a read made with a body; any other POST goes alone
       const readLike = method === 'GET' || /\/evm-pool\/keeper\/rpc$/.test(req.path.split('?')[0]);
       if (!readLike || batchMs <= 0) { send([item]); return; }
-      if (!queue.length && !reading) { read([item]); return; }
       queue.push(item);
       if (queue.length >= cap) flush();
-      else if (!timer) timer = setTimeout(flush, batchMs);
+      else if (!timer) timer = setTimeout(flush, reading ? batchMs : 0);
     });
   };
   f.sealed = true;

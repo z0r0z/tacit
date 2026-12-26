@@ -1,7 +1,7 @@
 // Where this page keeps what it writes. A page opened from a file, from a gateway path (gateway.example/ipfs/<cid>) or from any web origin that
 // serves other pages too shares its storage with them: any of them could read the wallet's records or write records this page would act on.
 // Only an origin that belongs to this file alone is taken as private: this computer (localhost), or a gateway host that carries the file's own
-// CID or name (<cid>.ipfs.gateway.example, name.eth.limo). Elsewhere the wallet's records live in this page's memory, and, once you open the
+// CID, name or contract address (<cid>.ipfs.gateway.example, name.eth.limo, 0x<address>.w4eth.io). Elsewhere the wallet's records live in this page's memory, and, once you open the
 // wallet, they are also sealed (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage, so a reload brings them
 // back and another page sees only ciphertext. While another page holds a handle on this one (window.opener), no key is made and nothing is sealed.
 // Two tabs of the same account keep separate memories and share the one sealed entry, so neither ever writes over it blindly: each write first
@@ -12,11 +12,16 @@ const hostname = String(loc.hostname || '').toLowerCase();
 const LOCAL = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(hostname) || hostname.endsWith('.localhost');
 const CID_HOST = /^(b[a-z2-7]{50,}|k[a-z0-9]{40,}|qm[1-9a-hj-np-z]{40,})\.(ipfs|ipns)\./.test(hostname);
 const NAME_HOST = /\.eth\.(limo|link|sucks)$/.test(hostname) || /\.(ipns)\./.test(hostname);
-export const PRIVATE_ORIGIN = loc.protocol !== 'file:' && loc.origin !== 'null' && !/^\/(ipfs|ipns)\//.test(String(loc.pathname || '')) && (LOCAL || CID_HOST || NAME_HOST);
+// the page stored on Ethereum, at its own contract's address: 0x<address>.w4eth.io (or w3eth.io) serves that one contract's page and no other, for good
+const CONTRACT_HOST = /^0x[0-9a-f]{40}\.w[34]eth\.io$/.test(hostname);
+export const PRIVATE_ORIGIN = loc.protocol !== 'file:' && loc.origin !== 'null' && !/^\/(ipfs|ipns)\//.test(String(loc.pathname || '')) && (LOCAL || CID_HOST || NAME_HOST || CONTRACT_HOST);
 export const SHARED_ORIGIN = !PRIVATE_ORIGIN;
 
 const SEALED = 'tacit-v2-dapp-sealed:';
 const real = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
+// The browser's own storage on every origin, for the one thing kept there in the clear: the mark of an opened account (steady.js), which is no secret
+// and which another page cannot forge.
+export const deviceStore = real;
 const memory = new Map();
 let sealKey = null, sealName = null, timer = null, state = 'memory';   // memory | sealed | opener
 let seen = new Map();   // what this tab last read from, or wrote to, the sealed entry
@@ -153,7 +158,8 @@ const fits = (k, v) => {
   if (!RECORDS.test(k) || typeof v !== 'string') return false;
   const address = /^0x[0-9a-f]{40}$/i.test(v), o = parsed(v, null);
   if (k.startsWith('tacit-v2-exodus-payout:')) return address;
-  if (k.startsWith('tacit-v2-box:')) return address || o?.v === 1;
+  // a deposit address's record names the index it is made from, so the page can make it again from the key and compare (a bare address cannot be checked: not taken)
+  if (k.startsWith('tacit-v2-box:')) return o?.v === 1 && Number.isSafeInteger(o.index) && o.index >= 0 && o.index < 0xffffffff && String(o.asset) === k.split(':')[2] && /^0x[0-9a-f]{40}$/i.test(String(o.address || ''));
   return k.startsWith('tacit-v2-counters:') ? Array.isArray(o) && o.length === 2 && o.every((n) => /^\d+$/.test(String(n))) : Array.isArray(o);
 };
 // Puts back what a file of records holds and this page lacks; what is here already is newer and stays. -> how many keys changed
@@ -162,7 +168,8 @@ export function restoreRecords(rows) {
   let n = 0;
   for (const [k, v] of Object.entries(rows && typeof rows === 'object' ? rows : {})) {
     if (!fits(k, v)) continue;
-    const now = ls.getItem(k) ?? undefined, next = now === undefined || now === v ? v : both(k, undefined, now, v);
+    // (a recovery address written down here stays: a file never replaces it)
+    const now = ls.getItem(k) ?? undefined, next = now === undefined || now === v ? v : k.startsWith('tacit-v2-exodus-payout:') ? now : both(k, undefined, now, v);
     if (next !== now) { ls.setItem(k, next); n++; }
   }
   return n;

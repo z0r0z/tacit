@@ -1,11 +1,12 @@
 // The app around the wallet: tabs, the "verified against Ethereum" badge, leaders, the force path, receive, and withdrawing as a stablecoin.
 // The wallet and its card (createV2Ui) stay as the site has them; this file adds the screens and reads that make the page work without a server of ours.
-import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, describeSpend, feeShown, formatValue, parseUnits, classifyRecipient } from '/starfish/wallet/starfish-v2.js';
+import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, describeSpend, feeShown, formatValue, parseUnits, classifyRecipient, TWO_NOTES, twoNotesText } from '/starfish/wallet/starfish-v2.js';
 import { stableOutCheck } from '/starfish/wallet/starfish-v2-wallet.js';
 import { qrSvg } from '/qr.js';
 import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
 import { BORN_BLOCK } from './chain-blocks.js';
 import { review, reviewSpend } from './review.js';
+import { withCodeNote } from '/starfish/wallet/code-note.js';
 import { relayQuote, relaySubmit } from '/starfish/wallet/move.js';
 import { completeEthBox } from '/starfish/wallet/box-complete.js';
 import { restoreRecords } from './shared-store.js';
@@ -109,6 +110,9 @@ export function mountApp(ctx) {
       if (c.top < c.height) return /^held up to/.test(c.error || '') ? badge('checking', `Checking · block ${c.top} of ${c.height}`, why) : badge('bad', 'Not verified · retrying', `${c.error}. ${why}${addNode}`);
       if (c.error) return badge('bad', 'Not verified · retrying', `${c.error}. ${why}${addNode}`);
       const open = !!S.key?.v2Root;
+      // the chain is read and the wallet has not scanned it (its reads at sign-in ran out while the endpoints were refusing, or its last scan stopped): it is
+      // asked again here, at every pass until it has, so a slow start never leaves the balances unread until the reader presses Refresh
+      if (open && (scan?.error || !scan || scan.height < c.height)) rescan();
       if (open && scan?.error) return badge('bad', 'Wallet scan stopped · retrying', `Your wallet's last scan stopped (${scan.error.slice(0, 160)}). ${why}`);
       if (open && (!scan || scan.height < c.height)) return badge('checking', `Syncing wallet · ${scan?.height ?? 0} of ${c.height}`, why);
       const one = c.quorum === 1;
@@ -123,6 +127,8 @@ export function mountApp(ctx) {
     }
   }
   function reorg(h) { reorged = h; say(`Ethereum changed at Starfish block ${h}. Reload the page to read the chain again.`); verify(); }
+  // (the card's own read: one at a time, and it does nothing while one is under way)
+  function rescan() { try { st.readAt = 0; Promise.resolve(ui.refresh()).then(() => ctx.paint(), () => {}); } catch { /* the next pass asks again */ } }
 
   // ---- registry (endpoints) and the settings drawer -------------------------------------------------------------------------------------------
   async function loadRegistry() {
@@ -167,7 +173,11 @@ export function mountApp(ctx) {
     if (o?.kind !== 'tacit-v2-settings') return say('That is not a Tacit V2 settings file.');
     const rpcs = Array.isArray(o.rpcs) ? o.rpcs.map(String).filter(goodLeader) : [];
     const leaders = cleanLeaders(o.leaders);
-    Object.assign(settings, { rpcs: rpcs.length ? rpcs : [...DEFAULTS.rpcs], own: rpcs.length > 0, leaders, source: o.source === 'leader' ? 'leader' : 'chain', registry: o.registry !== false, trustOwn: o.trustOwn === true && rpcs.length === 1 });
+    // a file decides whom this page believes (every balance, name and price is read through its endpoints) and whom it sends spends to: nothing in it is taken
+    // before the reader has seen each host it names
+    const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u); } }, alone = o.trustOwn === true && rpcs.length === 1;
+    if (!(await review({ title: 'Load these settings?', ok: 'Load', rows: [['Ethereum endpoints', rpcs.length ? rpcs.map(hostOf).join(', ') : 'the page\u2019s own'], ['Leaders', leaders.length ? leaders.map((l) => `${hostOf(l.url)}${l.on ? ' (on)' : ' (off)'}`).join(', ') : 'none'], ...(alone ? [['Trusted alone', `${hostOf(rpcs[0])}: nothing else checks what it says`]] : [])], note: 'Every balance, name and price this page shows is read through these endpoints, and your spends go to the leaders that are on. Load a settings file only if you made it yourself.' }))) return say('Not loaded. Nothing was changed.');
+    Object.assign(settings, { rpcs: rpcs.length ? rpcs : [...DEFAULTS.rpcs], own: rpcs.length > 0, leaders, source: o.source === 'leader' ? 'leader' : 'chain', registry: o.registry !== false, trustOwn: alone });
     if (!saveSettings(settings)) return say('This browser did not save the settings. Allow site storage, or use Save to file.');
     if (!shared) return location.reload();
     $('s-rpcs').value = settings.rpcs.join('\n'); $('s-registry').checked = settings.registry; $('s-trust').checked = !!settings.trustOwn;
@@ -297,13 +307,14 @@ export function mountApp(ctx) {
       const confirm = async (info) => {
         if (info.kind === 'exit-and-call' && info.swap) {
           const f = (raw) => (Number(raw) / 10 ** c.decimals).toLocaleString('en-US', { maximumFractionDigits: c.decimals > 6 ? 6 : 4 }), ws = wsym();
+          const coded = (await withCodeNote(info, (a) => rpc('eth_getCode', [a, 'latest']))).codeNote;   // the address runs code: said first (code-note.js)
           return review({ title: `Review withdrawal as ${c.symbol}`, ok: 'Withdraw', rows: [
             ['Withdraw', `${formatValue(BigInt(info.amount))} ${ws}`],
             ['Fee', `${feeLine() || '…'}, from your private balance on top`],
             ['Swapped', `about ${formatValue(BigInt(info.exitProceeds))} ${ws}, after the 0.1% withdrawal fee`],
             ['You get', `at least ${f(info.swap.floor)} ${c.symbol} (quote ${f(info.swap.quoted)})`],
             ['To', info.name ? `${info.name} → ${info.to}` : String(info.to)],
-          ], note: `Once the block lands, press Finish swap in Settings → Swaps. That is a public Ethereum transaction from your connected wallet, and it links your wallet to this withdrawal: to keep them apart, finish it from another wallet. ${ws} the swap does not use goes to the same address${c.key === 'bold' ? ', with any USDC left from the first swap' : ''}. If the swap is not finished within 6 hours, you can refund the ${ws} to that address instead.` });
+          ], note: `${coded ? `${coded} ` : ''}Once the block lands, press Finish swap in Settings → Swaps. That is a public Ethereum transaction from your connected wallet, and it links your wallet to this withdrawal: to keep them apart, finish it from another wallet. ${ws} the swap does not use goes to the same address${c.key === 'bold' ? ', with any USDC left from the first swap' : ''}. If the swap is not finished within 6 hours, you can refund the ${ws} to that address instead.` });
         }
         return review({ title: 'Review withdrawal', ok: 'Withdraw', rows: [['Withdraw', `${formatValue(BigInt(info.amount))} ${wsym()}`], ['Fee', `${formatValue(BigInt(info.fee))} ${wsym()}`]] });
       };
@@ -311,7 +322,12 @@ export function mountApp(ctx) {
       const r = await b.exitToStable(n, c.key, to, { kind: 'exit-and-call', confirm, publishIntent: asked, onStage: (s) => { if (s === 'sending') say('Making the proof on this device…'); else if (s === 'accepted') say('Sent to the leader. Waiting for it to take the withdrawal into a block…'); } });
       say(r?.id ? 'Accepted. When its block lands, finish the swap in Settings → Swaps.' : 'Done.');
       W.swapsAt = 0;
-    } catch (e) { say(String(e?.message || e)); } finally {
+    } catch (e) {
+      let said = String(e?.message || e);
+      // an amount no two of the wallet's notes cover: said in plain words, with what one withdrawal does move
+      if (TWO_NOTES.test(said)) { const m = await Promise.resolve(b.sendable?.(st.asset?.id || 3)).catch(() => null); said = twoNotesText(m && BigInt(m.send) > 0n ? formatValue(BigInt(m.send)) : '', wsym()); }
+      say(said);
+    } finally {
       st.busy = false; ctx.paint(); W.swapsAt = 0; W.swaps = []; loadSwaps(); renderOut();
       // still kept, so the spend may be on its way (even where it ended in an error): the backup file is the other copy
       if (onlyHere) b.intents().then((rows) => rows.some((x) => x.escrow === onlyHere) && b.exportIntents().then(saveSwapsFile)).catch(() => {});
@@ -443,7 +459,7 @@ export function mountApp(ctx) {
     L.seats.done = true;
     renderLeaders();
   }
-  async function check(url) { L.busy[url] = true; renderLeaders(); L.stat[url] = { ...(await probe(url)), at: Date.now() }; L.busy[url] = false; renderLeaders(); renderLline(); }
+  async function check(url) { L.busy[url] = true; renderLeaders(); L.stat[url] = { ...(await probe(url, ctx.leaderFetch)), at: Date.now() }; L.busy[url] = false; renderLeaders(); renderLline(); }
   // ---- Walkaway: the ways out if Tacit goes away, each with where it is and how it stands now
   const WK = { frozen: null };
   async function readFrozen() { try { WK.frozen = num(await read(landing, SEL.frozen)) !== 0n; } catch { WK.frozen = null; } try { renderWalkaway(); } catch { /* drawn when the panel is */ } }
@@ -485,7 +501,7 @@ export function mountApp(ctx) {
       return `<li class="lrow"><div class="lmain"><label class="sw"><input type="checkbox" data-l-toggle="${esc(l.url)}"${l.on ? ' checked' : ''}><span></span></label><div><b>${esc(l.name)}</b><small class="mono">${esc(l.url)}</small></div></div><p class="lstat" data-ok="${s?.online ? '1' : ''}">${status}</p>${s?.fee ? `<p class="lfee">${esc(feeText(s.fee))}</p>` : ''}<div class="lact"><button type="button" class="link" data-l-check="${esc(l.url)}">Check</button><button type="button" class="link" data-l-del="${esc(l.url)}">Remove</button></div></li>`;
     };
     const lead = !L.seats?.done ? 'Reading who leads…' : L.seats.leader ? `Leading now: ${esc(short(L.seats.leader))}${L.seats.leader.toLowerCase() === L.seats.house?.toLowerCase() ? ' (the house)' : ''}.` : '';
-    paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
+    paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" aria-label="Address of a leader to add" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
   }
   const saveLeaders = () => { saveSettings(settings); settingsShown(); st.readAt = 0; ui.refresh(); try { renderLline(); } catch { /* drawn once the app is up */ } try { renderWalkaway(); } catch { /* drawn with the panel */ } };
   $('p-leaders').addEventListener('click', (e) => {
@@ -560,11 +576,21 @@ export function mountApp(ctx) {
     if (BX.at[id] === x) { x.wei = BigInt(h.have); renderReceive(); }
   }
   // addresses made before are shown again, with what waits in them
-  function loadBoxes() {
+  // A deposit address is shown only when this account's key makes it: the record kept in this browser (or put back from a file) says which index, and the
+  // address is made again from the key and compared. A record that names another address is never shown: what is sent there would not be this account's.
+  const NOT_OURS = 'The deposit address kept in this browser is not one this account\u2019s key makes, so it is not shown. Do not send to an address you were given for it.';
+  const ownBox = async (r, id) => { try { return !!r && Number.isSafeInteger(r.index) && String(await binding().boxAt(r.index, id)).toLowerCase() === String(r.address).toLowerCase(); } catch { return false; } };
+  async function loadBoxes() {
     if (!R.short) return;
+    const short = R.short;
     for (const a of V2_ASSETS) {
       const r = boxRecord(a.id);
-      if (r && !BX.at[a.id]) BX.at[a.id] = { address: r.address, index: r.index, wei: null };
+      if (r && !BX.at[a.id]) {
+        const ours = await ownBox(r, a.id);
+        if (R.short !== short) return;   // another account was opened meanwhile
+        if (ours) { if (!BX.at[a.id]) { BX.at[a.id] = { address: r.address, index: r.index, wei: null }; renderReceive(); } }
+        else if (a.id === BX.asset && !BX.note) boxNote(NOT_OURS);
+      }
       if (BX.at[a.id]) readBox(a.id).catch(() => {});
     }
   }
@@ -574,7 +600,8 @@ export function mountApp(ctx) {
     BX.busy = true; boxNote('');
     try {
       const address = await b.newBox(id), r = boxRecord(id);
-      BX.at[id] = { address, index: r?.address === address ? r.index : null, wei: null };
+      if (!(r?.address === address && await ownBox(r, id))) throw new Error(NOT_OURS);
+      BX.at[id] = { address, index: r.index, wei: null };
       readBox(id).catch(() => {});
     } catch (e) { BX.note = String(e?.message || e); } finally { BX.busy = false; renderReceive(); }
   }
@@ -595,6 +622,28 @@ export function mountApp(ctx) {
       boxNote(r?.receipt?.status === 'refused' ? 'The node refused this. Check your balance before trying again.' : 'Sent. It shows under Deposit until its block lands.');
     } catch (e) { boxNote(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e)); } finally { BX.busy = false; renderReceive(); readBox(id).catch(() => {}); ui.refresh(); }
   }
+  // A deposit address is made from the key and a number, and the number is kept in this browser. A browser that has lost it (cleared storage, another
+  // device) hands out the account's first address again, which may not be the one given out before. This looks at the account's first addresses for the
+  // coin and, where one holds coins, shows that one: its number is kept again, so Complete works on it.
+  const BOX_LOOK = 16;
+  async function findBox() {
+    const b = binding(), id = BX.asset, short = R.short, sym = assetOf(id).symbol;
+    if (!b?.boxAt || !b.boxHeld || !short || BX.busy) return;
+    BX.busy = true; boxNote(`Looking at this account\u2019s first ${BOX_LOOK} ${sym} deposit addresses\u2026`);
+    try {
+      let found = null;
+      for (let i = 0; i < BOX_LOOK && !found; i++) {
+        const address = String(await b.boxAt(i, id)), have = BigInt((await b.boxHeld(id, address)).have);
+        if (R.short !== short || BX.asset !== id) return;   // another account or coin was opened meanwhile
+        if (have > 0n) found = { address, index: i, wei: have };
+      }
+      if (!found) return boxNote(`None of this account\u2019s first ${BOX_LOOK} ${sym} deposit addresses holds ${sym} now.`);
+      if (String(BX.at[id]?.address || '').toLowerCase() === found.address.toLowerCase()) { BX.at[id] = found; return boxNote('The address shown is the one that holds coins.'); }
+      globalThis.localStorage.setItem(`tacit-v2-box:${short}:${id}`, JSON.stringify({ v: 1, asset: id, index: found.index, address: found.address }));
+      BX.at[id] = found;
+      boxNote('Coins were found at an earlier deposit address of this account. It is the one shown now.');
+    } catch (e) { boxNote(String(e?.message || e)); } finally { BX.busy = false; renderReceive(); }
+  }
   function boxSection() {
     if (!R.short) return '';
     const id = BX.asset, a = assetOf(id), x = BX.at[id], b = binding();
@@ -608,7 +657,7 @@ export function mountApp(ctx) {
         + `<p class="hint">${units ? `<b>${esc(formatValue(units, 6))} ${esc(a.symbol)} arrived.</b>` : `Send ${esc(a.symbol)} on Ethereum to this address. It shows here once it arrives.`}</p>`
         + (least ? `<p class="hint">At this gas price the fee is ${esc(formatValue(fv, 6))} ${esc(a.symbol)} and can be at most 5% of an amount, so completing needs at least ${esc(formatValue(least, 6))} ${esc(a.symbol)} there.</p>` : '')
         + (units ? `<div class="btns"><button type="button" class="pill primary" data-box-go ${BX.busy || least ? 'disabled' : ''}>Complete</button><button type="button" class="link" data-box-self ${BX.busy || least ? 'disabled' : ''}>Complete with my wallet</button></div>` : '');
-    return `<p class="k">From any wallet or exchange</p>${chips}${body}${BX.note ? `<p class="fine" role="status">${esc(BX.note)}</p>` : ''}<p class="fine">This is an ordinary Ethereum address, so what arrives there is public. Complete sends it in through a relay, which takes a small tip from it and does not name your Ethereum wallet.</p>`;
+    return `<p class="k">From any wallet or exchange</p>${chips}${body}${BX.note ? `<p class="fine" role="status">${esc(BX.note)}</p>` : ''}<p class="fine">This is an ordinary Ethereum address, so what arrives there is public. Complete sends it in through a relay, which takes a small tip from it and does not name your Ethereum wallet.</p><p class="fine">The address is made from your key, and this browser keeps which one it gave you. If you were given another one in another browser, or before clearing this one: <button type="button" class="link" data-box-find ${BX.busy ? 'disabled' : ''}>look for ${esc(a.symbol)} at my earlier addresses</button>.</p>`;
   }
   async function loadReceive() {
     const b = binding();
@@ -649,6 +698,7 @@ export function mountApp(ctx) {
     const ba = e.target.closest('[data-box-asset]');
     if (ba) { BX.asset = Number(ba.dataset.boxAsset); BX.note = ''; renderReceive(); if (BX.at[BX.asset]) readBox(BX.asset).catch(() => {}); return; }
     if (e.target.closest('[data-box-show]')) return showBox();
+    if (e.target.closest('[data-box-find]')) return findBox();
     if (e.target.closest('[data-box-go]')) return completeBox(false);
     if (e.target.closest('[data-box-self]')) return completeBox(true);
     if (e.target.closest('[data-box-copy]')) { const x = BX.at[BX.asset]; if (x) { try { await navigator.clipboard.writeText(x.address); say('Copied.'); } catch { say('Select the address and copy it.'); } } return; }
@@ -667,7 +717,79 @@ export function mountApp(ctx) {
   });
 
   // ---- keep the screens in step with the wallet ----------------------------------------------------------------------------------------------
-  function renderAll() { renderOut(); if (tab === 'settings') for (const f of [renderSwaps, renderLeaders, renderForce]) { try { f(); } catch (e) { console.warn('settings panel', e); } } if (tab === 'receive') renderReceive(); }
+  // ---- a payout the contract could not deliver ----------------------------------------------------------------------------------------------------
+  // A withdrawal is paid as its block lands, with a little gas. A receiver that refuses ETH, or needs more gas than that, is not paid then: the contract
+  // holds the amount for that address, and its `withdraw` sends it on (anyone may send it; it pays that address). The page says "Landed" either way, so
+  // this is where what was held is found and sent on.
+  const OW = { addr: '', rows: null, note: '', busy: false };
+  function renderOwed() {
+    const el = $('p-owed'); if (!el) return;
+    const held = OW.rows == null ? '' : OW.rows.length
+      ? OW.rows.map((r) => `<div class="swap-row"><span>${esc(formatValue(r.amount / 10_000_000_000n, 8))} ${esc(assetOf(r.asset).symbol)} is held for <span class="mono">${esc(OW.addr)}</span></span><button type="button" class="pill" data-owed="${r.asset}" ${OW.busy ? 'disabled' : ''}>Send it on</button></div>`).join('')
+      : `<p class="hint">Nothing is held for <span class="mono">${esc(OW.addr)}</span>. A withdrawal to it that landed was paid.</p>`;
+    paint(el, `<p class="hint">A withdrawal is paid the moment its block lands. If the address is a contract that refused ETH, or needed more gas than a payout carries, the Starfish contract holds the amount for that address instead. Check an address here, and send on what is held: it goes to that address only, whoever sends it.</p><form id="o-form" class="ladd"><input id="o-addr" type="text" aria-label="The Ethereum address the withdrawal was sent to" placeholder="0x… the address you withdrew to" spellcheck="false" autocomplete="off" value="${esc(OW.addr || S.address || '')}"><button class="pill" type="submit" ${OW.busy ? 'disabled' : ''}>Check</button></form>${held}${OW.note ? `<p class="fine" role="status">${esc(OW.note)}</p>` : ''}`);
+  }
+  async function checkOwed() {
+    const b = binding(), addr = String($('o-addr')?.value || '').trim();
+    if (OW.busy) return;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) { OW.rows = null; OW.note = 'Enter the Ethereum (0x) address the withdrawal was sent to.'; return renderOwed(); }
+    if (!b?.owedTo) { OW.note = 'Connect and open your Tacit V2 account first.'; return renderOwed(); }
+    OW.busy = true; OW.addr = addr; OW.note = 'Reading…'; renderOwed();
+    try { OW.rows = await b.owedTo(addr); OW.note = ''; } catch (e) { OW.rows = null; OW.note = String(e?.message || e); } finally { OW.busy = false; renderOwed(); }
+  }
+  async function sendOwed(asset) {
+    const b = binding(), r = OW.rows?.find((x) => x.asset === asset);
+    if (!b?.collectOwed || !r || OW.busy) return;
+    const eth = asset === 1, sym = assetOf(asset).symbol;
+    if (!(await review({ title: 'Send it on?', ok: 'Send it on', rows: [['Amount', `${formatValue(r.amount / 10_000_000_000n, 8)} ${sym}`], ['To', OW.addr]], note: `Your wallet pays the Ethereum fee, and the ${sym} goes to that address.${eth ? ' This time the ETH is delivered even if the address refuses it: into a contract that has no way to move ETH out, it stays there for good. Send it on only if that contract can use it.' : ''}` }))) return;
+    OW.busy = true; OW.note = 'Confirm in your wallet.'; renderOwed();
+    try {
+      const done = await b.collectOwed(asset, OW.addr);
+      OW.note = done.tx ? `Sent on to ${OW.addr}.` : 'Nothing was held any more: someone sent it on already.';
+      OW.rows = await b.owedTo(OW.addr).catch(() => null);
+    } catch (e) { OW.note = e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e); } finally { OW.busy = false; renderOwed(); }
+  }
+  // ---- a deposit no block took ---------------------------------------------------------------------------------------------------------------------
+  // A deposit is two things: the coins, paid to the contract on Ethereum, and the spend a block takes them in with. When no block takes it (no leader had
+  // the spend, or the pool's price moved past it), the contract holds the coins until they are taken back, and the take-back needs the deposit's own
+  // numbers. This browser keeps them; one that has lost them (cleared storage, another device) finds them again here, from the contract's events.
+  const HD = { addr: '', rows: null, note: '', busy: false };
+  const day = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function renderHeld() {
+    const el = $('p-held'); if (!el) return;
+    const held = HD.rows == null ? '' : HD.rows.length
+      ? HD.rows.map((r, n) => `<div class="swap-row"><span>${esc(formatValue(BigInt(r.amount)))} ${esc(assetOf(Number(BigInt(r.asset))).symbol)} deposited ${esc(day(r.madeAt))}, held by the contract. ${r.now ? 'It can be taken back now.' : `A block may still take it. If none does, it can be taken back from ${esc(day(r.reclaimAt))}.`}</span><button type="button" class="pill" data-held="${n}" ${HD.busy || !r.now ? 'disabled' : ''}>Take it back</button></div>`).join('')
+      : `<p class="hint">The contract holds no deposit that returns to <span class="mono">${esc(HD.addr)}</span>. One that was made was taken into a block (it is in your private balance) or has been taken back.</p>`;
+    paint(el, `<p class="hint">A deposit pays the contract on Ethereum first, and a block then takes it into your private balance. If no block takes it, the contract holds the coins for the wallet that paid, and they can be taken back: at once when the pool's price has moved past the deposit, otherwise from seven days after it was made. This browser shows such a deposit on its own; if its record is gone (cleared storage, another device), look for it here. The coins go back to the wallet that paid, whoever sends the transaction.</p><form id="h-form" class="ladd"><input id="h-addr" type="text" aria-label="The Ethereum address that paid the deposit" placeholder="0x… the wallet that paid the deposit" spellcheck="false" autocomplete="off" value="${esc(HD.addr || S.address || '')}"><button class="pill" type="submit" ${HD.busy ? 'disabled' : ''}>Look</button></form>${held}${HD.note ? `<p class="fine" role="status">${esc(HD.note)}</p>` : ''}`);
+  }
+  async function checkHeld() {
+    const b = binding(), addr = String($('h-addr')?.value || '').trim();
+    if (HD.busy) return;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) { HD.rows = null; HD.note = 'Enter the Ethereum (0x) address of the wallet that paid the deposit.'; return renderHeld(); }
+    if (!b?.heldDeposits) { HD.note = 'Connect and open your Tacit V2 account first.'; return renderHeld(); }
+    HD.busy = true; HD.addr = addr; HD.note = 'Reading the contract\u2019s deposits on Ethereum. This can take a minute.'; renderHeld();
+    try { HD.rows = await b.heldDeposits(addr); HD.note = ''; } catch (e) { HD.rows = null; HD.note = String(e?.message || e); } finally { HD.busy = false; renderHeld(); }
+  }
+  async function takeHeld(n) {
+    const b = binding(), r = HD.rows?.[n];
+    if (!b?.takeBackDeposit || !r || HD.busy) return;
+    const sym = assetOf(Number(BigInt(r.asset))).symbol;
+    if (!(await review({ title: 'Take the deposit back?', ok: 'Take it back', rows: [['Amount', `${formatValue(BigInt(r.amount))} ${sym}`], ['Back to', r.refund]], note: `Your wallet pays the Ethereum fee, and the ${sym} goes back to that address. A deposit that is taken back is not in your private balance.` }))) return;
+    HD.busy = true; HD.note = 'Confirm in your wallet.'; renderHeld();
+    try {
+      const done = await b.takeBackDeposit(r);
+      HD.note = done.outcome === 'mined' ? `Taken back: ${formatValue(BigInt(r.amount))} ${sym} went to ${r.refund}.` : 'Sent. Ethereum has not confirmed it yet: look again in a minute.';
+      HD.rows = await b.heldDeposits(HD.addr).catch(() => null);
+    } catch (e) { HD.note = e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e); } finally { HD.busy = false; renderHeld(); }
+  }
+  $('p-held')?.addEventListener('submit', (e) => { if (e.target.id === 'h-form') { e.preventDefault(); checkHeld(); } });
+  $('p-held')?.addEventListener('click', (e) => { const b = e.target.closest('[data-held]'); if (b) takeHeld(Number(b.dataset.held)); });
+  $('d-held')?.addEventListener('toggle', () => { if ($('d-held').open) renderHeld(); });
+  $('p-owed')?.addEventListener('submit', (e) => { if (e.target.id === 'o-form') { e.preventDefault(); checkOwed(); } });
+  $('p-owed')?.addEventListener('click', (e) => { const b = e.target.closest('[data-owed]'); if (b) sendOwed(Number(b.dataset.owed)); });
+  $('d-owed')?.addEventListener('toggle', () => { if ($('d-owed').open) renderOwed(); });
+
+  function renderAll() { renderOut(); if (tab === 'settings') for (const f of [renderSwaps, renderLeaders, renderForce, renderOwed, renderHeld]) { try { f(); } catch (e) { console.warn('settings panel', e); } } if (tab === 'receive') renderReceive(); }
   setInterval(() => { if (document.hidden) return; renderLline(); if (tab === 'settings') { F.at = 0; loadForce(); } if (tab === 'withdraw' || tab === 'settings') loadSwaps(); if (tab === 'receive') loadBoxes(); if (tab === 'settings') for (const l of settings.leaders) if (l.on) check(l.url); }, 30000);
   setInterval(() => { if (!document.hidden && tab === 'settings' && $('d-force').open) renderForce(); }, 1000);
   setInterval(() => { if (!document.hidden) verify(); }, 300000);
