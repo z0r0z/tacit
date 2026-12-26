@@ -346,7 +346,10 @@ render.wallet = () => {
   const via = k.mode === 'passkey' ? 'passkey' : 'wallet';
   const keyHow = kept ? 'Copy it and keep the copy somewhere private, like a password manager. It lives in this browser only, so clearing the browser’s data or switching device loses it. To use it again, sign in and choose Paste a key.'
     : k.mode === 'key' ? 'You pasted this key in, so your own copy is the backup. Your open tacit.finance tabs hold it until 30 minutes without use.'
-    : `Your ${via} makes this key each time you sign in, so ${via === 'passkey' ? 'a synced passkey (iCloud Keychain, Google Password Manager) or its security key' : 'the wallet’s recovery phrase'} already brings it back. To sign in on a device that does not have your ${via}, copy the key itself and keep it somewhere private: it opens these funds without the ${via}. There, choose Sign in, then Paste a key.`;
+    : via === 'passkey' ? 'A synced passkey (iCloud Keychain, Google Password Manager) or its security key already brings this key back.'
+    : 'Your wallet’s recovery phrase already brings this key back.';
+  // the one extra case, a device without the wallet or the passkey, is a line to open and not part of the paragraph
+  const keyAway = !kept && k.mode !== 'key' ? `Copy the key and keep it somewhere private: it opens these funds without the ${via}. On the other device choose Sign in, then Paste a key.` : '';
   mount(el, html`
     <div class="who keyrow" id="w-tacit">
       <div class="kv"><span>Your Tacit address</span><span class="keyacts"><button class="link" type="button" id="w-copy" ${k.tacit ? '' : 'disabled'}>Copy</button><button class="link" type="button" data-fold aria-expanded="false" ${k.tacit ? '' : 'disabled'}>Show all</button></span></div>
@@ -358,6 +361,7 @@ render.wallet = () => {
     ${elseWallets()}
     <div class="lbl sep" id="w-key"><span>Back up your key</span></div>
     <p class="note">${keyHow} Anyone who has the key holds these funds and the address that goes with it. Never send it to anyone, including Tacit support.</p>
+    ${keyAway ? html`<details class="w-acc"><summary>Sign in on a device without your ${via}</summary><p class="note">${keyAway}</p></details>` : ''}
     ${k.mode === 'key' ? '' : html`<div class="row2"><button class="btn ghost" type="button" id="w-backup">Copy key</button><button class="btn ghost" type="button" id="w-reveal" aria-expanded="false" aria-controls="w-secret">Show key</button></div>
     <div class="keyshow" id="w-secret" role="region" aria-label="Your key" hidden></div>`}
     <details class="w-acc" id="w-other"><summary>Use this wallet’s Bitcoin and Ethereum elsewhere</summary>
@@ -1992,7 +1996,7 @@ function loadBridgedHere(force = false) {
       if (got.length && S.key?.pubHex === pub && !(BNOTES.pub === pub && BNOTES.at)) { sofar.push(...got); Object.assign(BNOTES, { pub, bridged: [...sofar] }); if (BTC.mode === 'notes') rerender('btc'); }
       return got;
     })));
-    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=7f6bb8e6')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
+    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=95a634df')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
     const stranded = (await t.strandedSwapSats?.().catch(() => null)) || null;
     return { notes: read.flat(), stranded };
   }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v.notes, stranded: v.stranded, err: null }); },

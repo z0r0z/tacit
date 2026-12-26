@@ -17,14 +17,15 @@ const down = (e) => e?.name === 'TypeError' || /^http (429|5\d\d)$/.test(e?.mess
 const rest = (url, e) => { if (!down(e)) return; const n = (STRIKES.get(url) || 0) + 1; STRIKES.set(url, n); RESTED.set(url, Date.now() + Math.min(REST_MAX, REST_BASE * 2 ** (n - 1))); };
 export function jsonRpc(urls, fetchImpl = globalThis.fetch.bind(globalThis), { timeoutMs = 25_000 } = {}) {
   const list = Array.isArray(urls) ? urls : [urls];
-  let id = 0, first = 0, head = list[0];
+  let id = 0, first = 0, firstLogs = 0, head = list[0];   // log reads keep a place of their own: the node with the range or the history for one is not where every other read should go
   // the list can change under it (eth-nodes.js ETH_NODES, when the reader turns their own node on or off): a new first node is where it starts again
-  const begin = () => { if (list[0] !== head) { head = list[0]; first = 0; } return first; };
+  const begin = (logs) => { if (list[0] !== head) { head = list[0]; first = firstLogs = 0; } return logs ? firstLogs : first; };
+  const lead = (logs, at) => { if (logs) firstLogs = at; else first = at; };
   const timedOut = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError';
   // `{ found: true }` for a record that is known to exist (a transaction in a deep block): a node that answers null for it does
   // not have it (one that keeps recent history only does), so the next is asked, and null comes back only when none has it.
   const single = async (method, params = [], { found = false } = {}) => {
-    const all = [], start = begin(); let none = false;
+    const logs = method === 'eth_getLogs', all = [], start = begin(logs); let none = false;
     // a node known to refuse this read (eth-nodes.js) is not asked while there is another to ask, and is when it is all there is
     const turn = list.map((_, k) => (start + k) % list.length), refused = (i) => refuses(list[i], method, params), fine0 = turn.filter((i) => !refused(i)), calm = fine0.filter((i) => restedUntil(list[i]) <= Date.now()), fine = calm.length ? calm : fine0;
     for (const at of fine.length ? fine : turn) {
@@ -37,11 +38,11 @@ export function jsonRpc(urls, fetchImpl = globalThis.fetch.bind(globalThis), { t
         if (j.error) throw Object.assign(new Error(j.error.message || 'rpc error'), { rpc: j.error });
         if (j.result === undefined) throw new Error(`rpc: no result (HTTP ${r.status})`);
         if (found && j.result == null) { none = true; continue; }
-        first = at; single.node = url; STRIKES.delete(url);
+        lead(logs, at); single.node = url; STRIKES.delete(url);
         return j.result;
       } catch (e) {
         if (e.rpc && /revert/i.test(e.message) && (method === 'eth_call' || method === 'eth_estimateGas')) throw e;
-        if (timedOut(e)) first = (at + 1) % list.length;
+        if (timedOut(e)) first = firstLogs = (at + 1) % list.length;   // one that stalls is passed over for every read
         rest(url, e);
         all.push(e);
       }
@@ -80,7 +81,7 @@ export function jsonRpc(urls, fetchImpl = globalThis.fetch.bind(globalThis), { t
         if (calls.length && out.every((x) => x instanceof Error)) throw out[0];
         first = at; single.node = url; STRIKES.delete(url);
         return out;
-      } catch (e) { if (timedOut(e)) first = (at + 1) % list.length; rest(url, e); all.push(e); }
+      } catch (e) { if (timedOut(e)) first = firstLogs = (at + 1) % list.length; rest(url, e); all.push(e); }
     }
     throw Object.assign(all[all.length - 1] || new Error('no node takes batches'), { all });
   };

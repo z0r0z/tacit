@@ -83,7 +83,7 @@ if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-
 const move = (await import('./starfish-move.mjs')).makeStarfishMove({ env: process.env });
 if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}`);
 // The relay that completes Tide Pool deposit boxes (the SPX page's move), under /tide-move/ (server/tide-move.mjs), off until TIDE_MOVE_RELAY_KEY and TIDE_MOVE_BOXES are set.
-const tide = (await import('./tide-move.mjs')).makeTideMove({ env: process.env });
+const tide = (await import('./tide-move.mjs')).makeTideMove({ env: process.env, exitStore: (await import('./tide-exit.mjs')).kvExitStore(driver) });
 if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tide-move/ from ${tide.relay} for ${tide.boxes}${tide.sweep ? ', turning its tips into ETH' : ''}`);
 // The Tide Pool's node, under /tide/, off until TIDE_NODE_URL names it (same proxy secret and client header; peers: TIDE_PEER_NODES).
 const tideNode = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.TIDE_NODE_URL, prefix: '/tide', env: { ...env, V2_PEER_NODES: process.env.TIDE_PEER_NODES || '' } });
@@ -155,6 +155,12 @@ async function shutdown(signal) {
   console.log(`[tacit-api] ${signal}, shutting down`);
   cron?.stop();
   memGuard?.stop();
+  // every held poll is answered (over a short spread), so its connection is idle by the time the idle ones are closed
+  if (server.claimHold?.on) {
+    server.claimHold.release();
+    for (const end = Date.now() + server.claimHold.spreadMs + 1000; server.claimHold.state().open && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 100));
+  }
   server.closeIdleConnections?.();
   const closed = new Promise((resolve) => server.close(resolve));
   const left = await ctxFactory.drainAll(Number(process.env.SHUTDOWN_GRACE_MS) || 10_000);

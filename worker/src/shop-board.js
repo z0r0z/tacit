@@ -1,6 +1,6 @@
 // The order board for the private buys of both shops (contracts/src/TacitShop.sol and TacitShopV2.sol, dapp/shop/cards-app.js). A buyer paying from a shielded balance pays an order's box
-// from the pool (or the Tacit chain) and posts { listing, sig, order } here; the settle relay reads the board, sends `fill` once the box holds the price (or
-// `refund` once the order can no longer fill), and the order leaves the board when the chain shows its box empty. It holds no secret: the listing is signed by
+// from the pool (or the Tacit chain, or Starfish) and posts { listing, sig, order } here; the settle relay reads the board, sends `fill` once the box holds the price (or
+// `refund` once the order can no longer fill), and the order leaves the board when the chain shows it finished (orderFinished). It holds no secret: the listing is signed by
 // its seller, and an order only says which box pays for which card and where it goes, which `fill` makes public anyway. The shop is the authority: the relay
 // simulates before it sends.
 //
@@ -24,6 +24,10 @@ const LISTING_TYPEHASH = k(enc('Listing(address collection,uint256 tokenId,addre
 // Which shop an entry is for is read off its listing; the order and its box are the same at both.
 const LISTING_V2_TYPEHASH = k(enc('Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 feeBps,uint16 royaltyBps)'));
 export const isRoyaltyListing = (l) => l?.royaltyBps != null;
+// Whether an order is finished, by what the chain shows of its box: empty, and either taken from already (a fill or a refund made the box's contract) or past its
+// deadline. An empty box never taken from is not finished just because its listing has ended: a payment already on its way (a Starfish block takes minutes) can
+// still land in it, and only an order still on the board is paid back by the relay.
+export const orderFinished = ({ empty, collected, deadline }, now) => !!empty && (!!collected || Number(deadline) < now);
 const DOMAIN_TYPEHASH = k(enc('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'));
 
 // The listing's id, as its shop computes it (its EIP-712 digest under the shop's domain).

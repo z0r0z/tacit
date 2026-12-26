@@ -203,7 +203,8 @@ try {
     ctx = await context();
     page = await open(ctx, '/starfish/');
     await page.waitForSelector('#sf-card:not([hidden])');
-    await page.click('#sfc-coin');
+    await page.click('#sfc-coins [data-asset="tac"]');
+    await page.click('#sfc-coin');   // "Pay with": TAC from V1 is a way of paying for TAC
     await page.click('[data-asset="tac-v1"]');
     await page.click('.sfm button.sfm-go');   // connect and sign
     await page.fill('.sfm input[name="amount"]', '500', { timeout: 120_000 });
@@ -334,7 +335,8 @@ try {
     if (skew) await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, skew);
     page = await open(ctx, '/starfish/');
     await page.waitForSelector('#sf-card:not([hidden])');
-    await page.click('#sfc-coin');
+    await page.click('#sfc-coins [data-asset="tac"]');
+    await page.click('#sfc-coin');   // "Pay with": TAC from V1 is a way of paying for TAC
     await page.click('[data-asset="tac-v1"]');
     await page.click('.sfm button.sfm-go');   // connect and sign
     await page.fill('.sfm input[name="amount"]', '200', { timeout: 120_000 });

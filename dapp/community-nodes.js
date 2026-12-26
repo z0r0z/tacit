@@ -14,7 +14,8 @@
 // its own quorum of built-in nodes, since the methods those need are not in the tail and a quorumRead is never what they wait on.
 import { NODES_API, PROBER_PUBS } from './nodes-pin.js';
 
-// the signing and checking code (and the crypto it needs) is loaded only when a key is pinned, so a page in a build with none loads nothing for it
+// the signing and checking code (and the crypto it needs) is loaded only when a key is pinned and there is a list with a node in it to check: a list that names none is
+// nothing whoever signed it, and most visits then load and check nothing
 let L = null;
 const lib = () => (L ? Promise.resolve(L) : import('./nodes-list.js').then((m) => (L = m)));
 
@@ -32,7 +33,8 @@ export function makeCommunity({ fetchImpl = (...a) => fetch(...a), now = () => M
   let nodes = [], loading = null, tried = 0;
   const readCache = () => { try { return JSON.parse(cache?.getItem(CACHE) || 'null'); } catch { return null; } };
   const accept = (doc) => { const v = L.verifyList(doc, now(), pubs); if (v.length) nodes = v; return v.length > 0; };
-  const ready = pubs.length ? lib().then(() => { accept(readCache()); }) : Promise.resolve();
+  const names = (doc) => Array.isArray(doc?.nodes) && doc.nodes.length > 0;
+  const ready = pubs.length && names(readCache()) && readCache().until > now() ? lib().then(() => { accept(readCache()); }, () => { /* tried again with the list */ }) : Promise.resolve();
 
   async function load() {
     await ready;
@@ -45,7 +47,8 @@ export function makeCommunity({ fetchImpl = (...a) => fetch(...a), now = () => M
       try {
         const r = await fetchImpl(`${api}/list`, { credentials: 'omit', signal: AbortSignal.timeout(8000) });
         const doc = r.ok ? await r.json() : null;
-        if (accept(doc)) { try { cache?.setItem(CACHE, JSON.stringify(doc)); } catch { /* a list is fetched again next time */ } }
+        if (names(doc)) await lib();
+        if (names(doc) && accept(doc)) { try { cache?.setItem(CACHE, JSON.stringify(doc)); } catch { /* a list is fetched again next time */ } }
         else if (doc != null) nodes = [];           // a list that does not verify is no list
       } catch { /* the built-in lists stand */ }
       return nodes;
