@@ -470,16 +470,26 @@ try {
 
   await test('season 1: the points service touches Starfish points only to mount their read routes (and, when the bucket is switched on, to feed it)', () => {
     const src = readFileSync(new URL('../worker-relay/src/points-indexer.js', import.meta.url), 'utf8');
-    const lines = src.split('\n').filter((l) => /starfish/i.test(l) && !l.trimStart().startsWith('//')).map((l) => l.trim());
+    const code = src.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//'));
+    const lines = code.filter((l) => /starfish/i.test(l));
     // The Starfish bucket (lib/points-sfbucket.js) is set up once in main(), only when POINTS_SFBUCKET_SCHEDULE, _POCKET_WEI and _END_SEC are all set, and then reads the ledger's service.
     const bucket = (l) => /sfbucket|SfBucket|SFBUCKET|Starfish bucket/.test(l);
+    // Only the primary argument mentions Starfish. Check the surrounding fallback separately.
+    const primary = 'process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,';
+    const at = code.indexOf(primary);
+    assert.deepEqual(code.slice(at - 1, at + 3), [
+      'client: withNotFoundFallback(',
+      primary,
+      'CFG.rpcUrls.slice(1).map((u) => createPublicClient({ transport: http(u) })),',
+      '),',
+    ]);
     assert.deepEqual(lines.filter((l) => !bucket(l)), [
       "import { startStarfishPoints } from './lib/points-starfish-service.js';",
       'let starfishPoints = null;',
       'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
-      // The client is wrapped (`client: withNotFoundFallback(` on the line above, which names no Starfish), so this is the argument line inside it.
-      'process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
+      // Only the primary argument names Starfish. The wrapper and fallback list are checked above.
+      primary,
     ]);
     assert.deepEqual(lines.filter(bucket), [
       "if (!starfishPoints) { log('Starfish bucket not started: it pays from the Starfish points, which are off (POINTS_STARFISH=1 and a private exclusion list)'); return null; }",
