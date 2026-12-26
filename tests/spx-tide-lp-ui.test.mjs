@@ -617,6 +617,18 @@ await check('the page opens on the token figure: what is arriving is never drawn
   assert.match(pos(b), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/, `said: ${pos(b)}`); assert.doesNotMatch(pos(b), /≈ … SPX|≈ [\d.]+ LP(?! once)/);
   open(); quoteGate = null; hasRoot = true; await tick(); await landAll();
 });
+await check('a deposit that has landed is not said to be on its way, with the keys shut', async () => {
+  const pub = 'pubkey0123456789abcdef';
+  await landAll(); hasRoot = false;
+  T.followSpend(pub, 'join', { id: '8c'.repeat(32), txHash: '0x' + 'ab'.repeat(32) }, { units: '4985', slot: 1 });
+  const r = document.createElement('div'); document.body.append(r); UI.mountTideLp(r, host); await tick();
+  assert.match(text(r), /YOUR DEPOSIT, ON ITS WAY/);
+  L.writeWaits(pub, L.readWaits(pub, globalThis.localStorage).map((x) => ({ ...x, stage: 'done', endedAt: Date.now() })), globalThis.localStorage);
+  r.querySelector('[data-tide-wait]').__wait.refresh(); document.dispatchEvent(new window.CustomEvent('tide-wait', { detail: { stage: 'done' } })); await tick();
+  assert.doesNotMatch(text(r), /ON ITS WAY|arriving with the next block/i, `said: ${text(r).slice(0, 600)}`);
+  assert.match(text(r), /It is in the pool and shows in your balance\./); assert.ok(btn(r, 'SHOW MY POSITION'));
+  r.remove(); hasRoot = true; await landAll();
+});
 await check('SEND and EXIT say what is held, in SPX, where the amount is chosen; an exit shows an estimate at once while its plan is worked out; RECEIVE has the pool address to copy too', async () => {
   await landAll(); m.refresh(); await tick();
   const have = (pane) => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
