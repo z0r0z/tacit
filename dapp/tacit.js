@@ -1465,6 +1465,16 @@ function _migrateIdentityRecords() {
 }
 _migrateIdentityRecords();
 
+// Only the classic app has the welcome choice. Every other page has its own sign-in, and there `ensurePrivkey` must never make a wallet.
+const _hasWelcomeChoice = () => !!document.getElementById('welcome-modal');
+// Whether loading would only unlock: a wallet is stored for this slot, and it is not some other one than the key in hand.
+function _onlyUnlocks(ext) {
+  const stored = localStorage.getItem(walletStorageKey(ext));
+  if (!stored) return false;
+  let pub; try { pub = JSON.parse(stored).pub; } catch { /* an old plain record names none */ }
+  return !pub || !wallet.pub || pub === bytesToHex(wallet.pub);
+}
+
 let _ensurePrivkeyInFlight = null;
 async function ensurePrivkey() {
   if (wallet.priv) return;
@@ -1473,6 +1483,9 @@ async function ensurePrivkey() {
     const pubBefore = wallet.pub ? bytesToHex(wallet.pub) : null;
     try {
       if (!wallet.pub && !wallet.mode) {
+        // A page with its own sign-in drops the key here at each sign-in and lock, so work still running can find none. With no welcome choice to ask
+        // with, one made itself: "local", then "set passphrase" for a second, unrelated wallet, and the same box again after every Cancel.
+        if (!_hasWelcomeChoice()) throw _newUnlockCancelledError();
         const r = await _runFirstLoadChoice();
         if (r === 'browse') throw _newUnlockCancelledError();
         if (!wallet.priv) throw new Error('wallet setup did not unlock a signing key');
@@ -1487,7 +1500,9 @@ async function ensurePrivkey() {
       } else if (wallet.mode === 'btc') {
         await btcWallet.login();
       } else {
-        await wallet.load(wallet.ext?.address || null);
+        const ext = wallet.ext?.address || null;
+        if (!_hasWelcomeChoice() && !_onlyUnlocks(ext)) throw _newUnlockCancelledError();
+        await wallet.load(ext);
       }
       try { renderWalletCard(); } catch {}
       try { _renderWalletTacitAddress(); } catch {}
@@ -1500,10 +1515,8 @@ async function ensurePrivkey() {
     } catch (e) {
       if (isUnlockCancelled(e)) throw _newUnlockCancelledError();
       throw e;
-    } finally {
-      _ensurePrivkeyInFlight = null;
     }
-  })();
+  })().finally(() => { _ensurePrivkeyInFlight = null; });   // not inside: a run that threw at once cleared it before it was set, and the refusal stuck
   return _ensurePrivkeyInFlight;
 }
 

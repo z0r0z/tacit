@@ -11,6 +11,8 @@ import { relayQuote, relaySubmit } from '/starfish/wallet/move.js';
 import { completeEthBox } from '/starfish/wallet/box-complete.js';
 import { restoreRecords } from './shared-store.js';
 import { SIG, callData, capsFrom, fmtUnits } from '/starfish/tracker-core.js';
+import { money, grouped, worth } from './worth.js';
+import { makeQuotes } from './quotes.js';
 
 const SEATS = '0x000000000001c30175a9c8d3f72cd1b756fcd312';
 const SEATS_BORN = 26645803;   // the seats contract's deployment block (five blocks before the landing contract)
@@ -90,8 +92,18 @@ export function mountApp(ctx) {
     $('vpanel').innerHTML = `<div class="vtop"><p class="vlead">${lead}</p><button type="button" class="vx" data-vclose aria-label="Close">×</button></div>${how}${rows.length ? `<dl class="vrows">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}`;
   }
   const panelOpen = (on) => { const p = $('vpanel'); p.hidden = !on; $('vbadge').setAttribute('aria-expanded', String(on)); if (on) drawPanel(); };
-  let verifying = false, scan = null, reorged = 0, retry = null;
-  globalThis.addEventListener('tacit:v2-scan', (e) => { scan = { ...e.detail, at: Date.now() }; verify(); });
+  let verifying = false, scan = null, step = null, reorged = 0, retry = null;
+  globalThis.addEventListener('tacit:v2-scan', (e) => { scan = { ...e.detail, at: Date.now() }; step = null; drawAcct(); verify(); });
+  // The wallet at work on a long run of blocks (a first visit, a return to a longer chain) says how far it is between stretches: the badge counts with it
+  // when that is what the badge is saying, and a line fills over the balances once the run has lasted long enough to be worth showing.
+  const syncing = (c) => `Syncing wallet · ${step?.height ?? scan?.height ?? 0} of ${c.height}`;
+  globalThis.addEventListener('tacit:v2-scan-step', (e) => {
+    const height = Number(e.detail?.height) || 0, of = Number(e.detail?.of) || 0;
+    if (!(of > 0) || height >= of) return;
+    step = { height, of, from: step?.from || Date.now() };
+    if ($('vbadge').dataset.state === 'checking' && /^Syncing wallet/.test($('vtext').textContent)) $('vtext').textContent = syncing(chain.status());
+    drawAcct();
+  });
   const hostList = (xs) => xs.map((x) => String(x).replace(/^www\./, '')).join(', ') || 'none';
   async function verify() {
     if (verifying) return; verifying = true;
@@ -114,7 +126,7 @@ export function mountApp(ctx) {
       // asked again here, at every pass until it has, so a slow start never leaves the balances unread until the reader presses Refresh
       if (open && (scan?.error || !scan || scan.height < c.height)) rescan();
       if (open && scan?.error) return badge('bad', 'Wallet scan stopped · retrying', `Your wallet's last scan stopped (${scan.error.slice(0, 160)}). ${why}`);
-      if (open && (!scan || scan.height < c.height)) return badge('checking', `Syncing wallet · ${scan?.height ?? 0} of ${c.height}`, why);
+      if (open && (!scan || scan.height < c.height)) return badge('checking', syncing(c), why);
       const one = c.quorum === 1;
       loadTvl();
       badge('ok', one && settings.own ? `Verified by your node · block ${c.height}` : `Verified · block ${c.height}`, `Verified against Ethereum${one && settings.own ? ' through your own node alone (add a second endpoint for a cross-check)' : ''}. Every block's Published log ${howLogs(one)}, and block ${c.height}'s note root equals the contract's at Ethereum block ${c.pinned} (${c.agree} of ${c.asked} endpoints agree).${open ? ` Your wallet scanned all ${c.height} blocks, checking its note tree against each.` : ''} ${why} State digest ${String(c.state).slice(0, 18)}…`);
@@ -248,19 +260,26 @@ export function mountApp(ctx) {
   const dai = () => outOpts().length > 0;   // the withdrawn asset has a Receive as (DAI or wstETH)
   const wsym = () => st.asset?.symbol || 'DAI';
   const typed = () => { try { const t = String(st.amount || '').trim().replace(/^\./, '0.').replace(/\.$/, ''); return t ? parseUnits(t, VALUE_DECIMALS) : 0n; } catch { return 0n; } };
-  let quoteTimer = null;
+  // The price line under "Receive as" (quotes.js: a coin picked is priced at once, typing waits for a pause, a price of the last twenty seconds is not asked for again)
+  const quotes = makeQuotes();
+  let typedAt = 0;
   function priceOut() {
-    clearTimeout(quoteTimer);
     const c = outCoin(), n = typed(), key = c ? `${c.key}:${n}` : '';
-    if (!c || !n || W.quote?.key === key) return;
-    quoteTimer = setTimeout(async () => {
+    if (!c || !n || W.quote?.key === key) { quotes.drop(); return; }
+    const kept = quotes.fresh(key);
+    if (kept) { quotes.drop(); W.quote = kept; renderOut(); return; }
+    quotes.ask(key, Date.now() - typedAt < 500, async () => {
       let q = null, thin = false;
       // as the wallet sizes it: the exit pays about the amount less its 0.1% fee; the swap takes that less 0.5% and two units of room, and the
       // rest comes back in the withdrawn coin to the same address when the swap runs
       const proceeds = n - n / 1000n, asked = proceeds - (2n + proceeds * 50n / 10000n);
-      try { if (asked > 0n) { const r = await stableOutCheck(c.key, asked * 10n ** 10n); if (r.thin) thin = true; else q = r.quoted; } } catch { /* the line says there is no price */ }
-      W.quote = { key, q, thin, asked, change: proceeds - asked }; renderOut();
-    }, 400);
+      if (asked > 0n) { const r = await stableOutCheck(c.key, asked * 10n ** 10n); if (r.thin) thin = true; else q = r.quoted; }
+      return { q, thin, asked, change: proceeds - asked };
+    }, (price) => {
+      // (a price that could not be read still names what was asked, so the line can say there is none)
+      const proceeds = n - n / 1000n, asked = proceeds - (2n + proceeds * 50n / 10000n);
+      W.quote = { asked, change: proceeds - asked, ...price }; renderOut();
+    });
   }
   function feeLine() {
     const f = st.fee?.assets?.find((x) => Number(x.asset) === (st.asset?.id || 3)), v = f && feeShown(f, 'send');
@@ -286,7 +305,8 @@ export function mountApp(ctx) {
       else { const got = Number(W.quote.q) / 10 ** c.decimals, f = (x) => x.toLocaleString('en-US', { maximumFractionDigits: c.symbol === 'ETH' ? 6 : 4 }); line = `Swaps ${formatValue(W.quote.asked)} ${ws} for about ${f(got)} ${c.symbol} (at least ${f(got * 0.995)}). About ${formatValue(W.quote.change, ws === 'wstETH' ? 6 : 4)} ${ws} left over goes to the same address${c.key === 'bold' ? ', plus any USDC left from the first swap' : ''}. Fee ${feeLine() || '…'}, plus 0.1% left in the pool.`; }
     }
     // the chips and the button are drawn once per choice; the price line and the swaps line change in place, so a press on a chip is never lost to a redraw
-    const frame = `<span class="k-small">Receive as</span><div class="out-chips" role="group" aria-label="Receive as">${outOpts().map((x) => `<button type="button" data-out="${x.key}" aria-pressed="${x.key === W.out}"${x.live ? '' : ' disabled title="Coming with its zap"'}>${x.logo ? `<svg aria-hidden="true"><use href="#${x.logo}"/></svg>` : ''}${esc(x.symbol)}</button>`).join('')}</div>${c ? `<p class="hint" data-out-line></p><button type="button" class="v2-go out-go" data-out-go>Withdraw as ${esc(c.symbol)}</button>` : ''}<div data-out-wait></div>`;
+    // (laid out by the card's own grid: the choice and its price sit above the fee line and the button under it, as on Deposit)
+    const frame = `<div class="v2-field out-pick"><span>Receive as</span><div class="out-chips" role="group" aria-label="Receive as">${outOpts().map((x) => `<button type="button" data-out="${x.key}" aria-pressed="${x.key === W.out}"${x.live ? '' : ' disabled title="Coming with its zap"'}>${x.logo ? `<svg aria-hidden="true"><use href="#${x.logo}"/></svg>` : ''}${esc(x.symbol)}</button>`).join('')}</div></div>${c ? `<p class="hint" data-out-line></p><button type="button" class="v2-go out-go" data-out-go>Withdraw as ${esc(c.symbol)}</button>` : ''}<div data-out-wait></div>`;
     if (box.dataset.frame !== frame) { box.dataset.frame = frame; box.innerHTML = frame; }
     loadSwaps();
     const goOutBtn = box.querySelector('[data-out-go]'); if (goOutBtn) goOutBtn.disabled = !!st.busy;
@@ -424,7 +444,7 @@ export function mountApp(ctx) {
     const t = e.target.closest('[data-swap-tool]'); if (t) swapTool(t.dataset.swapTool);
   });
   // the wallet's own input handler stores the amount after this one runs: read it on the next tick, so the price line follows the last keystroke
-  $('card').addEventListener('input', () => { if (tab === 'withdraw') setTimeout(renderOut, 0); });
+  $('card').addEventListener('input', () => { typedAt = Date.now(); if (tab === 'withdraw') setTimeout(renderOut, 0); });
   $('card').addEventListener('click', (e) => { if (tab === 'withdraw' && e.target.closest('[data-v2-asset]')) setTimeout(renderOut, 0); });
 
   // ---- leaders -------------------------------------------------------------------------------------------------------------------------------
@@ -746,7 +766,9 @@ export function mountApp(ctx) {
     try {
       const done = await b.collectOwed(asset, OW.addr);
       OW.note = done.tx ? `Sent on to ${OW.addr}.` : 'Nothing was held any more: someone sent it on already.';
-      OW.rows = await b.owedTo(OW.addr).catch(() => null);
+      // (a look that fails now leaves the list as it was read, less the amount that is no longer held)
+      const left = OW.rows.filter((x) => x.asset !== asset);
+      OW.rows = await b.owedTo(OW.addr).catch(() => left);
     } catch (e) { OW.note = e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e); } finally { OW.busy = false; renderOwed(); }
   }
   // ---- a deposit no block took ---------------------------------------------------------------------------------------------------------------------
@@ -779,7 +801,9 @@ export function mountApp(ctx) {
     try {
       const done = await b.takeBackDeposit(r);
       HD.note = done.outcome === 'mined' ? `Taken back: ${formatValue(BigInt(r.amount))} ${sym} went to ${r.refund}.` : 'Sent. Ethereum has not confirmed it yet: look again in a minute.';
-      HD.rows = await b.heldDeposits(HD.addr).catch(() => null);
+      // (a look that fails now leaves the list as it was read, less the deposit Ethereum has just given back)
+      const left = done.outcome === 'mined' ? HD.rows.filter((x) => x !== r) : HD.rows;
+      HD.rows = await b.heldDeposits(HD.addr).catch(() => left);
     } catch (e) { HD.note = e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e); } finally { HD.busy = false; renderHeld(); }
   }
   $('p-held')?.addEventListener('submit', (e) => { if (e.target.id === 'h-form') { e.preventDefault(); checkHeld(); } });
@@ -836,36 +860,35 @@ export function mountApp(ctx) {
   };
   const units = (u) => Number(u) / 1e8;
   const wordAt = (hex, i) => BigInt('0x' + (String(hex).slice(2 + 64 * i, 2 + 64 * (i + 1)) || '0'));
-  async function loadPrices(tag) {
+  async function loadPrices(tag, q) {
     const ask = (to, data) => crossRead(endpoints(), 'eth_call', [{ to, data }, tag]);
     const [cl, st, pp] = await Promise.all([ask(PRICE.chainlink, '0xfeaf968c'), ask(PRICE.wsteth, '0x035faf82'), ask(PRICE.precision, '0x2af1f249')]);
-    const q = chain.status().quorum || 2, ok = (g) => g?.result && g.result.length > 2 && g.agree >= q;
+    const ok = (g) => g?.result && g.result.length > 2 && g.agree >= q;
     // a Chainlink answer older than six hours is not used
     const eth = ok(cl) && wordAt(cl.result, 1) > 0n && Number(wordAt(cl.result, 3)) > Date.now() / 1000 - 6 * 3600 ? Number(wordAt(cl.result, 1)) / 1e8 : null;
     const perWst = ok(st) ? Number(wordAt(st.result, 0)) / 1e18 : null;
     const root = ok(pp) ? Number(wordAt(pp.result, 0)) / 1e18 : 0;
     return [eth, eth && root > 0 ? eth / (root * root) : null, 1, eth && perWst ? eth * perWst : null];
   }
-  async function loadTvl() {
-    const c = chain.status();
-    if (TVL.busy || !c.pinned || Date.now() - TVL.at < 120000) return;
+  // (asked as soon as the chain reader has agreed on an Ethereum block to read at, which is seconds before the blocks' logs are in: these figures stand on
+  // their own agreement, not on the badge)
+  async function loadTvl(pin = chain.pin?.()) {
+    if (TVL.busy || !pin?.pinned || Date.now() - TVL.at < 120000) return;
     TVL.busy = true;
     try {
-      const tag = '0x' + c.pinned.toString(16), core = V2_CONTRACTS.chain, ask = (data) => crossRead(endpoints(), 'eth_call', [{ to: core, data }, tag]);
-      const [got, usd] = await Promise.all([Promise.all([ask(callData(SIG.caps)), ...[1, 2, 3, 4].map((a) => ask(callData(SIG.inChain, a)))]), loadPrices(tag).catch(() => [null, null, 1, null])]);
-      if (got.some((g) => !g.result || g.agree < (c.quorum || 2))) return;
+      const q = pin.quorum || 2, tag = '0x' + pin.pinned.toString(16), core = V2_CONTRACTS.chain, ask = (data) => crossRead(endpoints(), 'eth_call', [{ to: core, data }, tag]);
+      const [got, usd] = await Promise.all([Promise.all([ask(callData(SIG.caps)), ...[1, 2, 3, 4].map((a) => ask(callData(SIG.inChain, a)))]), loadPrices(tag, q).catch(() => [null, null, 1, null])]);
+      if (got.some((g) => !g.result || g.agree < q)) return;
       const caps = capsFrom(got[0].result);
       TVL.rows = [0, 1, 2, 3].map((i) => ({ held: BigInt(got[i + 1].result), cap: caps[i], usd: usd[i] == null ? null : units(BigInt(got[i + 1].result)) * usd[i] }));
-      TVL.at = Date.now(); TVL.pinned = c.pinned; drawTvl();
+      TVL.px = usd; TVL.at = Date.now(); TVL.pinned = pin.pinned; drawTvl(); drawAcct();
     } catch { /* shown again at the next read */ } finally { TVL.busy = false; }
   }
   const child = (b, tag, cls) => { let el = b.querySelector(`${tag}.${cls}`); if (!el) { el = document.createElement(tag); el.className = cls; b.append(el); } return el; };
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
-  const totalLine = (grid) => { let t = grid.previousElementSibling?.classList?.contains('tvl-total') ? grid.previousElementSibling : null; if (!t) { t = document.createElement('p'); t.className = 'tvl-total'; grid.before(t); } return t; };
+  const setAttr = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
   function drawTvl() {
-    const g = $('card').querySelector('.v2-assets'); if (g) totalLine(g);
     if (!TVL.rows) return;
-    const grid = $('card').querySelector('.v2-assets');
     for (const b of $('card').querySelectorAll('[data-v2-asset]')) {
       const i = ['eth', 'tac', 'dai', 'wsteth'].indexOf(b.dataset.v2Asset); if (i < 0) continue;
       const { held, cap, usd } = TVL.rows[i], sym = V2_ASSETS[i]?.symbol || '', capped = cap !== U64_MAX && cap > 0n;
@@ -875,12 +898,45 @@ export function mountApp(ctx) {
       const title = `In the pool: ${fmtUnits(held, 4)} ${sym}${usd == null ? '' : ` (about ${shortNum(usd, true)})`}${capped ? `, cap ${fmtUnits(cap, 4)} ${sym}` : ''}, read from Ethereum at block ${TVL.pinned.toLocaleString('en-US')}.`;
       if (b.title !== title) b.title = title;
     }
-    // one line above the tiles: the whole pool in dollars, only when every asset has a price
-    if (grid) {
-      const all = TVL.rows.every((x) => x.usd != null), sum = TVL.rows.reduce((a, x) => a + (x.usd || 0), 0);
-      setText(totalLine(grid), all ? `Total in Tacit V2: ${shortNum(sum, true)}` : '');
+    // beside the badge: the whole pool in dollars, only when every asset has a price
+    const all = TVL.rows.every((x) => x.usd != null), sum = TVL.rows.reduce((a, x) => a + (x.usd || 0), 0), pool = $('pool');
+    if (pool) {
+      const html = all ? `<b>${shortNum(sum, true)}</b> in the pool` : '';
+      if (pool.dataset.k !== html) { pool.dataset.k = html; pool.innerHTML = html; }
+      pool.hidden = !all;
+      setAttr(pool, 'title', all ? `About ${shortNum(sum, true)} of ETH, TAC, DAI and wstETH is held in Tacit V2, at prices read from Ethereum at block ${TVL.pinned.toLocaleString('en-US')}.` : null);
     }
   }
+  // ---- the account: what each private balance is worth, and the sum, at the same on-chain prices as the pool figures (a zero balance is set back) ----
+  function drawAcct() {
+    const host = $('acct').querySelector('#v2-account'); if (!host || host.hidden) return;
+    const head = host.querySelector('.v2-account-head'), rows = host.querySelectorAll('.v2-account-list > li'); if (!head || rows.length !== V2_ASSETS.length) return;
+    // (a scan a stretch at a time: how far it is, once it has lasted an eighth of a second; a shorter one would only flash)
+    { let bar = head.querySelector('.acct-scan');
+      if (!step || Date.now() - step.from < 120) bar?.remove();
+      else {
+        if (!bar) { bar = document.createElement('div'); bar.className = 'acct-scan'; bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Reading your notes'); bar.setAttribute('aria-valuemin', '0'); bar.append(document.createElement('i')); head.append(bar); }
+        setAttr(bar, 'aria-valuemax', String(step.of)); setAttr(bar, 'aria-valuenow', String(step.height));
+        setAttr(bar, 'title', `Reading your notes: block ${step.height.toLocaleString('en-US')} of ${step.of.toLocaleString('en-US')}`);
+        const at = `${Math.max(2, Math.min(100, Math.round(1000 * step.height / step.of) / 10))}%`; if (bar.firstChild.style.width !== at) bar.firstChild.style.width = at;
+      } }
+    const w = worth(st.balances, TVL.px, V2_ASSETS.map((a) => a.id));
+    rows.forEach((li, i) => {
+      const value = li.querySelector('.v2-account-value'), r = w.rows[i]; if (!value) return;
+      setAttr(li, 'data-zero', r.zero ? '' : null);
+      { const tn = value.firstChild; if (tn?.nodeType === 3) { const g = grouped(tn.nodeValue); if (g !== tn.nodeValue) tn.nodeValue = g; } }
+      let u = value.querySelector('small.usd');
+      if (r.usd == null || r.usd < 0.005) { u?.remove(); return; }
+      if (!u) { u = document.createElement('small'); u.className = 'usd'; value.append(u); }
+      setText(u, money(r.usd));
+    });
+    let t = head.querySelector('.acct-total');
+    if (w.total == null || w.total < 0.005) { t?.remove(); return; }
+    if (!t) { t = document.createElement('p'); t.className = 'acct-total'; (head.querySelector('[data-v2-refresh]') || head.lastElementChild).before(t); }
+    setText(t, `≈ ${money(w.total)}`);
+    setAttr(t, 'title', `About ${money(w.total)} in all, at prices read from Ethereum at block ${TVL.pinned.toLocaleString('en-US')}: ETH from Chainlink, wstETH at Lido's rate, DAI at $1, TAC from its exchange pool.`);
+  }
+  { let busy = false; new MutationObserver(() => { if (busy) return; busy = true; try { drawAcct(); } finally { busy = false; } }).observe($('acct'), { childList: true, subtree: true, characterData: true }); }
   // signed out, a second way in under the sign-in button: a 24-word recovery phrase instead of a wallet signature
   const phraseLink = () => {
     const card = $('card'), go = card.querySelector('[data-v2-go]'), open = globalThis.__tacitV2?.isOpen?.();
@@ -908,5 +964,6 @@ export function mountApp(ctx) {
   setTab(location.hash.slice(1) || 'deposit', { push: false });
   setTimeout(verify, 800);
   loadRegistry();
-  return { sync, after, setScriptHash: (h) => { $("s-hash").textContent = h; }, verify, setTab, reorg, busy: () => !!st.busy };
+  loadTvl();
+  return { sync, after, setScriptHash: (h) => { $("s-hash").textContent = h; }, verify, setTab, reorg, pinned: loadTvl, busy: () => !!st.busy };
 }

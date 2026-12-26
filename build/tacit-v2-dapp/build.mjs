@@ -1,8 +1,9 @@
 // Builds the one-file Starfish beta wallet: build/tacit-v2-dapp/dist/tacit-v2.html
 //   node build/tacit-v2-dapp/build.mjs
 // Everything the page runs is bundled from this repository's own wallet modules (dapp/starfish/wallet/*, dapp/evm-wallet.js and friends), the
-// wallet's WebAssembly (dapp/starfish/wallet/tacit_wallet_v2_bg.wasm) and three font files. The output is byte-for-byte reproducible from the
-// same sources, the same esbuild version (the repository root's package-lock.json) and the same Node version (its zlib deflates the wasm).
+// wallet's WebAssembly (dapp/starfish/wallet/tacit_wallet_v2_bg.wasm, carried as the committed vendor/wallet-wasm.lzma) and four font files (three of them
+// the cut ones in fonts/). The output is byte-for-byte reproducible from the same sources and the same esbuild version (the repository root's
+// package-lock.json).
 import { build, transform, version as ESBUILD_VERSION } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -143,8 +144,12 @@ if (PACK_JS) {
   code = code.replace(/<\/script/gi, '<\\/script');
 }
 
-const font = (family, weight, style, file) => `@font-face { font-family: '${family}'; font-weight: ${weight}; font-style: ${style}; src: url(data:font/woff2;base64,${readFileSync(join(DAPP, 'fonts', file)).toString('base64')}) format('woff2'); }`;
-const fonts = [font('Schibsted Grotesk', '400 600', 'normal', 'schibsted-grotesk-latin.woff2'), font('IBM Plex Mono', 400, 'normal', 'ibm-plex-mono-400-latin.woff2'), font('Instrument Serif', 400, 'normal', 'instrument-serif-400-latin.woff2'), font('Instrument Serif', 400, 'italic', 'instrument-serif-400i-latin.woff2')].join('\n');
+// the page's fonts, three of them cut down to what the page draws with them (fonts/, made from dapp/fonts/ by subset-fonts.sh, which says what stays and why
+// the fourth is whole): a character outside them is drawn by the system's font. The italic face holds only the wordmark's letters.
+const WORDMARK = 'tacit';
+const font = (family, weight, style, file) => `@font-face { font-family: '${family}'; font-weight: ${weight}; font-style: ${style}; src: url(data:font/woff2;base64,${readFileSync(file).toString('base64')}) format('woff2'); }`;
+const cutFont = (name) => join(HERE, 'fonts', name);
+const fonts = [font('Schibsted Grotesk', '400 600', 'normal', cutFont('schibsted-grotesk.woff2')), font('IBM Plex Mono', 400, 'normal', join(DAPP, 'fonts', 'ibm-plex-mono-400-latin.woff2')), font('Instrument Serif', 400, 'normal', cutFont('instrument-serif-400.woff2')), font('Instrument Serif', 400, 'italic', cutFont('instrument-serif-400i.woff2'))].join('\n');
 const walletPage = readFileSync(join(WALLET, 'index.html'), 'utf8');
 const css = walletPage.match(/<style>([\s\S]*?)<\/style>/)[1].split('\n').filter((l) => !l.startsWith('@font-face')).join('\n');
 const symbols = walletPage.match(/<svg width="0"[\s\S]*?<\/svg>/)[0];
@@ -152,6 +157,7 @@ if (/https?:\/\//.test(symbols.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ''))
 
 const hash = createHash('sha256').update(code, 'utf8').digest('base64');
 let html = readFileSync(join(HERE, 'template.html'), 'utf8');
+if (!html.includes(`<span class="bt"><b>${WORDMARK}</b>`)) throw new Error('build: the wordmark is not the word the italic font was cut for (see subset-fonts.sh)');
 const fill = (k, v) => { html = html.split(`@@${k}@@`).join(''); html = html.replace(`@@${k}`, v); };   // (placeholders are filled by index below)
 const put = (k, v) => { const at = html.indexOf(`@@${k}@@`); if (at < 0) throw new Error(`build: no ${k} slot`); html = html.slice(0, at) + v + html.slice(at + k.length + 4); };
 let commit = 'main'; try { commit = execSync('git rev-parse HEAD', { cwd: ROOT }).toString().trim(); } catch { /* a copy without git */ }
