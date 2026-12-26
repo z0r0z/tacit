@@ -9,7 +9,7 @@
 //
 // In: { id, chain: 'starfish' | 'tide', root }. Out: { id, ok: true, rows } or { id, ok: false, error }. A row: { asset, units, coming } in the chain's value units (8 places)
 // as decimal strings; a Tide Pool slot that is liquidity has `eth` too, the ether side of its LP in wei (null: it could not be read).
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=417ff54f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];   // as starfish/card.js
@@ -44,7 +44,7 @@ const SETUP = {
     return { factory: wm.default, worth: async () => ({}) };
   },
   async tide() {
-    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=d9388af5'), import('/spx/tide-lp.js?cb=f214914c')]);
+    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=2efea94d'), import('/spx/tide-lp.js?cb=70d4b316')]);
     const factory = await t.loadWallet({ address: () => null, provider: () => null }), slots = lp.slotsOf(t.TIDE), sel = await t.selectors(), c = t.chainOf();
     return { factory, worth: async (asset, units) => {
       const slot = slots[asset];

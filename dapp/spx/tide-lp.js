@@ -6,8 +6,10 @@
 //
 // What is bounded, and by whom: a join's deposit amount is the zap's own quote less BPS (a call that buys less LP than the amount reverts, costing only gas), and a
 // leave's `minOut` is the zap's own quote of the exit less BPS. Both bounds are always set; the thin TAC/ETH pool's is the tighter.
-// A swapping payout (ETH or the token) is settled before its deadline only by the named settler or the recipient (contracts/starfish/src/LpExitBoxes.sol), so the
-// reader's own account is named the settler here; an LP payout swaps nothing. After the deadline anyone may settle it, as LP.
+// An exit is settled for the reader by a relay (server/tide-exit.mjs): the terms name it as the settler and give it a share of the exit as the tip, so the reader's own
+// account sends nothing and is never tied to who was paid. Where no relay takes it, the reader's account is named instead, and settling it from there links the two
+// (the page says so). A swapping payout (ETH or the token) is settled before its deadline only by the settler or the recipient (contracts/starfish/src/LpExitBoxes.sol);
+// after the deadline anyone may settle it, as LP.
 
 export const UNIT = 10n ** 10n;
 export const BPS_DEFAULT = 30n;            // the room under the zap's quote a join or a leave keeps
@@ -24,6 +26,17 @@ export const REF_STEP = 8n;
 export const REF_MOD = 4093n;
 // every deadline the page has planned exits with (newest first): a recovery tries each
 export const EXIT_DEADLINES = Object.freeze([BigInt(EXIT_DEADLINE_SECS)]);
+// The relays an exit may name as its settler. One is paid the terms' tip by the settle call itself and can do nothing else: the box's address is the terms' hash, so who is
+// paid, what and how much are fixed. Newest first; one a page has ever named stays listed, or a recovery would not find its exits.
+export const EXIT_RELAYS = Object.freeze(['0x0d48f69393164031edf0d4f4bfcc812405cc2d64']);
+// The tip is a share of the exit, one of these (parts in a million, at most 10%), so a recovery finds it again with nothing kept.
+export const TIP_PPM = Object.freeze([10n, 20n, 50n, 100n, 200n, 500n, 1_000n, 2_000n, 5_000n, 10_000n, 20_000n, 50_000n, 100_000n]);
+/// The tip of an exit paying `paid` value units at `ppm`, in the wrapper's base units (whole value units, rounded up); 0 for none.
+export const tipOf = (paid, ppm) => (ppm ? ((BigInt(paid) * BigInt(ppm) + 999_999n) / 1_000_000n) * UNIT : 0n);
+/// The least share whose tip is at least `need`; null when even the largest is short (the exit is too small for a relay at today's gas).
+export const tipPpmFor = (paid, need) => TIP_PPM.find((p) => tipOf(paid, p) >= BigInt(need)) ?? null;
+/// What is left of a bound on a whole exit of `amount` once `tip` is taken from it: a smaller exit swaps at a price no worse, so the scaled bound stays under the quote.
+export const leastAfterTip = (least, amount, tip) => (BigInt(least) * (BigInt(amount) - BigInt(tip))) / BigInt(amount);
 export const PUBLISHED_TOPIC = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4';
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const ZERO = '0x' + '0'.repeat(40);
@@ -187,7 +200,7 @@ export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStag
 // ---- LEAVE: the terms, the box ------------------------------------------------------------------------------------------------------------
 const TERMS_TYPES = ['uint8', 'address', 'uint256', 'uint64', 'bytes32', 'uint256', 'address'];
 /// Terms as LpExitBoxes reads them: `kind` 'lp' | 'eth' | 'token', the recipient, the least paid before the deadline (kind's base units), the deadline (unix seconds), a fresh salt,
-/// the tip (0: the settler is the reader's own account) and the settler (zero: only the recipient before the deadline).
+/// the tip (the relay's share of the exit; 0 when the reader settles) and the settler (zero: only the recipient before the deadline).
 export function makeTerms({ kind, recipient, minOut, deadline, salt, tip = 0n, settler = ZERO }) {
   if (!(kind in KIND)) throw said('Pick what to be paid in. Nothing was sent.');
   if (!/^0x[0-9a-f]{64}$/i.test(String(salt))) throw said('The exit has no salt. Nothing was sent.');
@@ -255,12 +268,14 @@ async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(s
 /// What a leave will do, from reads only: the reference block, the payout the wallet keeps it in (`trim(units, REF_MOD, residue)`, the wallet's `exitTrim` for the slot), the
 /// exit's own quote at that block, the bound under it, the terms with the key's salt `k` (`saltOf`, the wallet's `exitSalt`) and their box. Nothing is signed or sent.
 /// What the trim holds back stays in the change note: `held` says how much, so the page shows it before anything is confirmed.
-export async function planLeave({ c, dep, slot, units, kind, recipient, settler, trim, saltOf, k = 0, keccak, sel, deadlineSecs = EXIT_DEADLINE_SECS }) {
+/// With `relay` = { address (one of EXIT_RELAYS), need (the tip it asks now, wrapper base units) } the relay is named the settler and tipped, and `settler` is not used;
+/// an exit too small for that share falls back to `settler`, and the plan says so (`relayed` false, `small` true).
+export async function planLeave({ c, dep, slot, units, kind, recipient, settler, relay = null, trim, saltOf, k = 0, keccak, sel, deadlineSecs = EXIT_DEADLINE_SECS }) {
   if (!slot?.exitBoxes || !slot?.zap) throw said('Leaving through this slot is not set up here. Nothing was sent.');
   if (!(kind in KIND)) throw said('Pick what to be paid in. Nothing was sent.');
   if (typeof trim !== 'function' || typeof saltOf !== 'function') throw said('This wallet cannot make an exit your key can find again. Reload the page. Nothing was sent.');
   const to = screenTarget(recipient, slot, 'recipient');
-  const who = kind === 'lp' ? ZERO : screenTarget(settler || recipient, slot, 'settler');
+  const through = relay && EXIT_RELAYS.includes(lc(relay.address)) ? screenTarget(relay.address, slot, 'settler') : null;
   if (BigInt(units) <= 0n) throw said('There is nothing to take out. Nothing was sent.');
   const { ref, ts } = await refBlock(c);
   const t = await trim(BigInt(units), REF_MOD, refResidue(ref));
@@ -268,14 +283,17 @@ export async function planLeave({ c, dep, slot, units, kind, recipient, settler,
   const paid = BigInt(t.paid), amount = paid * UNIT;
   const quote = await quoteAt(c, slot, amount, KIND[kind], ref, sel);
   if (quote <= 0n) throw said('The pool would pay nothing for that just now. Try again, or take it as liquidity.');
-  const minOut = underQuote(quote, boundBps(slot));
+  const ppm = through ? tipPpmFor(paid, relay.need) : null, relayed = ppm != null, tip = relayed ? tipOf(paid, ppm) : 0n;
+  const who = relayed ? through : kind === 'lp' ? ZERO : screenTarget(settler || recipient, slot, 'settler');
+  const minOut = leastAfterTip(underQuote(quote, boundBps(slot)), amount, tip);
   const salt = await saltOf(Number(k));
-  const terms = makeTerms({ kind, recipient: to, minOut, deadline: ts + BigInt(deadlineSecs), salt, tip: 0n, settler: who });
+  const terms = makeTerms({ kind, recipient: to, minOut, deadline: ts + BigInt(deadlineSecs), salt, tip, settler: who });
   const codeHash = await boxCodeHashOf(c, slot, sel);
   const box = boxOfLocal(terms, { exitBoxes: slot.exitBoxes, codeHash, keccak });
   const theirs = asWord(await c.read(slot.exitBoxes, `0x${sel.boxOf}${encodeTerms(terms)}`));
   if ('0x' + theirs.toString(16).padStart(40, '0') !== box) throw said('The node answered with another box address than the one worked out here. Nothing was sent. Try again in a moment.');
-  return { terms, box, quote, minOut, amount, units: BigInt(units), paid, shares: BigInt(t.shares), held: { shares: BigInt(t.heldShares), units: BigInt(t.heldUnits) }, kind, bps: boundBps(slot), k: Number(k), ref, made: Date.now() };
+  return { terms, box, quote, minOut, amount, units: BigInt(units), paid, shares: BigInt(t.shares), held: { shares: BigInt(t.heldShares), units: BigInt(t.heldUnits) }, kind, bps: boundBps(slot), k: Number(k), ref, made: Date.now(),
+    relayed, tip, small: !!through && !relayed };
 }
 
 // ---- LEAVE: the record of an exit (the terms are the address: lose them and the box is still found only by them) ----------------------------
@@ -389,7 +407,7 @@ export async function logsOf(c, dep, filter) {
   return (await Promise.all(asks)).flat();
 }
 /// What box `box` of `slot` still holds for its exit: the slot token there, plus what the chain credited it (a settle collects both). Null when it cannot be read.
-async function creditOf(c, dep, slot, box, sel) {
+export async function creditOf(c, dep, slot, box, sel) {
   try {
     const [held, owed] = await Promise.all([
       c.read(slot.wrapper, `0x${sel.balanceOf}${addrWord(box)}`).then(asWord),
@@ -434,12 +452,15 @@ export async function recoverExits({ c, dep, slots, saltOf, accounts, heights, g
         const quote = await once(`q${slot.id}:${ref}:${kind}:${e.paid}`, () => quoteAt(c, slot, e.paid * UNIT, KIND[kind], ref, sel).catch((err) => { failed ||= err; return 0n; }));
         if (quote <= 0n) continue;
         for (const bps of bpsTried(slot)) {
-          const minOut = underQuote(quote, bps);
+          const minOut = underQuote(quote, bps), amount = e.paid * UNIT;
+          // settled by the reader or the recipient with no tip, or by a relay tipped a share of the exit (the bound scaled to what is left)
+          const ways = [...(kind === 'lp' ? [ZERO] : who).map((settler) => ({ settler, tip: 0n, least: minOut })),
+            ...EXIT_RELAYS.flatMap((settler) => TIP_PPM.map((ppm) => { const tip = tipOf(e.paid, ppm); return { settler, tip, least: leastAfterTip(minOut, amount, tip) }; }))];
           for (const dl of EXIT_DEADLINES) {
             for (const recipient of who) {
-              for (const settler of kind === 'lp' ? [ZERO] : who) {
+              for (const { settler, tip, least } of ways) {
                 for (let k = 0; k <= top && !hit; k++) {
-                  const t = makeTerms({ kind, recipient, minOut, deadline: ts + dl, salt: await saltAt(k), tip: 0n, settler });
+                  const t = makeTerms({ kind, recipient, minOut: least, deadline: ts + dl, salt: await saltAt(k), tip, settler });
                   if (boxOfLocal(t, { exitBoxes: slot.exitBoxes, codeHash, keccak }) === box) hit = { t, k, quote };
                 }
                 if (hit) break;
@@ -475,7 +496,7 @@ export async function ensureMainnet(p) {
 export async function settle({ c, slot, rec, host, sel }) {
   const t = exitTerms(rec), from = host.address();
   if (!host.provider() || !from) throw said('Connect an Ethereum wallet to settle this.');
-  if (lc(from) !== lc(t.settler) && lc(from) !== lc(t.recipient) && BigInt(Math.floor(Date.now() / 1000)) <= t.deadline && t.kind !== KIND.lp) {
+  if (lc(from) !== lc(t.settler) && lc(from) !== lc(t.recipient) && BigInt(Math.floor(Date.now() / 1000)) <= t.deadline && (t.kind !== KIND.lp || lc(t.settler) !== ZERO)) {
     throw said('This payout can be settled only by its settler or recipient account until its deadline. Connect that account.');
   }
   const p = host.provider();

@@ -373,6 +373,36 @@ await check('a leave: a reference block, the payout kept to its residue, the exi
   const tac = await L.planLeave({ c, dep, slot: slots[4], units: 100_000n, kind: 'token', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   assert.equal(tac.minOut, 999_000_000_000_000_000n, 'the thin pool keeps 10 bps');
 });
+// a Published log as TidePool emits it: abi.encode(bytes publicValues, Lists), with only the exits list (member 5: asset, paid, to) filled
+const publishedLog = (height, landedAt, exits) => {
+  const body = exits.map((e) => word(e.asset) + word(e.paid) + word(BigInt(e.to))).join('');
+  const tails = [0, 1, 2, 3, 4].map(() => word(0)).concat([word(BigInt(body.length / 2)) + body], [6, 7, 8].map(() => word(0)));
+  let at = 9 * 32; const heads = tails.map((t) => { const h = word(at); at += t.length / 2; return h; });
+  return { topics: [L.PUBLISHED_TOPIC, '0x' + word(height)], blockNumber: '0x' + BigInt(landedAt).toString(16), data: '0x' + word(0x40) + word(0x60) + word(0) + heads.join('') + tails.join('') };
+};
+await check('a leave through a relay: it is named the settler with a share of the exit as its tip, and the least is on what is left; too small a share falls back', async () => {
+  const c = fakeChain({ quoteOut: 10n ** 18n, ts: 1_800_000_000n }), RELAY = L.EXIT_RELAYS[0];
+  const base = { c, dep, slot, units: 1_000_000n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel };
+  const amount = 998_697n * L.UNIT, need = amount / 1_000n;   // a tenth of a percent
+  const plan = await L.planLeave({ ...base, relay: { address: RELAY, need } });
+  assert.ok(plan.relayed && !plan.small); assert.equal(plan.terms.settler, RELAY);
+  assert.equal(plan.tip, L.tipOf(998_697n, 1_000n)); assert.ok(plan.tip >= need); assert.equal(plan.terms.tip, plan.tip);
+  assert.equal(plan.minOut, L.leastAfterTip(L.underQuote(10n ** 18n, 30n), amount, plan.tip)); assert.ok(plan.minOut < 997_000_000_000_000_000n);
+  assert.equal(plan.box, L.boxOfLocal(plan.terms, { exitBoxes: slot.exitBoxes, codeHash: '0x' + '11'.repeat(32), keccak: keccak_256 }));
+  assert.equal((await L.planLeave({ ...base, kind: 'lp', relay: { address: RELAY, need } })).terms.settler, RELAY, 'an LP exit names it too: it is sent for the reader');
+  const small = await L.planLeave({ ...base, relay: { address: RELAY, need: amount / 5n } });
+  assert.ok(!small.relayed && small.small); assert.equal(small.terms.settler, ME); assert.equal(small.terms.tip, 0n); assert.equal(small.minOut, 997_000_000_000_000_000n);
+  const unknown = await L.planLeave({ ...base, relay: { address: '0x' + '6b'.repeat(20), need } });
+  assert.ok(!unknown.relayed && !unknown.small); assert.equal(unknown.terms.settler, ME, 'a relay the page does not list is not named: a recovery would not find the exit');
+  assert.equal(L.tipOf(5n, 10n), L.UNIT, 'never under one value unit'); assert.equal(L.tipOf(5n, 0n), 0n); assert.equal(L.tipPpmFor(1_000n, 101n * L.UNIT), null);
+  // found again from the key alone, with its tip and settler
+  const lpPlan = await L.planLeave({ ...base, kind: 'lp', units: 3_000_000n, k: 1, relay: { address: RELAY, need } });
+  const log = publishedLog(7, REF + 13n, [{ asset: 1, paid: plan.paid, to: plan.box }, { asset: 1, paid: lpPlan.paid, to: lpPlan.box }]);
+  const r = await L.recoverExits({ c: fakeChain({ credit: () => 5n, quoteOut: 10n ** 18n, ts: 1_800_000_000n }), dep, slots, saltOf, heights: [7], accounts: [ME], getLogs: async () => [log], keccak: keccak_256, sel });
+  assert.deepEqual(r.found.map((x) => x.box).sort(), [plan.box, lpPlan.box].sort());
+  assert.deepEqual(L.exitTerms(r.found.find((x) => x.box === plan.box)), plan.terms); assert.deepEqual(L.exitTerms(r.found.find((x) => x.box === lpPlan.box)), lpPlan.terms);
+});
+
 await check('reference blocks: a payout names the latest reference block at or before its landing with its residue, for every residue and landing in a window', () => {
   for (const ref of [0n, 8n, 8n * (L.REF_MOD - 1n), 8n * L.REF_MOD, 8n * 123_457n, 8n * 3_000_017n]) {
     const r = L.refResidue(ref);
@@ -416,13 +446,6 @@ await check('an exit is recorded before it is sent, kept once sent, and forgotte
   await assert.rejects(L.leave({ wallet: afterProof, slot, plan: { ...plan, box: box7 }, pub: 'pub', storage: store }), /did not take/);
   assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box, box7], 'a proved exit keeps its record');
 });
-// a Published log as TidePool emits it: abi.encode(bytes publicValues, Lists), with only the exits list (member 5: asset, paid, to) filled
-const publishedLog = (height, landedAt, exits) => {
-  const body = exits.map((e) => word(e.asset) + word(e.paid) + word(BigInt(e.to))).join('');
-  const tails = [0, 1, 2, 3, 4].map(() => word(0)).concat([word(BigInt(body.length / 2)) + body], [6, 7, 8].map(() => word(0)));
-  let at = 9 * 32; const heads = tails.map((t) => { const h = word(at); at += t.length / 2; return h; });
-  return { topics: [L.PUBLISHED_TOPIC, '0x' + word(height)], blockNumber: '0x' + BigInt(landedAt).toString(16), data: '0x' + word(0x40) + word(0x60) + word(0) + heads.join('') + tails.join('') };
-};
 await check('exits are found again from the key and Ethereum alone: the salt index, the reference block in the payout, the bound, who was paid; others\' exits are not taken', async () => {
   const OTHER = '0x' + '6b'.repeat(20), STRANGER = '0x' + '7c'.repeat(20);
   const paidOut = new Set(); const credit = (box) => (paidOut.has(box) ? 0n : 5n);

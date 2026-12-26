@@ -9,9 +9,9 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=417ff54f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=f214914c';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=70d4b316';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -377,6 +377,29 @@ async function relayQuote(id = TIDE.asset) {
 /// (server/tide-move.mjs). A relay that does not say, or cannot, is taken as no, and the completion names the quoted tip as ever.
 async function relayOwed(id, box) {
   try { const r = await relayFetch(`/owed-${Number(id)}/${lc(box)}`); return r.ok && (await r.json())?.owed === true; } catch { return false; }
+}
+// ---- private exits the relay settles (server/tide-exit.mjs): the page names the relay in the box's terms and hands them over, so the reader's account sends nothing
+/// The tip the relay asks now to settle an exit of slot `id`, in that slot's token. -> { relay, tip }. Throws when it takes none just now.
+export async function exitQuote(id) {
+  if (!TIDE.relay) throw said('This page names no relay.');
+  const r = await relayFetch(`/exit-quote-${Number(id)}`), j = await r.json().catch(() => null);
+  if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking exits just now.');
+  if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
+  return { relay: lc(j.relay), tip: BigInt(j.tip) };
+}
+/// Hands an exit's terms (as its record keeps them) to the relay, which settles its box once the exit lands. Asked again freely: the box is the terms'. -> { box, state, why?, txHash? }
+export async function exitSubmit(slot, terms) {
+  const r = await relayFetch('/exit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot: Number(slot), terms }) }), j = await r.json().catch(() => null);
+  if (!r.ok || !j?.state) throw said(j?.error ? `The relay answered: ${j.error}` : 'The relay is not answering just now.');
+  return j;
+}
+/// What the relay says of an exit's box; null when it holds none (it is then handed over again).
+export async function exitStatus(box) {
+  const r = await relayFetch(`/exit/${lc(box)}`);
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.state) throw said('The relay is not answering just now.');
+  return j;
 }
 /// Whether a move from V1 can be finished now, asked before its first step (V1 withdrawals into a box cannot be undone): the relay answers with a quote (or this
 /// deployment names none, and the reader's own wallet sends the last step), and the Tide Pool's node answers. Both through the private route. -> { relay, node }
