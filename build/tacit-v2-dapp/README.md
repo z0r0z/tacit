@@ -32,9 +32,14 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
 * **The commit is inside the file.** The page's "Verify this file" box shows the git commit the file was built from (`git rev-parse HEAD` at build
   time). To get the same bytes, check out that commit, run `npm ci` and the build (checked: the same SHA-256 on Node 20.10, 22.22 and 24.24, in two different directories, with esbuild 0.28.2 from `package-lock.json`). Another commit gives another file, even when no wallet code changed.
 * **Same bytes from the same inputs.** The build bundles this repository's own modules (`dapp/starfish/wallet/*`, `dapp/evm-wallet.js`,
-  `dapp/vendor/tacit-deps.min.js`) and the wallet's WebAssembly, and stores the WebAssembly deflated. The output depends on the sources, the esbuild
-  version in `package-lock.json` and the Node version (its zlib deflates the WebAssembly). If your hash differs, use the Node version of whoever
-  published the file and compare again.
+  `dapp/vendor/tacit-deps.min.js`), the wallet's WebAssembly and four fonts. The output depends on the sources and the esbuild version in
+  `package-lock.json`. If your hash differs, use the Node version of whoever published the file and compare again.
+* **Two inputs are prepared once and committed**, so the build itself needs only Node and esbuild. The WebAssembly is carried packed as LZMA
+  (`vendor/wallet-wasm.lzma`, made by `pack-wasm.mjs` with `xz`): every build checks, with the page's own decoder, that it unpacks to exactly the
+  site's WebAssembly with its notes sections stripped. Three of the fonts are cut down to the characters the page's own text holds (`fonts/`, made by
+  `subset-fonts.sh` with fontTools, which says what stays; IBM Plex Mono is carried whole, because its licence reserves its name for unmodified
+  copies): `tests/tacit-v2-dapp-fonts.test.mjs` draws the page's characters with the full and the cut fonts in Chrome and compares the pixels. A
+  character outside the cut fonts (a name someone typed, a wallet's own message) is drawn by the system's font.
 * **One esbuild.** The root `package-lock.json` pins the esbuild this build uses. `build/` has its own lockfile with a different esbuild, and Node
   takes that one first when `build/node_modules` is installed. The build stops with a message when the esbuild it loaded is not the root's, so a
   file made with the wrong one is never written: build from a checkout where only the root's `npm ci` was run.
@@ -155,13 +160,27 @@ zap relies on the DEX pools it swaps through.
 
 * `src/entry.js` the page's code: settings, wallet wiring, the chain block source.
 * `src/chain-blocks.js` decodes `Published` logs into the blocks the leader serves, and keeps them. `src/block-store.js` keeps checked blocks.
-* `src/rpc.js` a small JSON-RPC reader over the endpoint list, and a cross-checked read (`crossRead`).
+* `src/rpc.js` a small JSON-RPC reader over the endpoint list (reads made in one instant go out as one request, and a read left without an answer is
+  asked again), and a cross-checked read (`crossRead`). An endpoint is given 20 seconds. A read that asks several endpoints gives up on a slow one
+  after 8 seconds only once two others have answered, so endpoints that are all slow (a poor connection) are waited for and a slow read is not a
+  failed one; an endpoint from the registry that the read no longer waits for is asked nothing more for it.
 * `src/registry.js` reads the on-chain registry. `src/leaders.js` probes leaders and posts a spend to every leader that is on.
 * `src/lineage.js` which tacit.wei version serves the page, and whether this host is one to sign in on. `src/shared-store.js` private and shared origins.
 * `src/theme.js` the light or dark switch.
 * `src/phrase.js` the 24-word sign-in. `src/wc.js` WalletConnect. `src/review.js` the sheet that asks before anything is proven or sent.
-* `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable and the verification badge.
+* `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable, the verification badge, the pool total beside it and the account's dollar values.
+* `src/worth.js` what a private balance is worth, and the sum (shown only when no balance is left out). `src/quotes.js` keeps a withdraw-as price for
+  20 seconds; the withdrawal itself is priced again by the wallet when it is made.
 * `template.html`, `dapp.css` the page. `build.mjs` the build. `publish.mjs` copies the built file to the site's download folder.
+* `pack-wasm.mjs` and `subset-fonts.sh` make the two committed inputs (`vendor/wallet-wasm.lzma`, `fonts/`); a build runs neither.
+
+The dollar figures (the pool total, each coin's share of it, the account's values) come from prices read on chain through the page's own endpoints, at
+the Ethereum block the badge agreed on, and are shown only when the endpoints agree: ETH from Chainlink's ETH/USD feed (an answer older than six hours
+is not used), wstETH as ETH times the token's own `stEthPerToken()`, DAI at $1, TAC from the Precision pool's spot price. They are a guide; no amount
+the page sends is computed from them.
+
+A long scan says how far it is: the wallet takes blocks a stretch at a time, the page stays responsive meanwhile, and a thin line over the balances fills
+as it goes (the badge counts with it while it says "Syncing wallet").
 
 ## Tests
 
@@ -169,6 +188,11 @@ From the repository root:
 
     node --test tests/starfish-chain-blocks.test.mjs    # the decoder against a real contract log; refuses cut or lying logs
     node --test tests/tacit-v2-dapp-rpc.test.mjs        # the endpoint reader
+    node --test tests/tacit-v2-dapp-rpc-stall.test.mjs  # the reader and an endpoint that is slow, silent or will not take a batch
+    node --test tests/tacit-v2-dapp-worth.test.mjs      # what a balance is worth, and when a sum is shown
+    node --test tests/tacit-v2-dapp-quotes.test.mjs     # the withdraw-as price: asked at once on a pick, kept 20 seconds
+    node --test tests/starfish-hex.test.mjs             # the wallet's hex conversion, against the old one
+    node --test tests/tacit-v2-dapp-fonts.test.mjs      # the cut fonts draw the page's characters as the full ones do (Chrome)
     node --test tests/tacit-v2-dapp-lineage.test.mjs    # which hosts are known
     node --test tests/tacit-v2-dapp-sealed.test.mjs     # private and shared origins, the sealed copy
     node --test tests/tacit-v2-dapp-phrase.test.mjs     # the 24-word sign-in
