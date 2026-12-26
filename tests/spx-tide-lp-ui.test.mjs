@@ -3,7 +3,7 @@
 //   node tests/spx-tide-lp-ui.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
+import { JSDOM } from './_jsdom.mjs';
 import * as L from '../dapp/spx/tide-lp.js';
 import * as deps from '../dapp/vendor/tacit-deps.min.js';
 
@@ -21,10 +21,12 @@ let yieldOn = false;   // when set, the chain answers the yield reads (a block n
 let failWith = null;   // set to an error: the quote read then fails with it
 let poolHeight = 0n, txStatus = '0x1';   // what `height()` answers, and what a deposit's receipt says
 const LPZAP = '0x' + 'a7'.repeat(20), HELD = 12_345_678n;
+const WALLET_SPX = 1_234_567_800_000n;   // 12,345.678 SPX in the connected account
+let walletEth = 2n * 10n ** 18n;
 const padA = (a) => word(BigInt(a));
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
-  rpc: async (m, p) => { reads.push([m]); if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
+  rpc: async (m, p) => { reads.push([m]); if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return p[0] === ME ? '0x' : '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
   read: async (to, data) => {
     const s = data.slice(2, 10); reads.push(['read', to, s]);
     if (s === sel.height || s === sel.state) return '0x' + word(poolHeight);
@@ -33,6 +35,7 @@ const chain = {
       const mine = { [sel.lpZapChain]: padA(T.TIDE.chain), [sel.lpZapAsset]: word(1), [sel.lpZapLp]: padA(T.TIDE.slots[1].pair), [sel.lpZapWrapper]: padA(T.TIDE.slots[1].wrapper), [sel.lpZapPermit2]: padA(L.PERMIT2) };
       if (mine[s]) return '0x' + mine[s];
     }
+    if (s === sel.balanceOf && to === T.TIDE.slots[1].token) { if (data.slice(34) !== ME.slice(2)) throw new Error('balance of the wrong account'); return '0x' + word(WALLET_SPX); }
     if (s === sel.balanceOf) { if (to !== T.TIDE.slots[1].pair || data.slice(34) !== ME.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(HELD); }
     if (s === sel.quoteInV2) { if (failWith) throw failWith; return '0x' + word(5_000_000_000n); }
     if (s === sel.lpPerUnit) return '0x' + word(1_000_000n);
@@ -55,6 +58,8 @@ const baseRpc = chain.rpc;
 const zapPays = (data) => { const amount = BigInt('0x' + data.slice(10, 74)), kind = BigInt('0x' + data.slice(74, 138)), all = 3n * 10n ** 21n; return '0x' + word(kind === 2n ? amount * 2n * 10n ** 15n / all : kind === 1n ? amount * 4000n * 10n ** 18n / all : amount / 10n ** 4n); };
 let quoteGate = null;   // while set, the zap's quote does not answer: the rate every figure is drawn in is still on its way
 chain.rpc = async (m, p) => {
+  if (m === 'eth_getBalance') { reads.push([m]); if (p[0] !== ME) throw new Error('balance of the wrong account'); return '0x' + walletEth.toString(16); }
+  if (m === 'eth_gasPrice') { reads.push([m]); return '0x' + (10n ** 10n).toString(16); }
   if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); if (quoteGate) await quoteGate; return zapPays(p[0].data); }
   if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
   if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
@@ -71,7 +76,7 @@ const publishedLog = (height, landedAt, exits) => {
 const baseRead = chain.read;
 chain.read = async (to, data) => {
   if (data.slice(2, 10) === sel.boxOf) {
-    const e = data.slice(10), t = { kind: Number(BigInt('0x' + e.slice(0, 64))), recipient: '0x' + e.slice(88, 128), minOut: BigInt('0x' + e.slice(128, 192)), deadline: BigInt('0x' + e.slice(192, 256)), salt: '0x' + e.slice(256, 320), tip: 0n, settler: '0x' + e.slice(408, 448) };
+    const e = data.slice(10), t = { kind: Number(BigInt('0x' + e.slice(0, 64))), recipient: '0x' + e.slice(88, 128), minOut: BigInt('0x' + e.slice(128, 192)), deadline: BigInt('0x' + e.slice(192, 256)), salt: '0x' + e.slice(256, 320), tip: BigInt('0x' + e.slice(320, 384)), settler: '0x' + e.slice(408, 448) };
     reads.push(['read', to, sel.boxOf]);
     return '0x' + word(BigInt(L.boxOfLocal(t, { exitBoxes: to, codeHash: '0x' + '11'.repeat(32), keccak: deps.keccak_256 })));
   }
@@ -167,6 +172,12 @@ await check('signed in: the private position, as LP and as what it is worth at t
   const t = text(root);
   assert.match(t, /YOUR PRIVATE SPX/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
 });
+await check('only this page\'s own slot is listed, whatever else the reader holds', async () => {
+  const balances = wallet.balances; wallet.balances = async () => ({ 1: '300000000000', 2: '5000000000', 3: '0', 4: '700000000' });
+  m.refresh(); await tick(); await tick();
+  assert.match(text(root), /YOUR PRIVATE SPX/); assert.ok(!/YOUR PRIVATE (PEPE|TAC)|YOUR (PEPE|TAC)\/ETH POSITION/.test(text(root)), text(root).slice(0, 400));
+  wallet.balances = balances; m.refresh(); await tick();
+});
 const choose = (name, value) => { const i = root.querySelector(`input[name="tl-${name}"][value="${value}"]`); i.checked = true; i.dispatchEvent(new dom.window.Event('change')); };
 await check('typing an amount shows the zap\'s own quote less the 0.3% limit, and JOIN passes that bound to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
@@ -201,6 +212,32 @@ await check('paying in SPX takes the token\'s own decimals, and the approval is 
   assert.match(text(root), /Enter a number like 0\.1, with at most 8 decimals\./, 'and the reader is told why');
   for (const bad of ['abc', '1.5e3', '-1']) { type(input, bad); await sleep(500); await tick(); assert.match(text(root), /Enter a number like 0\.1/, bad); assert.equal(btn(root, 'ENTER THE POOL').disabled, true); }
   type(input, ''); await tick(); assert.ok(!/Enter a number/.test(text(root)), 'an empty field is not scolded');
+});
+await check('the wallet’s own balance of what is paid is on the form, and 25, 50 and 100% of it fill the amount', async () => {
+  const input = root.querySelector('input[aria-label="Amount to pay"]'), pane = input.closest('.tl-pane');
+  const have = () => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
+  const row = () => pane.querySelector('.tl-pct'), share = (p) => [...row().querySelectorAll('button')].find((b) => b.textContent === `${p}%`);
+  const settle = async () => { await sleep(500); await tick(); };
+  choose('pay', 'token'); await tick();
+  assert.equal(have(), 'In your wallet: 12,345.67 SPX'); assert.equal(row().hidden, false);
+  share(25).click(); await settle();
+  assert.equal(input.value, '3086.4195'); assert.equal(share(25).getAttribute('aria-pressed'), 'true');
+  assert.match(text(pane), /YOU GET, AT LEAST/, 'a share asks for the quote as a typed amount does');
+  share(100).click(); await settle(); assert.equal(input.value, '12345.678', 'all of it, to the last unit');
+  type(input, '99999999'); await settle();
+  assert.equal(share(100).getAttribute('aria-pressed'), 'false');
+  assert.match(text(pane), /Your wallet holds less than that\./); assert.equal(btn(pane, 'ENTER THE POOL').disabled, true);
+  choose('pay', 'eth'); await tick();
+  assert.equal(have(), 'In your wallet: 2 ETH'); assert.equal(input.value, '');
+  share(50).click(); await settle(); assert.equal(input.value, '1');
+  share(100).click(); await settle(); assert.equal(input.value, '1.968', 'the gas of the deposit is kept back');
+  type(input, '1.99'); await settle(); assert.match(text(pane), /Keep a little ETH back for the gas of the deposit\./);
+  walletEth = 10n ** 14n; m.refresh(); await tick();
+  share(25).click(); await settle();
+  assert.equal(input.value, '0'); assert.match(text(pane), /Keep a little ETH back/, 'too little for the gas alone is said');
+  walletEth = 2n * 10n ** 18n;
+  signed = false; m.refresh(); await tick(); assert.equal(have(), ''); assert.equal(row().hidden, true); assert.doesNotMatch(text(pane), /In your wallet/);
+  signed = true; m.refresh(); await tick(); choose('pay', 'token'); await tick();
 });
 await check('LEAVE: the plan names the least and the payee, the box is the one worked out here, and LEAVE THE POOL sends the private exit to it', async () => {
   btn(root, 'EXIT').click(); await tick(); await tick();
@@ -373,6 +410,10 @@ await check('liquidity tokens already held: the option shows only when the deplo
   const [id, units, o] = calls.deposit.at(-1);
   assert.equal(id, 1); assert.equal(units, 12n); assert.deepEqual(o.pay, { kind: 'lp', amount: 12_000_000n, via: 'auto' }); assert.equal(o.timeoutMs, 1, 'the page does not block on the block');
   assert.match(calls.asked.at(-1), /^Enter the Tide Pool with your LP\.\n\nYou pay: 0\.000000000012 SPX\/ETH liquidity tokens, plus network gas\.\n\n[^\n]*no swap and no price[^\n]*\n\nSign a permit for exactly 0\.000000000012 SPX\/ETH liquidity tokens: the deposit zap may take that much from your wallet, once\. Signing sends nothing and costs no gas\.\n\nContinue\?$/is);
+  // a share of the tokens held fills the field; all of them is what an empty field already says
+  const lpShare = (p) => [...r1.querySelector('.tl-pct').querySelectorAll('button')].find((b) => b.textContent === `${p}%`);
+  lpShare(50).click(); await tick(); assert.equal(r1.querySelector('input[aria-label="Liquidity tokens to deposit"]').value, '0.000000000006172839');
+  lpShare(100).click(); await tick(); assert.equal(r1.querySelector('input[aria-label="Liquidity tokens to deposit"]').value, '');
   // typing less deposits less; typing more than is held is refused with the most that can go in, and nothing is sent
   const input = r1.querySelector('input[aria-label="Liquidity tokens to deposit"]');
   type(input, '0.000000000005'); await tick(); btn(r1, 'ENTER WITH MY LP').click(); await tick();
@@ -454,8 +495,11 @@ await check('EXIT in SPX: an amount typed in SPX is sized to the units that pay 
   // 0.6666 SPX is about 10,000 of the fake's units. The key's search would leave such an exit paying 9,176 of them (0.61 SPX), so more are asked for: 13,269 are paid, not less than was typed
   type(amt, '0.6666'); await sleep(500); await tick();
   assert.match(text(pane), /YOU GET, AT LEAST ?0\.88 SPX/); assert.deepEqual(picked(), []); assert.equal(btn(root, 'EXIT THE POOL').disabled, false);
+  btn(pane, '50%').click(); await tick(); await tick();
+  const half = Number(amt.value); assert.ok(half > 0, `a share is written into the amount: ${amt.value}`); assert.deepEqual(picked(), ['50%']);
   btn(pane, '100%').click(); await tick(); await tick();
-  assert.equal(amt.value, ''); assert.deepEqual(picked(), ['100%']);
+  assert.ok(Math.abs(Number(amt.value) - 2 * half) <= 0.02, `${amt.value} is twice ${half}`); assert.deepEqual(picked(), ['100%']);
+  type(amt, ''); await sleep(500); await tick(); assert.equal(amt.value, '', 'an emptied field is left to be typed in');
   wallet.sendable = sendable; m.refresh(); await tick(); btn(root, 'ENTER').click(); await tick();
 });
 await check('RECEIVE: an address to be paid at, what arrived, and one press that sweeps that address alone', async () => {
@@ -615,9 +659,91 @@ await check('SEND and EXIT say what is held, in SPX, where the amount is chosen;
   btn(root, 'ENTER').click(); await tick(); assert.equal(recv.childElementCount, 0);
   wallet.sendable = sendable; m.refresh(); await tick();
 });
+// ---- exits a relay settles (server/tide-exit.mjs) --------------------------------------------------------------------------------------------
+const RELAY = '0x0d48f69393164031edf0d4f4bfcc812405cc2d64';
+const relaySaw = []; let held = null;   // what the fake relay holds for a box
+const relayRes = (status, body) => ({ ok: status < 300, status, json: async () => body });
+const fakeRelay = async (url, init = {}) => {
+  const path = new URL(url).pathname.replace('/tide-move', '');
+  relaySaw.push([init.method || 'GET', path, init.body ? JSON.parse(init.body) : null]);
+  if (path === '/exit-quote-1') return relayRes(200, { relay: RELAY, tip: '15000000000', ready: true });
+  if (path === '/exit') { held = { state: 'waiting', why: 'waiting for its block' }; return relayRes(200, held); }
+  if (path.startsWith('/exit/')) return held ? relayRes(200, held) : relayRes(404, { error: 'no such exit' });
+  return relayRes(404, {});
+};
+const PUB = 'pubkey0123456789abcdef';
+const leavePane = () => [...root.querySelectorAll('.tl-pane')].find((x) => !x.hidden);
+const exitsOf = () => L.readExits(PUB, globalThis.localStorage);
+
+await check('EXIT through the relay: the terms name it and tip it a share of the exit, it is handed them, and this account is asked to send nothing', async () => {
+  await landAll(); L.writeExits(PUB, [], globalThis.localStorage);
+  globalThis.__tacitTide.relayFetch = fakeRelay; m.state.relayAt = null; m.state.relaySays = {};
+  m.refresh(); await tick(); btn(root, 'EXIT').click(); await tick(); choose('kind', 'token'); await tick(); await tick();
+  assert.match(text(leavePane()), /The relay settles it once its block lands, for under 0\.01 SPX \(0\.002%\) of it: your account sends nothing more\./, `said: ${text(leavePane())}`);
+  assert.doesNotMatch(text(leavePane()), /Settle before/);
+  assert.match(text(leavePane()), /A private exit, then the relay settles it for you/);
+  held = { state: 'waiting', why: 'waiting for its block' };   // the relay answers a status for any box, so a look alone hands it nothing
+  relaySaw.length = 0;
+  const before = calls.send.length; btn(root, 'EXIT THE POOL').click(); await tick(); await tick();
+  assert.equal(calls.send.length, before + 1);
+  assert.match(calls.asked.at(-1), /The relay settles it once its block lands/, 'and the confirmation says so');
+  const [rec] = exitsOf(), t = L.exitTerms(rec);
+  assert.equal(t.settler, RELAY); assert.equal(t.tip, 2n * L.UNIT, 'the least share of the exit that covers what the relay asks');
+  const quote = BigInt(rec.quote), amount = BigInt(rec.paid) * L.UNIT;
+  assert.equal(t.minOut, L.leastAfterTip(L.underQuote(quote, 30n), amount, t.tip), 'the least it pays is on what is left once the tip is taken');
+  assert.equal(calls.send.at(-1)[2], rec.box, 'the spend pays the box of those terms');
+  const posted = relaySaw.filter((x) => x[0] === 'POST' && x[1] === '/exit');
+  assert.equal(posted.length, 1, 'the relay is handed the exit as soon as the leader has it'); assert.deepEqual(posted[0][2], { slot: 1, terms: rec.terms });
+  assert.match(text(root), /The relay settles it once its block lands\./);
+  assert.ok(!btn(root, 'SETTLE') && !btn(root, 'SETTLE ONCE IT LANDS') && !btn(root, 'SETTLE IT MYSELF'), 'nothing for this account to send');
+});
+
+await check('a relayed exit is marked paid only once the relay says so and Ethereum shows the box empty', async () => {
+  const baseRead2 = chain.read; let inBox = 5n;
+  chain.read = async (to, data) => {
+    if (data.slice(2, 10) === sel.balanceOf && to === T.TIDE.slots[1].wrapper) return '0x' + word(inBox);
+    if (data.slice(2, 10) === sel.owed && to === T.TIDE.chain) return '0x' + word(0n);
+    return baseRead2(to, data);
+  };
+  try {
+    held = { state: 'settled', txHash: '0x' + 'ef'.repeat(32) };
+    relaySaw.length = 0; m.state.relaySays = {}; m.refresh(); await tick();
+    assert.equal(exitsOf()[0].state, 'sent', 'a box that still holds something is not called paid');
+    assert.equal(relaySaw.filter((x) => x[0] === 'POST' && x[1] === '/exit').length, 1, 'and it is handed to the relay again, so it looks again');
+    held = { state: 'settled', txHash: '0x' + 'ef'.repeat(32) }; inBox = 0n; m.state.relaySays = {}; m.refresh(); await tick();
+    assert.equal(exitsOf()[0].state, 'paid'); assert.match(text(root), /Paid\. View it/);
+    assert.equal(root.querySelector('a[href^="https://etherscan.io/tx/0x' + 'ef'.repeat(32) + '"]') !== null, true);
+    assert.ok(btn(root, 'FORGET'));
+  } finally { chain.read = baseRead2; }
+});
+
+await check('a relayed exit past its deadline can be settled by hand, and doing it from an account that is not the payee is said to link the two', async () => {
+  const payee = '0x' + '77'.repeat(20);
+  const late = { v: 1, slot: 1, box: '0x' + '3c'.repeat(20), terms: { kind: 2, recipient: payee, minOut: '5', deadline: '9', salt: '0x' + '2'.repeat(64), tip: '20000000000', settler: RELAY }, units: '990', paid: '990', quote: '1', at: 1, state: 'sent', k: 0 };
+  L.writeExits(PUB, [late], globalThis.localStorage);
+  const rpc = chain.rpc; chain.rpc = async (m2, p) => (m2 === 'eth_call' && p[0].data.startsWith('0x' + sel.settle) ? '0x' : rpc(m2, p));
+  try {
+    held = { state: 'waiting', why: 'waiting for cheaper gas' }; m.state.relaySays = {}; m.refresh(); await tick();
+    assert.match(text(root), /The relay is waiting: waiting for cheaper gas\./);
+    btn(root, 'SETTLE IT MYSELF').click(); await tick();
+    assert.match(calls.asked.at(-1), /public transaction from 0x5a5a…5a5a: anyone can then see that account finished the payout to 0x7777…7777\. The relay settles it on its own if you wait\./);
+  } finally { chain.rpc = rpc; L.writeExits(PUB, [], globalThis.localStorage); }
+});
+
+await check('with the relay not taking exits, this account is named, and the plan says settling would link it to a payee that is not this account', async () => {
+  globalThis.__tacitTide.relayFetch = async () => relayRes(503, { error: 'no' }); m.state.relayAt = null;
+  await landAll(); m.refresh(); await tick(); btn(root, 'EXIT').click(); await tick();
+  const to = root.querySelector('input[aria-label^="Pay out to"]');
+  type(to, '0x' + '77'.repeat(20)); await tick(); await tick();
+  assert.match(text(leavePane()), /You settle it from your connected account, which anyone can then see paid this address: the relay is not taking exits just now\./, `said: ${text(leavePane())}`);
+  assert.match(text(leavePane()), /Two steps: a private exit, then one transaction to collect it\./);
+  type(to, ''); await tick();
+  delete globalThis.__tacitTide.relayFetch; m.state.relayAt = null;
+});
+
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
-  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
+  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
 });
 await check('each flow tells the animation what it is, so its words never call an exit or a send a deposit', () => {
   assert.ok(lunaKinds.has('join'), `kinds handed: ${[...lunaKinds].join(',')}`);

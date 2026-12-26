@@ -45,7 +45,9 @@ if (bar && main) {
   let queued = false;
   addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; sync(true); }); } }, { passive: true });
   new MutationObserver(() => { mark(); if (!plain() && (goal || runs.length)) turn(false, false); else sync(false); }).observe(root, { attributes: true, attributeFilter: ['data-page', 'data-view', 'data-sec'] });
-  mark(); sync(false);
+  mark();
+  // (in the frame to come, which lays the page out anyway: asked for now, where the page is scrolled to would have it laid out once more in the middle of its start)
+  requestAnimationFrame(() => sync(false));
   // (the view never came: the page is the front page after all)
   if (opening) addEventListener('load', () => setTimeout(() => { if (opening) { opening = false; mark(); sync(false); } }, 4000), { once: true });
 }

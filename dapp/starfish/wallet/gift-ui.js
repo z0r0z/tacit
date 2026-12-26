@@ -3,7 +3,7 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
 import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
 
 const CSS = `
@@ -61,7 +61,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 export function injectCss() { if (!document.getElementById('sfg-css')) document.head.append(el('style', { id: 'sfg-css' }, CSS)); }
 
-const WAIT = 'blocks usually land 5 to 20 minutes apart';
+const WAIT = 'usually in about 20 minutes';
 const fmt = (units, asset) => `${formatValue(BigInt(units), 8)} ${asset.symbol}`;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
@@ -137,6 +137,7 @@ function tokenPick({ get, set }) {
   const paint = (busy) => {
     const a = now();
     ico.firstChild.setAttribute('href', `#tk-${a.key}`);
+    node.closest('.sfc-tile')?.setAttribute('data-coin', a.key);      // (the breath of its colour behind it)
     sym.textContent = a.symbol;
     for (const o of opts) o.setAttribute('aria-selected', String(o.dataset.giftAsset === a.key));
     coin.disabled = !!busy;
@@ -206,9 +207,9 @@ export function mountMakeGift(root, env) {
   };
   function paintQuote() {
     const a = assetOf(S.asset), u = unitsOf(), f = feeNow(), p = problem();
-    if (f == null) { quoteP.textContent = `Getting the fee… ${WAIT}.`; return; }
+    if (f == null) { quoteP.textContent = 'Getting the fee…'; return; }
     if (p && !p.hint) { quoteP.textContent = p.text; return; }
-    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}.`; return; }
+    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\nIt lands in about 20 minutes.`; return; }
     quoteP.textContent = `You pay ${fmt(u + f, a)}: the gift and a ${fmt(f, a)} fee.\nThey get about ${fmt(u - f, a)} after the fee to claim it.${u < f * 4n ? '\nThat fee is a large part of such a small gift.' : ''}`;
   }
   function paintMade() {

@@ -1,6 +1,6 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=b9d830af';
+import { openBtcWallet } from '/trade/btc-session.js?cb=8629341f';
 import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=0cdea18c';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=51bee002';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
@@ -19,7 +19,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
 // their ads on the boards it names. A provider run on this machine can be named in the address
 // (?lp=<url>&claimPub=<hex>&board=<url>) when the page is open from localhost.
-const TACIT_URL = '/tacit.js?cb=68c1b647';
+const TACIT_URL = '/tacit.js?cb=a8bac903';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
@@ -111,7 +111,7 @@ const face = (id) => {
 ui = mountFast({
   face,
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
-  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=cf6cc03e')).sellEstimate({ units }),
+  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=f7e76f83')).sellEstimate({ units }),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: async () => discoverProviders(await LISTS),
   open: async () => {

@@ -40,10 +40,15 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .row nav a { padding: 6px 0; }
 #note { max-width: 480px; margin: 0 auto 16px; padding: 10px 12px; font-size: 12.5px; background: var(--card); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 #note:empty { display: none; }
+#note button { min-height: 28px; margin-left: 6px; padding: 3px 11px; font: inherit; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
 #move { display: grid; gap: 10px; font-size: 12px; }
 #move[hidden] { display: none; }
 #move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
 #move .sfm { margin: 0; }
+/* (the move's first view, drawn before its script: the same lines as move.js's own sheet, which comes with it) */
+.sfm { display: grid; gap: 10px; font-size: 12.5px; text-align: left; min-width: 0; }
+.sfm p { margin: 0; color: var(--mute); text-wrap: pretty; line-height: 1.55; } .sfm .sfm-say:empty { display: none; }
+.sfm button.sfm-go { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 46px; padding: 10px 14px; font: inherit; font-size: 13px; line-height: 1.3; color: var(--card); background: var(--kem); border: 1px solid var(--kem); border-radius: 14px; cursor: pointer; font-weight: 500; }
 /* the wallet's own tacit2 address, once it is open (tacit2-id.js) */
 #tacit2 { padding: 16px; font-size: 12.5px; }
 #tacit2 h3 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
@@ -59,24 +64,24 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- the page's whole module graph, fetched at once from the first bytes rather than one import at a time -->
-<!-- preload-roots: /starfish/wallet/page.js -->
+<!-- preload-roots: /starfish/wallet/page.js | /starfish/wallet/move.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/wallet/page.js?cb=b716a7f4">
+<link rel="modulepreload" href="/starfish/wallet/page.js?cb=ee8239c1">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=a3fe7d9a">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/evm-wallet.js?cb=63f9421a">
+<link rel="modulepreload" href="/evm-wallet.js?cb=6cf496d9">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/json-rpc.js?cb=03f17406">
+<link rel="modulepreload" href="/json-rpc.js?cb=e832415e">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/rpc-pace.js">
-<link rel="modulepreload" href="/private-route.js?cb=10220310">
+<link rel="modulepreload" href="/private-route.js?cb=4385f1c7">
 <link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=f406e284">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=7c5934dd">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=d7ae5743">
 <link rel="modulepreload" href="/starfish/wallet/tacit_wallet_v2.js">
-<link rel="modulepreload" href="/starfish/wallet/activity.js?cb=2b2bfa36">
+<link rel="modulepreload" href="/starfish/wallet/activity.js?cb=f3d1b44d">
 <link rel="modulepreload" href="/starfish/wallet/scan-cache.js?cb=bace8f03">
 <link rel="modulepreload" href="/starfish/wallet/exodus-local.js?cb=ed8913cd">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
@@ -92,11 +97,14 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
   <button class="pill" id="connect" type="button">Connect</button>
 </header>
 <div class="row"><span id="who"></span><nav><a href="/starfish/docs/">Docs</a><a id="other" href="?net=alpha">Withdraw from alpha</a></nav></div>
-<main class="pane"><div id="card"></div></main>
+<!-- The card's sheet, here and not in the head, so the header is drawn without waiting for it; then the card as page.js first draws it for a visitor with no wallet open
+     (tests/starfish-wallet-first-view.test.mjs holds the two to each other), so it is there before the script is. -->
+<link rel="stylesheet" href="/starfish/wallet/v2.css" data-v2-css data-in-page>
+<main class="pane"><div id="card"><div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>Starfish beta</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"></path><circle cx="12" cy="12.6" r="1"></circle></svg></span></div><div class="v2-mode" role="tablist" aria-label="Starfish action"><button type="button" role="tab" aria-selected="true" data-v2-mode="deposit">Deposit</button><button type="button" role="tab" aria-selected="false" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset"><button type="button" data-v2-asset="eth" aria-pressed="true" title="Ether"><svg aria-hidden="true"><use href="#tk-eth"></use></svg>ETH</button><button type="button" data-v2-asset="tac" aria-pressed="false" title="TAC"><svg aria-hidden="true"><use href="#tk-tac"></use></svg>TAC</button><button type="button" data-v2-asset="dai" aria-pressed="false" title="Dai"><svg aria-hidden="true"><use href="#tk-dai"></use></svg>DAI</button><button type="button" data-v2-asset="wsteth" aria-pressed="false" title="wstETH"><svg aria-hidden="true"><use href="#tk-wsteth"></use></svg>wstETH</button></div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off" value="" placeholder="0"><b>ETH</b></span></label><div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee="" aria-expanded="false" aria-label="Show fee details">i</button></span><b>Reading…</b></div><p class="v2-note">Connect an Ethereum wallet to open your Tacit V2 account.</p><button type="button" class="v2-go" data-v2-go="">Connect wallet</button></div></div></div></main>
 <p id="note" role="status"></p>
 <div class="pane bare"><div id="acct"></div></div>
 <section class="pane t2" id="tacit2" hidden></section>
-<section class="pane" id="move" hidden><h2>TAC from <span class="v1">V1</span></h2><div id="move-flow"></div></section>
-<script type="module" src="/starfish/wallet/page.js?cb=b716a7f4"></script>
+<section class="pane" id="move"><h2>TAC from <span class="v1">V1</span></h2><div id="move-flow" class="sfm"><p>TAC from your Tacit V1 balance or the V1 DeFi pool lands private in Starfish. No ETH needed.</p><button type="button" class="sfm-go">Connect wallet</button><p class="sfm-say" role="status"></p></div></section>
+<script type="module" src="/starfish/wallet/page.js?cb=ee8239c1"></script>
 </body>
 </html>
