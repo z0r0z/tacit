@@ -148,9 +148,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     x.recipient ? `${x.send ? 'To' : 'Payout box'}: ${x.recipient}` : '',
   ].filter(Boolean).join('\n\n') + '\n\nContinue?'); };
   // LP staked in the old farm: only the staker's own account can take it out, so entering with it is two transactions, said before the first is asked for
-  const unstakeText = (amount) => `Your LP is staked in the old ${main.name} farm, so entering takes two transactions.\n\n1. Take ${sigText(amount, 18)} LP out of the farm, into your wallet.\n2. Deposit it in the Tide Pool.\n\nWhat the farm owes you stays there for you to claim.\n\nContinue?`;
+  const unstakeText = (amount) => `Your LP is staked in the old ${main.name} farm, so entering takes two transactions.\n\n1. Take ${sigText(amount, 18)} LP out of the farm, into your wallet.\n2. Deposit it in the Tide Pool.\n\nWhat the farm owes you stays there for you to claim.\n\n${farmPays()}\n\nContinue?`;
   // LP in a wallet or in that farm is paid TAC every day (dapp/trade/lp-campaign.js); LP in the Tide Pool is not, and whoever is about to move some is told
-  const farmPays = () => (main?.farm ? `LP in your wallet or the farm earns daily ${main.tokenSymbol}. LP in the Tide Pool does not.` : '');
+  const farmPays = () => (main?.farm ? `Eligible LP in your wallet or the farm earns daily ${main.tokenSymbol}. LP in the Tide Pool does not.` : '');
   const act = async (fn) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
@@ -536,10 +536,21 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (units <= 0n) throw said(S.hold ? 'You hold less than one unit of these liquidity tokens. Nothing was sent.' : 'Enter an amount.');
       S.lastUnits = String(units); S.payLine = `${sigText(units * S.lpLive.per, 18)} ${lpName()}, plus network gas`;
       const w = await walletNow();
-      let out = false;
-      const onStage = (st, info) => { if (st === 'unstake' && info?.step === 'done') out = true; else joinStage(st, info); };
+      let out = false, depositRequested = false;
+      const onStage = (st, info) => {
+        if (st === 'unstake' && info?.step === 'done') { out = true; return; }
+        // The wallet can broadcast before returning a hash. A lost reply is not a cancellation.
+        if (st === 'wallet' || st === 'sent' || st === 'accepted') depositRequested = true;
+        joinStage(st, info);
+      };
       try { await joinLp({ ...common, wallet: w, units, host: h(), onStage }); }
-      catch (e) { throw out ? said(`${say2(e).replace(/ ?Nothing was sent\.$/, '')} Your LP is out of the farm and in your wallet: press again to enter.`.trim()) : e; }
+      catch (e) {
+        if (!out) throw e;
+        if (depositRequested && !e?.dropped) {
+          throw said('Your LP left the farm. The deposit may already have been sent. Check your wallet’s activity and the pool before trying again.');
+        }
+        throw said(`${say2(e).replace(/ ?Nothing was sent\.$/, '')} Your LP is out of the farm and in your wallet: press again to enter.`.trim());
+      }
     } else {
       const amt = parseUnits(S.amount, S.pay === 'eth' ? 18 : slot.tokenDecimals);
       if (!amt) throw said('Enter an amount.');

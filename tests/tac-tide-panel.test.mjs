@@ -272,6 +272,7 @@ await check('LP still staked in the old farm: the panel says where it is, ENTER 
   assert.equal(st.farmTx.length, 1); await sleep(3200); await tick();   // the page looks for the LP every 3 s
   assert.equal(calls.deposit.length, n0 + 1); assert.deepEqual(calls.deposit.at(-1)[2].pay, { kind: 'lp', amount: 25n * 10n ** 17n, via: 'auto' });
   assert.match(calls.asked[a0], /^Your LP is staked in the old TAC\/ETH farm, so entering takes two transactions\.\n\n1\. Take 2\.5 LP out of the farm, into your wallet\.\n2\. Deposit it in the Tide Pool\./);
+  assert.match(calls.asked[a0], /Eligible LP in your wallet or the farm earns daily TAC\. LP in the Tide Pool does not\./);
   assert.match(calls.asked[a0 + 1], /Enter the Tide Pool with your LP\./); assert.match(calls.asked[a0 + 1], /LP in your wallet or the farm earns daily TAC\. LP in the Tide Pool does not\./);
 });
 await check('LP in both places: what the wallet holds goes first, and only the rest leaves the farm', async () => {
@@ -293,6 +294,25 @@ await check('a deposit cancelled after the LP has left the farm says the LP is i
   assert.match(text(box.querySelector('.td-say')), /^Cancelled\. Your LP is out of the farm and in your wallet: press again to enter\.$/);
   assert.match(text(box), /You hold 2 LP: 20000000 whole units\./); assert.equal(enter().disabled, false);
   enter().click(); await tick(); assert.equal(st.farmTx.length, 1); assert.equal(calls.deposit.length, n0 + 2);
+});
+await check('a lost deposit reply after unstaking gives no assurance of wallet balance or instruction to resubmit', async () => {
+  inWallet = 0n; inFarm = 2n * 10n ** 18n;
+  const { box, st, enter } = await mountAs({ onFarm: () => { inWallet = inFarm; inFarm = 0n; } });
+  const original = wallet.zapDeposit;
+  let attempts = 0;
+  wallet.zapDeposit = async (id, units, o) => {
+    attempts++;
+    o.onStage('wallet', {});
+    throw Object.assign(new Error('Your wallet did not answer.'), { said: true });
+  };
+  try {
+    enter().click(); await tick();
+    assert.equal(st.farmTx.length, 1);
+    assert.equal(attempts, 1);
+    const message = text(box.querySelector('.td-say'));
+    assert.match(message, /deposit may already have been sent.*Check your wallet’s activity and the pool/);
+    assert.doesNotMatch(message, /in your wallet|press again|nothing was sent/i);
+  } finally { wallet.zapDeposit = original; }
 });
 await check('no LP anywhere: the account that was looked at is named, with what to do instead', async () => {
   inWallet = 0n; inFarm = 0n;
