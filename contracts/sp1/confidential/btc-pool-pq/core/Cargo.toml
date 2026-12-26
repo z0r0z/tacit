@@ -1,0 +1,14 @@
+[package]
+name = "btc-pool-pq-core"
+version = "0.1.0"
+edition = "2021"
+
+# Spend relation of the hash-only pool generation. Native-testable: the guest in ../program is a thin wrapper.
+
+[dependencies]
+sha2 = { version = "=0.10.8", default-features = false }
+cxfer-core = { path = "../../cxfer-core" } # the exit's Pedersen opening only: an exit leaves to the outer layer
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
