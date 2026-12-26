@@ -1,8 +1,8 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=19feee56';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
 import { declinedWords } from '/wallet-prompts.js';
 import { esploraGet } from '/esplora-route.js';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
-import { rpc, RPCS, $, short, fmtUnits } from '/trade/util.js?cb=9c8b4133';
+import { rpc, RPCS, $, short, fmtUnits } from '/trade/util.js?cb=d4b2bf29';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { bodyType } from '/trade/rpc.js';
 import { BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
@@ -607,7 +607,8 @@ async function sendReview(form) {
 
 function track(hash, chainId = 1, job = null) {
   const h = hash.toLowerCase();
-  if (!S.hashes[h]) S.hashes[h] = { state: 'pending', note: 'waiting for confirmations', chainId, job, at: Date.now() };
+  const was = S.hashes[h];      // one the service turned down, or one still waiting under another chain, is asked about again when it is pasted again
+  if (!was || was.state === 'void' || (was.state === 'pending' && (was.chainId ?? 1) !== chainId)) S.hashes[h] = { state: 'pending', note: 'waiting for confirmations', chainId, job, at: Date.now() };
   remember(S.hashes);
 }
 let settling = false;

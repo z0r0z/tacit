@@ -11,7 +11,7 @@ import { TAC_ETCH_SUPPLY } from './tac-supply.js';
 
 // contracts/deployments/1.json: engineAdmin. tests/tac-circulating.test.mjs compares it with that file byte for byte.
 export const OPS_MULTISIG = '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2';
-// The airdrop that holds unclaimed TAC (dapp/weld/stats/read.js: A.airdrop); the test compares it too.
+// The airdrop that holds unclaimed TAC (dapp/stats/read.js: A.airdrop); the test compares it too.
 export const TAC_AIRDROP = '0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8';
 
 const BALANCE_OF = [{ type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] }];

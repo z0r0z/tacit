@@ -8,18 +8,18 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=337da1f0';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { mountDepth } from '/trade/depth.js?cb=09d0b739';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=3c65225e';
+import { mountDepth } from '/trade/depth.js?cb=985c0191';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { tabKeyRead } from '/tab-key.js?cb=a92db6f2';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=19feee56';
+import { tabKeyRead } from '/tab-key.js?cb=c2efde8a';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=24f0dba5';
+import { mountFarm } from '/trade/farm.js?cb=bbe5b8d1';
 import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
-import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
-import { makePointsNote } from '/points-note.js?cb=40738db7';
+import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
+import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { count as metric, SOURCES } from '/metrics.js?cb=48a20c0d';
 
@@ -63,6 +63,7 @@ const PRIV_TIERS = [30, 5, 100, 1];
 const D = { gasPrice: null, chainFailed: false, tapeFailed: false, btcFailed: false, bookFailed: false, ethUsd: null, btcUsd: null, perEth: null, root: null, range: null, precFee: null, priv: null, precision: null, ethSupply: null, btc: null, book: null, bidsRead: false, zb: null, zbFailed: false, tape: { fine: [], coarse: [] }, readAt: 0 };
 const ME = { pub: null, how: '', pageKey: null };
 const S = { type: 'market', side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
+const BW = { done: false, timer: 0 };      // the Bitcoin sheet's parts fetched ahead (warmBitcoinSheet): asked for once
 const TF = { eth: [['5m', 300], ['15m', 900], ['1h', 3600], ['4h', 14400], ['1d', 86400]], btc: [['1h', 3600], ['4h', 14400], ['1d', 86400], ['1w', 604800]] };
 const CHART_KEY = 'tacit-trade-chart-v1';
 try {
@@ -668,6 +669,7 @@ function renderBtcTicket() {
     venue.querySelectorAll('button').forEach((x) => { x.setAttribute('aria-pressed', String(x.dataset.venue === at)); x.disabled = !!S.busy; });
   }
   if (!on) return;
+  warmBitcoinSoon();
   const buy = S.side === 'buy', lv = lastView(), b = D.book, { a, d } = topOfBook() || { a: null, d: null };
   const px = (u) => (D.btcUsd ? usd((u * D.btcUsd) / 1e8) : `${satsFmt(u)} sats`);
   const row = (label, unit, small, cls = '') => html`<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd><b>${unit != null ? px(unit) : '—'}</b>${small ? html`<small>${small}</small>` : ''}</dd></div>`;
@@ -729,7 +731,7 @@ function renderQuote(q) {
   $('#in-unit').innerHTML = `<svg class="tk sm" aria-hidden="true"><use href="#tk-${buy ? 'eth' : 'tac'}"/></svg>${buy ? 'ETH' : 'TAC'}`;
   $('#out-unit').innerHTML = `<svg class="tk sm" aria-hidden="true"><use href="#tk-${buy ? 'tac' : 'eth'}"/></svg>${buy ? 'TAC' : 'ETH'}`;
   $('#amt').setAttribute('aria-label', buy ? 'ETH to pay' : 'TAC to pay');
-  const none = (t) => { S.shown = null; outEl.textContent = t; outEl.classList.add('ph'); $('#out-usd').textContent = ''; route.innerHTML = ''; $('#tk-note').textContent = ''; renderGo(); };
+  const none = (t) => { S.shown = null; outEl.textContent = t; outEl.classList.add('ph'); $('#out-usd').textContent = ''; route.innerHTML = ''; setHtml($('#ack-slot'), ''); $('#tk-note').textContent = ''; renderGo(); };
   if (!q) { none('0.00'); quoteSay(S.amt && getAmount() == null ? 'Could not read that amount. Write 1500 or 0.05.' : ''); return; }
   if (q.busy) { none('…'); return; }
   if (q.err) { none('—'); quoteSay(q.err); return; }
@@ -770,6 +772,7 @@ function renderQuote(q) {
     + html`<div class="kv"><span>Price</span><b>${esc(priceTxt)}</b></div>` + (pts ? html`<div class="kv"><span>Points</span><b>${pts}</b></div>` : '') + (split && !rt.chosen ? '' : note)
     + detailsHtml(planOf(q))
     + (q.priv && via === 'pools' ? html`<p class="privnote"><a href="${esc(privLink(q))}">Swap privately through the Tacit pool →</a></p>` : '');
+  setHtml($('#ack-slot'), ackHtml(planOf(q)));      // (over the button: a loss this large is accepted before the button can be pressed)
   $('#tk-note').textContent = `${buy ? 'One transaction' : 'A free permit signature, then one transaction'}, checked before it is sent.${via === 'boards' ? ' If an order is filled first, nothing is sent.' : rt.pick === 'split' ? ' If the split fails the check, it goes to one pool.' : ''}`;
   S.shown = S.side;
   renderGo();
@@ -837,8 +840,8 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=fd961131').then((m) => (bitcoin = m.makeBitcoin({
-    notify, wallet: pageWallet, onChange: () => syncMe(),
+  return (bitcoinP ||= import('/trade/btc.js?cb=70103a8b').then((m) => (bitcoin = m.makeBitcoin({
+    lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
 }
@@ -878,7 +881,7 @@ function syncMe() {
   const k = bitcoin?.session.unlocked ? bitcoin.session.key : null;
   if (!k) ME.pageKey = null;
   else if (k.mode === 'eth' && W.account && lc(k.address) === lc(W.account)) ME.pageKey = lc(k.pubHex);
-  if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock(); return; }
+  if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock({ here: true }); return; }
   paintTradeAvatar(k);
   const open = k ? lc(k.pubHex) : null, pub = open || ethKeyFor(W.account), how = open ? 'open' : pub ? 'record' : '';
   if (pub === ME.pub && how === ME.how) { renderBook(); return; }
@@ -1311,7 +1314,7 @@ function renderAbout() {
     ['Precision pool', `${link(PRECISION_POOL)} · TAC/ETH${D.precision ? ` · holds ${fmtUnits(D.precision.eth, 18, 2)} ETH and ${fmtUnits(D.precision.tac, 18, 0)} TAC` : ''}`],
     ['Tacit pool', `${pool ? link(pool) : ''} · TAC/tETH, 0.30% fee${D.priv ? ` · holds ${fmtUnits(D.priv.rEth, 8, 2)} tETH and ${fmtUnits(D.priv.rTac, 8, 0)} TAC` : ''} · public swaps via ${link(TACIT_AMM)}, private swaps from private balances`],
     ['Buybacks', `${link('0x6919cbEf0e70AFFA02Ae02c86c532A137154f250', 'TacBuyback')} buys up to 0.25 ETH of TAC every 6 hours`],
-    ['More', `<a href="https://github.com/src-company/tacit/blob/main/docs/TAC.md" target="_blank" rel="noopener noreferrer">About TAC ↗</a> · <a href="/#asset/tac">TAC in the app →</a> · <a href="/weld/stats/">Stats →</a>`],
+    ['More', `<a href="https://github.com/src-company/tacit/blob/main/docs/TAC.md" target="_blank" rel="noopener noreferrer">About TAC ↗</a> · <a href="/#asset/tac">TAC in the app →</a> · <a href="/stats/">Stats →</a>`],
   ];
   const li = ([k, v, mark = '']) => `<li><b>${mark}${esc(k)}</b><span>${v}</span></li>`;
   setHtml($('#facts'), main.map(li).join(''));
@@ -1379,12 +1382,13 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 // A loss accepted stands for the same trade while it is no larger: the minute's re-read that moves the figure a point either way does not take the tick away (a larger loss asks again).
 const ackKey = (P) => `${P.dir}:${P.wei}`, ackPct = (P) => Math.round(P.impact * 100), acked = (P) => S.ack?.key === ackKey(P) && ackPct(P) <= S.ack.pct;
 function detailsHtml(P) {
-  const buy = P.buy, outU = buy ? 'TAC' : 'ETH', big = P.impact >= 0.1;
+  const buy = P.buy, outU = buy ? 'TAC' : 'ETH';
   return html`${P.impact >= 0.005 ? `<div class="kv"><span>Price impact</span><b class="${P.impact >= 0.05 ? 'err' : ''}">${(P.impact * 100).toFixed(P.impact < 0.1 ? 1 : 0)}%</b></div>` : ''}
     <div class="kv"><span>At least</span><b>${esc(fmtOut(P.floor, buy))} ${outU}</b></div>${feeHtml(P)}
     <div class="slip"><span class="mute">Slippage</span><div class="seg sm" id="slip-seg" role="group" aria-label="Slippage">${[[50, '0.5%'], [100, '1%'], [300, '3%']].map(([v, l]) => `<button type="button" data-slip="${v}" aria-pressed="${S.slip === v}">${l}</button>`).join('')}</div></div>
-    ${big ? `<label class="ack"><input type="checkbox" id="ack"${acked(P) ? ' checked' : ''}><span>I accept losing about ${Math.round(P.impact * 100)}% of this ${buy ? 'purchase' : 'sale'} ${P.via === 'boards' ? 'against the Precision pool’s price' : 'to price impact. A smaller amount moves it less'}.</span></label>` : ''}`;
+`;
 }
+const ackHtml = (P) => (P.impact >= 0.1 ? `<label class="ack"><input type="checkbox" id="ack"${acked(P) ? ' checked' : ''}><span>I accept losing about ${Math.round(P.impact * 100)}% of this ${P.buy ? 'purchase' : 'sale'} ${P.via === 'boards' ? 'against the Precision pool’s price' : 'to price impact. A smaller amount moves it less'}.</span></label>` : '');
 const ROUTE_GAS = { precision: [152000, 175000], 'tacit-amm': [131000, 182000], split: [261000, 315000] };
 function feeHtml(P) {
   const units = (P.via === 'boards' ? null : ROUTE_GAS[P.split ? 'split' : P.rt.single.venue])?.[P.buy ? 0 : 1];
@@ -1662,7 +1666,7 @@ $('#route').addEventListener('click', (e) => {
   try { localStorage.setItem('tacit-trade-slip', String(S.slip)); } catch { }
   if (S.quote) renderQuote(S.quote);
 });
-$('#route').addEventListener('change', (e) => {
+$('#ack-slot').addEventListener('change', (e) => {
   if (e.target.id !== 'ack' || !S.quote || !routeOf(S.quote)) return;
   const P = planOf();
   S.ack = e.target.checked ? { key: ackKey(P), pct: ackPct(P) } : null;
@@ -1712,6 +1716,19 @@ const warm = () => getBitcoin().then((b) => b.session.load()).catch(() => {});
 $('#ladders').addEventListener('mouseover', (e) => { if (e.target.closest?.('[data-mine="open"],[data-mine="signin"]')) warm(); });
 $('#ladders').addEventListener('focusin', (e) => { if (e.target.closest?.('[data-mine="open"],[data-mine="signin"]')) warm(); });
 const warmBitcoinUi = (e) => { if (e.target.closest?.('[data-btc-alt], [data-btc-row], [data-btc], [data-venue="btc"]')) getBitcoin().catch(() => {}); };
+// The Bitcoin ticket's own button opens the sheet, and the sheet needs the wallet library (seconds on a phone). It is fetched ahead: when the button is under a pointer or takes
+// the focus, and a moment after the Bitcoin ticket is on screen, in the browser's idle time. Not where the reader asked their browser to save data.
+function warmBitcoinSheet() {
+  if (BW.done || !btcOn()) return;
+  BW.done = true;
+  getBitcoin().then((b) => b.warm?.()).catch(() => { BW.done = false; });
+}
+const warmBitcoinGo = (e) => { if (e.target.closest?.('[data-btc-go]')) warmBitcoinSheet(); };
+for (const type of ['pointerover', 'pointerdown', 'focusin']) document.addEventListener(type, warmBitcoinGo, { passive: true });
+function warmBitcoinSoon() {
+  if (BW.done || BW.timer || navigator.connection?.saveData) return;
+  BW.timer = setTimeout(() => { BW.timer = 0; if (S.lane !== 'btc' || document.hidden) return; (globalThis.requestIdleCallback || ((f) => setTimeout(f, 0)))(warmBitcoinSheet, { timeout: 4000 }); }, 1200);
+}
 for (const type of ['pointerover', 'pointerdown', 'focusin']) document.addEventListener(type, warmBitcoinUi, { passive: true });
 $('#pin').addEventListener('click', (e) => { if (e.target.closest('#unpin') && !S.busy) { S.pin = null; renderPin(); requote(); renderBook(); } });
 $('#lane-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-lane]'); if (b) setLane(b.dataset.lane); });
@@ -1732,7 +1749,6 @@ if (FROM_LINK.lane === 'btc') metric('lane_btc_link', { once: true });
 renderQuote(null); renderVenues(null); renderControls(); renderAbout(); renderLanes();
 const loads = [loadChain().then(paintSoon), loadTapes().then(paintSoon), loadBitcoin().then(paintSoon), loadBoards().then(paintSoon)];
 loads[0].then(() => loadRange().then(renderBook, renderBook), () => { D.rangeDone = true; });
-setTimeout(warmFormatters, 0);
 Promise.allSettled(loads).then((rs) => {
   D.readAt = now();
   if (rs.every((r) => r.status === 'rejected')) $('#chart').innerHTML = '<p class="chart-empty">Could not read the pools. Try again in a moment.</p>';

@@ -33,6 +33,10 @@ export async function forget() {
   try { await tx('readwrite', (s) => s.delete(ID)); } catch { /* nothing kept */ }
 }
 
+// Whether the site still has a wallet connected: false once it was disconnected, here or in another tab. A wallet that only locked itself leaves what is
+// kept sealed where it is, to open again for the same account when it unlocks.
+export const stillConnected = () => { try { return !!localStorage.getItem('tacit-trade-wallet'); } catch { return false; } };
+
 async function read() {
   try {
     const r = await tx('readonly', (s) => s.get(ID));
@@ -47,7 +51,7 @@ export async function recall(getEvm) {
   const r = await read();
   if (!r) return null;
   const evm = await getEvm();
-  const c = await evm.restore().catch(() => null);
+  const c = await evm.holding({ expect: r.address }).catch(() => null);   // the account it was kept for, when the wallet still shows it, whichever it has in front
   if (!c?.address) return null;
   const address = '0x' + lc(c.address).replace(/^0x/, '');
   if (address !== r.address) return null;

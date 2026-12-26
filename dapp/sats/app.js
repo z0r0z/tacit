@@ -1,8 +1,8 @@
 import { declinedWords } from '../wallet-prompts.js';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '../tab-key.js';
 
-const TACIT_URL = '/tacit.js?cb=0e33f84d';
-const SECRET_URL = '/sats/secret.js?cb=12cce4ca';
+const TACIT_URL = '/tacit.js?cb=1ca4eddb';
+const SECRET_URL = '/sats/secret.js?cb=001b4440';
 const ETH_URL = '/sats/eth.js?cb=10eb1231';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
@@ -280,8 +280,8 @@ async function restoreTabKey() {
   try {
     // An Ethereum-derived key remains valid only while the account that
     // opened it is still selected. A passive read never opens a wallet popup;
-    // if the provider cannot prove the account, fail closed and leave the
-    // handoff for a page that can identify its selected EIP-6963 provider.
+    // while no provider can prove the account this page stays closed; another
+    // account lets the key go, and a wallet that has not answered yet does not.
     if (k.mode === 'eth') {
       const want = String(k.address || '').toLowerCase();
       const providers = new Set(window.ethereum?.request ? [window.ethereum] : []);
@@ -293,11 +293,12 @@ async function restoreTabKey() {
       } finally { window.removeEventListener('eip6963:announceProvider', announced); }
       const answers = await Promise.all([...providers].map((p) => p.request({ method: 'eth_accounts' }).catch(() => [])));
       if (!answers.some((accounts) => Array.isArray(accounts) && accounts.some((a) => String(a).toLowerCase() === want))) {
-        tabKeyClear();
+        if (answers.some((accounts) => accounts?.length)) tabKeyClear();
         return false;
       }
     }
     const { secp } = await import('/vendor/tacit-deps.min.js');
+    if (tabKeyRead()?.priv !== k.priv) return false;
     const priv = T.hexToBytes(k.priv);
     const pub = secp.getPublicKey(priv, true);
     T.wallet.priv = priv;
@@ -827,8 +828,8 @@ async function unlock() {
 function signOut() {
   if (scanAbort) scanAbort.abort();
   stopPoll();
+  if (T?.NET?.name === 'mainnet') tabKeyLock(); else tabKeyClear();
   clearSession();
-  tabKeyClear();
   store.del(SESSION);
   satsTotal = null;
   hashChecked = null;
@@ -1496,6 +1497,17 @@ async function boot() {
   setInterval(() => { if (!document.hidden) poolStatus(); }, 60_000);
   await resume();
 }
+
+// Opened in another tab, or the wallet that opened it is ready now: the same resume, for a page that is still signed out.
+let resuming = false, resumedAt = 0;
+async function resumeLate(gap = 0) {
+  if (resuming || working || T?.wallet?.pub || !tabKeyRead() || Date.now() - resumedAt < gap) return;
+  resuming = true; resumedAt = Date.now();
+  try { await resume(); } finally { resuming = false; }
+}
+onTabKey(() => resumeLate());
+addEventListener('focus', () => resumeLate(1000));
+addEventListener('eip6963:announceProvider', () => setTimeout(() => resumeLate(1000), 50));
 
 async function resume() {
   const sp = parseHash().sp || parseHash().st;

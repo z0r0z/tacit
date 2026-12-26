@@ -61,10 +61,16 @@ export function vsFloor(last, floor) {
 }
 
 // ---- which row ----
-// A Zorgified Zombi is a Project Zombi token: its numbers are the collection's
+// A Zorgified Zombi is a Project Zombi token, sold at prices of its own: the API counts each group of a collection apart (`groups`), and the row of a group carries that group's figures.
+// `part`: a group that is not the collection's main one, so the collection's own floor history is not this group's (it has one of its own).
 export const KIND_KEY = { zorgified: 'zombi' };
 export const keyOfKind = (kind) => (kind === 'all' ? null : KIND_KEY[kind] || kind);
-export const rowFor = (market, kind) => { const k = keyOfKind(kind); return k && market?.collections ? market.collections.find((r) => r.key === k) || null : null; };
+export const rowFor = (market, kind) => {
+  const k = keyOfKind(kind), r = (k && market?.collections?.find((x) => x.key === k)) || null, g = r?.groups?.find((x) => x.key === kind);
+  return g ? { ...r, ...g, group: g.key, part: g.key !== r.key } : r;
+};
+// the rows of a table of every collection: one for each group where a collection has them
+export const tableRows = (rows) => (rows || []).flatMap((r) => (r.groups?.length ? r.groups.map((g) => ({ ...r, ...g, group: g.key, part: g.key !== r.key })) : [r]));
 // the cheapest listing of each currency, from the shelf the page already holds (the API's numbers, when they have not arrived yet): { [address]: { tac, eth, listed } }
 export function floorsFromList(list) {
   const out = {};
@@ -80,12 +86,16 @@ export function floorsFromList(list) {
 export function cleanMarket(j) {
   if (!j || j.ok === false || !Array.isArray(j.collections)) return null;
   const win = (w) => (w && Number.isFinite(Number(w.count)) ? { count: Number(w.count), tac: weiOf(w.tac) === null ? '0' : String(w.tac), eth: weiOf(w.eth) === null ? '0' : String(w.eth) } : null);
-  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => ({
-    c: lc(r.c), key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
+  const nums = (r) => ({
+    key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
     floor: { tac: weiOf(r.floor?.tac) > 0n ? String(r.floor.tac) : null, eth: weiOf(r.floor?.eth) > 0n ? String(r.floor.eth) : null },
     sales24h: win(r.sales24h), sales7d: win(r.sales7d), salesAll: win(r.salesAll),
     last: r.last && weiOf(r.last.price) !== null && Number.isFinite(Number(r.last.at)) ? { price: String(r.last.price), eth: !!r.last.eth, at: Number(r.last.at), id: String(r.last.id) } : null,
-  }));
+  });
+  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => {
+    const groups = (Array.isArray(r.groups) ? r.groups : []).filter((g) => g && typeof g.key === 'string').map(nums);
+    return { c: lc(r.c), ...nums(r), ...(groups.length ? { groups } : {}) };
+  });
   return { block: Number(j.block) || 0, at: Number(j.at) || 0, truncated: !!j.salesTruncated, collections: rows };
 }
 // all rows together, for "all collections": counts add, and so does a volume within one currency (TAC with TAC, ETH with ETH), never across
@@ -129,11 +139,12 @@ export function withFloors(points) {
 }
 // the line for one currency: x spread over time (a lone point sits in the middle), y over that currency's own range (a flat line sits in the middle: nothing divides by zero),
 // a gap wherever the floor was null. Returns { d, area, dots: [{ i, x, y }], lo, hi } (lo/hi as BigInt wei, null when no point has a floor)
-export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5 } = {}) {
+// `range`: a scale to draw it in when it shares the picture with something else (the sales): [lo, hi] as BigInt wei
+export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5, range = null } = {}) {
   const ps = points || [], vals = ps.map((p) => weiOf(p[key]));
   const have = vals.filter((v) => v !== null);
   if (!have.length) return { d: '', area: '', dots: [], lo: null, hi: null };
-  const lo = have.reduce((a, b) => (b < a ? b : a)), hi = have.reduce((a, b) => (b > a ? b : a));
+  const lo = range ? range[0] : have.reduce((a, b) => (b < a ? b : a)), hi = range ? range[1] : have.reduce((a, b) => (b > a ? b : a));
   const t0 = ps[0].t, t1 = ps[ps.length - 1].t, span = t1 - t0;
   const X = (i) => (ps.length === 1 || span <= 0 ? w / 2 : px + ((ps[i].t - t0) / span) * (w - 2 * px));
   const Y = (v) => (hi === lo ? h * flatAt : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
@@ -182,6 +193,23 @@ export function summaryText(points, days) {
   const a = one('floorTac', 'TAC', 2), b = one('floorEth', 'ETH', 4);
   if (!a && !b) return ps.length ? `Nothing was listed in the last ${label}.` : '';
   return `Floor over the last ${label}: ${[a, b].filter(Boolean).join('; ')}.`;
+}
+// The sales of a window as places on the floor's chart, and the one scale both are drawn in. A sale far over the floor (a rare card) would press the floor line flat, so the scale
+// stops at two and a half times the highest floor and such a sale sits on its top edge, marked (`over`). -> { range: [lo, hi], dots: [{ x, y, price, at, id, over }] }
+export function salesOn(points, sales, key, { w = 600, h = 140, px = 6, py = 12 } = {}) {
+  const ps = points || [], floors = ps.map((p) => weiOf(p[key])).filter((v) => v !== null);
+  if (!floors.length) return { range: null, dots: [] };
+  const eth = key === 'floorEth', t0 = ps[0].t, span = ps[ps.length - 1].t - t0;
+  const fl = floors.reduce((a, b) => (b < a ? b : a)), fh = floors.reduce((a, b) => (b > a ? b : a)), cap = (fh * 3n) / 2n;      // a sale far over the floor is drawn at the top of the range, marked, so it does not press the floor's line flat
+  const mine = (sales || []).filter((s) => !!s.eth === eth && weiOf(s.price) > 0n && Number(s.at) >= t0 - 3600 && Number(s.at) <= t0 + span + 7200);
+  let lo = fl, hi = fh;
+  for (const s of mine) { const p = BigInt(s.price), q = p > cap ? cap : p; if (q < lo) lo = q; if (q > hi) hi = q; }
+  const r = (n) => Math.round(n * 10) / 10;
+  const dots = mine.map((s) => {
+    const p = BigInt(s.price), over = p > hi, f = Math.max(0, Math.min(1, span > 0 ? (Number(s.at) - t0) / span : 0.5));
+    return { x: r(px + f * (w - 2 * px)), y: r(hi === lo ? h / 2 : h - py - (Number((((over ? hi : p) - lo) * 10000n) / (hi - lo)) / 10000) * (h - 2 * py)), price: p, at: Number(s.at), id: String(s.id), over };
+  });
+  return { range: [lo, hi], dots };
 }
 // how much history there is, for the "builds up hour by hour" note: the whole hours covered by the points
 export const hoursCovered = (points) => (points && points.length > 1 ? Math.round((points[points.length - 1].t - points[0].t) / 3600) : 0);

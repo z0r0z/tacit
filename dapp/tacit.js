@@ -1465,6 +1465,16 @@ function _migrateIdentityRecords() {
 }
 _migrateIdentityRecords();
 
+// Only the classic app has the welcome choice. Every other page has its own sign-in, and there `ensurePrivkey` must never make a wallet.
+const _hasWelcomeChoice = () => !!document.getElementById('welcome-modal');
+// Whether loading would only unlock: a wallet is stored for this slot, and it is not some other one than the key in hand.
+function _onlyUnlocks(ext) {
+  const stored = localStorage.getItem(walletStorageKey(ext));
+  if (!stored) return false;
+  let pub; try { pub = JSON.parse(stored).pub; } catch { /* an old plain record names none */ }
+  return !pub || !wallet.pub || pub === bytesToHex(wallet.pub);
+}
+
 let _ensurePrivkeyInFlight = null;
 async function ensurePrivkey() {
   if (wallet.priv) return;
@@ -1473,6 +1483,9 @@ async function ensurePrivkey() {
     const pubBefore = wallet.pub ? bytesToHex(wallet.pub) : null;
     try {
       if (!wallet.pub && !wallet.mode) {
+        // A page with its own sign-in drops the key here at each sign-in and lock, so work still running can find none. With no welcome choice to ask
+        // with, one made itself: "local", then "set passphrase" for a second, unrelated wallet, and the same box again after every Cancel.
+        if (!_hasWelcomeChoice()) throw _newUnlockCancelledError();
         const r = await _runFirstLoadChoice();
         if (r === 'browse') throw _newUnlockCancelledError();
         if (!wallet.priv) throw new Error('wallet setup did not unlock a signing key');
@@ -1487,7 +1500,9 @@ async function ensurePrivkey() {
       } else if (wallet.mode === 'btc') {
         await btcWallet.login();
       } else {
-        await wallet.load(wallet.ext?.address || null);
+        const ext = wallet.ext?.address || null;
+        if (!_hasWelcomeChoice() && !_onlyUnlocks(ext)) throw _newUnlockCancelledError();
+        await wallet.load(ext);
       }
       try { renderWalletCard(); } catch {}
       try { _renderWalletTacitAddress(); } catch {}
@@ -1500,10 +1515,8 @@ async function ensurePrivkey() {
     } catch (e) {
       if (isUnlockCancelled(e)) throw _newUnlockCancelledError();
       throw e;
-    } finally {
-      _ensurePrivkeyInFlight = null;
     }
-  })();
+  })().finally(() => { _ensurePrivkeyInFlight = null; });   // not inside: a run that threw at once cleared it before it was set, and the refusal stuck
   return _ensurePrivkeyInFlight;
 }
 
@@ -48756,6 +48769,25 @@ function _consumeGateUrlHash() {
   _showDiscordGateModal(nonce);
 }
 
+async function _showDiscordGateAccount(nonce) {
+  const el = document.getElementById('dgate-who');
+  if (!el) return;
+  const show = (name) => {
+    const who = document.createElement(name ? 'b' : 'span');
+    who.textContent = name || 'this link was made for';
+    el.replaceChildren('The role goes to the Discord account ', who, '. If that is not your account, close this window: it goes to that account whoever verifies.');
+  };
+  el.dataset.nonce = nonce;
+  show('…');
+  let name = '';
+  try {
+    const r = await fetch(`${WORKER_BASE}/discord/gate/${nonce}`, { signal: AbortSignal.timeout(15e3) });
+    const j = r.ok ? await r.json() : null;
+    if (typeof j?.username === 'string') name = j.username;
+  } catch { /* said without the name */ }
+  if (el.dataset.nonce === nonce) show(name);
+}
+
 async function _showDiscordGateModal(nonce) {
   const modal = document.getElementById('discord-gate-modal');
   if (!modal) return;
@@ -48767,6 +48799,8 @@ async function _showDiscordGateModal(nonce) {
 
   btnEl.style.display = 'none';
   statusEl.style.color = '';
+  // whose account the link is for, shown before anything is signed
+  const named = _showDiscordGateAccount(nonce);
   statusEl.textContent = 'Unlocking wallet…';
   try { await ensurePrivkey(); }
   catch (e) {
@@ -48785,6 +48819,7 @@ async function _showDiscordGateModal(nonce) {
     return;
   }
 
+  await named;
   statusEl.textContent = 'TAC balance OK. Click Verify to prove your holdings.';
   btnEl.style.display = 'inline-block';
   btnEl.disabled = false;

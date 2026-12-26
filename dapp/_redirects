@@ -23,6 +23,9 @@
 
 /tac      /tac/      301
 /spx      /spx/      301
+/pepe     /pepe/     301
+/tac/tide  /tac/tide/  301
+/bold     /bold/     301
 /trade    /trade/tac/    301
 /trade/tac  /trade/tac/  301
 /trade/tac/orders  /trade/tac/orders/  301
@@ -38,6 +41,7 @@
 /quantum    /quantum/    301
 /starfish    /starfish/    301
 /starfish/docs    /starfish/docs/    301
+/starfish/leaders  /starfish/leaders/  301
 /starfish/wallet  /starfish/wallet/  301
 /starfish/app  /starfish/app/  301
 /zombi    /zombi/    301
@@ -49,6 +53,9 @@
 /ceremony    /ceremony/    301
 /tacit-v1    /tacit-v1/    301
 /weld/stats    /weld/stats/    301
+# the stats page moved to /stats/ on 2026-12-24: /weld/stats/ is a file that forwards there, so the rule above stays. The bare /stats has no
+# dashboard entry yet: it falls to the catch-all and front-route.js forwards it; add this line there too
+/stats    /stats/    301
 /recover    /recover/    301
 /praxis     /praxis/     301
 /praxis/signet    /praxis/signet/    301

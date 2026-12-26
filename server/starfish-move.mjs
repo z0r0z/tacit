@@ -52,6 +52,7 @@ const MAX_REVERTS = 6;
 const PER_CLIENT = { max: 12, ms: 10 * 60e3 };
 const FAILS_PER_CLIENT = { max: 8, ms: 10 * 60e3 };
 const ALL_CHECKS = { max: 240, ms: 10 * 60e3 };
+const OWED_ASKS = { max: 120, ms: 10 * 60e3 };
 const BODY_MAX = 4096;
 const KEEP_MS = 24 * 3600e3;
 const OPEN = new Set(['queued', 'sent']);
@@ -98,12 +99,17 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
   return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice });
 }
 
+/// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
+const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
+
 /// A relay that completes deposit boxes of one boxes contract (TacitV2Boxes, or TideBoxes, whose `complete` is the same call). Starfish beta's is
 /// makeStarfishMove; server/tide-move.mjs makes the Tide Pool's with its own path, contract, key, assets and gas. `weiPerOf(asset, ctx)` (optional)
 /// prices a whole token of an asset (1e18 base units) in wei, for an asset this relay's own table does not price; `routes` are the requests it serves.
+/// `free` (optional, { owed({ asset, owner | box }) -> bool, sent({ asset, owner }) }) names the completions this relay sends with no tip: one whose tip
+/// does not cover the gas is refused unless `free.owed` says yes, and GET <prefix>/owed-<asset>/<box> answers { owed } before anything is signed.
 export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
   envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
-  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true } = {}) {
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null } = {}) {
   const E = (k) => env[`${envPrefix}_${k}`];
   const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
@@ -139,7 +145,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
   const jobs = new Map();
   const prices = [];
-  const clients = bucket(PER_CLIENT, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now);
+  const clients = bucket(PER_CLIENT, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now), asks = bucket(OWED_ASKS, now);
   let day = '', reserved = 0n, reverts = 0;
   const today = () => {
     const d = new Date(now()).toISOString().slice(0, 10);
@@ -220,7 +226,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (!r) continue;
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); reverts++; }
+          // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim') reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -234,7 +241,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
-        const spent = job.dead || now() / 1000 > Number(job.validUntil) + 30;
+        const spent = job.dead || now() / 1000 > Number(until(job)) + 30;
         if (spent && job.hashes.length < 6 && now() - (job.cancelAt ?? (job.dead ? 0 : job.sentAt)) > 60e3) {
           job.cancelAt = now();
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
@@ -256,7 +263,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
-    if (c.validUntil < secs + 180n || c.validUntil > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
+    if (until(c) < secs + 180n || until(c) > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
     today();
     if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
     if (clients.full(client) || fails.full(client) || checks.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
@@ -280,11 +287,13 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         const [g, v] = await Promise.all([gasTerms(), weiPer(c.asset)]);
         const worth = c.tip * v / 10n ** 18n;
         const afford = worth / gasLimit;
-        if (afford < g.least) {
+        // one this relay was tipped to complete before, whose deposit came back, goes once more with no tip (`free`)
+        const gift = afford < g.least && free ? await Promise.resolve(free.owed({ asset: c.asset, owner: c.owner })).catch(() => false) : false;
+        if (afford < g.least && !gift) {
           fails.add(client);
           throw new Refusal(402, 'the tip no longer covers the gas', { needTip: String(ceilDiv(ceilDiv(gasLimit * (g.base * 3n / 2n + g.prio) * 10n ** 18n, v), UNIT) * UNIT) });
         }
-        const maxFee = afford < g.most ? afford : g.most;
+        const maxFee = gift || afford >= g.most ? g.most : afford;
         const prio = g.prio < maxFee ? g.prio : maxFee;
         const cost = gasLimit * maxFee;
         if (reserved + cost > dailyWei) throw new Refusal(503, 'the relay is not sending just now');
@@ -301,6 +310,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         job.raw = tx.raw;
         job.hashes.push(tx.txHash);
         job.state = 'sent';
+        if (gift) free.sent({ asset: c.asset, owner: c.owner });
         // a send whose answer is lost may still be mined: the job stays sent and watched, and its nonce is taken back once the signature has expired
         await sendQuietly(tx.raw).catch((e) => log(`send ${id.slice(0, 12)}: ${String(e?.message || e).slice(0, 200)}`));
       });
@@ -360,6 +370,13 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     try {
       const asked = path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : '';
       if (method === 'GET' && Object.hasOwn(quotePaths, asked)) return json(nodeRes, 200, await quote(quotePaths[asked]));
+      const owes = method === 'GET' ? /^owed-([1-9])\/(0x[0-9a-f]{40})$/.exec(asked) : null;
+      if (owes) {
+        // asked before a completion is signed. Never an error: a relay that cannot say answers no, and the completion names its tip as ever
+        const can = !!free && assets.includes(BigInt(owes[1])) && !asks.full('all');
+        if (can) asks.add('all');
+        return json(nodeRes, 200, { owed: can ? !!(await Promise.resolve(free.owed({ asset: BigInt(owes[1]), box: owes[2] })).catch(() => false)) : false });
+      }
       if (method === 'GET') {
         const j = jobs.get(path.slice(`${prefix}/status/`.length));
         return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such completion' });
@@ -375,13 +392,16 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   handler.relay = relay;
   handler.boxes = boxes;
-  // what server/tide-move.mjs's tip sweep uses: the key itself never leaves this closure, only signatures of a 32-byte digest it is handed
+  // what server/tide-move.mjs's own sends use (the tip sweep, the send-back of a stranded deposit): the key itself never leaves this closure,
+  // only signatures of a 32-byte digest it is handed. `rpc` is the relay's read endpoints, for the logs a plain `call` cannot ask for.
   handler.own = {
+    rpc: call,
     send: sendOwn,
     open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
     job: (id) => jobs.get(id),
     call: chainCall,
     gas: gasTerms,
+    ready: () => { today(); return reverts < MAX_REVERTS && reserved < dailyWei; },
     sign: (digest) => { const sig = secp.sign(bytesOf(digest), bytesOf(key)); return { v: 27 + sig.recovery, r: sig.r, s: sig.s }; },
   };
   return handler;

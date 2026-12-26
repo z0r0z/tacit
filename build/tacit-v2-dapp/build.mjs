@@ -1,8 +1,9 @@
 // Builds the one-file Starfish beta wallet: build/tacit-v2-dapp/dist/tacit-v2.html
 //   node build/tacit-v2-dapp/build.mjs
 // Everything the page runs is bundled from this repository's own wallet modules (dapp/starfish/wallet/*, dapp/evm-wallet.js and friends), the
-// wallet's WebAssembly (dapp/starfish/wallet/tacit_wallet_v2_bg.wasm) and three font files. The output is byte-for-byte reproducible from the
-// same sources, the same esbuild version (the repository root's package-lock.json) and the same Node version (its zlib deflates the wasm).
+// wallet's WebAssembly (dapp/starfish/wallet/tacit_wallet_v2_bg.wasm, carried as the committed vendor/wallet-wasm.lzma) and four font files (three of them
+// the cut ones in fonts/). The output is byte-for-byte reproducible from the same sources and the same esbuild version (the repository root's
+// package-lock.json).
 import { build, transform, version as ESBUILD_VERSION } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -35,6 +36,12 @@ const TRANSFORMS = {
     return must(t, "let styled = typeof document === 'undefined';", 'let styled = true;', 'inline stylesheet');
   },
   [join(DAPP, 'vendor', 'bip39-english.js')]: packWords,
+  // the private route carries the house leader and the deposit-address relay here: the addresses of the services this file never calls are not carried
+  [join(DAPP, 'private-route.js')]: (t) => {
+    t = must(t, "keeper: 'https://tacit-evm-pool-keepers.onrender.com',", "keeper: '',", 'no keeper address');
+    t = must(t, "rpc: { url: 'https://tacit-evm-pool-rpc.onrender.com',", "rpc: { url: '',", 'no read gateway address');
+    return must(t, "btcPool: { url: 'https://tacit-btc-pool-relay-mainnet.onrender.com',", "btcPool: { url: '',", 'no Bitcoin relay address');
+  },
   [join(WALLET, 'starfish-v2-wallet.js')]: (t) => {
     t = must(t, 'initWasm().then(', 'initWasm({ module_or_path: globalThis.__tacitWasm }).then(', 'wasm from memory');
     t = must(t, '  V2_ALPHA, V2_ASSETS,', '  V2_ASSETS,', 'alpha flag import');
@@ -116,6 +123,8 @@ function b91(buf) {
 const unpackSrc = (await transform('unpack=' + readFileSync(join(HERE, 'src', 'unpack.js'), 'utf8'), { minify: true, charset: 'ascii', target: 'es2022', logLevel: 'warning' })).code.trim().replace(/^unpack=/, '').replace(/;$/, '');
 const text = b91(packed);
 if (/`|\\|\$\{|<\/script/i.test(text)) throw new Error('build: the wasm text holds a character a template literal cannot');
+// the light or dark switch goes first in the script, ahead of the unpacking, so a chosen look does not flash the other
+const theme = (await transform(readFileSync(join(HERE, 'src', 'theme.js'), 'utf8'), { minify: true, charset: 'ascii', target: 'es2022', logLevel: 'warning' })).code.trim();
 const back = Buffer.from(await eval(unpackSrc)(text, wasm.length));
 if (Buffer.compare(back, wasm) !== 0) throw new Error('build: the wasm text does not unpack to the stripped wasm (run node build/tacit-v2-dapp/pack-wasm.mjs)');
 // PACK_JS=1 writes dist/tacit-v2-packed.html instead: the page's own program is carried LZMA-packed too, and a small first script unpacks it and runs it as a
@@ -129,14 +138,18 @@ if (PACK_JS) {
   if (/`|\\|\$\{|<\/script/i.test(jsText)) throw new Error('build: the script text holds a character a template literal cannot');
   if (Buffer.from(await eval(unpackSrc)(jsText, Buffer.byteLength(js))).toString('utf8') !== js) throw new Error('build: the packed script does not unpack to itself');
   jsHash = createHash('sha256').update(js, 'utf8').digest('base64');
-  code = `const U=${unpackSrc};globalThis.__tacitWasm=U(\`${text}\`,${wasm.length});U(\`${jsText}\`,${Buffer.byteLength(js)}).then((b)=>{const s=document.createElement('script');s.textContent=new TextDecoder().decode(b);document.body.append(s)});`;
+  code = `${theme}const U=${unpackSrc};globalThis.__tacitWasm=U(\`${text}\`,${wasm.length});U(\`${jsText}\`,${Buffer.byteLength(js)}).then((b)=>{const s=document.createElement('script');s.textContent=new TextDecoder().decode(b);document.body.append(s)});`;
 } else {
-  code = `globalThis.__tacitWasm=(${unpackSrc})(\`${text}\`,${wasm.length});\n` + code;
+  code = `${theme}\nglobalThis.__tacitWasm=(${unpackSrc})(\`${text}\`,${wasm.length});\n` + code;
   code = code.replace(/<\/script/gi, '<\\/script');
 }
 
-const font = (family, weight, style, file) => `@font-face { font-family: '${family}'; font-weight: ${weight}; font-style: ${style}; src: url(data:font/woff2;base64,${readFileSync(join(DAPP, 'fonts', file)).toString('base64')}) format('woff2'); }`;
-const fonts = [font('IBM Plex Mono', 400, 'normal', 'ibm-plex-mono-400-latin.woff2'), font('Instrument Serif', 400, 'normal', 'instrument-serif-400-latin.woff2'), font('Instrument Serif', 400, 'italic', 'instrument-serif-400i-latin.woff2')].join('\n');
+// the page's fonts, three of them cut down to what the page draws with them (fonts/, made from dapp/fonts/ by subset-fonts.sh, which says what stays and why
+// the fourth is whole): a character outside them is drawn by the system's font. The italic face holds only the wordmark's letters.
+const WORDMARK = 'tacit';
+const font = (family, weight, style, file) => `@font-face { font-family: '${family}'; font-weight: ${weight}; font-style: ${style}; src: url(data:font/woff2;base64,${readFileSync(file).toString('base64')}) format('woff2'); }`;
+const cutFont = (name) => join(HERE, 'fonts', name);
+const fonts = [font('Schibsted Grotesk', '400 600', 'normal', cutFont('schibsted-grotesk.woff2')), font('IBM Plex Mono', 400, 'normal', join(DAPP, 'fonts', 'ibm-plex-mono-400-latin.woff2')), font('Instrument Serif', 400, 'normal', cutFont('instrument-serif-400.woff2')), font('Instrument Serif', 400, 'italic', cutFont('instrument-serif-400i.woff2'))].join('\n');
 const walletPage = readFileSync(join(WALLET, 'index.html'), 'utf8');
 const css = walletPage.match(/<style>([\s\S]*?)<\/style>/)[1].split('\n').filter((l) => !l.startsWith('@font-face')).join('\n');
 const symbols = walletPage.match(/<svg width="0"[\s\S]*?<\/svg>/)[0];
@@ -144,11 +157,12 @@ if (/https?:\/\//.test(symbols.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ''))
 
 const hash = createHash('sha256').update(code, 'utf8').digest('base64');
 let html = readFileSync(join(HERE, 'template.html'), 'utf8');
+if (!html.includes(`<span class="bt"><b>${WORDMARK}</b>`)) throw new Error('build: the wordmark is not the word the italic font was cut for (see subset-fonts.sh)');
 const fill = (k, v) => { html = html.split(`@@${k}@@`).join(''); html = html.replace(`@@${k}`, v); };   // (placeholders are filled by index below)
 const put = (k, v) => { const at = html.indexOf(`@@${k}@@`); if (at < 0) throw new Error(`build: no ${k} slot`); html = html.slice(0, at) + v + html.slice(at + k.length + 4); };
 let commit = 'main'; try { commit = execSync('git rev-parse HEAD', { cwd: ROOT }).toString().trim(); } catch { /* a copy without git */ }
 // a style rule whose class, id or attribute names are nowhere in the page's markup or script cannot match anything the page ever has, so it is not carried
-const haystack = scriptText + html.replace(/@@[A-Z_0-9]+@@/g, '') + symbols;
+const haystack = scriptText + theme + html.replace(/@@[A-Z_0-9]+@@/g, '') + symbols;
 const dropped = [];
 const mincss = async (t) => { const r = pruneCss((await transform(t, { loader: 'css', minify: true, charset: 'ascii', logLevel: 'warning' })).code.trim(), haystack); dropped.push(...r.dropped); return r.css; };
 put('COMMIT', commit); put('SCRIPT_HASH', PACK_JS ? `${hash}' 'sha256-${jsHash}` : hash); put('FONTS', fonts); put('BASE_CSS', await mincss(css)); put('V2_CSS', await mincss(readFileSync(join(WALLET, 'v2.css'), 'utf8'))); put('DAPP_CSS', await mincss(readFileSync(join(HERE, 'dapp.css'), 'utf8'))); put('SYMBOLS', symbols);
@@ -159,9 +173,11 @@ mkdirSync(join(HERE, 'dist'), { recursive: true });
 const file = join(HERE, 'dist', PACK_JS ? 'tacit-v2-packed.html' : 'tacit-v2.html');
 writeFileSync(file, html);
 const sha = createHash('sha256').update(html).digest('hex');
-if (PACK_JS) { console.log(`${file}\n${html.length} bytes\nsha256 ${sha}`); process.exit(0); }
+// (the file's size in bytes: the page holds a few characters that take more than one)
+const size = Buffer.byteLength(html);
+if (PACK_JS) { console.log(`${file}\n${size} bytes\nsha256 ${sha}`); process.exit(0); }
 const named = `tacit-v2-${sha.slice(0, 12)}.html`;
 for (const f of readdirSync(join(HERE, 'dist'))) if (/^tacit-v2-[0-9a-f]{12}\.html$/.test(f)) rmSync(join(HERE, 'dist', f));   // only this build's fingerprint copy stays
 writeFileSync(join(HERE, 'dist', named), html);
 writeFileSync(join(HERE, 'dist', 'SHA256SUMS'), `${sha}  tacit-v2.html\n${sha}  ${named}\n`);
-console.log(`${file}\n${html.length} bytes\nsha256 ${sha}\nscript sha256 (base64, the CSP hash) ${hash}`);
+console.log(`${file}\n${size} bytes\nsha256 ${sha}\nscript sha256 (base64, the CSP hash) ${hash}`);

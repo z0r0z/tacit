@@ -10,6 +10,10 @@ const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const DUST_P2TR = 330;
 
+// The phases in which a swap seen from this side is over: nothing steps it, counts it or holds its notes. Said here, once; readers import it, and tests/flow-states.mjs
+// (the map is docs/STATE-MACHINES.md) holds the few that cannot. A new phase goes there too, and the test then names every place that does not know it.
+export const EL_ENDED = ['done', 'refunded', 'aborted', 'lost'];
+
 export function lockDeadline({ blockTime, windowSecs, roundSecs = 600 }) {
   return Math.ceil((blockTime + windowSecs) / roundSecs) * roundSecs;
 }

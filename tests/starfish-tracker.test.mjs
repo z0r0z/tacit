@@ -12,6 +12,7 @@ import * as C from '../dapp/starfish/tracker-core.js';
 import * as K from '../dapp/starfish/tracker-store.js';
 
 const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+const { TRACKER: { chain: TRACKER_CHAIN } } = await import('../dapp/starfish/tracker-config.js');
 const sha = async (h) => createHash('sha256').update(Buffer.from(h, 'hex')).digest('hex');
 const bytesEnc = (hex) => w(hex.length / 2) + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
 const arrEnc = (a) => w(a.length) + a.join('');
@@ -504,29 +505,43 @@ test('the light over the name blinks by opacity alone, its glow a layer of its o
 });
 
 // The page's own tracker.js, run in jsdom against a kept store, with the private route left where no node can find it: the first read fails, as it does for a visitor whose route and nodes are both down.
-async function bootTracker(kept) {
+// `opts.rpc(method, params)` stands in for the route's reader (every call the page makes goes to it); `opts.io(observer, element)` is told of each element the page watches for
+// nearness and may call `observer.cb` to say it is on the screen (none: a browser without IntersectionObserver, which reads at once); `opts.views`: how many pictures to wait for.
+async function bootTracker(kept, opts = {}) {
   const { JSDOM } = await import('./_jsdom.mjs');
   const dir = new URL('../dapp/starfish/', import.meta.url);
   let src = readFileSync(new URL('tracker.js', dir), 'utf8');
   for (const f of ['tracker-config', 'tracker-core', 'tracker-store']) src = src.replace(new RegExp(`'/starfish/${f}\\.js\\?cb=[0-9a-f]+'`), `'${new URL(f + '.js', dir).href}'`);
   assert.ok(!/from '\/starfish\//.test(src), 'the three sibling imports point at the files');
+  if (opts.rpc) {
+    const n = src.length;
+    src = src.replace(/import\('\/private-route\.js\?cb=[0-9a-f]+'\)/, 'Promise.resolve({ walletRpcFetch: () => null })').replace(/import\('\/json-rpc\.js\?cb=[0-9a-f]+'\)/, 'Promise.resolve({ jsonRpc: () => globalThis.__sftRpc })');
+    assert.notEqual(src.length, n, 'the reader\'s two modules are stood in for');
+    globalThis.__sftRpc = async (method, params) => opts.rpc(method, params);
+  }
   const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
-  writeFileSync(file, src);
-  const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
+  // the page keeps its own document and timers: what it still draws when the test has seen enough does not reach for a global that is gone, and it starts nothing more
+  writeFileSync(file, 'const { document, setTimeout, setInterval } = globalThis.__sftPage;\n' + src);
+  const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-live"></section><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
   const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
   const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
   set('document', dom.window.document); set('location', dom.window.location); set('Event', dom.window.Event);
+  if (opts.io) set('IntersectionObserver', class { constructor(cb, o) { this.cb = cb; this.o = o || {}; } observe(e) { opts.io(this, e); } disconnect() {} });
   set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) });
   const realInterval = globalThis.setInterval, realTimeout = globalThis.setTimeout;
-  globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
-  globalThis.setTimeout = (...a) => { const t = realTimeout(...a); t.unref?.(); return t; };
+  let over = false;
+  const loose = (start) => (...a) => { if (over) return null; const t = start(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
+  globalThis.setInterval = loose(realInterval); globalThis.setTimeout = loose(realTimeout);
+  globalThis.__sftPage = { document: dom.window.document, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
   const root = dom.window.document.getElementById('sf-tracker'), views = [];
   root.addEventListener('sf-view', () => views.push({ height: root.dataset.height, landed: root.dataset.landed, notes: root.dataset.notes }));      // the dataset is set before the event, the drawing after it
   try {
     await import(pathToFileURL(file).href);
-    for (let i = 0; i < 80 && views.length < 2; i++) await new Promise((r) => realTimeout(r, 50));
+    for (let i = 0; i < 80 && views.length < (opts.views || 2); i++) await new Promise((r) => realTimeout(r, 50));
     return { views, root };
   } finally {
+    over = true;
+    delete globalThis.__sftRpc; delete globalThis.__sftPage;
     globalThis.setInterval = realInterval; globalThis.setTimeout = realTimeout;
     for (const k of Object.keys(was)) { if (was[k]) Object.defineProperty(globalThis, k, was[k]); else delete globalThis[k]; }
     rmSync(tmp, { recursive: true, force: true });
@@ -564,23 +579,65 @@ test('a first read that fails leaves the picture the page drew from its store, a
   assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
 });
 
-test('the asset rows show a fractional cap whole and a pool with no cap says so, to the eye and to a screen reader', async () => {
+// Multicall3's answer to `aggregate3`: (bool success, bytes returnData)[], each answer one word.
+const aggAnswer = (words) => '0x' + w(0x20) + w(words.length) + words.map((_, i) => w(words.length * 32 + i * 128)).join('') + words.map((x) => w(1) + w(0x40) + w(32) + x).join('');
+
+test('a first visit with the tracker far from the screen reads the two headline figures in one call, and no history', async () => {
+  // nothing kept, and the tracker and the live strip are both off the screen: the page's "live" mark and its strip read the height and the last landing from the
+  // tracker's element, so they are read at once, and the history (and the placeholder's shimmer) wait until the reader comes near
+  const asked = [];
+  const { views, root } = await bootTracker(null, { views: 1, io: () => {}, rpc: (method, params) => {
+    asked.push(method);
+    assert.equal(method, 'eth_call');
+    assert.equal(params[0].to, C.MULTICALL3);
+    assert.equal(params[1], 'latest');
+    assert.equal(params[0].data, C.encodeAggregate3([C.SIG.height, C.SIG.lastLanded].map((sig) => ({ to: (TRACKER_CHAIN), data: C.callData(sig) }))));
+    return aggAnswer([w(395), w(1_798_099_511)]);
+  } });
+  assert.deepEqual(asked, ['eth_call']);
+  assert.deepEqual(views, [{ height: '395', landed: '1798099511', notes: undefined }]);
+  assert.equal(root.classList.contains('sft-near'), false);
+  assert.equal(root.getAttribute('aria-busy'), 'true', 'the tracker itself is still its placeholder');
+  const css = readFileSync(new URL('../dapp/starfish/tracker.css', import.meta.url), 'utf8');
+  assert.match(css, /\.sft-loading:not\(\.sft-near\) :is\(\.sft-skeleton, \.sft-loading-block, \.sft-loading-mark\) \{ animation-play-state: paused; \}/);
+});
+
+test('the whole read waits for the tracker itself to be near, and then needs no headline first', async () => {
+  // only the tracker is watched, from 600px off: the live strip coming on the screen starts nothing (the history read landed in the middle of the story's scroll)
+  const asked = [], watched = [];
+  const { views, root } = await bootTracker(null, { views: 1, rpc: (method) => { asked.push(method); throw new Error('no node'); },
+    io: (observer, e) => { watched.push([e.id, observer.o.rootMargin || '']); if (e.id === 'sf-tracker') queueMicrotask(() => observer.cb([{ isIntersecting: true }])); } });
+  assert.deepEqual(watched, [['sf-tracker', '600px 0px']]);
+  assert.equal(root.classList.contains('sft-near'), true);      // from here the placeholder moves, and the strip shows the note count's place
+  assert.equal(asked[0], 'eth_blockNumber', 'the round of whole reads began');
+  assert.ok(!asked.includes('eth_call'), 'and the headline call was not sent beside it');
+  assert.equal(views.length, 1);
+});
+
+test('the asset rows show only what each pool holds: no cap text and no cap bar, whatever the caps are', async () => {
   const half = 5n * 10n ** 7n, none = (1n << 64n) - 1n;
   const { json } = await keptPicture({ caps: [25n * 10n ** 7n, none, half, 10n ** 9n] });
   const { root } = await bootTracker(json);
-  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')].map((r) => ({ asset: r.dataset.asset, cap: r.querySelector('.cap').textContent, label: r.querySelector('.bar').getAttribute('aria-label') }));
-  assert.deepEqual(rows.map((r) => r.cap), ['of 2.5', 'of no cap', 'of 0.5', 'of 10']);
-  assert.equal(rows[1].label, `${rows[1].asset} has no cap`);
-  assert.match(rows[0].label, /^ETH 40\.0 percent of its cap$/);
+  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')];
+  assert.equal(rows.length, 4);
+  for (const r of rows) {
+    assert.equal(r.querySelector('.cap'), null);
+    assert.equal(r.querySelector('.bar'), null);
+    assert.ok(r.querySelector('.sft-apool .amt').textContent.length > 0);
+    assert.doesNotMatch(r.textContent, /of no cap|of 2\.5|percent of its cap/);
+  }
 });
 
-test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
+test('the live figures stand on the page\'s own paper, with their link in its ink, and a narrow screen\'s header is one row that leaves the sections out', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip the label was 1.1 : 1 until the pill took the strip's --fg
-  assert.match(html, /\.sfd \.pill\.pill \{ color: var\(--fg\) !important; background: color-mix\(in srgb, var\(--fg\) 8%, transparent\) !important; box-shadow: inset 0 0 0 1px var\(--line\); \}/);
-  assert.match(html, /\.sfd \.pill:focus-visible \{ outline-color: var\(--fg\); \}/);
-  assert.equal((html.match(/class="[^"]*\bsfd\b/g) || []).length, 1, 'one dark panel, so one place the rule reaches');
-  assert.match(html, /@media \(max-width: 560px\) \{\s*\.top \{ flex-wrap: wrap;[^}]*\}\s*\.nets \{ flex-wrap: wrap;[^}]*\}\s*\.nets > \* \{ white-space: nowrap; \}\s*\}/);
+  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip there was before, the label was 1.1 : 1 until it took the strip's own light ink. There is no dark strip now
+  assert.doesNotMatch(html, /\bsfd\b/);
+  assert.match(html, /<section class="live" id="sf-live"[^>]*>[\s\S]*?<a class="to" href="#sf-tracker">/);
+  assert.match(html, /\n\.to \{[^}]*color: var\(--ink\);/);
+  // the bar the story and the tracker stand on is dark in either scheme, so its own links name their colours
+  assert.match(html, /\.sf-which a \{[^}]*color: #a3aba6;/); assert.match(html, /\.sf-which a\[aria-current\] \{ color: #eef1ed;/);
+  assert.match(html, /@media \(max-width: 899px\) \{[\s\S]*?\.top nav:not\(\.nets\) \{ display: none; \}/);
+  assert.match(html, /\.top nav a \{[^}]*white-space: nowrap;/);
 });
 
 test('the card quotes a withdrawal at what the contract pays out, the exit fee already out of it, and clears its read-trouble note when its wallet goes', () => {
@@ -588,7 +645,8 @@ test('the card quotes a withdrawal at what the contract pays out, the exit fee a
   assert.match(src, /About \$\{v\(info\.exitProceeds\)\} lands on Ethereum, after the 0\.1% exit fee\./);      // the wallet's exitProceeds is terms.paidOut(shares): worth less EXIT_FEE_BPS (block/src/lib.rs paid_out)
   assert.ok(!/exitProceeds\) \/ 1000n/.test(src), 'the exit fee is not taken off a second time');
   assert.match(src, /const clearReadNote = \(\) => \{ readFails = 0; \$\('sfc-card-note-read'\)\?\.remove\(\); \};/);
-  assert.equal((src.match(/clearReadNote\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it');
+  assert.match(src, /function letGo\(\) \{[\s\S]{0,400}?clearReadNote\(\);/);
+  assert.equal((src.match(/letGo\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it, through letGo');
 });
 
 test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {

@@ -1,13 +1,13 @@
 // tacit.finance/etch: an asset made on Bitcoin, and a search of the ones that exist. Create takes a ticker and a supply (a name, a logo and a link are optional)
 // and etches it from the Tacit key the visitor opens; Discover searches the registry. tacit.js and the key come in when the visitor first touches the form
 // (/trade/btc.js signs them in), not before. The asset is the key's own the moment the reveal is sent, so the front page's wallet lists it as it lists TAC.
-import { $, esc, fmtUnits, parseUnits, short } from '/trade/util.js?cb=9c8b4133';
+import { $, esc, fmtUnits, parseUnits, short } from '/trade/util.js?cb=d4b2bf29';
 import { ETH_LOG_NODES } from '/eth-nodes.js';
-import { day } from '/trade/fmt.js?cb=172824e5';
+import { day } from '/trade/fmt.js?cb=5c0001b1';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=846266c3';
+import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=59b7a437';
 
-const BTC_MODULE = '/trade/btc.js?cb=fd961131', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=497e124b', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=9c8b4133';
+const BTC_MODULE = '/trade/btc.js?cb=70103a8b', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
 const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.

@@ -21,6 +21,19 @@ Code: [`points-lp.js`](../worker-relay/src/lib/points-lp.js) (the rules, pure), 
   campaign has a pocket (the most it may ever credit) and an end, and every credit waits (never drops) while the pocket would be overdrawn or
   the distributor would cover fewer than two days of the regular pot. `/rewards` lists the pockets and `funding.headroomAfterPocketsWei`.
 
+## Liquidity in a Tide Pool
+
+A campaign can also count pool shares that sit in a Tide Pool (`POINTS_LP_TIDE`, rules in [`points-tide.js`](../worker-relay/src/lib/points-tide.js)),
+so that entering the pool does not end a liquidity reward. The Tide Pool is private, so this is what its public logs allow:
+
+- A deposit counts for its refund address, from the block it is made in. Deposits made by the receiving boxes count for nobody.
+- An exit paid to that account, directly or through an exit box, comes off its count.
+- What moves inside the pool, or leaves it for another account, cannot be followed. All counts together are never more than the pool holds: a
+  block that would leave them above it lowers every count in the same proportion.
+
+The day's record names the Tide Pool and the block it was read to, and `tools/lp-verify.mjs` reads the same logs again and checks them against
+the pool's own books.
+
 ## Proving a day
 
 When a day is paid the service keeps a record of what it rests on, with its sha256: the terms, each pool's replay point (a block and the

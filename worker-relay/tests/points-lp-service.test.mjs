@@ -12,12 +12,15 @@ import { openStore } from '../src/lib/points-store.js';
 import { createLp } from '../src/lib/points-lp-service.js';
 import { WAD, parseLpSchedule, parseLpPools, parseLpFarms, openId, dayId, farmPrefix, allocateLpDay, medianOf } from '../src/lib/points-lp.js';
 import { hashRecord, checkDayRecord, verifyServiceDay } from '../src/lib/points-lp-record.js';
+import { tideModel } from './helpers/tide-model.mjs';
 
 const ZERO = '0x0000000000000000000000000000000000000000', DEAD = '0x000000000000000000000000000000000000dEaD';
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
 const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222', C = '0x3333333333333333333333333333333333333333';
 const FARM = '0xfa00000000000000000000000000000000000001';
 const J = '0x4444444444444444444444444444444444444444', BANK = '0x5555555555555555555555555555555555555555';
+// A Tide Pool whose asset 4 is a wrapper over P1's shares, a value unit of it 1e12 of them.
+const TIDE = { tide: '0xd1de000000000000000000000000000000000001', asset: 4, pool: '0xaaaa000000000000000000000000000000000001', wrapper: '0x3a99000000000000000000000000000000000001', perUnit: '1000000000000', exitBoxes: ['0xb0c5000000000000000000000000000000000001'], uncounted: ['0xb0c5000000000000000000000000000000000002'] };
 const P1 = '0xaaaa000000000000000000000000000000000001', P2 = '0xbbbb000000000000000000000000000000000002', SYN = '0xcccc000000000000000000000000000000000003';
 const tac = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
 const D0 = 20800, DAY = 86400, HOUR = 3600, EPOCH = 1_790_000_000, T = (day, hour = 0, min = 0) => day * DAY + hour * HOUR + min * 60;
@@ -57,6 +60,11 @@ function world(clock) {
       w.logCalls++;
       if (w.failLogs > 0) { w.failLogs--; throw new Error('429 too many requests'); }
       if (Number(toBlock - fromBlock + 1n) > w.maxRange) throw new Error('block range is too large');
+      if (Array.isArray(address)) {                                        // a Tide Pool and its exit boxes
+        if (w.failTide) throw new Error('the node will not say');
+        const seen = w.tide.logs.filter((l) => address.includes(l.address) && l.blockNumber >= fromBlock && l.blockNumber <= toBlock && Number(l.blockNumber) <= clock.t - EPOCH);
+        return seen.filter((l) => !(w.hideTide > 0 && l.eventName === 'Deposited' && w.hideTide-- > 0));
+      }
       let out = w.events.filter((e) => !w.hidden.has(e) && e.pool === address.toLowerCase() && e.ts <= clock.t && BigInt(e.block) >= fromBlock && BigInt(e.block) <= toBlock)
         .map((e) => (e.kind === 'farm' ? { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, eventName: e.eventName, args: { user: e.user, shares: e.shares } }
           : { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } }));
@@ -75,6 +83,7 @@ function world(clock) {
         if (functionName !== 'totalStaked') throw new Error(`unexpected ${functionName}`);
         return w.events.filter((e) => e.kind === 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.eventName === 'Staked' ? e.shares : -e.shares), 0n);
       }
+      if (w.tide && a === TIDE.tide) return w.tide.books(at)[functionName];
       const p0 = w.pools[a];
       if (!p0) throw new Error('no such contract');
       const p = Object.assign({}, p0, ...w.patches.filter((x) => x.pool === a && x.block <= at).map((x) => x.patch));
@@ -87,7 +96,8 @@ function world(clock) {
       // A pruned node keeps the recent blocks (where a reading is pinned) and has dropped the older state a replay is checked at.
       if (functionName === 'totalSupply') { if (w.failSupply && blockNumber != null && at < clock.t - EPOCH - 10) throw new Error('missing trie node'); return w.supplyAt(a, at); }
       if (functionName === 'balanceOf') {
-        if (args[0].toLowerCase() === FARM) return w.events.filter((e) => e.pool === a && e.kind !== 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.to === FARM ? e.value : 0n) - (e.from === FARM ? e.value : 0n), 0n);
+        const who = args[0].toLowerCase();
+        if (who === FARM || who === TIDE.wrapper) return w.events.filter((e) => e.pool === a && e.kind !== 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.to === who ? e.value : 0n) - (e.from === who ? e.value : 0n), 0n);
         if (args[0] !== ZERO) throw new Error('only the zero address and the farm are asked'); return w.zeroAt(a, at);
       }
       throw new Error(`unexpected ${functionName}`);
@@ -1002,5 +1012,154 @@ test('adding a farm while nothing is paid reads the pool again from the start; w
     await hours(s, T(D0, 2), T(D0 + 1)); await close(s, D0);
     assert.ok(BigInt(credited(s.store, dayId(D0, A))) > 0n, 'A, whose shares are on the farm, is paid once the farm is read');
     assert.ok(s.said.some((m) => m.includes('read again from block')), 'and the restart is said');
+  } finally { s.cleanup(); }
+});
+
+// ── a Tide Pool that holds the shares for those who put them in ──
+
+const UNIT = 10n ** 12n, unitsIn = (whole) => (BigInt(whole) * WAD) / UNIT;
+// A campaign over P1 with a Tide Pool from day D0 on. `put` moves shares from a wallet into it, as its zap does: the shares go to the wrapper and the deposit
+// is made, in one block. `out` is a box's payout of shares.
+function tided(over = {}) {
+  const s = service({ ...over, cfg: { pools: parseLpPools(P1), ...over.cfg } });
+  const t = { ...TIDE, fromBlock: s.cfg.fromBlock, fromDay: over.fromDay ?? D0 };
+  s.w.tide = tideModel(t);
+  s.cfg.tides = [t]; s.lp = s.rebuild(); s.t = t;
+  s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+  s.put = (user, whole, ts, opts) => { s.w.move(P1, user, TIDE.wrapper, BigInt(whole) * WAD, ts); return s.w.tide.deposit(ts - EPOCH, user, unitsIn(whole), opts); };
+  s.land = (ts, block) => s.w.tide.land(ts - EPOCH, block);
+  s.out = (box, user, whole, ts) => { s.w.move(P1, TIDE.wrapper, user, BigInt(whole) * WAD, ts); s.w.tide.paid(ts - EPOCH, box, user); };
+  return s;
+}
+const paidOn = (s, day, who) => BigInt(credited(s.store, dayId(day, who)) ?? 0);
+const near = (a, b, msg) => assert.ok((a > b ? a - b : b - a) * 1_000_000n <= b, `${msg}: ${a} and ${b}`);
+const X1 = '0x7001000000000000000000000000000000000001', X2 = '0x7001000000000000000000000000000000000002';
+
+test('liquidity in the Tide Pool is paid as if it were in the wallet, going in and coming out included, and the wrapper is paid nothing', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B, C].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);     // A never moves
+    const b = s.put(B, 300, T(D0) - 4000); s.land(T(D0) - 3900, { take: [b] });                       // B is in before the day
+    const c = s.put(C, 300, T(D0, 5)); s.land(T(D0, 6), { take: [c] });                               // C goes in during it
+    s.w.mint(P1, J, 50n * WAD, T(D0) - 5200);                                                         // and J's went in by a receiving box: it stays the wrapper's
+    const j = s.put(J, 50, T(D0) - 4100, { from: TIDE.uncounted[0] }); s.land(T(D0) - 3800, { take: [j] });
+    s.land(T(D0 + 1, 7), { exits: [{ units: unitsIn(300), to: X1 }] }); s.out(X1, B, 300, T(D0 + 1, 9));   // and B comes out the day after, by a box
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    for (const who of [B, C]) near(paidOn(s, D0, who), paidOn(s, D0, A), 'day 0');
+    await hours(s, T(D0 + 1), T(D0 + 2)); await close(s, D0 + 1);
+    for (const who of [B, C]) near(paidOn(s, D0 + 1, who), paidOn(s, D0 + 1, A), 'day 1');
+    await hours(s, T(D0 + 2), T(D0 + 3)); await close(s, D0 + 2);
+    for (const who of [B, C]) near(paidOn(s, D0 + 2, who), paidOn(s, D0 + 2, A), 'day 2, back in the wallet');
+    for (const who of [TIDE.wrapper, TIDE.tide, J]) assert.equal(credited(s.store, dayId(D0, who)), undefined);
+    const days = s.store.db.prepare("SELECT wei FROM lp_days WHERE wei != '0'").all().map((r) => BigInt(r.wei));
+    assert.ok(days.length === 3 && days.every((wei) => wei <= tac(50)), 'and no day pays more than it had');
+  } finally { s.cleanup(); }
+});
+
+test('what an account is counted for in the Tide Pool is in its view, and the pool says how much is counted', async () => {
+  const s = tided();
+  try {
+    s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.land(T(D0) - 3900, { take: [s.put(A, 100, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 3));
+    const [p] = s.lp.view({ address: A }).pools, [t] = p.tides;
+    near(BigInt(p.mineTideUsdWei) * 3n, BigInt(p.mineUsdWei), 'a third of it is in the Tide Pool');
+    assert.deepEqual([t.tide, t.replay, t.accounts, t.fromDay], [TIDE.tide, 'ok', 1, D0]);
+    assert.equal(t.countedUsdWei, t.heldUsdWei);
+    assert.equal(s.lp.view().pools[0].mineTideUsdWei, undefined);
+    JSON.stringify(s.lp.view({ address: A }));
+  } finally { s.cleanup(); }
+});
+
+test('it counts from its first day, and a day before that pays what is in it to nobody', async () => {
+  const s = tided({ fromDay: D0 + 1 });
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.equal(paidOn(s, D0, B), 0n); assert.ok(paidOn(s, D0, A) > 0n);
+    assert.equal(s.lp.dayRecord(D0).record.pools[0].tides, undefined);
+    await hours(s, T(D0 + 1), T(D0 + 2)); await close(s, D0 + 1);
+    near(paidOn(s, D0 + 1, B), paidOn(s, D0 + 1, A), 'from its first day');
+  } finally { s.cleanup(); }
+});
+
+test('a log the node leaves out is read again, and the day waits for it', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 20));
+    const b = s.put(B, 300, T(D0, 20, 5)); s.land(T(D0, 20, 9), { take: [b] });
+    s.w.hideTide = 1;                                                        // the next time that deposit is asked for, the node says nothing of it
+    await hours(s, T(D0, 21), T(D0, 22));
+    assert.ok(s.said.some((m) => /does not agree with the pool's own books; it is read again from block \d+/.test(m)), s.said.join('\n'));
+    await hours(s, T(D0, 22), T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => /it agrees with the chain/.test(m)));
+    near(paidOn(s, D0, B), paidOn(s, D0, A), 'and nobody lost the day');
+  } finally { s.cleanup(); }
+});
+
+test('a Tide Pool that cannot be read holds a day up for an hour and a half, then the others are paid without it', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 12));
+    s.w.failTide = true;
+    await hours(s, T(D0, 12), T(D0 + 1)); await close(s, D0);
+    assert.equal(paidOn(s, D0, A), 0n, 'the day waits');
+    s.clock.t += 5300; await s.lp.cycle();
+    assert.equal(paidOn(s, D0, A), 0n);
+    s.clock.t += 200; await s.lp.cycle();
+    assert.ok(paidOn(s, D0, A) > 0n && paidOn(s, D0, B) === 0n);
+    assert.ok(s.said.some((m) => m.includes(`NOT COUNTED on day ${D0}`)), 'and it is said');
+    assert.equal(s.lp.dayRecord(D0).record.pools[0].tides[0].status, 'skip');
+    s.w.failTide = false;
+    await hours(s, T(D0 + 1, 3), T(D0 + 2)); await close(s, D0 + 1);
+    near(paidOn(s, D0 + 1, B), paidOn(s, D0 + 1, A), 'the next day counts it again');
+  } finally { s.cleanup(); }
+});
+
+test('a service that starts late reads the Tide Pool from its first block, a stretch at a time, and one whose settings change reads it again', async () => {
+  const s = tided({ cfg: { chunk: 500 } });
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    s.cfg.tides = []; s.lp = s.rebuild();
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 18));
+    s.cfg.tides = [s.t]; s.lp = s.rebuild();                                 // the setting is given in the middle of the day
+    await hours(s, T(D0, 18), T(D0, 20));
+    s.cfg.tides = [{ ...s.t, exitBoxes: [...s.t.exitBoxes, X2] }]; s.lp = s.rebuild();
+    await hours(s, T(D0, 20), T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => m.includes('its settings changed')));
+    near(paidOn(s, D0, B), paidOn(s, D0, A), 'the whole day counts, though it was read late');
+  } finally { s.cleanup(); }
+});
+
+test('a paid day with a farm and a Tide Pool in it is borne out by the chain, and one with a count changed is not', async () => {
+  const s = tided({ cfg: { stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    for (const [i, who] of [A, B, C].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.w.stake(P1, C, 300n * WAD, T(D0) - 4500);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)], tip: 5n });
+    s.land(T(D0, 4), { exits: [{ units: unitsIn(20), to: J }] });            // to an account with nothing counted
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const { record, sha256 } = s.lp.dayRecord(D0);
+    assert.deepEqual([record.pools[0].farm, record.pools[0].tides[0].status], [FARM, 'ok']);
+    assert.ok(paidOn(s, D0, B) < paidOn(s, D0, C) && paidOn(s, D0, C) === paidOn(s, D0, A));
+    const adjustments = s.store.db.prepare("SELECT id, address, wei FROM reward_adjustments WHERE id LIKE 'lp:%'").all();
+    const check = (r, sum = null) => checkDayRecord({ record: r, sha256: sum, client: s.w.client, usdc: USDC, ethUsdFeed: FEED, fromBlocks: { [P1]: s.cfg.fromBlock }, adjustments });
+    const good = await check(record, sha256);
+    assert.deepEqual([good.ok, good.problems], [true, []]);
+    assert.ok(good.notes.some((n) => n.includes(TIDE.tide)));
+    s.w.hideTide = 1;                                                        // a node that leaves out the deposit's log
+    assert.ok((await check(record)).problems.some((p) => p.includes('do not add up to its own books')));
+    s.w.hideTide = 0;
+    const forge = (f) => { const r = JSON.parse(JSON.stringify(record)); f(r.pools[0], r); return check(r); };
+    assert.equal((await forge((p) => { delete p.tides; })).ok, false, 'the Tide Pool left out');
+    assert.equal((await forge((p) => { delete p.farm; })).ok, false, 'the farm left out');
+    assert.equal((await forge((p) => { p.tides[0].perUnit = '10000000000000'; })).ok, false, 'a unit worth more than it is');
+    assert.deepEqual((await forge((p) => { p.tides[0].cursor.block -= 3600; p.tides[0].cursor.ts -= 3600; })).problems.length, 1, 'read to before the day ended, though nothing happened after that');
+    assert.equal((await forge((p, r) => { r.holders.find((h) => h.address === B).minShares = String(300n * WAD); })).ok, false, 'a holder given more than it had');
   } finally { s.cleanup(); }
 });

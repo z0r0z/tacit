@@ -39,6 +39,12 @@ export function markNotMade(storage, short, id, now = Date.now()) {
   writeRows(storage, short, readRows(storage, short).map((r) => (String(r.id) === String(id) ? { ...r, state: 'notmade', endedAt: now } : r)));
 }
 export const NOTMADE_SHOWN_MS = 10 * 60_000;
+/// A deposit that was made, is held no more and no block took: it went back to its refund address. The row says so until it is dismissed (and reads as
+/// landed if the scan finds it in a block after all).
+export function markReturned(storage, short, id) {
+  if (!storage) return;
+  writeRows(storage, short, readRows(storage, short).map((r) => (String(r.id) === String(id) ? { ...r, state: 'returned' } : r)));
+}
 export function dropRow(storage, short, id) {
   if (!storage) return;
   writeRows(storage, short, readRows(storage, short).filter((r) => String(r.id) !== String(id)));
@@ -57,6 +63,7 @@ export async function settleRows(rows, seen, { txStatus, receipt, now = Date.now
       continue;
     }
     if (r.state === 'notmade') { if (now - Number(r.endedAt || now) < NOTMADE_SHOWN_MS) out.push(r); continue; }
+    if (r.state === 'returned') { out.push(r); continue; }
     if (!r.marks.body && r.marks.nf.some((n) => seen.nullifiers.has(n))) { out.push({ ...r, state: 'superseded' }); continue; }
     let { mined = false } = r;
     if (r.txHash && !mined) {
@@ -77,7 +84,9 @@ export async function settleRows(rows, seen, { txStatus, receipt, now = Date.now
 export function commitRows(storage, short, before, settled) {
   const next = [];
   for (const cur of readRows(storage, short)) {
-    if (!before.some((r) => same(r, cur))) { next.push(cur); continue; }
+    const was = before.find((r) => same(r, cur));
+    // a row added while the reads were out, or one another pass has since ruled on (a deposit that was never made), stays as it is stored
+    if (!was || was.state !== cur.state) { next.push(cur); continue; }
     const s = settled.find((r) => same(r, cur));
     if (s) next.push({ ...s, id: cur.id });
   }
@@ -85,7 +94,8 @@ export function commitRows(storage, short, before, settled) {
   return next;
 }
 
-const OPEN = new Set(['open', 'sent', 'waiting']);
+// still on its way: also while its leader restarts or it is being sent again (the wallet's `standing` says those over a row). `held` and `reclaimable` are not: the node refused them
+const OPEN = new Set(['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled']);
 // { [asset]: { arriving, leaving } } in value units. Landed, refused and failed rows count for nothing: a landed one is in the balance already.
 export function totalsOf(rows, incoming = []) {
   const out = {};

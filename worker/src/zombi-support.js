@@ -166,8 +166,12 @@ export function buildZombiSupport(deps) {
     const old = await kv.get(key, 'json');
     // The mint form carries no time, and its signature is public once the wallet mints (it is the mint's calldata), so anyone can
     // replay it. It may add a supporter once; it never rewrites one (a new handle or a fresh place at the top needs the timed form).
-    if (mint && old) return jsonResponse({ ok: true, supporter: view(old), count: await count(env) }, 200, c);
+    const sigId = bytesToHex(keccak256(enc(signature.replace(/^0x/, '').toLowerCase())));
+    // each timed statement is taken once
+    const seenKey = `zombi:seen:${sigId}`;
+    if (old && (mint || await kv.get(seenKey))) return jsonResponse({ ok: true, supporter: view(old), count: await count(env) }, 200, c);
     const rec = { chain: 'eth', address: checksum(signer), handle, at: new Date().toISOString() };
+    await kv.put(seenKey, '1', { expirationTtl: 24 * 3600 });
     await kv.put(key, JSON.stringify(rec));
     await kv.put(tKey(rec), '1', { metadata: view(rec) });
     firstPage = null;
