@@ -17,7 +17,7 @@ Rebuild it from source: the file names the git commit it was built from (the box
 https://github.com/z0r0z/tacit: `git checkout <that commit> && npm ci && node build/tacit-v2-dapp/build.mjs`, then compare `build/tacit-v2-dapp/dist/SHA256SUMS`.
 
 
-The same file is pinned on IPFS: CID QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR (https://ipfs.filebase.io/ipfs/QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR). Fetch it from any gateway, or add it yourself and compare:
+The same file is pinned on IPFS: CID QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg (https://ipfs.filebase.io/ipfs/QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg). Fetch it from any gateway, or add it yourself and compare:
 
     ipfs add --only-hash tacit-v2.html      # prints that CID, with the default settings
 

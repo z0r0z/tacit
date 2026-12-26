@@ -1,8 +1,10 @@
 # Tacit V2 (Starfish beta) wallet, one file
 
 `dist/tacit-v2.html` is the Tacit V2 (Starfish beta) wallet as a single page. Its wallet, its proof code (WebAssembly), its logos and its fonts are
-inside it. It loads no other script, font, stylesheet or analytics call. Open it from disk, serve it from any static server, pin it on IPFS, or (once
-it is deployed: an ERC-8244 page of the tacit.wei line is being prepared, nothing is stored on chain yet) fetch it from Ethereum.
+inside it. It loads no other script, font, stylesheet or analytics call. Open it from disk, serve it from any static server, pin it on IPFS, or fetch
+it from Ethereum: tacit.wei names an ERC-8244 page contract, each build stored there is one version of the line, and the page says under its footer which
+contract it was served from and whether tacit.wei names a newer one. A build is on Ethereum only once it has been deployed as the line's next version:
+compare the fingerprint the page shows with the one published for the build you expect.
 
 Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). The site's own guide is
 <https://tacit.finance/starfish/docs/>, the part "Run it yourself".
@@ -51,17 +53,20 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
 
 ## What it contacts
 
-Nothing is asked until it is needed, and every address below can be replaced under **Settings**. A settings file can be saved and loaded again, so your
+On opening, the page reads Ethereum through the endpoints below (the chain's blocks, and whether tacit.wei names a newer version) and asks the leaders
+that are switched on for their fee and state: the house leader through Tacit's private route (a forwarder carries the request sealed, so the leader does
+not see your internet address), any leader you added straight. Every address below
+can be replaced under **Settings**. A settings file can be saved and loaded again, so your
 lists survive a new copy of the page.
 
 | What | Default | Why | Replace with |
 |---|---|---|---|
-| Ethereum endpoints | `https://tacit-node-gw.onrender.com/eth` (Tacit's node gateway), `https://rpc.mevblocker.io`, `https://ethereum-rpc.publicnode.com` | reads of the Starfish contracts and their `Published` logs; every read that matters is asked of several | Settings, "Your Ethereum endpoints": your own node first, any others after. `https://` addresses, or `http://localhost` / `http://127.0.0.1` |
+| Ethereum endpoints | `https://tacit-node-gw.onrender.com/eth` (Tacit's node gateway), `https://rpc.mevblocker.io`, `https://mainnet.rpc.buidlguidl.com`, `https://ethereum-rpc.publicnode.com` | reads of the Starfish contracts and their `Published` logs; every read that matters is asked of several. The first three serve logs (two of them are not Tacit's); publicnode answers calls only | Settings, "Your Ethereum endpoints": your own node first, any others after. `https://` addresses, or `http://localhost` / `http://127.0.0.1` |
 | Registry | `TacitPayRegistry` on Ethereum, `0x0000000000029534a955A164223417fc5f4fA405` (the one tacit.wei reads), keys `rpc` and `leaders` | suggests more endpoints and leaders; read through your endpoints, taken only when two answer alike, kept for an hour | Settings: switch it off, or "Trust only my own node" |
 | Leaders | the house leader, `https://api.tacit.finance/v2-beta`, switched on | takes your spends and puts them in blocks; quotes fees | Settings, Leaders: add any number, each with an on switch; switch the house leader off. Your own: [run your own leader](../../docs/STARFISH-SELF-HOST.md#run-your-own-leader) |
 | Block source | the landing contract's own `Published` logs | the blocks, rebuilt from Ethereum | Settings: a leader as the source instead (its blocks are checked against the same records) |
 | WalletConnect | `wss://relay.walletconnect.org` / `.com` | only when you connect a phone wallet | a browser wallet needs no relay |
-| Deposit address relay | Tacit's forwarders, `https://tacit-evm-pool-forwarder.onrender.com` and `-2`; if neither answers, `wss://relay.primal.net`, `wss://nos.lol`, `wss://offchain.pub` | only when you complete a deposit made to your deposit address: it asks the relay's fee and hands it the proof, without the relay seeing your address | "Complete with my wallet" sends it yourself instead, through your endpoints |
+| Private route (forwarders) | Tacit's forwarders, `https://tacit-evm-pool-forwarder.onrender.com` and `-2`; if neither answers, `wss://relay.primal.net`, `wss://nos.lol`, `wss://offchain.pub` | carries every request to the house leader, and to the deposit address relay when you complete a deposit made to your deposit address, sealed so that neither sees your internet address. If none answers: the leader's fee and state are read straight; a spend, a posted spend, an address published or looked up is sent straight only after you say yes (once a visit); the relay is not reached at all | "Complete with my wallet" sends it yourself instead, through your endpoints |
 | Host check | the same endpoints | on a host the page does not know, reads which tacit.wei version serves it, to decide whether to ask before sign-in | nothing to set |
 
 No endpoint is asked for code: everything the page runs is in the file. A leader sees what you send it (a spend, a fee request). The
@@ -70,7 +75,8 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
 ## The account
 
 * **Wallet signature.** One signature from an Ethereum wallet over a fixed message makes the Starfish key. It stays in the tab and is not kept, so a
-  reload asks for the signature again. The same wallet signing the same message opens the same account on tacit.finance/starfish and in this file.
+  reload asks for the signature again. The first time an address opens an account in a browser the page asks for the signature twice and opens the
+  account only when the two are the same. The same wallet signing the same message opens the same account on tacit.finance/starfish and in this file.
 * **24 words.** A BIP-39 recovery phrase of 24 words (a 32-byte root, the same encoding as the tacit.finance PQ ID). The seed is
   `HMAC-SHA256(root, "tacit-v2-seed")`. In this mode no public key leads to the account, and a wallet is asked for only to pay a deposit. The words
   stay in the tab and are never stored. Lose the words and the account is gone.
@@ -86,11 +92,17 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
   could read this one's storage or write records it would act on. So the records live in the page's memory, and once the wallet is open they are also
   sealed (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage: a reload brings them back, and another page sees only
   ciphertext. Settings that decide whom to trust (endpoints, leaders) are not read back from shared storage. While another page holds a handle on this
-  one (`window.opener`), no key is made and nothing is sealed.
+  one (`window.opener`), no seal key is made and nothing is sealed; when that other page is served from the same address and could reach into this one,
+  no account is opened in the window at all, and the page says to open it in a tab of its own.
 * **Light or dark.** The page follows your system until you press the button in the header. That choice is kept in this browser, on a shared origin too
   (`tacit-v2-dapp-theme`): it is read back only as "light" or "dark" and decides nothing else.
 * **Backups.** "Disconnect and clear" with unfinished records saves them to a file first. Settings and swap records can be saved to files. The account
   itself needs only the wallet or the 24 words: balances are rebuilt from Ethereum.
+* **What a lost browser record costs, and where it is found again.** A deposit that paid the contract and that no block took: Settings, "A deposit that
+  did not arrive" finds it from the contract's events and takes it back. A withdrawal the contract could not deliver to a contract address: Settings,
+  "A withdrawal that did not arrive". A deposit address given out earlier: Receive, "look for coins at my earlier addresses" (the account's first 16).
+  A withdrawal as another coin whose details were kept in this browser only (not published, and no backup file) cannot be finished or refunded
+  without them: publish it, or keep the file.
 * The wallet does not run inside a frame, and a browser keeps its cryptography from a plain `http://` address on a network: use a file, localhost or https.
 
 ## How it is checked against Ethereum
