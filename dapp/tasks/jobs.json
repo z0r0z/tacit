@@ -873,15 +873,17 @@
           "kind": "review",
           "to": "0x0000000000000000000000000000000000000000",
           "gas": 22000,
-          "approved": [],
+          "approved": [
+            "0x8b61944bdb0e2857594d0dd4752af189c91278c583ef7ef00b7e21de68fc8627"
+          ],
           "minWei": "250000000000000000000",
           "maxWei": "250000000000000000000",
           "label": "Tester, third",
           "detail": "A round trip under way: paid when its USDT is back in the pool.",
           "reserved": true,
           "held": {
-            "address": "0x4d02d7c510dd360fe05916c5046bb0ecfc0b4377",
-            "claim": "0xbdbf5ed262de38b5c7003ef9ee7c96241df30af450321f19279a711ca3603902"
+            "address": "0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27",
+            "claim": "0x8b61944bdb0e2857594d0dd4752af189c91278c583ef7ef00b7e21de68fc8627"
           },
           "action": {
             "label": "Bridge 5 USDT",
