@@ -281,6 +281,49 @@ Bitcoin" panel only when a provider's ad has one. Requests for it reach the prov
 that came out of the Bitcoin shielded pool and could not be bridged home is sold on as it is (`anyTac`, as in the forward terms); the panel says so.
 `--dry-run` leaves it off (the log says so).
 
+## Selling TAC that cannot go home (off unless switched on)
+
+Some of the Bitcoin TAC a provider takes cannot cross the regular bridge: it came out of the shielded pool, or its history is over 255 transfers. With `stuck` set, the
+daemon sells that TAC on the order book and brings the proceeds home as private TAC it can lend again, whichever of two ways is cheaper now:
+
+1. **A lot on the order book** that the regular bridge can carry, bought and bridged home.
+2. **By way of ETH**: the bitcoin goes to a Bitcoin-for-ETH provider on the `boards` (the swap page's own locks: a lock nobody takes comes back by its timelock), and the
+   private ETH that arrives is swapped for private TAC in the pool. It needs no bridge and no lot, so it works when every lot on the book is itself stuck.
+
+```json
+"stuck": { "mode": "dry", "floor": 1500, "ceiling": 3100 }
+```
+
+`floor` and `ceiling` are sats per TAC, and both must be set. It never signs a sale under `floor` and never brings TAC home by either way over `ceiling`, fees counted; the most a round trip can lose is logged at
+the start as `worstBps`. Start with `"mode": "dry"`, which logs what it would do and signs nothing, then `"on"`. `FB_LP_STUCK` (`off`, `dry`, `on`) overrides the mode.
+
+- **Selling.** Each stuck note is listed whole, at the market and never under the floor, and stepped down by `stepBps` (300) every `stepSecs` (21600) while it does not sell.
+- **Buying.** The proceeds of several sales are put together until they cover a lot. A lot is bought only after the bridge's own check says it can be carried. The loop spends
+  only what its sales brought in, less `feeReserveSats` (10000) for each try.
+- **By way of ETH.** On unless `"viaEth": false`, from `minEthSats` (100000) up, and within the same `ceiling` and day limit. The lock spends the coins its sales were paid in. When a lot
+  that the bridge can carry is on the book at `saveBps` (1000) or more under this way's price, the loop waits up to `saveSecs` (259200) for its sales to cover it. If TAC
+  rises over the ceiling while the swap runs, the ETH waits in the private balance, with an alert, until the price is back or the ceiling is raised.
+- **Limits.** `maxListedTac` (2000), `maxOfferedPerDayTac` (2000), `maxHeldSats` (2000000: sold, offered and being spent together), `maxBuySats` (1500000),
+  `maxBuyPerDaySats` (3000000), `maxFee` (20 sat/vB, for the way home). At `maxHeldSats` it stops selling, so with nothing to buy the position stays bounded.
+- **Alerts** go where the daemon's others go: a sale, a purchase, a note home, a purchase that failed, a bridge that is held, a note spent by something else. `/info` carries `stuckTac`.
+
+What to know before switching it on:
+
+- **A signed sale cannot be taken back.** Cancelling or expiring hides it, but anyone who saved it can still complete it until the note moves. So raising `floor` later does not
+  undo a lower price already signed: the loop leaves such a note alone, and only moving the note ends the old offer.
+- The haircut is real: TAC sold at 1,800 sats and brought home at about 3,000 (read on 2026-12-18 and 19) comes back as about 60%. A provider that takes any TAC should charge for it.
+- It refuses no bridger, so `anyTac: true` stays true, and it never asks the bridge to trace a note it took. What a held note is, it tells by itself: from the bridge's public list of the notes
+  its proof follows, read whole, and from the transactions the daemon already read when it took the lock. Only a lot someone else has for sale is traced, and one it bought, to bridge it home.
+- **It sells only what it knows is stuck**: a note taken from a lock that spent a pool exit. A note that is not in the bridge's list for another reason (a history over the limit, an exit further
+  back, or an old note the bridge could still carry) is kept, with one alert. `"sellUntracked": true` sells those too, including any the bridge could have carried.
+- A sale is public: it names its note and the provider's key. When it lists or buys, the wallet module also reads the provider's address and listed notes through the Tacit API, which sees this
+  host's IP.
+- With neither way under `ceiling` the proceeds stay as bitcoin at the provider's address, up to `maxHeldSats`.
+- It uses the provider's main address and its plain coins for fees. It cannot run with the reverse side, which puts the wallet module on another key.
+- The wallet reads the address's whole history once before its first purchase, and gives up past about 1,000 transactions. A purchase is then not begun, and says so.
+- Before it spends, the wallet checks the key's own coins through the private route (the forwarders of `dapp/private-route.js`). While none answers it buys nothing, and says so.
+- If a purchase's second transaction is refused, about 1,400 sats stay in its first one. `tacit.js` keeps a recovery record for it in the data directory.
+
 ## A provider of Bitcoin for ETH (pair mode)
 
 `"pair": "btc-eth"` in the config (or `FB_LP_PAIR=btc-eth`) makes the process a provider of plain Bitcoin against private ETH in the pool, and nothing else: its ad
