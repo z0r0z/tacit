@@ -13,6 +13,7 @@ import { buybackConfig, targetConfig, planBuyback, attributeBuys, TAC_BUYBACK, b
 import { makeAutomation } from '../fastbridge-lp/lib/automation.mjs';
 import { applyEnv } from '../fastbridge-lp/lib/env-config.mjs';
 import { wireAutomation } from '../fastbridge-lp/lib/automation-wire.mjs';
+import { makeFileStore } from '../fastbridge-lp/lib/store.mjs';
 import { shieldConfig, makeShield } from '../fastbridge-lp/lib/shield.mjs';
 import { watchConfig, makeRefillWatch } from '../fastbridge-lp/lib/refill-watch.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -360,6 +361,128 @@ test('a look: a send cut short leaves its record; a note still there means it di
   await mk().tick();
   const s = JSON.parse(kv.m.get('stats'));
   assert.equal(s.buyback.sends, 1); assert.equal(s.owedEth, '30000000'); assert.ok(alerts.some((x) => /spent its note/.test(x.msg)));
+  assert.equal(s.buyback.undatedEth, '20000000', 'a spent note without a receipt is excluded from attribution');
+});
+
+test('a failed balance read retries the same buys once after restart, without using a later deposit', async () => {
+  const kv = kvMem(), unit = 10n ** 18n;
+  const st = emptyStats(1);
+  Object.assign(st.buyback, { sends: 1, routedEth: '10000000', fromBlock: 101 });
+  await kv.put({ id: 'stats', ...st });
+  let ready = false, tip = 105;
+  const events = [102, 104].map((block, i) => ({ block, ethIn: unit / 5n, tacOut: BigInt(i + 1) * 100n * unit }));
+  const start = () => makeAutomation({
+    cfg: autoCfg(), kv, rate: () => RATE, fwd: store([]), ethFree: async () => 0n, btcSats: async () => 0n,
+    readBought: async (from) => ({ events: events.filter((e) => e.block >= from && e.block <= tip), toBlock: tip }),
+    balanceAt: async (block) => {
+      if (block === 103 && !ready) throw new Error('temporarily unavailable');
+      return block === 101 ? unit : unit * 8n / 10n;
+    },
+  });
+  const a = start();
+  await a.tick();
+  const saved = await kv.get('stats');
+  assert.equal(saved.buyback.fromBlock, 101);
+  assert.equal(saved.buyback.attributed, '0'); assert.equal(saved.buyback.tacBought, '0');
+  saved.buyback.routedEth = '20000000'; saved.buyback.sends++;
+  await kv.put(saved);
+  ready = true;
+  tip = 103;
+  await start().tick();
+  assert.equal((await kv.get('stats')).buyback.fromBlock, 101);
+  tip = 108;
+  events.push({ block: 108, ethIn: unit / 10n, tacOut: 100n * unit });
+  const b = start();
+  await b.tick();
+  // Only the first 0.1 ETH was present. Its 10% share earned 10 and 20 TAC.
+  assert.equal(b.info().buyback.tacBought, String(30n * unit));
+  assert.equal((await kv.get('stats')).buyback.attributed, '4000000');
+  const c = start();
+  await c.tick();
+  // The remaining 0.06 ETH and the later 0.1 ETH now own 20% of the 0.8 ETH pot.
+  assert.equal(c.info().buyback.tacBought, String(50n * unit));
+  await start().tick();
+  assert.equal((await kv.get('stats')).buyback.tacBought, String(50n * unit));
+});
+
+test('a later deposit cannot fund an earlier buy, including after a retry and restart', async () => {
+  const unit = 10n ** 18n;
+  for (const gap of ['none', 'balance', 'receipt']) for (const [buy, expected] of [[106, 18], [108, 18], [109, 28]]) {
+    const kv = kvMem(), st = emptyStats(1);
+    Object.assign(st.buyback, { sends: 1, routedEth: '10000000', fromBlock: 101 });
+    await kv.put({ id: 'stats', ...st, owedEth: '10000000', seeded: true });
+    const events = [{ block: 102, ethIn: unit / 5n, tacOut: 100n * unit },
+      { block: buy, ethIn: unit / 10n, tacOut: (buy > 108 ? 90n : 80n) * unit }];
+    let tip = 105, sends = 0;
+    const start = () => makeAutomation({
+      cfg: autoCfg({ FB_LP_BUYBACK: 'on' }), kv, rate: () => ({ num: 32n, den: 1n }), fwd: store([]),
+      ethFree: async () => 1200000000n, btcSats: async () => 40000000n, quiet: async () => tip >= 108,
+      ethNotes: async () => [{ leaf: T('a'), value: '10000000' }],
+      sendBuyback: async () => { sends++; return { txHash: T('b'), fee: 0n }; },
+      depositBlock: async () => gap === 'receipt' && tip === 108 ? null : 108,
+      readBought: async from => from > tip ? null : { events: events.filter(e => e.block >= from && e.block <= tip), toBlock: tip },
+      balanceAt: async block => {
+        if (gap === 'balance' && tip === 105) throw new Error('offline');
+        return block === 101 ? unit : block < 108 ? unit * 8n / 10n : unit * 9n / 10n;
+      },
+    });
+    for (tip of [105, 108, 110, 110]) await start().tick();
+    // The first buy earned 10. Only a balance that already includes the deposit earns 18 more instead of 8.
+    assert.equal((await kv.get('stats')).buyback.tacBought, String(BigInt(expected) * unit), `${gap}, buy at ${buy}`);
+    assert.equal(sends, 1);
+  }
+});
+
+async function tickWithRpc(data, rpc) {
+  const { auto } = await wireAutomation({
+    data, keccak256: keccak_256, env: {}, log: () => {}, alert: () => {}, setLean: () => {},
+    C: { evmAsset: 'ab'.repeat(32), quote: { minAmount: '120000', feeBps: 20, flatFee: '800' } },
+    prims: { p2wpkhScript: () => new Uint8Array(22), wallet: {} }, ux: { rpc, balance: async () => ({}) },
+    swapStore: store([]), service: { free: async () => 0n }, evm: { cutReserve: async () => 0n }, rateFeed: { rate: () => RATE },
+  });
+  await auto.tick();
+}
+
+test('a send is dated by its own successful receipt, never by the latest block', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'upkeep-'));
+  try {
+    const kv = makeFileStore(join(data, 'upkeep')), st = emptyStats(1), tx = '0x' + T('a');
+    Object.assign(st.buyback, { sends: 1, routedEth: '10000000', deposits: [{ tx, amount: '10000000' }] });
+    await kv.put({ id: 'stats', ...st });
+    const receipt = { transactionHash: tx, status: '0x1', blockNumber: '0x6c' };
+    for (const result of [null, { ...receipt, status: '0x0' }, { ...receipt, transactionHash: '0x' + T('b') }, { ...receipt, blockNumber: '0x0' }, receipt]) {
+      const rpc = async (method, args) => {
+        if (method === 'eth_getTransactionReceipt' && args[0] === tx) return result;
+        if (method === 'eth_blockNumber') return '0x6e';
+        if (method === 'eth_getLogs' && args[0].fromBlock === '0x6d') return [];
+        throw new Error('unexpected request');
+      };
+      await tickWithRpc(data, rpc);
+      assert.equal((await kv.get('stats')).buyback.fromBlock, result === receipt ? 111 : null);
+    }
+  } finally { rmSync(data, { recursive: true, force: true }); }
+});
+
+test('a missing list of buys keeps the range for a restart, an empty list completes it', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'upkeep-'));
+  try {
+    const kv = makeFileStore(join(data, 'upkeep'));
+    const st = emptyStats(1);
+    Object.assign(st.buyback, { sends: 1, routedEth: '10000000', fromBlock: 101 });
+    for (const logs of [null, [], 'offline', []]) {
+      if (!Array.isArray(logs)) await kv.put({ id: 'stats', ...st });
+      const rpc = async (method) => {
+        if (method === 'eth_blockNumber') return '0x69';
+        if (method !== 'eth_getLogs' || logs === 'offline') throw new Error('unavailable');
+        return logs;
+      };
+      await tickWithRpc(data, rpc);
+      const saved = (await kv.get('stats')).buyback;
+      assert.equal(saved.fromBlock, Array.isArray(logs) ? 106 : 101);
+      assert.equal(saved.tacBought, '0');
+      assert.deepEqual(saved.scanRetry, Array.isArray(logs) ? undefined : { through: 105, pending: '10000000' });
+    }
+  } finally { rmSync(data, { recursive: true, force: true }); }
 });
 
 test('the daemon\'s wiring: /info gains the totals, the target, the lean and the buybacks; other routes and a failed /info are as they were', async () => {
