@@ -50,11 +50,14 @@ export async function discoverProviders({ providers = [], boards = [], fetchImpl
     try {
       const listed = await readProviders({ board: makeBoardClient({ base: boardBase, fetchImpl }), ...(now ? { now } : {}) });
       reached++;
-      for (const p of listed) {
+      await Promise.all(listed.map(async (p) => {
         const a = assetsOf(p.ad, assets);
-        if (!a) continue;
-        out.push({ id: p.id, name: p.name, ref: { kind: 'mailbox', boardBase, gateway: p.ad.gateway, claimPub: p.ad.claimPub }, terms: termsOf(p.ad), assets: a, ...(p.ad.reverse ? { reverse: reverseTermsOf(p.ad.reverse) } : {}) });
-      }
+        if (!a) return;
+        let terms = termsOf(p.ad);
+        let timer;
+        try { const info = await Promise.race([p.counter.info(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('info timeout')), 12000); })]); if (info.stuckPolicy === true && bare(info.claimPub) === bare(p.ad.claimPub)) terms = { ...terms, stuckPolicy: true }; } catch { /* old boards and providers remain usable */ } finally { clearTimeout(timer); }
+        out.push({ id: p.id, name: p.name, ref: { kind: 'mailbox', boardBase, gateway: p.ad.gateway, claimPub: p.ad.claimPub }, terms, assets: a, ...(p.ad.reverse ? { reverse: reverseTermsOf(p.ad.reverse) } : {}) });
+      }));
     } catch { /* a board that does not answer has no providers here */ }
   }));
   // A provider that serves HTTP and also has a checked ad on a board under the same key and assets keeps its HTTP terms and its `http` mark,

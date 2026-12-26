@@ -200,9 +200,15 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // follows: the notes the lock would spend are looked at first (`followed`) and one it would refuse is left out. A provider that takes any
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
-  const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
+  const takesAny = (x) => !!(x.quote && (x.quote.lineage === true || /^03[0-9a-f]{64}$/.test(String(x.quote.id)))) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
   const pool = async (quotes, only, any = false, onProgress = null) => {
     const all = await notes();
+    const protectedQuote = quotes.length === 1 && /^03[0-9a-f]{64}$/.test(String(quotes[0].quote.id));
+    if (protectedQuote) {
+      const required = new Set(quotes[0].quote.outpoints.map(n => `${n.txid}:${n.vout}`));
+      const allowed = only && new Set(only.map(n => `${n.txid}:${n.vout}`));
+      return all.filter(n => required.has(`${n.txid}:${n.vout}`) && (!allowed || allowed.has(`${n.txid}:${n.vout}`)));
+    }
     let tiers;
     if (only) {
       const want = new Set(only.map((o) => `${o.txid}:${o.vout}`));
@@ -275,7 +281,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   const startSweep = async (offer) => market.sweep({ legs: offer.legs.map(({ provider, quote, notes: legNotes }) => ({ provider, quote, notes: legNotes })), notes: await notes() });
   return {
     address: prims.wallet.address(), notes, balance, market,
-    quoteAll: (providers, units, o) => market.quoteAll(providers, units, o),
+    quoteAll: async (providers, units, o) => market.quoteAll(providers, units, { ...o, ...(providers.some(p => p.terms?.stuckPolicy === true || p.ref?.kind === 'mailbox') ? { notes: await notes() } : {}) }),
     sweepOffer, startSweep, maxNow,
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {

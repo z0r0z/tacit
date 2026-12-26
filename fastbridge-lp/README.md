@@ -1,5 +1,23 @@
 # Fast bridge liquidity provider
 
+### Optional stuck TAC pricing
+
+For a **new, isolated TAC provider** only, add `stuckPolicy` to its JSON config. Use a separate key, data directory and allocated liquidity; this option does not migrate existing obligations. Rates below are examples, not market estimates; set your own. Amounts in `cost` are Bitcoin TAC base units.
+
+```json
+{ "stuckPolicy": {
+  "enabled": true, "isolated": true,
+  "workerBase": "https://api.tacit.finance", "maxDepth": 512,
+  "pricing": { "classes": {
+    "clean": { "haircutBps": 0, "riskBps": 0, "cost": "0" },
+    "long": { "haircutBps": 750, "riskBps": 250, "cost": "0" },
+    "poolExit": { "haircutBps": 2000, "riskBps": 500, "cost": "0" }
+  } }
+} }
+```
+
+The provider asks the configured worker's existing `/reflection/burndep/trace` endpoint independently when quoting and when checking a lock. It trusts that worker and its Bitcoin sources for history and opcode responses; the response is not a locally verified proof. Use a worker you trust. Requests are bounded to 512 transfers, six parallel inputs and 65 seconds, including at most one short rate-limit retry; incomplete, unread, unsupported or longer histories are refused as unknown. This prices inventory but does not automatically rebalance it or impose an inventory cap.
+
 One process that sells TAC in the pool for TAC on Bitcoin, one swap at a time, without holding anyone's funds: it answers
 quotes, checks each user's Bitcoin lock against the chain, locks a pool note of the same amount under the user's claim,
 and takes the Bitcoin once the user's claim shows it the secret. The protocol is in [docs/FAST-BRIDGE.md](../docs/FAST-BRIDGE.md).
@@ -75,7 +93,7 @@ node fastbridge-lp/server.mjs                                      # prints the 
 3. **Know what comes home.** Bitcoin TAC builds up as the private TAC drains. You can trade it on Bitcoin, or bring home what the regular bridge can carry (the front
    page's Bridge tab with the same key, or `tools/fastbridge-lp-bridge-home.mjs` from a terminal) and lend it again. The bridge cannot follow TAC whose history passes through
    Bitcoin's shielded pool, a pool or farm trade, or a very long chain of transfers, and a provider that takes every note is often paid in such TAC: it stays on
-   Bitcoin. The page's "Provide liquidity" panel can refuse it; the daemon takes it (see the last section). Until the private TAC is topped up the provider shows "full right now" and bridgers use another.
+   Bitcoin. The page's "Provide liquidity" panel can refuse it; the daemon takes it by default (see the last section). Until the private TAC is topped up the provider shows "full right now" and bridgers use another.
 4. **Be told.** Set `FB_LP_ALERT_WEBHOOK` (a Slack or Discord webhook works as it is) and it says when it runs low on TAC or ETH, or a swap waits long.
 
 `FB_LP_MAX_AMOUNT=0` stops new swaps and finishes the open ones; to stop for good, wait for those to finish, then stop the process. One process per key.
@@ -164,7 +182,7 @@ restart, not a new image.
 1. **The key.** `openssl rand -hex 32`, set as `FB_LP_KEY` in the dashboard. It is the provider's Bitcoin wallet and pool identity; keep an offline copy, and never put it in a repository, a chat or a log.
 2. **First start.** Run the image once with `node fastbridge-lp/server.mjs --dry-run` as the Docker command (or the same on a machine): it answers `/info` and `/quote`, joins no board and advances no swap, and prints the Bitcoin address, the claim key and the pool account. On an empty disk the first read of the pool takes about two minutes (110 to 147 s measured), and the provider answers `/info` and posts its ad only after it; the scan is kept in `dataDir`, so a restart with the same disk reads in a few seconds (4 s measured). `/health` answers throughout.
 3. **Fund it.** Send TAC (the ERC-20, on Ethereum) and a little ETH for gas to the pool account it printed. Once it is live (step 4) it shields the TAC by itself, a chunk at a time (see "Keeping it filled"), so the same goes for every top-up. To put TAC into the pool by hand instead (`"refill": false`), use `FB_LP_KEY=<key> node tools/fastbridge-lp-shield.mjs <TAC> --index 0 --send` (without `--send` it only checks, and `EXPECT_ADDRESS=<pool account>` stops a wrong key; a key's deposits are numbered from 0). What the provider holds in the pool is what it can lend. It needs no Bitcoin: each user's lock pays the fee of its take.
-4. **Go live.** Remove `--dry-run`. It posts its ad on the boards in `config.render.json`, so `/fast/` finds it, and it takes any TAC the validator accepts, TAC out of the Bitcoin shielded pool included (see the last section).
+4. **Go live.** Remove `--dry-run`. It posts its ad on the boards in `config.render.json`, so `/fast/` finds it. By default it takes any TAC the validator accepts, including pool exits; an isolated `stuckPolicy` provider uses the policy above instead.
 5. **Watch it.** `/health` is the health check; set `FB_LP_ALERT_WEBHOOK` to be told of a swap that waits long, a failed tick or a lost claim (the alerts are listed under "Watching it").
 6. **Tune it.** `FB_LP_TAKE_IN_LOCK=on` has the fee of your take locked with the user's lock (yours when the swap is done, theirs when it is not; off by default), `FB_LP_MIN_AMOUNT`, `FB_LP_MAX_AMOUNT`, `FB_LP_FEE_BPS`, `FB_LP_FLAT_FEE`, `FB_LP_NAME`, `FB_LP_BOARDS` (base units; 8 places for TAC), and `FB_LP_MAILBOX_POLL_SECS` (how often it reads the board for requests left for it; a user's quote waits for the next read, so 1 s answers sooner than the default 3 s; not under 1, the board takes 120 reads a minute from one address). `FB_LP_BTC_BASES` replaces the Bitcoin explorers (https esplora base URLs, comma separated, asked in order; one with a key or run by you goes first). `FB_LP_MAX_AMOUNT=0` stops new swaps and finishes the open ones.
 7. **Rebalance by hand.** Bitcoin TAC builds up as the pool TAC drains; move back what the bridge can carry from the Bridge tab, signed in with the same key, when the pool balance runs low (see "Keeping it safe": not all of it can go). Until then the provider shows "full right now" and the page falls back to another provider.
@@ -456,6 +474,4 @@ opens the wallet's notes afresh on every run; the cache only avoids repeating co
 contains the most recent run's wallet, so use separate `TMPDIR` directories for concurrent inventories or reports you want to keep
 for multiple wallets. No transaction is signed or sent by the inventory tool.
 
-The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
-and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+By default the daemon takes any TAC the note validator accepts, including pool exits, and advertises `anyTac: true`. Such TAC cannot be bridged home afterwards and can only be traded on Bitcoin. An isolated daemon can opt into the `stuckPolicy` described above; it classifies and prices inputs and refuses unknown histories. The page's "Provide liquidity" panel also has a screening option.
