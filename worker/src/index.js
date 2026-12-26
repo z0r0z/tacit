@@ -806,8 +806,6 @@ async function handleProverHeartbeat(req, env, cors) {
   if (typeof body.prover_credit === 'string' && /^\d{1,12}(\.\d{1,4})?$/.test(body.prover_credit)) rec.prover_credit = body.prover_credit;
   // The settle relay's own books (worker-relay/src/lib/income-ledger.js), copied field by field: served by /relay/economics, never by /prover-health.
   if (body.ledger != null) { const l = sanitizeLedger(body.ledger); if (l) rec.ledger = l; }
-  // The same books in full, kept apart for the relay to take back after a restart (GET /confidential/ledger). Only the settle relay's own.
-  if (kind === 'settle' && body.ledger != null) { const b = sanitizeBooks(body.ledger); if (b) await env.REGISTRY_KV.put(relayBooksKey(network), JSON.stringify(b)).catch(() => {}); }
   // Progress fields (optional). These let /prover-health answer "how far
   // behind is proof coverage", not just "is the prover up": prover_alive only says the loop process exists, not that
   // state is advancing.
@@ -815,7 +813,37 @@ async function handleProverHeartbeat(req, env, cors) {
     const v = Number(body[k]);
     if (Number.isInteger(v) && v >= 0 && v < 100000000) rec[k] = v;
   }
-  await env.REGISTRY_KV.put(proverHbKey(network, kind), JSON.stringify(rec));
+  // Concurrent settle loops can post out of order. Keep the replay window and
+  // income in one private value, and don't publish an older balance over a newer one.
+  const publish = () => env.REGISTRY_KV.put(proverHbKey(network, kind), JSON.stringify(rec));
+  const books = kind === 'settle' && body.ledger != null && sanitizeBooks(body.ledger);
+  if (kind === 'settle' && body.ledger?.receipts !== undefined && !books) return jsonResponse({ error: 'invalid books' }, 400, cors);
+  if (kind === 'settle') {
+    const key = relayBooksKey(network);
+    try {
+      const saved = await withKvKeyLock(key, async () => {
+        if (books) {
+          const raw = await env.REGISTRY_KV.get(key);
+          const prev = raw && JSON.parse(raw)?.receipts;
+          const next = JSON.stringify(books);
+          if (prev && (!books.receipts || prev.scope !== books.receipts.scope ||
+              prev.seq >= books.receipts.seq && raw !== next)) return false;
+          // An identical retry can finish publishing after only the private write succeeded.
+          if (raw !== next) await env.REGISTRY_KV.put(key, next);
+        } else {
+          // Still restoring. A fresh health signal must not refresh old totals.
+          const prior = JSON.parse((await env.REGISTRY_KV.get(proverHbKey(network, kind))) || 'null');
+          if (prior?.ledger) {
+            rec.ledger = sanitizeLedger(prior.ledger);
+            rec.ledgerAt = prior.ledgerAt ?? prior.ts;
+          }
+        }
+        await publish();
+        return true;
+      });
+      if (!saved) return jsonResponse({ error: 'superseded books' }, 409, cors);
+    } catch { return jsonResponse({ error: 'books unavailable' }, 503, cors); }
+  } else await publish();
   return jsonResponse({ ok: true, stored: rec.ts }, 200, cors);
 }
 
@@ -2357,7 +2385,7 @@ async function handleRelayEconomics(env, cors) {
     cheapGas: { on: cheap.on, gwei: cheap.gwei, limit: cheap.limit, mult } };
   for (const k of FREE_CLASSES) sponsorship.classes[k] = { used: await used(`free:${k}`), cap: effectiveCap(freeClassCap(env, k), cheap.on, mult, SPONSORED_CLASSES.has(k)) };
   sponsorship.prove = { used: await used('prove'), cap: Number(env.PROVE_MODE_DAILY_CAP || 150), perClient: Number(env.PROVE_MODE_CLIENT_DAILY_CAP || 20) };
-  return jsonResponse(buildEconomics({ ledger: hb && hb.ledger, heartbeatAt: hb && hb.ts, chain, tips, prices: _econPrices.v, sponsorship }), 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+  return jsonResponse(buildEconomics({ ledger: hb && hb.ledger, heartbeatAt: hb?.ledgerAt ?? hb?.ts, chain, tips, prices: _econPrices.v, sponsorship }), 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
 }
 
 async function handleFlow(env, cors) {
@@ -5546,7 +5574,8 @@ async function handleConfidentialLedger(req, env, cors) {
   if (!checkConfidentialAuth(req, env)) return jsonResponse({ error: 'not found' }, 404, cors);
   const network = new URL(req.url).searchParams.get('network') || 'mainnet';
   let books = null;
-  try { books = JSON.parse((await env.REGISTRY_KV.get(relayBooksKey(network))) || 'null'); } catch { books = null; }
+  try { books = JSON.parse((await env.REGISTRY_KV.get(relayBooksKey(network))) || 'null'); }
+  catch { return jsonResponse({ error: 'books unavailable' }, 503, { ...cors, 'Cache-Control': 'no-store' }); }
   return jsonResponse(books ? { ledger: books } : {}, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
 async function handleConfidentialJob(req, env, cors) {

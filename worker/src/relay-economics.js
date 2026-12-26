@@ -6,6 +6,7 @@
 // The chain reads take an injected `rpc(method, params)` that returns the result or null, so the tests run with none.
 
 import { decodeShares, percent } from '../../dapp/splitter/abi.js';
+import { sanitizeReceipts } from '../../worker-relay/src/lib/settle-receipts.js';
 
 export const TOPIC = {
   bought: '0x8089060226a94c767e83bd34cc64c57b8d2b05e3c0d6e716b3e56a516e217a37',          // Bought(uint8,uint256,uint256)
@@ -54,6 +55,11 @@ export function sanitizeBooks(l) {
   // A relay from before the exact figure was posted only has owedEth; it is good to a billionth of an ETH, which is all the carry needs.
   out.owedWei = /^\d{1,30}$/.test(String(l.owedWei ?? '')) ? String(l.owedWei) : l.owedWei == null && out.owedEth > 0 ? String(BigInt(Math.round(out.owedEth * 1e9)) * 10n ** 9n) : '0';
   out.pendingUsd = finite(l.pendingUsd);
+  if (l.receipts !== undefined) {
+    if (!out.since) return null;
+    out.receipts = sanitizeReceipts(l);
+    if (!out.receipts) return null;
+  }
   return out;
 }
 
