@@ -2458,7 +2458,8 @@ async function _apiFetchUncached(path, opts = {}) {
           }
           // A 404 for a transaction from one explorer is not an answer while the others have not been asked: a mirror that lags the chain, or has not indexed
           // a transaction yet, says 404 for what another has. Up to three are asked before it stands (a transaction nobody has costs three reads, not one).
-          if (r.status === 404 && !_isPost && /^\/tx\/[0-9a-f]{64}(\/|$)/.test(path) && ++saw404 < 3) {
+          // (on a host that reads through the proxy, the proxy's 404 stands: the explorers throttle that host, and the transaction is asked for again after a short rest)
+          if (r.status === 404 && !_isPost && !(_CHAIN_VIA_WORKER && base === `${WORKER_BASE}/chain`) && /^\/tx\/[0-9a-f]{64}(\/|$)/.test(path) && ++saw404 < 3) {
             notFound404 ||= new Error(`API 404: ${t.slice(0, 240)}`);
             continue;
           }
@@ -3486,12 +3487,21 @@ function _txLooksWitnessPartial(tx) {
 }
 const _txNotFoundCache = new Map();
 const _TX_NOT_FOUND_TTL_MS = 60 * 60 * 1000;
-function _txMarkNotFound(id) { _txNotFoundCache.set(id, Date.now()); }
+// A 404 may only mean the transaction was sent moments ago, so it is asked for again after a short rest, twice as long each time the answer is still no, up to an hour.
+const _TX_NOT_FOUND_REST_MS = 30 * 1000;
+function _txNotFoundResting(id) {
+  const had = _txNotFoundCache.get(id);
+  return !!had && Date.now() - had.at < had.rest;
+}
+function _txMarkNotFound(id) {
+  if (_txNotFoundResting(id)) return;
+  const had = _txNotFoundCache.get(id);
+  _txNotFoundCache.set(id, { at: Date.now(), rest: had ? Math.min(had.rest * 2, _TX_NOT_FOUND_TTL_MS) : _TX_NOT_FOUND_REST_MS });
+}
+// whether the last answer for it, within the hour, was a 404 (a read that failed is not one)
 function _txIsRecentlyNotFound(id) {
-  const at = _txNotFoundCache.get(id);
-  if (!at) return false;
-  if (Date.now() - at > _TX_NOT_FOUND_TTL_MS) { _txNotFoundCache.delete(id); return false; }
-  return true;
+  const had = _txNotFoundCache.get(id);
+  return !!had && Date.now() - had.at <= _TX_NOT_FOUND_TTL_MS;
 }
 const TX_BATCH_WINDOW_MS = 8;
 const TX_BATCH_MAX_SIZE = 64;
@@ -3531,6 +3541,7 @@ async function _flushTxBatch() {
     const result = txMap ? txMap[txid] : null;
     const ok = result && !result.error && result.txid;
     if (ok) {
+      _txNotFoundCache.delete(txid);
       if (result.status && result.status.confirmed === true && !_txLooksWitnessPartial(result)) {
         _txMemCachePut(txid, result);
         _txIdbPut(txid, result);
@@ -3555,6 +3566,7 @@ async function _getTxSingle(id) {
       return null;
     }
     if (!tx) return null;
+    _txNotFoundCache.delete(id);
     if (tx.status && tx.status.confirmed === true && !_txLooksWitnessPartial(tx)) {
       _txMemCachePut(id, tx);
       _txIdbPut(id, tx);
@@ -3569,7 +3581,7 @@ const getTx = async (rawId) => {
   if (typeof rawId !== 'string') return null;
   const id = rawId.toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(id)) return null;
-  if (_txIsRecentlyNotFound(id)) return null;
+  if (_txNotFoundResting(id)) return null;
   const mem = _txMemCache.get(id);
   if (mem) return mem;
   try {
