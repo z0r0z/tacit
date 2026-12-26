@@ -81,6 +81,7 @@ export function createTide({ db, client, t, chunk = 2000, budgetMs = 30_000, now
   function state(day) {
     if (day < t.fromDay) return 'off';
     if ((cursor()?.ok_ts ?? 0) >= (day + 1) * DAY) return 'ok';
+    if (nowSec() < (day + 1) * DAY) return 'wait';                                // the clock below starts no sooner than the day has ended
     if (!asked.has(day)) asked.set(day, nowSec());
     if (nowSec() < asked.get(day) + WAIT) return 'wait';
     say(`skip${day}`, `lp tide ${t.tide}: NOT COUNTED on day ${day}: it could not be read through the day's end`);
