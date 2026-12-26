@@ -3,7 +3,7 @@
 //   node --test tests/shop-board.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { listingId, orderKey, checkShopEntry, makeShopBoard, sellerSigned, SHOP_BOARD } from '../worker/src/shop-board.js';
+import { listingId, orderKey, checkShopEntry, makeShopBoard, sellerSigned, orderFinished, SHOP_BOARD } from '../worker/src/shop-board.js';
 import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
@@ -163,6 +163,15 @@ test('the relay fills a paid order, refunds a dead one, leaves an unpaid one, an
   const capped = []; state['0x01'] = 'paid';
   const c = mk({ gasPrice: async () => 10n ** 12n, send: async (x, k) => { capped.push(k); return '0x'; }, maxGasWei: 10n ** 15n, listOrders: async () => [orders[0]] });
   assert.equal(await c.pass(), false); assert.deepEqual(capped, [], 'a call over the gas cap is not sent');
+});
+
+test('an order is finished when its box is empty and was taken from, or its deadline has passed', () => {
+  const now = 1_000_000, f = (empty, collected, deadline) => orderFinished({ empty, collected, deadline: String(deadline) }, now);
+  assert.equal(f(true, true, now + 600), true);    // filled or refunded
+  assert.equal(f(true, false, now + 600), false);  // nothing in yet: a payment on its way can still land, whatever became of the listing
+  assert.equal(f(true, false, now - 1), true);     // nothing came in time
+  assert.equal(f(false, true, now - 1), false);    // money in the box: the relay still has a refund to send
+  assert.equal(f(false, false, now + 600), false);
 });
 
 test('the calls the relay makes', () => {
