@@ -102,7 +102,8 @@ const plan = async (slotId, kind, units, recipient, over = {}) => {
 };
 const handOver = (p, slotId) => T.exitSubmit(slotId, L.exitRecord(slots[slotId], p).terms);
 // one pass of the relay, its send mined and its watch run, and a pass that reads the result
-const turn = async () => { await tide.exits.pass(); await sleep(900); await tide.exits.pass(); };
+// passes until nothing is mid-send: the first run of a slot on a fork fetches its state over the network, so its block can take seconds
+const turn = async () => { await tide.exits.pass(); for (let i = 0; i < 60; i++) { await sleep(900); await tide.exits.pass(); if (![...tide.exits.jobs.values()].some((j) => j.state === 'sending')) return; } };
 const paidToken = async (slot, kind, who) => (kind === 'eth' ? BigInt(await rpc('eth_getBalance', [who, 'latest'])) : bal(kind === 'lp' ? slot.lp : slot.token, who));
 
 // 1. every slot and kind: planned by the page, handed over, landed, settled by the relay alone
