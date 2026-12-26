@@ -169,3 +169,147 @@ test('a reader who said "Not now" is answered: the spend is tried once, and a de
   assert.equal(rows().length, 1, 'the proven spend is kept, to send again or post to Ethereum');
   assert.equal(rows()[0].status, 'unsent');
 });
+
+test('manual and background recovery share one retry and retain a replacement proof', async () => {
+  const key = 'tacit-v2-pending:d00d', original = row('ab12');
+  store = new Map([[key, JSON.stringify([original])]]); posts = 0;
+  let started, finish;
+  const sending = new Promise(resolve => { started = resolve; });
+  leader = { receipt: () => reply(404, {}), spend: () => new Promise(resolve => { finish = resolve; started(); }) };
+  const first = T.resendNow(wallet, original.id);
+  await sending;
+  await assert.rejects(T.resendNow(wallet, original.id), /already being sent/);
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  const newer = { ...original, payload: '0x' + 'ab'.repeat(400) };
+  store.set(key, JSON.stringify([newer]));
+  finish(reply(200, { id: 'beef', status: 'queued' }));
+  await assert.rejects(first, /changed/);
+  assert.deepEqual(rows(), [newer]);
+});
+
+test('a receipt read cannot revive a cleared proof or trigger a stale retry', async () => {
+  for (const status of [404, 200]) {
+    const key = 'tacit-v2-pending:d00d';
+    store = new Map([[key, JSON.stringify([row('ab12')])]]); posts = 0;
+    leader = { receipt: () => { store.delete(key); return reply(status, { id: 'ab12', status: 'landed' }); },
+      spend: () => reply(200, { id: 'beef', status: 'queued' }) };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 0);
+    assert.deepEqual(rows(), []);
+  }
+});
+
+test('retry does not overwrite another proof or lose the original if storage fills', async t => {
+  const key = 'tacit-v2-pending:d00d', original = row('a1');
+  const write = localStorage.setItem;
+  t.after(() => { localStorage.setItem = write; });
+  leader = { spend: () => reply(200, { id: 'b2', status: 'queued' }) };
+  const both = [original, row('b2', { payload: '0x1234' })];
+  store = new Map([[key, JSON.stringify(both)]]);
+  await assert.rejects(T.resendNow(wallet, 'a1'), /changed/);
+  const [kept, other] = rows();
+  assert.deepEqual(other, both[1]);
+  assert.equal(kept.payload, original.payload);
+  assert.ok(kept.retryAt > Date.now());
+  store.set(key, JSON.stringify([original]));
+  localStorage.setItem = () => { throw Error('full'); };
+  await assert.rejects(T.resendNow(wallet, 'a1'), /could not be saved/);
+  assert.deepEqual(rows(), [original]);
+});
+
+test('reverts require matching transaction and block from two readers, with success preferred', async () => {
+  const hash = '0x' + 'ab'.repeat(32), blockHash = '0x' + 'cd'.repeat(32);
+  const reader = patch => async () => ({ transactionHash: hash, blockHash, status: '0x0', ...patch });
+  const a = reader(), b = reader();
+  const check = (...readers) => wm.receiptStatus(readers, hash);
+  assert.equal(await check(a, b), 'reverted');
+  assert.equal(await check(a, a), null);
+  assert.equal(await check(a, reader({ blockHash: hash })), null);
+  assert.equal(await check(a, reader({ transactionHash: blockHash })), null);
+  assert.equal(await check(a, reader({ status: undefined })), null);
+  assert.equal(await check(a, b, reader({ status: '0x1' })), 'mined');
+});
+
+test('a lost leader receipt still permits recovery after reported landing or a forced post', async () => {
+  for (const extra of [{ status: 'landed' }, { forcedTx: '0x1234' }, { forcedTx: '0x1234', forcedOutcome: 'mined' }]) {
+    const saved = row('abc1', extra);
+    store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]); posts = 0;
+    let during;
+    leader = { receipt: () => reply(404, {}), spend: () => {
+      during = rows()[0].leader;
+      return reply(200, { id: saved.id, status: 'queued' });
+    } };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1);
+    assert.equal(during, 'resending');
+    assert.equal(rows()[0].payload, saved.payload);
+    assert.equal(rows()[0].forcedTx, saved.forcedTx);
+    store.set('tacit-v2-pending:d00d', JSON.stringify([saved]));
+    await T.resendNow(wallet, saved.id);
+    assert.equal(posts, 2);
+  }
+});
+
+test('a cut-off spend with no returned id stays saved and backs off', async () => {
+  const saved = row('local:abc2', { posting: true, acceptedAt: Date.now() });
+  store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]); posts = 0;
+  leader = { spend: () => reply(200, { status: 'queued' }) };
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  assert.equal(rows()[0].payload, saved.payload);
+  assert.ok(rows()[0].retryAt > Date.now());
+});
+
+test('a delayed refusal cannot mark a replacement proof refused', async () => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abc3'), replacement = { ...saved, payload: '0xabcd' };
+  store = new Map([[key, JSON.stringify([saved])]]);
+  leader = { spend: () => {
+    store.set(key, JSON.stringify([replacement]));
+    return reply(400, { error: 'refused' });
+  } };
+  await assert.rejects(T.resendNow(wallet, saved.id), /changed/);
+  assert.deepEqual(rows(), [replacement]);
+});
+
+test('a delayed forced transaction outcome cannot attach to a replacement proof', async t => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abc4', { forcedTx: '0x' + 'ab'.repeat(32) });
+  const replacement = { ...saved, payload: '0xabcd' };
+  store = new Map([[key, JSON.stringify([saved])]]);
+  wm.configureV2Wallet({ txStatus: async () => {
+    store.set(key, JSON.stringify([replacement]));
+    return 'mined';
+  } });
+  t.after(() => wm.configureV2Wallet({ txStatus: undefined }));
+  await T.reconcilePending(wallet);
+  assert.deepEqual(rows(), [replacement]);
+});
+
+test('a late receipt read shows the live retry only for the same proof', async () => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abcd');
+  for (const change of ['same', 'replace', 'clear']) {
+    store = new Map([[key, JSON.stringify([saved])]]); posts = 0;
+    let releaseRead, releasePost, reading, posting;
+    const readStarted = new Promise(resolve => { reading = resolve; });
+    const postStarted = new Promise(resolve => { posting = resolve; });
+    leader = {
+      receipt: () => new Promise(resolve => { releaseRead = resolve; reading(); }),
+      spend: () => new Promise(resolve => { releasePost = resolve; posting(); }),
+    };
+    const delayed = T.reconcilePending(wallet);
+    await readStarted;
+    leader.receipt = () => reply(404, {});
+    const sending = T.reconcilePending(wallet);
+    await postStarted;
+    if (change === 'replace') store.set(key, JSON.stringify([{ ...saved, payload: '0x1234' }]));
+    if (change === 'clear') store.delete(key);
+    releaseRead(reply(404, {}));
+    const visible = await delayed;
+    releasePost(reply(200, { id: saved.id, status: 'queued' }));
+    await sending;
+    assert.equal(posts, 1);
+    assert.deepEqual(visible.map(r => [r.id, r.payload, r.leader]),
+      change === 'same' ? [[saved.id, saved.payload, 'resending']] : []);
+  }
+});

@@ -6,7 +6,7 @@ import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=d7ae5743';
+import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=c451dcd5';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
@@ -97,11 +97,7 @@ configureV2Wallet({
     return (await Promise.all(asks)).flat();
   },
   // a receipt read from every endpoint: "reverted" only when two say so and none says it was mined (one endpoint's wrong answer would drop a real deposit's record)
-  txStatus: async (hash) => {
-    const got = (await Promise.allSettled(each.map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' && x.value ? (x.value.status === '0x1' ? 'mined' : 'reverted') : null));
-    if (got.includes('mined')) return 'mined';
-    return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
-  },
+  txStatus: hash => receiptStatus(each, hash),
   sendTx,
   waitTx,
   signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: await onEthereum() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
