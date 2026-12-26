@@ -20,7 +20,16 @@ const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const ZERO20 = new Uint8Array(20);
 const ZERO32 = new Uint8Array(32);
 const WORD = (n) => BigInt(n).toString(16).padStart(64, '0');
-const strip = (x) => x instanceof Uint8Array ? [...x].map((b) => b.toString(16).padStart(2, '0')).join('') : String(x || '').replace(/^0x/, '');
+// Hexadecimal text to bytes and back, by table. A block's memos are over a kilobyte each and a chain's worth of them is megabytes: read two characters at a
+// time through `parseInt`, and written a byte at a time through `toString`, they were most of what a scan cost outside the wallet's own work.
+const HEX_DIGIT = new Uint8Array(16), HEX_VALUE = new Uint8Array(128), hexDecoder = new TextDecoder();
+for (let i = 0; i < 16; i++) { HEX_DIGIT[i] = '0123456789abcdef'.charCodeAt(i); HEX_VALUE[HEX_DIGIT[i]] = i; HEX_VALUE['0123456789ABCDEF'.charCodeAt(i)] = i; }
+const hexOfBytes = (u) => {
+  const out = new Uint8Array(u.length * 2);
+  for (let i = 0, j = 0; i < u.length; i++) { const b = u[i]; out[j++] = HEX_DIGIT[b >> 4]; out[j++] = HEX_DIGIT[b & 15]; }
+  return hexDecoder.decode(out);
+};
+const strip = (x) => x instanceof Uint8Array ? hexOfBytes(x) : String(x || '').replace(/^0x/, '');
 const hex = (x) => `0x${strip(x)}`;
 const bytes = (x, size = null) => {
   if (x instanceof Uint8Array) {
@@ -30,7 +39,8 @@ const bytes = (x, size = null) => {
   const s = strip(x);
   if (!/^[0-9a-f]*$/i.test(s) || s.length % 2) throw new Error('malformed hexadecimal data');
   const out = new Uint8Array(s.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  // (every character is one of 0-9, a-f, A-F: the line above saw to it)
+  for (let i = 0, j = 0; i < out.length; i++, j += 2) out[i] = (HEX_VALUE[s.charCodeAt(j)] << 4) | HEX_VALUE[s.charCodeAt(j + 1)];
   if (size != null && out.length !== size) throw new Error(`expected ${size} bytes`);
   return out;
 };
@@ -1761,6 +1771,37 @@ function takeBlocks(wallet, fetched, pools) {
     mine.last = b.pv && b.l1 ? b : null;   // where the next scan goes on from
   }
 }
+// A long run of blocks (a first visit, or a return to a chain that has grown) takes the wallet about a millisecond a note, all of it on the page's own thread:
+// taken in one go, the page neither draws nor answers until the last block is in. So a run is taken a stretch at a time, the page getting a turn between
+// stretches. Each block is still taken whole and in order, so between stretches the wallet stands at a height the chain had, as it already does between the
+// kept blocks and the new ones; a short run (the few blocks of a later scan) fits one stretch and is taken exactly as before. A tab nobody is looking at
+// gets no turns: there is nothing to draw, and its timers run slow. `of` is the height the scan is going to, for whoever shows how far it is.
+const TAKE_STRETCH_MS = 40;
+const pageTurn = () => new Promise((ok) => {
+  if (typeof MessageChannel !== 'function') { setTimeout(ok, 0); return; }
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); ok(); };
+  c.port2.postMessage(0);
+});
+const stepped = (detail) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-scan-step', { detail })); } catch { /* no events here */ } };
+async function takeBlocksPaced(wallet, fetched, pools, of = 0, { clock = Date.now, turn = pageTurn } = {}) {
+  let from = clock();
+  for (let i = 0; i < fetched.length; i++) {
+    takeBlocks(wallet, [fetched[i]], pools);
+    if (i + 1 < fetched.length && clock() - from >= TAKE_STRETCH_MS && globalThis.document?.hidden !== true) {
+      stepped({ height: Number(fetched[i].height), of: Number(of) || Number(fetched[fetched.length - 1].height) });
+      await turn();
+      from = clock();
+    }
+  }
+}
+// The blocks a scan took are kept for the next visit once the scan has answered, not before it does: they are written whole (every block, sealed, as one record),
+// which is work a balance does not wait for. One write at a time, in the order the scans ended; `scanOf(wallet).saving` ends when the last one has.
+// A host that is clearing what the device holds sets `cfg.keepNothing` first: a write still waiting is then not made after the clearing.
+function keepBlocks(mine) {
+  if (!mine.cache) return;
+  mine.saving = (mine.saving || Promise.resolve()).then(() => new Promise((ok) => setTimeout(ok, 0))).then(() => (cfg.keepNothing ? null : mine.cache?.save(mine.blocks))).catch(() => {});
+}
 // Kept blocks the chain contradicts, or that do not fit together.
 const KEPT_WRONG = /does not match the landing contract|malformed|hexadecimal|bytes/;
 // A return visit. Each kept block carries the record it was held to when it was read, and is held to it again; each record starts from the state and the note root
@@ -1871,8 +1912,9 @@ async function stateWhenRead() {
   const until = Date.now() + (Number(cfg.syncWaitMs) > 0 ? Number(cfg.syncWaitMs) : SYNC_WAIT_MS);
   // (a host that is still reading is asked again at once, as its answer already waits; one that has read and failed asks for a longer wait each time, to 10 s:
   // a chain that cannot be read is not asked about every few seconds for a minute and a half)
+  // (a host that reads the chain's height itself gives it by `cfg.scanState`: { height, syncing?, retryMs? }, with no leader asked. A scan takes nothing else from the state.)
   for (let n = 0; ; n++) {
-    const state = await readV2State();
+    const state = await (typeof cfg.scanState === 'function' ? cfg.scanState() : readV2State());
     if (!state?.syncing) return state;
     if (Date.now() >= until) throw said('Still reading the chain from Ethereum. Your balance shows when it has been read.', { syncing: true });
     const asked = Number(state.retryMs) || 0;
@@ -1885,6 +1927,9 @@ async function scanOnce(wallet, live = null) {
   const mine = scanOf(wallet);
   const state = await stateWhenRead();
   if (live) live.stated = true;   // (the height this scan goes to is settled: a caller that asks from now on wants a chain read after it asked)
+  // What the leader holds that no block has taken yet is asked for now, while the blocks are read and checked, and used once they are taken (it was asked for after them,
+  // one more round trip before a balance showed). The height is settled first, as it was: what is still waiting at the leader from here on is in no block this scan takes.
+  const waiting = Promise.all([v2Fetch('/deposits').catch(() => null), readV2PendingNotes().catch(() => null)]);
   const to = Number(state?.height || 0), spans = cfg.logSpans === true && typeof cfg.getLogs === 'function';
   let kept = await keptBlocks(wallet, mine, to);
   if (spans && !kept.every((b) => b.pv && b.l1)) kept = [];   // kept before blocks carried their records: read again, with them
@@ -1897,12 +1942,12 @@ async function scanOnce(wallet, live = null) {
       fresh?.catch(() => {}); landed?.catch(() => {});
       if (tip) {
         const pools = spans ? await verifyKept(kept, await landed) : (await blocksByHundreds(1, from - 1, async (a, b) => kept.slice(a - 1, b))).pools;
-        takeBlocks(wallet, kept, pools);
+        await takeBlocksPaced(wallet, kept, pools, to);
         kept = [];
       }
       const { blocks, pools } = await fresh || { blocks: [] };
-      takeBlocks(wallet, blocks, pools);
-      if (blocks.length) await mine.cache?.save(mine.blocks);
+      await takeBlocksPaced(wallet, blocks, pools, to);
+      if (blocks.length) keepBlocks(mine);
       break;
     } catch (e) {
       if (!kept.length) throw e;
@@ -1912,7 +1957,7 @@ async function scanOnce(wallet, live = null) {
       kept = [];
     }
   }
-  const [pending, notes] = await Promise.all([v2Fetch('/deposits').catch(() => null), readV2PendingNotes().catch(() => null)]);
+  const [pending, notes] = await waiting;
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
   let incoming = [];
   if (notes?.leaves?.length && notes?.memos?.length === notes.leaves.length && typeof wallet.pendingNotes === 'function') {
@@ -1968,7 +2013,7 @@ function scanFromEthereum(wallet, core, chainId, options = {}) {
         by.set(h, l);
       }
       const blocks = heights.map((h) => { const l = by.get(h); if (!l) throw new Error(`Ethereum gave no record of block ${h}, so the notes in it cannot be found yet. Nothing was sent.`); return blockOfLog(l); });
-      takeBlocks(wallet, blocks, await verifyBlocks(blocks, logs));
+      await takeBlocksPaced(wallet, blocks, await verifyBlocks(blocks, logs), head);
       taken += blocks.length;
     }
     if (taken) { try { await mine.cache?.save(mine.blocks); } catch { /* kept for the next visit only */ } }
@@ -2790,9 +2835,11 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }
 async function balances(wallet) {
+  // (a balance shows no cap, so none is read: the same four reads `view` makes, and made as `view` makes them, while the wallet scans and not after it)
+  const rates = Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false)));
+  rates.catch(() => {});   // awaited below: a scan that fails is the error that shows
   await scanWallet(wallet);
-  // (a balance shows no cap, so none is read: the same four reads `view` makes)
-  const pools = await Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false))), out = {};
+  const pools = await rates, out = {};
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
@@ -3650,7 +3697,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { leaderRead, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

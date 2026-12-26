@@ -28,8 +28,9 @@
 </header>
 <p class="sub">Private ETH, TAC, DAI and wstETH on Ethereum. Post-quantum memos and STARK proofs.</p>
 <p class="newer" id="newer" role="status" hidden></p>
-<div class="status"><button type="button" class="vbadge" id="vbadge" data-state="checking" aria-expanded="false" aria-controls="vpanel"><i></i><span id="vtext">Checking the chain…</span></button><div class="vpanel" id="vpanel" hidden></div></div>
-<main class="pane app">
+<div class="status"><button type="button" class="vbadge" id="vbadge" data-state="checking" aria-expanded="false" aria-controls="vpanel"><i></i><span id="vtext">Checking the chain…</span></button><span class="pool" id="pool" hidden></span><div class="vpanel" id="vpanel" hidden></div></div>
+<div class="pane app">
+<main id="main">
   <nav class="tabs" id="tabs" role="tablist" aria-label="Tacit V2">
     <button type="button" role="tab" data-tab="deposit">Deposit</button>
     <button type="button" role="tab" data-tab="send">Send</button>
@@ -62,8 +63,9 @@
     <details id="d-owed"><summary>A withdrawal that did not arrive</summary><div id="p-owed"></div></details>
     <details id="d-held"><summary>A deposit that did not arrive</summary><div id="p-held"></div></details>
   </div>
-  <div id="p-activity"><span id="who" hidden></span><div id="acct"></div></div>
 </main>
+<aside id="p-activity" aria-label="Your account"><span id="who" hidden></span><div id="acct"></div></aside>
+</div>
 <div class="notebar" id="notebar" hidden><p id="note" role="status"></p><button type="button" class="vx" id="note-x" aria-label="Dismiss">×</button></div>
 
 <section class="pane faq" id="faq" aria-label="About">

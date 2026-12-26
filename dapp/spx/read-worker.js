@@ -9,7 +9,7 @@
 //
 // In: { id, chain: 'starfish' | 'tide', root }. Out: { id, ok: true, rows } or { id, ok: false, error }. A row: { asset, units, coming } in the chain's value units (8 places)
 // as decimal strings; a Tide Pool slot that is liquidity has `eth` too, the ether side of its LP in wei (null: it could not be read).
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=417ff54f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];   // as starfish/card.js
@@ -22,7 +22,7 @@ const noRoute = () => Promise.reject(new Error('The private route is not answeri
 // the chain's name -> { factory, worth }: `worth(asset, units)` adds what a slot's units are worth, where they are not an asset by themselves
 const SETUP = {
   async starfish() {
-    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b35dbab2')]);
+    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c451dcd5')]);
     const routed = walletRpcFetch(1), logsRoute = walletRpcFetch(1), rpc = jsonRpc(URLS, routed), each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));
     const ask = (to, data, block = 'latest') => [{ to, data }, block];
     wm.configureV2Wallet({
@@ -44,7 +44,7 @@ const SETUP = {
     return { factory: wm.default, worth: async () => ({}) };
   },
   async tide() {
-    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=e9325ccf'), import('/spx/tide-lp.js?cb=f214914c')]);
+    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=3a0bb7f0'), import('/spx/tide-lp.js?cb=699770c1')]);
     const factory = await t.loadWallet({ address: () => null, provider: () => null }), slots = lp.slotsOf(t.TIDE), sel = await t.selectors(), c = t.chainOf();
     return { factory, worth: async (asset, units) => {
       const slot = slots[asset];

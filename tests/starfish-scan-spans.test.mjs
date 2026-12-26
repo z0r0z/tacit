@@ -84,7 +84,8 @@ async function wallet(store = null) {
   return w;
 }
 const rootsTo = (n, fork = '') => Array.from({ length: n }, (_, i) => h32('root' + (i + 1 >= 229 ? fork : ''), i + 1));
-const visit = async (store) => { const w = await wallet(store); logs = []; asked = []; await W.scanWallet(w); return w; };
+// (the blocks a scan took are written for the next visit after the scan has answered: a visit here ends when they are)
+const visit = async (store) => { const w = await wallet(store); logs = []; asked = []; await W.scanWallet(w); await W.scanOf(w).saving; return w; };
 
 test('a first scan takes every block in order, with one read of where they are, and reads the first record alone', async () => {
   const w = await visit(null);
@@ -93,6 +94,56 @@ test('a first scan takes every block in order, with one read of where they are, 
   assert.deepEqual(published(), [{ what: 'published', from: l1Of(1), to: l1Of(1), got: [1] }]);
   assert.equal(calls.length, 3, 'the queue hash at each count the blocks name, once');
   assert.ok(asked.every(([from, limit]) => from + limit - 1 <= 230), 'the node is asked for no block past its height');
+});
+// A long run of blocks is a second or more of the wallet's own work on the page's thread (about a millisecond a note): it is taken a stretch at a time, so the
+// page draws and answers meanwhile, and is told how far the scan is.
+const stepsOf = async (run) => {
+  const steps = [];
+  globalThis.dispatchEvent = (e) => { if (e.type === 'tacit:v2-scan-step') steps.push({ ...e.detail }); else if (e.type === 'tacit:v2-scan') steps.push({ end: e.detail.height }); return true; };
+  try { await run(); } finally { delete globalThis.dispatchEvent; }
+  return steps;
+};
+const run30 = () => Array.from({ length: 30 }, (_, i) => node.get(i + 1));
+test('a long run of blocks is taken a stretch at a time: each block whole and in order, the page given a turn between stretches and told how far the scan is', async () => {
+  const w = await wallet(), turns = [];
+  let now = 0; const scan = w.scan; w.scan = function (...a) { now += 10; return scan.apply(this, a); };   // (each block is ten milliseconds of the wallet's work)
+  const steps = await stepsOf(() => W.takeBlocksPaced(w, run30(), new Map(), 230, { clock: () => now, turn: async () => { turns.push(Number(w.height())); } }));
+  assert.deepEqual(w.roots, rootsTo(30), 'every block, in order');
+  assert.deepEqual(turns, [4, 8, 12, 16, 20, 24, 28], 'a turn after each forty milliseconds of work, and none after the last block');
+  assert.deepEqual(steps, turns.map((h) => ({ height: h, of: 230 })), 'the page is told the height the wallet stands at, and the height the scan goes to');
+  assert.deepEqual(W.scanOf(w).blocks.map((b) => b.height), run30().map((b) => b.height), 'the blocks kept for the next visit are the blocks taken');
+});
+test('a short run of blocks is taken in one go, as is any run in a tab nobody is looking at', async () => {
+  const w = await wallet(), turns = [], turn = async () => { turns.push(Number(w.height())); };
+  let now = 0; const scan = w.scan; w.scan = function (...a) { now += 10; return scan.apply(this, a); };
+  const few = await stepsOf(() => W.takeBlocksPaced(w, run30().slice(0, 4), new Map(), 230, { clock: () => now, turn }));
+  assert.deepEqual([w.roots.length, turns, few], [4, [], []], 'four blocks are one stretch: no turn is asked for after the last block');
+  globalThis.document = { hidden: true };
+  try { assert.deepEqual(await stepsOf(() => W.takeBlocksPaced(w, run30().slice(4), new Map(), 230, { clock: () => now, turn })), []); } finally { delete globalThis.document; }
+  assert.deepEqual([w.roots, turns], [rootsTo(30), []], 'a hidden tab takes the whole run at once');
+});
+test('a block the wallet refuses in the middle of a long run stops the run there', async () => {
+  const w = await wallet(), turns = [];
+  let now = 0; const scan = w.scan; w.scan = function (...a) { now += 10; if (this.roots.length === 9) throw new Error('note root mismatch'); return scan.apply(this, a); };
+  await assert.rejects(W.takeBlocksPaced(w, run30(), new Map(), 230, { clock: () => now, turn: async () => { turns.push(Number(w.height())); } }), /note root mismatch/);
+  assert.deepEqual([w.roots, turns], [rootsTo(9), [4, 8]], 'no block after the refused one is given to the wallet');
+});
+test('a first scan of a long chain gives the page turns while the wallet takes its blocks, then says it is done', async () => {
+  const w = await wallet(), scan = w.scan;
+  w.scan = function (...a) { const until = performance.now() + 2; while (performance.now() < until) { /* the wallet at work */ } return scan.apply(this, a); };
+  let ticks = 0, on = true; const tick = () => { ticks++; if (on) setImmediate(tick); }; setImmediate(tick);
+  const at = [];
+  const steps = await stepsOf(async () => {
+    const seen = globalThis.dispatchEvent; globalThis.dispatchEvent = (e) => { at.push(ticks); return seen(e); };
+    await W.scanWallet(w); await new Promise((ok) => setImmediate(ok));
+  });
+  on = false;
+  assert.deepEqual(w.roots, rootsTo(230));
+  const mid = steps.filter((x) => x.of), end = steps.filter((x) => x.end != null);
+  assert.ok(mid.length >= 3, `230 blocks of two milliseconds each are many stretches (${mid.length} steps)`);
+  assert.ok(mid.every((x, i) => x.of === 230 && x.height > 0 && x.height < 230 && (!i || x.height > mid[i - 1].height)), 'each step is further than the last, and short of the end');
+  assert.deepEqual([end, steps.at(-1)], [[{ end: 230 }], { end: 230 }], 'one answer, after the last step');
+  assert.ok(at.at(-1) - at[0] >= mid.length - 1, 'other work of the page ran between the stretches');
 });
 test('the next scan of the same wallet reads from where the last one ended', async () => {
   const all = height; height = 200; const w = await visit(null);
@@ -207,4 +258,31 @@ test('a host that reads no named range is asked as before: a hundred heights at 
   W.configure({ logSpans: false });
   assert.deepEqual((await visit(null)).roots, rootsTo(230));
   assert.deepEqual(landed(), []); assert.deepEqual(published().map((l) => [l.from, l.to, l.got.length]), [[BORN, Infinity, 100], [BORN, Infinity, 100], [BORN, Infinity, 30]]);
+});
+
+test('what the leader still holds is asked for once the height is settled, while the blocks are read, not after them', async () => {
+  const seen = [], inner = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.routeFetch = async (url, init) => { const p = url.replace(/^.*\/v2-beta/, '').split('?')[0]; seen.push(p); const r = await inner(url, init); seen.push(`${p} answered`); return r; };
+  try { assert.deepEqual((await visit(null)).roots, rootsTo(230)); } finally { globalThis.__tacitV2.routeFetch = inner; }
+  const at = (x) => seen.indexOf(x), last = (x) => seen.lastIndexOf(x);
+  assert.ok(at('/state answered') < at('/deposits') && at('/state answered') < at('/pending-notes'), 'the height first');
+  assert.ok(at('/deposits') < last('/blocks') && at('/pending-notes') < last('/blocks'), 'and not behind the last block');
+  assert.equal(seen.filter((p) => p === '/deposits').length, 1);
+});
+
+test('the scan answers before its blocks are kept for the next visit, and they are kept in the end', async () => {
+  const store = memStore(), put = store.put; let writes = 0;
+  store.put = async (k, v) => { await new Promise((r) => setTimeout(r, 30)); writes++; return put(k, v); };
+  const w = await wallet(store); await W.scanWallet(w);
+  assert.equal(writes, 0, 'a balance does not wait for the write');
+  await W.scanOf(w).saving;
+  assert.equal(writes, 1);
+  assert.deepEqual((await visit(store)).roots, rootsTo(230)); assert.deepEqual(asked, [], 'a return visit reads what was kept');
+});
+
+test('a host that is clearing the device: blocks still waiting to be written are not written after it', async () => {
+  const store = memStore();
+  const w = await wallet(store); await W.scanWallet(w);
+  W.configure({ keepNothing: true });
+  try { await W.scanOf(w).saving; assert.equal(store.m.size, 0); } finally { W.configure({ keepNothing: false }); }
 });

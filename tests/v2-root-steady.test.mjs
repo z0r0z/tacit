@@ -1,7 +1,7 @@
 // The v2 root's guard (dapp/evm-wallet.js deriveV2Root, keptV2Root): a wallet that signs the v2 message differently each time would open a new, empty
 // v2 wallet at every opening, so what was sent to the first could not be opened again. Checked:
 //   - a wallet that signs the same way every time gets exactly the root it always had: the same bytes as HMAC-SHA256(its signature, "tacit-v2-identity-root"),
-//     as origin/main's own deriveV2Root (read from git when the ref is here) and as the pinned vector; the first opening on a device asks twice and keeps an
+//     as the earlier deriveV2Root (read from git when that commit is here) and as the pinned vector; the first opening on a device asks twice and keeps an
 //     anchor (a fingerprint, never the root), and a later one asks once;
 //   - a wallet that signs differently each time is refused at its first opening, with nothing stored;
 //   - an anchor and, later, a signature that does not match it: refused, after one signature;
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const REF = process.env.V2_ROOT_REF || 'origin/main';
+const REF = process.env.V2_ROOT_REF || 'd4e655d81';
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 globalThis.window = new EventTarget();
 setMaxListeners(64, globalThis.window);   // one announce listener per test wallet
@@ -65,7 +65,7 @@ const snapshot = () => JSON.stringify([...store.entries()].sort());
 const kept = () => JSON.stringify([...(idb.get('tacit-starfish-wallet')?.get('kept')?.entries() || [])].map(([k, v]) => [k, v.address, v.at]));
 const ANCHOR = (addr, net = 'mainnet') => `tacit-v2-identity-anchor:${net}:${addr.slice(2)}`;
 
-// origin/main's evm-wallet.js, read from git into a folder of its own: the root before this change (skipped, with the pinned vector still checked, when the ref is absent)
+// the earlier evm-wallet.js, read from git into a folder of its own: the root before this change (skipped, with the pinned vector still checked, when the ref is absent)
 let OLD = null;
 try {
   const dir = mkdtempSync(join(tmpdir(), 'v2-root-before-'));
@@ -106,7 +106,7 @@ function wallet(tag, privHex, { random = false, vRaw = false, code = '0x', codeM
   w.asked = (m) => w.calls.filter((x) => x === m).length;
   return w;
 }
-// The root formula as it stood before this change (origin/main's signV2Root): HMAC-SHA256(key = the 65-byte signature with v as 27/28, "tacit-v2-identity-root")
+// The root formula as it stood before this change (signV2Root as of d4e655d81): HMAC-SHA256(key = the 65-byte signature with v as 27/28, "tacit-v2-identity-root")
 const formula = (sigHex) => { const b = hexToBytes(sigHex.slice(2)); if (b[64] === 0 || b[64] === 1) b[64] += 27; return hmac(sha256, b, enc('tacit-v2-identity-root')); };
 // pinned from starfish-spec 168535d91's evm-wallet.js with key 0x11…11 on mainnet (tests/pool-v2-signin.test.mjs)
 const PINNED_ROOT = '78a5105714771f34f2dae924c933837cdb940fc6a1b903022753ba426d5b6217';
