@@ -29,7 +29,12 @@ export const KEEP = [
   /^\/(scan|rescan|recount-pool)$/, /^\/gas\/done$/, /^\/shop\/done$/, /^\/sealed/, /^\/nodes\//,
 ];
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const pathOf = (url) => { const s = String(url); const i = s.search(/[?#]/); return i < 0 ? s : s.slice(0, i); };
+// The path the worker will route on: its Request is built as `${proto}://${host}${url}` (server/harness.mjs), and the URL parser resolves `..`, `.`, `%2e%2e` and a backslash
+// before the worker reads the pathname. Classifying the raw string let `/chain/../prover/salt/share` pass as a kept route while the worker served the growth route.
+const pathOf = (url) => {
+  const s = String(url);
+  try { return new URL('http://x' + s).pathname; } catch { const i = s.search(/[?#]/); return i < 0 ? s : s.slice(0, i); }
+};
 
 // 'growth' | 'keep' | 'other' for a request
 export function classify(method, url) {
