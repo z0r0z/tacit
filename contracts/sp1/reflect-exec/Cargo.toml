@@ -22,6 +22,13 @@ bincode = "1"
 name = "reflect-execute"
 path = "src/main.rs"
 
+# Research only (Milestone 12.6D): reflect-execute for the V2 successor research crate. Refuses any ELF but the pinned
+# reflection-prover, keeps the committed public values byte for byte and writes a receipt that
+# successor-migration-research/src/pinned_exec.rs binds to a V2 cycle. An execution report, not a proof.
+[[bin]]
+name = "reflect-execute-v2"
+path = "src/v2_execute.rs"
+
 # Derive a guest ELF's vkey locally (CPU setup): the on-chain bytes32 + the recursion [u32;8]
 # (vk.hash_u32() = ETH_REFLECTION_VKEY). Mirrors prover-host/eth_vkey without its box-absolute deps.
 [[bin]]
