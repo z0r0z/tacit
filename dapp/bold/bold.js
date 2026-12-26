@@ -12,8 +12,8 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=b3ac4ca8';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=699770c1';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=c7378d4b';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=e7328d3f';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();

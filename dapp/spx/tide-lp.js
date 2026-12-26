@@ -541,6 +541,23 @@ export async function settle({ c, slot, rec, host, sel }) {
   const hash = await p.request({ method: 'eth_sendTransaction', params: [{ from, to: slot.exitBoxes, data: settleData(t, sel), value: '0x0' }] });
   return hash;
 }
+// A settle that was sent has not paid anything yet: Ethereum may refuse it (the price moved past the exit's limit) or the wallet may drop it, and the payout is then still in its
+// box. So the exit's record stays, with the transaction noted on it (`settle`: { tx, at, failed }), and is marked paid only once the payout is seen to be out.
+export const SETTLE_WAIT_MS = 10 * 60e3;   // how long a settle with no receipt is waited for before it may be sent again
+export const settling = (rec, now = Date.now()) => !!rec?.settle && !rec.settle.failed && now - Number(rec.settle.at) < SETTLE_WAIT_MS;
+const changeExit = (pub, box, f, storage) => writeExits(pub, readExits(pub, storage).map((x) => (x.box === box ? f(x) : x)), storage);
+export function settleSent(pub, box, tx, { storage, now = Date.now() } = {}) { changeExit(pub, box, (x) => ({ ...x, settle: { tx: String(tx), at: now } }), storage); }
+/// Reads what became of every settle sent from here. Confirmed: the exit is paid. Refused: it is marked, and may be settled again. No receipt (dropped, or sped up under another
+/// hash): it stays, and is paid only when its box is seen empty long after. A read that fails changes nothing.
+export async function checkSettles({ c, dep, slots, pub, sel, storage, now = Date.now() }) {
+  await Promise.all(readExits(pub, storage).filter((x) => x.settle && x.state !== 'paid').map(async ({ box, slot, settle: { tx, at, failed } }) => {
+    const status = failed ? '0x0' : await c.rpc('eth_getTransactionReceipt', [tx]).then((r) => r?.status, () => null), mined = status === '0x1';
+    const paid = mined || (now - Number(at) >= SETTLE_WAIT_MS && !!slots[slot] && (await creditOf(c, dep, slots[slot], box, sel)) === 0n);
+    if (!paid && (failed || status !== '0x0')) return;
+    // only if that settle is still the last one sent for this exit
+    changeExit(pub, box, (x) => (x.settle?.tx !== tx ? x : paid ? { ...x, state: 'paid', ...(mined ? { paidTx: tx } : {}) } : { ...x, settle: { tx, at, failed: true } }), storage);
+  }));
+}
 
 // ---- what a holder has --------------------------------------------------------------------------------------------------------------------
 /// What `lp` base units of the slot's LP are worth, from the pair's reserves now (public reads, naming no one): { token (its base units), eth (wei) }.
