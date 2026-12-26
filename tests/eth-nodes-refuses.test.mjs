@@ -65,9 +65,11 @@ await test('the span each node starts a log scan at, from what was measured', ()
   assert.equal(refuses(ONERPC, 'eth_getLogs', logs(HEAD - 50, HEAD)), true);
 });
 
-await test('the log list leaves out nodes that only refuse logs, and excludes the browser-403 PublicNode route', () => {
+await test('the default, log and archive lists keep their distinct Ethereum routes', () => {
   assert.ok(!ETH_LOG_NODES.includes(DRPC) && !ETH_LOG_NODES.includes(THIRDWEB));
-  assert.ok(ETH_NODES.includes(DRPC) && ETH_NODES.includes(THIRDWEB));
+  assert.ok(!ETH_NODES.includes(DRPC), 'dRPC stays out of the default browser list');
+  assert.ok(ETH_ARCHIVE_NODES.includes(DRPC), 'dRPC remains available for archive reads');
+  assert.ok(ETH_NODES.includes(THIRDWEB), 'Thirdweb remains a default fallback');
   for (const u of [MEV, NODEREAL]) assert.ok(ETH_LOG_NODES.includes(u));
   assert.ok(!ETH_NODES.includes(PUBLIC) && !ETH_LOG_NODES.includes(PUBLIC));
 });

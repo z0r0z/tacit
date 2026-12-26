@@ -10,9 +10,10 @@ import { readFileSync } from 'node:fs';
 const card = readFileSync(process.env.CARD_JS || new URL('../dapp/swap/card.js', import.meta.url), 'utf8');
 // a top-level function's source, from its signature to the closing brace at the start of a line
 const fn = (name) => {
-  const i = card.search(new RegExp(`^(async )?function ${name}\\(`, 'm'));
+  const i = card.search(new RegExp(`^(?:export )?(async )?function ${name}\\(`, 'm'));
   assert.ok(i >= 0, `${name} is in card.js`);
   const j = card.indexOf('\n}\n', i);
+  assert.ok(j > i, `missing end of ${name}`);
   return card.slice(i, j + 3);
 };
 
@@ -155,11 +156,18 @@ test('the stage module prices a size and private.js cuts from a note over it and
 
 // ── a swap to an address is two jobs: each is named for what it is, and a payout that did not start is kept ──
 // (22 Nov 2026: the swap's Activity row, "Swap 100 TAC for ETH to 0x…", read Done once its job settled; the payout it named had not run and the tETH waited in the sender's own private balance.)
+// Comments are stripped from the shipped card. Bound each block by its own declarations.
+function payoutSource(start, lastFunction) {
+  const i = card.indexOf(start);
+  const last = fn(lastFunction);
+  const j = card.indexOf(last);
+  assert.ok(i >= 0 && j > i, `expected ${start} before ${lastFunction}`);
+  return card.slice(i, j + last.length);
+}
+const payoutStore = payoutSource('const PAYOUTS_KEY', 'payoutLine');
 function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
-  const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
-  assert.ok(src.includes('function payoutLine('), 'the payout store and its line are one block of card.js');
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
+  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${payoutStore}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ }) };
 }
@@ -270,8 +278,7 @@ test('the line says it goes on by itself while it can, and why it stopped when i
 
 // ── the payout that goes on by itself: the card's own function, run against stand-ins ──
 export const tickOf = (o = {}) => {
-  const storeSrc = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
-  const tickSrc = card.slice(card.indexOf('// ── a payout that did not start goes on by itself ──'), card.indexOf('// ── end of the payout that goes on by itself ──'));
+  const tickSrc = payoutSource('const PAYOUT_WAIT =', 'payoutTick');
   assert.ok(tickSrc.includes('async function payoutTick('), 'the tick is one block of card.js');
   const store = {}, clock = { t: 1800000000 }, said = [], remembered = [], timers = [], exits = [], swaps = [];
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
@@ -290,7 +297,7 @@ export const tickOf = (o = {}) => {
     H, S, { isConnected: true }, async () => pv, async () => ({}), () => {}, { eth: '0xeth' }, (k) => (env.tokens ? { sym: k === ETH_ ? 'ETH' : 'USDC', dec: k === ETH_ ? 18 : 6 } : null), (k) => k === ETH_, async () => {}, async () => 7n,
     async (q) => ({ quoted: q }), () => 99n, (h, c, st) => said.push([h, c, st]), (h, t) => remembered.push([h, t]), () => {}, () => {}, () => {}, (h) => h, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, (x) => exits.unshift(x), (x) => `exit ${x.escrow}`, () => exits,
     (v, d) => String(Number(v) / 10 ** d), { read: () => Promise.resolve() }, () => input, (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}];
-  const make = new Function(...names, `${storeSrc}\n${tickSrc}\nreturn { payoutTick, payoutSoon, savePayout, readPayouts };`);
+  const make = new Function(...names, `${payoutStore}\n${tickSrc}\nreturn { payoutTick, payoutSoon, savePayout, readPayouts };`);
   const api = make(...vals);
   const mk = (x = {}) => ({ id: 'p1', to: ADDR1, get: ETH_, sym: 'ETH', name: 'alice.eth', value: '6220000', leaf: '0xaa01', before: [], min: '400', minFee: '9', slip: 50, pub: PUB, tries: 0, run: 0, at: clock.t, ...x });
   return { ...api, store, clock, said, remembered, timers, exits, swaps, S, input, env, H, mk, put: (...xs) => { api.savePayout(xs[0]); for (const y of xs.slice(1)) api.savePayout(y); } };
@@ -399,7 +406,8 @@ test('a card still showing the payout is cleared once it is sent, and one showin
 });
 
 test('the card starts it when it holds a payout, and a swap that stops starts it too', () => {
-  assert.match(card, /checkExits\(\)\.catch\(\(\) => \{\}\);\s*if \(readPayouts\(\)\.length\) \{ setTimeout\(payoutSay, 1500\); payoutSoon\(PAYOUT_POLL\); \}/, 'on load, the line a moment after the card is drawn');
+  const mount = fn('mountSwapCard');
+  assert.match(mount, /checkExits\(\)\.catch\(\(\) => \{\}\);\s*(?:if \(H\.atomicFirst [^\n]*\n\s*)?if \(readPayouts\(\)\.length\) \{ setTimeout\(payoutSay, 1500\); payoutSoon\(PAYOUT_POLL\); \}/, 'on load, the line a moment after the card is drawn');
   assert.match(card, /pub: pv\.pub, tries: 0, run: 0, at: now\(\) \}\);\s*payoutSoon\(PAYOUT_WAIT\[0\]\);/, 'after the swap, once the new note has had a little time');
   assert.match(card, /It goes on to the address by itself in a minute while this page stays open and your key is open; or press Swap privately to send it now\./, 'and the card says so');
 });
