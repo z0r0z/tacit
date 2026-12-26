@@ -8,6 +8,7 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 const K = await import(process.env.WK_LIB);
 const { out } = K;
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -47,6 +48,7 @@ try {
   await ctx.route((u) => u.host === 'api.tacit.finance' && u.pathname.startsWith('/v2-beta'), relay('leader'));
   await ctx.route((u) => ['tacit-node-gw.onrender.com', 'ethereum-rpc.publicnode.com', 'rpc.mevblocker.io'].includes(u.host), relay('rpc'));
   await ctx.addInitScript(() => { (globalThis.__tacitV2 ||= {}).routeFetch = (u, i) => fetch(u, i); });
+  await answerAsks(page, { accept: true, onText: (t) => S.dialogs.push(t.replace(/\s+/g, ' ')) });   // the page asks on its own sheet (ask.js): its words are kept with the browser's boxes
   await page.goto(pageUrl);
   const txt = async (sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
   const goText = () => txt('#sfc-go');

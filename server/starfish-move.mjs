@@ -401,6 +401,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     job: (id) => jobs.get(id),
     call: chainCall,
     gas: gasTerms,
+    ready: () => { today(); return reverts < MAX_REVERTS && reserved < dailyWei; },
     sign: (digest) => { const sig = secp.sign(bytesOf(digest), bytesOf(key)); return { v: 27 + sig.recovery, r: sig.r, s: sig.s }; },
   };
   return handler;

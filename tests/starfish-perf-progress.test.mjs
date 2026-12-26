@@ -388,3 +388,38 @@ test('a spend the leader has put in a block says so, and a long wait is told in 
   assert.equal(U.blockFor({}, { height: 357 }), 358, 'else the one after the leader\'s newest');
   assert.equal(U.blockFor({}, {}), null, 'else none');
 });
+
+// ---- nothing waits in a row behind the scan ----------------------------------------------------------------------------------------------------
+test('a balance\'s four pool reads are made while the wallet scans, not after it', async () => {
+  const order = [], rate = `0x${word(345678901234n)}${word(300000000000n)}`;
+  W.configureV2Wallet({ readEach: async () => { order.push('pool'); return [rate, rate]; } });
+  asked = []; answers = { '/state': async () => { await new Promise((r) => setTimeout(r, 30)); order.push('state'); return reply(200, { height: 0 }); }, '/deposits': { deposits: [] }, '/pending-notes': { leaves: [], memos: [] } };
+  const b = await P.balances({ ...fakeWallet(), balance: () => 0n });
+  assert.deepEqual(order, ['pool', 'pool', 'pool', 'pool', 'state'], 'the rates are asked for before the scan has its height');
+  assert.deepEqual(Object.keys(b), ['1', '2', '3', '4']);
+  // a scan that fails is the error that shows, and the reads it left behind raise nothing of their own
+  const stray = []; const onStray = (e) => stray.push(e); process.on('unhandledRejection', onStray);
+  try {
+    answers['/state'] = () => reply(503, { error: 'starting' });
+    W.configureV2Wallet({ readEach: async () => { throw new Error('no endpoint'); } });
+    await assert.rejects(P.balances({ ...fakeWallet(), balance: () => 0n }), (e) => !/no endpoint/.test(e.message));
+    // rates that cannot be read are the error once the scan is through
+    answers['/state'] = { height: 0 };
+    await assert.rejects(P.balances({ ...fakeWallet(), balance: () => 0n }), /no endpoint/);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(stray, []);
+  } finally { process.off('unhandledRejection', onStray); }
+});
+
+test('a host that reads the chain\'s height itself is asked for it, and the leader is asked for no state', async () => {
+  asked = []; let n = 0;
+  answers = { '/deposits': { deposits: [] }, '/pending-notes': { leaves: [], memos: [] } };
+  W.configureV2Wallet({ scanState: async () => (++n < 2 ? { height: 0, syncing: true, retryMs: 100 } : { height: 0 }) });
+  try {
+    const r = await T.scanWallet(fakeWallet());
+    assert.equal(n, 2, 'a host that is still reading is asked again');
+    assert.equal(r.state.syncing, undefined);
+    assert.equal(count('/state'), 0);
+    assert.equal(count('/deposits'), 1, 'what waits at the leader is still asked of the leader');
+  } finally { W.configureV2Wallet({ scanState: undefined }); }
+});

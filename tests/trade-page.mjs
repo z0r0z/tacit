@@ -266,6 +266,7 @@ try {
     const bars = Array.from({ length: 24 }, (_, i) => ({ t: 1.75e9 + i * 3600, open: 1, high: 1, low: 1, close: 1 + i * 0.002, vol: 0 }));
     mountChart(host).update({ series: [{ id: 'a', name: 'a', color: '#00f', kind: 'line', area: true, bars, fmt: String }], period: 3600,
       tags: [{ y: 1.04, label: '$1.04', color: '#00f' }, { y: 1.0402, label: 'Tacit', color: '#0a0' }, { y: 1.2, label: 'far', color: '#f90' }] });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));      // (drawn once the frame has given it its size)
     const ys = [...host.querySelectorAll('.tagbox')].map((b) => Number(b.getAttribute('y'))).sort((a, b) => a - b);
     host.remove();
     return ys;

@@ -1,7 +1,7 @@
 // Reads Starfish beta blocks from Ethereum alone. Every landing emits `Published(uint256 indexed height, bytes publicValues, Lists lists)` on the
 // landing contract, so the note leaves, memos, nullifiers and deposit records of every block are public chain data. This turns those logs into
 // the same block objects the leader node serves at /blocks, so the wallet can scan with no leader involved.
-import { note as markAway, reachable } from './rpc.js';
+import { note as markAway, reachable, patient, early, roll, within, LIGHT_MS } from './rpc.js';
 
 export const PUBLISHED_TOPIC = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4';
 export const HEIGHT_SELECTOR = '0x0ef26743';   // height()
@@ -9,42 +9,44 @@ export const BORN_BLOCK = 26645808;            // the landing contract's deploym
 export const WINDOW = 9500;                    // blocks per getLogs call (public nodes cap the range)
 const MEMO_LEN = 1152, LEAF_LEN = 32, DEPOSIT_LEN = 128, WORD = 32;
 
-const unhex = (h) => {
+// A Published log's data is hexadecimal text, and so is everything a block is made of (leaves, memos, nullifiers, deposit records): each is cut out of the
+// log's own text where the log says it lies. (It used to be turned into bytes and then back into text, a byte at a time: for a chain of four hundred blocks
+// that was half a second in which the page neither drew nor answered, at every visit.) Places and lengths are in bytes, as the log counts them: the text has
+// two characters to a byte.
+const hexText = (h) => {
   const s = String(h).replace(/^0x/, '');
   if (s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('malformed hexadecimal data');
-  const out = new Uint8Array(s.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
-  return out;
+  return s.toLowerCase();
 };
-const hex = (u) => '0x' + Array.from(u, (b) => b.toString(16).padStart(2, '0')).join('');
-const num = (u, at) => {
-  let v = 0n;
-  for (let i = 0; i < WORD; i++) v = (v << 8n) | BigInt(u[at + i]);
-  if (v > 0xffffffffn) throw new Error('an offset in a Published log is out of range');
-  return Number(v);
+const inside = (s, at, len) => { if (!(at >= 0 && len >= 0 && 2 * (at + len) <= s.length)) throw new Error('a Published log is shorter than it says'); };
+const cut = (s, at, len) => { inside(s, at, len); return s.slice(2 * at, 2 * (at + len)); };
+// a 32-byte number of the log (an offset or a count): no more than 32 bits of it may be set
+const num = (s, at) => {
+  const w = cut(s, at, WORD);
+  if (!/^0{56}/.test(w)) throw new Error('an offset in a Published log is out of range');
+  return parseInt(w.slice(56), 16);
 };
-const inside = (d, at, len) => { if (at < 0 || len < 0 || at + len > d.length) throw new Error('a Published log is shorter than it says'); };
-const bytesAt = (d, at) => { inside(d, at, WORD); const n = num(d, at); inside(d, at + WORD, n); return d.subarray(at + WORD, at + WORD + n); };
-const wordsAt = (d, at) => { inside(d, at, WORD); const n = num(d, at); inside(d, at + WORD, n * WORD); return d.subarray(at + WORD, at + WORD + n * WORD); };
-const split = (u, size, what) => {
-  if (u.length % size) throw new Error(`a Published log has ${what} that are not whole`);
+const bytesAt = (s, at) => cut(s, at + WORD, num(s, at));
+const wordsAt = (s, at) => cut(s, at + WORD, num(s, at) * WORD);
+const split = (t, size, what) => {
+  if (t.length % (2 * size)) throw new Error(`a Published log has ${what} that are not whole`);
   const out = [];
-  for (let i = 0; i < u.length; i += size) out.push(hex(u.subarray(i, i + size)));
+  for (let i = 0; i < t.length; i += 2 * size) out.push('0x' + t.slice(i, i + 2 * size));
   return out;
 };
 
 // One Published log -> the block the leader serves (`height`, `noteRoot`, `leaves`, `memos`, `nullifiers`, `deposits`).
 export function blockFromLog(log) {
-  const d = unhex(log.data);
+  const d = hexText(log.data);
   const height = Number(BigInt(log.topics[1]));
   const pv = bytesAt(d, num(d, 0));
-  if (pv.length < WORD * 17) throw new Error('A Published log with malformed public values.');
+  if (pv.length < 2 * WORD * 17) throw new Error('A Published log with malformed public values.');
   const lists = num(d, WORD);
   const member = (i) => num(d, lists + WORD * i) + lists;   // offsets inside the Lists tuple are from its start
   const leaves = bytesAt(d, member(0)), memos = bytesAt(d, member(1)), nullifiers = wordsAt(d, member(2)), deposits = bytesAt(d, member(4));
   return {
     height,
-    noteRoot: hex(pv.subarray(WORD * 3, WORD * 4)),
+    noteRoot: '0x' + pv.slice(2 * WORD * 3, 2 * WORD * 4),
     leaves: split(leaves, LEAF_LEN, 'leaves'),
     memos: split(memos, MEMO_LEN, 'memos'),
     nullifiers: split(nullifiers, WORD, 'nullifiers'),
@@ -74,7 +76,7 @@ async function pool(jobs, n) {
 // way, and no block above that height is served. Blocks are served only in an unbroken run from 1, and only up to a tip whose note root is the
 // contract's. A log that changes at a height already held drops that height and everything above it, and `onReorg(height)` is told, once two
 // endpoints serve the new log alike. With `solo()` true (the user turned on "Trust only my own node" and lists one endpoint) one endpoint is enough.
-export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = WINDOW, conf = 2, overlap = 64, concurrency = 3, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 20000, hedgeMs = 2500, callsOnly = [], store = null, trusted = () => null, solo = () => false, onReorg = () => {}, minGapMs = 0 }) {
+export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = WINDOW, conf = 2, overlap = 64, concurrency = 3, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 20000, hedgeMs = 2500, callsOnly = [], store = null, trusted = () => null, solo = () => false, onReorg = () => {}, onPin = () => {}, minGapMs = 0, lagMs = 5 * 60_000, clock = () => Date.now() }) {
   landing = String(landing).toLowerCase();
   const byHeight = new Map(), rawByHeight = new Map(), keyByHeight = new Map();
   const caps = new Map(), chainOf = new Map(), servedBy = new Set(), noLogs = new Set(callsOnly);
@@ -86,42 +88,71 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
   // an endpoint that left out a log another one served is asked last from then on
   const omits = new Set();
 
-  // how fast each endpoint answers (a moving average in ms; a timeout or a failure counts as the whole timeout), so reads go to the quick ones first
-  const speed = new Map();
-  const note = (url, ms) => speed.set(url, speed.has(url) ? 0.6 * speed.get(url) + 0.4 * ms : ms);
-  const bySpeed = (list) => [...list].sort((x, y) => (omits.has(x) - omits.has(y)) || (speed.get(x) ?? timeoutMs / 2) - (speed.get(y) ?? timeoutMs / 2));
-  async function post(url, body) {
-    const t0 = Date.now();
-    try { const j = await post1(url, body); note(url, Date.now() - t0); return j; } catch (e) { note(url, timeoutMs); markAway(url, e); throw e; }
+  // Range reads go to the endpoints in the order of the list (the page's own first, with the house node at its head; in a reader's list, theirs): how fast an
+  // endpoint answers a small read says little of how it serves a range, and which of two quick ones came first changed from one visit to the next. An endpoint
+  // that left a log out comes last; one only the registry lists comes after the page's own and the reader's (a log only the registry's served is not taken
+  // until one of the others has served it too, so asking those first would read every block twice); and one whose range read failed, or was still unanswered
+  // when an endpoint asked after it had served the range, comes after the others for five minutes.
+  const lagged = new Map();
+  const lag = (url) => lagged.set(url, clock() + lagMs);
+  const slow = (url) => (lagged.get(url) || 0) > clock();
+  const inOrder = (list) => {
+    const listed = urls(), place = (u) => { const i = listed.indexOf(u); return i < 0 ? listed.length : i; };
+    return [...list].sort((x, y) => (omits.has(x) - omits.has(y)) || (isTrusted(y) - isTrusted(x)) || (slow(x) - slow(y)) || (place(x) - place(y)));
+  };
+  async function post(url, body, enough) {
+    try { return await post1(url, body, enough); } catch (e) { markAway(url, e); throw e; }
   }
-  async function post1(url, body) {
-    for (let tries = 0; ; tries++) {
-      const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-      if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && tries < 2) { await sleep(800 * (tries + 1)); continue; }
-      const text = await res.text();
-      let j; try { j = JSON.parse(text); } catch { throw Object.assign(new Error(`http ${res.status}`), { status: res.status }); }
-      if (!res.ok && !Array.isArray(j) && !j?.error) throw Object.assign(new Error(`http ${res.status}`), { status: res.status });
-      return j;
-    }
+  // A read that is no log range (a head, the contract's figures at the pinned block) answers in well under a second, and every one of them is waited for from
+  // every endpoint: it is asked again of the same endpoint when that is slow (a public endpoint now and then leaves a request without any answer, and the
+  // whole read then stood still for the full timeout: rpc.js `patient`), and an endpoint that is slow is given up on after LIGHT_MS once two others of the
+  // same round have answered (`enough`: rpc.js `early`; while they have not, it is waited for). A busy endpoint (429, 502..504) is asked again after a
+  // pause: once for such a read, twice for a log range.
+  async function post1(url, body, enough) {
+    const light = (Array.isArray(body) ? body : [body]).every((c) => c?.method !== 'eth_getLogs'), ms = timeoutMs;
+    const once = (wait, outer) => within(wait, async (signal) => {
+      for (let tries = 0; ; tries++) {
+        const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}) });
+        if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && tries < (light ? 1 : 2)) { await sleep(light ? 500 : 800 * (tries + 1)); continue; }
+        const text = await res.text();
+        let j; try { j = JSON.parse(text); } catch { throw Object.assign(new Error(`http ${res.status}`), { status: res.status }); }
+        if (!res.ok && !Array.isArray(j) && !j?.error) throw Object.assign(new Error(`http ${res.status}`), { status: res.status });
+        return j;
+      }
+    }, outer);
+    return light ? early(url, patient(url, ms, once), Math.min(ms, LIGHT_MS), enough) : once(ms);
   }
-  async function call(url, method, params) {
-    const j = await post(url, { jsonrpc: '2.0', id: ++id, method, params });
+  async function call(url, method, params, enough) {
+    const j = await post(url, { jsonrpc: '2.0', id: ++id, method, params }, enough);
     if (j?.error) throw Object.assign(new Error(String(j.error.message || 'rpc error')), { rpc: j.error });
     if (j?.result === undefined || j?.result === null) throw new Error('no result');
     return j.result;
   }
-  // several calls in one request; an endpoint that will not take a batch gets them one at a time
-  async function batch(url, list) {
+  // several calls in one request; an endpoint that will not take a batch gets them one at a time.
+  // `small` (the reads every endpoint is waited for: its chain and head, the contract's figures): an endpoint that gave the request no answer at all is not
+  // asked again a call at a time (it was given the whole wait already), and a call an endpoint left out of its answer, or answered with an error, is asked of
+  // it once more, alone (a public endpoint may apply a limit inside one request).
+  async function batch(url, list, small = false, enough = null) {
     const ids = list.map(() => ++id);
-    let j = null;
-    try { j = await post(url, list.map(([method, params], i) => ({ jsonrpc: '2.0', id: ids[i], method, params }))); } catch { j = null; }
-    if (!Array.isArray(j)) return Promise.all(list.map(([m, p]) => call(url, m, p).then((r) => ({ result: r }), (e) => ({ error: e }))));
-    const got = new Map(j.map((x) => [x.id, x]));
-    return ids.map((k) => { const x = got.get(k); return x && !x.error && x.result != null ? { result: x.result } : { error: new Error(x?.error?.message || 'no result') }; });
+    let j = null, unanswered = false;
+    // (an answer that is an HTTP error with no JSON in it is still an answer: such an endpoint may take the calls one at a time)
+    try { j = await post(url, list.map(([method, params], i) => ({ jsonrpc: '2.0', id: ids[i], method, params })), enough); } catch (e) { j = null; unanswered = !e?.status; }
+    const alone = ([m, p]) => call(url, m, p, enough).then((r) => ({ result: r }), (e) => ({ error: e }));
+    if (!Array.isArray(j)) return small && unanswered ? list.map(() => ({ error: new Error('no answer') })) : Promise.all(list.map(alone));
+    const got = new Map(j.map((x) => [x?.id, x]));
+    const out = ids.map((k) => { const x = got.get(k); return x && !x.error && x.result != null ? { result: x.result } : { error: new Error(x?.error?.message || 'no result') }; });
+    return small ? Promise.all(out.map((x, i) => (x.error ? alone(list[i]) : x))) : out;
   }
-  async function onMainnet(url) {
-    if (!chainOf.has(url)) chainOf.set(url, call(url, 'eth_chainId', []).then((c) => BigInt(c) === 1n ? 'ok' : `chain ${BigInt(c)}`, () => { chainOf.delete(url); return 'no answer'; }));
-    return chainOf.get(url);
+  // An endpoint's chain id and its head, in one request (a public endpoint now and then leaves a request without any answer: one request is one such chance,
+  // where two were two). The chain id is asked once a visit, unless it went unanswered.
+  const onChain = (c) => { try { return BigInt(c.result) === 1n ? 'ok' : `chain ${BigInt(c.result)}`; } catch { return null; } };
+  const headOf = (u, h) => { try { return h.error ? null : { u, n: Number(BigInt(h.result)) }; } catch { return null; } };
+  function probe(u, enough) {
+    if (chainOf.has(u)) return { u, chain: chainOf.get(u), head: call(u, 'eth_blockNumber', [], enough).then((result) => headOf(u, { result }), () => null) };
+    const both = batch(u, [['eth_chainId', []], ['eth_blockNumber', []]], true, enough).catch(() => [{ error: true }, { error: true }]);
+    const chain = both.then(([c]) => { const said = c.error ? null : onChain(c); if (!said) chainOf.delete(u); return said || 'no answer'; });
+    chainOf.set(u, chain);
+    return { u, chain, head: both.then(([, h]) => headOf(u, h)) };
   }
   // the answer most endpoints gave: taken when at least `q` gave it, one of them trusted, and more gave it than any other answer (the rest are named)
   function agreement(answers, q) {
@@ -159,16 +190,17 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
   // Published logs of [a, b] from the first endpoint (in `order`) that serves the range; each log is noted with who served it.
   // A slow endpoint does not hold the read up: if the first has not answered within `hedgeMs`, the next is asked as well, and the first good answer wins.
   function readRange(order, a, b, filter = { address: landing, topics: [PUBLISHED_TOPIC] }) {
-    const list = bySpeed(order.filter((u) => !noLogs.has(u) || order.every((x) => noLogs.has(x)))).filter((url, _, all) => !((caps.get(url) || window) < Math.min(b - a + 1, 1000) && all.some((u) => (caps.get(u) || window) >= b - a + 1 && u !== url)));
+    const list = inOrder(order.filter((u) => !noLogs.has(u) || order.every((x) => noLogs.has(x)))).filter((url, _, all) => !((caps.get(url) || window) < Math.min(b - a + 1, 1000) && all.some((u) => (caps.get(u) || window) >= b - a + 1 && u !== url)));
     return new Promise((resolve, reject) => {
       const errors = []; let next = 0, live = 0, done = false, timer = null;
       const start = () => {
         clearTimeout(timer);
         if (done) return;
         if (next >= list.length) { if (!live) { done = true; reject(new Error(`No endpoint served Ethereum blocks ${a}..${b} (${errors.join('; ') || 'none set'}).`)); } return; }
-        const url = list[next++]; live++;
-        rangeFrom(url, filter, a, b).then((logs) => { live--; if (!done) { done = true; clearTimeout(timer); resolve({ url, logs }); } },
-          (e) => { live--; errors.push(`${host(url)}: ${e?.message || e}`); start(); });
+        const at = next, url = list[next++]; live++;
+        // (the endpoint that serves the range is asked first again; those asked before it, which failed or have still not answered, are asked after the others)
+        rangeFrom(url, filter, a, b).then((logs) => { live--; if (!done) { done = true; clearTimeout(timer); lagged.delete(url); for (const u of list.slice(0, at)) lag(u); resolve({ url, logs }); } },
+          (e) => { live--; if (!e?.archive) lag(url); errors.push(`${host(url)}: ${e?.message || e}`); start(); });
         timer = setTimeout(start, hedgeMs);
       };
       start();
@@ -192,14 +224,19 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     if (h < rows.length) store.dropFrom(h + 1).catch(() => {});
   }
 
+  let keptRead = null, pin = null, unagreed = false;
+  const FIGURES = [HEIGHT_SELECTOR, NOTE_ROOT_SELECTOR, STATE_SELECTOR];
   async function sync() {
-    if (!loaded) await loadKept();
+    // what this browser kept is read while the endpoints are asked for their heads (opening the store took as long as the asking), and is waited for below,
+    // before anything is made of the answers
+    if (!loaded) keptRead = loadKept();
     const q = solo() ? 1 : 2;
     // one URL per host: two paths on one server are one witness
     const list = [], hostsSeen = new Set();
     for (const u of reachable(urls())) { const k = host(u); if (!hostsSeen.has(k)) { hostsSeen.add(k); list.push(u); } }
-    // an endpoint's chain id and its head are asked together (one round trip, not two); a head from an endpoint that is not on Ethereum mainnet is not used
-    const probes = list.map((u) => ({ u, chain: onMainnet(u), head: call(u, 'eth_blockNumber', []).then((r) => ({ u, n: Number(BigInt(r)) }), () => null) }));
+    // an endpoint's chain id and its head are asked together; a head from an endpoint that is not on Ethereum mainnet is not used
+    const round1 = roll(list.length);
+    const probes = list.map((u, i) => { const x = probe(u, round1.enough(i)); x.head.then((h) => { if (h) round1.said(i); }, () => {}); return x; });
     const chains = await Promise.all(probes.map(async (x) => [x.u, await x.chain]));
     const fit = chains.filter(([, c]) => c === 'ok').map(([u]) => u);
     const wrong = chains.filter(([, c]) => /^chain/.test(c)).map(([u, c]) => `${host(u)} (${c})`);
@@ -210,24 +247,43 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     const mid = heads[Math.floor(heads.length / 2)].n, pinned = mid - conf, at = '0x' + pinned.toString(16);
     const ahead = heads.filter((x) => x.n > mid + SPREAD).map((x) => host(x.u));
     const current = heads.filter((x) => x.n >= pinned && x.n <= mid + SPREAD).map((x) => x.u), behind = heads.filter((x) => x.n < pinned).map((x) => host(x.u));
-    const ask = (data) => Promise.all(current.map((u) => call(u, 'eth_call', [{ to: landing, data }, at]).then((r) => ({ host: host(u), trusted: isTrusted(u), result: r }), () => ({ host: host(u), trusted: isTrusted(u), result: null }))));
-    const [hA, rA, sA] = (await Promise.all([ask(HEIGHT_SELECTOR), ask(NOTE_ROOT_SELECTOR), ask(STATE_SELECTOR)])).map((x) => agreement(x, q));
+    // the contract's height, note root and state digest at the pinned block: one request to each endpoint
+    const round2 = roll(current.length);
+    const figures = Promise.all(current.map(async (u, i) => {
+      const got = await batch(u, FIGURES.map((data) => ['eth_call', [{ to: landing, data }, at]]), true, round2.enough(i)).catch(() => FIGURES.map(() => ({ error: true })));
+      if (got.every((g) => !g.error)) round2.said(i);
+      return got.map((g) => ({ host: host(u), trusted: isTrusted(u), result: g.error ? null : g.result }));
+    }));
+    // The logs this read needs are asked for while the figures are on their way: which Ethereum blocks they lie in follows from what this browser kept and from
+    // the pinned block, not from the figures (they were asked for only once the figures were agreed: a round trip to every endpoint in which the slowest set
+    // the pace). Nothing is made of a log until the figures are agreed, and nothing at all if they are not; after a read in which they were not, the logs wait
+    // for them as before, so a page that cannot verify does not fetch the chain's whole history again at every try.
+    await keptRead;
+    const order = inOrder(current);
+    const spans = () => { const out = []; for (let a = Math.max(born, covered - overlap + 1); a <= pinned; a += window) out.push([a, Math.min(pinned, a + window - 1)]); return out; };
+    const read = (list) => pool(list.map(([a, b]) => () => readRange(order, a, b).catch((e) => ({ error: e }))), concurrency);
+    let windows = spans(), reading = unagreed ? null : read(windows), readFor = covered;
+    const answers = await figures;
+    const [hA, rA, sA] = FIGURES.map((_, i) => agreement(answers.map((x) => x[i]), q));
     const dissent = [...new Set([...hA.differ, ...rA.differ, ...sA.differ])];
     const base = { pinned, behind, ahead, dissent, quorum: q, asked: current.length, at: Date.now() };
-    if (![hA, rA, sA].every((x) => x.taken)) {
+    unagreed = ![hA, rA, sA].every((x) => x.taken);
+    if (unagreed) {
       const why = dissent.length ? `endpoints disagree about the contract at Ethereum block ${pinned} (${dissent.join(', ')})`
         : Math.min(hA.agree, rA.agree, sA.agree) < q ? `${q === 1 ? 'no endpoint' : 'fewer than two endpoints'} answered for Ethereum block ${pinned}`
         : `no endpoint from your list or the page's own answered for Ethereum block ${pinned}`;
       st = { ...st, ...base, agree: Math.min(hA.agree, rA.agree, sA.agree), error: ahead.length ? `${why}; set aside, far ahead of the others: ${ahead.join(', ')}` : why };
       return;
     }
+    // (the Ethereum block the contract's figures were agreed at is told at once: what else the page reads at that block need not wait for the logs)
+    pin = { pinned, quorum: q };
+    try { onPin(pin); } catch { /* the caller's own business */ }
     const height = Number(BigInt(hA.result));
     if (top > height) dropFrom(height + 1);
     // read the new range (and an overlap below it, to see a reorg) from the endpoints that have reached the pinned block
-    const from = Math.max(born, covered - overlap + 1), cands = new Map(), changed = new Map();
-    const order = bySpeed(current);
-    const windows = [];
-    for (let a = from; a <= pinned; a += window) windows.push([a, Math.min(pinned, a + window - 1)]);
+    // (what this browser kept ran past the chain's height and was dropped just now: the range begins lower than the one already asked for)
+    if (!reading || covered !== readFor) { windows = spans(); reading = read(windows); }
+    const cands = new Map(), changed = new Map();
     let readErr = null;
     const served1 = windows.map(() => new Set());   // which endpoints served each window
     const take = (g, wi) => {
@@ -241,7 +297,7 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
         if (!cands.has(h)) cands.set(h, { log: l, url: g.url, wi });
       }
     };
-    (await pool(windows.map(([a, b]) => () => readRange(order, a, b).catch((e) => ({ error: e }))), concurrency)).forEach(take);
+    (await reading).forEach(take);
     // a height no endpoint served yet: its window is read again from endpoints that have not served it (one endpoint can leave a log out)
     const missing = () => { const out = []; for (let h = top + 1; h <= height; h++) if (!cands.has(h)) out.push(h); return out; };
     for (let pass = 0; pass < 2 && missing().length && !readErr; pass++) {
@@ -267,7 +323,7 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     // a public endpoint often drops a few calls of a batch (a rate limit inside the batch): what is still unconfirmed after one pass is asked again, twice at most
     for (let round = 0; round < 3 && need.some((h) => !settled(h) && votes.get(h).length); round++) {
       if (round) await sleep(700 * round);
-      for (const url of bySpeed(order.filter((u) => !noLogs.has(u)))) {
+      for (const url of inOrder(order.filter((u) => !noLogs.has(u)))) {
         const ask2 = need.filter((h) => !settled(h) && votes.get(h).length && !votes.get(h).some((x) => x.url === url));
         const chunks = [];
         for (let i = 0; i < ask2.length; i += 20) chunks.push(ask2.slice(i, i + 20));
@@ -337,6 +393,8 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     async forget() { if (running) await running; if (store) await store.clear().catch(() => {}); dropFrom(1); kept = 0; },
     kept: () => kept,
     status: () => ({ ...st }),
+    // the newest Ethereum block the contract's figures were agreed at, and how many endpoints had to agree ({ pinned, quorum }), known before the logs are read
+    pin: () => pin,
     height: () => served,
     page(from, limit = 100) {
       const out = [];

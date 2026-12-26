@@ -4,15 +4,15 @@
 // API with no wallet and holds no key it was not given. Making cBTC (lock, bond, mint, borrow) is a flow of several steps with Bitcoin and Ethereum
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect } from '/trade/connect.js?cb=3320f6be';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=3c65225e';
+import { makeConnect } from '/trade/connect.js?cb=80d09761';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=0cdea18c';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=0fc5f96f';
+import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=51bee002';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=a02e321a';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=45afa78d';
-import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=fa45eff2';
-import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=9c8b4133';
+import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=0c798417';
+import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=bfd365ff';
+import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=d4b2bf29';
 
 const SCAN = 'https://etherscan.io/', MEMPOOL = 'https://mempool.space/';
 const PRESETS = [['0.001 BTC', '0.001'], ['0.01 BTC', '0.01'], ['0.1 BTC', '0.1']];

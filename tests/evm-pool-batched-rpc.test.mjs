@@ -58,6 +58,14 @@ await check('more calls than a batch takes go in several', async () => {
   assert.deepEqual(nd.seen.map((x) => (Array.isArray(x) ? x.length : 1)), [3, 2]);
 });
 
+await check('a log read another node had to answer does not move the other reads off the first node', async () => {
+  const asked = [];
+  const rpc = jsonRpc(['https://lead.test', 'https://logs.test'], async (url, init) => { const b = JSON.parse(init.body); asked.push(`${new URL(url).hostname} ${b.method}`);
+    return new Response(JSON.stringify(url.includes('lead') && b.method === 'eth_getLogs' ? { id: b.id, error: { code: -32602, message: 'history starts later on this node' } } : { id: b.id, result: b.method === 'eth_getLogs' ? [] : '0x1' })); });
+  await rpc('eth_getLogs', [{}]); await rpc('eth_getLogs', [{}]); await rpc('eth_blockNumber');
+  assert.deepEqual(asked, ['lead.test eth_getLogs', 'logs.test eth_getLogs', 'logs.test eth_getLogs', 'lead.test eth_blockNumber']);
+});
+
 await check('the node that answered last is the one jsonRpc names', async () => {
   const nd = node(), inner = jsonRpc(['https://a', 'https://b'], async (url, init) => { if (url === 'https://a') throw new TypeError('fetch failed'); return nd.fetchImpl(url, init); });
   const r = batchedRpc(inner);

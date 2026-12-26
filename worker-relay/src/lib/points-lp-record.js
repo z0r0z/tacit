@@ -3,6 +3,7 @@
 // When the service pays a day (lib/points-lp-service.js) it keeps a record of everything the payment rests on, with the record's hash:
 //   the terms (what the day shared, the cap, the minimums), the addresses never paid, and for each pool
 //     - its opener, and the point its transfers were replayed to and checked against the chain (a block, its time, the supply there);
+//     - the farm and the Tide Pools whose holders are paid as if the shares were in their own wallets, each Tide Pool with the block it was read to;
 //     - each hourly reading of its value per share, at a block: the block, its hash and its time, the pool's reserves, supply and price
 //       there and the price feed's round, with the value per share they make; and the median of those, which is the day's value per share;
 //   each holder's lowest number of shares at any moment of the UTC day, and what that was worth;
@@ -28,6 +29,8 @@
 import { createHash } from 'node:crypto';
 import { parseAbi, parseAbiItem } from 'viem';
 import { WAD, dayMinimums, medianOf, allocateLpDay, poolValueUsd, classifyPool, dayId, farmPrefix, CREDIT_PREFIX } from './points-lp.js';
+import { TIDE_EVENTS, tideRow, tideTransfers, tideAgrees } from './points-tide.js';
+import { tideBooks } from './points-tide-service.js';
 
 export const RECORD_VERSION = 1;
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -39,6 +42,7 @@ const POOL_ABI = parseAbi([
 ]);
 const FEED_ABI = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
 const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+const STAKES = parseAbi(['event Staked(address indexed user, uint256 shares)', 'event Withdrawn(address indexed user, uint256 shares)', 'function totalStaked() view returns (uint256)']);
 const lower = (a) => String(a).toLowerCase();
 
 // The record in one fixed form: keys in order, big numbers as decimal strings, no spaces. The hash is of this, so the same record has the
@@ -73,23 +77,29 @@ export function throttledClient(client, { gapMs = 150, tries = 8, sleep = (ms) =
   return { readContract: (a) => run(() => client.readContract(a)), getBlock: (a) => run(() => client.getBlock(a)), getCode: (a) => run(() => client.getCode(a)), getLogs: (a) => run(() => client.getLogs(a)) };
 }
 
-// The transfers of `pool` from block `from` to `to`, in the order they happened, in stretches the node will give (halved when it refuses one).
-async function transfersOf(client, pool, from, to, chunk) {
+// The logs `query` asks for from block `from` to `to`, each made a row by `row` (null: left out), in the order they happened, in stretches the node will give
+// (halved when it refuses one).
+async function rowsOf(client, query, row, from, to, chunk) {
   const out = [];
   let size = chunk, at = from;
   while (at <= to) {
     const upto = Math.min(at + size - 1, to);
     let logs;
-    try { logs = await client.getLogs({ address: pool, event: TRANSFER, fromBlock: BigInt(at), toBlock: BigInt(upto) }); } catch (err) {
+    try { logs = await client.getLogs({ ...query, fromBlock: BigInt(at), toBlock: BigInt(upto) }); } catch (err) {
       if (size > 50) { size = Math.max(50, Math.floor(size / 2)); continue; }
       throw err;
     }
-    for (const l of logs) if (l.args.value !== 0n) out.push({ block: Number(l.blockNumber), idx: l.logIndex, from: lower(l.args.from), to: lower(l.args.to), value: l.args.value });
+    for (const l of logs) { const r = row(l); if (r) out.push({ block: Number(l.blockNumber), idx: l.logIndex, ...r }); }
     at = upto + 1;
   }
   const seen = new Set();
   return out.sort((a, b) => a.block - b.block || a.idx - b.idx).filter((e) => { const k = `${e.block}:${e.idx}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
+
+const transfersOf = (client, pool, from, to, chunk) => rowsOf(client, { address: pool, event: TRANSFER }, (l) => (l.args.value === 0n ? null : { from: lower(l.args.from), to: lower(l.args.to), value: l.args.value }), from, to, chunk);
+// What was staked in a farm and taken out of it, as transfers of the shares: a stake gives them back to the staker, a withdrawal takes them away again.
+const stakesOf = (client, farm, from, to, chunk) => rowsOf(client, { address: farm, events: STAKES.filter((x) => x.type === 'event') }, (l) => (l.args.shares === 0n ? null
+  : l.eventName === 'Staked' ? { from: farm, to: lower(l.args.user), value: l.args.shares } : { from: lower(l.args.user), to: farm, value: l.args.shares }), from, to, chunk);
 
 // The first block at which `pool` has code, by search between block 1 and `last` (which must have it).
 async function firstBlockWithCode(client, pool, last) {
@@ -226,11 +236,35 @@ export async function checkDayRecord({ record, sha256 = null, client, usdc, ethU
       }
     }
 
+    // What a farm or a Tide Pool holds for others is given back to them, by the same rules, once what was read of it agrees with its own books.
+    const given = [];
+    if (rp.farm) {
+      const farm = lower(rp.farm), stakes = await stakesOf(client, farm, first, upto, chunk), at = BigInt(upto);
+      const left = [...events, ...stakes].reduce((s, e) => s + (e.to === farm ? e.value : 0n) - (e.from === farm ? e.value : 0n), 0n);
+      const [holds, staked] = await Promise.all([client.readContract({ address: p, abi: POOL_ABI, functionName: 'balanceOf', args: [farm], blockNumber: at }), client.readContract({ address: farm, abi: STAKES, functionName: 'totalStaked', blockNumber: at })]);
+      if (left !== holds - staked) bad(`${p}: the stakes in the farm ${farm} do not add up to what it holds at block ${upto}`);
+      for (const e of stakes) given.push({ ts: await timeOf(e.block), from: e.from, to: e.to, value: e.value });
+    }
+    for (const rt of rp.tides ?? []) {
+      const t = { ...rt, tide: lower(rt.tide), pool: p };
+      if (rt.status !== 'ok') { notes.push(`${p}: the Tide Pool ${t.tide} could not be read that day, and what is in it was not counted`); continue; }
+      progress(`${p.slice(0, 8)}: reading the Tide Pool ${t.tide.slice(0, 8)} from block ${t.fromBlock} to ${t.cursor.block}`);
+      if (t.cursor.ts < end) bad(`${p}: the Tide Pool ${t.tide} was read to ${t.cursor.ts}, before the end of the day`);
+      eq(`${p} Tide Pool ${t.tide} time read to`, t.cursor.ts, await timeOf(t.cursor.block));
+      const rows = [];
+      for (const r of await rowsOf(client, { address: [t.tide, ...t.exitBoxes], events: TIDE_EVENTS }, (l) => tideRow(l, t), t.fromBlock, t.cursor.block, chunk)) rows.push({ ts: await timeOf(r.block), ...r });
+      if (!tideAgrees(rows, t, await tideBooks(client, t, t.cursor.block))) { bad(`${p}: the logs of the Tide Pool ${t.tide} do not add up to its own books at block ${t.cursor.block}`); continue; }
+      given.push(...tideTransfers(rows, t, start, end));
+      notes.push(`${p}: what is in the Tide Pool ${t.tide} is counted for the accounts that put it in`);
+    }
+
     // The holders, from the pool's own transfers.
     for (const b of new Set(events.map((e) => e.block))) await timeOf(b);
     const opener = events.find((e) => e.from === ZERO && e.to !== DEAD && e.to !== ZERO)?.to ?? null;
     eq(`${p} opener`, rp.opener, opener);
-    const shares = dayMinimums(events.map((e) => ({ ts: blocks.get(e.block).ts, from: e.from, to: e.to, value: e.value })), start, end);
+    const all = [...events.map((e) => ({ ts: blocks.get(e.block).ts, from: e.from, to: e.to, value: e.value })), ...given];
+    if (given.length) all.sort((a, b) => a.ts - b.ts);
+    const shares = dayMinimums(all, start, end, { batch: !!rp.farm || given.length > 0 });
     const have = new Map((record.holders ?? []).filter((h) => lower(h.pool) === p).map((h) => [lower(h.address), h]));
     const weightBps = BigInt(rp.weightBps);
     for (const [address, s] of shares) {

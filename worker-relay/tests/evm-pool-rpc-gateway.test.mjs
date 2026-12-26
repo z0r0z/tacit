@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeSealedFetch, newGatewayKey, gatewayKeys } from '../../dapp/sealed-request.js';
-import { makeRpcGateway, makeNodeRequest, nodesOf } from '../src/evm-pool-rpc-gateway.js';
+import { makeRpcGateway, makeNodeRequest, nodesOf, voiceNodes } from '../src/evm-pool-rpc-gateway.js';
 
 let n = 0;
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
@@ -39,6 +39,143 @@ await check('a node that fails is skipped, the one that answered goes first next
   assert.deepEqual(hits, ['https://ok.test'], 'a revert is not asked of another node');
   assert.equal(await req('eth_getTransactionReceipt', ['0x1']), null, 'no result is null');
   await assert.rejects(makeNodeRequest(['https://down.test'], { fetchImpl })('eth_blockNumber'), /refused/);
+});
+
+await check('our own node leads: a log read another node had to answer moves nobody, and a node that was down leads again after its rest', async () => {
+  let hits = [], down = false, clock = 1e12;
+  const OURS_URL = 'https://node.tacit.finance/eth';
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    if (url === OURS_URL && down) throw new Error('refused');
+    if (url === OURS_URL && b.method === 'eth_getLogs') return new Response(JSON.stringify({ id: b.id, error: { code: -32602, message: 'history on this node starts at block 25998000' } }));
+    return new Response(JSON.stringify({ id: b.id, result: b.method === 'eth_getLogs' ? [] : '0x1' }));
+  };
+  const req = makeNodeRequest([OURS_URL, 'https://b.test'], { fetchImpl, now: () => clock });
+  const asked = async (m) => { hits = []; await req(m, [{}]); return hits; };
+  assert.deepEqual(await asked('eth_getLogs'), ['node.tacit.finance', 'b.test']);
+  assert.deepEqual(await asked('eth_getBalance'), ['node.tacit.finance']);
+  down = true;
+  assert.deepEqual(await asked('eth_getBalance'), ['node.tacit.finance', 'b.test']);
+  assert.deepEqual(await asked('eth_getBalance'), ['b.test'], 'it is not waited on while it rests');
+  down = false; clock += 31_000;
+  assert.deepEqual(await asked('eth_getBalance'), ['node.tacit.finance']);
+});
+
+await check('a node that does not answer is left in time for the page, which gives up on a whole envelope after 6 s', async () => {
+  const hung = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+  const fetchImpl = async (url, init) => (url.includes('stuck') ? hung(init) : new Response(JSON.stringify({ id: JSON.parse(init.body).id, result: '0x1' })));
+  const awake = setInterval(() => {}, 1000);   // (an AbortSignal.timeout does not keep Node alive by itself)
+  const took = async (p) => { const t0 = Date.now(); await p; return Date.now() - t0; };
+  try {
+    const one = await took(makeNodeRequest(['https://stuck.test', 'https://ok.test'], { fetchImpl })('eth_call', [{}, 'latest']).then((r) => assert.equal(r, '0x1')));
+    assert.ok(one < 3500, `the next node answers: ${one} ms`);
+    const all = await took(assert.rejects(makeNodeRequest(['https://stuck.a.test', 'https://stuck.b.test', 'https://stuck.c.test'], { fetchImpl })('eth_call', [{}, 'latest'])));
+    assert.ok(all < 4800, `a group of stuck nodes gives up: ${all} ms`);
+  } finally { clearInterval(awake); }
+});
+
+await check('a node out of its allowance is passed over; a revert that speaks of a rate limit is still the answer', async () => {
+  const hits = [];
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    const error = url === 'https://spent.test' ? { code: -32001, message: "You've reached the usage limit for your current plan." }
+      : b.method === 'eth_estimateGas' ? { code: 3, message: 'execution reverted: rate limit', data: '0x08c379a0' } : null;
+    return new Response(JSON.stringify(error ? { id: b.id, error } : { id: b.id, result: '0x2' }));
+  };
+  const req = makeNodeRequest(['https://spent.test', 'https://ok.test'], { fetchImpl });
+  assert.equal(await req('eth_call', [{}, 'latest']), '0x2');
+  hits.length = 0; await req('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['ok.test'], 'it rests');
+  await assert.rejects(req('eth_estimateGas', [{}]), (e) => e.code === 3);
+});
+
+await check('the public nodes take turns, and our own still leads its group', async () => {
+  let hits = [];
+  const fetchImpl = async (url, init) => { hits.push(new URL(url).hostname); return new Response(JSON.stringify({ id: JSON.parse(init.body).id, result: '0x1' })); };
+  const pubs = makeNodeRequest(['https://a.test', 'https://b.test', 'https://c.test'], { fetchImpl });
+  for (let i = 0; i < 6; i++) await pubs('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['a.test', 'b.test', 'c.test', 'a.test', 'b.test', 'c.test']);
+  hits = [];
+  await Promise.all(Array.from({ length: 30 }, () => pubs('eth_call', [{}, 'latest'])));
+  assert.deepEqual(['a.test', 'b.test', 'c.test'].map((h) => hits.filter((x) => x === h).length), [10, 10, 10], 'the calls of one batch are shared too');
+  hits = [];
+  const mine = makeNodeRequest(['https://a.test', 'https://node.tacit.finance/eth', 'https://b.test'], { fetchImpl });
+  for (let i = 0; i < 4; i++) await mine('eth_getBalance', ['0xaa', 'latest']);
+  assert.deepEqual([...new Set(hits)], ['node.tacit.finance']);
+});
+
+await check('a slow node is raced by the next, then asked last for a while', async () => {
+  let hits = [], clock = 1e12;
+  const hung = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+  const dropped = [];
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname);
+    if (url === 'https://slow.test') { init.signal.addEventListener('abort', () => dropped.push(url)); return hung(init); }
+    return new Response(JSON.stringify({ id: JSON.parse(init.body).id, result: '0x3' }));
+  };
+  const req = makeNodeRequest(['https://slow.test', 'https://ok.test'], { fetchImpl, hedgeMs: 40, now: () => clock });
+  assert.equal(await req('eth_call', [{}, 'latest']), '0x3');
+  assert.deepEqual(hits, ['slow.test', 'ok.test']);
+  assert.deepEqual(dropped, ['https://slow.test'], 'the unanswered ask is dropped');
+  hits = []; await req('eth_call', [{}, 'latest']); await req('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['ok.test', 'ok.test']);
+});
+
+await check('what a node says about itself sends the read to the next; what it says about the chain is the answer', async () => {
+  const saying = (error) => makeNodeRequest(['https://first.test', 'https://ok.test'], { fetchImpl: async (url, init) => {
+    const b = JSON.parse(init.body);
+    return new Response(JSON.stringify(url === 'https://first.test' ? { id: b.id, error } : { id: b.id, result: '0x4' }));
+  } })('eth_call', [{}, 'latest']);
+  for (const error of [{ code: -32000, message: 'header not found' }, { code: -32603, message: 'service temporarily unavailable' }, { code: -32000, message: 'missing trie node' }, { code: -32601, message: 'the method eth_call does not exist' }])
+    assert.equal(await saying(error), '0x4', error.message);
+  for (const error of [{ code: -32000, message: 'execution reverted' }, { code: 3, message: 'x', data: '0x' }, { code: -32000, message: 'out of gas' }, { code: -32000, message: 'insufficient funds for gas * price + value' }])
+    await assert.rejects(saying(error), (e) => e.message === error.message && e.code === error.code, error.message);
+  await assert.rejects(makeNodeRequest(['https://a.test', 'https://b.test'], { fetchImpl: async (u, i) => new Response(JSON.stringify({ id: JSON.parse(i.body).id, error: { code: -32000, message: 'header not found' } })) })('eth_call', [{}, 'latest']), (e) => e.code === -32000 && /header not found/.test(e.message), 'all of them: the last word');
+});
+
+await check('a node out of its allowance is left longer than one that stumbled, for every group that shares its health', async () => {
+  let hits = [], clock = 1e12;
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    if (url === 'https://spent.test') return new Response('{"message":"You have reached the usage limit for your current plan"}', { status: 429 });
+    if (url === 'https://stumbles.test') return new Response('', { status: 502 });
+    if (url === 'https://paid.test') return new Response('{"error":{"code":-32002,"message":"This endpoint is no longer available."}}', { status: 402 });
+    return new Response(JSON.stringify({ id: b.id, result: '0x5' }));
+  };
+  const resting = new Map(), opts = { fetchImpl, now: () => clock, resting };
+  const req = makeNodeRequest(['https://spent.test', 'https://stumbles.test', 'https://ok.test'], opts);
+  await req('eth_call', [{}, 'latest']);
+  hits = []; await makeNodeRequest(['https://spent.test', 'https://ok.test'], opts)('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['ok.test'], 'another reader of the same node knows');
+  const asked = async () => { hits = []; for (let i = 0; i < 4; i++) await req('eth_call', [{}, 'latest']); return [...new Set(hits)].sort(); };
+  clock += 31_000; assert.deepEqual(await asked(), ['ok.test', 'stumbles.test'], 'the one that stumbled is back, the spent one is not');
+  clock += 300_000; assert.deepEqual(await asked(), ['ok.test', 'spent.test', 'stumbles.test']);
+  const gone = makeNodeRequest(['https://paid.test', 'https://ok.test'], { fetchImpl, now: () => clock, resting: new Map() });
+  await gone('eth_call', [{}, 'latest']); clock += 31_000; hits = []; await gone('eth_call', [{}, 'latest']); await gone('eth_call', [{}, 'latest']);
+  assert.deepEqual(hits, ['ok.test', 'ok.test'], 'one that now asks for payment is left as long as a spent one');
+});
+
+await check('a node that was only busy is asked once more when nothing else answers', async () => {
+  let hits = [], busy = 1;
+  const fetchImpl = async (url, init) => {
+    hits.push(new URL(url).hostname); const b = JSON.parse(init.body);
+    if (url === 'https://spent.test') return new Response(JSON.stringify({ id: b.id, error: { code: -32001, message: 'usage limit reached' } }));
+    if (busy-- > 0) return new Response('', { status: 429 });
+    return new Response(JSON.stringify({ id: b.id, result: '0x6' }));
+  };
+  const req = makeNodeRequest(['https://busy.test', 'https://spent.test'], { fetchImpl });
+  assert.equal(await req('eth_call', [{}, 'latest']), '0x6');
+  assert.deepEqual(hits, ['busy.test', 'spent.test', 'busy.test']);
+  hits = []; busy = 9;
+  await assert.rejects(req('eth_call', [{}, 'latest']), /429/);
+  assert.equal(hits.filter((h) => h === 'busy.test').length, 2, 'once more, not for ever');
+});
+
+await check('the voices of a node list share no operator', () => {
+  const list = ['https://node.tacit.finance/k/x/eth', 'https://rpc.one.test', 'https://two.test', 'https://tacit-node-gw.onrender.com/eth', 'https://fast.one.test', 'https://three.test'];
+  const by = [1, 2, 3].map((v) => voiceNodes(list, v));
+  assert.deepEqual(by, [[list[0], list[3], list[5]], [list[1], list[4]], [list[2]]]);
+  assert.deepEqual(voiceNodes(list.slice(0, 1), 2), [], 'and one with no node of its own has none');
 });
 
 // a gateway of its own, and a sealed fetch to it through a forwarder stand-in
@@ -82,6 +219,12 @@ await check('a day of logs is carried here (the nodes are public), and a node th
   assert.ok(seenUrls.includes('https://narrow.test') && seenUrls.includes('https://wide.test'));
   const wide = await f(`${GW}/1/evm-pool/keeper/rpc`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'eth_getLogs', params: [{ fromBlock: hex(1), toBlock: 'latest' }] }) });
   assert.equal(wide.status, 403, 'but not the whole chain');
+});
+
+await check('health says how many node groups each chain has, and names none', async () => {
+  const g = makeRpcGateway({ secret, nodes: nodesOf('{"1":["https://node.tacit.finance/k/SECRET/eth","https://tacit-node-gw.onrender.com/eth","https://b.test"],"8453":["https://a.test","https://b.test","https://c.test","https://d.test"]}') });
+  const body = await new Promise((ok) => { g.handler({ url: '/health', method: 'GET', headers: {} }, { writeHead() {}, end: ok }); });
+  assert.deepEqual(JSON.parse(body), { ok: true, nodes: { 1: 2, 8453: 3 } });
 });
 
 await check('only reads are carried, and only for a chain it has', async () => {

@@ -102,4 +102,23 @@ await check('the relay runs it unless TIDE_MOVE_RECLAIM_MS is 0', () => {
   const off = makeTideMove({ env: { ...env, TIDE_MOVE_RECLAIM_MS: '0' }, rpc: async () => '0x0', log: () => {} });
   assert.equal(off.reclaim, undefined);
 });
+await check('the Starfish chain is watched by the same relay, through its own boxes contract, unless that is turned off', async () => {
+  const env = { TIDE_MOVE_RELAY_KEY: '12'.repeat(32), TIDE_MOVE_BOXES: BOXES, TIDE_MOVE_FREE_PER_DAY: '0' }, STARFISH = '0x000000000000001a8f86d612db457d7c0252a282';
+  const boxesAsked = [], logsFrom = [];
+  const rpc = async (method, params) => {
+    if (method === 'eth_blockNumber') return '0x3e8';
+    if (method !== 'eth_call') return '0x0';
+    boxesAsked.push(params[0].to.toLowerCase());
+    return '0x' + (params[0].to.toLowerCase() === BOXES ? CHAIN : STARFISH).slice(2).padStart(64, '0');
+  };
+  const on = makeTideMove({ env, rpc, logs: async (q) => { logsFrom.push(q.address); return []; }, log: () => {} });
+  assert.deepEqual([(await on.reclaim()).why, (await on.reclaimStarfish()).why], ['nothing to send back', 'nothing to send back']);
+  assert.deepEqual(boxesAsked, [BOXES, '0x0000000000004a589ba6e2eda4b4f4909bba600c']);
+  assert.deepEqual([...new Set(logsFrom)], [CHAIN, STARFISH]);
+  on.stopReclaim();
+  const off = makeTideMove({ env: { ...env, TIDE_MOVE_STARFISH_BOXES: '0' }, rpc, log: () => {} });
+  assert.equal(typeof off.reclaim, 'function');
+  assert.equal(off.reclaimStarfish, undefined);
+  off.stopReclaim();
+});
 console.log(`\n${n} checks`);
