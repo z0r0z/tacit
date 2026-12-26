@@ -5,6 +5,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from './_jsdom.mjs';
 import { world, claimBody, claimData, norm, sleep, defer, USER, D1, D2, E18, h32, API } from './lib/points-world.mjs';
 
 const page = readFileSync(new URL('../dapp/rewards/app.js', import.meta.url), 'utf8');
@@ -36,6 +37,13 @@ function mod() {
   return new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', `${SRC}\n${exportsOf}`)(globalThis.fetch, AbortSignal, w.call, wallet, esc);
 }
 const live = (over = {}) => ({ body: claimBody(D2, 7n * E18, 1n * E18, [A, B]), ...over });
+
+test('the .wei Register link opens the Wei Name Service without sharing the rewards URL', () => {
+  const html = readFileSync(new URL('../dapp/rewards/index.html', import.meta.url), 'utf8');
+  const link = JSDOM.fragment(html).querySelector('a#wei-row');
+  assert.equal(link.getAttribute('href'), 'https://wei.domains/');
+  assert.ok(link.relList.contains('noreferrer'));
+});
 
 test('the page names both distributors, season 2\'s as the contract has it, and neither can be sent TAC by "Claim to"', () => {
   const m = mod();
