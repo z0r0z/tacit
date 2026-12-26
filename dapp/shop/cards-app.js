@@ -157,11 +157,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (x && /^\d+$/.test(String(x.price))) { C.last[k] = x; if (C.view) renderModal(); }
     } catch { delete C.last[k]; }
   }
-  // one card's ownership history (kept in C.hist: undefined = not asked, null = could not be read, else the transfers newest first). A card nobody has looked at before is read from
+  // one card's ownership history (kept in C.hist: undefined = not asked, null = could not be read (asked again when its card is next opened), else the transfers newest first). A card nobody has looked at before is read from
   // the node while the page waits (`pending`): it is asked for again while its page is open.
   async function readHistory(collection, id, tries = 0) {
     const k = keyOf(collection, id);
-    if (!tries && k in C.hist) return;
+    if (!tries && C.hist[k]) return;
     C.hist[k] = 'wait';
     let j = null;
     try { j = await (await fetch(`${HISTORY_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(14000) })).json(); } catch { /* said below */ }
