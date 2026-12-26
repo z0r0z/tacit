@@ -230,11 +230,12 @@ test('wallet: concurrent reads scan each block once', async () => {
   await Promise.all([W.view(w), W.view(w), W.scanWallet(w)]);
   assert.deepEqual(w.taken, [1, 2]);
 });
+// (the blocks a scan took are written for the next visit after the scan has answered: a test that reads what was kept waits for `scanOf(wallet).saving`)
 test('wallet: a return visit resumes from the kept blocks', async () => {
   const store = memStore(), first = stubWallet();
   W.scanOf(first).cache = await cacheOf(store);
   height = 2; served = [];
-  await W.scanWallet(first);
+  await W.scanWallet(first); await W.scanOf(first).saving;
   assert.deepEqual(served, [1]);
   const second = stubWallet();
   W.scanOf(second).cache = await cacheOf(store);
@@ -249,7 +250,7 @@ test('wallet: kept blocks whose note root the chain does not record are thrown a
   const w = stubWallet();
   W.scanOf(w).cache = await cacheOf(store);
   height = 2; served = [];
-  await W.scanWallet(w);
+  await W.scanWallet(w); await W.scanOf(w).saving;
   assert.equal(served.at(-1), 1, 'the node is asked for all of them');
   assert.deepEqual(w.taken, [1, 2]);
   assert.deepEqual(await (await cacheOf(store)).load(), blocks);

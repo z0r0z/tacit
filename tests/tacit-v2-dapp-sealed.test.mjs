@@ -87,3 +87,24 @@ test('a file of records puts back what is missing and writes over nothing newer'
   assert.equal(get('tacit-v2-exodus-payout:r'), null);
   assert.equal(t.S.restoreRecords(rows), 0);
 });
+
+test('a file of records cannot name a deposit address the page cannot check, nor replace the recovery address written down here', async () => {
+  const t = await tab(), ls = t.ls, get = (k) => ls.getItem(k);
+  Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, enumerable: true });
+  const mine = '0x' + '11'.repeat(20), theirs = '0x' + 'bad0'.repeat(10);
+  ls.setItem('tacit-v2-exodus-payout:q', mine);
+  const box = (o) => JSON.stringify({ v: 1, asset: 1, index: 3, address: mine, ...o });
+  t.S.restoreRecords({
+    'tacit-v2-exodus-payout:q': theirs,            // another recovery address for an account that has one
+    'tacit-v2-box:q:1': theirs,                    // a bare address: nothing to make it again from
+    'tacit-v2-box:q:2': box({}),                   // a record for another coin than its key says
+    'tacit-v2-box:q:3': box({ asset: 3, index: -1 }),
+    'tacit-v2-box:q:4': box({ asset: 4, index: 0xffffffff }),
+  });
+  assert.equal(get('tacit-v2-exodus-payout:q'), mine, 'the address written down here stays');
+  for (const k of ['tacit-v2-box:q:1', 'tacit-v2-box:q:2', 'tacit-v2-box:q:3', 'tacit-v2-box:q:4']) assert.equal(get(k), null, k);
+  // a well-formed record is taken (the page still makes its address again from the key before it shows it), and so is a recovery address where none is kept
+  assert.equal(t.S.restoreRecords({ 'tacit-v2-box:q:1': box({}), 'tacit-v2-exodus-payout:fresh': mine }), 2);
+  assert.equal(get('tacit-v2-box:q:1'), box({}));
+  assert.equal(get('tacit-v2-exodus-payout:fresh'), mine);
+});

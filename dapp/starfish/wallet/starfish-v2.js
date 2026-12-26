@@ -130,13 +130,27 @@ export async function v2Fetch(path, init = {}) {
       try { error.nodeReason = (await res.json())?.error; } catch { /* still require confirmation */ }
     } else if (error.status === 502 || error.status === 503 || error.status === 429) {
       // a leader that is starting answers 503 {"error":"starting","retryAfter":10}; the proxy drops the Retry-After header, so the body carries it
-      try { const b = await res.json(); error.nodeReason = b?.error; if (Number(b?.retryAfter) > 0) error.retryAfter = Number(b.retryAfter); } catch { /* no body */ }
+      try {
+        const b = await res.json(); error.nodeReason = b?.error; if (Number(b?.retryAfter) > 0) error.retryAfter = Number(b.retryAfter);
+        // the one-file page's private route carried nothing and the reader did not allow a straight request: the leader was never asked
+        if (b?.routeDown) { error.routeDown = true; error.message = String(b.error); }
+      } catch { /* no body */ }
     }
     throw error;
   }
   return res.json();
 }
 
+/// A fee that is 1% of an amount or more, as a share of it ('3.5%'); '' for a smaller one, or when either figure is unknown. The fee limit is a
+/// share of the amount with no fixed ceiling (a fixed one would lock every spend out when gas is dear), so a fee that is a large part of what moves
+/// is said as such where the reader confirms it.
+export function feeShare(fee, amount) {
+  let f, a;
+  try { f = BigInt(fee); a = BigInt(amount); } catch { return ''; }
+  if (f <= 0n || a <= 0n || f * 100n < a) return '';
+  const tenths = f * 1000n / a;
+  return `${tenths / 10n}${tenths % 10n ? `.${tenths % 10n}` : ''}%`;
+}
 export const readV2Fee = () => v2Fetch('/fee');
 export const readV2State = () => v2Fetch('/state');
 export const readV2Blocks = (from) => v2Fetch(`/blocks?from=${from}&limit=100`);
@@ -220,6 +234,12 @@ export function withdrawRecipient(value) {
 export const VALUE_DECIMALS = 8;
 const NO_CAP = (1n << 64n) - 1n;
 export const formatValue = (units, max = 8) => formatUnits(units, VALUE_DECIMALS, max);
+// One payment draws on up to two of the wallet's notes (the wallet's `select`), so a balance held in more notes than that moves less in one payment than
+// it holds. The wallet's own refusal, and what it means in plain words, with the most one payment moves now when that is known.
+export const TWO_NOTES = /not enough in two notes/i;
+export const twoNotesText = (most, symbol) => `Your ${symbol} is held in several notes, and one payment draws on up to two of them: no two cover this amount and its fee. ${most ? `The most one payment can move now is ${most} ${symbol}: send that, then the rest in a second payment.` : 'Enter a smaller amount, then send the rest in a second payment.'} Nothing was sent.`;
+export const noPairText = (count, symbol) => `Your ${symbol} is held in ${count} notes, and one payment draws on up to two of them. The two largest are worth less than the fee now, so no payment can go. Try again when the fee is lower.`;
+const exactValue = (units) => formatUnits(units, VALUE_DECIMALS, VALUE_DECIMALS).replace(/,/g, '');
 /// What a spend of notes pays, in value units: the asset's least (which stays with holders) plus the leader's tip (the least alone when the
 /// node quotes no tip); null when the node said nothing.
 export function feeValue(f) {
@@ -459,6 +479,11 @@ function progressPanel(label, progress, ctx = null) {
   } else if (progress.stage === 'restarting') {
     title = 'Waiting for the leader';
     detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is saved here and will be sent again by itself.';
+    // (not a leader that is restarting: this page's private route to it carries nothing, and the page asks it nothing about this until the reader says so)
+    if (progress.routeDown || progress.receipt?.routeDown) {
+      title = 'Waiting for the private route';
+      detail = `The private route to the leader is not answering, so the leader has not been asked about this. ${progress.kind === 'deposit' ? 'Your deposit is safe on Ethereum.' : 'Your spend is saved here.'} "Resend now" sends it again, and asks you first before reaching the leader straight.`;
+    }
     if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'direct') {
     title = 'Ready to post';
@@ -552,7 +577,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const styles = () => {
     if (styled) return true;
     let link = document.querySelector?.('link[data-v2-css]');
-    if (link?.sheet) { styled = true; return true; }
+    if (link?.sheet || link?.hasAttribute('data-in-page')) { styled = true; return true; }      // (in the page's own HTML, beside the first view of the card: nothing to wait for)
     if (!link) {
       link = document.createElement('link'); link.rel = 'stylesheet'; link.href = V2_CSS; link.setAttribute('data-v2-css', '');
       const done = () => { styled = true; render(); };
@@ -757,7 +782,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const rows = V2_ASSETS.map((a) => {
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
       const bal = readNum(ui.balances?.[a.id]);
-      const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, landing in ~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
+      const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, not final until it lands (~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min) · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
       return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
@@ -836,7 +861,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const verb = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly || rec.kind === 'ethereum' ? 'Withdraw' : 'Send';
     const limitNote = poor ? `At this gas price the fee is ${feeLine}, and it can be at most 5% of an amount, so this needs at least ${coins(up3(ui.mode === 'deposit' ? least : least + fv))}. Try again when gas is cheaper.`
       : small && least ? `At this gas price the fee is ${feeLine}, and it can be at most 5% of an amount. Enter at least ${coins(up3(onTop ? least - fv : least))}, or wait for cheaper gas.` : '';
-    const availLine = !avail ? '' : `<small class="v2-avail"><span>${avail.private ? 'Private' : 'In your wallet'}: ${esc(formatValue(avail.have, 6))} ${esc(avail.symbol)}</span>${avail.max && avail.max > 0n ? `<button type="button" class="v2-link" data-v2-max>Max</button>` : ''}</small>${limitNote ? `<small class="v2-error">${esc(limitNote)}</small>` : ''}`;
+    // a private balance held in more than two notes: Max is the most one payment moves, and the card says why it is less than the balance
+    const partsNote = !ui.parts || ui.parts.asset !== a.id || ui.mode !== 'send' ? '' : ui.parts.none ? noPairText(ui.parts.count, a.symbol)
+      : maxed() ? `Your ${a.symbol} is held in ${ui.parts.count} notes, and one payment draws on up to two of them, so Max is the most one payment can move now. Send the rest in a second payment.` : '';
+    const availLine = !avail ? '' : `<small class="v2-avail"><span>${avail.private ? 'Private' : 'In your wallet'}: ${esc(formatValue(avail.have, 6))} ${esc(avail.symbol)}</span>${avail.max && avail.max > 0n ? `<button type="button" class="v2-link" data-v2-max>Max</button>` : ''}</small>${limitNote ? `<small class="v2-error">${esc(limitNote)}</small>` : ''}${partsNote ? `<small data-v2-parts${ui.parts.none ? ' class="v2-error"' : ''}>${esc(partsNote)}</small>` : ''}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
@@ -1011,6 +1039,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     ui.leaders = null;
     ui.opened = null; ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     let holds = true;   // the busy flag is this press's to clear
+    const coin = ui.asset;
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
@@ -1061,6 +1090,13 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         const m = await Promise.resolve(w.sendable?.(ui.asset.id)).catch(() => null);
         if (!live()) return;
         if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
+        // held in more than two notes, and more than one payment moves: said before anything is proven, with the field set to what does go
+        if (m && m.partial && BigInt(m.send) < amount) {
+          const most = BigInt(m.send);
+          ui.parts = { asset: coin.id, count: Number(m.count) || 3, ...(most > 0n ? {} : { none: true }) };
+          if (most > 0n && ui.asset.id === coin.id) { ui.amount = exactValue(most); ui.amountText = ui.amount; ui.maxed = { mode: ui.mode, asset: coin.id, amount: ui.amount }; }
+          throw new Error(most > 0n ? twoNotesText(exactValue(most), coin.symbol) : `${noPairText(ui.parts.count, coin.symbol)} Nothing was sent.`);
+        }
       }
       // where only a withdrawal is made, a name stands for the Ethereum address it points to
       const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, ...(V2_ALPHA || ui.withdrawOnly ? { ethereum: true } : {}), onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
@@ -1088,7 +1124,15 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (!live()) return;
       // and so does its card
       if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
-      ui.status = `error:${explain(e, 'Stopped. Nothing was sent. Try again.')}`;
+      let said = explain(e, 'Stopped. Nothing was sent. Try again.');
+      // the wallet's own refusal of an amount no two notes cover (a typed one): in plain words, with what one payment does move
+      if (TWO_NOTES.test(said)) {
+        const m = await Promise.resolve(w.sendable?.(coin.id)).catch(() => null);
+        if (!live()) return;
+        said = twoNotesText(m && BigInt(m.send) > 0n ? exactValue(BigInt(m.send)) : '', coin.symbol);
+      }
+      // (kept like every other action's answer: with another spend waiting, the card's next refresh would write that one's line over this at once)
+      ui.status = `error:${said}`; keepStatus();
     } finally { if (live()) { if (holds) ui.busy = false; render(); } }
   };
   const forcePending = async (review = false) => {
@@ -1128,7 +1172,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   };
   const onClick = (e) => {
     ui.keepStatus = 0;
-    if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be sent again by itself.' : 'Sent again. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
+    if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? (r.routeDown ? 'The private route is not answering, so nothing was sent. Press "Resend now" again when you want to reach the leader.' : 'The leader is still restarting. It will be sent again by itself.') : 'Sent again. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const opened = e.target.closest?.('[data-v2-open]');
     if (opened) { show(opened.dataset.v2Open); return; }
@@ -1166,7 +1210,33 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (e.target.closest?.('[data-v2-fee]')) { ui.feeOpen = !ui.feeOpen; render(); return; }
     if (e.target.closest?.('[data-v2-max]')) {
       const f = feeAsset(ui.fee, ui.asset), m = available(ui.asset, feeShown(f, ui.mode))?.max;
-      if (m && m > 0n) { ui.amount = formatUnits(m, VALUE_DECIMALS, VALUE_DECIMALS).replace(/,/g, ''); ui.amountText = ui.amount; ui.amountError = ''; ui.status = ''; ui.maxed = { mode: ui.mode, asset: ui.asset.id, amount: ui.amount }; notify?.(''); render(); }
+      const fill = (u) => { ui.amount = exactValue(u); ui.amountText = ui.amount; ui.amountError = ''; ui.status = ''; ui.maxed = { mode: ui.mode, asset: ui.asset.id, amount: ui.amount }; notify?.(''); render(); };
+      if (m && m > 0n) {
+        ui.parts = null; fill(m);
+        // the balance may be held in more than two notes: the wallet says what one payment moves, and Max becomes that
+        if (ui.mode === 'send') {
+          const id = ui.asset.id, was = ui.amount;
+          Promise.resolve(binding()?.sendable?.(id)).then((s) => {
+            if (!s?.partial || ui.busy || ui.mode !== 'send' || ui.asset.id !== id || ui.amount !== was) return;
+            const most = BigInt(s.send), count = Number(s.count) || 3;
+            if (most > 0n && most < m) { ui.parts = { asset: id, count }; fill(most); }
+            else if (most === 0n) { ui.parts = { asset: id, count, none: true }; render(); }
+          }, () => {});
+        }
+        // a deposit's Max is the Ethereum wallet's own balance, which the card read up to 20 s ago: it is read again here, and Max becomes what the
+        // wallet holds now (coins that left since would otherwise be typed, proven for, and refused by the wallet minutes later)
+        if (ui.mode === 'deposit') {
+          const w = binding(), k = heldKey(), was = ui.amount, p = payKind();
+          if (w?.held) Promise.resolve(w.held(ui.asset.id, p.kind, p.payToken)).then((h) => {
+            if (!h || heldKey() !== k || ui.busy || ui.mode !== 'deposit') return;
+            ui.held = { k, ...h }; heldFor = k; heldAt = Date.now();
+            if (ui.amount !== was || !maxed()) { render(); return; }
+            const now = available(ui.asset, feeShown(feeAsset(ui.fee, ui.asset), ui.mode))?.max;
+            if (now && now > 0n) { if (now !== m) fill(now); else render(); }
+            else { ui.amount = ''; ui.amountText = ''; ui.maxed = null; render(); }
+          }, () => {});
+        }
+      }
       return;
     }
 
@@ -1178,7 +1248,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const el = e.target, read = readAmount(el.value), value = read.value;
       // Starfish holds 8 decimals of every coin: more would be cut off, so it is refused while typed
       const error = read.error || ((value.split('.')[1] || '').length > VALUE_DECIMALS ? `Use at most ${VALUE_DECIMALS} decimal places.` : '');
-      ui.amount = error ? '' : value; ui.amountText = el.value; ui.maxed = null;
+      ui.amount = error ? '' : value; ui.amountText = el.value; ui.maxed = null; ui.parts = null;
       el.toggleAttribute('aria-invalid', !!error);
       el.classList.toggle('v2-error', !!error);
       if (error && error !== ui.amountError) notify?.(error);

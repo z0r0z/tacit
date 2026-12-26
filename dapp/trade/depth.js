@@ -9,7 +9,7 @@
 //   orders: false when the entries are levels of a pool's curve and not orders, so none are counted
 //   onPick(level, side) is called with the order a click lands on.
 
-import { niceTicks } from '/trade/chart.js?cb=c0b1d232';
+import { niceTicks } from '/trade/chart.js?cb=3c65225e';
 import { cumulative } from '/trade/book.js?cb=577d1f94';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -110,7 +110,8 @@ export function mountDepth(host, { onPick = null } = {}) {
   };
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { const r = host.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w !== size.w || h !== size.h) { size = { w, h }; draw(); } }) : null;
   ro?.observe(host);
-  const r0 = host.getBoundingClientRect(); size = { w: Math.round(r0.width), h: Math.round(r0.height) };
+  // (the observer tells the first size too, once the frame has laid the page out: asking here would lay it out a time more)
+  if (!ro) { const r = host.getBoundingClientRect(); size = { w: Math.round(r.width), h: Math.round(r.height) }; }
   // The page repaints on every read; a book that has not changed is not drawn again (a pointer over it keeps its place).
   let sig = '';
   const sigOf = (o) => JSON.stringify([o.asks?.map((x) => [x.price, x.size]), o.bids?.map((x) => [x.price, x.size]), o.take, o.empty, o.label, o.priceFmt?.(1), o.sizeFmt?.(1)]);

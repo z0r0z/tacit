@@ -605,10 +605,12 @@ const walletMethod = async (p, method) => {
   if (method === 'eth' || method === 'btc') {
     await p.waitForSelector(`#ws-connect, #wallet-body [data-in="${method}"]`, { state: 'attached' });
     if (await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other');
-    const connect = await p.$('#ws-entry:not([hidden]) #ws-connect');
+    // (a wallet this browser has is on the first screen; any other is behind the second)
+    const direct = await p.$(`#ws-entry:not([hidden]) [data-in="${method}"]`);
+    const connect = direct ? null : await p.$('#ws-entry:not([hidden]) #ws-connect');
     if (connect) await connect.click();
   }
-  await p.click(`#wallet-body [data-in="${method}"]`);
+  await p.click(`#wallet-body [data-in="${method}"] >> visible=true`);
 };
 const ethIn = async (p) => {
   await p.evaluate(() => { location.hash = ''; location.hash = '#wallet'; });
@@ -3241,7 +3243,7 @@ await step('keys', async () => {
   await r.page.goto(r.url + '#wallet');
   await r.page.waitForSelector('#ws-connect');
   const first = await r.page.evaluate(() => ({ chip: document.querySelector('#wallet-label').textContent, connect: document.querySelector('#ws-connect')?.textContent }));
-  ok(first.chip === 'Sign in' && /Connect a wallet/.test(first.connect), 'keys: the first visit offers to connect a wallet');
+  ok(first.chip === 'Sign in' && /Other wallets|Connect a wallet/.test(first.connect), 'keys: the first visit offers to connect a wallet');
   await walletMethod(r.page, 'eth');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   const txt = await shown(r.page);

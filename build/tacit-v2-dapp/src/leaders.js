@@ -26,15 +26,16 @@ export const cleanLeaders = (xs) => {
   }
   return out;
 };
-const get = async (url, path, ms = 7000) => {
-  const res = await fetch(url + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
+const get = async (url, path, fetcher, ms = 7000) => {
+  const res = await fetcher(url + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`http ${res.status}`);
   return res.json();
 };
 // Online or not, its height, how many spends wait, and what it charges now (its /fee, in value units per asset).
-export async function probe(url) {
+// (`fetcher`: how a leader is reached; the page's own reaches the house leader over the private route)
+export async function probe(url, fetcher = (...a) => fetch(...a)) {
   const t0 = Date.now();
-  const [s, f] = await Promise.allSettled([get(url, '/state'), get(url, '/fee')]);
+  const [s, f] = await Promise.allSettled([get(url, '/state', fetcher), get(url, '/fee', fetcher)]);
   const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
   const state = s.status === 'fulfilled' && s.value && typeof s.value === 'object' && count(s.value.height) != null ? s.value : null;
   const fee = f.status === 'fulfilled' && Array.isArray(f.value?.assets) && f.value.assets.every((a) => a && typeof a.name === 'string' && /^\d{1,30}$/.test(String(a.fee)) && /^\d{1,30}$/.test(String(a.depositFee))) ? f.value : null;
@@ -89,14 +90,15 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     }
     // a receipt: one leader's "refused" does not hide another that holds the spend
     const receipt = path.startsWith('/receipt/');
-    let last = null, refused = null;
+    let last = null, refused = null, down = null;
     for (const l of on) {
       let r;
-      try { r = await call(l, rel, init); } catch { continue; }   // no answer: the next leader that is on
+      // no answer: the next leader that is on (`routeDown`: the house leader was not asked, since its private route carried nothing; said below when no other leader answers)
+      try { r = await call(l, rel, init); } catch (e) { if (e?.routeDown) down = e; continue; }
       if (!r.ok) { last = r; continue; }
       if (receipt && on.length > 1 && (await statusOf(r)) === 'refused') { refused ||= r; continue; }
       return r;
     }
-    return refused || last || json({ error: 'No leader answered.' }, 502);
+    return refused || last || json(down ? { error: down.message, routeDown: true } : { error: 'No leader answered.' }, 502);
   };
 }

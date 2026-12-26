@@ -4,7 +4,8 @@
 // file is there and fills in what the pools hold and pay. It reads no network, key or balance. Run in Node (the build) it only gives back its markup.
 const MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => MAP[c]);
-const ico = (ic) => `<svg class="tk" aria-hidden="true"><use href="#tk-${ic}"/></svg>`;
+const ico = (ic) => (ic === 'tactide' ? '<tk-w class="tk" aria-hidden="true"><svg viewBox="0 0 32 32"><use href="#tk-tac"/></svg><i></i></tk-w>'      // its water runs (index.html, tk-w)
+  : `<svg class="tk" aria-hidden="true"><use href="#tk-${ic}"/></svg>`);
 
 export const PL_BOLD = true;   // BOLD, the Tide Pool's third slot (/bold/): a coin held as itself (`solo`), beside the pairs; false takes it off the front page
 // key, symbol, icon, its pool ('sf' Starfish, 'tide' the Tide Pool), the pool's asset or slot, places shown, what it is paid with: [key, symbol, icon]

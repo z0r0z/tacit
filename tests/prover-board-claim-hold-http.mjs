@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 
 const PORT = 19500 + Math.floor(Math.random() * 400), TOKEN = 'box-token-box-token-1234';
-const env = { ...process.env, PORT: String(PORT), CRON_DISABLED: '1', TRUST_PROXY: '1', CONFIDENTIAL_BOX_TOKEN: TOKEN, CACHE_MAX_MB: '16', SHED_LAG_MS: '100000', CLAIM_HOLD_MS: '8000', CLAIM_HOLD_WARM_MS: '0' };
+const env = { ...process.env, PORT: String(PORT), CRON_DISABLED: '1', TRUST_PROXY: '1', CONFIDENTIAL_BOX_TOKEN: TOKEN, CACHE_MAX_MB: '16', SHED_LAG_MS: '100000', CLAIM_HOLD_MS: '14000', CLAIM_HOLD_WARM_MS: '0' };
 delete env.DATABASE_URL; delete env.RENDER; delete env.CLAIM_HOLD_ASK_MS;   // the default pace, which the route's limiter has to allow
 const child = spawn('node', ['server/index.mjs'], { cwd: new URL('..', import.meta.url).pathname, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let out = '';
@@ -14,7 +14,7 @@ const ended = new Promise((r) => child.once('exit', (code) => r(code)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const addr = (i) => '0x' + i.toString(16).padStart(40, '0');
 const call = async (path, body, auth, ip) => {
-  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(auth ? { Authorization: `Bearer ${TOKEN}` } : {}), ...(ip ? { 'True-Client-IP': ip } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'user-agent': 'tacit-fleet/1', ...(auth ? { Authorization: `Bearer ${TOKEN}` } : {}), ...(ip ? { 'True-Client-IP': ip } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 const timed = async (i) => { const t = Date.now(); const r = await call('/prover/community/claim', { miner: addr(i) }, false, `10.0.0.${i}`); return { ...r, ms: Date.now() - t }; };
@@ -27,7 +27,7 @@ try {
   assert.equal((await holds()).holding, true);
 
   const idle = await timed(1);
-  assert.equal(idle.status, 200, JSON.stringify(idle)); assert.deepEqual(idle.body, {}); assert.ok(idle.ms >= 5500 && idle.ms < 12000, `held to about its deadline, took ${idle.ms}`);
+  assert.equal(idle.status, 200, JSON.stringify(idle)); assert.deepEqual(idle.body, {}); assert.ok(idle.ms >= 7500 && idle.ms < 15000, `held for two or three asks, took ${idle.ms}`);
 
   const waiting = timed(2);
   await sleep(1000);
@@ -43,7 +43,7 @@ try {
   const last = timed(3);
   await sleep(1500); const t = Date.now(); child.kill('SIGTERM');
   const end = await last; const code = await Promise.race([ended, sleep(15000).then(() => 'still running')]);
-  assert.equal(end.status, 200); assert.deepEqual(end.body, {}); assert.ok(end.ms < 6000, `answered at shutdown, took ${end.ms}`);
+  assert.equal(end.status, 200); assert.deepEqual(end.body, {}); assert.ok(end.ms < 8500, `answered at shutdown, within the release spread, took ${end.ms}`);
   assert.equal(code, 0, `the process ended: ${code}\n${out.slice(-800)}`);
   console.log(`ok - idle claim held ${idle.ms} ms; a job posted 1000 ms into a hold went back after ${got.ms} ms; at SIGTERM the held claim answered and the process ended in ${Date.now() - t} ms`);
 } finally {
