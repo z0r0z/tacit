@@ -21,7 +21,7 @@ const cancelled = () => Object.assign(new Error('Cancelled. Nothing was changed.
 function pairingSheet(uri) {
   const d = document.createElement('dialog'); d.className = 'review wcpair';
   const box = document.createElement('div'); box.className = 'rbox';
-  const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Scan with your wallet app';
+  const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Scan with your wallet app'; d.setAttribute('aria-label', h.textContent);
   const qr = document.createElement('div'); qr.className = 'qr'; qr.innerHTML = qrSvg(uri, 240, 'WalletConnect pairing code');
   const btns = document.createElement('div'); btns.className = 'rbtns';
   const open = document.createElement('a'); open.className = 'pill'; open.href = uri; open.textContent = 'Open wallet app';

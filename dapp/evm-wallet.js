@@ -11,6 +11,14 @@ const idOf = (info) => info?.rdns || info?.name || BARE;
 
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
+// What a refused opening of the v2 wallet says (deriveV2Root), and what it offers in its place by default: a PQ ID, whose v2 root needs no Ethereum signature.
+export const V2_PQ_OFFER = 'Use a PQ ID instead: a passkey, or its 24-word backup phrase.';
+export const V2_REFUSED = Object.freeze({
+  unstable: 'This wallet gives a different signature each time, so it cannot hold a Tacit v2 wallet safely: what is sent to it could not be opened again. Nothing was opened or saved.',
+  contract: 'This account is a smart-contract wallet, which does not give the same signature each time, so it cannot hold a Tacit v2 wallet safely. Nothing was opened or saved.',
+  changed: 'This signature does not match the Tacit v2 wallet this account opened on this device before, so nothing was opened, and what that wallet holds stays in it. This wallet may give a different signature each time.',
+});
+
 export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexToBytes, prfBytesToScalar, netName = 'mainnet' } = {}) {
   const enc = (s) => new TextEncoder().encode(s);
   const concat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0); const o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
@@ -61,9 +69,8 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   let curved = false;
   const warmCurve = () => { if (curved) return; curved = true; setTimeout(() => { try { secp.getPublicKey(new Uint8Array(32).fill(1), true); } catch { curved = false; } }, 60); };
   // One signature of the v2 message: its HMAC under the root's label, or a refusal for a signature that is not the account's, a high-s one or a short one.
-  async function signV2Root({ provider, address, step, live }) {
+  async function signV2Root({ provider, address, live }) {
     const msg = v2IdentityMessage({ netName });
-    step('sign-v2', { of: 1 });
     const asking = provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
     warmCurve();
     const sig = await asking;
@@ -445,11 +452,36 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     return { priv: privHex, pubHex, address, provider, label: providerLabel() };
   }
 
+  // The v2 anchor: for each account, a fingerprint of the v2 root it opened on this device (an HMAC under the root, with a label of its own, of the network and the
+  // account), never the root, kept like the sign-in's anchor under a key of its own. The root itself is never kept by this module.
+  const V2_ANCHOR_KEY = 'tacit-v2-identity-anchor:';
+  const bare = (a) => String(a || '').toLowerCase().replace(/^0x/, '');
+  const v2AnchorKey = (address) => `${V2_ANCHOR_KEY}${netName}:${bare(address)}`;
+  function readV2Anchor(address) {
+    try { return localStorage.getItem(v2AnchorKey(address)) || null; } catch { return null; }
+  }
+  function writeV2Anchor(address, fingerprint) {
+    try { localStorage.setItem(v2AnchorKey(address), fingerprint); } catch { }
+  }
+  const v2Fingerprint = (address, root) => bytesToHex(hmac(sha256, root, enc(`tacit-v2-root-anchor-v1:${netName}:${bare(address)}`)).slice(0, 16));
+  const v2Refusal = (kind, offer = V2_PQ_OFFER) => Object.assign(new Error(`${V2_REFUSED[kind]} ${offer}`), { code: 'TACIT_V2_REFUSED', kind, refusal: V2_REFUSED[kind], offer, pqId: true, said: true });
+  const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
   // The v2 identity root comes from a signature of its own message (v2IdentityMessage), never from the sign-in one: the Tacit identity message is public and asked
   // by every Tacit app, so one signature of it must not also be every v2 key. It is asked here, when the v2 wallet is opened, and never at sign-in (deriveIdentity
-  // asks what it always did). The wallet signs the same message the same way every time, so the same account gives the same root. Never persisted.
-  // `expect`: the account the sign-in opened, as for a sign-in. One signature, nothing else is asked.
-  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null, follow = false } = {}) {
+  // asks what it always did). The root is HMAC-SHA256(key = the 65-byte signature, v as 27/28, "tacit-v2-identity-root"), so only a wallet that signs the same
+  // message the same way every time gives the same root every time; one that does not (some hardware, MPC and smart-contract wallets) would open a new, empty
+  // wallet at each opening, and what was sent to the first could never be opened again. So, as at sign-in:
+  //   - a smart-contract account is refused (its code is read, as deriveIdentity reads it, while the first prompt is up);
+  //   - the first opening of an account on this device (no v2 anchor) asks for the signature twice and goes on only when both give the same root, then keeps
+  //     the anchor; nothing is kept when they differ;
+  //   - a later opening asks once and goes on only when the root matches the anchor.
+  // A refusal is an Error with { code: 'TACIT_V2_REFUSED', kind: 'unstable' | 'contract' | 'changed', refusal, offer, pqId: true, said: true }; its message is
+  // the refusal and then `offer` (a page whose v2 wallet opens only with an Ethereum wallet passes its own; the default offers a PQ ID). The root is never
+  // persisted here. `expect`: the account the sign-in opened, as for a sign-in. A root kept by a page (keptV2Root) is never refused by this.
+  // `guard: false`: one signature and nothing weighed or kept, for a page that asks twice and keeps its own mark (the one-file app's steady.js), so
+  // the reader is not asked a third time.
+  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null, follow = false, offer = V2_PQ_OFFER, guard = true } = {}) {
     if (typeof hmac !== 'function') throw new Error('This page cannot make a v2 key.');
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
     const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
@@ -459,9 +491,50 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     const onConnect = () => step('connect');
     const c = await accountFor({ pick, want, wc, onConnect, follow, step, signal, live });
     const { provider, address } = c;
-    const root = await signV2Root({ provider, address, step, live });
+    if (!guard) {
+      step('sign-v2', { of: 1 });
+      const root = await signV2Root({ provider, address, live });
+      use(c);
+      return root;
+    }
+    const anchor = readV2Anchor(address);
+    const reading = anchor ? null : codeOf(provider, address);
+    const early = reading ? await capped(reading, CODE_WAIT_MS, STILL_READING) : '0x';
+    if (isContractCode(early)) throw v2Refusal('contract', offer);
+    live();
+    step('sign-v2', { of: anchor ? 1 : 2 });
+    const root = await signV2Root({ provider, address, live });
+    try {
+      if (early === STILL_READING && isContractCode(await reading)) throw v2Refusal('contract', offer);
+      if (anchor) {
+        if (v2Fingerprint(address, root) !== anchor) throw v2Refusal('changed', offer);
+      } else {
+        step('confirm', { of: 2 });
+        const again = await signV2Root({ provider, address, live });
+        const same = sameBytes(again, root);
+        again.fill(0);
+        if (!same) throw v2Refusal('unstable', offer);
+        writeV2Anchor(address, v2Fingerprint(address, root));
+      }
+    } catch (e) { root.fill(0); throw e; }
     use(c);
     return root;
+  }
+
+  // A v2 root a page kept for an account (starfish/wallet/remember.js), weighed against the guard above without asking the wallet anything. The kept root always
+  // stays the page's to use (its balances, sends and withdrawals): this says only whether opening the account afresh would now be refused, so the page can
+  // offer to move what it holds out while it is still open. With no anchor yet the kept root's own becomes it: the kept root is the one that holds the account's
+  // funds, so it is the one a later opening must give. -> { ok: true } or { ok: false, kind: 'contract' | 'changed', refusal }
+  async function keptV2Root({ address, root, provider: via = null } = {}) {
+    const a = bare(address);
+    if (!/^[0-9a-f]{40}$/.test(a) || !(root instanceof Uint8Array) || root.length !== 32 || typeof hmac !== 'function') return { ok: true };
+    const mine = v2Fingerprint(a, root), anchor = readV2Anchor(a);
+    if (anchor && anchor !== mine) return { ok: false, kind: 'changed', refusal: V2_REFUSED.changed };
+    const p = via || active || selected;
+    const code = p && typeof p.request === 'function' ? await codeOf(p, a) : NO_ANSWER;
+    if (isContractCode(code)) return { ok: false, kind: 'contract', refusal: V2_REFUSED.contract };
+    if (!anchor) writeV2Anchor(a, mine);
+    return { ok: true };
   }
 
   async function fundTx({ from, to, data, valueWei = 0n }) {
@@ -508,5 +581,5 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
+  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, keptV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

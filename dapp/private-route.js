@@ -129,7 +129,7 @@ export const namesNote = (body) => callsOf(body).some((c) => {
 // the same, and a transaction's receipt or body (the person's own deposit or withdrawal, named by its hash)
 export const namesNoteOrTx = (body) => namesNote(body) || callsOf(body).some((c) => c.method === 'eth_getTransactionReceipt' || c.method === 'eth_getTransactionByHash');
 
-export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null } = {}) {
+export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
   let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
@@ -141,7 +141,7 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
     try {
       let timer;
       const r = await Promise.race([
-        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc`, { method: 'POST', body: init.body, signal: init.signal }),
+        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc${voice ? `?n=${voice}` : ''}`, { method: 'POST', body: init.body, signal: init.signal }),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a chain read')), RPC_WAIT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (r.status === 200) return r;
@@ -157,6 +157,8 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
 // A wallet's own reads (the connected account's balance, the simulation of its deposit, a transaction's receipt, a name it looks up) go to a gateway of their
 // own, sealed to its own key and carried by the same forwarders, and not to the relay: the relay sees a wallet's private side, this sees its public side, and no
 // one service sees both. Anything it cannot carry goes to the node the reader named, as rpcFetch does.
+// On the road the gateway picks the node, whatever url the reader names. A reader that compares answers gives each of its readers a `voice` (1 to 3): the gateway answers each from
+// nodes of its own.
 let walletMade = null;
 const walletSealed = () => (walletMade ||= sealedModule().then((m) => m.makeSealedFetch({ keeper: ROUTE.rpc.url, chainId: ROUTE.rpc.id, gateway: ROUTE.rpc.gateway, forwarders: ROUTE.forwarders }))
   .catch((e) => { walletMade = null; throw e; }));
@@ -230,6 +232,7 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   // the Tide Pool's node (under /tide/, server/v2-node.mjs) and the relay that completes its deposit boxes (server/tide-move.mjs)
   ['GET', /^\/tide\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/tide\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/tide\/(spend|forced|address|register)$/],
   ['GET', /^\/tide-move\/(quote(?:-[234])?|owed-[1-4]\/0x[0-9a-f]{40}|status\/[0-9a-f]{64})$/], ['POST', /^\/tide-move\/complete$/],
+  ['GET', /^\/tide-move\/(exit-quote-[124]|exit\/0x[0-9a-f]{40})$/], ['POST', /^\/tide-move\/exit$/],
   ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';

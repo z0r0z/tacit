@@ -34,7 +34,35 @@ test('a mistyped address is refused before anything is asked or signed', async (
 test('one of the pool\'s own contracts or tokens is refused', async () => {
   for (const to of [CHAIN, TOKEN]) await assert.rejects(T.reclaimBox({}, 3, 2, to, notAsked), /can never be taken out/);
 });
+test('so is every other contract the page is set to (a zap, the deposit boxes, the swap router): a swap paid to one could never be finished or refunded', async () => {
+  const { V2_CONTRACTS } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  for (const k of ['zap', 'boxes', 'calls', 'stableZap', 'swapZap']) {
+    assert.match(String(V2_CONTRACTS[k]), /^0x[0-9a-fA-F]{40}$/, k);
+    await assert.rejects(T.reclaimBox({}, 3, 2, T.checksumAddress(V2_CONTRACTS[k].toLowerCase()), notAsked), /can never be taken out/, k);
+  }
+});
 test('a good address goes on to the confirm', async () => {
   await assert.rejects(T.reclaimBox({}, 3, 2, good, notAsked), /the confirm was reached/);
   await assert.rejects(T.reclaimBox({}, 3, 2, good.toLowerCase(), notAsked), /the confirm was reached/);
+});
+
+// What a deposit paid in a stablecoin asks the wallet for (stableAmountIn): sized from the zap's quote, which the endpoints must agree on.
+test('a stablecoin payment is sized from a quote the endpoints agree on; a quote that cannot be read, or is never met, stops the deposit', async () => {
+  const c = { usdc: '0x' + '0c'.repeat(20), stableZap: '0x' + '5a'.repeat(20) }, base = 100n * 10n ** 18n;   // 100 DAI wanted, paid in USDC (6 decimals)
+  const quote = (f) => wm.configureV2Wallet({ readEach: async (to, data) => (data.startsWith('0x8f79306e') ? f(BigInt('0x' + data.slice(74, 138))) : [word(TOKEN), word(TOKEN)]) });
+  const w = (n) => '0x' + n.toString(16).padStart(64, '0');
+  try {
+    // the pool gives 1 DAI per USDC less 0.2%: the first size (0.5% over) is enough
+    quote((usdc) => { const dy = w(usdc * 10n ** 12n * 998n / 1000n); return [dy, dy]; });
+    assert.equal(await T.stableAmountIn(c, 'usdc', base), 100_500_001n);
+    // no endpoint answers for the quote: nothing is sized, where six rounds used to add a sixth to the payment
+    quote(() => [null, null]);
+    await assert.rejects(T.stableAmountIn(c, 'usdc', base), /Too few Ethereum endpoints answered for a price/);
+    // the endpoints disagree about it
+    quote((usdc) => [w(usdc * 10n ** 12n), w(usdc * 10n ** 12n / 2n)]);
+    await assert.rejects(T.stableAmountIn(c, 'usdc', base), /disagree about the swap price/);
+    // the pool never gives the amount, at any size the page would ask for
+    quote(() => [w(1n), w(1n)]);
+    await assert.rejects(T.stableAmountIn(c, 'usdc', base), /does not give that much DAI for USDC/);
+  } finally { wm.configureV2Wallet({ readEach: async (to, data) => { reads.push(data); return [word(TOKEN), word(TOKEN)]; } }); }
 });

@@ -43,6 +43,7 @@ import { makeTreeMemo } from './lib/points-tree-memo.js';
 import { makeClaimView } from './lib/points-claim-view.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
+import { parseLpTides } from './lib/points-tide.js';
 import { checkJob, stepChain } from './lib/points-tasks.js';
 import { quoteTacForEth } from './lib/tac-quote.js';
 import { clientKey } from './lib/token-bucket.js';
@@ -2334,15 +2335,15 @@ function setupLp(store) {
     pocket: CFG.pointsLpPocket, endSec: CFG.pointsLpEndSec, fromBlock: CFG.pointsLpFromBlock, reserveDays: CFG.pointsLpReserveDays, minUsd: CFG.pointsLpMinUsd, minSamples: CFG.pointsLpMinSamples,
   }, log);
   if (!set || !CFG.pointsProgramStartSec || !schedule.length || !pools.length) return null;
-  const stakedIn = parseStakedIn(CFG.pointsLpStakedIn, pools.map((p) => p.pool.toLowerCase()), log);
+  const listed = pools.map((p) => p.pool.toLowerCase()), stakedIn = parseStakedIn(CFG.pointsLpStakedIn, listed, log), tides = parseLpTides(CFG.pointsLpTide, listed, log);
   const l = createLp({
     ...lpDeps(store),
     cfg: {
       schedule, pools, ...set, exclude: CFG.pointsLpExclude.split(',').map((a) => a.trim()).filter(Boolean).filter((a) => { const ok = /^0x[0-9a-fA-F]{40}$/.test(a); if (!ok) log(`ignoring POINTS_LP_EXCLUDE entry "${a}": not an address`); return ok; }),
-      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations, stakedIn,
+      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations, stakedIn, tides,
     },
   });
-  log(`liquidity campaign on: ${pools.length} pool(s), pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  log(`liquidity campaign on: ${pools.length} pool(s)${tides.length ? `, ${tides.length} Tide Pool(s) counted` : ''}, pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
   return l;
 }
 

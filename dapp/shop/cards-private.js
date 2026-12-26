@@ -14,16 +14,25 @@
 //  - the note that pays is the oldest that covers the price and never one worth exactly the spend; the relay's fee is its gas floor alone (a fee in basis points
 //    would show the buyer's holder tier); the order's deadline is rounded to ten minutes.
 //
+// A card priced in TAC can also be paid from TAC held privately in Starfish beta (cards-starfish.js): the Starfish wallet sends an exit of exactly the price to the
+// order's box, and the order is posted when the proof is made, before the Starfish node sees the spend. It takes a block, so what became of such an order is kept on
+// this device until it is seen to its end.
+//
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
-import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
+import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, decodeWord, decodeBool, doneData, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
   pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=b84494a0';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
+const STARFISH_KEY = 'tacit-shop-starfish';              // the orders paid, or being paid, from Starfish and not yet seen to their end
+const STARFISH_TTL = 24 * 3600;                          // how long such an order waits: a Starfish block takes minutes, and a node that is down takes longer
+const GONE = 'That one is gone: sold, taken off sale, or no longer in the seller\'s wallet.';
+export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the states a Starfish order stays in
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=9a1a3022'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=f1dd6e36'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
-  loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=51bee002'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+  loadRoute = () => import('/private-route.js?cb=4385f1c7'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+  loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
+  loadStarfish = () => import('/shop/cards-starfish.js?cb=cd4ecf23').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
@@ -82,6 +91,10 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const total = notes.reduce((s, n) => s + BigInt(n.value), 0n), largest = notes.reduce((m, n) => (BigInt(n.value) > m ? BigInt(n.value) : m), 0n);
     return { units, fee, need, note, total, largest };
   }
+
+  // a public fact about a card or a box: through the private route, bounded to 8 s, and if that does not answer, the page's own node
+  const look = (method, params) => route().then((R) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))])).catch(() => rpc(method, params));
+  const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);
 
   // The box, worked out here; once a session for each shop the page's arithmetic is checked against it with an order that means nothing.
   async function boxFor(shop, order, read) {
@@ -168,9 +181,6 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
     used.push(to);
     const until = Number(order.deadline);
-    const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);
-    // each read: through the private route, bounded to 8 s, and if that does not answer, the page's own node (these are public facts about the card and the box)
-    const look = (method, params) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))]).catch(() => rpc(method, params));
     async function watch(onState, stop = () => false) {
       let last = '';
       while (now() < until && !stop()) {
@@ -193,5 +203,148 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return { box, order, recipient: to, link: chainPayLink(origin, box, price), watch };
   }
 
-  return { buy, prepareChain, plan, openKey, used };
+  // ── paying from Starfish ──
+  let starfishP = null;
+  const starfish = () => (starfishP ||= loadStarfish().catch((e) => { starfishP = null; throw e; }));
+  const stored = () => { try { const a = JSON.parse(storage?.getItem(STARFISH_KEY) || '[]'); return Array.isArray(a) ? a.filter((r) => r?.box && r.entry?.order && r.entry.listing) : []; } catch { return []; } };
+  const store = (list) => { try { storage?.setItem(STARFISH_KEY, JSON.stringify(list.slice(-12))); } catch { /* no room: the order is still watched in this tab */ } };
+  const remember = (record) => store([...stored().filter((r) => r.box !== record.box), record]);
+  const forget = (box) => store(stored().filter((r) => r.box !== box));
+  // what this device has paid, or was paying, and not yet seen the end of (a week past its deadline it is let go)
+  function pendingStarfish() {
+    const all = stored(), live = all.filter((r) => now() < Number(r.entry.order.deadline) + 7 * 86400);
+    if (live.length !== all.length) store(live);
+    for (const r of live) if (!used.some((a) => sameAddress(a, r.to))) used.push(r.to);
+    return live;
+  }
+
+  // the pool pays its TAC in `tacToken()`, which a one-time switch can change: a card is paid only with the shop's own TAC, and not out of a frozen pool
+  async function sameTac(read, core, tac) {
+    const [token, frozen] = await Promise.all([read('eth_call', [{ to: core, data: '0x60a0d00d' }, 'latest']), read('eth_call', [{ to: core, data: '0x054f7d9c' }, 'latest'])]);
+    if (!sameAddress(decodeAddress(token), tac)) throw new Error('Starfish pays in a different TAC from the one this card is priced in. Nothing was paid.');
+    if (decodeWord(frozen) !== 0n) throw new Error('Starfish is frozen, so a card cannot be paid from it. Nothing was paid.');
+  }
+
+  // why the Starfish wallet cannot pay, with what to do about it
+  function lackError(lack, s, price) {
+    const words = lack.combine
+      ? `Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
+      : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
+    return Object.assign(new Error(words), { html: true });
+  }
+  // what a failed send is said as. `posted`: the order was already on the board, so the spend had been made
+  function sendError(e, posted) {
+    const m = String(e?.message || e);
+    if (e?.code === 4001 || /^Cancelled\./.test(m)) return Object.assign(new Error('Cancelled. Nothing was sent.'), { quiet: true });
+    if (/not enough in two notes/i.test(m)) return Object.assign(new Error('Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a>, then buy. Nothing was sent.'), { html: true });
+    const network = !e?.said && /failed to fetch|load failed|network|timed? ?out|rate.?limit|returned [45]\d\d|endpoints?/i.test(m);
+    if (!posted) return network ? new Error('The network did not answer just now. Nothing was sent: try again in a moment.') : e;
+    if (e?.status === 400) return new Error(`The Starfish node did not take the payment${typeof e.nodeReason === 'string' ? ` (it said: ${e.nodeReason.slice(0, 160)})` : ''}. Nothing was sent.`);
+    return Object.assign(new Error('The Starfish node did not answer, so it may or may not have the payment. Look at your activity on the Starfish page before trying again: if the payment lands, the card still goes to your address.'), { unsure: true });
+  }
+
+  // Paying from TAC held in Starfish: -> { record, refused }. `record` is the order to watch (watchStarfish); `refused` resolves true if the node, having taken the
+  // spend, refuses it after all. `name`: the card's, for what is shown. Throws with words for the page; nothing was sent unless the error says `unsure`.
+  async function buyStarfish({ x, shop, to, tac, name, say, check = null }) {
+    const L = x.listing, price = BigInt(L.priceTac);
+    if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from Starfish.');
+    const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
+    const refuse = (keyAddress) => { const why = recipientProblem(to, { shop, collection: L.collection, connected, keyAddress, used }); if (why) throw new Error(why); };
+    refuse(null);
+    const sf = await starfish();
+    const s = await sf.open(say);
+    refuse(s.address);
+    say('Reading your Starfish balance.', false, 0);
+    let R, record, sent = null, posted = false;
+    try {
+      R = await route();
+      if (check && !(await check(R.read))) throw new Error(`${GONE} Nothing was paid.`);
+      await sameTac(R.read, s.core, tac);
+      const order = { ...privateOrder({ id: x.id, recipient: to, price, eth: false, now: now() }), deadline: coarseDeadline(now(), STARFISH_TTL) };
+      const box = await boxFor(shop, order, R.read);
+      record = { box, listingId: x.id, name, to, shop, tac, sent: false, entry: boardEntry(L, x.sig, order) };
+      // the proof is made and the node has not seen it: the card is looked at once more, and the order goes to the board
+      const beforePost = async () => {
+        if (check && !(await check(R.read))) throw Object.assign(new Error(`${GONE} Nothing was sent.`), { said: true });
+        say('Posting the order to the relay, through the private route.', false, 2);
+        let res = null;
+        try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(record.entry) })).json(); }
+        catch (e) { throw Object.assign(new Error(`${e?.message || 'The relay could not be reached.'} Nothing was sent.`), { said: true }); }
+        if (!res?.ok) throw Object.assign(new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was sent.`), { said: true });
+        remember(record);
+        posted = true;
+        say('Sending the payment to the Starfish node.', false, 2);
+      };
+      let over = false;
+      const onStage = (stage, info) => {
+        if (over) return;
+        if (stage === 'proof') say('Making the proof on this device. It can take a minute: keep this page open.', false, 1);
+        else if (stage === 'restarting') say('The Starfish node is restarting; it is tried again on its own. Keep this page open.', false, 2);
+        else if (stage === 'warning') say(esc(info?.message || ''), true);
+      };
+      const confirm = async (info) => {
+        const [{ ask }, mins] = await Promise.all([loadAsk(), sf.minutes()]);
+        return ask(`Pay ${amountText(price, 8)} TAC from Starfish.\n\nCard: ${name}\nGoes to: ${to}\nStarfish fee: about ${amountText(BigInt(info.fee) * UNIT, 4)} TAC, on top\nPaid from: the Starfish wallet of ${s.from} (address ends ${s.ends})\n\nThe card arrives after the next Starfish block${mins ? `, usually within ${mins} minutes` : ''}. If it cannot be handed over, the TAC is paid back in public to that address.\n\nContinue?`, { ok: 'Pay' });
+      };
+      for (let tries = 0; !sent; tries++) {
+        const p = await sf.plan(s, price / UNIT);
+        const lack = await sf.short(s, p);
+        if (lack) throw lackError(lack, s, price);
+        try { sent = await sf.send(s, p, box, { confirm, beforePost, onStage }); }
+        catch (e) { if (!(e?.rateMoved && tries < 2)) throw e; }          // the pool's rate moved between the plan and the send: planned again
+      }
+      over = true;
+    } catch (e) {
+      const said = e?.html ? e : sendError(e, posted);
+      // a payment the node may have is watched like a sent one
+      if (said.unsure) { used.push(to); record.sent = true; record.unsure = true; remember(record); said.record = record; }
+      else if (posted) forget(record.box);
+      throw said;
+    }
+    used.push(to);
+    record.sent = true;
+    remember(record);
+    return { record, refused: sent.done.then((r) => { const no = r?.receipt?.status === 'refused'; if (no) forget(record.box); return no; }, () => false) };
+  }
+
+  // What became of an order paid from Starfish: 'waiting' (nothing in the box yet), 'landed' (the box is paid; the relay hands the card over), 'arrived' (the card is
+  // at the address), 'gone' (the card can no longer be bought and the payment has not landed), 'returning' (the box is paid and the card cannot go: it is paid back),
+  // 'returned' (the box was collected, and the address holds the price again), 'closed' (the box was collected and neither is at the address any more: the buyer has
+  // moved it), 'expired' (the deadline passed with nothing paid). `onState(state)` on each change; resolves at 'arrived', 'returned', 'closed' or 'expired', or when
+  // `stop()` says so. A paid box whose card has not come is posted to the board again now and then: the board lets
+  // go of an order whose box is empty once its listing is sold, so a payment landing after that has to be put back for the relay to return it.
+  async function watchStarfish(record, onState, stop = () => false) {
+    const { box, to, tac, shop, entry } = record, L = entry.listing, price = BigInt(L.priceTac), until = Number(entry.order.deadline);
+    const call = (target, data) => look('eth_call', [{ to: target, data }, 'latest']);
+    let last = '', paidAt = 0, postedAt = 0;
+    while (!stop()) {
+      let state = last || 'waiting';
+      try {
+        const owner = decodeAddress(await call(L.collection, ownerOfData(L.tokenId)));
+        if (sameAddress(owner, to)) state = 'arrived';
+        else {
+          const [held, done, code] = await Promise.all([call(tac, nftBalanceData(box)), call(shop, doneData(record.listingId)), look('eth_getCode', [box, 'latest'])]);
+          const paid = word(held) >= price, gone = !sameAddress(owner, L.seller) || decodeBool(done) === true;
+          if (paid) state = gone || now() > until ? 'returning' : 'landed';
+          else if (String(code || '').length > 2) state = word(await call(tac, nftBalanceData(to))) >= price ? 'returned' : 'closed';
+          else if (now() > until) state = 'expired';
+          else state = gone ? 'gone' : 'waiting';
+          if (paid) {
+            paidAt ||= now();
+            if (now() - paidAt >= 90 && now() - postedAt >= 600 && now() < until - 360) {
+              postedAt = now();
+              route().then((R) => R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(entry) })).catch(() => {});
+            }
+          }
+        }
+      } catch { /* a read that failed is asked again */ }
+      if (state !== last) { last = state; try { onState(state); } catch (e) { console.warn('starfish order watcher:', e?.message || e); } }
+      if (ENDED.includes(state)) return state;
+      await sleep(15000);
+    }
+    return 'stopped';
+  }
+  const anotherStarfish = async () => (await starfish()).another();
+
+  return { buy, prepareChain, plan, openKey, used, buyStarfish, watchStarfish, pendingStarfish, forgetStarfish: forget, anotherStarfish };
 }

@@ -399,7 +399,7 @@ services:
     runtime: docker
     rootDir: worker-relay
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: standard
     dockerCommand: node src/points-indexer.js
     autoDeploy: false
     disk:
@@ -817,13 +817,19 @@ services:
       # the program's end (1805673600) plus 6 hours: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)
       - key: POINTS_LP_END_SEC
         value: "1805695200"
-      # The old TAC/ETH farm contract holds the shares staked in it: it is not paid as a holder.
+      # Contracts that hold shares for other people and can never claim, so they are not paid as holders: the old TAC/ETH farm, and the wrapper the Tide Pool keeps its
+      # TAC/ETH liquidity in (tTACLP).
       - key: POINTS_LP_EXCLUDE
-        value: "0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
+        value: "0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0,0x0000000Ca78696Ca0B994dB9DeF34da83b3a5DF0"
       # ...but the people who staked in it are paid as if the shares were in their wallets: the farm's Staked and Withdrawn events are read beside the pool's transfers (<pool>=<farm>).
       - key: POINTS_LP_STAKED_IN
         value: "0x0155358241411dB868BA714aE7c83A27087e3D6E=0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
       # <<< generated settings
+      # The same for the Tide Pool's TAC/ETH slot (asset 4): liquidity put into it is counted for the account that put it in (lib/points-tide.js), from UTC day 20813
+      # (2026-12-26). The pool keeps it in the tTACLP wrapper, 1e11 LP wei to a value unit. Exits through the box contract are matched to whom the box pays; deposits
+      # made by the receiving boxes count for nobody.
+      - key: POINTS_LP_TIDE
+        value: "[{\"tide\":\"0x0000000042f1E6B752c846853c337fA0d767004D\",\"asset\":4,\"pool\":\"0x0155358241411dB868BA714aE7c83A27087e3D6E\",\"wrapper\":\"0x0000000Ca78696Ca0B994dB9DeF34da83b3a5DF0\",\"perUnit\":\"100000000000\",\"exitBoxes\":[\"0x00000087De4Cc3f44d9A8140965636BE8B040123\"],\"uncounted\":[\"0xb71780e9333b7777b4eba3b0f1ae5af29e58057c\"],\"fromBlock\":26692548,\"fromDay\":20813}]"
 
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
   # envelopes from raw blocks and serves roots, Merkle paths, the note feed, nullifier and exit status.
