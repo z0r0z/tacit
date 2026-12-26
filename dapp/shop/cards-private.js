@@ -32,7 +32,7 @@ export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the stat
 export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=51bee002'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
   loadRoute = () => import('/private-route.js?cb=4385f1c7'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
-  loadStarfish = () => import('/shop/cards-starfish.js?cb=f0f6cbc8').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
+  loadStarfish = () => import('/shop/cards-starfish.js?cb=cd4ecf23').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
@@ -229,7 +229,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   function lackError(lack, s, price) {
     const words = lack.combine
       ? `Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
-      : `The Starfish wallet ${s.short} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
+      : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
     return Object.assign(new Error(words), { html: true });
   }
   // what a failed send is said as. `posted`: the order was already on the board, so the spend had been made
@@ -284,7 +284,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
       };
       const confirm = async (info) => {
         const [{ ask }, mins] = await Promise.all([loadAsk(), sf.minutes()]);
-        return ask(`Pay ${amountText(price, 8)} TAC from Starfish.\n\nCard: ${name}\nGoes to: ${to}\nStarfish fee: about ${amountText(BigInt(info.fee) * UNIT, 4)} TAC, on top\nPaid from: ${s.short}\n\nThe card arrives after the next Starfish block${mins ? `, usually within ${mins} minutes` : ''}. If it cannot be handed over, the TAC is paid back in public to that address.\n\nContinue?`, { ok: 'Pay' });
+        return ask(`Pay ${amountText(price, 8)} TAC from Starfish.\n\nCard: ${name}\nGoes to: ${to}\nStarfish fee: about ${amountText(BigInt(info.fee) * UNIT, 4)} TAC, on top\nPaid from: the Starfish wallet of ${s.from} (address ends ${s.ends})\n\nThe card arrives after the next Starfish block${mins ? `, usually within ${mins} minutes` : ''}. If it cannot be handed over, the TAC is paid back in public to that address.\n\nContinue?`, { ok: 'Pay' });
       };
       for (let tries = 0; !sent; tries++) {
         const p = await sf.plan(s, price / UNIT);

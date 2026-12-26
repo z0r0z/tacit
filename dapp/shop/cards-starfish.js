@@ -66,7 +66,7 @@ export function makeStarfishPay({ conn, host = loadHost, kept = recall, keepRoot
   };
   const stopped = () => Object.assign(new Error('The Starfish wallet was not opened. Nothing was paid.'), { quiet: true });
 
-  // The buyer's Starfish wallet -> { wallet, address, short, core }: the one this device keeps (opened on /starfish/ or here before), else the Ethereum wallet signs for
+  // The buyer's Starfish wallet -> { wallet, address, from, ends, core }: the one this device keeps (opened on /starfish/ or here before), else the Ethereum wallet signs for
   // it, as on the Starfish page.
   async function open(say) {
     say('Opening your Starfish wallet.', false, 0);
@@ -90,7 +90,9 @@ export function makeStarfishPay({ conn, host = loadHost, kept = recall, keepRoot
     owner = got.address;
     const wallet = h.factory.forRoot(got.root);
     await wallet.ready;
-    return { wallet, address: got.address, short: await wallet.shortAddress(), core: h.core };
+    // what the reader can tell it by: the Ethereum account it is made from, and the last 8 characters of its own address (the Starfish page shows them as "Check")
+    const end = (await wallet.address()).slice(-8).toLowerCase();
+    return { wallet, address: got.address, from: `${got.address.slice(0, 6)}…${got.address.slice(-4)}`, ends: `${end.slice(0, 4)} ${end.slice(4)}`, core: h.core };
   }
   // let the kept wallet go, so the next buy asks which account (the Starfish page asks again too)
   async function another() { other = true; owner = null; await drop(); }

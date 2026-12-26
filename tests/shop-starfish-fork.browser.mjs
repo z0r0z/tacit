@@ -1,10 +1,11 @@
 // Paying for a card from TAC held in Starfish beta, on the REAL pages, against an anvil fork of mainnet: the buyer deposits TAC on /starfish/, then on /shop/ opens a
-// card listed in TAC, picks "Pay with Starfish TAC", and the page's own code makes the proof, posts the order and watches it. Three buys: one that arrives, and two
-// whose card is taken off sale while the payment is on its way: one with the API's earlier rule, which drops the order before the money lands, so the page has to post
-// it again (the page reloaded midway), and one with the rule in worker/src/shop-board.js, where the page is closed and the relay pays back alone.
+// card listed in TAC, picks "Pay with Starfish TAC", and the page's own code makes the proof, posts the order and watches it. Four presses of Pay: one that arrives, two
+// whose card is taken off sale while the payment is on its way, and one the balance cannot cover. The two pulled cards: one with the API's earlier rule, which drops the order before the money lands, so the page has to post
+// it again (the page reloaded midway), and one with the rule in worker/src/shop-board.js, where the page is closed and the relay pays back alone. The third buy also
+// signs in to Starfish from the shop, with nothing kept on the device.
 // Stand-ins: the leader is local with stub block provers and the pool's verifiers accept anything (fork only); the order board is the API's own code in memory; the
 // relay is its own solver class sending on the fork; the private route is a plain fetch (it has no relays to reach here); the seller is a test account that is given
-// three Zombis on the fork. Nothing is sent to mainnet or to Tacit's servers; the fork only reads from our node.
+// four Zombis on the fork. Nothing is sent to mainnet or to Tacit's servers; the fork only reads from our node.
 //   WK_LIB=/path/to/lib.mjs WK_REPO=$PWD node tests/shop-starfish-fork.browser.mjs     (VIEM_FROM: a package.json beside an installed viem; SHOTS: screenshot folder)
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -66,11 +67,11 @@ try {
   const tacOf = async (a) => num(await fx.call(TAC, C.nftBalanceData(a)));
   const ownerOf = async (tokenId) => addr(await fx.call(C.ZOMBI, C.ownerOfData(tokenId)));
 
-  // ── a seller with three Zombis on the shelf at 100 TAC, signed and posted as the shop does ──
+  // ── a seller with four Zombis on the shelf at 100 TAC, signed and posted as the shop does ──
   const seller = K.mkWallet('shopsf-seller-' + Date.now()), sellerAcct = privateKeyToAccount('0x' + K.hex(seller.priv));
   await fx.rpc('anvil_setBalance', [seller.address, q(10n * E18)]);
   const tokens = [];
-  for (let id = 1n; tokens.length < 3 && id < 900n; id++) {
+  for (let id = 1n; tokens.length < 4 && id < 1200n; id++) {
     const r = await fx.call(C.ZOMBI, C.ownerOfData(id)).catch(() => null);
     if (!r || num(r) === 0n) continue;
     const holder = addr(r);
@@ -79,7 +80,7 @@ try {
     await send(holder, C.ZOMBI, '0x23b872dd' + K.word(holder) + K.word(seller.address) + K.word(id));
     tokens.push(id);
   }
-  must('three Zombis in the seller\'s wallet', tokens.length === 3, tokens.join(', '));
+  must('four Zombis in the seller\'s wallet', tokens.length === 4, tokens.join(', '));
   await send(seller.address, C.ZOMBI, C.setApprovalForAllData(SHOP));
   const feeBps = num(await fx.call(SHOP, C.feeBpsData())), nonce = num(await fx.call(SHOP, C.minNonceData(seller.address)));
   const expiry = BigInt(Math.max(await fx.now(), Math.floor(Date.now() / 1000)) + 30 * 86400);
@@ -99,7 +100,7 @@ try {
   await fx.rpc('anvil_setBalance', [buyer.address, q(50n * E18)]);
   await fx.rpc('anvil_setStorageAt', [TAC, '0x' + K.hex(keccak_256(Buffer.from(buyer.address.slice(2) + '0000000000000000' + '87a211a2', 'hex'))), '0x' + K.word(1000n * E18)]);
   must('the buyer holds 1000 TAC', (await tacOf(buyer.address)) === 1000n * E18);
-  const [to1, to2, to3] = [1, 2, 3].map((n) => K.mkWallet(`shopsf-to${n}-` + Date.now()).address);
+  const [to1, to2, to3, to4] = [1, 2, 3, 4].map((n) => K.mkWallet(`shopsf-to${n}-` + Date.now()).address);
 
   // ── the order board (the API's code) and the relay (its solver class) ──
   const memKv = () => { const m = new Map(); return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };
@@ -111,7 +112,7 @@ try {
   const shopCall = (x, f) => ({ address: R.isRoyaltyShop(x) ? SHOP : C.CARDS_SHOP, abi: R.shopAbi(x), ...f(x) });
   const simulate = async (x, f) => { const base = { ...shopCall(x, f), account: relayAcct }; await pub.simulateContract(base); return (await pub.estimateContractGas(base)) * 12n / 10n; };
   const boxOf = async (order) => addr(await fx.call(SHOP, C.boxOfData(order)));
-  const sentByRelay = [], dropped = [];
+  const sentByRelay = [], dropped = [], looked = [];
   let rule = 'earlier';   // what takes an order off the board: the API's earlier rule, or the one in this branch
   const solver = R.makeShopSolver({
     listOrders: () => board.list(50),
@@ -130,6 +131,7 @@ try {
       const finished = rule === 'earlier'
         ? held === 0n && (C.decodeBool(await fx.call(SHOP, C.doneData(x.order.listing))) === true || now > Number(x.order.deadline))
         : orderFinished({ empty: held === 0n, collected: (await fx.rpc('eth_getCode', [box, 'latest'])) !== '0x', deadline: x.order.deadline }, now);
+      looked.push({ recipient: x.order.recipient, held, finished, rule });
       if (finished) { await board.remove(x.id); dropped.push({ recipient: x.order.recipient, held, rule }); out(`[${el()}]   board: order dropped by the ${rule} rule, box holding ${Number(held) / 1e18} TAC`); }
     },
     boxHolds: async (x) => tacOf(await boxOf(x.order)),
@@ -186,6 +188,8 @@ try {
   await fx.advance(1300); await S.skew(1300);
   await until('the balance', async () => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); return /\b(29\d|300)\b/.test(await txt('#sfc-bal')); }, 90000, 3000);
   out(`[${el()}] deposited; balance line: ${await txt('#sfc-bal')}`);
+  await page.click('[data-tab="receive"]');
+  const pageEnds = await until('the address on the Starfish page', async () => (await txt('#sfc-id .t2-check b')) || null, 30000, 500);
 
   // ── from here the shop page; its private route has no relays to reach, so it fetches plainly ──
   await ctx.route((u) => u.pathname === '/private-route.js' && !u.search.includes('real=1'), (route) => route.fulfill({ status: 200, headers: { 'content-type': 'text/javascript' },
@@ -194,8 +198,9 @@ try {
   const relayLoop = (async () => { while (solving) { try { await solver.pass(); } catch (e) { out('relay loop:', String(e.message || e).slice(0, 200)); } await sleep(2000); } })();
 
   // opens a card's page, picks Starfish, fills the address and presses Pay; returns once the page says the payment is under way, or says why not
-  const buy = async (card, to, shot) => {
+  const buy = async (card, to, shot, { forget = false } = {}) => {
     await page.goto(`${base}/shop/?buy=${card.tokenId}#zombi/${card.tokenId}`);
+    if (forget) await page.evaluate(() => import('/starfish/wallet/remember.js').then((m) => m.forget()));   // as on a device that never opened Starfish
     const open = `button[data-pick="${card.id}"][data-with="private"]`;
     await page.waitForSelector(open, { timeout: 180000 }); await page.click(open);
     await page.waitForSelector('#buyform input[value="starfish"]', { state: 'attached', timeout: 30000 });
@@ -212,21 +217,26 @@ try {
       const note = await txt('#cnote'), banner = await txt('#bought');
       if (!shown && /Making the proof/.test(note)) { shown = true; out(`[${el()}]   stepper: ${await txt('#cstep')}`); await page.screenshot({ path: `${SHOTS}/${shot}-2-proving.png` }); }
       if (/Paying for|Paid for|Yours:|no longer for sale|Looking for your payment/.test(banner)) return { banner };
-      if (await page.$('#cnote.bad')) return { error: note };
+      // read in one go: the note turns to its error between two reads
+      const bad = await page.evaluate(() => document.querySelector('#cnote.bad')?.textContent || '');
+      if (bad.trim()) return { error: bad.replace(/\s+/g, ' ').trim() };
       return null;
     }, 420000, 1000, async () => `note: ${await txt('#cnote')} | step: ${await txt('#cstep .on')}`);
     out(`[${el()}] asked: ${S.dialogs.join(' || ') || '(nothing)'}`);
-    must('the page sent the payment', !!state?.banner, state?.error || state?.banner || 'no word from the page');
-    out(`[${el()}] banner: ${state.banner}`);
-    await page.screenshot({ path: `${SHOTS}/${shot}-3-sent.png` });
-    return state.banner;
+    if (state?.banner) { out(`[${el()}] banner: ${state.banner}`); await page.screenshot({ path: `${SHOTS}/${shot}-3-sent.png` }); }
+    return state || {};
   };
+  const sent = async (...a) => { const r = await buy(...a); must('the page sent the payment', !!r.banner, r.banner ? '' : r.error || 'no word from the page'); return r.banner; };
+  // which Starfish wallet the sheet says pays: the last 8 characters of its address, as the Starfish page shows them under "Check"
+  const from = () => (S.dialogs.join(' ').match(/Paid from: the Starfish wallet of \S+ \(address ends ([0-9a-f]{4} [0-9a-f]{4})\)/) || [])[1];
   const paidIn = async (box) => (await fx.rpc('eth_getLogs', [{ address: TAC, fromBlock: q(K.FORK_BLOCK + 1), toBlock: 'latest', topics: [TRANSFER, null, '0x' + K.word(box)] }])).map((l) => num(l.data));
   const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem('tacit-shop-starfish') || '[]').map((r) => ({ sent: r.sent, unsure: !!r.unsure, to: r.to })));
 
   // ── buy 1: it arrives ──
   const sellerBefore = await tacOf(seller.address);
-  await buy(cards[0], to1, 'sf-buy1');
+  await sent(cards[0], to1, 'sf-buy1');
+  const starfishWallet = from();
+  check('the sheet names the wallet the Starfish page shows', !!pageEnds && starfishWallet === pageEnds, `${starfishWallet} on the sheet, ${pageEnds} on the Starfish page`);
   check('the sheet named the price, the address and the fee', /Pay 100 TAC from Starfish\./.test(S.dialogs.join(' ')) && S.dialogs.join(' ').includes(to1) && /Starfish fee: about [\d.]+ TAC/.test(S.dialogs.join(' ')));
   check('the address holds the card', !!(await until('the card', async () => same(await ownerOf(cards[0].tokenId), to1), 240000, 2000, async () => `banner: ${await txt('#bought')}`)), await ownerOf(cards[0].tokenId));
   check('the page says it is theirs', !!(await until('the page to see it', async () => /Yours:/.test(await txt('#bought')), 90000)), await txt('#bought'));
@@ -243,15 +253,17 @@ try {
   const pull = (card, to) => async (entry) => {
     if (!same(entry.order.recipient, to) || pulled.has(to)) return;     // once: the page may post the same order again
     pulled.add(to); await send(seller.address, SHOP, C.cancelData(card.listing)); out(`[${el()}]   the seller took Zombi #${card.tokenId} off sale`);
+    // the board answers only once the relay has looked at the empty order, so it has had its chance to drop it before the money can land
+    await until('the relay to look at the order', async () => looked.some((l) => same(l.recipient, to)), 30000, 300);
   };
   const paidBack = (to) => until('the refund', async () => (await tacOf(to)) === PRICE, 300000, 2000, async () => `banner: ${await txt('#bought')}`);
   const refunded = (to) => sentByRelay.some((s) => s.kind === 'refund' && same(s.recipient, to));
-  const dismiss = async () => { await page.click('[data-sfdismiss]'); await page.waitForTimeout(1000); check('Dismiss clears it', (await kept()).length === 0 && !/paid back/.test(await txt('#bought')), await txt('#bought')); };
+  const dismiss = async (sel) => { await page.click(sel); await page.waitForTimeout(1000); check('Dismiss clears it', (await kept()).length === 0 && !/paid back/.test(await txt('#bought')), await txt('#bought')); };
 
   // ── buy 2: the earlier rule drops the order while its box is empty; the page, reloaded, posts it again once the money is in ──
   await fx.advance(1300); await S.skew(1300);
   onPost = pull(cards[1], to2);
-  await buy(cards[1], to2, 'sf-buy2');
+  await sent(cards[1], to2, 'sf-buy2');
   out(`[${el()}] kept on this device: ${JSON.stringify(await kept())}`);
   await page.reload();
   check('after a reload the order is still watched', !!(await until('the banner after a reload', async () => (await txt('#bought')) || null, 60000)), await txt('#bought'));
@@ -259,15 +271,18 @@ try {
   check('the order had been dropped with its box empty, and the page posted it again', dropped.some((d) => same(d.recipient, to2) && d.held === 0n) && posts.filter((r) => same(r, to2)).length >= 2, `${posts.filter((r) => same(r, to2)).length} posts`);
   check('the relay paid it back', refunded(to2));
   check('the page says it was paid back', !!(await until('the page to see it', async () => /Your TAC was paid back/.test(await txt('#bought')), 90000)), await txt('#bought'));
+  check('the open card view says so too', !!(await until('the card view', async () => /Your TAC was paid back/.test(await txt('.cm-sale')), 30000)), await txt('.cm-sale'));
   await page.screenshot({ path: `${SHOTS}/sf-buy2-4-returned.png` });
   check('the card stayed with the seller', same(await ownerOf(cards[1].tokenId), seller.address));
-  await dismiss();
+  await dismiss('.cm-sale [data-sfdismiss]');
 
   // ── buy 3: this branch's rule, and nobody watching: the page is closed once the payment is sent ──
   rule = 'fixed';
   await fx.advance(1300); await S.skew(1300);
   onPost = pull(cards[2], to3);
-  await buy(cards[2], to3, 'sf-buy3');
+  const signs = S.signs.length;
+  await sent(cards[2], to3, 'sf-buy3', { forget: true });
+  check('with nothing kept, the shop had the wallet sign for Starfish, and opened the same one', S.signs.length > signs && from() === starfishWallet, `${S.signs.length - signs} signatures, ${from()}`);
   await page.goto('about:blank');
   check('with the page closed, the address got the price back', !!(await until('the refund', async () => (await tacOf(to3)) === PRICE, 240000, 2000)), `${Number(await tacOf(to3)) / 1e18} TAC`);
   check('the order stayed on the board until its box was taken from', !dropped.some((d) => same(d.recipient, to3) && d.held === 0n && d.rule === 'fixed' && !refunded(to3)) && posts.filter((r) => same(r, to3)).length === 1 && refunded(to3), `${posts.filter((r) => same(r, to3)).length} post`);
@@ -275,7 +290,17 @@ try {
   await page.goto(`${base}/shop/?later#zombi/${cards[2].tokenId}`);
   check('on the next visit the page says it was paid back', !!(await until('the banner', async () => /Your TAC was paid back/.test(await txt('#bought')), 120000)), await txt('#bought'));
   await page.screenshot({ path: `${SHOTS}/sf-buy3-4-returned.png` });
-  await dismiss();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  await dismiss('#bought [data-sfdismiss]');
+
+  // ── press 4: what is left cannot cover another card ──
+  onPost = async () => {};
+  await fx.advance(1300); await S.skew(1300);
+  const before = posts.length, poor = await buy(cards[3], to4, 'sf-buy4');
+  check('the page says the wallet holds too little, and nothing was sent', /The Starfish wallet of 0x[0-9a-f]{4}…[0-9a-f]{4} holds [\d.]+ TAC\. This card takes 100 TAC/i.test(poor.error || '') && posts.length === before && !S.dialogs.length, poor.error || poor.banner);
+  await page.screenshot({ path: `${SHOTS}/sf-buy4-short.png` });
+  await page.click('#cnote [data-sfswitch]');
+  check('another account can be asked for', !!(await until('the note', async () => /Switch your wallet to the account/.test(await txt('#cnote')), 30000)), await txt('#cnote'));
   solving = false; await relayLoop;
 
   out('page errors', S.errors, '| csp', S.csp, '| hosts refused', [...S.blocked.entries()]);
