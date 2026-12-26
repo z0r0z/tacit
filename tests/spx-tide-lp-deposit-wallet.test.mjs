@@ -259,6 +259,18 @@ test('what the page\'s own wallet hooks say, in their own plain words, reaches t
   await assert.rejects(run(2000n), (e) => !e.dropped && /cannot tell whether the deposit was sent/.test(e.message) && !/[{}]|JSON|nothing was sent/i.test(e.message));
 });
 
+test('LP cancellations without a wallet code clear the saved spend unless submission is uncertain', async () => {
+  const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
+  for (const message of ['Request rejected', 'Request was rejected', 'Transaction cancelled', 'Transaction declined', 'Cancelled in your wallet.']) {
+    reset(); T.configure({ sendTx: async () => { throw new Error(message); } });
+    await assert.rejects(run(2000n), (e) => e.dropped === true && /cancelled the deposit/.test(e.message), message);
+    assert.equal(kept(), 0, message);
+  }
+  reset(); T.configure({ sendTx: async () => { throw new Error('Request cancelled after timeout'); } });
+  await assert.rejects(run(2000n), (e) => !e.dropped && /cannot tell whether/.test(e.message));
+  assert.equal(kept(), 1);
+});
+
 test('a wallet that times out or drops the connection may still send: the saved spend is kept and the reader is told to check, never that nothing was sent', async () => {
   const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
   for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), new Error('Unexpected provider response'), Object.assign(new Error('Internal JSON-RPC error.'), { code: -32603 }), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
