@@ -150,7 +150,7 @@
 //   hxout    the landing card's Bitcoin tab, going out: the assets it offers follow the two settings, TAC is quoted at its relay floor and
 //            limits, its button opens the TAC sheet's To Bitcoin side with the amount, and a key short of private TAC is sent to make some
 //   hxlink   the same button with no key open: the Bridge tab asks for one, still addressed as the way out, and opens on that side with the amount
-//   fmchips  the farms under the rewards line: the public pool and each private pool as a pair and its APR, best first, the row's height kept so the hero never moves, a press opening the Earn tab on that pool (the same APR in its row), and between reward periods only the public pool is left
+//   fmchips  TAC's rows under the story: each place TAC can be put, with what it pays there and a link to it; the hero does not move when they arrive, and nothing scrolls sideways
 //   hxways  the card's Shield by what is held: each source lists its own ways, the chain picker shows for the ETH-only pools alone,
 //            payments ETH goes to its own chain's Deposit form with the amount, Borrow hands its BTC to the lock form
 //   activity relayed jobs (dispatched as tacit:job, as the relay client does) move Queued → Proving → Done or Failed, with
@@ -605,10 +605,12 @@ const walletMethod = async (p, method) => {
   if (method === 'eth' || method === 'btc') {
     await p.waitForSelector(`#ws-connect, #wallet-body [data-in="${method}"]`, { state: 'attached' });
     if (await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other');
-    const connect = await p.$('#ws-entry:not([hidden]) #ws-connect');
+    // (a wallet this browser has is on the first screen; any other is behind the second)
+    const direct = await p.$(`#ws-entry:not([hidden]) [data-in="${method}"]`);
+    const connect = direct ? null : await p.$('#ws-entry:not([hidden]) #ws-connect');
     if (connect) await connect.click();
   }
-  await p.click(`#wallet-body [data-in="${method}"]`);
+  await p.click(`#wallet-body [data-in="${method}"] >> visible=true`);
 };
 const ethIn = async (p) => {
   await p.evaluate(() => { location.hash = ''; location.hash = '#wallet'; });
@@ -845,13 +847,13 @@ await step('farmback', async () => {
     if (r.errors.length) { fails++; console.log('FAIL farmback page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   } finally { await r.browser.close(); }
 });
-// The front page has no quick-start chips for a visitor with nothing held: the farms stand under the card on their own.
+// The front page has no quick-start chips for a visitor with nothing held.
 await step('hints', async () => {
   const r = await openPage({ account: A0, key: K0 }), p = r.page;
   try {
     await p.goto(r.url);
     await p.waitForSelector('#fms a', { timeout: 60000 });
-    ok(await p.evaluate(() => { const h = document.querySelector('#hints'); return !h || h.hidden || !h.querySelector('.hint:not(.own)'); }), 'hints: no quick-start chips with nothing held, only the farms');
+    ok(await p.evaluate(() => { const h = document.querySelector('#hints'); return !h || h.hidden || !h.querySelector('.hint:not(.own)'); }), 'hints: no quick-start chips with nothing held');
   } finally { await r.browser.close(); }
 });
 
@@ -910,7 +912,7 @@ await step('flowpanel', async () => {
     await r.ctx.route(/^https:\/\/(mempool\.space|blockstream\.info)\/api\/blocks\/tip\/height/, (route) => route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: '969200' }));
     try {
       // the front page no longer carries the picture; it is on the stats page (`#c-flow`), which mounts it as it loads
-      await r.page.goto(`${new URL(r.url).origin}/weld/stats/`);
+      await r.page.goto(`${new URL(r.url).origin}/stats/`);
       await r.page.waitForSelector('#c-flow', { state: 'attached' });
       await r.page.locator('#c-flow').scrollIntoViewIfNeeded();
       await until(r.page, () => /proven to block/.test(document.querySelector('#c-flow .fl-foot')?.textContent || ''), null, 30000);
@@ -3241,7 +3243,7 @@ await step('keys', async () => {
   await r.page.goto(r.url + '#wallet');
   await r.page.waitForSelector('#ws-connect');
   const first = await r.page.evaluate(() => ({ chip: document.querySelector('#wallet-label').textContent, connect: document.querySelector('#ws-connect')?.textContent }));
-  ok(first.chip === 'Sign in' && /Connect a wallet/.test(first.connect), 'keys: the first visit offers to connect a wallet');
+  ok(first.chip === 'Sign in' && /Other wallets|Connect a wallet/.test(first.connect), 'keys: the first visit offers to connect a wallet');
   await walletMethod(r.page, 'eth');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   const txt = await shown(r.page);
@@ -7402,7 +7404,7 @@ await step('stats', async () => {
   // A card as "key | value | context".
   const card = async (k) => (await r.page.$$eval('.card', (cs) => cs.map((c) => ['.k', '.v', '.m'].map((x) => c.querySelector(x).textContent.replace(/\s+/g, ' ').trim()).join(' | ')))).find((t) => t.startsWith(k + ' |')) || '';
   try {
-    await r.page.goto(r.url + 'weld/stats/');
+    await r.page.goto(r.url + 'stats/');
     await until(r.page, () => /^As of /.test(document.querySelector('#asof')?.textContent || '') && !/updating/.test(document.querySelector('#asof')?.textContent || ''), null, 120000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | asof: ${await text(r.page, '#asof')} | errors: ${r.errors.slice(0, 2).join(' | ')}`); });
     ok(!/some figures/.test(await text(r.page, '#asof')), `stats: every part read (${await text(r.page, '#asof')})`);
@@ -7473,7 +7475,7 @@ await step('stats', async () => {
     await r.page.reload();
     await settled();
     ok(hits.length === n && logReads.length === nLogs && /^Transacted \| 2ETH/.test(await card('Transacted')), `stats: a second visit within the quarter hour shows the last reading and reads nothing (${hits.length - n} explorer, ${logReads.length - nLogs} log reads)`);
-    await r.page.goto(r.url + 'weld/stats/?fresh');
+    await r.page.goto(r.url + 'stats/?fresh');
     await settled();
     const fresh = hits.slice(n);
     ok(fresh.length === 2 && fresh.every((q) => Number(new URLSearchParams(q.split('?')[1]).get('startblock')) > 0) && /^Transacted \| 2ETH \| 4 deposits/.test(await card('Transacted')),
@@ -7484,7 +7486,7 @@ await step('stats', async () => {
     snapshot = JSON.stringify(kept);
     await r.page.evaluate(() => localStorage.clear());
     const before = [hits.length, logReads.length];
-    await r.page.goto(r.url + 'weld/stats/');
+    await r.page.goto(r.url + 'stats/');
     await settled();
     // The shared reading puts the Tacit pool at 9 ETH; the device pools' 0.5 sit beside it, as they do in every reading.
     ok(/^Transacted \| 9\.5ETH/.test(await card('Transacted')) && hits.length === before[0] && logReads.length === before[1],
@@ -11389,39 +11391,25 @@ await step('tradelinks', async () => {
   }
 });
 
-// The farms under the rewards line: the public pool and each private pool the Earn tab offers, as its pair and its APR, best first. The row keeps its
-// height (the hero does not move when the farms arrive), scrolls instead of widening the page on a phone, and a press opens the Earn tab on that
-// pool with the same APR in its row. Between reward periods only the public pool is left.
+// TAC's rows under the story: what TAC pays in each place it can be put, each a link to that place. Starfish and the Tide Pool are always there, and say what pays them until
+// their figure is read; the farm and the V1 chain are left out until theirs is. Nothing above moves when they arrive, and on a phone the page does not scroll sideways.
 await step('fmchips', async () => {
-  const read = (p) => p.evaluate(() => ({
-    chips: [...document.querySelectorAll('#fms a')].map((a) => ({ apr: Number(a.querySelector('b').textContent.replace(/[,%+]/g, '')), icons: [...a.querySelectorAll('use')].map((u) => u.getAttribute('href')).join(), hx: a.dataset.hx, href: a.getAttribute('href') })),
-    top: document.querySelector('.hero').getBoundingClientRect().top, h: document.querySelector('#fms').getBoundingClientRect().height, scroll: document.documentElement.scrollWidth > innerWidth + 1,
-  }));
+  const PLACES = { '/starfish/?asset=tac': 'In Starfish', '/tac/tide/': 'In the Tide Pool, with ETH', '/farm/': 'In the farm, with ETH', '/tac/#private': 'On the V1 chain' };
   for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 360, height: 740 }]]) {
     const r = await openPage({ account: A0, key: K0, viewport });
     const p = r.page;
     try {
       await p.goto(r.url);
-      await p.waitForSelector('#hx-body .hx-h');
+      await p.waitForSelector('.hero');
       const top0 = await p.$eval('.hero', (e) => e.getBoundingClientRect().top);
       await p.waitForFunction(() => document.querySelector('#fms.on'), null, { timeout: 120000 });
-      const s = await read(p), pub = s.chips.find((c) => c.href === '/farm/#tac-eth');
-      ok(s.chips.length >= 2 && !!pub && pub.icons === '#tk-tac,#tk-eth' && s.chips.every((c) => c.apr > 0 && c.icons.split(',').length === 2), `fmchips (${name}): the public pool and the private pools, each a pair of marks and its APR (${s.chips.map((c) => `${c.hx.slice(11)} ${c.apr}%`).join(', ')})`);
-      ok(s.chips.every((c, i) => i === 0 || s.chips[i - 1].apr >= c.apr), `fmchips (${name}): best APR first`);
-      ok(s.chips.every((c) => /^\/farm\/#[a-z0-9]+(-[a-z0-9]+)+$/.test(c.href) && !c.hx), `fmchips (${name}): each opens its farm on the farm page, the one place to farm (${s.chips.map((c) => c.href).join(' ')})`);
-      ok(Math.abs(s.top - top0) < 1 && s.h >= 24 && !s.scroll, `fmchips (${name}): the row was already there, so the hero did not move (${Math.round(s.top - top0)}px), and the page does not scroll sideways`);
+      const s = await p.evaluate(() => ({ rows: [...document.querySelectorAll('#fms a')].map((a) => ({ name: a.querySelector('span').textContent, fig: a.querySelector('b').textContent, href: a.getAttribute('href') })),
+        top: document.querySelector('.hero').getBoundingClientRect().top, scroll: document.documentElement.scrollWidth > innerWidth + 1 }));
+      ok(s.rows.length >= 2 && s.rows.every((x) => PLACES[x.href] === x.name && /\d|^(pool|swap) fees$/.test(x.fig)), `fmchips (${name}): each place TAC can be put, with what it pays there and a link to it (${s.rows.map((x) => `${x.name}: ${x.fig}`).join(', ')})`);
+      ok(Math.abs(s.top - top0) < 1 && !s.scroll, `fmchips (${name}): the hero did not move (${Math.round(s.top - top0)}px), and the page does not scroll sideways`);
       if (r.errors.length) { fails++; console.log('FAIL fmchips page errors: ' + r.errors.slice(0, 3).join(' | ')); }
     } finally { await r.browser.close(); }
   }
-  const r = await openPage({ account: A0, key: K0 });
-  await r.page.route(/^https:\/\/api\.tacit\.finance\/farm\/program/, async (route) => { try { const res = await route.fetch(); const j = await res.json(); j.epoch = { ...(j.epoch || {}), active: false }; await route.fulfill({ response: res, json: j }); } catch { } });   // a read still out as the page closes is let go
-  try {
-    await r.page.goto(r.url);
-    await r.page.waitForFunction(() => document.querySelector('#fms.on'), null, { timeout: 120000 });
-    const s = await read(r.page);
-    ok(s.chips.length === 1 && s.chips[0].hx === 'earn:ether:public', `fmchips: between reward periods only the public pool is left (${s.chips.map((c) => c.hx).join()})`);
-    if (r.errors.length) { fails++; console.log('FAIL fmchips page errors: ' + r.errors.slice(0, 3).join(' | ')); }
-  } finally { await r.page.unrouteAll({ behavior: 'ignoreErrors' }); await r.browser.close(); }          // a poll's fetch may still be in flight
 });
 
 // The card's Shield by what is held: each source has its own ways (a way that moves ETH into the Tacit pool needs Ethereum, so a pool on

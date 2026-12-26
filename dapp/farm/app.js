@@ -2,11 +2,11 @@
 // The pool is the Precision pool's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): ETH and TAC go into the pool, its shares land in the wallet, and season 2's
 // points program pays the wallet for holding them, so nothing is staked and nothing is claimed. Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so the
 // APR is the same on each.
-import { makeConnect } from '/trade/connect.js?cb=19feee56';
-import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=9c8b4133';
+import { makeConnect } from '/trade/connect.js?cb=80d09761';
+import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
-import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=fb6ec72f';
+import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=e6c499d7';
 import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=22946704';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
@@ -124,7 +124,7 @@ function paint() {
 // ── the form: the Precision pool's own, with amounts a press away under its ETH field ──
 function mountPublic() {
   if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=24f0dba5'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=bbe5b8d1'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');

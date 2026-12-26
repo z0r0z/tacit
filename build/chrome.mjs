@@ -18,7 +18,7 @@ import { join } from 'node:path';
 export const CHROME_PAGES = {
   'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'trade/tac/orders/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
-  'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
+  'build/index.html': '', 'etch/index.html': 'etch', 'stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
@@ -124,11 +124,10 @@ const OUT = [
   ['build', 'Build', '/build/', 'Build'],
   ['lock', 'Security', 'https://github.com/src-company/tacit/blob/main/SECURITY.md', 'Security'],
   ['github', 'Source', 'https://github.com/src-company/tacit', 'Source'],
-  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC', 'Contract'],
-  ['stats', 'Stats', '/weld/stats/', 'Stats'],
-  ['nodes', 'Nodes', '/nodes/'],
+  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282', 'Contract'],
+  ['stats', 'Stats', '/stats/', 'Stats'],
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
-  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-pay'],
+  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];
@@ -154,7 +153,12 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
-export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+// `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
+// and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
+// their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
+export const headHtml = (dapp, inline = false, early = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+// a page whose own head already settles the side menu's place before the first paint
+const SAYS_SIDE = /<script[^>]+src="\/front-route\.js[^"]*"|dataset\.side\s*=/;
 
 // The pages that are a section's view by their path alone, and the view. The view's mark (<html data-sec>) and the section's head (the name, its
 // line, the tabs, the view's own line) are stamped into these, so the page is cut to the view and the head is there from the first paint:
@@ -192,7 +196,8 @@ export function chromePage(text, rel, dapp) {
   for (const name of ['nav', 'foot', 'head']) if (!BLOCK(name).test(out)) throw new Error(`${rel} has no chrome:${name} markers`);
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
-  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params))));
+  const early = !SAYS_SIDE.test(out.replace(BLOCK('head'), ''));
+  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early)));
   out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
     ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;

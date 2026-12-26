@@ -1,6 +1,6 @@
 // The wallet's own tacit2 address (dapp/starfish/wallet/tacit2-id.js): on the Receive tab of /starfish/ (card.js) and under the balances of /starfish/wallet/
 // (page.js). Shown only once the wallet is open, under the name of the deployment its checksum binds (the Starfish beta, or the Tide Pool for a wallet set
-// up as the SPX page sets one up), with the wallet's own short form; Copy gives the whole address; nothing is sent and nothing is stored to show it.
+// up as the SPX page sets one up), showing the whole address, which Copy copies; nothing is sent and nothing is stored to show it.
 // Real card.js, page.js and their markup in jsdom, the real Starfish wallet module and its wasm. The Ethereum wallet is a stub EIP-1193 provider that signs
 // with a test key; Ethereum and the node are a stub fetch that answers every read with zeros and records every request.
 //   node --test tests/starfish-tacit2-address.test.mjs
@@ -122,7 +122,7 @@ test('closed: the Receive tab shows no tacit2 address and no inbox line, and not
   assert.equal(roots.length, 0);
 });
 
-test('open: Receive shows "Your Tacit2 address" for Starfish beta, the wallet\'s own short form, its check, and the one line each', async (t) => {
+test('open: Receive shows "Your Tacit2 address" for Starfish beta, the whole address, its check, and the one line each', async (t) => {
   $('sfc-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
   await eventually(() => assert.equal($('sfc-id').hidden, false, `the card says: ${$('sfc-say').textContent}`));
   assert.ok(signed.length >= 1 && signed.every((m) => /^Tacit v2 wallet/.test(m)), 'the wallet\'s own message opened it (how many times it is asked is evm-wallet.js deriveV2Root\'s)');
@@ -132,7 +132,7 @@ test('open: Receive shows "Your Tacit2 address" for Starfish beta, the wallet\'s
   const box = $('sfc-id');
   assert.equal(box.querySelector('h3').firstChild.textContent.trim(), 'Your Tacit2 address');
   assert.equal(box.querySelector('.t2-net').textContent, 'Starfish beta');
-  assert.equal(box.querySelector('.t2-short').textContent, short, 'the short form shown is the wallet\'s shortAddress()');
+  assert.equal(box.querySelector('.t2-full').textContent, address, 'the whole address is shown: the short form cannot be paid unless a node holds this one');
   assert.match(short, /^tacit2:[0-9a-f]{64}$/);
   assert.ok(wasmJs.shortAddressMatches(short, address), 'and it is the whole address\'s');
   assert.equal(box.querySelector('.t2-check b').textContent, `${address.slice(-8, -4)} ${address.slice(-4)}`, 'the check is the whole address\'s last 8 characters');
@@ -142,7 +142,7 @@ test('open: Receive shows "Your Tacit2 address" for Starfish beta, the wallet\'s
   assert.equal($('sfc-go').textContent, 'Show my address', 'the inbox is still offered, as before');
   assert.equal($('sfc-wei').hidden, false, 'and the .wei name below it, as before');
   const tile = $('sfc-tile');
-  t.diagnostic(`Receive tab, wallet open:\n[${$('sfc-amt-label').textContent} | ${$('sfc-recv').textContent} | ${$('sfc-unit').textContent}]\n${$('sfc-inbox').textContent}\n[${$('sfc-go').textContent}]\n${$('sfc-line').textContent}\n---\n${text(box.querySelector('h3'))}\n${box.querySelector('.t2-short').textContent}\n${text(box.querySelector('.t2-row'))}\n${box.querySelector('.t2-note').textContent}\n---\n${text($('sfc-wei').querySelector('h3'))} [${$('sfc-name').placeholder}] [${$('sfc-name-go').textContent}]\n${$('sfc-wei').querySelector('small').textContent}`);
+  t.diagnostic(`Receive tab, wallet open:\n[${$('sfc-word').textContent} | ${document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset}]\n${$('sfc-inbox').textContent}\n[${$('sfc-go').textContent}]\n${$('sfc-line').textContent}\n---\n${text(box.querySelector('h3'))}\n${box.querySelector('.t2-full').textContent.slice(0, 40)}\n${text(box.querySelector('.t2-row'))}\n${box.querySelector('.t2-note').textContent}\n---\n${text($('sfc-wei').querySelector('h3'))} [${$('sfc-name').placeholder}] [${$('sfc-name-go').textContent}]\n${$('sfc-wei').querySelector('small').textContent}`);
   assert.ok(tile);
 });
 
@@ -221,7 +221,7 @@ test('the deployment label: the beta\'s address is labelled Starfish beta and ne
   id.paintTacit2(host, tide, TIDE_POOL, { note: 'x' });
   await eventually(() => assert.equal(host.hidden, false));
   assert.equal(host.querySelector('.t2-net').textContent, 'Tide Pool');
-  assert.equal(host.querySelector('.t2-short').textContent, onTide.short);
+  assert.equal(host.querySelector('.t2-full').textContent, onTide.address);
   const wrong = document.createElement('div');
   document.body.append(wrong);
   id.paintTacit2(wrong, tide, BETA, { note: 'x' });
@@ -257,7 +257,7 @@ test('the wallet page: no Receive view, so the address shows under the balances 
   const w = globalThis.__tacitV2Wallet.forRoot(roots.at(-1)), short = await w.shortAddress(), address = await w.address();
   assert.equal(address, beta.address, 'the same account opens the same beta address on both pages');
   assert.equal($('tacit2').querySelector('.t2-net').textContent, 'Starfish beta');
-  assert.equal($('tacit2').querySelector('.t2-short').textContent, short);
+  assert.equal($('tacit2').querySelector('.t2-full').textContent, address);
   const note = $('tacit2').querySelector('.t2-note');
   assert.equal(note.textContent, 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment. From any wallet or exchange: use Receive on the Starfish page.');
   assert.equal(note.querySelector('a').getAttribute('href'), '/starfish/');
@@ -267,7 +267,7 @@ test('the wallet page: no Receive view, so the address shows under the balances 
   assert.equal(copied.at(-1), address);
   assert.deepEqual(carries(sent.slice(n), [address, short, address.slice(-8)]), [], 'no request named it');
   assert.deepEqual(stored.slice(s).filter((x) => [address, short, address.slice(-8)].some((n) => x.toLowerCase().includes(n.replace(/^tacit2:/, '')))), [], 'nothing of it stored');
-  t.diagnostic(`Wallet page, open:\n${text($('tacit2').querySelector('h3'))}\n${$('tacit2').querySelector('.t2-short').textContent}\n${text($('tacit2').querySelector('.t2-row'))}\n${note.textContent}`);
+  t.diagnostic(`Wallet page, open:\n${text($('tacit2').querySelector('h3'))}\n${$('tacit2').querySelector('.t2-full').textContent.slice(0, 40)}…\n${text($('tacit2').querySelector('.t2-row'))}\n${note.textContent}`);
 });
 
 after(() => setTimeout(() => process.exit(), 500));   // the card's timers would keep the process alive; the exit code is the runner's

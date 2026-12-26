@@ -1,8 +1,8 @@
 // The farms on /assets/: where liquidity earns TAC, a tile each with the APR it pays now, and on each asset's row a link to the best farm that pairs it. The TAC/ETH farm
 // and the private pools' farms are read as the rewards page reads them (trade/farm-read.js). A tile, and an asset's farm link, go where that farm is joined: the front
 // page's Earn card, on that pool.
-import { ethCall, api, $ } from '/trade/util.js?cb=9c8b4133';
-import { aprText, readPrecision, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
+import { ethCall, api, $ } from '/trade/util.js?cb=d4b2bf29';
+import { aprText, readPrecision, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
 
 const joinAt = (pid) => `/#card=earn:ether:${pid == null ? 'public' : `p${pid}`}`;
 const perDay = (n) => `APR · ${Math.round(n).toLocaleString('en-US')} TAC a day`;

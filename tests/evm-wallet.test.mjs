@@ -467,4 +467,106 @@ ok('a locked wallet that opened this account before is the one asked to connect,
   ok('a missing wallet row does not change the active provider', picker.provider() === two.provider);
 }
 
+// ---- a sign-in for one account while the wallet is on another ----
+// A wallet holding several accounts. It shows the site the ones in `shown` (the one it has in front first), signs as the account it is asked for when it
+// holds it (or as `signAs`, for a wallet that signs as the one in front whatever was asked), and its own account chooser (wallet_requestPermissions) does
+// what `chooser` says, or is refused when there is none.
+function manyWallet(name, privs) {
+  const keys = privs.map((h) => { const priv = hexToBytes(h); return { priv, addr: '0x' + bytesToHex(keccak_256(secp.getPublicKey(priv, false).slice(1)).slice(12)) }; });
+  const on = {}, w = { calls: [], shown: [keys[0].addr], chooser: null, signedAs: [], signAs: null, keys };
+  w.provider = {
+    async request({ method, params }) {
+      w.calls.push(method);
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [...w.shown];
+      if (method === 'eth_getCode') return '0x';
+      if (method === 'wallet_requestPermissions') { if (!w.chooser) throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); await w.chooser(); return [{ parentCapability: 'eth_accounts' }]; }
+      if (method === 'personal_sign') {
+        const k = w.signAs || keys.find((x) => x.addr === String(params[1]).toLowerCase());
+        if (!k) throw new Error('that account is not in this wallet');
+        w.signedAs.push(k.addr);
+        const m = hexToBytes(params[0].slice(2)), sig = secp.sign(keccak_256(new Uint8Array([...enc(`\x19Ethereum Signed Message:\n${m.length}`), ...m])), k.priv);
+        return '0x' + bytesToHex(sig.toCompactRawBytes()) + (27 + sig.recovery).toString(16);
+      }
+      throw new Error('unexpected ' + method);
+    },
+    on(ev, f) { (on[ev] ||= []).push(f); },
+    removeListener(ev, f) { on[ev] = (on[ev] || []).filter((x) => x !== f); },
+  };
+  w.show = (list, { quiet = false } = {}) => { w.shown = list; if (!quiet) for (const f of [...(on.accountsChanged || [])]) f([...list]); };
+  w.listening = () => (on.accountsChanged || []).length;
+  const detail = { info: { uuid: 'uuid-' + name, name, icon: '', rdns: 'test.' + name.toLowerCase() }, provider: w.provider };
+  window.addEventListener('eip6963:requestProvider', () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail })));
+  return w;
+}
+const fresh = () => makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+const bare = (a) => a.replace(/^0x/, ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+{
+  const M = manyWallet('Many', ['c1'.repeat(32), 'c2'.repeat(32), 'c3'.repeat(32)]), [a, b, c] = M.keys.map((k) => k.addr), uuid = 'uuid-Many';
+  // a wallet that shows the site both accounts, with the other one in front: the sign-in is for the one it was opened with, and takes it
+  M.show([b, a]);
+  const e1 = fresh(), steps = [];
+  const id = await e1.deriveIdentity({ uuid, expect: a, onStep: (x) => steps.push(x) });
+  ok('a wallet that shows the account a sign-in is for signs as it, whichever account it has in front', id.address === bare(a) && M.signedAs.every((x) => x === a) && !steps.includes('switch') && !M.calls.includes('wallet_requestPermissions'));
+  ok('a kept session answers as its account while the wallet still shows it, and as the one in front when nothing is expected', (await e1.holding({ expect: a })).address === bare(a) && (await e1.holding()).address === bare(b) && (await e1.holding({ expect: c })).address === bare(b));
+  const e1b = fresh(), back = await e1b.restore({ expect: a });
+  ok('the wallet used last comes back on the next page as the account a kept session was opened with', back?.address === bare(a) && (await fresh().restore())?.address === bare(b));
+
+  // a wallet that shows only the account it is on (one that is not the sign-in's): refused before it signs, with both accounts named
+  M.show([b]);
+  const e2 = fresh(), n0 = M.signedAs.length;
+  const refused = await e2.deriveIdentity({ uuid, expect: a }).then(() => null, (e) => e);
+  ok('a wallet on another account is refused before it signs, and the refusal names the account wanted and the one it is on',
+    refused && refused.message === `Switch your wallet to 0x${bare(a).slice(0, 4)}…${a.slice(-4)}, the account this Tacit wallet was opened with. It is on 0x${bare(b).slice(0, 4)}…${b.slice(-4)} now.`
+    && refused.wrongAccount.want === a && refused.wrongAccount.have === b && M.signedAs.length === n0);
+
+  // `follow`: the page is told both accounts, the wallet's own chooser is opened once, and the sign-in goes on by itself when the account is chosen there
+  M.show([b]); M.calls.length = 0;
+  M.chooser = async () => { await wait(20); M.show([a]); };
+  const e3 = fresh(), told = [], l0 = M.listening();
+  const id3 = await e3.deriveIdentity({ uuid, expect: a, follow: true, signal: new AbortController().signal, onStep: (x, i) => told.push([x, i]) });
+  const sw = told.filter(([x]) => x === 'switch');
+  ok('a wallet on another account is waited for: the page is told both accounts, the wallet\'s own chooser opens once, and the sign-in goes on once the account is chosen',
+    id3.address === bare(a) && id3.priv === id.priv && sw.length === 1 && sw[0][1].want === a && sw[0][1].have === b && M.calls.filter((m) => m === 'wallet_requestPermissions').length === 1
+    && told.findIndex(([x]) => x === 'switch') < told.findIndex(([x]) => x === 'sign') && M.listening() <= l0 + 1);
+
+  // no chooser (refused, or a wallet without one): switching in the wallet itself is heard; a wallet that tells nobody is found by asking again
+  M.chooser = null; M.show([b]);
+  const e4 = fresh(); setTimeout(() => M.show([a]), 40);
+  const id4 = await e4.deriveIdentity({ uuid, expect: a, follow: true });
+  M.show([b]);
+  const e5 = fresh(); setTimeout(() => M.show([a], { quiet: true }), 40);
+  const t5 = Date.now(), id5 = await e5.deriveIdentity({ uuid, expect: a, follow: true });
+  ok('a refused chooser changes nothing: an account switched in the wallet is heard, and a wallet that says nothing is found by asking it again', id4.address === bare(a) && id5.address === bare(a) && Date.now() - t5 < 4000);
+
+  // cancelled while it waits, with the wallet's chooser still open (a request to a wallet cannot be taken back): nothing is signed, nothing more is asked,
+  // and nothing keeps listening
+  M.show([b]); M.chooser = () => new Promise(() => {});
+  const e6 = fresh(), ac = new AbortController(), n6 = M.signedAs.length, l6 = M.listening();
+  const p6 = e6.deriveIdentity({ uuid, expect: a, follow: true, signal: ac.signal }).then(() => null, (e) => e);
+  await wait(60); ac.abort();
+  const stopped = await p6, asked6 = M.calls.length;
+  await wait(1700);
+  ok('cancelled while it waits for the account: nothing is signed, the wallet is asked nothing more, and nothing is left listening', stopped?.code === 4001 && stopped.cancelled === true && M.signedAs.length === n6 && M.calls.length === asked6 && M.listening() === l6);
+
+  // a wait with an end: a wallet that moves to a third account is said again, and when time is up it is refused naming the account it is on then
+  M.show([b]); M.chooser = null;
+  const e7 = fresh(), told7 = []; setTimeout(() => M.show([c]), 40);
+  const late = await e7.deriveIdentity({ uuid, expect: a, follow: 300, onStep: (x, i) => { if (x === 'switch') told7.push(i.have); } }).then(() => null, (e) => e);
+  ok('a wait that has an end says so as it would have without one, naming the account the wallet is on by then', late?.wrongAccount?.want === a && late.wrongAccount.have === c && told7.join() === [b, c].join() && /It is on 0x/.test(late.message));
+
+  // the v2 root takes the same way in
+  M.show([b]); M.chooser = async () => { M.show([a]); };
+  const e8 = fresh(), told8 = [];
+  const root = await e8.deriveV2Root({ uuid, pick: async () => uuid, expect: a, follow: true, onStep: (x) => told8.push(x) });
+  M.show([b]); M.chooser = null;
+  const noRoot = await fresh().deriveV2Root({ pick: async () => uuid, expect: a }).then(() => null, (e) => e);
+  ok('the v2 root waits for the account the same way, and refuses with both accounts named when it is not told to wait', root?.length === 32 && told8.includes('switch') && noRoot?.wrongAccount?.have === b);
+
+  // a wallet that shows the account but signs as the one it has in front: caught where the signature is checked, said in plain words
+  M.show([b, a]); M.signAs = M.keys[1];
+  const liar = await fresh().deriveIdentity({ uuid, expect: a }).then(() => null, (e) => e);
+  M.signAs = null;
+  ok('a signature from another account than the one asked for is refused, naming both', liar?.message === `Your wallet signed as 0x${bare(b).slice(0, 4)}…${b.slice(-4)}, not 0x${bare(a).slice(0, 4)}…${a.slice(-4)}. Switch it to 0x${bare(a).slice(0, 4)}…${a.slice(-4)} and try again.`);
+}
+
 console.log(`\n${pass} passed, 0 failed`);

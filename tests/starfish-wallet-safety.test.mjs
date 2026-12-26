@@ -100,6 +100,27 @@ test('a forced entry is waited for, recorded, and a second press does not pay ag
   assert.equal(sent, before + 1, 'no second transaction');
 });
 
+test('a posted transaction whose outcome was never seen is looked up again: a refused one takes its card row with it and can be posted again', async () => {
+  store = new Map();
+  const payload = '0x' + '00'.repeat(64) + '00' + 'cd'.repeat(600);
+  const saved = { id: 'local:y', kind: 'send', payload, acceptedAt: 0, status: 'unsent', forced: true, forcedTx: '0x' + '99'.repeat(32), forcedOutcome: null, activity: { kind: 'send', asset: 1, units: '5' } };
+  const card = () => JSON.parse(store.get('tacit-v2-activity:cafe') || '[]');
+  store.set('tacit-v2-pending:cafe', JSON.stringify([saved]));
+  store.set('tacit-v2-activity:cafe', JSON.stringify([{ id: 'local:y', kind: 'send', asset: 1, units: '5', txHash: saved.forcedTx, state: 'open', marks: { body: null, out: [], nf: [] } }]));
+  const wallet = { shortAddress: () => 'cafe' };
+  receipts = [];
+  await assert.rejects(T.force(wallet, payload), /already forced/, 'still unknown: no second escrow');
+  receipts = ['reverted', 'reverted'];
+  await T.reconcilePending(wallet);
+  assert.equal(rows()[0].forcedOutcome, 'reverted');
+  assert.deepEqual(card(), [], 'the row the post drew is gone');
+  receipts = ['mined'];
+  const before = sent;
+  assert.equal((await T.force(wallet, payload)).outcome, 'mined');
+  assert.equal(sent, before + 1, 'posted again');
+  assert.equal(card()[0].txHash, rows()[0].forcedTx, 'the new row follows its transaction');
+});
+
 test('one endpoint is enough only where the page says so ("Trust only my own node"); nothing else lowers the two-endpoint rule', async () => {
   const w = (n) => '0x' + word(n), to = '0x' + '11'.repeat(20);
   try {
@@ -132,6 +153,24 @@ test('one endpoint that gives another value for a contract setting does not stop
   assert.equal(await T.readWordQuorum('0x' + '11'.repeat(20), 'abcdef01'), word(7));
 });
 
+test('a deposit is posted only from the address it names for its refund: from another account nothing is sent', async () => {
+  store = new Map();
+  const payload = '0x' + '00'.repeat(64) + '01' + 'cd'.repeat(600);   // flag 1: the spend carries a deposit
+  const other = '0x' + 'ab'.repeat(20);
+  store.set('tacit-v2-pending:cafe', JSON.stringify([{ id: 'local:d', kind: 'deposit', payload, acceptedAt: 0, status: 'refused', reclaim: { refund: other } }]));
+  const wallet = { shortAddress: () => 'cafe' }, OWNER = '0x' + '5e'.repeat(20);
+  T.configure({ owner: () => OWNER });
+  const before = sent;
+  await assert.rejects(T.force(wallet, payload), new RegExp(`Only ${T.checksumAddress(other)} can post this deposit.*No transaction was sent`));
+  assert.equal(sent, before, 'nothing was sent');
+  assert.ok(!rows()[0].forcedTx, 'and nothing is marked as posted');
+  // from the account the deposit names, it goes
+  store.set('tacit-v2-pending:cafe', JSON.stringify([{ id: 'local:d', kind: 'deposit', payload, acceptedAt: 0, status: 'refused', reclaim: { refund: OWNER } }]));
+  receipts = ['mined'];
+  assert.equal((await T.force(wallet, payload)).outcome, 'mined');
+  assert.equal(sent, before + 1);
+});
+
 test('a forced post asks the page for a review first, and a "no" posts nothing', async () => {
   store = new Map();
   const payload = '0x' + '00'.repeat(64) + '00' + 'cd'.repeat(600);
@@ -160,6 +199,32 @@ test('a reclaim the contract would refuse (DepositQueued) is not sent', async ()
   receipts = ['mined'];   // the page waits for Ethereum's answer; without one it would wait its full three minutes
   const r = await T.reclaim(wallet, 'local:r');
   assert.ok(r.txHash); assert.equal(r.outcome, 'mined'); assert.equal(sent, before + 1);
+});
+
+test('a recovery address written down binds only when Ethereum has its commitment: a record with none behind it does not lock the exit', async () => {
+  T.configure({ keccak: (b) => createHash('sha256').update(b).digest() });
+  const MINE = '0x' + 'ee'.repeat(20), OTHER = '0x' + 'bad0'.repeat(10);
+  // the commitment a call carries is its last 32 bytes: here, the address it commits to, so the chain below can be asked about each
+  const wallet = { shortAddress: () => 'beef', exodusCommitCalls: (to, elsewhere) => JSON.stringify(Array.from({ length: elsewhere.length + 1 }, () => ({ to: '0x' + '11'.repeat(20), data: '0x47885781' + Buffer.from(to).toString('hex').padStart(64, '0') }))) };
+  let committed = new Set();
+  T.configure({ readAt: async (to, data) => (data.startsWith('0x47885781') ? '0x' + word(committed.has('0x' + data.slice(-40)) ? 1_700_000_000n : 0n) : '0x' + word(0n)) });
+  sendFails = Object.assign(new Error('User rejected the request.'), { code: 4001 });
+  try {
+    // Ethereum holds a commitment to the other address: the exit is refused, as before, and says where it was committed
+    store = new Map([['tacit-v2-exodus-payout:beef', OTHER]]); committed = new Set([OTHER]);
+    await assert.rejects(T.exodus(wallet, MINE, { pollMs: 1 }), /already committed its recovery to 0xbad0/);
+    // nothing on Ethereum for it (its commit never reached a block, or the record came from a file): the exit goes on to the wallet prompt
+    committed = new Set();
+    await assert.rejects(T.exodus(wallet, MINE, { pollMs: 1 }), /rejected|cancel/i);
+    assert.equal(store.get('tacit-v2-exodus-payout:beef'), OTHER, 'the record is replaced only once a commit goes out');
+    // the same address as the record: no read is needed, and the exit goes on
+    store = new Map([['tacit-v2-exodus-payout:beef', MINE]]);
+    await assert.rejects(T.exodus(wallet, MINE, { pollMs: 1 }), /rejected|cancel/i);
+    // the chain cannot be read: the exit does not start on a guess
+    store = new Map([['tacit-v2-exodus-payout:beef', OTHER]]);
+    T.configure({ readAt: async () => { throw new Error('no endpoint answered'); } });
+    await assert.rejects(T.exodus(wallet, MINE, { pollMs: 1 }), /no endpoint answered/);
+  } finally { sendFails = null; T.configure({ readAt: undefined }); }
 });
 
 test('a refused wallet prompt on the emergency exit does not lock the payout address', async () => {

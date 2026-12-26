@@ -28,10 +28,10 @@ pre { background: var(--card); border: 1px solid var(--hair); border-radius: 8px
 <p><a href="/starfish/docs/">Starfish docs</a></p>
 <h1>Run Starfish yourself.</h1>
 <p>The Starfish beta wallet is one file. Download it, check its hash, and open it from your own disk or your own server instead of trusting a site to serve it each time.</p>
-<p><a class="dl" href="tacit-v2.html" download>Download tacit-v2.html</a><br><span>793 KB. <a href="SHA256SUMS">SHA256SUMS</a></span></p>
+<p><a class="dl" href="tacit-v2.html" download>Download tacit-v2.html</a><br><span>930 KB. <a href="SHA256SUMS">SHA256SUMS</a></span></p>
 <h2>Check it</h2>
 <p>SHA-256 of this file as built:</p>
-<p class="hash"><code>595e2eb19830b697992e20b72eed2df268b0aa513c6d549515504fc239509946</code></p>
+<p class="hash"><code>188fcde2e20982cc0582955c0b74a5482778dbf5ee254e0baef2ed35a6797e84</code></p>
 <pre>shasum -a 256 tacit-v2.html
 shasum -a 256 -c SHA256SUMS</pre>
 <p>Compare the result with a second source: a rebuild (below), or the release notes. A hash served beside a file by the same host only shows the download was complete.</p>
@@ -41,16 +41,16 @@ shasum -a 256 -c SHA256SUMS</pre>
 # then open http://localhost:8000/tacit-v2.html</pre>
 <p>The file asks Ethereum endpoints for blocks and a leader to take your spends; both lists are under Settings, and you can use your own node and your own leader.</p>
 <h2>Rebuild it</h2>
-<p>The file was built from git commit <code>4d391bb8bfa38369b8abcf38edcb87e00cfa997f</code> of <a href="https://github.com/z0r0z/tacit">z0r0z/tacit</a>:</p>
+<p>The file was built from git commit <code>14a7d928a515a985a41998ef601b5827820ed89b</code> of <a href="https://github.com/z0r0z/tacit">z0r0z/tacit</a>:</p>
 <pre>git clone https://github.com/z0r0z/tacit
-cd tacit &amp;&amp; git checkout 4d391bb8bfa38369b8abcf38edcb87e00cfa997f
+cd tacit &amp;&amp; git checkout 14a7d928a515a985a41998ef601b5827820ed89b
 npm ci &amp;&amp; node build/tacit-v2-dapp/build.mjs
 cat build/tacit-v2-dapp/dist/SHA256SUMS</pre>
 <p>The same sources, the same esbuild version and the same Node version give the same bytes. Step by step, with every address the file contacts and how to replace it: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">the self-host guide</a> and <a href="/starfish/docs/#run-it-yourself">the docs page</a>.</p>
 <h2>In IPFS</h2>
-<p>The same file is pinned on IPFS. Its CID is <code class="hash">QmS9JKpQqRJ4FAP6BFcbhH4SG4oBDWjnf5a3vJZNj4r2FT</code> (as a subdomain-safe CID: <code class="hash">bafybeibyqzhwvuroacurw73c5zzzv4od2tur2g7b3op2gnpltcmjtg63yi</code>). Fetch it from <a href="https://ipfs.filebase.io/ipfs/QmS9JKpQqRJ4FAP6BFcbhH4SG4oBDWjnf5a3vJZNj4r2FT">a gateway</a> and hash it, or work the CID out from the file yourself:</p>
+<p>The same file is pinned on IPFS. Its CID is <code class="hash">QmYGNpaTNhRmtpmsuaM1nS6UA8iorHEPwkUWgtL7bg4sPk</code> (as a subdomain-safe CID: <code class="hash">bafybeietpsklonwd6n3e7lztdhwpym4o3q33s6smdtyrf7oypzkci43tk4</code>). Fetch it from <a href="https://ipfs.filebase.io/ipfs/QmYGNpaTNhRmtpmsuaM1nS6UA8iorHEPwkUWgtL7bg4sPk">a gateway</a> and hash it, or work the CID out from the file yourself:</p>
 <pre>ipfs add --only-hash tacit-v2.html
-# prints QmS9JKpQqRJ4FAP6BFcbhH4SG4oBDWjnf5a3vJZNj4r2FT</pre>
+# prints QmYGNpaTNhRmtpmsuaM1nS6UA8iorHEPwkUWgtL7bg4sPk</pre>
 <p>A gateway is one more host to trust for the bytes: the hash above is what tells you they are the right ones.</p>
 <p>This is a beta. What it covers, and what it leaves out, is in the docs under <a href="/starfish/docs/#researchers">For researchers</a>.</p>
 </main>

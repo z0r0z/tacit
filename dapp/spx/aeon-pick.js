@@ -1,6 +1,6 @@
 // /spx/: the hero shows the Project Aeon pieces one after another. The pool is the same-origin gallery named by #aeon-stage's data-aeon-manifest (a list
 // of ids, or of { id, src }), or else the ids in its data-aeon-pool (/spx/aeon-<id>.webp). It opens on the piece in the page, then fades to the next, in a
-// shuffled order, every few seconds. A pointer over it or focus on it holds it, and so do a hidden tab and a reader who asks for less motion. The stage is a
+// shuffled order, every few seconds. A pointer over it or focus on it holds it, and so do a hidden tab, a piece that is off the screen (none is fetched for nobody) and a reader who asks for less motion. The stage is a
 // link: it opens the piece shown on OpenSea. Nothing is asked of another site.
 const stage = document.getElementById('aeon-stage');
 const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c', EVERY = 4500, FADE = 700;
@@ -25,7 +25,8 @@ if (stage) pool().then((l) => {
   const list = [...(id0 ? [{ id: id0, src: first.getAttribute('src') }] : []), ...shuffle(l.filter((p) => p.id !== id0))];
   if (list.length < 2) return;
   const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
-  let shown = first, at = 0, held = false, busy = false;
+  let shown = first, at = 0, held = false, busy = false, seen = true;
+  if ('IntersectionObserver' in globalThis) new IntersectionObserver((es) => { seen = es.at(-1).isIntersecting; }).observe(stage);
   const label = (p) => {
     stage.href = `https://opensea.io/assets/ethereum/${AEON}/${p.id}`;
     stage.setAttribute('aria-label', `Project Aeon #${p.id} on OpenSea`);
@@ -45,7 +46,7 @@ if (stage) pool().then((l) => {
       setTimeout(() => { old.remove(); busy = false; }, FADE);
     }, () => { busy = false; });
   };
-  const turn = () => { if (held || busy || document.hidden || still?.matches) return; at = (at + 1) % list.length; put(list[at]); };
+  const turn = () => { if (held || busy || !seen || document.hidden || still?.matches) return; at = (at + 1) % list.length; put(list[at]); };
   const hold = (h) => () => { held = h; };
   stage.addEventListener('pointerenter', hold(true)); stage.addEventListener('pointerleave', hold(false));
   stage.addEventListener('focus', hold(true)); stage.addEventListener('blur', hold(false));

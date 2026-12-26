@@ -7,7 +7,7 @@
 //   browser, no wallet: at 1280, 820 and 390 the page stays at /bold/, reads the pool (block height, BOLD in the pool), nothing scrolls sideways, no script error and no CSP
 //   violation, the front page's own parts are hidden, the tabs switch.
 //   browser, a stand-in sign-in (a wallet object that proves and sends nothing, an Ethereum wallet that refuses every transaction): the private balance shows; Send and Exit
-//   ask first (the browser's confirm, dismissed here) and nothing is sent; an exit to the BOLD token is refused before the wallet is asked; Enter reads the account's BOLD
+//   ask first (the page's own sheet, answered no here) and nothing is sent; an exit to the BOLD token is refused before the wallet is asked; Enter reads the account's BOLD
 //   and refuses an account with none before anything is asked; a deposit no block took in offers to go back, and asks first; the Tide Pool address shows.
 //   Screenshots go to $SHOTS (default /Users/z/fv-work/previews/bold-page).
 //
@@ -17,6 +17,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { frontPage } from './lib/front-page.mjs';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SHOTS = process.env.SHOTS || '/Users/z/fv-work/previews/bold-page';
@@ -123,6 +124,9 @@ try {
       balances: async () => ({ 1: '0', 2: '0', 3: '1234500000000', 4: '0' }),
       sendable: async () => ({ send: 1234000000000n }),
       pending: async () => [{ kind: 'deposit', asset: 3, id: 'dd'.repeat(32), reclaim: { amount: '2500000000', refund: '0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a' }, reclaimAt: now - 60, onChain: true }],
+      // the reader's receiving addresses: the first is an account that holds BOLD on mainnet (read live), the rest were never used
+      boxAt: async (i, asset) => { calls.push(['boxAt', String(i), String(asset)]); const k = i - 0x54500000 - 0x30000; return k === 0 ? '0xefc6516323fbd28e80b85a497b65a86243a54b3e' : '0x' + (0xb0c5d1e2f3a4n * 2n ** 100n + BigInt(k)).toString(16).padStart(40, '0'); },
+      completeBox: async (i, asset, units, o) => { calls.push(['completeBox', String(i - 0x54500000 - 0x30000), String(asset), String(units), o.tipTo, String(o.tip)]); throw new Error('the stand-in wallet completes nothing'); },
       register: async () => ({ short: 'tacit2:' + 'ab'.repeat(40) }),
       deposit: async (...a) => { calls.push(['deposit', ...a.slice(0, 2).map(String)]); throw new Error('the stand-in wallet deposits nothing'); },
       send: async (asset, units, to, o) => { calls.push(['send', String(asset), String(units), to]); if (!(await o.confirm({ amount: String(units), fee: '19252420', recipient: to, exitProceeds: String(BigInt(units) * 999n / 1000n) }))) throw new Error('Cancelled. Nothing was sent.'); throw new Error('the stand-in wallet sends nothing'); },
@@ -134,6 +138,7 @@ try {
   await live(p);
   const dialogs = [];
   p.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
+  await answerAsks(p, { accept: false, onText: (t) => dialogs.push(t) });   // the page asks in its own sheet (ask.js): answered no, its words kept like a dialog's
   await p.evaluate(({ ME }) => {
     const calls = window.__boldCalls;
     const provider = { request: async ({ method }) => { calls.push(['provider', method]); if (method === 'eth_chainId') return '0x1'; throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); } };
@@ -176,6 +181,15 @@ try {
   // a deposit going back: asked first, and nothing is sent when dismissed
   await p.click('#bold-tide .bd-refunds .bd-link'); await idle();
   ok(dialogs.length === 3 && /sends this deposit back to your account/.test(dialogs[2]) && !(await calls()).some((x) => x.startsWith('reclaim')), 'sending a waiting deposit back asks first, and dismissed nothing is sent');
+  // RECEIVE: what an address holds is read live; one press sweeps that address, slot 3, for the relay
+  await p.evaluate(() => { const ok2 = (b) => ({ ok: true, status: 200, json: async () => b }); window.__tacitTide.nodeFetch = async () => ok2({}); window.__tacitTide.relayFetch = async (u) => { window.__boldCalls.push(['relay', new URL(u).pathname]); return ok2({ ready: true, relay: '0x0d48f69393164031edf0d4f4bfcc812405cc2d64', tip: '270000000000000000' }); }; });
+  await p.click('#bd-tab-receive');
+  await p.waitForFunction(() => document.querySelector('#bold-tide .bd-inbox') && /Arrived/.test(document.querySelector('#bold-tide .bd-pane:not([hidden])').textContent), null, { timeout: 30000 }).catch(() => {});
+  const rc = await p.evaluate(() => { const q = document.querySelector('#bold-tide .bd-pane:not([hidden])'); return { t: q.textContent, a: q.querySelector('.bd-inbox')?.textContent }; });
+  ok(/Arrived[\d,.]+ BOLD/.test(rc.t) && rc.a === '0x' + (0xb0c5d1e2f3a4n * 2n ** 100n + 1n).toString(16).padStart(40, '0') && /only BOLD, on Ethereum/.test(rc.t), 'Receive shows what arrived, and the next unused address to be paid at');
+  await p.click('#bold-tide .bd-pane:not([hidden]) .bd-go'); await idle();
+  const cb = (await calls()).filter((x) => x.startsWith('completeBox'));
+  ok(cb.length === 1 && /^completeBox:0:3:\d+:0x0d48f69393164031edf0d4f4bfcc812405cc2d64:270000000000000000$/.test(cb[0]) && (await calls()).includes('relay:/tide-move/quote-3'), 'one press sweeps that address into slot 3, tipping the relay what it quoted in BOLD');
   // the Tide Pool address
   await p.click('#bd-tab-send');
   await p.click('#bold-tide .bd-pane:not([hidden]) .bd-link'); await idle();

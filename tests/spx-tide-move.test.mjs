@@ -36,6 +36,7 @@ function chainWith(box) {
     read: async (to, data) => {
       reads.push([to, data.slice(0, 10)]);
       if (data.startsWith('0x70a08231')) return '0x' + word(to === SPX ? box.spx : to === PAIR ? box.lp : to === WRAP ? box.wrapped : 0n);
+      if (data.startsWith('0x1fa8f8cf')) return '0x' + word(57_523_065_775n);   // the boxes' price mark
       if (data.startsWith('0xf69efc19')) { const e = BigInt('0x' + data.slice(10, 74)), s = BigInt('0x' + data.slice(74, 138)); return '0x' + word(box.mint(e, s)); }
       throw new Error(`unexpected read ${data.slice(0, 10)}`);
     },
@@ -213,6 +214,35 @@ await check('a relay tip over a tenth of the move is never signed, and a relay a
   await other.p.catch(() => {});   // the quote is dropped as if the relay were down: the reader is asked before their own wallet sends, and the foreign address is never signed
   assert.equal(other.asked[0]?.kind, 'self'); assert.ok(other.signed.every((x) => x[3].tipTo !== '0x' + '77'.repeat(20)));
 });
+await check('a box the relay owes a completion signs no tip and moves that much more; a relay that does not say is paid as ever', async () => {
+  const R = await load({ ...deployment, relayAddress: '0x' + '66'.repeat(20) });
+  const tip = 5n * R.UNIT;
+  const run = async (answer) => {
+    const urls = [];
+    globalThis.__tacitTide.relayFetch = async (url) => {
+      urls.push(url);
+      if (url.endsWith('/quote')) return { ok: true, status: 200, json: async () => ({ ready: true, relay: '0x' + '66'.repeat(20), tip: String(tip) }) };
+      if (url.includes('/owed-')) return answer();
+      return { ok: true, status: 200, json: async () => ({ state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) };
+    };
+    const signed = [];
+    const side = v1(); side.st.spx.push({ key: 's', units: 10n, note: { v: 10n } }); side.feeOf = async () => 0n;
+    const job = R.newJob(0, BOX, R.planMove({ spx: [{ key: 's', units: 10n }] }), []);
+    const box = { created: true, eth: 0n, spx: 10n ** 12n, lp: 0n, wrapped: 0n, mint: (e, s) => s };
+    await R.runMove({ host: side, job, c: chainWith(box), waitMs: 0, pollMs: 0, confirm: async () => true, wallet: { completeBox: async (...a) => { signed.push(a); return a[3].submit ? a[3].submit('0x1234') : undefined; } } });
+    return { signed, urls };
+  };
+  const free = await run(async () => ({ ok: true, status: 200, json: async () => ({ owed: true }) }));
+  assert.equal(free.signed[0][3].tip, 0n);
+  assert.equal(free.signed[0][3].tipTo, '0x' + '66'.repeat(20), 'the relay still sends it');
+  assert.ok(free.urls.some((u) => u.endsWith(`/tide-move/owed-1/${BOX.toLowerCase()}`)), free.urls.join(' '));
+  for (const answer of [async () => ({ ok: true, status: 200, json: async () => ({ owed: false }) }), async () => ({ ok: false, status: 404, json: async () => ({ error: 'not a relay call' }) }),
+    async () => { throw new Error('down'); }, async () => ({ ok: true, status: 200, json: async () => ({ owed: 'yes' }) })]) {
+    const paid = await run(answer);
+    assert.equal(paid.signed[0][3].tip, tip);
+    assert.ok(free.signed[0][2] > paid.signed[0][2], 'the free one deposits the tip too');
+  }
+});
 await check('the node preflight fails before any withdrawal when the Tide node is not answering', async () => {
   const R = await load(deployment);
   globalThis.__tacitTide.nodeFetch = async () => { throw new Error('down'); };
@@ -278,6 +308,7 @@ function chainOfBoxes(boxes) {
     rpc: async (method, params) => (method === 'eth_getCode' ? (at(params[0]).created ? '0x60' : '0x') : method === 'eth_getBalance' ? '0x' + at(params[0]).eth.toString(16) : '0x'),
     read: async (to, data) => {
       if (data.startsWith('0x70a08231')) { const b = at('0x' + data.slice(34, 74)); return '0x' + word(to === SPX ? b.spx : to === PAIR ? b.lp : to === WRAP ? b.wrapped : 0n); }
+      if (data.startsWith('0x1fa8f8cf')) return '0x' + word(57_523_065_775n);   // the boxes' price mark
       if (data.startsWith('0xf69efc19')) return '0x' + word(BigInt('0x' + data.slice(10, 74)) + BigInt('0x' + data.slice(74, 138)));   // the zap: one LP per wei and per SPX unit
       if (data.startsWith('0x0902f1ac')) return '0x' + word(4_000n * 10n ** 18n) + word(8n * 10n ** 17n);                                  // WETH is token0
       if (data.startsWith('0x18160ddd')) return '0x' + word(10n ** 18n);

@@ -3,7 +3,7 @@
 // thread (the first screen's coins are part of it, and the page is not held up), and after the page has loaded where it is not.
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
-const WORKER_URL = '/lander/worker.js?cb=7d2646fe', PLAYER = '/lander/player.js?cb=ac9d61bb';
+const WORKER_URL = '/lander/worker.js?cb=928c4089', PLAYER = '/lander/player.js?cb=3bf9c07e';
 const band = document.getElementById('how');
 let canvas = document.getElementById('ld-c'), fit = null;       // the canvas is given away to the worker: if that fails, a fresh one takes its place (start)
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
@@ -20,6 +20,9 @@ const size = () => {
   const c = canvas.getBoundingClientRect(), w = words.getBoundingClientRect(), over = root.dataset.menu === 'top' && innerWidth >= 960 ? 110 : 0;
   return { width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820, top: Math.round(w.top - c.top), right: Math.round(w.right - c.left) + over };
 };
+/** Where the worker starts from. The front page is cross-origin isolated, and such a page may only start a worker that is sent with an embedder policy of its own, which this file
+ *  is not: Chrome refused it, and the picture was drawn on the page's thread. A worker started from a blob has the page's policy, and what it imports is an ordinary load. */
+const from = (url) => (self.crossOriginIsolated ? URL.createObjectURL(new Blob([`import ${JSON.stringify(new URL(url, location.href).href)};`], { type: 'text/javascript' })) : url);
 function start() {
   if (started) return;
   started = true;
@@ -37,7 +40,7 @@ function start() {
   };
   const timer = setTimeout(fail, 8000);
   try {
-    worker = new Worker(WORKER_URL, { type: 'module' });
+    worker = new Worker(from(WORKER_URL), { type: 'module' });
     worker.onerror = fail;
     worker.onmessage = (e) => { if (e.data === 'ready' && !over) { over = true; clearTimeout(timer); worker.onerror = null; } };
     const surface = canvas.transferControlToOffscreen();

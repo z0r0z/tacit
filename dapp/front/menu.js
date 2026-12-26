@@ -4,7 +4,13 @@
 const root = document.documentElement, bar = document.querySelector('header.top'), main = document.querySelector('main'), art = document.getElementById('ld-c');
 const DESK = matchMedia('(min-width: 960px)'), STILL = matchMedia('(prefers-reduced-motion: reduce)');
 const DOWN = 14, UP = 4, MS = 520, EASE = 'cubic-bezier(.3, .7, .2, 1)';
-const plain = () => location.pathname === '/' && !root.matches('[data-page], [data-view], [data-sec]');
+// (opened on /#portfolio the view is marked a moment after this runs, by front/main.js: until it is, the address says it, as front-route.js read it before the
+// first paint and kept the side menu's place. Without this the page went to the top menu and back, twice across the window, in its first quarter second.)
+let opening = location.pathname === '/' && location.hash === '#portfolio' && !root.dataset.view;
+const plain = () => {
+  if (opening && (root.dataset.view || location.hash !== '#portfolio')) opening = false;
+  return !opening && location.pathname === '/' && !root.matches('[data-page], [data-view], [data-sec]');
+};
 const set = (top) => { if (top) root.dataset.menu = 'top'; else delete root.dataset.menu; };
 const home = bar?.querySelector('.sn > a[href="/"]'), mark = () => { if (home && home.hasAttribute('aria-current') !== plain()) { if (plain()) home.setAttribute('aria-current', 'page'); else home.removeAttribute('aria-current'); } };
 let goal = root.dataset.menu === 'top', runs = [];
@@ -39,5 +45,9 @@ if (bar && main) {
   let queued = false;
   addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; sync(true); }); } }, { passive: true });
   new MutationObserver(() => { mark(); if (!plain() && (goal || runs.length)) turn(false, false); else sync(false); }).observe(root, { attributes: true, attributeFilter: ['data-page', 'data-view', 'data-sec'] });
-  mark(); sync(false);
+  mark();
+  // (in the frame to come, which lays the page out anyway: asked for now, where the page is scrolled to would have it laid out once more in the middle of its start)
+  requestAnimationFrame(() => sync(false));
+  // (the view never came: the page is the front page after all)
+  if (opening) addEventListener('load', () => setTimeout(() => { if (opening) { opening = false; mark(); sync(false); } }, 4000), { once: true });
 }

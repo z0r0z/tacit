@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks the header's page menu and the footer that every page wears (build/chrome.mjs) in a real browser, with nothing reaching a live
 // service and no fork needed:
-//   menu     the pages a holder goes to, in order, with no divider; the desktop sidebar, the six sections in a compact header, and on a phone four in the bar and three first in the menu
+//   menu     the pages a holder goes to, in order, with no divider; the desktop sidebar, the five sections in a compact header, and on a phone four in the bar; the bridge and
+//            borrowing first in the menu at every width, and on the More page
 //   footer   icons for the places outside the app, Build and Stats among them, and the whole row on the page down to a 320 px phone
 //   here     the page you are on is marked in the menu; the Tacit chain has no entry of its own, and its old address goes on to TAC's page
 //   PLAYWRIGHT=<path to playwright-core> node tools/chrome-check.mjs
@@ -28,14 +29,16 @@ const server = createServer((req, res) => {
 let failed = 0;
 const ok = (c, m, extra = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}${extra ? ` (${extra})` : ''}`); if (!c) failed++; };
 
-const HEADER = 'Home:/ Portfolio:/#portfolio $TAC:/trade/tac/?src=menu DeFi:/#/defi Pay:/#/payments Rewards:/rewards/ Starfish:/starfish/';
-const UNDER = 'Swap:/#/defi/swap Pools:/farm/ Bridge:/#/chains Borrow:/vault/ Send:/#/payments/send Request:/#/payments/request Send via link:/tac/?v=links#pool/send';      // what DeFi and Pay hold
-const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu DeFi:/#/defi Pay:/#/payments More:/#/menu', PHONE = 'Bridge:/#/chains Borrow:/vault/ Rewards:/rewards/ Starfish:/starfish/';
+// (2026-12-24: swapping, the pools, bridging, borrowing and paying are the front page's card, so the header has five sections and no panel under any; the bridge
+// and borrowing are the menu's first two entries, at every width)
+const HEADER = 'Home:/ Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/';
+const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/ More:/#/menu', FIRST = 'Bridge:/#/chains Borrow:/vault/';
+const SIDE = 'Home Portfolio $TAC Rewards NFT shop Prove More Starfish';
 // (2026-11-28: the menu is in three named groups on main, Yours, Make and Help build, and every way between the chains is the Bridge section's)
 const MENU = 'Assets:/assets/ Tacit chain:/tac/ Pay pool:/pay/ TAC orders:/trade/tac/orders/ Etch:/etch/ Shop:/shop/ FACE:/face/ Taxis:/taxis/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/ Govern:/govern/ Crowd:/crowd/ Q-Day:/pq/#qday';
-const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | Nodes | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
+const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
 // page → the section or menu entry marked as the page you are on (none for a page neither lists)
-const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/weld/stats/': null, '/crowd/': 'Crowd' };
+const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
 const VIEWS = { desktop: { width: 1280, height: 800 }, tablet: { width: 959, height: 800 }, 'phone 390': { width: 390, height: 800 }, 'phone 360': { width: 360, height: 800 }, 'phone 320': { width: 320, height: 700 } };
 
 const browser = await chromium.launch();
@@ -84,17 +87,18 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     const tag = `${vname} ${path}`;
     if (path === '/chain/') ok(seen.at === '/tac/', `${tag}: the old address goes on to TAC's page`, seen.at);
     ok(seen.menu === MENU && seen.dividers === 0, `${tag}: the menu is every page that is not a section, with no divider`, seen.menu);
-    const sidebar = vname === 'desktop' && path !== '/weld/stats/'; // Stats has no <main> and keeps its header.
+    const sidebar = vname === 'desktop';
     const wide = viewport.width >= 540;
     ok(seen.sidebar === sidebar, `${tag}: the sidebar is desktop-only`);
     if (sidebar) ok(!seen.header && !seen.bar, `${tag}: the sidebar replaces the header links`);
-    else if (wide) ok(seen.header === HEADER && seen.bar === '', `${tag}: and the seven sections sit beside the mark, with no bar at the foot`, `${seen.header} | ${seen.bar}`);
-    else ok(seen.bar === BAR && seen.phone === PHONE && seen.header === '', `${tag}: and on a phone four sections and More are the bar at the foot, the other four first in the menu`, `${seen.bar} | ${seen.phone} | ${seen.header}`);
-    ok(seen.under === UNDER, `${tag}: DeFi holds the bridge and borrowing, Pay its three ways`, seen.under);
-    if (sidebar) ok(seen.side === 'Home Portfolio $TAC DeFi Swap Pools Bridge Borrow Pay Send Request Send via link Rewards More Starfish', `${tag}: the sidebar lists the same seven, with what they hold`, seen.side);
+    else if (wide) ok(seen.header === HEADER && seen.bar === '', `${tag}: and the five sections sit beside the mark, with no bar at the foot`, `${seen.header} | ${seen.bar}`);
+    else ok(seen.bar === BAR && seen.header === '', `${tag}: and on a phone four sections and More are the bar at the foot`, `${seen.bar} | ${seen.header}`);
+    ok(seen.under === '', `${tag}: no section has a panel under it`, seen.under);
+    ok(seen.phone === FIRST, `${tag}: the bridge and borrowing are the menu's first entries`, seen.phone);
+    if (sidebar) ok(seen.side === SIDE, `${tag}: the sidebar lists its own rows, with More for the rest`, seen.side);
     ok(seen.chain === 0, `${tag}: the Tacit chain has no entry of its own`);
     ok(seen.marked === (here || ''), `${tag}: the page you are on is marked${here ? ` (${here})` : ' (none)'}`, seen.marked);
-    ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/weld/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);
+    ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);
     ok(seen.footIn && !seen.scroll, `${tag}: the footer is on the page, which does not scroll sideways`);
     ok(errs.length === 0, `${tag}: no page or CSP errors`, errs.slice(0, 2).join(' | '));
     ok(seen.topMore === (wide && !sidebar), `${tag}: the header menu appears with the header links`);
@@ -122,6 +126,23 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     }
     await page.close();
   }
+}
+// The bridge and borrowing have no row in the side menu: the More page lists them at every width, and More is the row marked on their pages.
+console.log('== the bridge and borrowing, on a wide window');
+{
+  const page = await ctx.newPage();
+  await page.setViewportSize(VIEWS.desktop);
+  await page.goto(`http://127.0.0.1:${WEB}/#/menu`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.waitForSelector('html[data-sec="menu/"] #sec-head a[href="/#/chains"]', { timeout: 15000 }).catch(() => {});
+  const shown = await page.evaluate(() => ['/#/chains', '/vault/'].every((h) => { const b = document.querySelector(`#sec-head a[href="${h}"]`)?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0; }));
+  ok(shown, 'desktop: the More page lists the bridge and borrowing');
+  for (const path of ['/bridge/', '/vault/']) {
+    await page.goto(`http://127.0.0.1:${WEB}${path}`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForSelector('#tacit-sidebar a[aria-current="page"]', { timeout: 15000 }).catch(() => {});
+    const lit = await page.$$eval('#tacit-sidebar a[aria-current="page"]', (as) => as.map((a) => a.textContent.trim()).join(','));
+    ok(lit === 'More', `desktop ${path}: the side menu marks More, as the phone's bar does`, lit);
+  }
+  await page.close();
 }
 // The old /chain/ address is a stub: a link made for it keeps its search and hash on the way to TAC's page, and a browser without scripts is sent there too.
 console.log('== the old /chain/ address');

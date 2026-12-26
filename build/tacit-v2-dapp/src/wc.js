@@ -21,7 +21,7 @@ const cancelled = () => Object.assign(new Error('Cancelled. Nothing was changed.
 function pairingSheet(uri) {
   const d = document.createElement('dialog'); d.className = 'review wcpair';
   const box = document.createElement('div'); box.className = 'rbox';
-  const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Scan with your wallet app';
+  const h = document.createElement('h2'); h.className = 'rtitle'; h.textContent = 'Scan with your wallet app'; d.setAttribute('aria-label', h.textContent);
   const qr = document.createElement('div'); qr.className = 'qr'; qr.innerHTML = qrSvg(uri, 240, 'WalletConnect pairing code');
   const btns = document.createElement('div'); btns.className = 'rbtns';
   const open = document.createElement('a'); open.className = 'pill'; open.href = uri; open.textContent = 'Open wallet app';
@@ -54,7 +54,7 @@ export function makeWcProvider({ read, status = () => {} }) {
       status('Connecting to the WalletConnect relay…');   // the pairing sheet waits for the relay: until it answers, this is all there is to see
       let paired;
       try { paired = await fresh().pair(PROJECT, { name: 'Tacit V2', description: 'Private money on Ethereum', url: location.origin === 'null' ? 'https://github.com/z0r0z/tacit' : location.origin, icons: [] }); }
-      catch (e) { client?.close?.(); client = null; pairing = null; status('The WalletConnect relay could not be reached. Try again, or use a browser wallet.'); throw e; }
+      catch (e) { client?.close?.(); client = null; pairing = null; const why = 'The WalletConnect relay could not be reached. Try again, or use a browser wallet.'; status(why); throw new Error(why, { cause: e }); }
       const { uri, done } = paired;
       const sheet = pairingSheet(uri);
       const shut = new Promise((_, no) => sheet.addEventListener('close', () => no(cancelled())));

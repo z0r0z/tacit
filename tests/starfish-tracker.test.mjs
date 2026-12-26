@@ -520,7 +520,8 @@ async function bootTracker(kept, opts = {}) {
     globalThis.__sftRpc = async (method, params) => opts.rpc(method, params);
   }
   const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
-  writeFileSync(file, src);
+  // the page keeps its own document and timers: what it still draws when the test has seen enough does not reach for a global that is gone, and it starts nothing more
+  writeFileSync(file, 'const { document, setTimeout, setInterval } = globalThis.__sftPage;\n' + src);
   const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-live"></section><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
   const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
   const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
@@ -528,8 +529,10 @@ async function bootTracker(kept, opts = {}) {
   if (opts.io) set('IntersectionObserver', class { constructor(cb, o) { this.cb = cb; this.o = o || {}; } observe(e) { opts.io(this, e); } disconnect() {} });
   set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) });
   const realInterval = globalThis.setInterval, realTimeout = globalThis.setTimeout;
-  globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
-  globalThis.setTimeout = (...a) => { const t = realTimeout(...a); t.unref?.(); return t; };
+  let over = false;
+  const loose = (start) => (...a) => { if (over) return null; const t = start(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
+  globalThis.setInterval = loose(realInterval); globalThis.setTimeout = loose(realTimeout);
+  globalThis.__sftPage = { document: dom.window.document, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
   const root = dom.window.document.getElementById('sf-tracker'), views = [];
   root.addEventListener('sf-view', () => views.push({ height: root.dataset.height, landed: root.dataset.landed, notes: root.dataset.notes }));      // the dataset is set before the event, the drawing after it
   try {
@@ -537,7 +540,8 @@ async function bootTracker(kept, opts = {}) {
     for (let i = 0; i < 80 && views.length < (opts.views || 2); i++) await new Promise((r) => realTimeout(r, 50));
     return { views, root };
   } finally {
-    delete globalThis.__sftRpc;
+    over = true;
+    delete globalThis.__sftRpc; delete globalThis.__sftPage;
     globalThis.setInterval = realInterval; globalThis.setTimeout = realTimeout;
     for (const k of Object.keys(was)) { if (was[k]) Object.defineProperty(globalThis, k, was[k]); else delete globalThis[k]; }
     rmSync(tmp, { recursive: true, force: true });
@@ -624,13 +628,16 @@ test('the asset rows show only what each pool holds: no cap text and no cap bar,
   }
 });
 
-test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
+test('the live figures stand on the page\'s own paper, with their link in its ink, and a narrow screen\'s header is one row that leaves the sections out', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip the label was 1.1 : 1 until the pill took the strip's --fg
-  assert.match(html, /\.sfd \.pill\.pill \{ color: var\(--fg\) !important; background: color-mix\(in srgb, var\(--fg\) 8%, transparent\) !important; box-shadow: inset 0 0 0 1px var\(--line\); \}/);
-  assert.match(html, /\.sfd \.pill:focus-visible \{ outline-color: var\(--fg\); \}/);
-  assert.equal((html.match(/class="[^"]*\bsfd\b/g) || []).length, 1, 'one dark panel, so one place the rule reaches');
-  assert.match(html, /@media \(max-width: 560px\) \{\s*\.top \{ flex-wrap: wrap;[^}]*\}\s*\.nets \{ flex-wrap: wrap;[^}]*\}\s*\.nets > \* \{ white-space: nowrap; \}\s*\}/);
+  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip there was before, the label was 1.1 : 1 until it took the strip's own light ink. There is no dark strip now
+  assert.doesNotMatch(html, /\bsfd\b/);
+  assert.match(html, /<section class="live" id="sf-live"[^>]*>[\s\S]*?<a class="to" href="#sf-tracker">/);
+  assert.match(html, /\n\.to \{[^}]*color: var\(--ink\);/);
+  // the bar the story and the tracker stand on is dark in either scheme, so its own links name their colours
+  assert.match(html, /\.sf-which a \{[^}]*color: #a3aba6;/); assert.match(html, /\.sf-which a\[aria-current\] \{ color: #eef1ed;/);
+  assert.match(html, /@media \(max-width: 899px\) \{[\s\S]*?\.top nav:not\(\.nets\) \{ display: none; \}/);
+  assert.match(html, /\.top nav a \{[^}]*white-space: nowrap;/);
 });
 
 test('the card quotes a withdrawal at what the contract pays out, the exit fee already out of it, and clears its read-trouble note when its wallet goes', () => {
@@ -638,7 +645,8 @@ test('the card quotes a withdrawal at what the contract pays out, the exit fee a
   assert.match(src, /About \$\{v\(info\.exitProceeds\)\} lands on Ethereum, after the 0\.1% exit fee\./);      // the wallet's exitProceeds is terms.paidOut(shares): worth less EXIT_FEE_BPS (block/src/lib.rs paid_out)
   assert.ok(!/exitProceeds\) \/ 1000n/.test(src), 'the exit fee is not taken off a second time');
   assert.match(src, /const clearReadNote = \(\) => \{ readFails = 0; \$\('sfc-card-note-read'\)\?\.remove\(\); \};/);
-  assert.equal((src.match(/clearReadNote\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it');
+  assert.match(src, /function letGo\(\) \{[\s\S]{0,400}?clearReadNote\(\);/);
+  assert.equal((src.match(/letGo\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it, through letGo');
 });
 
 test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {

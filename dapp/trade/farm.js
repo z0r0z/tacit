@@ -1,4 +1,4 @@
-import { day, group } from '/trade/fmt.js?cb=172824e5';
+import { day, group } from '/trade/fmt.js?cb=5c0001b1';
 import { readLpS2, lpAprOf, lpPerUsd, POINTS_S2 } from '/trade/lp-campaign.js?cb=22946704';
 
 // The TAC/ETH Precision pool, with no farm contract between a liquidity provider and the pool: ETH and TAC go into the pool itself, the pool's own shares land in the wallet,

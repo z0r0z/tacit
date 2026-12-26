@@ -9,6 +9,11 @@ html[data-page="bold"] {
   --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
 }
 @media (prefers-color-scheme: dark) { html[data-page="bold"] { --tt-ink: #7ee39a; --tt-tint: color-mix(in srgb, var(--ac) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the sidebar's room (sidebar.css: 220px, or its 64px rail when the reader left it so), kept from the first paint, so the page does not move over when chrome.js draws it */
+@media (min-width: 960px) {
+  html[data-page="bold"]:not([data-sidebar], [data-menu="top"]) { padding-left: 220px; }
+  html[data-page="bold"][data-rail="icon"]:not([data-sidebar], [data-menu="top"]) { padding-left: 64px; }
+}
 /* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
 html[data-page="bold"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
 html[data-page="bold"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .lv-y) { display: none; }
@@ -68,9 +73,11 @@ html[data-page="bold"] .bd-panel > :not(.bd-head) { min-width: 0; margin-inline:
 html[data-page="bold"] .bd-panel > div:empty { display: none; }
 html[data-page="bold"] .bd-pane > * { min-width: 0; }
 html[data-page="bold"] .bd-loading { margin-block: 22px 0; font: 500 11px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+/* the drawn panel's height, kept while it is read, so nothing under it moves when it is drawn */
+html[data-page="bold"] .bd-panel:has(> .bd-loading) { align-content: start; min-height: 538px; }
 html[data-page="bold"] .bd-head { display: grid; gap: 10px; margin: 0 0 6px; padding: 18px 22px 20px; background: var(--tt-band); }
 html[data-page="bold"] .bd-head h2 { order: 2; margin: 0; font: 400 clamp(21px, 2vw, 25px)/1.16 var(--serif); letter-spacing: -.015em; color: var(--tt-band-ink); }
-html[data-page="bold"] .bd-state { order: 1; margin: 0; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--tt-band-mute); }
+html[data-page="bold"] .bd-state { order: 1; min-height: 1.2em; margin: 0; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--tt-band-mute); }
 html[data-page="bold"] .bd-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block: 0; }
 html[data-page="bold"] .bd-stats > div { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 13px 15px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 16px; }
 html[data-page="bold"] .bd-stats > div:last-child { background: var(--tt-tint); border-color: var(--tt-edge); }
@@ -84,8 +91,10 @@ html[data-page="bold"] .bd-mine:empty { display: none; }
 html[data-page="bold"] .bd-mine span { font: 500 11.5px/1.4 var(--mono); letter-spacing: .04em; color: var(--mute); }
 html[data-page="bold"] .bd-mine strong { font: 500 18px/1.25 var(--mono); letter-spacing: -.02em; }
 /* the tabs: one segmented control, the chosen one raised */
-html[data-page="bold"] .bd-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html[data-page="bold"] .bd-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
 html[data-page="bold"] .bd-tabs button { min-height: 40px; padding: 8px 10px; cursor: pointer; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); background: transparent; border: 0; border-radius: 10px; }
+html[data-page="bold"] .bd-tabs button { position: relative; }
+html[data-page="bold"] .bd-tabs button[data-new]::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--ac); }
 html[data-page="bold"] .bd-tabs button[aria-selected="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
 @media (hover: hover) { html[data-page="bold"] .bd-tabs button:not([aria-selected="true"]):hover { color: var(--ink); } }
 html[data-page="bold"] .bd-pane { display: grid; gap: 12px; }

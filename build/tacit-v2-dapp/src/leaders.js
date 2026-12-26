@@ -26,15 +26,16 @@ export const cleanLeaders = (xs) => {
   }
   return out;
 };
-const get = async (url, path, ms = 7000) => {
-  const res = await fetch(url + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
+const get = async (url, path, fetcher, ms = 7000) => {
+  const res = await fetcher(url + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`http ${res.status}`);
   return res.json();
 };
 // Online or not, its height, how many spends wait, and what it charges now (its /fee, in value units per asset).
-export async function probe(url) {
+// (`fetcher`: how a leader is reached; the page's own reaches the house leader over the private route)
+export async function probe(url, fetcher = (...a) => fetch(...a)) {
   const t0 = Date.now();
-  const [s, f] = await Promise.allSettled([get(url, '/state'), get(url, '/fee')]);
+  const [s, f] = await Promise.allSettled([get(url, '/state', fetcher), get(url, '/fee', fetcher)]);
   const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
   const state = s.status === 'fulfilled' && s.value && typeof s.value === 'object' && count(s.value.height) != null ? s.value : null;
   const fee = f.status === 'fulfilled' && Array.isArray(f.value?.assets) && f.value.assets.every((a) => a && typeof a.name === 'string' && /^\d{1,30}$/.test(String(a.fee)) && /^\d{1,30}$/.test(String(a.depositFee))) ? f.value : null;
@@ -51,7 +52,10 @@ const transient = (r) => r.status >= 500 || r.status === 429;
 export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = (...a) => fetch(...a) }) {
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const limit = (init) => { const t = AbortSignal.timeout(timeoutMs); return init.signal && AbortSignal.any ? AbortSignal.any([init.signal, t]) : t; };
-  const call = (l, rel, init) => fetcher(l.url + rel, { ...init, signal: limit(init) });
+  // an answer's body is read as it arrives, within its own time limit: a reply kept while a slower leader is waited for could no longer be read once that limit passed
+  const call = async (l, rel, init) => { const r = await fetcher(l.url + rel, { ...init, signal: limit(init) }); return new Response([101, 204, 205, 304].includes(r.status) ? null : await r.arrayBuffer(), { status: r.status, headers: r.headers }); };
+  // the first answer `good` picks out of those still coming, or null when none is
+  const firstOf = (asked, good) => new Promise((resolve) => { let left = asked.length; const miss = () => { if (--left === 0) resolve(null); }; for (const p of asked) p.then((x) => (good(x) ? resolve(x) : miss()), miss); });
   const statusOf = async (r) => { try { return (await r.clone().json())?.status; } catch { return null; } };
   // a spend is taken only when the leader names its id: a 200 without one took nothing
   const took = async (r) => { if (!r.ok) return false; try { const id = (await r.clone().json())?.id; return typeof id === 'string' ? id.length > 0 : id != null; } catch { return false; } };
@@ -62,13 +66,22 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     // a JSON body is sent as text/plain, as the main site sends it: a content type a browser does not preflight, since leaders answer no
     // OPTIONS request (a preflighted POST fails before it is sent). The leader reads the body as JSON either way.
     if (post) init = { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'content-type': 'text/plain;charset=UTF-8' } };
+    // an address published goes to every leader that is on: a payer's wallet asks its own leader for it
+    if (post && path === '/address' && on.length > 1) {
+      const asked = on.map((l) => call(l, rel, init).catch(() => null));
+      Promise.all(asked).then((all) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-published', { detail: { taken: all.filter((r) => r?.ok).length, of: on.length } })); } catch { /* no events here */ } });
+      // taken by one is published: the others are still asked, and none that hangs holds the answer back
+      const good = (await firstOf(asked, (r) => r?.ok)) || (await Promise.all(asked)).find(Boolean);
+      if (good) return good;
+      throw new Error('No leader answered.');
+    }
     if (post && (path === '/spend' || path === '/forced') && on.length > 1) {
       // every leader is asked at once with the same bytes, and the first to take the spend is the wallet's answer at once: a slow leader does not hold it up (it is given up
       // on at the timeout, and its answer is still counted). `tacit:v2-post` then says how many took it, for the card.
       const asked = on.map((l) => call(l, rel, init).then(async (r) => ({ r, took: await took(r) }), () => null));
       const counted = Promise.all(asked).then((all) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-post', { detail: { path, taken: all.filter((x) => x?.took).length, of: on.length } })); } catch { /* no events here */ } return all; });
-      const first = await new Promise((resolve) => { let left = asked.length; const miss = () => { if (--left === 0) resolve(null); }; for (const p of asked) p.then((x) => (x?.took ? resolve(x.r) : miss()), miss); });
-      if (first) return first;
+      const first = await firstOf(asked, (x) => x?.took);
+      if (first) return first.r;
       // none took it: a leader that is starting (it will be asked again) over one that refused
       const all = (await counted).filter(Boolean).map((x) => x.r);
       const good = all.find(transient) || all[0];
@@ -77,14 +90,15 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     }
     // a receipt: one leader's "refused" does not hide another that holds the spend
     const receipt = path.startsWith('/receipt/');
-    let last = null, refused = null;
+    let last = null, refused = null, down = null;
     for (const l of on) {
       let r;
-      try { r = await call(l, rel, init); } catch { continue; }   // no answer: the next leader that is on
+      // no answer: the next leader that is on (`routeDown`: the house leader was not asked, since its private route carried nothing; said below when no other leader answers)
+      try { r = await call(l, rel, init); } catch (e) { if (e?.routeDown) down = e; continue; }
       if (!r.ok) { last = r; continue; }
       if (receipt && on.length > 1 && (await statusOf(r)) === 'refused') { refused ||= r; continue; }
       return r;
     }
-    return refused || last || json({ error: 'No leader answered.' }, 502);
+    return refused || last || json(down ? { error: down.message, routeDown: true } : { error: 'No leader answered.' }, 502);
   };
 }

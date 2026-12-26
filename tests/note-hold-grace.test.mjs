@@ -33,7 +33,7 @@ test('a run still live, or with a job still open, holds as before', () => {
 });
 test('the relay\'s "(NullifierAlreadySpent 0xb115d857)" is said as the plain line, and the old forms still are', () => {
   const REVERTS = { b115d857: 'It has already gone through: its note is spent. Check your balance before sending it again.', '29b3c833': 'The pool moved.' };
-  const { revertText } = new Function('REVERTS', `${cut('function revertText(e) {', '\n// What a call that failed to run says')}\nreturn { revertText };`)(REVERTS);
+  const { revertText } = new Function('REVERTS', `${cut('function revertText(e) {', '\nconst simWhy = ')}\nreturn { revertText };`)(REVERTS);
   assert.match(revertText({ message: 'settle failed: the pool refused this op as it stands (NullifierAlreadySpent 0xb115d857); it was not proved again and nothing was spent' }), /already gone through/);
   assert.equal(revertText({ message: 'x (0x29b3c833) y' }), 'The pool moved.');
   assert.equal(revertText({ message: 'execution reverted: 0x29b3c833' }), 'The pool moved.');

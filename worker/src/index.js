@@ -119,7 +119,7 @@ import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag
 import { makeTacAncestry } from './tac-ancestry.js';
 import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
-import { makeTacArchive, ARCHIVE_MAX_ROOTS, ARCHIVE_MAX_IMPORT } from './tac-archive.js';
+import { makeTacArchive, parseTx, ARCHIVE_MAX_ROOTS, ARCHIVE_MAX_IMPORT } from './tac-archive.js';
 import { traceBurnDepositProvenance, rebuiltRawTx } from './burndep-live-tracer.js';
 import { admitBridgeMint, admitBridgeStealthMint, BURN_ROOT_SLOT } from './bridgemint-admit.js';
 import { makeConfidentialStealth } from '../../dapp/confidential-stealth.js';
@@ -153,7 +153,7 @@ import { buildSaltPool } from './salt-pool.js';
 import { buildOracleProof } from './oracle-proof.js';
 import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
-import { makeShopBoard, SHOP_BOARD } from './shop-board.js';
+import { makeShopBoard, SHOP_BOARD, isRoyaltyListing, orderFinished } from './shop-board.js';
 import { makeNftHoldings } from './nft-holdings.js';
 import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
@@ -165,7 +165,7 @@ import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
 import { makeShopMarket } from './shop-market.js';
 import { edgeServe } from './edge-cache.js';
-import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
+import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE, ZOMBI as SHOP_ZOMBI, kindOf as shopKindOf } from '../../dapp/shop/cards.js';
 import { makeGovernFeed } from './govern-feed.js';
 import { handleQday } from './qday-board.js';
 import { handlePqStats } from './pq-count.js';
@@ -177,7 +177,7 @@ import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
 import { bppRangeVerify, bytesToPoint as bppPoint } from '../../dapp/bulletproofs-plus.js';
-import { makeStatsReader, mergeReadings, toJson as statsJson, fromJson as statsFromJson } from '../../dapp/weld/stats/read.js';
+import { makeStatsReader, mergeReadings, toJson as statsJson, fromJson as statsFromJson } from '../../dapp/stats/read.js';
 
 // Node (Render) egress: several Bitcoin explorers publish AAAA records that this host can't route, so
 // fetch() picks IPv6 and ETIMEDOUTs at connect (AggregateError in internalConnectMultiple) — which broke
@@ -2203,8 +2203,9 @@ const STATS_TTL_MS = 15 * 60 * 1000;
 const _stats = { body: null, at: 0, reading: null, keep: {}, inflight: null, loading: null };
 // The reading and what it kept outlast a restart (REGISTRY_KV): a deploy doesn't send every chain's history to be read again,
 // and a history too long for one reading (Base's, from nodes that answer 500 or 1,000 blocks at a time) is read a piece per
-// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason.
-const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150;
+// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason. The same goes for the
+// transaction lists, read from a node's traces: up to STATS_TRACE_BUDGET spans of blocks and STATS_TRACE_MS for an address a reading.
+const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150, STATS_TRACE_BUDGET = 600, STATS_TRACE_MS = 240e3;
 function loadStats(env) {
   return (_stats.loading ||= (async () => {
     if (!env.REGISTRY_KV) return;
@@ -2245,7 +2246,7 @@ function refreshStats(env) {
     }
     throw new Error(`no ${u.pathname}`);
   };
-  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET }).read(_stats.keep))
+  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET, traceBudget: STATS_TRACE_BUDGET, traceMs: STATS_TRACE_MS }).read(_stats.keep))
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);
@@ -2267,6 +2268,7 @@ function frontStatsBody(body) {
   if (j.eth?.series) j.eth.series = { ins: tail(j.eth.series.ins) };
   if (j.sf?.series) j.sf.series = { ins: tail(j.sf.series.ins) };
   delete j.past;   // the Tacit pool's past balances: only the stats page's chart reads them
+  delete j.lists;  // how far each transaction list's record reaches: for whoever checks the reading
   if (Array.isArray(j.dev)) j.dev = j.dev.map((d) => (d && d.series ? { ...d, series: { ins: tail(d.series.ins) } } : d));
   if (j.link?.times) j.link.times = trim(j.link.times);
   if (j.tac?.times) j.tac.times = trim(j.tac.times);
@@ -2389,10 +2391,19 @@ async function handleReflectionDump(req, env, url, cors) {
   }
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  // (an authenticated caller reads the record itself, never a read another asker began; a public reader shares the read in flight)
+  const raw = authed ? await env.REGISTRY_KV.get(`reflection:scan:${network}`) : await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
-  return new Response(raw, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': authed ? 'no-store' : 'public, max-age=10' } });
+  if (authed) return new Response(raw, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  // A public answer carries a tag of its bytes (made once per state): a browser that holds this state already asks with it and is told 304, with no body, where it
+  // was sent the whole record (a few MB) again every time its ten seconds had passed.
+  let hit = _reflectionDumpTag.get(network);
+  if (!hit || hit.raw !== raw) { hit = { raw, tag: `"${bytesToHex(sha256(new TextEncoder().encode(raw))).slice(0, 32)}"` }; _reflectionDumpTag.set(network, hit); }
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : raw, { status: held ? 304 : 200, headers });
 }
+const _reflectionDumpTag = new Map(); // network -> { raw, tag }
 
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few
@@ -4316,7 +4327,9 @@ async function handleProverBoard(req, env, url, cors) {
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
     const resultPath = !beatPath && !claimPath;
-    const rl = await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    // A held claim asked again by the server itself (server/claim-hold.mjs) is not charged: the machine's own request was.
+    const again = claimPath && req[Symbol.for('tacit.claim-held-again')] === true;
+    const rl = again ? { ok: true } : await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {
@@ -4739,7 +4752,8 @@ async function handleGasRelay(req, env, url, cors) {
 // relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
 const shopBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
-  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
+  const shopV2 = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR_V2 || '')) ? env.SHOP_ADDR_V2 : null;
+  return shop && kv ? makeShopBoard({ kv, shop, shopV2, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
 };
 // A seller contract's ERC-1271 answer for a listing id (isValidSignature(bytes32,bytes) returning its own selector): true or false, null when no node answered.
 // A seller with no code answers nothing, which is false here.
@@ -4752,7 +4766,7 @@ async function shopSellerContractSig(env, seller, id, sig) {
   const r = await shopRead(env, 'eth_call', [{ to: seller, data }, 'latest']);
   return typeof r === 'string' && r.length >= 66 && r.slice(2, 10).toLowerCase() === '1626ba7e';
 }
-const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
+const SHOP_SEL = { boxOf: '91c4e808', balanceOf: '70a08231' };
 const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 async function shopRead(env, method, params) {
   for (const rpc of [env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
@@ -4764,21 +4778,22 @@ async function shopRead(env, method, params) {
   }
   return null;
 }
-// Whether an order is finished: its box holds no ETH and no TAC, and its listing is sold or called back or its deadline has passed. null when the chain could not be read.
+// Whether an order is finished (shop-board.js orderFinished), from what its box holds and whether it was ever taken from. null when the chain could not be read.
 async function shopOrderFinished(env, e) {
-  const o = e.order, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  const o = e.order, shop = isRoyaltyListing(e.listing) ? env.SHOP_ADDR_V2 : env.SHOP_ADDR, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  if (!shop) return null;
   const orderWords = h(o.listing) + h(o.recipient).padStart(64, '0') + w(o.eth ? 1 : 0) + w(o.pay) + h(o.refundCommit) + h(o.refundTo).padStart(64, '0') + w(o.deadline);
-  const boxR = await shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
+  const boxR = await shopRead(env, 'eth_call', [{ to: shop, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
   if (!boxR || boxR.length < 66) return null;
   const box = '0x' + boxR.slice(-40);
-  const [eth, tac, done] = await Promise.all([
+  const [eth, tac, code] = await Promise.all([
     shopRead(env, 'eth_getBalance', [box, 'latest']),
     shopRead(env, 'eth_call', [{ to: SHOP_TAC, data: '0x' + SHOP_SEL.balanceOf + box.slice(2).padStart(64, '0') }, 'latest']),
-    shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
+    shopRead(env, 'eth_getCode', [box, 'latest']),
   ]);
-  if (eth == null || tac == null || done == null) return null;
+  if (eth == null || tac == null || code == null) return null;
   const empty = BigInt(eth) === 0n && BigInt(tac.length > 2 ? tac : '0x0') === 0n;
-  return empty && (BigInt(done.length > 2 ? done : '0x0') !== 0n || Number(o.deadline) < Math.floor(Date.now() / 1000));
+  return orderFinished({ empty, collected: code.length > 2, deadline: o.deadline }, Math.floor(Date.now() / 1000));
 }
 // Who holds each Zombi, Zorgified Zombi and zOrg (worker/src/nft-holdings.js), kept from our own node by the cron; the shop's "Your cards" asks it once for a wallet.
 const NFT_NODES = ['https://tacit-node-gw.onrender.com/eth'];
@@ -4843,12 +4858,18 @@ async function handleNftHoldings(req, env, url, cors) {
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
 const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
-let _nftHist, _nftHistEnv = null;
-const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
-  sales: async (c, id) => (_nftHistEnv && shopSales(_nftHistEnv) ? shopSales(_nftHistEnv).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
-  collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
-  fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
+let _nftHist = null;
+const nftHistory = (env) => (_nftHist ||= makeNftHistory({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  // every collection the shop sells; the block a collection was deployed at is known for some (NFT_SETS), and the record of the others starts where our node's logs do
+  sets: [...new Map([VANITY_MARKET_ADDR, ...[...SHOP_COLLECTIONS, ...SHOP_WIDE].map((c) => c.address)].map((a) => [a.toLowerCase(), { address: a }]).concat(NFT_SETS.map((s) => [s.address.toLowerCase(), s]))).values()],
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  sales: async (c, id) => (shopSales(env) ? shopSales(env).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
+  listed: async () => (await shopListings(env)?.validated())?.listings || [],
+  log: (m) => console.log(m),
 }));
+async function nftHistoryTick(env) { if (env.NFT_HISTORY !== 'off') await nftHistory(env).tick(); }
 async function handleNftHistory(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -4856,9 +4877,8 @@ async function handleNftHistory(req, env, url, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'nft-history', 30, 2000);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
-  _nftHistEnv = env;
-  const r = await nftHistory()(url.searchParams.get('c'), url.searchParams.get('id'));
-  return jsonResponse(r, r.ok ? 200 : r.status, r.ok ? { ...cors, 'Cache-Control': 'public, max-age=60' } : nostore);
+  const r = await nftHistory(env)(url.searchParams.get('c'), url.searchParams.get('id'));
+  return jsonResponse(r, r.ok ? 200 : r.status, r.ok && !r.pending ? { ...cors, 'Cache-Control': 'public, max-age=30' } : nostore);
 }
 // Profile pictures (worker/src/profile-pfp.js): GET /profile/pfps?owners=a,b,c -> { pfps: { address: { c, id } } }, POST /profile/pfp to set or take one down, and
 // GET /nft/art?c=&id= -> the card's own on-chain picture (an image data URL), the same for everyone and kept by the browser.
@@ -4968,7 +4988,8 @@ async function shopListingsTick(env) { await shopListings(env)?.tick(); }
 // GET /shop/market and /shop/market/history (worker/src/shop-market.js): floor, volume and last sale per collection, and the hourly history; derived from the shelf and the sales index.
 let _market = null;
 const shopMarket = (env) => (shopSales(env) && shopListings(env) ? (_market ||= makeShopMarket({
-  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE], log: (m) => console.log(m),
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), log: (m) => console.log(m),
+  collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE].map((c) => (c.address === SHOP_ZOMBI ? { ...c, groups: [['zombi', 'Zombis'], ['zorgified', 'Zorgified']].map(([key, name]) => ({ key, name, has: (id) => shopKindOf(SHOP_ZOMBI, id) === key })) } : c)),
 })) : null);
 async function shopMarketTick(env) { await shopMarket(env)?.tick(); }
 async function shopOpenGate(req, env, cors, bucket) {
@@ -4991,9 +5012,10 @@ async function handleShopMarketHistory(req, env, url, cors) {
   const stop = await shopOpenGate(req, env, cors, 'shop-market');
   if (stop) return stop;
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
-  const c = url.searchParams.get('c'), days = url.searchParams.get('days');
+  const c = url.searchParams.get('c'), days = url.searchParams.get('days'), g = url.searchParams.get('g');
+  if (g != null && !/^[a-z]{1,20}$/.test(g)) return jsonResponse({ ok: false, error: 'g is a group of the collection' }, 400, nostore);
   if (c == null || !/^0x[0-9a-fA-F]{40}$/.test(c) || (days != null && (!/^\d{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 90))) return jsonResponse({ ok: false, error: 'c is a collection address and days a number from 1 to 90' }, 400, nostore);
-  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days));
+  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days), g);
   if (v && v.error) return jsonResponse({ ok: false, error: v.error }, 400, nostore);
   if (!v) return jsonResponse({ ok: false, error: 'the market history is still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
@@ -20690,7 +20712,7 @@ async function handleUtxoOpeningPost(txidHex, voutStr, req, env, network, cors) 
 // pays can keep a blob for it: a write for any other key is refused, and a
 // blob stored earlier under another key gives way to the owner's. A write
 // may carry the owner's Schnorr signature over the blob (buyerOpeningMsg);
-// a signed blob is replaced only by another signed write, and
+// a stored blob for that key is replaced only by a signed write, and
 // BUYER_OPENING_REQUIRE_SIG=1 refuses unsigned writes outright. The buyer
 // has other recovery paths besides this blob. 90-day TTL auto-collects stale entries.
 async function handleBuyerOpeningPost(txidHex, voutStr, req, env, network, cors) {
@@ -20741,6 +20763,8 @@ async function handleBuyerOpeningPost(txidHex, voutStr, req, env, network, cors)
     let have = null;
     try { have = await env.REGISTRY_KV.get(key, 'json'); } catch { /* nothing readable there */ }
     if (have && have.sig && !sigHex) return jsonResponse({ error: 'a signed opening is already stored for this output' }, 409, cors);
+    // without a signature the first blob for the owner's key stands; a signed write replaces it
+    if (have && !sigHex && have.declared_pubkey === declaredPub && have.ciphertext !== ciphertext) return jsonResponse({ error: 'an opening is already stored for this output; a signed write replaces it' }, 409, cors);
     await env.REGISTRY_KV.put(key, JSON.stringify(record), { expirationTtl: 90 * 24 * 3600 });
     return jsonResponse({ ok: true, stored_at: record.stored_at }, 200, cors);
   });
@@ -21107,6 +21131,7 @@ async function handleListingPost(assetIdHex, req, env, network, cors) {
   if (!verifySchnorr(hexToBytes(listingSigHex), lMsg, xonly)) {
     return jsonResponse({ error: 'invalid listing signature' }, 403, cors);
   }
+  if (await _orderRetired(env, network, listingSigHex)) return _retiredResponse(cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, ownerPubHex, 'listing', { pkDefault: 500, ipDefault: 1000 });
   if (!_orderRl.ok) return jsonResponse({ error: `listing rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -21175,6 +21200,7 @@ async function handleListingPost(assetIdHex, req, env, network, cors) {
   // Carry a live taker reservation across re-publish (same rationale as the
   // range path) so re-listing the same outpoint can't double-reserve it.
   if (_llPrev && _llPrev.claim && _llPrev.claim.expires_at > now) listing.claim = _llPrev.claim;
+  if (_llPrev && _llPrev.listing_sig !== listingSigHex) await _retireOrder(env, network, _llPrev.listing_sig, _llPrev.expiry);
   await env.REGISTRY_KV.put(
     _llKey,
     JSON.stringify(listing),
@@ -21347,6 +21373,13 @@ function _logCronError(env, op, network, e) {
 // post-expiry republish (e.g. cron writing back to an already-expired
 // bid in the partial-claim re-credit path) doesn't 400 the put.
 const MARKETPLACE_RECORD_EXPIRY_GRACE_SEC = 7 * 24 * 3600;
+// A signed order that was cancelled or replaced is finished: the same signature does not open it again. Kept as long as the order could have lived.
+const _retiredKey = (network, sig) => `retired:${network}:${sig}`;
+async function _retireOrder(env, network, sig, expiry) {
+  if (sig) await env.REGISTRY_KV.put(_retiredKey(network, sig), '1', { expirationTtl: _ttlFromExpiry(expiry) });
+}
+const _orderRetired = async (env, network, sig) => !!(await env.REGISTRY_KV.get(_retiredKey(network, sig)));
+const _retiredResponse = (cors) => jsonResponse({ error: 'this signed order was cancelled or replaced; sign a new one' }, 409, cors);
 function _ttlFromExpiry(expiryRaw, graceSec) {
   const grace = (typeof graceSec === 'number' && graceSec >= 0) ? graceSec : MARKETPLACE_RECORD_EXPIRY_GRACE_SEC;
   const now = Math.floor(Date.now() / 1000);
@@ -21445,6 +21478,7 @@ async function handleListingDelete(assetIdHex, txidHex, voutStr, req, env, netwo
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(ownerPubHex).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.listing_sig, stored.expiry);
   await env.REGISTRY_KV.delete(listingKey(network, assetIdHex, txidHex, vout));
   _bumpCount(env, listingCountKey(network, assetIdHex), -1).catch(() => {});
   return jsonResponse({ ok: true }, 200, cors);
@@ -21573,6 +21607,7 @@ async function handleRangeListingPost(assetIdHex, req, env, network, cors) {
   if (!verifySchnorr(hexToBytes(listingSigHex), lMsg, xonly)) {
     return jsonResponse({ error: 'invalid listing signature' }, 403, cors);
   }
+  if (await _orderRetired(env, network, listingSigHex)) return _retiredResponse(cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, ownerPubHex, 'range-listing', { pkDefault: 300, ipDefault: 600 });
   if (!_orderRl.ok) return jsonResponse({ error: `listing rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -21619,6 +21654,7 @@ async function handleRangeListingPost(assetIdHex, req, env, network, cors) {
   // taker could be handed the same balance. Carry an unexpired claim forward and
   // surface it so the maker UI can warn the change applies after it lapses.
   if (_rlPrev && _rlPrev.claim && _rlPrev.claim.expires_at > now) listing.claim = _rlPrev.claim;
+  if (_rlPrev && _rlPrev.listing_sig !== listingSigHex) await _retireOrder(env, network, _rlPrev.listing_sig, _rlPrev.expiry);
   await env.REGISTRY_KV.put(_rlKey, JSON.stringify(listing), { expirationTtl: _ttlFromExpiry(expiryRaw) });
   if (!_rlPrev) _bumpCount(env, rangeListingCountKey(network, assetIdHex), 1).catch(() => {});
   return jsonResponse({ ok: true, listing }, 200, cors);
@@ -21675,6 +21711,7 @@ async function handleRangeListingDelete(assetIdHex, ownerPubHex, req, env, netwo
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(ownerPubHex.toLowerCase()).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.listing_sig, stored.expiry);
   await env.REGISTRY_KV.delete(rangeListingKey(network, assetIdHex, ownerPubHex.toLowerCase()));
   _bumpCount(env, rangeListingCountKey(network, assetIdHex), -1).catch(() => {});
   return jsonResponse({ ok: true }, 200, cors);
@@ -22369,6 +22406,20 @@ function verifyEcdsaDerSig(derSigBytes, msgHash32, pubkeyBytes33) {
 //   POST  /atomic-intents/.../fulfilment→ COMMIT_READY  (maker shipped commit+reveal bytes)
 // PR3 will add /finalize → REVEAL_READY → broadcast → SETTLED.
 
+// Stores a signed atomic intent. -> a Response when nothing is to be written (the signature is finished, the same publish again, a fill under way), else { had }.
+async function _atomicIntentSlot(env, network, intent, cors) {
+  if (await _orderRetired(env, network, intent.intent_sig)) return { res: _retiredResponse(cors) };
+  const had = await env.REGISTRY_KV.get(atomicIntentKey(network, intent.asset_id, intent.intent_id), 'json');
+  if (!had) return { had };
+  if (had.intent_sig === intent.intent_sig) return { res: jsonResponse({ ok: true, intent: had }, 200, cors) };
+  const ful = await env.REGISTRY_KV.get(atomicFulfilmentKey(network, intent.asset_id, intent.intent_id), 'json');
+  if (ful && (ful.state === 'COMMIT_READY' || ful.state === 'REVEAL_READY')) {
+    return { res: jsonResponse({ error: `a fill is under way for this intent (state ${ful.state}); wait for it to finish` }, 409, cors) };
+  }
+  await _retireOrder(env, network, had.intent_sig, had.expiry);
+  return { had };
+}
+
 async function _handleAtomicIntentPostVar(assetIdHex, body, env, network, cors) {
   const intentIdHex   = String(body.intent_id ?? '').toLowerCase();
   const makerPubHex   = String(body.maker_pubkey ?? '').toLowerCase();
@@ -22476,13 +22527,15 @@ async function _handleAtomicIntentPostVar(assetIdHex, body, env, network, cors) 
     // p2tr_spk_hex / commit_value. Per the variable-amount commit-phase timing, those
     // fields are populated at fulfilment time, not publish.
   };
+  const _slot = await _atomicIntentSlot(env, network, intent, cors);
+  if (_slot.res) return _slot.res;
   const _intentTtl = _ttlFromExpiry(expiryRaw);
   await env.REGISTRY_KV.put(
     atomicIntentKey(network, assetIdHex, intentIdHex),
     JSON.stringify(intent),
     { expirationTtl: _intentTtl },
   );
-  _bumpCount(env, atomicIntentCountKey(network, assetIdHex), 1).catch(() => {});
+  if (!_slot.had) _bumpCount(env, atomicIntentCountKey(network, assetIdHex), 1).catch(() => {});
   await env.REGISTRY_KV.put(
     atomicIntentOutpointIndexKey(network, assetIdHex, assetUtxoTxid, assetUtxoVout),
     intentIdHex,
@@ -22604,6 +22657,79 @@ async function _handleAtomicIntentClaimVar(assetIdHex, intentIdHex, intent, body
   return jsonResponse({ ok: true, claim, intent }, 200, cors);
 }
 
+// The fields of a segwit transaction with empty scriptSigs, or null.
+function _readWitnessTx(d) {
+  let p = 0;
+  const take = (n) => { if (p + n > d.length) throw new Error('short'); const b = d.subarray(p, p + n); p += n; return b; };
+  const le = (n) => take(n).reduce((v, x, i) => v + BigInt(x) * (1n << BigInt(8 * i)), 0n);
+  const count = () => { const f = Number(le(1)); return f < 0xfd ? f : Number(le(f === 0xfd ? 2 : f === 0xfe ? 4 : 8)); };
+  const bounded = () => { const n = count(); if (n > d.length) throw new Error('count'); return n; };
+  try {
+    const version = Number(le(4));
+    if (le(1) !== 0n || le(1) !== 1n) return null;
+    const inputs = [];
+    for (let n = bounded(), i = 0; i < n; i++) {
+      const prev = bytesToHex(reverseBytes(take(32).slice())), vout = Number(le(4));
+      if (count() !== 0) return null;
+      inputs.push({ txid: prev, vout, sequence: Number(le(4)) });
+    }
+    const outputs = [];
+    for (let n = bounded(), i = 0; i < n; i++) { const value = Number(le(8)); outputs.push({ value, script: take(bounded()).slice() }); }
+    for (const input of inputs) {
+      input.witness = [];
+      for (let n = bounded(), i = 0; i < n; i++) input.witness.push(bytesToHex(take(bounded())));
+    }
+    const locktime = Number(le(4));
+    return p === d.length ? { version, inputs, outputs, locktime } : null;
+  } catch { return null; }
+}
+
+// Whether the submitted reveal is the one this fill describes: the maker's two inputs and outputs as signed, spending the maker's commit, and every
+// further input the taker's own P2WPKH coin signed SIGHASH_ALL. -> null, or { status, error }.
+async function _revealProblem(env, network, intent, fulfilment, takerPubHex, revealTxHex) {
+  const bad = (error, status = 400) => ({ status, error });
+  const commit = parseTx(hexToBytes(fulfilment.commit_tx_hex), hash256);
+  const tx = _readWitnessTx(hexToBytes(revealTxHex));
+  if (!commit) return bad('the fulfilment commit_tx_hex is not a transaction');
+  if (!tx) return bad('reveal_tx_hex is not a signed segwit transaction');
+  const partial = fulfilment.partial_reveal || {};
+  const pIn = Array.isArray(partial.inputs) ? partial.inputs : [], pOut = Array.isArray(partial.outputs) ? partial.outputs : [];
+  if (pIn.length !== 2 || !pOut.length) return bad('the fulfilment partial_reveal is incomplete');
+  if (tx.version !== partial.version || tx.locktime !== partial.locktime || tx.inputs.length < 3 || tx.outputs.length < pOut.length) return bad('reveal_tx_hex does not match the partial reveal');
+  const fixed = [[commit.txid, 0], [intent.asset_utxo?.txid, intent.asset_utxo?.vout]];
+  for (let i = 0; i < 2; i++) {
+    const a = tx.inputs[i];
+    if (a.txid !== fixed[i][0] || a.vout !== fixed[i][1] || a.sequence !== pIn[i].sequence || JSON.stringify(a.witness) !== JSON.stringify(pIn[i].witness)) {
+      return bad(`reveal input ${i} does not match the partial reveal`);
+    }
+  }
+  for (let i = 0; i < pOut.length; i++) {
+    if (tx.outputs[i].value !== pOut[i].value || bytesToHex(tx.outputs[i].script) !== pOut[i].script_hex) return bad(`reveal output ${i} does not match the partial reveal`);
+  }
+  const takerPub = hexToBytes(takerPubHex);
+  const spk = bytesToHex(p2wpkhScript(takerPub));
+  const scriptCode = concatBytes(new Uint8Array([0x76, 0xa9, 0x14]), hash160(takerPub), new Uint8Array([0x88, 0xac]));
+  let total = (commit.outs[0]?.v || 0) + Number(intent.asset_utxo?.value || 0);
+  if (tx.inputs.length > 34) return bad('too many funding inputs');
+  for (let i = 2; i < tx.inputs.length; i++) {
+    const input = tx.inputs[i];
+    const [sig, pub] = input.witness;
+    if (input.witness.length !== 2 || pub !== takerPubHex || !sig.endsWith('01')) return bad(`reveal input ${i} must be the taker's P2WPKH coin signed SIGHASH_ALL`);
+    let prev;
+    try { prev = await fetchFreshTxJson(env, input.txid, network); }
+    catch { return bad('a funding transaction cannot be read just now; try again shortly', 503); }
+    const out = prev?.vout?.[input.vout];
+    if (!out || String(out.scriptpubkey).toLowerCase() !== spk) return bad(`reveal input ${i} is not the taker's coin`);
+    total += Number(out.value);
+    if (!verifyEcdsaDerSig(hexToBytes(sig.slice(0, -2)), sighashV0(tx, i, scriptCode, out.value), takerPub)) return bad(`reveal input ${i} signature does not verify`);
+    const spend = await chainOutspendProbe(env, network, input.txid, input.vout, null);
+    if (spend === null) return bad('a funding coin cannot be checked just now; try again shortly', 503);
+    if (spend.spent) return bad(`reveal input ${i} is already spent`);
+  }
+  if (total < tx.outputs.reduce((s, o) => s + o.value, 0)) return bad('reveal outputs exceed its inputs');
+  return null;
+}
+
 // PR3: taker-completed reveal submission + sequential broadcast. The maker
 // shipped commit_tx_hex (unbroadcast) + partial_reveal at /fulfilment; the
 // taker downloaded both, added funding inputs + SIGHASH_ALL signature, and
@@ -22654,6 +22780,8 @@ async function _handleAtomicIntentFinalizeVar(assetIdHex, intentIdHex, req, env,
   if (!fulfilment.commit_tx_hex) {
     return jsonResponse({ error: 'fulfilment record is missing commit_tx_hex; cannot finalize' }, 400, cors);
   }
+  const _rp = await _revealProblem(env, network, intent, fulfilment, takerPubHex, revealTxHex);
+  if (_rp) return jsonResponse({ error: _rp.error }, _rp.status, cors);
 
   // Persist the taker-completed reveal + advance state to REVEAL_READY before
   // attempting any broadcast. If broadcast fails midway, the fulfilment record
@@ -22769,6 +22897,16 @@ async function _handleAtomicIntentFinalizeVar(assetIdHex, intentIdHex, req, env,
   }, 200, cors);
 }
 
+// -> a Response when the stored fulfilment stays as it is (the same one sent again, one already broadcast, a replaced signature), else null.
+async function _fulfilmentStays(env, network, assetIdHex, intentIdHex, takerPubHex, sigHex, expiry, cors) {
+  const had = await env.REGISTRY_KV.get(atomicFulfilmentKey(network, assetIdHex, intentIdHex), 'json');
+  if (had && had.fulfilment_sig === sigHex && had.taker_pubkey === takerPubHex) return jsonResponse({ ok: true, fulfilment: had }, 200, cors);
+  if (await _orderRetired(env, network, sigHex)) return _retiredResponse(cors);
+  if (had && (had.state === 'REVEAL_BROADCAST' || had.state === 'SETTLED')) return jsonResponse({ error: 'this intent has already been filled' }, 409, cors);
+  if (had) await _retireOrder(env, network, had.fulfilment_sig, expiry);
+  return null;
+}
+
 async function _handleAtomicIntentFulfilVar(assetIdHex, intentIdHex, intent, claim, body, env, network, cors) {
   // intent is the loaded variable-amount intent; claim is a live CLAIMED record
   // (caller verified claim.taker_pubkey matches body.taker_pubkey already).
@@ -22829,6 +22967,8 @@ async function _handleAtomicIntentFulfilVar(assetIdHex, intentIdHex, intent, cla
     return jsonResponse({ error: 'invalid fulfilment signature (fulfilment_msg_v2)' }, 403, cors);
   }
   const now = Math.floor(Date.now() / 1000);
+  const _stays = await _fulfilmentStays(env, network, assetIdHex, intentIdHex, takerPubHex, sigHex, intent.expiry, cors);
+  if (_stays) return _stays;
   const fulfilment = {
     intent_id: intentIdHex,
     taker_pubkey: takerPubHex,
@@ -23014,13 +23154,15 @@ async function handleAtomicIntentPost(assetIdHex, req, env, network, cors) {
     created_at: now,
     network,
   };
+  const _slot = await _atomicIntentSlot(env, network, intent, cors);
+  if (_slot.res) return _slot.res;
   const _intentTtl = _ttlFromExpiry(expiryRaw);
   await env.REGISTRY_KV.put(
     atomicIntentKey(network, assetIdHex, intentIdHex),
     JSON.stringify(intent),
     { expirationTtl: _intentTtl },
   );
-  _bumpCount(env, atomicIntentCountKey(network, assetIdHex), 1).catch(() => {});
+  if (!_slot.had) _bumpCount(env, atomicIntentCountKey(network, assetIdHex), 1).catch(() => {});
   await env.REGISTRY_KV.put(
     atomicIntentOutpointIndexKey(network, assetIdHex, assetUtxoTxid, assetUtxoVout),
     intentIdHex,
@@ -23194,6 +23336,7 @@ async function handleAtomicIntentDelete(assetIdHex, intentIdHex, req, env, netwo
       return jsonResponse({ error: 'cannot cancel yet: a recent fill is still within its recovery window; retry after it ages out.' }, 409, cors);
     }
   }
+  await _retireOrder(env, network, stored.intent_sig, stored.expiry);
   await env.REGISTRY_KV.delete(atomicIntentKey(network, assetIdHex, intentIdHex));
   _bumpCount(env, atomicIntentCountKey(network, assetIdHex), -1).catch(() => {});
   await env.REGISTRY_KV.delete(atomicClaimKey(network, assetIdHex, intentIdHex));
@@ -23481,6 +23624,8 @@ async function handleAtomicIntentFulfil(assetIdHex, intentIdHex, req, env, netwo
   if (!verifySchnorr(hexToBytes(sigHex), msg, hexToBytes(intent.maker_pubkey).slice(1))) {
     return jsonResponse({ error: 'invalid fulfilment signature (must be signed by the intent maker)' }, 403, cors);
   }
+  const _stays = await _fulfilmentStays(env, network, assetIdHex, intentIdHex, takerPubHex, sigHex, intent.expiry, cors);
+  if (_stays) return _stays;
   const fulfilment = {
     intent_id: intentIdHex,
     taker_pubkey: takerPubHex,
@@ -23627,6 +23772,7 @@ async function handlePreauthSalePost(assetIdHex, req, env, network, cors) {
   // malformed/unsigned body can't burn the seller's daily slots. 100/day/pubkey
   // is generous for legitimate market-making and tight enough to make
   // sustained ladder-spam expensive.
+  if (await _orderRetired(env, network, authSigHex)) return _retiredResponse(cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, sellerPubHex, 'preauth');
   if (!_orderRl.ok) return jsonResponse({ error: `listing rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -23798,6 +23944,7 @@ async function handlePreauthSaleDelete(assetIdHex, saleIdHex, req, env, network,
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(stored.seller_pubkey).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.auth_sig, stored.expiry);
   await env.REGISTRY_KV.delete(preauthSaleKey(network, assetIdHex, saleIdHex));
   _bumpCount(env, preauthSaleCountKey(network, assetIdHex), -1).catch(() => {});
   await env.REGISTRY_KV.delete(preauthOutpointIndexKey(
@@ -23950,6 +24097,7 @@ async function handlePreauthBidPost(assetIdHex, req, env, network, cors) {
   }
 
   // ---------- rate limit ----------
+  if (await _orderRetired(env, network, authSigHex)) return _retiredResponse(cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, buyerPubHex, 'preauth-bid');
   if (!_orderRl.ok) return jsonResponse({ error: `bid rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -24135,6 +24283,11 @@ async function watchtowerFundingCheck(env, network, txid, vout, bidPubHex, minSa
   return null;
 }
 
+const _watchtowerRecordMsg = (network, r) => watchtowerRegisterMsg({
+  network, assetIdHex: r.asset_id, bidIdHex: r.bid_id, bidPubHex: r.bid_pubkey, ownerPubHex: r.owner_pubkey, encBidPrivkeyHex: r.enc_bid_privkey || '00'.repeat(32),
+  bidPriceSats: r.bid_price_sats, bidAmountBaseStr: r.bid_amount_base, decimals: r.decimals, expiry: r.expiry, fundingTxidHex: r.funding_outpoint.txid, fundingVout: r.funding_outpoint.vout,
+});
+
 async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!watchtowerRegisterEnabled(env)) {
     return jsonResponse({ error: 'watchtower registration is not currently open' }, 410, cors);
@@ -24187,6 +24340,11 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!verifySchnorr(hexToBytes(authSigHex), msg, ownerXonly)) {
     return jsonResponse({ error: 'invalid auth signature' }, 403, cors);
   }
+  if (await _orderRetired(env, network, bytesToHex(msg))) return _retiredResponse(cors);
+  // the same registration sent again answers with the bid as it stands, fills and all
+  const _wtKey = watchtowerBidKey(network, bytesToHex(hash160(hexToBytes(ownerPubHex))), bidIdHex);
+  const _had = await env.REGISTRY_KV.get(_wtKey, 'json');
+  if (_had && bytesToHex(_watchtowerRecordMsg(network, _had)) === bytesToHex(msg)) return jsonResponse({ ok: true, bid: _slimWatchtowerBid(_had) }, 200, cors);
 
   // the limits are checked before the funding is read, and a registration is counted only once its funding checks (the page asks again
   // while its just-broadcast funding is not seen, and those asks are not counted)
@@ -24220,6 +24378,12 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
     processed_intents: {},
     created_at: now,
   };
+  if (_had) {
+    rec.filled_base = _had.filled_base || '0';
+    rec.processed_intents = _had.processed_intents || {};
+    if (_had.status === 'filled' && BigInt(rec.filled_base) >= BigInt(rec.bid_amount_base)) rec.status = 'filled';
+    await _retireOrder(env, network, bytesToHex(_watchtowerRecordMsg(network, _had)), _had.expiry);
+  }
   await env.REGISTRY_KV.put(
     watchtowerBidKey(network, ownerH160, bidIdHex),
     JSON.stringify(rec),
@@ -24257,6 +24421,7 @@ async function handleWatchtowerBidDelete(bidIdHex, req, env, network, cors) {
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(ownerPubHex).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, bytesToHex(_watchtowerRecordMsg(network, stored)), stored.expiry);
   await env.REGISTRY_KV.delete(key);
   return jsonResponse({ ok: true, bid_id: bidIdHex }, 200, cors);
 }
@@ -24274,6 +24439,7 @@ async function handlePreauthBidDelete(assetIdHex, bidIdHex, req, env, network, c
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(stored.buyer_pubkey).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.auth_sig, stored.expiry);
   await env.REGISTRY_KV.delete(preauthBidKey(network, assetIdHex, bidIdHex));
   await env.REGISTRY_KV.delete(preauthBidFundingIndexKey(
     network, stored.funding_outpoint.txid, stored.funding_outpoint.vout,
@@ -24456,6 +24622,7 @@ async function handlePreauthBidVarPost(assetIdHex, req, env, network, cors) {
   }
 
   // ---------- rate limit ----------
+  if (await _orderRetired(env, network, authSigHex)) return _retiredResponse(cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, buyerPubHex, 'preauth-bid-var');
   if (!_orderRl.ok) return jsonResponse({ error: `bid rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -24575,6 +24742,7 @@ async function handlePreauthBidVarDelete(assetIdHex, bidIdHex, req, env, network
   if (!verifySchnorr(hexToBytes(cancelSigHex), msg, hexToBytes(stored.buyer_pubkey).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.auth_sig, stored.expiry);
   await env.REGISTRY_KV.delete(preauthBidVarKey(network, assetIdHex, bidIdHex));
   await env.REGISTRY_KV.delete(preauthBidVarFundingIndexKey(
     network, stored.funding_outpoint.txid, stored.funding_outpoint.vout,
@@ -24812,6 +24980,10 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
     eth_sig: '0x' + ethSigHex,
     submitted_at: Math.floor(Date.now() / 1000),
   };
+  if (prior?.paid_at && prior.tacit_pubkey === tacitPubHex) {
+    record.paid_at = prior.paid_at;
+    record.payout_txid = prior.payout_txid;
+  }
   if (mergedTxids.length > 0) {
     record.funding_txids = mergedTxids;
     // Back-compat mirror for legacy fulfiller builds / clients that
@@ -25030,6 +25202,8 @@ const DROP_EXPIRES_MAX_SECONDS = 365 * 24 * 3600; // refuse expiries > 1y from n
 
 function _networkByte(network) { return network === 'mainnet' ? 1 : 0; }
 
+const _dropIssuerKey = (network, rootHex) => `drop-issuer:${network}:${rootHex}`;
+
 // Canonical signing message — must match dApp's `dropAnnounceMsgBytes`.
 function dropAnnounceMsg(network, assetIdHex, rootHex, cidString, expiresAt, noteString) {
   const cidBytes = new TextEncoder().encode(cidString);
@@ -25131,7 +25305,10 @@ async function handleDropAnnouncePost(req, env, network, cors) {
   // doesn't race a final read at the boundary.
   const nowSec = Math.floor(Date.now() / 1000);
   const ttlSeconds = Math.max(60, expiresAt - nowSec + 60);
-  // a root that is already announced and still live keeps the issuer that announced it
+  if (await _orderRetired(env, network, sigHex)) return _retiredResponse(cors);
+  // a root keeps the issuer that announced it, live or not
+  const firstIssuer = await env.REGISTRY_KV.get(_dropIssuerKey(network, rootHex));
+  if (firstIssuer && firstIssuer !== issuerPubHex) return jsonResponse({ error: 'this drop is already announced by another issuer key' }, 409, cors);
   try {
     const have = await env.REGISTRY_KV.get(dropAnnounceKey(network, rootHex), 'json');
     if (have && have.issuer_pubkey !== issuerPubHex && Number(have.expires_at) > nowSec) {
@@ -25143,6 +25320,7 @@ async function handleDropAnnouncePost(req, env, network, cors) {
     JSON.stringify(record),
     { expirationTtl: ttlSeconds },
   );
+  await env.REGISTRY_KV.put(_dropIssuerKey(network, rootHex), issuerPubHex);
   return jsonResponse({ ok: true, drop: record }, 200, cors);
 }
 
@@ -25211,6 +25389,8 @@ async function handleDropAnnounceDelete(rootHex, req, env, network, cors) {
   if (!verifySchnorr(hexToBytes(sigHex), msg, issuerXOnly)) {
     return jsonResponse({ error: 'invalid cancel_sig' }, 403, cors);
   }
+  await _retireOrder(env, network, stored.announce_sig, stored.expires_at);
+  await env.REGISTRY_KV.put(_dropIssuerKey(network, rootHex), stored.issuer_pubkey);
   await env.REGISTRY_KV.delete(dropAnnounceKey(network, rootHex));
   return jsonResponse({ ok: true }, 200, cors);
 }
@@ -25445,6 +25625,12 @@ async function handleBidIntentPost(assetIdHex, req, env, network, cors) {
     return jsonResponse({ error: 'invalid intent signature' }, 403, cors);
   }
 
+  if (await _orderRetired(env, network, sigHex)) return _retiredResponse(cors);
+  // The same bid sent again answers with it as it stands, fills and all.
+  const _bidKey = bidIntentKey(network, assetIdHex, bidIdHex);
+  const _had = await env.REGISTRY_KV.get(_bidKey, 'json');
+  if (_had && _had.intent_sig === sigHex) return jsonResponse({ ok: true, intent: _had }, 200, cors);
+
   // Charge rate limit only after sig verification — so a malformed or
   // unsigned body can't drain the bidder's daily slots.
   const rl = await _airdropRateLimit(req, env);
@@ -25470,6 +25656,17 @@ async function handleBidIntentPost(assetIdHex, req, env, network, cors) {
   if (minFillBI > 0n) {
     intent.min_fill_amount = minFillStr;
     intent.remaining_amount = amountStr;  // starts at full amount; decrements as fills settle
+  }
+  // New terms under the same bid id keep what has already been filled or reserved.
+  if (_had) {
+    for (const k of ['settled_amount', 'linked_axintents']) if (_had[k] !== undefined) intent[k] = _had[k];
+    if (minFillBI > 0n) {
+      const used = BigInt(_had.amount || '0') - BigInt(_had.remaining_amount || _had.amount || '0');
+      const left = BigInt(amountStr) - (used > 0n ? used : 0n);
+      intent.remaining_amount = (left > 0n ? left : 0n).toString();
+      if (_had.state) intent.state = _had.state;
+    }
+    await _retireOrder(env, network, _had.intent_sig, _had.expiry);
   }
   await env.REGISTRY_KV.put(
     bidIntentKey(network, assetIdHex, bidIdHex),
@@ -25561,6 +25758,7 @@ async function handleBidIntentDelete(assetIdHex, bidIdHex, req, env, network, co
   if (!verifySchnorr(hexToBytes(sigHex), msg, hexToBytes(intent.buyer_pubkey).slice(1))) {
     return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
   }
+  await _retireOrder(env, network, intent.intent_sig, intent.expiry);
   await env.REGISTRY_KV.delete(bidIntentKey(network, assetIdHex, bidIdHex));
   await env.REGISTRY_KV.delete(bidClaimKey(network, assetIdHex, bidIdHex));
   // Variable-fill bids may have many linked partial claims; delete them all.
@@ -30303,6 +30501,18 @@ async function handleDiscordNonce(req, env, cors) {
 async function completeDiscordGate(env, nonce, record, holder) {
   // someone the moderators are holding out of the server (/jail) must not get the holder role back by verifying: it would open their channels again. The link stays pending; they can verify after /unjail.
   try { if (await env.REGISTRY_KV.get(`mod:q:${record.guild_id}:${record.discord_user_id}`)) return { ok: false, status: 403, reason: 'discord_gate: this account is on hold while the moderators look at something' }; } catch {}
+  // One holder backs the role on one account at a time: a wallet holder moves it to the newest, a Bitcoin holder keeps the first.
+  const holderKey = `dgate-holder:${record.guild_id}:${holder}`;
+  const earlier = await env.REGISTRY_KV.get(holderKey);
+  if (earlier && earlier !== record.discord_user_id) {
+    if (holder.startsWith('btc:')) return { ok: false, status: 409, reason: 'discord_gate: this wallet already verifies another Discord account' };
+    let gone;
+    try {
+      gone = await fetch(`https://discord.com/api/v10/guilds/${record.guild_id}/members/${earlier}/roles/${env.TAC_ROLE_ID}`,
+        { method: 'DELETE', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'X-Audit-Log-Reason': 'tacit: the holder verified another account' } });
+    } catch { return { ok: false, status: 502, reason: 'discord_gate: could not reach Discord' }; }
+    if (!gone.ok && gone.status !== 404) return { ok: false, status: 502, reason: `discord_gate: Discord refused the role change (${gone.status})` };
+  }
   let res;
   try {
     res = await fetch(
@@ -30317,6 +30527,7 @@ async function completeDiscordGate(env, nonce, record, holder) {
     try { detail = (await res.json())?.message || ''; } catch {}
     return { ok: false, status: 502, reason: `discord_gate: Discord refused the role (${res.status}${detail ? `: ${detail}` : ''})` };
   }
+  await env.REGISTRY_KV.put(holderKey, record.discord_user_id);
   // Keep the short-lived reply credential only while verification is pending.
   const { interaction_reply: interactionReply, ...verifiedRecord } = record;
   await env.REGISTRY_KV.put(`dgate:${nonce}`, JSON.stringify({
@@ -34258,6 +34469,8 @@ export default {
     ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
     ctx.waitUntil(bugwarnTick(env).catch((e) => _logCronError(env, 'bugwarn', 'mainnet', e)));
     ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)).then(() => shopMarketTick(env)).catch((e) => _logCronError(env, 'shopMarket', 'mainnet', e)));
+    // each listed card's transfers, read from our own node and kept (nft-history.js), so a card's page shows who held it without a wait
+    ctx.waitUntil(nftHistoryTick(env).catch((e) => _logCronError(env, 'nftHistory', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.

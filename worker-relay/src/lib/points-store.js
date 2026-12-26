@@ -653,6 +653,10 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   // the state, the snapshot and a client's read of it each did that on top of what the others held. Read it through in one go, and await nothing in the
   // loop: the statement is busy until the iterator is finished or let go (a loop that ends or throws lets it go).
   const holdingEventsIter = (chainId, throughBlock = Number.MAX_SAFE_INTEGER) => holdingEventsStmt.iterate(chainId, throughBlock);
+  // The same rows a page at a time, each page the events after the last one of the page before: for a reader that lets other work run between
+  // pages and holds no statement open meanwhile. Nothing but that reader may add or remove the chain's events while it reads.
+  const holdingEventsPageStmt = db.prepare(`SELECT block, log_index AS logIndex, first_index AS firstIndex, out_leaf0 AS outLeaf0, out_leaf1 AS outLeaf1, nf0, nf1, new_root AS newRoot FROM holding_events WHERE chain_id = ? AND (block, log_index) > (?, ?) AND block <= ? ORDER BY block, log_index LIMIT ?`);
+  const holdingEventsPage = (chainId, { afterBlock = -1, afterLogIndex = -1, throughBlock = Number.MAX_SAFE_INTEGER, limit = 1000 } = {}) => holdingEventsPageStmt.all(chainId, afterBlock, afterLogIndex, throughBlock, limit);
   const loadHoldingCursor = (chainId) => holdingCursorStmt.get(chainId)?.block ?? null;
   const saveHoldingCursor = (chainId, block) => { saveHoldingCursorStmt.run(chainId, Number(block)); };
   // The first snapshot drawn for a day on a chain stands.
@@ -664,6 +668,10 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   // The block through which a chain's stored events have been checked whole against the pool's own root and leaf count.
   const loadHoldingVerified = (chainId) => { const v = getMeta(`holding_verified_${chainId}`); return v === null ? null : Number(v); };
   const saveHoldingVerified = (chainId, block) => { setMeta(`holding_verified_${chainId}`, Number(block)); };
+  // The block through which they were last folded whole (every event from the pool's first, so a note spent twice anywhere is seen): at or before the
+  // block above, which a check that goes on from the last one moves further. null on a database from before the two were told apart.
+  const loadHoldingWhole = (chainId) => { const v = getMeta(`holding_whole_${chainId}`); return v === null ? null : Number(v); };
+  const saveHoldingWhole = (chainId, block) => { setMeta(`holding_whole_${chainId}`, Number(block)); };
   // Forgets the events after `block` and reads on from there: what a check that found a hole or a reorg falls back to.
   const rewindHoldingStmt = db.prepare(`DELETE FROM holding_events WHERE chain_id = ? AND block > ?`);
   const rewindHolding = db.transaction((chainId, block) => {
@@ -671,6 +679,8 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     saveHoldingCursorStmt.run(chainId, Number(block));
     const v = loadHoldingVerified(chainId);
     if (v !== null && v > Number(block)) saveHoldingVerified(chainId, block);
+    const w = loadHoldingWhole(chainId);
+    if (w !== null && w > Number(block)) saveHoldingWhole(chainId, block);
   });
   function dayActivityPoints(dayStartSec, dayEndSec, { onTime = false } = {}) {
     return (onTime ? onTimeDayActivityStmt : dayActivityStmt).all(dayStartSec, dayEndSec);
@@ -901,7 +911,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
 
   return {
     db, recordDeposit, voidDeposits, loadCursor, saveCursor, leaderboard, totalFor, depositsFor, countByActivity,
-    dayPointsByAddress, dayActivityPoints, dayAmountsByAddress, recordPoolPayout, dayPayoutsByAddress, weekActivityPoints, lateDays, creditedWithPrefix, saveTaskQuote, taskQuotes, latestTaskQuote, saveTaskClaim, taskClaim, taskClaims, pendingTaskClaims, creditTaskClaim, commitDay, saveHoldingEvents, holdingEvents, holdingEventsIter, loadHoldingCursor, saveHoldingCursor, saveHoldingSnapshot, holdingSnapshots, recordHoldingClaim, holdingClaimFor, loadHoldingVerified, saveHoldingVerified, rewindHolding, depositorOfTx, getMeta, setMeta, saveBondRef, bondPairsBefore, bondsToCheck, saveBondCheck, applyDayRewards, applyAdjustment, listAdjustments: () => listAdjustmentsStmt.all(), allRewards, rewardFor,
+    dayPointsByAddress, dayActivityPoints, dayAmountsByAddress, recordPoolPayout, dayPayoutsByAddress, weekActivityPoints, lateDays, creditedWithPrefix, saveTaskQuote, taskQuotes, latestTaskQuote, saveTaskClaim, taskClaim, taskClaims, pendingTaskClaims, creditTaskClaim, commitDay, saveHoldingEvents, holdingEvents, holdingEventsIter, holdingEventsPage, loadHoldingCursor, saveHoldingCursor, saveHoldingSnapshot, holdingSnapshots, recordHoldingClaim, holdingClaimFor, loadHoldingVerified, saveHoldingVerified, loadHoldingWhole, saveHoldingWhole, rewindHolding, depositorOfTx, getMeta, setMeta, saveBondRef, bondPairsBefore, bondsToCheck, saveBondCheck, applyDayRewards, applyAdjustment, listAdjustments: () => listAdjustmentsStmt.all(), allRewards, rewardFor,
     savePoolSnapshot, poolSnapshots: (fromDay) => poolSnapshotsStmt.all(fromDay), poolDepositWeiByDay, recent,
     loadSettleState, saveSettleState, savePublishedClaims, publishedAmounts, claimFor,
     recordPpWithdrawal, hasEarlierPpWithdrawal, loadPpCursor, savePpCursor,

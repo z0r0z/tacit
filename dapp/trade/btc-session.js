@@ -6,9 +6,9 @@
 // the browser and one an extension funds each ask for a passphrase in tacit.js's own dialogs, which belong to the classic app.
 
 import { makeEvmAccount } from '/evm-account.js';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=a92db6f2';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=c2efde8a';
 
-const TACIT_URL = '/tacit.js?cb=11af2e2a', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=cd64dca0';
+const TACIT_URL = '/tacit.js?cb=a8bac903', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=6cf496d9';
 const DEPS_URL = '/vendor/tacit-deps.min.js', PRF_URL = '/prf-wallet.js';
 const RECORD = 'tacit-trade-id-v1';                                           // how this page last opened a key: public data only
 const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];
@@ -129,7 +129,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   const open = {
     async eth(k, pick, { wc = false, onStep, signal } = {}) {
       await load();
-      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal });
+      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal, follow: !!signal });   // with a cancel to hand, a wallet on another account is waited for
       live(signal);
       await setKey({ mode: 'eth', priv: id.priv, pubHex: k?.pubHex || id.pubHex, address: '0x' + lc(id.address).replace(/^0x/, '') });
     },
@@ -173,24 +173,32 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   // page of the site.
   addEventListener('tacit:evm-accounts', (e) => {
     if (key?.mode !== 'eth') return;
-    const a = lc((e.detail?.accounts || [])[0]);
-    if (a && a === lc(key.address)) return;
+    const shown = (e.detail?.accounts || []).map(lc), a = shown[0];
+    if (shown.includes(lc(key.address))) return;                         // the wallet still shows the site the account that opened the key, whichever it has in front
     const why = `Your wallet ${a ? 'switched accounts' : 'locked'}, so the Tacit key opened with it was locked. Open it again to continue.`;
     tabKeyClear();
     if (moved) moved(why); else { forget(); emit(); }
   });
-  // The key this tab opened on another page of the site (tab-key.js), opened again with no sign-in: one that needs no wallet at once, an
-  // Ethereum wallet's once that wallet answers, without a prompt, as the account that opened it (any other answer, or none, locks it).
-  // and an open key is locked after IDLE with no use of the page (tab-key.js), the way the sign-in sheet says it is
+  // an open key is locked after IDLE with no use of the site, or by Lock in another tab (tab-key.js), the way the sign-in sheet says it is
   tabKeyWatch({ busy, onIdle: (why) => { if (!key) return; if (moved) moved(why); else { forget(); emit(); } } });
+  // The key this tab opened on another page of the site, or another tab has open (tab-key.js), opened with no sign-in: one that needs no wallet at
+  // once, an Ethereum wallet's once that wallet answers, without a prompt, as the account that opened it. Another account lets it go; a wallet
+  // that does not answer yet (still starting, or locked) opens nothing, and is asked again when it is ready.
   // (also when another session of this page opens a key after this one loaded: a session that already holds a key keeps it)
-  const adopt = () => {
+  let adopting = null, lateOn = false;
+  const adopt = () => (adopting ||= (async () => {
     const kept = key ? null : tabKeyRead();
-    if (kept && kept.mode !== 'eth') load().then(() => key || setKey(kept)).catch(() => tabKeyClear());
-    else if (kept?.mode === 'eth') {
-      load().then(() => evm.restore()).then((c) => { if (key) return; if (c && '0x' + lc(c.address) === lc(kept.address)) return setKey(kept); tabKeyClear(); }).catch(() => tabKeyClear());
+    if (!kept) return;
+    await load();
+    if (kept.mode === 'eth') {
+      if (!lateOn) { lateOn = true; evm.onLate(adopt); }
+      const c = await evm.holding({ expect: kept.address });
+      if (c && '0x' + lc(c.address) !== lc(kept.address)) { if (!key) tabKeyClear(); return; }
+      if (!c) return;
     }
-  };
+    if (key || tabKeyRead()?.priv !== kept.priv) return;               // (locked, or another opened, meanwhile)
+    try { await setKey(kept); } catch { tabKeyClear(); }
+  })().catch(() => { }).finally(() => { adopting = null; }));
   adopt();
   onTabKey(adopt);
   return {
@@ -201,7 +209,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
     known: () => usable(knownIds().primary), other: () => usable(knownIds().other),
     passkeyAvailable: () => !!prf?.isPasskeyAvailable?.(), ethAvailable: () => !!evm?.available?.(), warm: () => evm?.warm?.(), soleWallet: () => evm?.soleWallet?.() || null, canPair: () => !!evm?.canPair?.(),
     btcSeen: () => !!(window.btc_providers?.length || window.XverseProviders?.BitcoinProvider || window.LeatherProvider || window.unisat),
-    lock() { forget(); tabKeyClear(); emit(); },
+    lock({ here = false } = {}) { forget(); if (here) tabKeyClear(); else tabKeyLock(); emit(); },      // `here`: this tab only (trade/key.js)
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 }

@@ -4,15 +4,16 @@
 // sealed request to it as it does to the relay (id "r"); it answers from public nodes.
 //
 // RPC_GATEWAY_KEY    the gateway key: 32 bytes of hex (node worker-relay/src/sealed-keygen.js); the public half is what a page pins
-// RPC_GATEWAY_NODES  JSON, { "<chainId>": ["<node url>", …] }: the public nodes it reads from, tried in order, the one that answered last first
+// RPC_GATEWAY_NODES  JSON, { "<chainId>": ["<node url>", …] }: the nodes it reads from. Our own leads; the public ones take turns (a log read asks in the list's order). Name three
+//                    operators or more (`?n=`, below, deals them into three groups)
 // RPC_GATEWAY_FORWARDERS  addresses of the forwarders that carry many callers (they may send sixty times as much)
 // RPC_GATEWAY_RATE_PER_MIN  what one address may send a minute, times six (a listed forwarder, times sixty); default 60
 // RPC_GATEWAY_HISTORY_SEED  where a pool's deposit history is first read from, once, when the server starts (default: the published cache the page used to read; empty: from the chain only)
 // PORT               default 10000
-//   POST /sealed             a sealed request: the calls inside are POST /<chainId>/evm-pool/keeper/rpc, a JSON-RPC call or batch (evm-pool-keeper-rpc.js),
+//   POST /sealed             a sealed request: the calls inside are POST /<chainId>/evm-pool/keeper/rpc, a JSON-RPC call or batch (evm-pool-keeper-rpc.js; `?n=1`, 2 or 3: by that group of nodes),
 //                            POST …/bundler-pimlico|candide, a bundler's call, and GET …/history?pool=&from=&n=, a page of a fixed pool's deposit history (lib/fixed-pool-history.js)
 //   GET  /sealed/key         the gateway key
-//   GET  /health
+//   GET  /health             { ok, nodes: { "<chainId>": how many of the VOICES groups have a node } }: counts only, no address
 import { createServer } from 'node:http';
 import { makeServiceGateway } from './lib/evm-pool-keeper-sealed.js';
 import { makeRpcPassthrough, MAX_BODY } from './lib/evm-pool-keeper-rpc.js';
@@ -49,28 +50,104 @@ export function nodesOf(raw) {
   return out;
 }
 
-// A JSON-RPC request over a list of nodes: each is tried in turn, starting at the one that answered last, and a node's own error (a revert, a bad parameter) is
-// the answer, not a reason to ask the next (a log read is the exception: the nodes differ in the range they take). → request(method, params)
-export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000 } = {}) {
-  let first = 0, id = 0;
-  return async (method, params = []) => {
+// A read may name which of its nodes answer it (`?n=1`, 2 or 3): the list is dealt into VOICES groups by operator, so two voices never come from the same one, and a page that compares
+// answers (dapp/private-route.js `voice`) compares nodes that are apart. Two addresses of one operator are one: a host counts by its last two labels, and our own gateway is our own node.
+export const VOICES = 3;
+const OURS = new Set(['node.tacit.finance', 'tacit-node-gw.onrender.com']);
+const operatorOf = (url) => { const h = new URL(url).hostname; return OURS.has(h) ? 'ours' : h.split('.').slice(-2).join('.'); };
+export function voiceNodes(urls, voice) {
+  const operators = [...new Set(urls.map(operatorOf))];
+  return urls.filter((u) => operators.indexOf(operatorOf(u)) % VOICES === voice - 1);
+}
+
+// A JSON-RPC request over a group of nodes. Our own node leads whenever it is up; the public nodes take turns, so the reads of an envelope are shared over them
+// instead of all falling on one. A node that has not answered after HEDGE_MS is raced by the next (the first answer wins and the rest are dropped), and one that
+// fails is passed over at once; one that only said it was busy is asked once more after a pause if nothing else answered. A node that was slow or failed is
+// asked last for a while, one out of its allowance for longer. What a node says about the chain (a revert, a halt) is the answer; any other error is about the
+// node, so the next is asked, and if they all say it the last word is returned.
+// The reads of one envelope are answered together and the page gives up on it after 6 s (dapp/private-route.js RPC_WAIT_MS), so a read spends at most BUDGET_MS
+// over all its nodes: a stuck group can fail its own vote, never the other votes beside it. A log read keeps the list's order, one node at a time, `timeoutMs`
+// each, and rests nobody: the nodes differ in the range and the history they take. → request(method, params)
+const HEDGE_MS = 1000, BUDGET_MS = 4000, PAUSE_MS = 500, REST_MS = 30_000, SLOW_REST_MS = 10_000, SPENT_REST_MS = 300_000;
+const SPENT = /usage limit|quota|current plan|units per (hour|day)|no longer available/i;
+const BUSY = /rate.?limit|too many requests|unavailable|over capacity|compute units/i;
+const CHAIN_SAYS = /revert|out of gas|invalid opcode|invalid jump|stack (under|over)flow|insufficient funds|intrinsic gas|gas required exceeds|vm execution|exceeds (the )?block gas limit/i;
+export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000, hedgeMs = HEDGE_MS, budgetMs = BUDGET_MS, now = () => Date.now(), resting = new Map() } = {}) {
+  const own = urls.filter((u) => operatorOf(u) === 'ours'), pub = urls.filter((u) => operatorOf(u) !== 'ours');
+  let id = 0, turn = 0;
+  const up = (u) => !(resting.get(u) > now());
+  const rest = (url, ms) => { if (ms) resting.set(url, Math.max(resting.get(url) || 0, now() + ms)); };
+
+  // one node, once → its result. A throw with `chain` is the chain's own answer; any other is the node's failure, `rest` saying for how long to ask it last.
+  async function ask(url, method, params, signal) {
+    const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal });
+    if (!r.ok) {
+      const said = await r.text().catch(() => '');
+      const spent = r.status === 402 || SPENT.test(said);
+      throw Object.assign(new Error(`HTTP ${r.status}`), { busy: !spent && r.status === 429, rest: spent ? SPENT_REST_MS : [401, 403, 429].includes(r.status) || r.status >= 500 ? REST_MS : 0 });
+    }
+    const j = await r.json();
+    if (!j.error) return j.result === undefined ? null : j.result;
+    const e = Object.assign(new Error(j.error.message || 'rpc error'), { code: j.error.code, data: j.error.data, answered: true });
+    if (e.code === 3 || CHAIN_SAYS.test(e.message)) e.chain = true;
+    else {
+      const spent = SPENT.test(e.message);
+      e.busy = !spent && (BUSY.test(e.message) || e.code === -32005 || e.code === 429);
+      e.rest = spent ? SPENT_REST_MS : e.busy ? REST_MS : 0;
+    }
+    throw e;
+  }
+
+  // who is asked, in order: our own node, then the public ones from whoever's turn it is, then the resting ones
+  const inTurn = () => {
+    const free = pub.filter(up), k = free.length ? turn++ % free.length : 0;
+    const first = [...own.filter(up), ...free.slice(k), ...free.slice(0, k)];
+    return [...first, ...urls.filter((u) => !first.includes(u))];
+  };
+
+  const race = (method, params) => new Promise((resolve, reject) => {
+    const list = inTurn(), first = list.length, again = new Set(), until = now() + budgetMs, out = new Map();   // out: url → the ask still waited on, oldest first
+    let i = 0, hedge = null, done = false, last = new Error('no node answered');
+    const end = (settle, value) => {
+      done = true; clearTimeout(hedge);
+      for (const a of out.values()) { clearTimeout(a.timer); a.stop.abort(); }
+      settle(value);
+    };
+    const next = (paused) => {
+      clearTimeout(hedge);
+      const left = until - now();
+      if (i >= list.length || left <= 0) { if (!out.size) end(reject, last); return; }
+      if (i >= first && !paused) { hedge = setTimeout(next, PAUSE_MS, true); return; }   // a second round: a busy node gets its pause
+      const url = list[i++], stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(new DOMException('no answer in time', 'TimeoutError')), left);
+      out.set(url, { stop, timer });
+      if (i < list.length) hedge = setTimeout(next, hedgeMs);
+      ask(url, method, params, stop.signal).then((result) => {
+        if (done) return;
+        for (const u of out.keys()) { if (u === url) break; rest(u, SLOW_REST_MS); }   // asked before the one that answered, and still silent
+        clearTimeout(timer); out.delete(url); resting.delete(url);
+        end(resolve, result);
+      }, (e) => {
+        clearTimeout(timer); out.delete(url);
+        if (done) return;
+        if (e.chain) { resting.delete(url); return end(reject, e); }
+        last = e; rest(url, e.rest ?? REST_MS);
+        if (e.busy && !again.has(url)) { again.add(url); list.push(url); }
+        next();
+      });
+    };
+    next();
+  });
+
+  const logs = async (method, params) => {
     let last = new Error('no node answered');
-    for (let k = 0; k < urls.length; k++) {
-      const at = (first + k) % urls.length;
-      try {
-        const r = await fetchImpl(urls[at], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
-        if (!r.ok) { last = new Error(`HTTP ${r.status}`); continue; }
-        const j = await r.json();
-        if (j.error) throw Object.assign(new Error(j.error.message || 'rpc error'), { code: j.error.code, data: j.error.data, rpc: method !== 'eth_getLogs' });   // a log range one node refuses is another's to answer
-        first = at;
-        return j.result === undefined ? null : j.result;
-      } catch (e) {
-        if (e.rpc) throw e;
-        last = e;
-      }
+    for (const url of [...urls.filter(up), ...urls.filter((u) => !up(u))]) {
+      try { const result = await ask(url, method, params, AbortSignal.timeout(timeoutMs)); resting.delete(url); return result; } catch (e) { last = e; }
     }
     throw last;
   };
+
+  return (method, params = []) => (method === 'eth_getLogs' ? logs : race)(method, params);
 }
 
 function readBody(req, max) {
@@ -84,17 +161,20 @@ function readBody(req, max) {
 
 export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, ratePerMin = 60, historyFetch, historySeed, historyOpts = {} }) {
   const passes = new Map();
+  const resting = new Map();   // a node's health is the node's, whichever group or reader found it out
   // a fixed pool's deposit history for a chain that has pools and a node: kept here, read from the chain's logs (seeded once from `historySeed`)
   const histories = new Map();
   const historyOf = (chainId) => {
     if (!HISTORY_POOLS[chainId] || !nodes.has(chainId)) return null;
-    if (!histories.has(chainId)) histories.set(chainId, makePoolHistory({ chainId, request: makeNodeRequest(nodes.get(chainId), { fetchImpl }), ...(historyFetch ? { seedFetch: historyFetch } : {}), ...(historySeed !== undefined ? { seedBase: historySeed } : {}), log, ...historyOpts }));
+    if (!histories.has(chainId)) histories.set(chainId, makePoolHistory({ chainId, request: makeNodeRequest(nodes.get(chainId), { fetchImpl, resting }), ...(historyFetch ? { seedFetch: historyFetch } : {}), ...(historySeed !== undefined ? { seedBase: historySeed } : {}), log, ...historyOpts }));
     return histories.get(chainId);
   };
-  const passFor = (chainId) => {
+  // `voice` 0: the whole list. A group with no node in it answers each call with an error, never with another group's word.
+  const passFor = (chainId, voice = 0) => {
     if (!nodes.has(chainId)) return null;
-    if (!passes.has(chainId)) passes.set(chainId, makeRpcPassthrough({ request: makeNodeRequest(nodes.get(chainId), { fetchImpl }), chainId, maxLogRange: MAX_LOG_RANGE }));
-    return passes.get(chainId);
+    const k = `${chainId}|${voice}`, list = nodes.get(chainId);
+    if (!passes.has(k)) passes.set(k, makeRpcPassthrough({ request: makeNodeRequest(voice ? voiceNodes(list, voice) : list, { fetchImpl, resting }), chainId, maxLogRange: MAX_LOG_RANGE }));
+    return passes.get(k);
   };
   const json = (res, code, body) => { res.writeHead(code, JSON_TYPE); res.end(JSON.stringify(body)); };
   // what a request that came through the sealed route reaches: /<chainId>/evm-pool/keeper/rpc (the path shape the gateway carries), nothing else
@@ -126,7 +206,7 @@ export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, rate
     }
     const m = /^\/(\d{1,10})\/evm-pool\/keeper\/rpc$/.exec(url);
     if (!m || req.method !== 'POST') return json(res, 404, { error: 'not found' });
-    const pass = passFor(Number(m[1]));
+    const pass = passFor(Number(m[1]), Number(/\?n=([1-3])$/.exec(req.url || '')?.[1] || 0));
     if (!pass) return json(res, 404, { error: 'no such chain' });
     let body;
     try { body = JSON.parse(String(await readBody(req, MAX_BODY))); } catch { return json(res, 400, { error: 'not JSON' }); }
@@ -142,7 +222,7 @@ export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, rate
     handler: (req, res) => {
       const path = (req.url || '').split('?')[0];
       if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
-      if (path === '/health') return json(res, 200, { ok: true });
+      if (path === '/health') return json(res, 200, { ok: true, nodes: Object.fromEntries([...nodes].map(([id, urls]) => [id, [1, 2, 3].filter((v) => voiceNodes(urls, v).length).length])) });
       if (path === '/sealed/key' && req.method === 'GET') return json(res, 200, { kid: take.key.kid, key: take.key.key });
       if (take(req, res)) return;
       return json(res, 404, { error: 'not found' });

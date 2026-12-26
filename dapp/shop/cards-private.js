@@ -16,15 +16,17 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=84e2a065';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=b84494a0';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=98e2e1c2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=37412e3f'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=51bee002'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+  loadRoute = () => import('/private-route.js?cb=4385f1c7'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
-  let session = null, keyMod = null, boxChecked = false, routeP = null;
+  let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
+  let session = null, keyMod = null, routeP = null;
+  const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 
@@ -59,10 +61,10 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // the Tacit key: opened once and kept for the tab, by the same sheet the other pages use
   async function openKey(say) {
     keyMod ||= await loadKey();
-    session ||= keyMod.makeKeySession({ moved: (why) => say(esc(why), true), busy: () => true });
+    session ||= keyMod.makeKeySession({ moved: (why) => { session.lock(); say(esc(why), true); }, busy: () => buying > 0 });
     await session.ready?.();
     if (!session.unlocked) {
-      say('Open your Tacit wallet in the sheet: the tETH that pays is in it.');
+      say('Open your Tacit wallet in the sheet: the tETH that pays is in it.', false, 0);
       const pick = (list) => { const mine = conn.wallet.available?.().find((w) => w.provider === conn.W.prov)?.info?.uuid; return mine && list.some((y) => y.uuid === mine) ? mine : keyMod.pickWalletSheet(list); };
       try { await keyMod.signInSheet(session, { pick }); } catch (e) { if (e === keyMod.Cancelled || e?.code === 4001) throw Object.assign(new Error('The Tacit wallet was not opened. Nothing was paid.'), { quiet: true }); throw e; }
     }
@@ -81,22 +83,24 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return { units, fee, need, note, total, largest };
   }
 
-  // The box, worked out here; once a session the page's arithmetic is checked against the shop with an order that means nothing.
+  // The box, worked out here; once a session for each shop the page's arithmetic is checked against it with an order that means nothing.
   async function boxFor(shop, order, read) {
     const { keccak_256 } = await loadHash();
-    if (!boxChecked) {
+    if (!boxChecked.has(shop)) {
       const probe = probeOrder();
       const theirs = decodeAddress(await read('eth_call', [{ to: shop, data: boxOfData(probe) }, 'latest']));
       if (!sameAddress(theirs, boxAddress(shop, probe, keccak_256))) throw new Error('This page and the shop disagree on where an order is paid. Nothing was paid; reload the page.');
-      boxChecked = true;
+      boxChecked.add(shop);
     }
     return boxAddress(shop, order, keccak_256);
   }
 
   // -> { recipient, box, order, arrived } once the box is paid (`arrived` resolves true when the card is at the recipient, false at the order's deadline, when the
-  // relay pays the price back); throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
+  // relay pays the price back); throws with words for the page otherwise. `say(html, bad, step)` speaks to the buyer: step 0 opens the wallet, 1 posts the order, 2 proves and pays (3, the card on
+  // its way, is the page's own word).
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
-  async function buy({ x, shop, to, say, check = null }) {
+  async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
+  async function buyNow({ x, shop, to, say, check = null }) {
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -107,7 +111,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     if (why) throw new Error(why);
     const R = await route();
     if (check && !(await check(R.read))) throw new Error('That one is gone: sold, taken off sale, or no longer in the seller\'s wallet. Nothing was paid.');
-    say('Reading your tETH.');
+    say('Reading your tETH.', false, 0);
     globalThis.__tacitRelayFetch = R.api;               // the relay's calls for this buy (its quote, the job, its status) go through the route
     const ux = await (await loadUx()).getUx();
     ux.relay?.useSealer?.(sealOp);
@@ -122,13 +126,13 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const box = await boxFor(shop, order, R.read);
 
     // the order first: the relay hands the card over once the box is paid, and pays the box back if it never can
-    say('Posting the order to the relay, through the private route.');
+    say('Posting the order to the relay, through the private route.', false, 1);
     let res = null;
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
 
-    say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`);
+    say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`, false, 2);
     await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);

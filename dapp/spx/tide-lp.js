@@ -6,8 +6,10 @@
 //
 // What is bounded, and by whom: a join's deposit amount is the zap's own quote less BPS (a call that buys less LP than the amount reverts, costing only gas), and a
 // leave's `minOut` is the zap's own quote of the exit less BPS. Both bounds are always set; the thin TAC/ETH pool's is the tighter.
-// A swapping payout (ETH or the token) is settled before its deadline only by the named settler or the recipient (contracts/starfish/src/LpExitBoxes.sol), so the
-// reader's own account is named the settler here; an LP payout swaps nothing. After the deadline anyone may settle it, as LP.
+// An exit is settled for the reader by a relay (server/tide-exit.mjs): the terms name it as the settler and give it a share of the exit as the tip, so the reader's own
+// account sends nothing and is never tied to who was paid. Where no relay takes it, the reader's account is named instead, and settling it from there links the two
+// (the page says so). A swapping payout (ETH or the token) is settled before its deadline only by the settler or the recipient (contracts/starfish/src/LpExitBoxes.sol);
+// after the deadline anyone may settle it, as LP.
 
 export const UNIT = 10n ** 10n;
 export const BPS_DEFAULT = 30n;            // the room under the zap's quote a join or a leave keeps
@@ -24,6 +26,17 @@ export const REF_STEP = 8n;
 export const REF_MOD = 4093n;
 // every deadline the page has planned exits with (newest first): a recovery tries each
 export const EXIT_DEADLINES = Object.freeze([BigInt(EXIT_DEADLINE_SECS)]);
+// The relays an exit may name as its settler. One is paid the terms' tip by the settle call itself and can do nothing else: the box's address is the terms' hash, so who is
+// paid, what and how much are fixed. Newest first; one a page has ever named stays listed, or a recovery would not find its exits.
+export const EXIT_RELAYS = Object.freeze(['0x0d48f69393164031edf0d4f4bfcc812405cc2d64']);
+// The tip is a share of the exit, one of these (parts in a million, at most 10%), so a recovery finds it again with nothing kept.
+export const TIP_PPM = Object.freeze([10n, 20n, 50n, 100n, 200n, 500n, 1_000n, 2_000n, 5_000n, 10_000n, 20_000n, 50_000n, 100_000n]);
+/// The tip of an exit paying `paid` value units at `ppm`, in the wrapper's base units (whole value units, rounded up); 0 for none.
+export const tipOf = (paid, ppm) => (ppm ? ((BigInt(paid) * BigInt(ppm) + 999_999n) / 1_000_000n) * UNIT : 0n);
+/// The least share whose tip is at least `need`; null when even the largest is short (the exit is too small for a relay at today's gas).
+export const tipPpmFor = (paid, need) => TIP_PPM.find((p) => tipOf(paid, p) >= BigInt(need)) ?? null;
+/// What is left of a bound on a whole exit of `amount` once `tip` is taken from it: a smaller exit swaps at a price no worse, so the scaled bound stays under the quote.
+export const leastAfterTip = (least, amount, tip) => (BigInt(least) * (BigInt(amount) - BigInt(tip))) / BigInt(amount);
 export const PUBLISHED_TOPIC = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4';
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const ZERO = '0x' + '0'.repeat(40);
@@ -36,6 +49,7 @@ const said = (message, extra = {}) => Object.assign(new Error(message), { said: 
 const asWord = (x, i = 0) => { const s = String(x || '').replace(/^0x/, ''); if (s.length < 64 * (i + 1)) throw said('Ethereum could not be read just now. Try again in a moment.'); return BigInt('0x' + s.slice(64 * i, 64 * i + 64)); };
 const hexOf = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 const utf8 = (s) => new TextEncoder().encode(s);
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // ---- selectors: the first four bytes of each signature's keccak, worked out with the page's own hash (a test checks them against known values) ----------
 export const SIGS = Object.freeze({
@@ -49,6 +63,8 @@ export const SIGS = Object.freeze({
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
   pools: 'pools(bytes32)', owed: 'owed(bytes32,address)',
   lpZapChain: 'CHAIN()', lpZapAsset: 'ASSET()', lpZapLp: 'LP()', lpZapWrapper: 'WRAPPER()', lpZapPermit2: 'PERMIT2()',
+  // the farm a slot's LP may still be staked in (zFi src/pools/PrecisionFarm.sol): what an account has there, and taking it out to that account
+  staked: 'staked(address)', unstake: 'withdraw(uint256)',
 });
 // the selectors a page calls with, set once from the signatures (the module has no hash of its own: `keccak` is the page's)
 export function selectorsWith(keccak) {
@@ -132,13 +148,14 @@ export function askText(via, amt, what) {
 const pct = (bps) => `${Number(bps) / 100}%`;
 /// Joins slot `slot` paying `amount` of ETH (`pay: 'eth'`) or of the pair's token (`'token'`, by Permit2 or an exact approval): the wallet proves the deposit, and the zap
 /// swaps, adds liquidity and deposits it, as one transaction. Refuses a dead-end refund, a missing zap, an unset bound.
-export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, timeoutMs }) {
+export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, room = 0, timeoutMs }) {
   if (!slot?.zap) throw said('This slot is not open for deposits. Nothing was sent.');
   if (pay !== 'eth' && pay !== 'token') throw said('Pick ETH or the token to pay with. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
   const q = await quoteJoin({ c, dep, slot, pay, amount, sel });
-  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change)} LP) comes back to your wallet.`;
+  const back = q.change + q.receive * BigInt(room) / 10_000n;
+  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.change ? fmt.change(back, q) : `${fmt.lp(back)} LP`}) comes back to your wallet.`;
   const what = slot.tokenSymbol, amt = fmt.token(amount);
   const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
   const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
@@ -162,14 +179,46 @@ export async function lpZapLive(c, dep, slot, sel) {
     return { per };
   } catch { return null; }
 }
-/// What `holder` can deposit of the slot's LP: its balance, the whole units that makes (floor), the LP they cost, and the dust under one unit that stays in the wallet.
+/// What `holder` can deposit of the slot's LP: what is in its wallet and, where the slot names the farm this LP was staked in (`slot.farm`), what is still staked there. `balance` is the two
+/// together; then the whole units that makes (floor), the LP they cost, and the dust under one unit that stays where it is.
 export async function lpHolding(c, slot, holder, per, sel) {
-  const balance = asWord(await c.read(slot.lp, `0x${sel.balanceOf}${addrWord(holder)}`));
-  const units = balance / per;
-  return { balance, per, units, take: units * per, dust: balance - units * per };
+  const ask = (to, k) => c.read(to, `0x${sel[k]}${addrWord(holder)}`).then((w) => asWord(w));
+  const [wallet, staked] = await Promise.all([ask(slot.lp, 'balanceOf'), slot.farm ? ask(slot.farm, 'staked') : 0n]);
+  const balance = wallet + staked, units = balance / per;
+  return { balance, wallet, staked, per, units, take: units * per, dust: balance - units * per };
+}
+// Smart accounts (EIP-7702) whose code takes the account's own plain signature when Permit2 asks it: each one an LP holder uses, tried on a mainnet fork (tests/tide-lp-join-fork.mjs).
+export const SIGNS_PLAIN = Object.freeze(['0x63c0c19a282a1b52b07dd5a65b58948a07dae32b', '0x5a7fc11397e9a8ad41bf10bf13f22b0a63f96f6d', '0xe40ccb2d94975c51bff0c004efdfd9b3a5796fa4', '0x612373d7003d694220f7800eeaf8e3924c0951d3',
+  '0x7702cb554e6bfb442cb743a7df23154544a7176c', '0xdd3ba5ed138479e28a2351b8e1201689859c68ae', '0x6c35fbcf24e57e5aa2e3aa2ca82e052499d02cf8', '0x77021100bd87b7008e5e1989d0eb38555d0d0000',
+  '0xadcb814812ca5d40d44d70917fb4cf945bf45b9f', '0x80296ff8d1ed46f8e3c7992664d13b833504c2bb']);
+/// How `address` pays in LP. 'auto' leaves it to the wallet, which asks for one signature wherever that is enough (the token's own permit, or Permit2). An account with code answers for its own
+/// signatures: a contract account, or a smart account not known to take a plain one, approves the zap for the exact amount instead. That is one more transaction, and it works for every account.
+export async function lpWay(c, slot, address) {
+  const code = lc(await Promise.resolve().then(() => c.rpc('eth_getCode', [address, 'latest'])).catch(() => '0x'));
+  if (code.length < 4) return 'auto';
+  if (!code.startsWith('0xef0100')) return 'allowance';
+  return slot.kindOfPair !== 'precision' || SIGNS_PLAIN.includes('0x' + code.slice(8)) ? 'auto' : 'allowance';   // a V2 pair's own permit reads the key's signature itself
+}
+/// Takes `amount` of the holder's LP out of the slot's farm into their own wallet, and waits until the wallet holds `need`. Only the staker can (`withdraw(uint256)` pays its caller), so no zap can do
+/// it for them. What the farm owes them is not touched: it stays theirs to claim there.
+async function unstakeLp({ c, slot, host, address, amount, need, sel, confirm, onStage, pollMs, waitMs }) {
+  const p = host?.provider?.();
+  if (!p) throw said('Connect the Ethereum wallet that staked this LP. Nothing was sent.');
+  if (confirm && !(await confirm({ kind: 'unstake', amount: String(amount) }))) throw said('Cancelled. Nothing was sent.');
+  await ensureMainnet(p);
+  onStage?.('unstake', { step: 'wallet', amount: String(amount) });
+  const hash = await p.request({ method: 'eth_sendTransaction', params: [{ from: address, to: slot.farm, data: `0x${sel.unstake}${word(amount)}`, value: '0x0' }] });
+  onStage?.('unstake', { step: 'mining', amount: String(amount), txHash: hash });
+  for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
+    if (await c.read(slot.lp, `0x${sel.balanceOf}${addrWord(address)}`).then((w) => asWord(w)).catch(() => 0n) >= need) { onStage?.('unstake', { step: 'done', txHash: hash }); return hash; }
+    const r = await Promise.resolve().then(() => c.rpc('eth_getTransactionReceipt', [hash])).catch(() => null);
+    if (r?.status === '0x0') throw said('Ethereum refused to take your LP out of the farm. Nothing moved: it is still staked there.');
+    if (Date.now() >= until) throw said('Your LP is still on its way out of the farm. Once it is in your wallet, press again.');
+  }
 }
 /// Deposits `units` of LP tokens the holder has: the wallet signs or approves for exactly `units * LP_PER_UNIT` and nothing else, the zap takes exactly that, no swap and no price.
-export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address, timeoutMs }) {
+/// What the wallet is short of is first taken out of the slot's farm, and no more than that.
+export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address, host = null, timeoutMs, pollMs = 3000, waitMs = 300e3 }) {
   if (!slot?.lpZap) throw said('This slot takes no liquidity tokens here. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
@@ -178,15 +227,17 @@ export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStag
   const u = BigInt(units);
   if (u <= 0n) throw said('That is less than one unit of the pool. Nothing was sent.');
   const need = u * live.per;
-  if ((await lpHolding(c, slot, address, live.per, sel)).balance < need) throw said('You hold less than that. Nothing was sent.');
-  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: 'auto' }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
+  const have = await lpHolding(c, slot, address, live.per, sel);
+  if (have.balance < need) throw said('You hold less than that. Nothing was sent.');
+  if (have.wallet < need) await unstakeLp({ c, slot, host, address, amount: need - have.wallet, need, sel, confirm, onStage, pollMs, waitMs });
+  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: await lpWay(c, slot, address) }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
   return { ...r, units: u, lp: need };
 }
 
 // ---- LEAVE: the terms, the box ------------------------------------------------------------------------------------------------------------
 const TERMS_TYPES = ['uint8', 'address', 'uint256', 'uint64', 'bytes32', 'uint256', 'address'];
 /// Terms as LpExitBoxes reads them: `kind` 'lp' | 'eth' | 'token', the recipient, the least paid before the deadline (kind's base units), the deadline (unix seconds), a fresh salt,
-/// the tip (0: the settler is the reader's own account) and the settler (zero: only the recipient before the deadline).
+/// the tip (the relay's share of the exit; 0 when the reader settles) and the settler (zero: only the recipient before the deadline).
 export function makeTerms({ kind, recipient, minOut, deadline, salt, tip = 0n, settler = ZERO }) {
   if (!(kind in KIND)) throw said('Pick what to be paid in. Nothing was sent.');
   if (!/^0x[0-9a-f]{64}$/i.test(String(salt))) throw said('The exit has no salt. Nothing was sent.');
@@ -233,17 +284,35 @@ export function refOf(paid, landedAt) {
 export async function quoteAt(c, slot, amount, kind, ref, sel) {
   return asWord(await c.rpc('eth_call', [{ to: slot.zap, data: `0x${sel.quoteOut}${word(amount)}${word(kind)}` }, tagOf(ref)]));
 }
+/// The units whose exit to the slot's token pays about `want` (its base units) now, out of at most `max`: rounded up, so the figure is met at the price read. The quote bends down as the
+/// amount grows (the swap's own price move), so a straight line from nothing always lands at or over `want`, and each pass closes in on it. -> { units (null: `max` pays less), gets, most }
+export async function unitsForToken({ c, slot, want, max, sel }) {
+  const { ref } = await refBlock(c), w = BigInt(want), quote = (u) => quoteAt(c, slot, u * UNIT, KIND.token, ref, sel);
+  const most = max > 0n ? await quote(BigInt(max)) : 0n;
+  if (w <= 0n || most < w) return { units: null, gets: 0n, most };
+  let units = BigInt(max), gets = most;
+  for (let i = 0; i < 5; i++) {
+    const u = (units * w + gets - 1n) / gets;
+    if (u >= units || u <= 0n) break;
+    const g = await quote(u);
+    if (g < w) break;
+    units = u; gets = g;
+  }
+  return { units, gets, most };
+}
 async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0'); }
 
 /// What a leave will do, from reads only: the reference block, the payout the wallet keeps it in (`trim(units, REF_MOD, residue)`, the wallet's `exitTrim` for the slot), the
 /// exit's own quote at that block, the bound under it, the terms with the key's salt `k` (`saltOf`, the wallet's `exitSalt`) and their box. Nothing is signed or sent.
 /// What the trim holds back stays in the change note: `held` says how much, so the page shows it before anything is confirmed.
-export async function planLeave({ c, dep, slot, units, kind, recipient, settler, trim, saltOf, k = 0, keccak, sel, deadlineSecs = EXIT_DEADLINE_SECS }) {
+/// With `relay` = { address (one of EXIT_RELAYS), need (the tip it asks now, wrapper base units) } the relay is named the settler and tipped, and `settler` is not used;
+/// an exit too small for that share falls back to `settler`, and the plan says so (`relayed` false, `small` true).
+export async function planLeave({ c, dep, slot, units, kind, recipient, settler, relay = null, trim, saltOf, k = 0, keccak, sel, deadlineSecs = EXIT_DEADLINE_SECS }) {
   if (!slot?.exitBoxes || !slot?.zap) throw said('Leaving through this slot is not set up here. Nothing was sent.');
   if (!(kind in KIND)) throw said('Pick what to be paid in. Nothing was sent.');
   if (typeof trim !== 'function' || typeof saltOf !== 'function') throw said('This wallet cannot make an exit your key can find again. Reload the page. Nothing was sent.');
   const to = screenTarget(recipient, slot, 'recipient');
-  const who = kind === 'lp' ? ZERO : screenTarget(settler || recipient, slot, 'settler');
+  const through = relay && EXIT_RELAYS.includes(lc(relay.address)) ? screenTarget(relay.address, slot, 'settler') : null;
   if (BigInt(units) <= 0n) throw said('There is nothing to take out. Nothing was sent.');
   const { ref, ts } = await refBlock(c);
   const t = await trim(BigInt(units), REF_MOD, refResidue(ref));
@@ -251,14 +320,17 @@ export async function planLeave({ c, dep, slot, units, kind, recipient, settler,
   const paid = BigInt(t.paid), amount = paid * UNIT;
   const quote = await quoteAt(c, slot, amount, KIND[kind], ref, sel);
   if (quote <= 0n) throw said('The pool would pay nothing for that just now. Try again, or take it as liquidity.');
-  const minOut = underQuote(quote, boundBps(slot));
+  const ppm = through ? tipPpmFor(paid, relay.need) : null, relayed = ppm != null, tip = relayed ? tipOf(paid, ppm) : 0n;
+  const who = relayed ? through : kind === 'lp' ? ZERO : screenTarget(settler || recipient, slot, 'settler');
+  const minOut = leastAfterTip(underQuote(quote, boundBps(slot)), amount, tip);
   const salt = await saltOf(Number(k));
-  const terms = makeTerms({ kind, recipient: to, minOut, deadline: ts + BigInt(deadlineSecs), salt, tip: 0n, settler: who });
+  const terms = makeTerms({ kind, recipient: to, minOut, deadline: ts + BigInt(deadlineSecs), salt, tip, settler: who });
   const codeHash = await boxCodeHashOf(c, slot, sel);
   const box = boxOfLocal(terms, { exitBoxes: slot.exitBoxes, codeHash, keccak });
   const theirs = asWord(await c.read(slot.exitBoxes, `0x${sel.boxOf}${encodeTerms(terms)}`));
   if ('0x' + theirs.toString(16).padStart(40, '0') !== box) throw said('The node answered with another box address than the one worked out here. Nothing was sent. Try again in a moment.');
-  return { terms, box, quote, minOut, amount, units: BigInt(units), paid, shares: BigInt(t.shares), held: { shares: BigInt(t.heldShares), units: BigInt(t.heldUnits) }, kind, bps: boundBps(slot), k: Number(k), ref, made: Date.now() };
+  return { terms, box, quote, minOut, amount, units: BigInt(units), paid, shares: BigInt(t.shares), held: { shares: BigInt(t.heldShares), units: BigInt(t.heldUnits) }, kind, bps: boundBps(slot), k: Number(k), ref, made: Date.now(),
+    relayed, tip, small: !!through && !relayed };
 }
 
 // ---- LEAVE: the record of an exit (the terms are the address: lose them and the box is still found only by them) ----------------------------
@@ -372,7 +444,7 @@ export async function logsOf(c, dep, filter) {
   return (await Promise.all(asks)).flat();
 }
 /// What box `box` of `slot` still holds for its exit: the slot token there, plus what the chain credited it (a settle collects both). Null when it cannot be read.
-async function creditOf(c, dep, slot, box, sel) {
+export async function creditOf(c, dep, slot, box, sel) {
   try {
     const [held, owed] = await Promise.all([
       c.read(slot.wrapper, `0x${sel.balanceOf}${addrWord(box)}`).then(asWord),
@@ -417,12 +489,15 @@ export async function recoverExits({ c, dep, slots, saltOf, accounts, heights, g
         const quote = await once(`q${slot.id}:${ref}:${kind}:${e.paid}`, () => quoteAt(c, slot, e.paid * UNIT, KIND[kind], ref, sel).catch((err) => { failed ||= err; return 0n; }));
         if (quote <= 0n) continue;
         for (const bps of bpsTried(slot)) {
-          const minOut = underQuote(quote, bps);
+          const minOut = underQuote(quote, bps), amount = e.paid * UNIT;
+          // settled by the reader or the recipient with no tip, or by a relay tipped a share of the exit (the bound scaled to what is left)
+          const ways = [...(kind === 'lp' ? [ZERO] : who).map((settler) => ({ settler, tip: 0n, least: minOut })),
+            ...EXIT_RELAYS.flatMap((settler) => TIP_PPM.map((ppm) => { const tip = tipOf(e.paid, ppm); return { settler, tip, least: leastAfterTip(minOut, amount, tip) }; }))];
           for (const dl of EXIT_DEADLINES) {
             for (const recipient of who) {
-              for (const settler of kind === 'lp' ? [ZERO] : who) {
+              for (const { settler, tip, least } of ways) {
                 for (let k = 0; k <= top && !hit; k++) {
-                  const t = makeTerms({ kind, recipient, minOut, deadline: ts + dl, salt: await saltAt(k), tip: 0n, settler });
+                  const t = makeTerms({ kind, recipient, minOut: least, deadline: ts + dl, salt: await saltAt(k), tip, settler });
                   if (boxOfLocal(t, { exitBoxes: slot.exitBoxes, codeHash, keccak }) === box) hit = { t, k, quote };
                 }
                 if (hit) break;
@@ -458,7 +533,7 @@ export async function ensureMainnet(p) {
 export async function settle({ c, slot, rec, host, sel }) {
   const t = exitTerms(rec), from = host.address();
   if (!host.provider() || !from) throw said('Connect an Ethereum wallet to settle this.');
-  if (lc(from) !== lc(t.settler) && lc(from) !== lc(t.recipient) && BigInt(Math.floor(Date.now() / 1000)) <= t.deadline && t.kind !== KIND.lp) {
+  if (lc(from) !== lc(t.settler) && lc(from) !== lc(t.recipient) && BigInt(Math.floor(Date.now() / 1000)) <= t.deadline && (t.kind !== KIND.lp || lc(t.settler) !== ZERO)) {
     throw said('This payout can be settled only by its settler or recipient account until its deadline. Connect that account.');
   }
   const p = host.provider();
@@ -467,20 +542,20 @@ export async function settle({ c, slot, rec, host, sel }) {
   return hash;
 }
 // A settle that was sent has not paid anything yet: Ethereum may refuse it (the price moved past the exit's limit) or the wallet may drop it, and the payout is then still in its
-// box. So the exit's record stays, with the transaction noted on it (`settle`: { tx, at, failed }), until the payout is seen to be out.
+// box. So the exit's record stays, with the transaction noted on it (`settle`: { tx, at, failed }), and is marked paid only once the payout is seen to be out.
 export const SETTLE_WAIT_MS = 10 * 60e3;   // how long a settle with no receipt is waited for before it may be sent again
 export const settling = (rec, now = Date.now()) => !!rec?.settle && !rec.settle.failed && now - Number(rec.settle.at) < SETTLE_WAIT_MS;
-const changeExit = (pub, box, f, storage) => writeExits(pub, readExits(pub, storage).flatMap((x) => (x.box === box ? f(x) : [x])), storage);
-export function settleSent(pub, box, tx, { storage, now = Date.now() } = {}) { changeExit(pub, box, (x) => [{ ...x, settle: { tx: String(tx), at: now } }], storage); }
-/// Reads what became of every settle sent from here. Confirmed: the exit is done and leaves the list. Refused: it is marked, and may be settled again. No receipt (dropped, or
-/// sped up under another hash): it stays, and leaves only when its box is seen empty long after. A read that fails changes nothing.
+const changeExit = (pub, box, f, storage) => writeExits(pub, readExits(pub, storage).map((x) => (x.box === box ? f(x) : x)), storage);
+export function settleSent(pub, box, tx, { storage, now = Date.now() } = {}) { changeExit(pub, box, (x) => ({ ...x, settle: { tx: String(tx), at: now } }), storage); }
+/// Reads what became of every settle sent from here. Confirmed: the exit is paid. Refused: it is marked, and may be settled again. No receipt (dropped, or sped up under another
+/// hash): it stays, and is paid only when its box is seen empty long after. A read that fails changes nothing.
 export async function checkSettles({ c, dep, slots, pub, sel, storage, now = Date.now() }) {
-  await Promise.all(readExits(pub, storage).filter((x) => x.settle).map(async ({ box, slot, settle: { tx, at, failed } }) => {
-    const status = failed ? '0x0' : await c.rpc('eth_getTransactionReceipt', [tx]).then((r) => r?.status, () => null);
-    const paid = status === '0x1' || (now - Number(at) >= SETTLE_WAIT_MS && !!slots[slot] && (await creditOf(c, dep, slots[slot], box, sel)) === 0n);
+  await Promise.all(readExits(pub, storage).filter((x) => x.settle && x.state !== 'paid').map(async ({ box, slot, settle: { tx, at, failed } }) => {
+    const status = failed ? '0x0' : await c.rpc('eth_getTransactionReceipt', [tx]).then((r) => r?.status, () => null), mined = status === '0x1';
+    const paid = mined || (now - Number(at) >= SETTLE_WAIT_MS && !!slots[slot] && (await creditOf(c, dep, slots[slot], box, sel)) === 0n);
     if (!paid && (failed || status !== '0x0')) return;
     // only if that settle is still the last one sent for this exit
-    changeExit(pub, box, (x) => (x.settle?.tx !== tx ? [x] : paid ? [] : [{ ...x, settle: { tx, at, failed: true } }]), storage);
+    changeExit(pub, box, (x) => (x.settle?.tx !== tx ? x : paid ? { ...x, state: 'paid', ...(mined ? { paidTx: tx } : {}) } : { ...x, settle: { tx, at, failed: true } }), storage);
   }));
 }
 
@@ -500,6 +575,19 @@ export async function lpWorth(c, dep, slot, lp, sel) {
   const wethFirst = BigInt(dep.weth) < BigInt(slot.token);
   return { eth: l * asWord(r, wethFirst ? 0 : 1) / ts, token: l * asWord(r, wethFirst ? 1 : 0) / ts };
 }
+/// A reader for one look at the pool: over `c`, each read (a method with its arguments, or a `read` of a contract) is asked once and its answer shared by everything in that look. One that fails is forgotten, so whoever asks next asks again. Make a new one for each look: an answer is never carried to the next.
+export function onceReader(c) {
+  const got = new Map();
+  const ask = (key, go) => {
+    if (!got.has(key)) { const p = Promise.resolve().then(go); got.set(key, p); p.catch(() => got.delete(key)); }
+    return got.get(key);
+  };
+  const keyOf = (method, params) => JSON.stringify([method, params]);
+  return {
+    rpc: (method, params = []) => ask(keyOf(method, params), () => c.rpc(method, params)),
+    read: (to, data) => ask(keyOf('read', [to, data]), () => c.read(to, data)),
+  };
+}
 // ---- yield and totals: read from Ethereum, nothing assumed ---------------------------------------------------------------------------------------
 const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) >> 1n; while (y < x) { x = y; y = (x + n / x) >> 1n; } return x; };
 /// What one LP token of a Uniswap V2 pair is worth in the pair's own terms, x 1e18: sqrt(reserve0 * reserve1) / totalSupply. With nobody adding or removing liquidity it grows only by the swap fees.
@@ -515,7 +603,13 @@ export function aprOf(vThen, vNow, seconds) {
 // with the rate (`days`), and the page says it.
 const WINDOWS = Object.freeze([7 * 86400, 86400, 2 * 3600]);
 const SECS_PER_BLOCK = 12;
-const stamp = async (c, tag) => Number(BigInt((await c.rpc('eth_getBlockByNumber', [tag, false]))?.timestamp));
+// A block's time, asked of Multicall3 as of that block (`getCurrentBlockTimestamp()`: 32 bytes). The block itself names each of its transactions, some 10 KB that no page needs and
+// the private route seals and pads; it is asked only where that contract does not answer.
+const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11', TIME_NOW = '0x0f28c97d';
+const stamp = async (c, tag) => {
+  try { const t = Number(asWord(await c.rpc('eth_call', [{ to: MULTICALL3, data: TIME_NOW }, tag]))); if (t > 0 && Number.isSafeInteger(t)) return t; } catch { /* the block, then */ }
+  return Number(BigInt((await c.rpc('eth_getBlockByNumber', [tag, false]))?.timestamp));
+};
 async function overWindows(c, windows, readAt) {
   const head = Number(BigInt(await c.rpc('eth_blockNumber', [])));
   for (const w of windows) {
@@ -643,7 +737,7 @@ export function writeWaits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(waitKey(pub), JSON.stringify(list)); else storage.removeItem(waitKey(pub)); } catch { /* the page shows what it knows */ }
 }
 /// Starts following a spend: `id` is the node's receipt id (hex), `tx` the deposit's Ethereum transaction (a join or a move; none for an exit). Once only per id.
-export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null }, storage = globalThis.localStorage) {
+export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null, fee = null, before = null, back = null }, storage = globalThis.localStorage) {
   const key = String(id || '').replace(/^0x/, '');
   if (!pub || !RECEIPT_ID.test(key) || !['join', 'move', 'exit', 'send'].includes(kind)) return readWaits(pub, storage);
   const list = readWaits(pub, storage);
@@ -652,7 +746,8 @@ export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), u
     writeWaits(pub, same, storage);
     return same;
   }
-  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null }];
+  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null,
+    ...(fee != null ? { fee: String(fee) } : {}), ...(before != null ? { before: String(before) } : {}), ...(back ? { back: String(back) } : {}) }];
   writeWaits(pub, next, storage);
   return next;
 }
@@ -669,29 +764,29 @@ export function stateText({ height = null, deposits = null } = {}) {
 }
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
-export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false } = {}) {
+export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false, back = 'your wallet' } = {}) {
   const own = kind === 'exit' || kind === 'send';   // spends that leave the private balance: nothing sits in a deposit box to send back
+  const moved = /amount is missing/.test(String(error));   // the rate outran a deposit: no block can take it, and it goes back at once (the relay sends it)
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
-    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
+    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : `If no block takes your deposit in, it goes back to ${back}: at once if the pool\u2019s price has moved past it, otherwise from 7 days on.`}` : 'Confirmed. Waiting for the leader to pick it up.',
     proving: 'The leader has it and is proving the block that takes it in. This usually takes 5 to 20 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : kind === 'send' ? 'Landed on Ethereum. It has reached that address inside the pool.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
     reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',
-    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${own ? 'Your balance is unchanged.' : 'Your deposit is still yours: it can be sent back to your wallet after 7 days.'}`,
+    refused: `${moved ? 'The pool\u2019s price moved before its block, so the leader did not take it' : `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}`}. ${own ? 'Your balance is unchanged.' : moved ? `Nothing is lost: it is sent back to ${back}, usually within a few minutes.` : `Your deposit is still yours: it can be sent back to ${back} after 7 days.`}`,
   }[stage] || 'Waiting.';
   return stale && !ENDED.has(stage) ? `${base} The node did not answer just now, so this is where it was last seen.` : base;
 }
 
 // ---- is it on chain: the page turns itself on when this says yes ------------------------------------------------------------------------------
-/// Whether the Tide Pool is on mainnet and answers: it has code, and `height()` and `state()` read. → true | false (never throws)
+/// Whether the Tide Pool is on mainnet and answers: `height()` and `state()` read (an address with no code answers a call with nothing, which is no word). → true | false (never throws)
 export async function poolLive(c, dep, sel) {
   try {
     if (!isAddr(dep.chain)) return false;
-    const code = await c.rpc('eth_getCode', [dep.chain, 'latest']);
-    if (!code || code === '0x' || String(code).length < 4) return false;
-    asWord(await c.read(dep.chain, `0x${sel.height}`));
-    asWord(await c.read(dep.chain, `0x${sel.state}`));
+    // asked together, so they share the private route's envelope: one round trip, not two
+    const [height, state] = await Promise.all([c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
+    asWord(height); asWord(state);
     return true;
   } catch { return false; }
 }
