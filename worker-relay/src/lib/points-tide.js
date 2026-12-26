@@ -122,8 +122,8 @@ export function replayTide(rows, t, since = 0) {
       }
       for (const x of exits) {
         const out = paid.get(x.to)?.find((p) => p.i > i), who = out?.to ?? x.to;  // the box's first payout after this block: it pays out all it holds
-        const had = counts.get(who) ?? 0n, owes = BigInt(x.units) + part, off = owes < had ? owes : had;
-        if (off > 0n) { counts.set(who, had - off); move(out?.ts ?? r.ts, who, -off); }
+        const had = counts.get(who) ?? 0n, units = BigInt(x.units), off = units + part < had ? units + part : had, sent = off < units ? off : units;
+        if (off > 0n) { counts.set(who, had - off); move(out?.ts ?? r.ts, who, -sent); move(r.ts, who, sent - off); }   // the tip has gone already
       }
       pool = BigInt(r.pool); shares = BigInt(r.shares);
       const all = sum(counts.values());
