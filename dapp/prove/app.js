@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=c78e1ce2';
+import '/relay-route.js?cb=31451bdf';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
