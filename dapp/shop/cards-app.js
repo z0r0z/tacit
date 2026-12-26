@@ -1682,8 +1682,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     waiting: (n, a, r) => (r.unsure || !r.sent ? `<b>Looking for your payment for ${n}.</b> Check your activity on <a href="/starfish/?asset=tac">Starfish</a>: if the payment is there, the card goes to ${a} once it lands.`
       : `<b>Paying for ${n}</b> from your private Starfish TAC. It goes to ${a} after the next Starfish block, usually within a few minutes. You can leave this page.`),
     landed: (n, a) => `<b>Paid for ${n}</b> from your private Starfish TAC. The relay is handing it over to ${a}; you can leave this page.`,
-    gone: (n, a) => `<b>${n} is no longer for sale.</b> Your TAC is paid back to ${a} once your payment lands.`,
-    returning: (n, a) => `<b>${n} could not be handed over.</b> Your TAC is being paid back to ${a}.`,
+    gone: (n, a) => `<b>${n} is no longer for sale.</b> Your TAC is paid back to ${a} after your payment lands.`,
+    returning: (n, a) => `<b>${n} could not be handed over.</b> Your TAC is paid back to ${a}, within a day at the latest.`,
     returned: (n, a) => `<b>${n} was not handed over.</b> Your TAC was paid back to ${a}.`,
     expired: (n) => `<b>The order for ${n} ran out</b> before a payment landed. Check your activity on <a href="/starfish/?asset=tac">Starfish</a>.`,
   };
