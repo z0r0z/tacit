@@ -3,7 +3,7 @@
 // tracker names; or, when the reader sets one, straight to their own node (an address on this computer: the page's CSP lists no other).
 // What was read is kept in this browser (localStorage), so a reload draws the last picture at once and reads only what is new.
 import { BETA } from '/starfish/tracker-config.js?cb=bdc6b28d';
-import { encodeAggregate3, decodeAggregate3, MULTICALL3 } from '/starfish/tracker-core.js?cb=5a513525';
+import { encodeAggregate3, decodeAggregate3, MULTICALL3 } from '/starfish/tracker-core.js?cb=9f6f24aa';
 import {
   TOPIC, SEL, call, wordsOf, asAddress, parseLanded, parseJoined, parseLeft, parseEndpoint, ZERO, EPOCH_SLOTS, isAddress,
 } from '/starfish/leaders/stats.js?cb=ef8e27ad';

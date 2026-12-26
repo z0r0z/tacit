@@ -52,7 +52,7 @@ test('Published and Landed decode into a row with counts and forced deltas', asy
   assert.equal(rows.length, 2);
   assert.equal(rows[0].height, 1); assert.equal(rows[0].forced, 0);
   assert.equal(rows[1].spends, 5); assert.equal(rows[1].exits, 2); assert.equal(rows[1].forced, 3); assert.equal(rows[1].skipped, 2); assert.equal(rows[1].time, 5600);
-  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, fees: 0, forced: 3, unread: 0 });
+  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 6, notes: 10, deposits: 2, exits: 3, fees: 0, forced: 3, unread: 0 });
 });
 
 test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
@@ -138,7 +138,7 @@ test('volumeOf reads deposit and exit amounts per asset and leaves out a record 
 
 test('the deposit count under the card is the tracker\'s: announced only when every landed block is read and checked, and the same number as its deposits tile', async () => {
   // three real folded blocks (2, 0 and 3 deposits), then what the tracker would put on its element and the card read back
-  const pvs = [pubWords({ 10: 0n, 12: 1000n }), pubWords({ 10: 0n, 12: 2000n }), pubWords({ 10: 0n, 12: 3000n })], L = [lists(1, 2, 0), lists(1, 0, 0), lists(1, 3, 0)];
+  const pvs = [pubWords({ 10: 0n, 12: 1000n }), pubWords({ 10: 0n, 12: 2000n }), pubWords({ 10: 0n, 12: 3000n })], L = [lists(2, 2, 0), lists(1, 0, 0), lists(3, 3, 0)];
   const landed = pvs.map((pv, i) => C.decodeLanded(landLog(i + 1, pv))), pub = new Map(pvs.map((pv, i) => [i + 1, C.compact(C.decodePublished(pubLog(i + 1, pv, L[i])))]));
   const rows = await C.foldBlocks(landed, pub, new Map(), sha), whole = { height: 3, totals: C.totals(rows), rows };
   assert.equal(C.depositsAnnounced(whole), '5');
@@ -206,7 +206,7 @@ test('a read that found nothing new leaves the drawn tracker as it is: the same 
 
 test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
   const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 0n, 12: 2000n });
-  const L1 = { ...lists(1, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
+  const L1 = { ...lists(2, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
   const p1 = C.decodePublished(pubLog(1, pv1, L1)), p2 = C.decodePublished(pubLog(2, pv2, L2));
   assert.deepEqual(p1.volume, { in: [10n, 0n, 4n, 0n], out: [6n, 0n, 0n, 0n] });
   const landed = [C.decodeLanded(landLog(1, pv1)), C.decodeLanded(landLog(2, pv2))], pub = new Map([[1, C.compact(p1)], [2, C.compact(p2)]]);
@@ -221,22 +221,69 @@ test('a decoded block carries its volume into the row, and a landing shares no g
   assert.deepEqual(rows.map((r) => r.gas), [null, null]);
 });
 
-test('an exit record paid to the block\'s own lander is its tip, not a user exit (as every pilot block shows)', async () => {
-  // block 3 of the pilot: one tip to the leader (Landed.by) and one user exit to another address
+test('note inputs exclude deposit keys on both fresh and cached blocks', () => {
+  const pv = pubWords({ 12: 1000n }), landed = C.decodeLanded(landLog(1, pv));
+  for (const [keys, deposits, expected] of [[1, 1, 0], [3, 1, 2], [2, 0, 2]]) {
+    const p = C.decodePublished(pubLog(1, pv, lists(keys, deposits, 0)));
+    for (const block of [p, C.compact(p)]) {
+      const r = C.blockRow(landed, block, 0, 1000);
+      assert.equal(r.spends, expected);
+      const tile = C.statTiles(C.statsOf([r]), {}).find((t) => t.key === 'spends');
+      assert.equal(tile.label, 'note inputs');
+      assert.equal(tile.value, String(expected));
+    }
+  }
+  const bad = C.decodePublished(pubLog(1, pv, lists(1, 2, 0)));
+  assert.throws(() => C.blockRow(landed, bad, 0, 1000), /invalid note input count/);
+});
+
+test('static tracker labels agree with the live strip and rendered metrics', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  assert.equal(html.split('<i>notes created</i>').length - 1, 2);
+  assert.ok(html.includes('<span>to lander</span>'));
+  assert.ok(html.includes('<i>note inputs</i>'));
+  assert.doesNotMatch(html, /notes in the pool|leader tips|<i>spends<\/i>/);
+});
+
+test('demo lander records and amounts are included in exits', () => {
+  for (const r of C.demoData(1_800_000_000, 41).rows) {
+    assert.ok(r.fees <= r.exits);
+    r.vol.fee.forEach((amount, i) => assert.ok(amount <= r.vol.out[i]));
+  }
+});
+
+test('two exits to the lander stay in total payouts and the recipient subset', () => {
+  const pv = pubWords({ 12: 1000n }), landed = C.decodeLanded(landLog(1, pv));
+  const p = C.decodePublished(pubLog(1, pv, { ...lists(2, 0, 2), exits: exitRec(1, 7) + exitRec(1, 11) }));
+  const r = C.blockRow(landed, C.compact(p), 0, 1000);
+  assert.equal(r.exits, 2);
+  assert.equal(r.vol.out[0], 18n);
+  assert.equal(r.vol.fee[0], 18n);
+  const cached = C.compact(p);
+  const mixed = { ...landed, by: landed.by.replace('abc', 'AbC') };
+  assert.notEqual(mixed.by, landed.by);
+  assert.equal(C.blockRow(mixed, cached, 0, 1000).vol.fee[0], 18n);
+  const partial = C.blockRow(landed, { ...cached, outs: cached.outs.slice(1) }, 0, 1000);
+  assert.equal(partial.vol.out[0], 18n);
+  assert.equal(C.flowRows(C.statsOf([partial]).volume, null)[0].fee, '--');
+});
+
+test('lander payments are a subset of all exit records even when another address is paid', async () => {
   const by = '0x' + w(0xabc).slice(24), other = (asset, amount) => w(asset) + w(amount) + w(0xf24a);
   const pv = pubWords({ 12: 1000n }), L = { ...lists(1, 0, 2), exits: exitRec(1, 19700) + other(1, 134000) };
   const p = C.decodePublished(pubLog(1, pv, L));
   assert.deepEqual(p.outs.map((o) => [o.asset, o.amount, o.to]), [[0, 19700n, by], [0, 134000n, '0x' + w(0xf24a).slice(24)]]);
   const [r] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, C.compact(p)]]), new Map(), sha);
-  assert.equal(r.exits, 1); assert.equal(r.fees, 1);
-  assert.deepEqual(r.vol.out, [134000n, 0n, 0n, 0n]); assert.deepEqual(r.vol.fee, [19700n, 0n, 0n, 0n]);
+  assert.equal(r.exits, 2); assert.equal(r.fees, 1);
+  assert.deepEqual(r.vol.out, [153700n, 0n, 0n, 0n]); assert.deepEqual(r.vol.fee, [19700n, 0n, 0n, 0n]);
   const s = C.statsOf([r]);
-  assert.equal(s.exits, 1); assert.equal(s.fees, 1); assert.deepEqual(s.volume.fee, [19700n, 0n, 0n, 0n]);
-  assert.deepEqual(C.flowRows(s.volume, null).map((x) => [x.out, x.fee]), [['0.0013', '0.0001'], ['0', '0'], ['0', '0'], ['0', '0']]);
+  assert.equal(s.exits, 2); assert.equal(s.fees, 1); assert.deepEqual(s.volume.fee, [19700n, 0n, 0n, 0n]);
+  assert.deepEqual(C.flowRows(s.volume, null).map((x) => [x.out, x.fee]), [['0.0015', '0.0001'], ['0', '0'], ['0', '0'], ['0', '0']]);
   // a block kept from before this split (no recipients) still reads as it did
   const old = { ...C.compact(p) }; delete old.outs; old.outs = null;
   const [r0] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, old]]), new Map(), sha);
   assert.equal(r0.exits, 2); assert.equal(r0.fees, 0);
+  assert.equal(C.flowRows(C.statsOf([r, r0]).volume, null)[0].fee, '--');
 });
 
 test('median: odd, even, one, none, and numbers only', () => {
@@ -579,6 +626,14 @@ test('a first read that fails leaves the picture the page drew from its store, a
   assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
 });
 
+test('the cached tracker labels inputs and the recipient subset without claiming exact tips', async () => {
+  const { json } = await keptPicture();
+  const { root } = await bootTracker(json);
+  assert.match(root.textContent, /1 note input\b/);
+  assert.doesNotMatch(root.textContent, /leader tips|2 spends/);
+  assert.equal(root.querySelectorAll('[data-k="to lander"]').length, 4);
+});
+
 // Multicall3's answer to `aggregate3`: (bool success, bytes returnData)[], each answer one word.
 const aggAnswer = (words) => '0x' + w(0x20) + w(words.length) + words.map((_, i) => w(words.length * 32 + i * 128)).join('') + words.map((x) => w(1) + w(0x40) + w(32) + x).join('');
 
@@ -687,7 +742,7 @@ test('a block read from its landing receipt gives the same row as its Published 
   const fromLog = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, C.compact(C.decodePublished(pub))]]), new Map(), sha);
   const fromRc = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, got.published]]), new Map(), sha);
   assert.deepEqual(fromRc, fromLog);
-  assert.equal(fromRc[0].spends, 4); assert.ok(fromRc[0].checked);
+  assert.equal(fromRc[0].spends, 3); assert.ok(fromRc[0].checked);
   // the other block of the same transaction is found by its height; a height the receipt does not carry, or no receipt, is null
   assert.equal(C.fromReceipt(receipt, chain, 8).published.height, 8);
   assert.equal(C.fromReceipt(receipt, chain, 9), null);
