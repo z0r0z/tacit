@@ -1,0 +1,11 @@
+--- a/src/worker/node/full/mod.rs	2026-12-06 19:28:29
++++ b/src/worker/node/full/mod.rs	2026-12-06 19:28:29
+@@ -199,6 +199,8 @@
+                     elf_artifact.clone(),
+                     stdin_artifact.clone(),
+                     mode_artifact,
++                    // the controller reads the cycle limit from inputs[3] and the nonce from inputs[4]
++                    Artifact(String::new()),
+                     proof_nonce_artifact.clone(),
+                 ],
+                 outputs: vec![output_artifact.clone()],
