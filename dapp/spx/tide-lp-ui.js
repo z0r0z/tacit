@@ -1,6 +1,6 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
-// SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
+// A page shows one slot, SPX/ETH unless it names another (`slot`): the others are built the same way and have pages of their own.
 import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=d9388af5';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=f214914c';
 
@@ -80,7 +80,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const vDec = TIDE_ASSETS.find((a) => a.id === main?.id)?.decimals ?? 22, lpText = (units) => sigText(BigInt(units) * UNIT, vDec);
   // a reader thinks in the slot's token, so both forms open on it wherever the zap can take it in and pay it out
   const byToken = !!main?.zap && !!main?.token;
-  const S = { tab: 'join', pay: byToken ? 'token' : 'eth', amount: '', pct: 100, payPct: null, wal: null, kind: byToken ? 'token' : 'eth', leaveAmt: '', tk: null, heldOpen: false, to: '', quote: null, qErr: '', plan: null, pErr: '', planning: false, pos: null, exits: [], busy: false, msg: '', max: 0n, sel: null, d: null, chip: '', lpLive: null, hold: null, sendTo: '', addr: '', unmatched: [], findTo: '', refunds: [], refundsAt: 0, yld: null, rule: null, yAt: 0, total: null, uw: null, sendPct: null, sendAmt: '', sq: null, sErr: '', tokPos: null, exitLink: '', inbox: null, inboxAt: 0, inErr: '', fees: null, lastFee: null, minIn: null, yErr: false, reading: false, who: null };
+  const S = { tab: 'join', pay: byToken ? 'token' : 'eth', amount: '', pct: 100, leaveShare: true, payPct: null, wal: null, kind: byToken ? 'token' : 'eth', leaveAmt: '', tk: null, heldOpen: false, to: '', quote: null, qErr: '', plan: null, pErr: '', planning: false, pos: null, exits: [], busy: false, msg: '', max: 0n, sel: null, d: null, chip: '', lpLive: null, hold: null, sendTo: '', addr: '', unmatched: [], findTo: '', refunds: [], refundsAt: 0, yld: null, rule: null, yAt: 0, total: null, uw: null, sendPct: null, sendAmt: '', sq: null, sErr: '', tokPos: null, exitLink: '', inbox: null, inboxAt: 0, inErr: '', fees: null, lastFee: null, minIn: null, yErr: false, reading: false, who: null };
   const m = { host, refresh: () => look(), state: S };
   root.__tlp = m;
   const h = () => m.host;
@@ -158,7 +158,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   function switched() {
     const who = h().pub() || '';
     if (S.who && who !== S.who) {
-      Object.assign(S, { wal: null, payPct: null, pos: null, max: 0n, parts: 0, tokPos: null, plan: null, pErr: '', planning: false, sq: null, sErr: '', sendAmt: '', sendPct: null, leaveAmt: '', sendTo: '', to: '', addr: '', exits: [], exitLink: '', unmatched: [], findTo: '', findOpen: false, smallOpen: false, refunds: [], refundsAt: 0, inbox: null, inboxAt: 0, inErr: '', minIn: null, msg: '' });
+      Object.assign(S, { wal: null, payPct: null, pos: null, max: 0n, parts: 0, tokPos: null, plan: null, pErr: '', planning: false, sq: null, sErr: '', sendAmt: '', sendPct: null, leaveAmt: '', leaveShare: true, sendTo: '', to: '', addr: '', exits: [], exitLink: '', unmatched: [], findTo: '', findOpen: false, smallOpen: false, refunds: [], refundsAt: 0, inbox: null, inboxAt: 0, inErr: '', minIn: null, msg: '' });
       for (const i of [toSend, sendAmtIn, leaveAmtIn, toIn, findIn]) i.value = '';
       sSeq++; pSeq++; clearTimeout(sTimer);
     }
@@ -273,7 +273,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       const posStart = Date.now();
       if (S.pos == null) { S.reading = true; paint(); }
       const b = await w.balances();
-      const pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
+      const pos = await positions({ c: chainOf(), dep, slots: main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page shows its own slot's position alone
       const can = main ? await w.sendable(main.id).catch(() => ({ send: 0n })) : { send: 0n }, max = BigInt(can.send || 0n), parts = can.partial ? Number(can.count) || 3 : 0;
       // the whole position as the slot's token alone: what the zap would pay for it, its ETH side swapped too
       const held = main ? pos.find((p) => p.slot.id === main.id)?.units || 0n : 0n;
@@ -410,6 +410,13 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   };
   // a whole figure as it is typed: no grouping, cut (never rounded up) after `places` decimals
   const typedText = (x, dec, places = dec) => { const d = 10n ** BigInt(dec), f = String(x % d).padStart(dec, '0').slice(0, places).replace(/0+$/, ''); return f ? `${x / d}.${f}` : String(x / d); };
+  // a share chosen by its button is written into the amount field, so what goes is read there and can be changed there (never while the reader is in the field)
+  const showShare = (input, units) => {
+    const t = inTok1(units) ?? drawnTok(units), dec = main.tokenDecimals;
+    if (!(t > 0n) || input.ownerDocument.activeElement === input) return;
+    const short = typedText(t, dec, main.tokenPlaces ?? (dec > 8 ? 0 : 2));
+    input.value = short === '0' ? typedText(t, dec) : short;
+  };
   const pickShare = (p) => {
     let text = null;
     if (S.pay === 'lp') { if (S.hold?.balance > 0n) text = p === 100 ? '' : typedText(S.hold.balance * BigInt(p) / 100n, 18); }   // all of it: the empty field already says that
@@ -484,7 +491,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (e?.rateMoved) { await replan(); throw said('The pool\u2019s rate moved while you were confirming, so the exit was planned again. Check it and press EXIT again. Nothing was sent.'); }
       throw e;
     }
-    S.plan = null; S.leaveAmt = ''; leaveAmtIn.value = '';
+    S.plan = null; S.leaveAmt = ''; S.leaveShare = false; leaveAmtIn.value = '';
     say(`Exit sent to its payout box (${shortAddr(rec.box)}). Press SETTLE below once it has landed.`);
   });
   // finds this key's exits again from Ethereum alone (tide-lp.js recoverExits): the blocks its notes were spent in, the connected account and any address typed
@@ -612,8 +619,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const payFs = el('fieldset', {}, el('legend', {}, 'PAY WITH'), tokRadio, ethRadio, lpRadio);
   const kindFs = el('fieldset', {}, el('legend', {}, 'GET PAID IN'), radio('kind', 'token', payName, () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'eth', 'ETH', () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'lp', `as ${main?.name || 'SPX/ETH'} LP`, () => S.kind, (v) => { S.kind = v; replan(); }));
   const leaveAmtIn = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': `Amount to take out, in ${payName}`, placeholder: '0' });
-  leaveAmtIn.addEventListener('input', () => { S.leaveAmt = leaveAmtIn.value; S.plan = null; S.pErr = ''; S.planning = S.max > 0n && leaveWant() > 0n; pSeq++; clearTimeout(leaveAmtIn.__t); leaveAmtIn.__t = setTimeout(replan, 400); paint(); });
-  const pctRow = el('div', { class: 'tl-pct' }, ...[25, 50, 100].map((p) => { const b = el('button', { type: 'button', class: 'td-btn alt' }, `${p}%`); b.dataset.p = p; b.addEventListener('click', () => { S.pct = p; S.leaveAmt = ''; leaveAmtIn.value = ''; replan(); paint(); }); return b; }));
+  leaveAmtIn.addEventListener('input', () => { S.leaveShare = false; S.leaveAmt = leaveAmtIn.value; S.plan = null; S.pErr = ''; S.planning = S.max > 0n && leaveWant() > 0n; pSeq++; clearTimeout(leaveAmtIn.__t); leaveAmtIn.__t = setTimeout(replan, 400); paint(); });
+  const pctRow = el('div', { class: 'tl-pct' }, ...[25, 50, 100].map((p) => { const b = el('button', { type: 'button', class: 'td-btn alt' }, `${p}%`); b.dataset.p = p; b.addEventListener('click', () => { S.pct = p; S.leaveShare = true; S.leaveAmt = ''; leaveAmtIn.value = ''; replan(); paint(); }); return b; }));
   const balP = el('p', { class: 'td-small tl-have', hidden: '' });
   const pctRow0 = el('div', { class: 'tl-pct', hidden: '', role: 'group', 'aria-label': 'A share of what your wallet holds' }, ...[25, 50, 100].map((p) => { const b = el('button', { type: 'button', class: 'td-btn alt' }, `${p}%`); b.dataset.p = p; b.addEventListener('click', () => pickShare(p)); return b; }));
   const holdP = el('p', { class: 'tl-hold' }), sendHold = el('p', { class: 'td-small tl-have', hidden: '' }), leaveHold = el('p', { class: 'td-small tl-have', hidden: '' });
@@ -736,6 +743,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const typed = canSize && !!S.sendAmt.trim(), want = typed ? sendWant() : null, sq = typed ? S.sq : null;
     const sUnits = typed ? sq?.units || 0n : S.max > 0n && S.sendPct ? shareOf(S.max, S.sendPct) : 0n;
     for (const b of pctRow2.children) b.setAttribute('aria-pressed', String(Number(b.dataset.p) === S.sendPct));
+    if (canSize && !typed && S.sendPct && S.max > 0n) showShare(sendAmtIn, sUnits);
     // the wallet holds the next send or exit until the last one is in a block
     const landing = signed && opened() && outgoing().some((x) => !x.endedAt);
     const landingNote = () => el('p', { class: 'td-small' }, 'Your last send or exit is waiting for a block. The next one can go once it lands.');
@@ -813,6 +821,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       return S.kind === 'token' ? approx(tok) : `${approx(tok)} worth of ${S.kind === 'eth' ? 'ETH' : 'LP'}`;
     })();
     for (const b of pctRow.children) b.setAttribute('aria-pressed', String(!leaveTyped() && Number(b.dataset.p) === S.pct));
+    if (canSize && S.leaveShare && !leaveTyped() && S.max > 0n) showShare(leaveAmtIn, shareOf(S.max, S.pct));
     planBox.replaceChildren(...[
       signed && !opened() ? el('p', { class: 'td-small' }, 'Open your position first: one signature shows what you hold, then choose how much to take out.') : null,
       S.max <= 0n && signed && S.pos ? el('p', { class: 'td-small' }, 'Nothing to take out yet.') : null,

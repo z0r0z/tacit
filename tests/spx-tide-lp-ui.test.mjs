@@ -172,6 +172,12 @@ await check('signed in: the private position, as LP and as what it is worth at t
   const t = text(root);
   assert.match(t, /YOUR PRIVATE SPX/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
 });
+await check('only this page\'s own slot is listed, whatever else the reader holds', async () => {
+  const balances = wallet.balances; wallet.balances = async () => ({ 1: '300000000000', 2: '5000000000', 3: '0', 4: '700000000' });
+  m.refresh(); await tick(); await tick();
+  assert.match(text(root), /YOUR PRIVATE SPX/); assert.ok(!/YOUR PRIVATE (PEPE|TAC)|YOUR (PEPE|TAC)\/ETH POSITION/.test(text(root)), text(root).slice(0, 400));
+  wallet.balances = balances; m.refresh(); await tick();
+});
 const choose = (name, value) => { const i = root.querySelector(`input[name="tl-${name}"][value="${value}"]`); i.checked = true; i.dispatchEvent(new dom.window.Event('change')); };
 await check('typing an amount shows the zap\'s own quote less the 0.3% limit, and JOIN passes that bound to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
@@ -489,8 +495,11 @@ await check('EXIT in SPX: an amount typed in SPX is sized to the units that pay 
   // 0.6666 SPX is about 10,000 of the fake's units. The key's search would leave such an exit paying 9,176 of them (0.61 SPX), so more are asked for: 13,269 are paid, not less than was typed
   type(amt, '0.6666'); await sleep(500); await tick();
   assert.match(text(pane), /YOU GET, AT LEAST ?0\.88 SPX/); assert.deepEqual(picked(), []); assert.equal(btn(root, 'EXIT THE POOL').disabled, false);
+  btn(pane, '50%').click(); await tick(); await tick();
+  const half = Number(amt.value); assert.ok(half > 0, `a share is written into the amount: ${amt.value}`); assert.deepEqual(picked(), ['50%']);
   btn(pane, '100%').click(); await tick(); await tick();
-  assert.equal(amt.value, ''); assert.deepEqual(picked(), ['100%']);
+  assert.ok(Math.abs(Number(amt.value) - 2 * half) <= 0.02, `${amt.value} is twice ${half}`); assert.deepEqual(picked(), ['100%']);
+  type(amt, ''); await sleep(500); await tick(); assert.equal(amt.value, '', 'an emptied field is left to be typed in');
   wallet.sendable = sendable; m.refresh(); await tick(); btn(root, 'ENTER').click(); await tick();
 });
 await check('RECEIVE: an address to be paid at, what arrived, and one press that sweeps that address alone', async () => {
