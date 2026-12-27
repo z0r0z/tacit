@@ -1309,11 +1309,11 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   &:not(.hx-on) .hero > :is(#hx, #hx-fback) { display: none; }
   &.hx-on .hero-go .btn { display: none; } &.hx-on .hero-x { display: block; } &.hx-on .hero-pl { display: none; }
   /* under the buttons: what there is, a row each (its name, what it is, its coins), opening the card on it; then the two figures (front/main.js plHero) */
-  & .hero-pl { flex-basis: 100%; max-width: 440px; margin-top: 24px; }
+  & .hero-pl { flex-basis: 100%; min-width: 0; max-width: 440px; margin-top: 24px; }
   & .hero-pl > :is(button, a):not([hidden]) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 47px; padding: 0; color: var(--ink); text-align: left; text-decoration: none; background: none; border: 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
   & .hero-pl > :first-child { border-top: 1px solid var(--hair); }
   & .hero-pl b { flex: none; width: 84px; font: 400 20px/1.2 var(--serif); letter-spacing: -.01em; }
-  & .hero-pl span { flex: 1; min-width: 0; overflow: hidden; font: 400 14px/1.4 var(--sans); color: color-mix(in srgb, var(--ink) 60%, var(--mute)); white-space: nowrap; text-overflow: ellipsis; }
+  & .hero-pl span { flex: 1; min-width: 0; overflow: hidden; font: 400 14px/1.3 var(--sans); color: color-mix(in srgb, var(--ink) 60%, var(--mute)); text-wrap: balance; }
   & .hero-pl i { flex: none; display: flex; } & .hero-pl em { font: inherit; }
   & .hero-pl .tk { width: 22px; height: 22px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); transition: transform .3s var(--ease); } & .hero-pl .tk + .tk { margin-left: -7px; }
   /* under the pointer the coins part, the last one staying where it is */
