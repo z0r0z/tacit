@@ -63,6 +63,7 @@ const KEEP_MS = 24 * 3600e3;
 const OPEN = new Set(['queued', 'sent']);
 const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
 const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
+const OWN_AHEAD_SECS = 4n * 3600n;   // the furthest end of a completion the swap desk holds for a swap: signed when the swap was made, sent after it ran
 const REOFFER_MS = 20e3;             // a send not mined yet is handed to its endpoints again this often: one that missed it the first time gets it the next
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
@@ -301,7 +302,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     }
   }
 
-  async function complete(data, client) {
+  // (`own`: handed in by the relay's own swap desk, which holds a completion its swap's owner signed ahead of the swap: that one may be good for longer than an
+  // hour, and is not counted against a client. `before`: asked once everything else has passed and nothing is signed yet; a throw from it ends the completion
+  // unsent. The desk hands the deposit's spend to the node there, so the completion goes out only when the node has taken the spend a moment before)
+  async function complete(data, client, { own = false, before = null } = {}) {
     const c = decodeComplete(data);
     const id = idOf(data);
     const had = jobs.get(id);
@@ -310,10 +314,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
-    if (until(c) < secs + 180n || until(c) > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
+    if (until(c) < secs + 180n || until(c) > secs + (own ? OWN_AHEAD_SECS : 3600n)) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
     today();
     if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
-    if (clients.full(client) || fails.full(client) || checks.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
+    if (!own && (clients.full(client) || fails.full(client) || checks.full('all'))) throw new Refusal(429, 'too many requests: try again in a few minutes');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
     if (open.length >= MAX_OPEN) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
     if (open.some((j) => j.owner === c.owner)) throw new Refusal(409, 'a completion of this box is already being sent');
@@ -326,18 +330,18 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         let est;
         try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to: boxes, data }])); }
         catch (e) {
-          if (e.revert) { fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
+          if (e.revert) { if (!own) fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
           throw new Refusal(503, 'Ethereum cannot be read just now');
         }
         const gasLimit = est * 5n / 4n;
-        if (gasLimit > maxGas) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
+        if (gasLimit > maxGas) { if (!own) fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
         const [g, v] = await Promise.all([gasTerms(), weiPer(c.asset)]);
         const worth = c.tip * v / 10n ** 18n;
         const afford = worth / gasLimit;
         // one this relay was tipped to complete before, whose deposit came back, goes once more with no tip (`free`)
         const gift = afford < g.least && free ? await Promise.resolve(free.owed({ asset: c.asset, owner: c.owner })).catch(() => false) : false;
         if (afford < g.least && !gift) {
-          fails.add(client);
+          if (!own) fails.add(client);
           throw new Refusal(402, 'the tip no longer covers the gas', { needTip: String(ceilDiv(ceilDiv(gasLimit * (g.base * 3n / 2n + g.prio) * 10n ** 18n, v), UNIT) * UNIT) });
         }
         const maxFee = gift || afford >= g.most ? g.most : afford;
@@ -349,7 +353,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         nonce = BigInt(nonce);
         for (const j of jobs.values()) if (j.state === 'sent' && j.nonce >= nonce) nonce = j.nonce + 1n;
         if (BigInt(bal) < cost) { log(`the relay ${relay} is out of ETH`); throw new Refusal(503, 'the relay is not sending just now'); }
-        clients.add(client);
+        if (before) await before();
+        if (!own) clients.add(client);
         reserved += cost;
         Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase() });
         const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: boxes, data: data.toLowerCase() });
@@ -449,6 +454,9 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   handler.own = {
     rpc: call,
     rpcSealed: sealedCall,
+    // a completion the desk holds for a swap it ran (server/starfish-swap.mjs `bringIn`): taken under the relay's own rules for one, the tip and the simulation among them
+    complete: (data, { before = null } = {}) => complete(data, 'own:swap', { own: true, before }),
+    boxes,
     send: sendOwn,
     open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
     job: (id) => jobs.get(id),
