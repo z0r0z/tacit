@@ -7,8 +7,8 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
-import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=06c8a1d5';
+import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=692ad306';
+import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=948c821f';
 import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';

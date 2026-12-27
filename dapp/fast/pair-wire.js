@@ -12,7 +12,7 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=4adc1a0b';
 import { esploraBtcRoute } from '/esplora-route.js';
 import { makeFastBridgeEvm, makeTxTracer, makeOwnLockFinder, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCall } from '/fastbridge-reverse-client.js?cb=72cc9ce4';
@@ -27,7 +27,7 @@ import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=72074be1';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=a2c2ee24';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=36f466aa';
 import { apiFetch } from '/private-route.js?cb=4385f1c7';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 

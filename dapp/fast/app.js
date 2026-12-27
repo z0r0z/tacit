@@ -4,7 +4,7 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=51bee002';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=73054c3b';
+import { mountFast } from '/fast/ui.js?cb=bce7ddfa';
 import { mountProvide } from '/fast/provide.js?cb=f61834e1';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
 import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
@@ -23,7 +23,7 @@ const TACIT_URL = '/tacit.js?cb=a8bac903';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=a2c2ee24'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=36f466aa'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {

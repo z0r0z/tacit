@@ -12,7 +12,7 @@ import { secp, keccak_256, sha256, hmac, concatBytes } from '/vendor/tacit-deps.
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
 import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
 import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
-import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=6d43079e';
+import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=005b5957';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
