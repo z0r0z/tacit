@@ -286,3 +286,14 @@ test('a local send that still has no receipt asks for manual retry after a resta
     assert.doesNotMatch(root.textContent, /by itself|resent automatically/);
   } finally { waiting = []; delete wallet.resend; }
 });
+
+test('a reload-interrupted send can still retry automatically during its posting window', async () => {
+  waiting = [{ id: 'local:cut', kind: 'send', status: 'unsent', posting: true, asset: 2, amount: '60000000000', acceptedAt: Date.now(), payload: '0x' + 'cd'.repeat(400), leader: 'restarting' }];
+  try {
+    const card = await open();
+    card.state.readAt = 0; await card.refresh(); await settle();
+    assert.match(root.textContent, /No receipt yet/);
+    assert.doesNotMatch(root.textContent, /Resend needed/);
+    assert.ok(root.querySelector('[data-v2-resend]'));
+  } finally { waiting = []; }
+});

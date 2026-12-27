@@ -208,3 +208,12 @@ test('a manual retry without a receipt never promises an automatic resend', asyn
     assert.doesNotMatch($('sfc-say').textContent, /automatically/);
   } finally { button.remove(); delete stub.resend; }
 });
+
+test('a saved local row offers a retry without promising or requiring one', () => {
+  const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const line = new Function(src.slice(src.indexOf('const rowId ='), src.indexOf('async function take(')) + '\nreturn calmLine;')();
+  const html = line({ state: 'restarting', kind: 'send', id: 'local:abc' });
+  assert.match(html, /No receipt yet/);
+  assert.match(html, /data-resend="local:abc"/);
+  assert.doesNotMatch(html, /by itself|automatically|needed/);
+});

@@ -422,3 +422,70 @@ test('the initial post keeps its lock while waiting between attempts', async () 
   assert.equal((await first).id, 'beef');
   assert.equal(posts, 2);
 });
+
+test('a failed first save retries with the whole proof when storage recovers', async t => {
+  const key = 'tacit-v2-pending:d00d', other = row('other'), read = localStorage.getItem;
+  t.after(() => { localStorage.getItem = read; });
+  for (const response of [reply(503, {}), reply(400, {}), reply(200, {})]) {
+    store = new Map([[key, JSON.stringify([other])]]);
+    localStorage.getItem = () => { throw Error('offline'); };
+    leader = { spend: () => { localStorage.getItem = read; return response; } };
+    const spent = { payload: () => new Uint8Array(400).fill(0xab) };
+    await assert.rejects(T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postTries: 0 }, false));
+    assert.deepEqual(rows()[0], other);
+    assert.equal(rows()[1]?.payload, '0x' + 'ab'.repeat(400));
+    assert.equal(rows()[1].posting, false);
+  }
+});
+
+test('a new proof can replace malformed storage only after a verified backup', () => {
+  const key = 'tacit-v2-pending:d00d';
+  for (const bad of ['{broken', '{}', '']) {
+    store = new Map([[key, bad]]);
+    const fresh = row('new');
+    T.pendingPut('d00d', fresh);
+    assert.deepEqual(rows(), [fresh]);
+    assert.equal(store.get(key + ':corrupt'), bad);
+    store.set(key, '{another');
+    T.pendingPut('d00d', row('later'));
+    assert.equal(store.get(key + ':corrupt'), bad);
+    assert.equal(store.get(key), '{another');
+  }
+});
+
+test('dropping a pending row cannot erase the journal during a read outage', t => {
+  const key = 'tacit-v2-pending:d00d', before = JSON.stringify([row('keep'), row('drop')]);
+  store = new Map([[key, before]]);
+  const read = localStorage.getItem;
+  t.after(() => { localStorage.getItem = read; });
+  localStorage.getItem = () => { throw Error('offline'); };
+  T.pendingDrop('d00d', 'drop');
+  assert.equal(store.get(key), before);
+  localStorage.getItem = read;
+  T.pendingDrop('d00d', 'drop');
+  assert.deepEqual(rows().map(r => r.id), ['keep']);
+});
+
+test('a transient journal read failure on deposit acceptance retries only storage', async t => {
+  const key = 'tacit-v2-pending:d00d', other = row('other'), read = localStorage.getItem;
+  store = new Map([[key, JSON.stringify([other])]]); posts = 0;
+  t.after(() => { localStorage.getItem = read; });
+  leader = { spend: () => {
+    localStorage.getItem = () => { localStorage.getItem = read; throw Error('offline'); };
+    return reply(200, { id: 'beef', status: 'queued' });
+  } };
+  await T.announce({ payload: () => new Uint8Array(400).fill(0xab) }, { short: 'd00d', pending: { kind: 'deposit' } }, false);
+  assert.equal(posts, 1);
+  assert.deepEqual(rows()[0], other);
+  assert.equal(rows()[1].id, 'beef');
+  assert.equal(rows()[1].payload, '0x' + 'ab'.repeat(400));
+});
+
+test('a silent backup write failure leaves malformed storage untouched', t => {
+  const key = 'tacit-v2-pending:d00d', write = localStorage.setItem;
+  store = new Map([[key, '{broken']]);
+  t.after(() => { localStorage.setItem = write; });
+  localStorage.setItem = (k, v) => { if (k === key) write(k, v); };
+  T.pendingPut('d00d', row('new'));
+  assert.equal(store.get(key), '{broken');
+});

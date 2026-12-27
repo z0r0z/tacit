@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=ce3bafe2';
+} from '/starfish/wallet/starfish-v2.js?cb=e276786c';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -206,12 +206,20 @@ function saveCounters(wallet, short) {
 }
 function pendingKey(short) { return `tacit-v2-pending:${short}`; }
 // An unreadable journal cannot authorize a replacement write or rule out a stale posting flag.
-function pendingSnapshot(short) {
+function pendingSnapshot(short, recover = false) {
   try {
-    const raw = store()?.getItem(pendingKey(short));
+    const storage = store(), key = pendingKey(short), raw = storage?.getItem(key);
     if (raw === undefined) return null;
-    const rows = JSON.parse(raw ?? '[]');
-    return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : null;
+    if (raw === null) return [];
+    let rows;
+    try { rows = JSON.parse(raw); } catch { /* preserve the original below */ }
+    if (Array.isArray(rows)) return rows.filter((x) => x && x.id && x.payload);
+    // Only a new, complete spend can start a fresh journal. Never overwrite a different backup.
+    if (!recover) return null;
+    const backup = key + ':corrupt';
+    if (storage.getItem(backup) === null) storage.setItem(backup, raw);
+    if (storage.getItem(backup) !== raw || storage.getItem(key) !== raw) return null;
+    return [];
   } catch { return null; }
 }
 function pendingRead(short) { return pendingSnapshot(short) ?? []; }
@@ -220,13 +228,12 @@ function pendingRead(short) { return pendingSnapshot(short) ?? []; }
 // `pendingPut` says so: `announce` tells the page its new spend was not saved.
 function pendingWrite(short, rows) { return storageSet(pendingKey(short), JSON.stringify(rows)); }
 function pendingPut(short, row) {
-  const rows = pendingSnapshot(short), key = String(row.id);
+  const rows = pendingSnapshot(short, !!(row.id && row.payload)), key = String(row.id);
   if (!rows) return [];
   const at = rows.findIndex((x) => String(x.id) === key);
   if (at >= 0) rows[at] = { ...rows[at], ...row };
   else rows.push(row);
-  pendingWrite(short, rows);
-  return rows;
+  return pendingWrite(short, rows) ? rows : [];
 }
 function pendingDrop(short, id) {
   const rows = pendingSnapshot(short)?.filter((x) => String(x.id) !== String(id));
@@ -1604,7 +1611,15 @@ async function announce(spent, options = {}, wait = true) {
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
   // (`posting`: a leader is being asked. A row still saying so once no page is posting it was cut off by a reload: see reconcilePending)
-  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true, ...(options.activity ? { act: options.activity } : {}) }) }));
+  const initial = early && pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true, ...(options.activity ? { act: options.activity } : {}) }) });
+  const saved = initial && pendingPut(short, initial).length > 0;
+  // Storage can recover while the leader is answering. Retry the full save only if the first one failed.
+  function saveFailure(patch) {
+    if (!initial) return;
+    const updated = pendingPut(short, { ...(saved ? { id: localId } : initial), ...patch });
+    checkPostingFlag();
+    if (!updated.length) options.onStage?.('warning', { message: 'Could not update the saved spend. Check browser storage before retrying.' });
+  }
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
   if (options.direct) {
     if (!early || !pendingRead(short).some((x) => String(x.id) === localId)) throw said('This browser could not save the spend, so nothing was posted. Enable browser storage and try again.');
@@ -1644,8 +1659,7 @@ async function announce(spent, options = {}, wait = true) {
       const why = typeof e.nodeReason === 'string' ? e.nodeReason.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
       e = said(`The leader did not take this deposit${why ? ` (it said: "${why}")` : ''}. Nothing was sent and nothing was taken. Press Deposit again for a fresh one.`, { cause: e, status: 400, nodeReason: e.nodeReason });
     }
-    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: !!transientError(e) });
-    checkPostingFlag();
+    saveFailure({ status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: !!transientError(e) });
     throw e;
   } finally {
     // The first request owns the lock through all its retries and backoff, never through a later manual resend.
@@ -1654,12 +1668,13 @@ async function announce(spent, options = {}, wait = true) {
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   // a leader that answers without an id has not taken the spend: the copy kept above stays (for a resend or "Force this spend")
   if (!record.id) {
-    if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.', posting: false, unanswered: false });
-    checkPostingFlag();
+    saveFailure({ status: 'unsent', error: 'The leader answered without taking the spend.', posting: false, unanswered: false });
     throw said(options.pending?.kind === 'deposit' ? 'The leader answered without taking the deposit. Nothing was sent and nothing was taken: try again in a minute.' : 'The leader did not take the spend. It is saved here: send it again, or post it to Ethereum yourself.', { status: 502 });
   }
   if (record.id && short) {
-    pendingPut(short, pendingInfo(record, posted));
+    const accepted = pendingInfo(record, posted);
+    // A deposit has no earlier copy. Retry only the local write, never the leader request.
+    if (!pendingPut(short, accepted).length) pendingPut(short, accepted);
     if (early && pendingRead(short).some((x) => String(x.id) === String(record.id))) pendingDrop(short, localId);
     checkPostingFlag();
     // the browser's storage is full or blocked: the spend's bytes (the only copy for a forced send) are NOT saved
@@ -3953,7 +3968,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, pendingDrop, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

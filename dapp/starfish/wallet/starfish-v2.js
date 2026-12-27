@@ -484,8 +484,8 @@ function progressPanel(label, progress, ctx = null) {
   } else if (progress.stage === 'restarting') {
     title = 'Waiting for the leader';
     if (String(progress.id).startsWith('local:')) {
-      title = 'Resend needed';
-      detail = 'Your spend is saved here. Press "Resend now" when the leader is available.';
+      title = 'No receipt yet';
+      detail = 'Your spend is saved here. You can press "Resend now" when the leader is available.';
     } else detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is saved here and will be sent again by itself.';
     // (not a leader that is restarting: this page's private route to it carries nothing, and the page asks it nothing about this until the reader says so)
     if (progress.routeDown || progress.receipt?.routeDown) {
@@ -1188,7 +1188,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         ui.readAt = 0;
         if (r?.status !== 'restarting') { ui.status = 'info:Sent again. Waiting for the next block.'; render(); return; }
         if (r.routeDown) return setStatus('The private route is not answering, so nothing was sent. Press "Resend now" again when you want to reach the leader.');
-        setStatus(String(p.id).startsWith('local:') ? 'The leader is still restarting. Press "Resend now" again later.' : 'The leader is still restarting. It will be sent again by itself.');
+        setStatus(String(p.id).startsWith('local:') ? 'The leader is still restarting. You can try "Resend now" again later.' : 'The leader is still restarting. It will be sent again by itself.');
       }, (err) => { ui.status = `error:${err?.message || err}`; render(); });
       return;
     }
