@@ -313,6 +313,8 @@ test('Claim, Withdraw all and the stake button read the farm again only after th
   const claim = between("if (claim) {\n          const got = tacShort(earnedNow(r.pub))", "} else if (b.dataset.pbond != null) {");
   const i = claim.indexOf('await waitTx(h);'), j = claim.indexOf('await loadFarms(true);'), k = claim.lastIndexOf('await waitTx(h);'), l = claim.lastIndexOf('await loadFarms(true);');
   assert.ok(i > 0 && j > i && k > j && l > k, 'in each: waitTx, then loadFarms(true)');
-  const stake = between('const hash = await pubSend(pq.x, pq.q, mode, HX.zs);', 'hxEarnAfter();');
-  assert.ok(stake.indexOf('await waitTx(hash);') > 0 && stake.indexOf('await loadFarms(true);') > stake.indexOf('await waitTx(hash);'));
+  const stake = between('const hash = await pubSend(pq.x, pq.q, mode, HX.zs);', 'function hxMoveSlot()');
+  const landed = stake.indexOf('blockOf(await waitTx(hash))'), moved = stake.lastIndexOf('await waitTx(h2);');
+  assert.ok(landed > 0 && stake.indexOf('await loadFarms(true)') > landed, 'the farm is read only after the zap has landed');
+  assert.ok(moved > landed && stake.lastIndexOf('await loadFarms(true);') > moved, 'and, once the shares are moved to the wallet, after that has landed too');
 });
