@@ -991,7 +991,8 @@ try {
     await ctx.close();
   }
   // the GPU, in a browser started with WebGPU on (skipped on a machine that has none for it): the shader against the WebAssembly grinder, then the page
-  {
+  if (process.platform !== 'darwin') console.log('skip - the GPU part starts the browser on Metal: the shader is not run here');
+  else {
     const gpuBrowser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=WebGPU', '--use-angle=metal'] });
     try {
       const { page, ctx, errors, shares } = await open(gpuBrowser, { v: null }, { more: false, minBits: 16, init: CHARGER, gpu: true });

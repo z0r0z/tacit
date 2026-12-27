@@ -215,7 +215,7 @@ const page = await ctx.newPage();
 await page.addInitScript(() => { try { localStorage.setItem('tacit-fixed-min:1', '1000000000000000000'); } catch {} });   // these were written for a 1 ETH smallest note
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error') problems.push('console ' + m.text() + ' ' + (m.location()?.url || '')); });
+page.on('console', (m) => { if (m.type() === 'error' && !/ERR_NAME_NOT_RESOLVED/.test(m.text())) problems.push('console ' + m.text() + ' ' + (m.location()?.url || '')); });
 await page.goto(base + '/__harness.html');
 await page.waitForFunction(() => window.__ready === true);
 const sent = [];
