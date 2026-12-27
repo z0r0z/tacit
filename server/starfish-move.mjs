@@ -17,6 +17,8 @@
 //   STARFISH_MOVE_RPC_URLS         comma-separated Ethereum mainnet endpoints
 //   STARFISH_MOVE_SEND_URLS        comma-separated endpoints a completion is sent through, ones that keep it out of the public mempool and leave out a
 //                                  transaction that would revert (default Flashbots Protect and MEV Blocker's noreverts)
+//   STARFISH_MOVE_SEALED_SEND_URLS the endpoints a swap's run is sent through: ones that also show its contents to no searcher before it lands (default
+//                                  Flashbots Protect with only the hash shared, and MEV Blocker's full privacy)
 //   STARFISH_MOVE_DAILY_WEI        most gas (wei) reserved in a UTC day, default 0.02 ETH
 //   STARFISH_MOVE_ASIDE_DAILY_WEI  most gas (wei) reserved in a UTC day for the swap desk's own sends (server/starfish-swap.mjs), default 0.2 ETH
 //   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
@@ -62,6 +64,9 @@ const OPEN = new Set(['queued', 'sent']);
 const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
 const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
+// For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
+// transaction with no searcher. Both leave out a transaction that would revert.
+const SEALED_SEND_URLS = 'https://rpc.flashbots.net?hint=hash,https://rpc.mevblocker.io/fullprivacy';
 const ZERO = '0x' + '00'.repeat(20);
 
 export class Refusal extends Error {
@@ -135,8 +140,9 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     throw last;
   });
   const sendUrls = String(E('SEND_URLS') || SEND_URLS).split(',').map((u) => u.trim()).filter(Boolean);
-  const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw) => {
-    const asks = sendUrls.map(async (u) => {
+  const sealedUrls = String(E('SEALED_SEND_URLS') || SEALED_SEND_URLS).split(',').map((u) => u.trim()).filter(Boolean);
+  const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw, o = {}) => {
+    const asks = (o.sealed ? sealedUrls : sendUrls).map(async (u) => {
       const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
       const j = await r.json();
       if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
@@ -335,7 +341,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   // `quiet`: never offered to the public mempool (a swap run for its owner, server/starfish-swap.mjs: its price floor is an old one). `aside`: a revert of it
   // does not count towards the reverts that stop completions for the day (its sender keeps its own count), and its gas is reserved against the day's cap for
   // such sends (`asideDailyWei`), not the completions'.
-  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false }) {
+  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false, sealed = false }) {
     to = String(to || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
@@ -364,7 +370,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
       Object.assign(job, { txHash: tx.txHash, raw: tx.raw, state: 'sent' });
       job.hashes.push(tx.txHash);
       jobs.set(id, job);
-      await sendQuietly(tx.raw).catch((e) => log(`send own ${label}: ${String(e?.message || e).slice(0, 200)}`));
+      await sendQuietly(tx.raw, { sealed: !!sealed }).catch((e) => log(`send own ${label}: ${String(e?.message || e).slice(0, 200)}`));
     });
     watch(job);
     return job;

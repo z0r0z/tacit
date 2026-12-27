@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SWAP_CARRIED, SEL, parseIntent, encodeIntent, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, parseIntent, parseSeal, encodeIntent, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -76,6 +76,11 @@ const ethIntent = (w, over = {}) => intent(w, { asset: '0x' + word(1), amount: S
 const fund = (w, i, amount = BigInt(i.amount)) => { const e = w.escrowOf(i); if (BigInt(i.asset) === 1n) w.eth.set(e, amount); else w.held.set(`${SWAP_TOKENS[Number(BigInt(i.asset))]}:${e}`, amount); return e; };
 const mine = (w, k = w.sends.length - 1, state = 'mined') => { w.jobs.get('id' + k).state = state; };
 const settle = () => new Promise((ok) => setImmediate(ok));   // (a hand-over's announcement is not waited for by `submit`)
+// a sealed copy as the wallet makes one: a tag, and bytes the relay cannot read
+const sealOf = (k = 0, size = 380) => ({ tag: '0x' + (0xa0 + (k % 64)).toString(16).repeat(20), data: '0x' + Array.from({ length: size }, (_, j) => ((j * 31 + k * 7 + 5) & 255).toString(16).padStart(2, '0')).join('') });
+// what is published for one: a record in the router's shape that names no swap, addressed to the tag, carrying the copy
+const carrier = (seal) => ({ asset: '0x' + word(0), amount: '0', bounty: '0', calls: [{ target: ZERO, value: '0', token: ZERO, amount: '0', push: false, data: seal.data }], outTokens: [], minOuts: [], to: seal.tag, refund: seal.tag, deadline: '0', nonce: '0', canceller: ZERO });
+const published = (seal) => `0x${SEL.announce}${word(32)}${encodeIntent({ ...carrier(seal), amount: 0n, bounty: 0n, deadline: 0n, nonce: 0n, calls: [{ target: ZERO, value: 0n, token: ZERO, amount: 0n, push: false, data: seal.data }] })}`;
 const refuses = async (p, status, re) => { await assert.rejects(p, (e) => e instanceof Refusal && e.status === status && (!re || re.test(e.message))); };
 
 await check('its selectors are the wallet\'s, and its contracts the page\'s', async () => {
@@ -334,48 +339,108 @@ await check('a swap first handed over at its deadline takes no more than half th
   assert.equal([...d.jobs.values()].filter((j) => /returns for today/.test(j.why || '')).length, 2);
 });
 
-await check('every swap is published on Ethereum when it is handed over, once, and again if that did not land', async () => {
-  const w = world(), d = w.desk(), i = intent(w), e = w.escrowOf(i);
-  await d.submit({ intent: i }, 'c'); await settle();
+await check('a swap’s sealed copy is published on Ethereum when it is handed over, once, and again if that did not land; the swap itself never is', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = w.escrowOf(i), seal = sealOf(1);
+  await d.submit({ intent: i, seal }, 'c'); await settle();
   assert.equal(w.announces.length, 1);
   const a = w.announces[0];
-  assert.equal(a.to, CALLS); assert.equal(a.label, 'swap-announce'); assert.equal(a.aside, true); assert.ok(!a.quiet, 'it moves nothing: it needs no private send');
-  assert.equal(a.data, `0x${SEL.announce}${word(32)}${encodeIntent(parseIntent(i))}`);
+  assert.equal(a.to, CALLS); assert.equal(a.label, 'swap-announce'); assert.equal(a.aside, true); assert.ok(!a.quiet && !a.sealed, 'it moves nothing and shows nothing: it needs no private send');
+  assert.equal(a.data, published(seal));
+  // nothing of the swap is in what was published: not the intent, not its addresses, not its call
+  const plain = encodeIntent(parseIntent(i));
+  assert.ok(!a.data.includes(plain) && !a.data.includes(plain.slice(64, 400)));
+  for (const x of [TO_BOX, FROM_BOX, RELAY, SWAP_ROUTER02, DAI]) assert.ok(!a.data.toLowerCase().includes(x.slice(2).toLowerCase()), x);
+  assert.ok(!a.data.includes(i.calls[0].data.slice(2)));
   assert.equal(SEL.announce, /const CALLS_SEL = Object\.freeze\(\{ escrowOf: '[0-9a-f]{8}', announce: '([0-9a-f]{8})'/.exec(readFileSync(new URL('../dapp/starfish/wallet/starfish-v2-wallet.js', import.meta.url), 'utf8'))[1], 'the wallet reads back what this publishes');
   await d.pass(); await d.pass();
   assert.equal(d.jobs.get(e).announced, true); assert.equal(w.announces.length, 1, 'published once');
-  // handed over again: not published again
-  await d.submit({ intent: i }, 'c2'); await settle(); await d.pass();
-  assert.equal(w.announces.length, 1);
+  // handed over again, with another copy of the same swap: not published again, and the first copy is the one kept
+  await d.submit({ intent: i, seal: sealOf(2) }, 'c2'); await settle(); await d.pass();
+  assert.equal(w.announces.length, 1); assert.deepEqual(d.jobs.get(e).seal, seal);
   // one whose announcement was dropped goes again at a later pass
   const w2 = world(), d2 = w2.desk(), x = intent(w2);
   w2.announceState = 'dropped';
-  await d2.submit({ intent: x }, 'c'); await settle();
+  await d2.submit({ intent: x, seal }, 'c'); await settle();
   await d2.pass();
   assert.equal(w2.announces.length, 2);
   w2.announceState = 'mined'; await d2.pass(); await d2.pass();
   assert.equal(w2.announces.length, 3); assert.equal(d2.jobs.get(w2.escrowOf(x)).announced, true);
-  // one that ran before it was published needs none: its run carries the intent
+  assert.ok(w2.announces.every((p) => p.data === published(seal)));
+  // one that ran before it was published needs none
   const w3 = world(), d3 = w3.desk(), y = intent(w3);
   w3.busy = true;
-  await d3.submit({ intent: y }, 'c'); await settle();
+  await d3.submit({ intent: y, seal }, 'c'); await settle();
   assert.equal(w3.announces.length, 0);
   w3.busy = false; w3.ran.add(w3.escrowOf(y));
   await d3.pass(); await d3.pass();
   assert.equal(d3.jobs.get(w3.escrowOf(y)).state, 'ran'); assert.equal(w3.announces.length, 0);
 });
 
+await check('a swap handed over with no sealed copy is not published while it can run: only after its deadline, when all it can do is pay its owner back', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = fund(w, i);
+  w.reverts = 'execution reverted: Too little received';
+  await d.submit({ intent: i }, 'c'); await settle();
+  for (let k = 0; k < 4; k++) await d.pass();
+  assert.equal(w.announces.length, 0, 'funded, waiting on its price, and still not in the open');
+  // a later hand-over that brings the copy: published at the next pass, as the copy
+  const seal = sealOf(3);
+  await d.submit({ intent: i, seal }, 'c'); await d.pass(); await d.pass();
+  assert.equal(w.announces.length, 1); assert.equal(w.announces[0].data, published(seal));
+  // one that never gets a copy: the intent itself goes out only once its deadline has passed
+  const w2 = world(), d2 = w2.desk(), x = intent(w2), e2 = fund(w2, x);
+  w2.reverts = 'execution reverted: Too little received'; w2.refuse = new Refusal(503, 'the relay is not sending just now');   // (so the return does not go first)
+  await d2.submit({ intent: x }, 'c'); await settle();
+  w2.t += 7199_000; await d2.pass(); await d2.pass();
+  assert.equal(w2.announces.length, 0, 'a second before its deadline');
+  w2.t += 2_000; await d2.pass(); await d2.pass();
+  assert.equal(w2.announces.length, 1);
+  assert.equal(w2.announces[0].data, `0x${SEL.announce}${word(32)}${encodeIntent(parseIntent(x))}`);
+  assert.ok(e && e2);
+});
+
+await check('a sealed copy is taken only in its shape and size', async () => {
+  const w = world(), d = w.desk(), i = intent(w);
+  assert.equal(parseSeal(undefined), null); assert.equal(parseSeal(null), null);
+  assert.deepEqual(parseSeal({ tag: '0x' + 'AB'.repeat(20), data: '0x' + 'CD'.repeat(40) }), { tag: '0x' + 'ab'.repeat(20), data: '0x' + 'cd'.repeat(40) });
+  const bad = [{}, { tag: ZERO, data: '0x' + '11'.repeat(40) }, { tag: '0x12', data: '0x' + '11'.repeat(40) }, { tag: sealOf().tag }, { tag: sealOf().tag, data: '0x' }, { tag: sealOf().tag, data: '0x' + '11'.repeat(29) },
+    { tag: sealOf().tag, data: '0x' + '11'.repeat(SEAL_MAX + 1) }, { tag: sealOf().tag, data: '0x' + '1'.repeat(81) }, { tag: sealOf().tag, data: '0xzz' + '11'.repeat(40) }, 'x', 7];
+  for (const seal of bad) await refuses(d.submit({ intent: i, seal }, 'c'), 400, /sealed copy/);
+  assert.equal(d.jobs.size, 0, 'nothing was taken');
+  await d.submit({ intent: i, seal: sealOf(0, SEAL_MAX) }, 'c'); await settle();
+  assert.equal(w.announces.length, 1);
+});
+
+await check('a run, and a return made while the swap could still run, are sent only where no searcher sees them; a return after the deadline needs no such care', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = fund(w, i);
+  await d.submit({ intent: i, seal: sealOf(4) }, 'c'); await settle(); await d.pass(); await d.pass();
+  const run = w.sends.find((s) => s.data.startsWith('0x' + SEL.execute));
+  assert.ok(run, 'it ran'); assert.equal(run.sealed, true); assert.equal(run.quiet, true); assert.equal(run.label, 'swap');
+  // paid short, with this relay its canceller: returned early, and the return carries a swap that could still be run
+  const w2 = world(), d2 = w2.desk(), x = intent(w2); fund(w2, x, BigInt(x.amount) - 10n);
+  await d2.submit({ intent: x, seal: sealOf(5) }, 'c'); await settle(); await d2.pass(); await d2.pass();
+  const early = w2.sends.find((s) => s.data.startsWith('0x' + SEL.refund));
+  assert.ok(early, 'it was returned'); assert.equal(early.sealed, true); assert.equal(early.quiet, true);
+  // past its deadline nothing can run it: the return goes like any other send
+  const w3 = world(), d3 = w3.desk(), y = intent(w3); fund(w3, y);
+  w3.reverts = 'execution reverted: Too little received';
+  await d3.submit({ intent: y, seal: sealOf(6) }, 'c'); await settle();
+  w3.t += 7201_000; await d3.pass(); await d3.pass();
+  const lateBack = w3.sends.find((s) => s.data.startsWith('0x' + SEL.refund));
+  assert.ok(lateBack, 'it was returned'); assert.ok(!lateBack.sealed && !lateBack.quiet);
+  assert.ok(e);
+});
+
 await check('a day publishes 120 swaps before their exit lands; one whose escrow holds its coin is published whatever the count', async () => {
   const w = world(), d = w.desk();
   const list = Array.from({ length: 122 }, (_, k) => intent(w, { k }));
-  for (const [k, x] of list.entries()) { await d.submit({ intent: x }, `c${k % 10}`); await settle(); }
+  for (const [k, x] of list.entries()) { await d.submit({ intent: x, seal: sealOf(k) }, `c${k % 10}`); await settle(); }
   assert.equal(w.announces.length, 120);
   await d.pass();
   assert.equal(w.announces.length, 120);
   fund(w, list[121]); w.reverts = 'execution reverted: Too little received';
   for (let k = 0; k < 5; k++) await d.pass();   // (forty swaps are looked at in a pass)
   assert.equal(w.announces.length, 121);
-  assert.ok(w.announces[120].data.endsWith(encodeIntent(parseIntent(list[121]))));
+  assert.equal(w.announces[120].data, published(sealOf(121)));
 });
 
 await check('a relay that is not sending says so, so the page offers its owner the way to finish; one that is only busy says nothing', async () => {

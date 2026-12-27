@@ -232,6 +232,32 @@ await check('a send whose nonce another transaction took ends as dropped, and fr
   assert.equal(s, 'dropped');
   assert.equal((await ask('POST', '/starfish-move/complete', { data: call({ body: 2 }) })).status, 200);
 });
+await check('a send of the relay’s own marked sealed goes only to the endpoints that show its contents to no searcher', async () => {
+  const real = globalThis.fetch, got = [];
+  const answer = (result) => ({ json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
+  globalThis.fetch = async (u, o) => {
+    const b = JSON.parse(o.body);
+    if (b.method === 'eth_sendRawTransaction') { got.push(String(u)); return answer('0x' + '00'.repeat(32)); }
+    if (b.method === 'eth_estimateGas') return answer('0x' + (50_000).toString(16));
+    if (b.method === 'eth_getBlockByNumber') return answer({ baseFeePerGas: '0x' + (GWEI / 2n).toString(16) });
+    if (b.method === 'eth_maxPriorityFeePerGas') return answer('0x' + (GWEI / 10n).toString(16));
+    if (b.method === 'eth_getTransactionCount') return answer('0x0');
+    if (b.method === 'eth_getBalance') return answer('0x' + (10n ** 18n).toString(16));
+    if (b.method === 'eth_getTransactionReceipt') return answer(null);
+    throw new Error(b.method);
+  };
+  const OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 600);
+  const make = (env = {}) => makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY, ...env }, now: () => NOW, pollMs: 3600e3, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  try {
+    // (each relay here is its own: one of the relay's own sends goes at a time)
+    await make().own.send({ to: OTHER, data: '0x11', until, label: 'swap', quiet: true, aside: true, sealed: true });
+    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net?hint=hash', 'https://rpc.mevblocker.io/fullprivacy']);
+    await make().own.send({ to: OTHER, data: '0x22', until, label: 'own' });
+    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net', 'https://rpc.mevblocker.io/noreverts']);
+    await make({ STARFISH_MOVE_SEALED_SEND_URLS: 'https://a.example/x , https://b.example/y', STARFISH_MOVE_SEND_URLS: 'https://c.example/z' }).own.send({ to: OTHER, data: '0x33', until, label: 'swap', quiet: true, aside: true, sealed: true });
+    assert.deepEqual(got.splice(0).sort(), ['https://a.example/x', 'https://b.example/y']);
+  } finally { globalThis.fetch = real; }
+});
 await check('nothing else is served', async () => {
   const s = setup();
   for (const [m, u] of [['GET', '/starfish-move/'], ['GET', '/starfish-move/complete'], ['POST', '/starfish-move/quote'], ['GET', '/starfish-move/status/..'], ['DELETE', '/starfish-move/complete']]) assert.equal((await s.ask(m, u)).status, 404, `${m} ${u}`);
