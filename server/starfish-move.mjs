@@ -63,6 +63,7 @@ const KEEP_MS = 24 * 3600e3;
 const OPEN = new Set(['queued', 'sent']);
 const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
 const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
+const REOFFER_MS = 20e3;             // a send not mined yet is handed to its endpoints again this often: one that missed it the first time gets it the next
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
 // transaction with no searcher. Both leave out a transaction that would revert.
@@ -158,10 +159,18 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw, o = {}) => {
     const asks = (o.sealed ? sealedUrls : sendUrls).map(async (u) => {
-      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
-      const j = await r.json();
-      if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
+      try {
+        const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
+        const j = await r.json();
+        if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
+      } catch (e) {
+        // said even when another endpoint took it: one that never got a send is why it can wait minutes for a block (the endpoint is named without its query)
+        if (!o.again) log(`send via ${u.replace(/^https?:\/\//, '').replace(/[?#].*$/, '')}: ${String(e?.message || e).slice(0, 160)}`);
+        throw e;
+      }
     });
+    // (offered again, every endpoint is waited for: the one that took it before answers at once and says nothing new)
+    if (o.again) { await Promise.allSettled(asks); return; }
     await Promise.any(asks).catch((e) => { throw e.errors?.[0] || e; });
   });
   const dailyWei = BigInt(E('DAILY_WEI') || 20_000_000_000_000_000n);
@@ -276,6 +285,13 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           job.hashes.push(cancel.txHash);
           if (job.aside) asideReserved += 21_000n * job.maxFee; else reserved += 21_000n * job.maxFee;   // a cancel's gas counts against the day's cap
           await broadcast(cancel.raw);
+        }
+        // A send is taken as made once one endpoint has it, and the other may never have got it: it answered late, or had not yet seen the block the call
+        // needs and left the call out as one that reverts. So the same signed bytes are handed to every endpoint again while the send is unmined and still
+        // good. (2026-12-27: a swap's run that only one endpoint took waited 19 blocks, and landed in the next block once both had it.)
+        if (!spent && !job.dead && !job.gone && job.hashes.length === 1 && now() - (job.offeredAt || job.sentAt) >= REOFFER_MS) {
+          job.offeredAt = now();
+          await sendQuietly(job.raw, { sealed: !!job.sealed, again: true }).catch(() => {});
         }
       } catch (e) { log(`watch ${job.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
     }
