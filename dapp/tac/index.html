@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<link rel="preload" href="/front-route.js?cb=adf9e8b3" as="script" fetchpriority="high">
+<link rel="preload" href="/front-route.js?cb=ecf8e8ae" as="script" fetchpriority="high">
 <script type="module" src="/px-strip.js?cb=390d3995" async fetchpriority="high"></script>
 <link rel="preload" href="/front/wallet.css?cb=88825a7e" as="style">
 <link rel="preload" href="/swap/card.css?cb=36a90044" as="style">
@@ -40,8 +40,8 @@
 <!-- preload:begin -->
 <link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/tile.js?cb=d7a2c848">
-<link rel="modulepreload" href="/front/main.js?cb=49f80be0">
+<link rel="modulepreload" href="/front/tile.js?cb=af05947a">
+<link rel="modulepreload" href="/front/main.js?cb=c0b274dd">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -59,7 +59,7 @@
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
 <link rel="modulepreload" href="/rescan-gate.js?cb=69bb32ff">
 <link rel="modulepreload" href="/pub-address.js?cb=cb1da32d">
-<link rel="modulepreload" href="/tab-key.js?cb=c2efde8a">
+<link rel="modulepreload" href="/tab-key.js?cb=46b13a90">
 <link rel="modulepreload" href="/tacit-address.js">
 <link rel="modulepreload" href="/bip352.js">
 <link rel="modulepreload" href="/evm-wallet.js?cb=6cf496d9">
@@ -108,7 +108,7 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/front/tac.js?cb=dfe2a569">
+<link rel="modulepreload" href="/front/tac.js?cb=478e0d71">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
 <!-- preload:end -->
 <style>
@@ -448,7 +448,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
    on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
    (swap/card.css, last line), and so do three seconds without it. */
 html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
-html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :is(.hxd-h, .hx-b) { display: none; }      /* (the two by name: said as "all but the stand-in", taking the mark away styled the whole page again) */
+html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > .hx-b { display: none; }      /* (by name: said as "all but the stand-in", taking the mark away styled the whole page again) */
 @keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
 #hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
@@ -595,9 +595,9 @@ html:root .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight
    and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
    each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
 /* Shield on Starfish beta, the card past the promo: its drawn height, held from the first paint (front-route.js) until the card is drawn (front/main.js paintHx) */
-html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 580px; }
-@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 574px; } }
-@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 566px; } }
+html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 678px; }
+@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 694px; } }
+@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 694px; } }
 html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
 @media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
 @media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
@@ -741,24 +741,15 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hx #hx-alt .link, .hx .q a[data-link="farm"], .hx #hx-brl a, .hx #hx-lpl a { font-size: 12px; color: var(--mute); text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); transition: color .15s, text-decoration-color .15s; }
 .hx #hx-alt .link + .link { margin-left: 14px; }
 @media (hover: hover) { .hx #hx-alt .link:hover, .hx .q a[data-link="farm"]:hover, .hx #hx-brl a:hover, .hx #hx-lpl a:hover { color: var(--ink); text-decoration-color: currentColor; } }
-/* The front page's card (front/tile.js): three tabs, the line under them sliding to the open one. Starfish and the Tide Pool each show their coins, one amount, what it comes to and a button */
-.hxd-h { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
-.hxd-h button { min-height: 58px; padding: 3px 0 0; font: italic 400 22px/1 var(--serif); letter-spacing: -.01em; color: var(--mute); background: none; border: 0; cursor: pointer; transition: color .2s; }
-.hxd-h button[aria-selected="true"] { color: var(--ink); }
-@media (hover: hover) { .hxd-h button:hover { color: var(--ink); } }
-.hxd-h button:focus-visible { outline: 2px solid var(--orange); outline-offset: -6px; border-radius: 12px; }
-.hxd-h::after { content: ''; position: absolute; left: 0; bottom: -1px; width: calc(100% / 3); height: 2px; background: var(--ink); transition: transform .34s var(--ease); }
-.hxd-h[data-at="tide"]::after { transform: translateX(100%); } .hxd-h[data-at="more"]::after { transform: translateX(200%); }
-@keyframes hxd-in { from { opacity: 0; transform: translateY(5px); } }
-.hxd-b.turned > * { animation: hxd-in .3s var(--ease) backwards; }
+/* The front page's card (front/tile.js): where the chosen coin goes, every coin it can go in as, one amount, what it comes to, a button, and the other things as tiles */
 .hxd-l { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 2px 2px 14px; font-size: 14.5px; line-height: 20px; color: var(--ink); }
 .hxd-l .num { font-size: 13px; color: var(--mute); }
 .hxd-b :is(.num, small) { font-variant-numeric: normal; }      /* (nothing here stands in columns, and tabular figures spread the decimal point) */
 /* what it can go into: a coin, its name and what it has paid, the chosen one framed */
-.hxd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; }
-.hxd-c { display: grid; justify-items: center; align-content: start; min-width: 0; padding: 14px 2px 11px; font: inherit; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
-.hxd-c .tk { width: 36px; height: 36px; transition: transform .4s var(--spring); }
-.hxd-c b { margin-top: 9px; font: 500 14px/18px var(--sans); white-space: nowrap; }
+.hxd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0 0 10px; }
+.hxd-c { display: grid; justify-items: center; align-content: start; min-width: 0; padding: 10px 2px 8px; font: inherit; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+.hxd-c .tk { width: 32px; height: 32px; transition: transform .4s var(--spring); }
+.hxd-c b { margin-top: 6px; font: 500 14px/18px var(--sans); white-space: nowrap; }
 .hxd-c small { min-height: 16px; margin-top: 1px; font: 400 12px/16px var(--sans); color: var(--mute); white-space: nowrap; }
 .hxd-c[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 4.5%, var(--card)); border-color: var(--ink); }
 @media (hover: hover) { .hxd-c:hover .tk { transform: translateY(-2px) rotate(-8deg); } .hxd-c:not([aria-checked="true"]):hover { background: color-mix(in srgb, var(--ink) 3%, transparent); } }
@@ -768,15 +759,13 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hxd-r dt { flex: none; color: var(--mute); } .hxd-r dd { margin: 0; text-align: right; color: var(--ink); }
 .hxd-b .act { margin-top: 2px; } .hxd-b.swc .go { background: var(--ink); }
 .hxd-b .go::after { content: '→' / ''; transition: transform .25s var(--ease); } @media (hover: hover) { .hxd-b .go:hover::after { transform: translateX(4px); } }
-/* More: a row for each other thing, its icon, its name and what it is */
-.hxd-m { display: grid; margin: -10px 0 -4px; }
-.hxd-m > * { display: grid; grid-template-columns: 24px 88px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; min-height: 62px; padding: 0 4px; font: inherit; text-align: left; text-decoration: none; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
-.hxd-m > :last-child { border-bottom: 0; }
-.hxd-m .gl { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.hxd-m b { font: 400 21px/1.1 var(--serif); letter-spacing: -.01em; white-space: nowrap; } .hxd-m span { font-size: 14px; line-height: 1.35; color: var(--mute); }
-.hxd-m > ::after { content: '→' / ''; color: var(--mute); transition: transform .25s var(--ease), color .15s; }
-@media (hover: hover) { .hxd-m > :hover::after { color: var(--ink); transform: translateX(3px); } .hxd-m > :hover span { color: var(--ink); } }
-.hxd-m > :focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; border-radius: 10px; }
+/* the other things: a tile each, its icon over its name (what each is, in its title) */
+.hxd-m { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin: 12px -4px -4px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.hxd-m > * { display: grid; justify-items: center; align-content: start; gap: 5px; min-width: 0; padding: 8px 0 7px; font: 500 12px/16px var(--sans); text-align: center; text-decoration: none; color: var(--mute); background: none; border: 0; border-radius: 12px; cursor: pointer; transition: color .15s, background .15s; }
+.hxd-m .gl { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.hxd-m b { font-weight: 500; white-space: nowrap; }
+@media (hover: hover) { .hxd-m > :hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 4.5%, transparent); } }
+.hxd-m > :focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 /* TAC's Tide Pool mark with its water running (<tk-w class="tk">): Tacit's own mark (#tk-tac) and, inside its ring, a strip of water one wave longer than the ring is wide,
    which slides by that wave. The strip is an element of its own, so the browser moves it without drawing the page again (inside the symbol, every frame laid out and painted
    the whole page). The symbol #tk-tactide is the same mark standing still. */
@@ -786,7 +775,7 @@ tk-w > i { position: absolute; inset: 0; clip-path: circle(36.875%); }
 tk-w > i::before { content: ''; position: absolute; inset: 13.125% auto 13.125% 13.125%; width: 105%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='4.2 4.2 33.6 23.6' preserveAspectRatio='none'%3E%3Cpath d='M-8 21.6q2.5-2.2 5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0V34H-8Z' fill='%232f9bff' fill-opacity='.62'/%3E%3Cpath d='M-8 21.6q2.5-2.2 5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0t5 0' fill='none' stroke='%23bfe3ff' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; animation: tk-tide 3.4s linear infinite; }
 @keyframes tk-tide { to { transform: translateX(-29.762%); } }
 @media (prefers-reduced-motion: reduce) { tk-w > i::before { animation: none; } }
-@media (max-width: 440px) { .hxd-h button { min-height: 54px; font-size: 20px; } .hxd-c .tk { width: 32px; height: 32px; } .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } .hxd-m > * { grid-template-columns: 22px 80px minmax(0, 1fr); column-gap: 10px; padding: 0; } .hxd-m > ::after { display: none; } .hxd-m b { font-size: 19px; } .hxd-m span { font-size: 13.5px; } }
+@media (max-width: 440px) { .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } .hxd-m > * { font-size: 11px; } }
 @media (max-width: 340px) { .hxd { gap: 2px; } .hxd-c b { font-size: 12px; } .hxd-c small { font-size: 10px; } }
 .hx-sf1:empty { display: none; }
 .hx-sf1 { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); color: var(--mute); font-size: 12.5px; line-height: 1.5; }
@@ -1313,11 +1302,11 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   &:not(.hx-on) .hero > :is(#hx, #hx-fback) { display: none; }
   &.hx-on .hero-go .btn { display: none; } &.hx-on .hero-x { display: block; } &.hx-on .hero-pl { display: none; }
   /* under the buttons: what there is, a row each (its name, what it is, its coins), opening the card on it; then the two figures (front/main.js plHero) */
-  & .hero-pl { flex-basis: 100%; max-width: 440px; margin-top: 24px; }
+  & .hero-pl { flex-basis: 100%; min-width: 0; max-width: 440px; margin-top: 24px; }
   & .hero-pl > :is(button, a):not([hidden]) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 47px; padding: 0; color: var(--ink); text-align: left; text-decoration: none; background: none; border: 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
   & .hero-pl > :first-child { border-top: 1px solid var(--hair); }
   & .hero-pl b { flex: none; width: 84px; font: 400 20px/1.2 var(--serif); letter-spacing: -.01em; }
-  & .hero-pl span { flex: 1; min-width: 0; overflow: hidden; font: 400 14px/1.4 var(--sans); color: color-mix(in srgb, var(--ink) 60%, var(--mute)); white-space: nowrap; text-overflow: ellipsis; }
+  & .hero-pl span { flex: 1; min-width: 0; overflow: hidden; font: 400 14px/1.3 var(--sans); color: color-mix(in srgb, var(--ink) 60%, var(--mute)); text-wrap: balance; }
   & .hero-pl i { flex: none; display: flex; } & .hero-pl em { font: inherit; }
   & .hero-pl .tk { width: 22px; height: 22px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); transition: transform .3s var(--ease); } & .hero-pl .tk + .tk { margin-left: -7px; }
   /* under the pointer the coins part, the last one staying where it is */
@@ -1339,6 +1328,8 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   @media (max-width: 820px) and (max-height: 760px) {
     & .hero { padding-bottom: 68px; } & .hero-pl { margin-top: 10px; } & .hero-pl a { display: none !important; } & .hero h1 { font-size: 38px; } & .hero-t > .sub { margin-top: 8px; font-size: 15px; line-height: 1.4; } & .hero-go { margin-top: 14px; }
   }
+  /* on a phone the help desk's button waits half off the window's edge over a row (help/widget.js, .hw-peek), 10px past the page's gutter: the rows end short of it */
+  @media (max-width: 560px) { & .hero-pl > :is(button, a):not([hidden]) { padding-right: 12px; } }
 }
 @keyframes hx-turn { from { opacity: 0; transform: perspective(1400px) rotateY(-86deg) scale(.94); } 30% { opacity: 1; } to { opacity: 1; transform: perspective(1400px); } }
 @media (prefers-reduced-motion: reduce) { html.hx-turn .hero > #hx { animation: none !important; } }
@@ -2694,7 +2685,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 </style>
 <!-- where this address leads, and what the page looks like at its first paint. It blocks, so it is asked for first of all (the top of the head) and stands here, after the
      page's own styles: they are read while it is on its way, where at the top the whole page waited for it. It stays before the two sheets it lets in -->
-<script src="/front-route.js?cb=adf9e8b3"></script>
+<script src="/front-route.js?cb=ecf8e8ae"></script>
 <!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
      own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
 <link rel="stylesheet" href="/front/wallet.css?cb=88825a7e" media="print">
@@ -2765,7 +2756,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 /* a bridge under way: a dot on the header's Bridge link, or on the menu button where the links are in the menu (chrome.js adds both) */
 .sn .bd { position: absolute; top: 5px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }
 .sn > a > .bd { top: 8px; right: auto; left: 26px; width: 7px; height: 7px; }
-@container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
 /* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
 .sn > a.sa:not([hidden]) { display: inline-flex; }
 .sn > a.sa[hidden] { display: none; }
@@ -3053,7 +3043,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=34ff321e"></script>
+<script type="module" src="/chrome.js?cb=90e84294"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3125,7 +3115,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
             <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
-            <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <hr class="pr">
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
@@ -3303,13 +3292,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button type="button" class="hero-due" id="hero-due" hidden></button>
       <div class="hero-pl" id="hero-pl" role="group" aria-label="Open for deposits">
         <button type="button" data-hx="pool:eth" data-row="sf"><b>Starfish</b><span>Private money that earns</span><i><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg></i></button>
-        <button type="button" data-hx="pool:taclp" data-row="tide"><b>Tide Pool</b><span>Liquidity that stays private</span><i><tk-w class="tk" aria-hidden="true"><svg viewBox="0 0 32 32"><use href="#tk-tac"/></svg><i></i></tk-w><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg></i></button>
+        <button type="button" data-hx="pool:taclp" data-row="tide"><b>Tide Pool</b><span>Liquidity that stays private</span><i><tk-w class="tk" aria-hidden="true"><svg viewBox="0 0 32 32"><use href="#tk-tac"/></svg><i></i></tk-w><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg></i></button>
         <a href="/farm/" id="hero-farm" title="TAC/ETH pool: hold its LP shares in your wallet and earn TAC in points every day, on top of the pool’s own swap fees"><b>Farm</b><span>TAC/ETH, <em class="num" id="hero-farm-n">paid in points</em></span><i><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></i></a>
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
     <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
-    <script type="module" src="/front/tile.js?cb=d7a2c848" async></script>
+    <script type="module" src="/front/tile.js?cb=af05947a" async></script>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
@@ -3382,7 +3371,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-send"/></svg><h3><a href="/starfish/?tab=send">Send</a></h3><p>Pay anyone in private</p></li>
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-swap"/></svg><h3><a href="/#/defi/swap">Swap</a></h3><p>Best price, private or not</p></li>
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-bridge"/></svg><h3><a href="/#/chains">Bridge</a></h3><p>Bitcoin to Ethereum, and back</p></li>
-        <li><svg class="vb-g" aria-hidden="true"><use href="#g-borrow"/></svg><h3><a href="/vault/">Borrow</a></h3><p>Dollars against your bitcoin</p></li>
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-shop"/></svg><h3><a href="/shop/">NFT shop</a></h3><p>Pay from your private balance</p></li>
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-prove"/></svg><h3><a href="/prove/">Prove</a></h3><p>Prove a block, earn TAC</p></li>
         <li><svg class="vb-g" aria-hidden="true"><use href="#g-rewards"/></svg><h3><a href="/rewards/">Rewards</a></h3><p>TAC every day for using it</p></li>
@@ -3418,7 +3406,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="pgf-in">
       <div class="pgf-b"><a href="/" aria-label="tacit, home"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b></a><p>Private DeFi for Bitcoin and Ethereum</p></div>
       <nav class="pgf-n" aria-label="Site map">
-        <div><h3>App</h3><a href="/starfish/">Shield</a><a href="/#/defi/swap">Swap</a><a href="/#/chains">Bridge</a><a href="/vault/">Borrow</a><a href="/#/payments">Pay</a><a href="/shop/">NFT shop</a></div>
+        <div><h3>App</h3><a href="/starfish/">Shield</a><a href="/#/defi/swap">Swap</a><a href="/#/chains">Bridge</a><a href="/#/payments">Pay</a><a href="/shop/">NFT shop</a></div>
         <div><h3>Protocol</h3><a href="/starfish/docs/">Starfish</a><a href="/taxis/">Taxis</a><a href="/tac/">Tacit chain</a><a href="/govern/">Govern</a><a href="/rewards/">Rewards</a></div>
         <div><h3>Developers</h3><a href="/build/">Build</a><a href="/tacit-v1.pdf">Whitepaper</a><a href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">Source</a><a href="https://github.com/src-company/tacit/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a><a href="/stats/">Stats</a></div>
         <div><h3>Community</h3>
@@ -3473,7 +3461,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <div id="mh-action-menu" hidden>
     <button type="button" data-mh-launch="earn">Earn</button>
     <button type="button" data-mh-launch="bridge">Bridge</button>
-    <button type="button" data-mh-launch="borrow">Borrow</button>
+    <button type="button" data-mh-launch="borrow" hidden>Borrow</button>
     <button type="button" data-mh-launch="withdraw">Withdraw</button>
   </div>
 </dialog>
@@ -3549,7 +3537,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button class="x" type="button" data-close aria-label="Close">×</button>
     </div>
     <div id="borrow-body"></div>
-    <p class="bw-alt"><a href="/vault/#btc">Lock, mint and borrow on the Borrow page →</a></p>
   </div>
 </dialog>
 
@@ -3618,7 +3605,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=49f80be0"></script>
+<script type="module" src="/front/main.js?cb=c0b274dd"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=2519f22d"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>

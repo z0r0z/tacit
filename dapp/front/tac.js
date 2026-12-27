@@ -438,10 +438,11 @@ const brMergeSend = (pub, ns, plan) => mergeSend({ withKey: (fn) => withKey(fn, 
   actBtc(r.txid, r.n > 1 ? `Merged ${brNotes(r.n)} (${brTac(r.amount)})` : `Sent ${brTac(r.amount)} to your own address`, undefined, true);
   return r;
 });
-const brStartNote = async (pub, n, publicTo, publicMinFee = null) => {
+const brStartNote = async (pub, n, publicTo, publicMinFee = null, chain = false) => {
   const r = await startNote(await loadTacit(), { withKey: (fn) => withKey(fn, pub), mem: store, pub, walletPub: hexToBytes(pub), priv: () => walletPriv(), note: n, publicTo, errText });
   const p = r?.rec && publicTo && publicMinFee != null ? brPlans(pub)[r.rec.id] : null;
   if (p?.publicTo) brPlanSet(pub, r.rec.id, { ...p, publicMinFee });
+  if (r?.rec && chain && !publicTo) brPlanSet(pub, r.rec.id, { at: Date.now(), chain: true });
   return r;
 };
 const brFree = (pub) => withKey(async (t) => {
@@ -529,6 +530,7 @@ const brBulkPlan = (panel, quote, kind) => {
   if (kind === 'merge') return brPlanFrom(panel, { autoMaxFee: quote.autoMaxFee });
   const pubBox = $('#br-public', panel), plan = { at: Date.now(), auto: { maxFee: quote.autoMaxFee } };
   if (pubBox?.checked && !pubBox.disabled && brPublicTo()) Object.assign(plan, { publicTo: brPublicTo() }, brPubFee());
+  else if ($('#br-chain', panel)?.checked && chainOn()) plan.chain = true;
   return plan;
 };
 async function brRunMerge(run, pub, bulk, plan) {
@@ -546,7 +548,7 @@ async function brRunAll(run, pub, bulk, plan) {
   const status = $('#br-status'), a = bulk.all;
   BR.starting = true;
   let did, left;
-  try { ({ did, left } = await bridgeRunAll({ all: a, merge: (ns) => brMergeSend(pub, ns, plan), start: (n) => brStartNote(pub, n, plan.publicTo, plan.publicMinFee), tryAgain: (fn, sent) => brTry(pub, sent, fn), say: (m) => run.say(status, m), errText, amountText: (n) => brTac(n.amount) })); }
+  try { ({ did, left } = await bridgeRunAll({ all: a, merge: (ns) => brMergeSend(pub, ns, plan), start: (n) => brStartNote(pub, n, plan.publicTo, plan.publicMinFee, plan.chain), tryAgain: (fn, sent) => brTry(pub, sent, fn), say: (m) => run.say(status, m), errText, amountText: (n) => brTac(n.amount) })); }
   finally { BR.starting = false; }
   const parts = [did.burns ? `${brNotes(did.burns)} bridging` : '', did.sends ? `${brNotes(did.sent)} sent to your own address in ${did.sends} send${did.sends === 1 ? '' : 's'}, to be bridged for you once ready` : ''].filter(Boolean);
   if (parts.length) Object.assign(BR, { act: null, allAck: false, pick: null, rv: null, acked: null, at: 0 });
@@ -700,7 +702,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=b88915c2').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=45f520b5').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -1056,11 +1058,11 @@ async function tcoRead() {
       if (!lanes) rc = { raw, bad: 'The address in this link does not read. Ask them for the link again.' };
       else if (tacitIsMine(lanes)) rc = { raw, to: raw, bad: 'This is your own pay link: send it to whoever pays you.' };
       else if (!S.key || !chainOn()) rc = { raw, to: raw, pre: true };
-      else rc = await chainRecipient(lanes).then(() => ({ raw, to: raw }), () => ({ raw, to: raw, bad: 'This Tacit address has not opened the Tacit chain yet. They open their Tacit wallet once, then it can be paid.' }));
+      else rc = await chainRecipient(lanes).then(() => ({ raw, to: raw }), (e) => ({ raw, to: raw, bad: e?.unread ? e.message : 'This Tacit address has not opened the Tacit chain yet. They open their Tacit wallet once, then it can be paid.' }));
     } else rc = { raw, other: true };
     if (ctx.TCO.rcKey !== key) return;
     ctx.TCO.rc = rc;
-    if (rc.bad && /has not opened|has no Tacit address/.test(rc.bad)) setTimeout(() => { if (ctx.TCO.rcKey === key && ctx.TCO.rc === rc) { ctx.TCO.rcKey = null; tcoPaint(); } }, 20e3);
+    if (rc.bad && /has not opened|has no Tacit address|did not answer|could not be looked up/.test(rc.bad)) setTimeout(() => { if (ctx.TCO.rcKey === key && ctx.TCO.rc === rc) { ctx.TCO.rcKey = null; tcoPaint(); } }, /did not answer|could not be looked up/.test(rc.bad) ? 5e3 : 20e3);
     if (rc.other) { ctx.TCO.full = true; tcoShow(); return; }
     return tcoPaint();
   }
@@ -1072,6 +1074,7 @@ async function tcoRead() {
     const q = await chainQuote(rc.eth ? 'withdraw' : 'pay', units).catch(() => null);
     if (ctx.TCO.qKey !== qk) return;
     ctx.TCO.q = { fee: q ? q.holders + q.fee : null, most: q?.most ?? null, first: q?.first ?? null };
+    if (!q) setTimeout(() => { if (ctx.TCO.qKey === qk) { ctx.TCO.qKey = null; tcoPaint(); } }, 5e3);      // unread: asked again
     tcoPaint();
   }
   const q = ctx.TCO.q;
@@ -1281,17 +1284,23 @@ function treqPaint() {
 async function treqWatch(my) {
   const c = await chainClient().catch(() => null);
   if (!c || my !== ctx.TREQ.n) return;
-  ctx.TREQ.seen = new Set((await c.incomingNotes().catch(() => [])).map((x) => x.key));
-  await chainScan(true).catch(() => {});
-  ctx.TREQ.had = new Set((await c.noteList().catch(() => [])).map((x) => x.key)); ctx.TREQ.handed = ctx.CH.handed || 0;
+  // What was there before the request opened is not a payment of it: each list counts from its first good reading, and one that fails is read again.
+  const keysOf = (l) => new Set(l.map((x) => x.key));
+  const hadNow = async () => { if (await chainScan(true).catch(() => null) == null) return; const l = await c.noteList().catch(() => null); if (l && my === ctx.TREQ.n) { ctx.TREQ.had = keysOf(l); ctx.TREQ.handed = ctx.CH.handed || 0; } };
+  ctx.TREQ.seen = ctx.TREQ.had = null;
+  const seen0 = await c.incomingNotes().catch(() => null);
+  if (my !== ctx.TREQ.n) return;
+  if (seen0) ctx.TREQ.seen = keysOf(seen0);
+  await hadNow();
   for (let i = 1; ctx.TREQ.open && my === ctx.TREQ.n && !ctx.TREQ.paid; i++) {
     await sleep(2000);
     if (S.key?.pubHex !== ctx.TREQ.pub) { if (my === ctx.TREQ.n) treqClose(); return; }
     if (document.hidden || my !== ctx.TREQ.n) continue;
-    if (i % 5 === 0 && ctx.TREQ.had && (ctx.CH.handed || 0) === ctx.TREQ.handed) {
+    if (i % 5 === 0 && !ctx.TREQ.had) await hadNow();
+    else if (i % 5 === 0 && (ctx.CH.handed || 0) === ctx.TREQ.handed) {
       await chainScan(true).catch(() => {});
       if (my !== ctx.TREQ.n || !ctx.TREQ.open) continue;
-      for (const x of (await c.noteList().catch(() => [])).filter((y) => !ctx.TREQ.had.has(y.key) && !ctx.TREQ.seen.has(y.key) && !c.ownLeaf?.(y.key))) {
+      for (const x of (await c.noteList().catch(() => [])).filter((y) => !ctx.TREQ.had.has(y.key) && !ctx.TREQ.seen?.has(y.key) && !c.ownLeaf?.(y.key))) {
         ctx.TREQ.had.add(x.key);
         if (!ctx.TREQ.units || x.units + 10n >= ctx.TREQ.units) { ctx.TREQ.paid = x; ctx.TREQ.landed = true; break; }
       }
@@ -1299,6 +1308,7 @@ async function treqWatch(my) {
     }
     const got = await c.incomingNotes().catch(() => null);
     if (!got || my !== ctx.TREQ.n || !ctx.TREQ.open) continue;
+    if (!ctx.TREQ.seen) { ctx.TREQ.seen = keysOf(got); continue; }
     for (const x of got.filter((y) => !ctx.TREQ.seen.has(y.key))) {
       ctx.TREQ.seen.add(x.key);
       if (ctx.TREQ.paid) continue;
@@ -1681,7 +1691,10 @@ function tpgShieldEst(units) {
 async function tcardName(raw, fresh = false) {
   const r = await resolveToM(raw, null, fresh).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
   if (lanes && tacitIsMine(lanes)) return { raw, to: r.address, bad: `${raw} points to your own Tacit address.` };
-  if (lanes && await chainRecipient(lanes).then(() => true, () => false)) return { raw, to: r.address, eth: false };
+  const on = lanes ? await chainRecipient(lanes).then(() => true, (e) => (e?.unread ? null : false)) : false;
+  if (on) return { raw, to: r.address, eth: false };
+  // (an address that could not be read is not one that has none: the public address is not taken in its place)
+  if (on === null) return { raw, bad: `${raw} could not be looked up just now. Try again in a moment.` };
   const a = await nameAddrM(raw, null, fresh).catch(() => null);
   if (!a?.address) return { raw, bad: `${raw} has no Tacit address on the Tacit chain and no Ethereum address.` };
   try { chainNotTo(a.address); } catch (e) { return { raw, bad: `${raw} points to a contract: ${errText(e)}` }; }
@@ -1927,9 +1940,9 @@ function tpgKnown(lanes) {
   if (!lanes || !S.key || !chainOn()) return null;
   const k = `${S.key.pubHex}:${bytesToHex(lanes.btc.spendPub)}:${lanes.chain ? bytesToHex(lanes.chain.hash) : ''}`;
   const old = TPG_KNOWN.get(k);
-  if (!TPG_KNOWN.has(k) || (old === false && Date.now() - (TPG_KNOWN_AT.get(k) || 0) > 20e3)) {
+  if (!TPG_KNOWN.has(k) || (old !== true && Date.now() - (TPG_KNOWN_AT.get(k) || 0) > 20e3)) {
     TPG_KNOWN.set(k, old ?? null); TPG_KNOWN_AT.set(k, Date.now());
-    chainRecipient(lanes).then(() => true, () => false).then((ok) => {
+    chainRecipient(lanes).then(() => true, (e) => (e?.unread ? null : false)).then((ok) => {
       TPG_KNOWN.set(k, ok); TPG_KNOWN_AT.set(k, Date.now()); tcardQuoteSoon();
       if (!ok) setTimeout(tcardQuoteSoon, 21e3);
     });

@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=b3ac4ca8';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=2680e4b2';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=699770c1';
 
 export const SLOT = 3;
@@ -171,7 +171,7 @@ const KIND_LABEL = { join: 'Enter', send: 'Send', exit: 'Exit' };
 /// The words for where a spend is: the shared stage text, with an exit's end said as what it is here (paid out, nothing to settle).
 export function stageText(item) {
   if (item.kind === 'exit' && item.stage === 'done') return `Landed on Ethereum. The BOLD is paid to ${item.box ? short(item.box) : 'that address'}.`;
-  return waitText(item.stage || (item.tx ? 'sent' : 'waiting'), { kind: item.kind, error: item.error, stale: !!item.stale, missing: !!item.missing });
+  return waitText(item.stage || (item.tx ? 'sent' : 'waiting'), { kind: item.kind, error: item.error, stale: !!item.stale, missing: !!item.missing, ...(item.back ? { back: item.back } : {}) });
 }
 
 // ---- the panel ---------------------------------------------------------------------------------------------------------------------------
@@ -337,7 +337,7 @@ export function mountBold(root, host) {
     const x = await freshBox(w, b);
     await nodePreflight();
     try {
-      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow('join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
+      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow('join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)), back: 'your receiving address' }) });
     } finally { S.inboxAt = 0; }
     say('Swept into the pool. It is yours privately once the next block takes it in.');
   });

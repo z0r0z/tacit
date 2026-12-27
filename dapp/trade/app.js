@@ -13,10 +13,10 @@ import { mountDepth } from '/trade/depth.js?cb=985c0191';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { tabKeyRead } from '/tab-key.js?cb=c2efde8a';
+import { tabKeyRead } from '/tab-key.js?cb=46b13a90';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=bbe5b8d1';
+import { mountFarm } from '/trade/farm.js?cb=c18eff8c';
 import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
 import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
 import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
@@ -562,6 +562,7 @@ const boardsName = (bd) => (bd.plan.fills.length === 1 ? `${BOARD_NAMES[bd.plan.
 const fitAmt = () => $('.amt').classList.toggle('long', $('#amt').value.length > 12);
 async function requote(quiet = false) {
   fitAmt();
+  if (S.type === 'limit') limitChanged();
   const my = ++S.seq, wei = getAmount(), dir = dirOf(), buy = S.side === 'buy';
   if (!quiet) { S.quote = null; keepInHash(); if (!S.busy) { $('#status').textContent = ''; $('#status').dataset.kind = ''; } }
   if (!wei || wei <= 0n) { S.quote = null; S.qfail = false; renderQuote(null); renderVenues(null); renderBook(); return; }
@@ -856,7 +857,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=d3b8dae2').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=67d98e81').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1125,6 +1126,7 @@ function poolStack(pb) {
 // A row of the pools' book put in the ticket: its side, and the amount that reaches it.
 function useLevel(side, amt) {
   if (S.busy || !(Number(amt) > 0)) return;
+  if (side !== S.side) LIM.resetPrice();
   S.pin = null; S.side = side; S.amt = amt; $('#amt').value = amt;
   $('#side-seg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.side === S.side)));
   renderBalance(); renderPin(); requote();
@@ -1311,6 +1313,7 @@ function pinOrder(key) {
   const o = [...(D.zb?.asks || []), ...(D.zb?.bids || [])].find((x) => x.key === key);
   if (!o || isMine(o) || S.busy) return;
   const buy = o.side === 'ask';
+  if ((S.side === 'buy') !== buy) LIM.resetPrice();
   S.pin = key; S.side = buy ? 'buy' : 'sell';
   S.amt = plain(buy ? o.quote : o.base); $('#amt').value = S.amt;
   $('#side-seg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.side === S.side)));
@@ -1460,7 +1463,6 @@ document.addEventListener('click', (e) => {
   setType('limit');
   $('.p-ticket').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 });
-$('#side-seg').addEventListener('click', () => { if (S.type === 'limit') { LIM.resetPrice(); limitChanged(); } });
 $('#chips').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
 $('#in-bal').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
 $('#status').addEventListener('click', (e) => { if (e.target.closest('[data-lim-yours]')) { S.book = 'mine'; renderBook(); $('#depthchart')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
@@ -1708,7 +1710,7 @@ $('#flip').addEventListener('click', () => {
 $('#side-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-side]');
   if (!b || b.dataset.side === S.side || S.busy) return;
-  S.side = b.dataset.side; S.amt = ''; $('#amt').value = ''; fitAmt(); S.pin = null; renderPin(); renderBalance();
+  S.side = b.dataset.side; LIM.resetPrice(); S.amt = ''; $('#amt').value = ''; fitAmt(); S.pin = null; renderPin(); renderBalance();
   $('#side-seg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.side === S.side)));
   requote(); renderQuote(null); renderVenues(null);
 });

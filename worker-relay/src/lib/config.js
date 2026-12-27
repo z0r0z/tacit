@@ -136,8 +136,9 @@ export const CFG = {
   // attest pays while reflection is behind. A day of Bitcoin blocks keeps that walk cheap and still lets the
   // relay run far enough ahead that a reflection stall never stalls the relay's other readers.
   headerLead: num('HEADER_RELAY_LEAD', 144),
-  // Headers per advanceTip tx (gas-bounded batch).
-  headerMaxBatch: num('HEADER_RELAY_MAX_BATCH', 40),
+  // Headers per advanceTip tx. 16 keeps a batch well under the 16,777,216 gas one transaction may use, also once a new storage
+  // slot costs 97,920 gas (Glamsterdam); header-relay.js halves a batch whose estimate comes too close to that anyway.
+  headerMaxBatch: num('HEADER_RELAY_MAX_BATCH', 16),
   // Submit only once this many headers are pending, so a quiet lane pays one transaction for a batch instead of one per
   // block. 1 (default) is the original behaviour: submit as soon as any block exists.
   headerMinBatch: num('HEADER_RELAY_MIN_BATCH', 1),

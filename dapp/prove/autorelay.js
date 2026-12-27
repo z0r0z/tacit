@@ -67,6 +67,7 @@ export function makeAutoRelay({ address, rpc, sign, sendPrivate, board, landed, 
     if (!job) return { did: 'idle', why: 'Nothing on the board pays its gas right now.', bal };
     taken.add(job.jobId);
     const letGo = (r) => { taken.delete(job.jobId); return { ...r, bal }; };   // a pass that ends without sending lets its job go
+    try {
     const data = settleCalldata(job), call = { from: address, to: POOL, data };
     try { await rpc('eth_call', [call, 'latest']); }
     catch { passed.set(job.jobId, now()); return letGo({ did: 'idle', why: 'The next settle would not go through (another sender most likely took it).', job }); }
@@ -84,6 +85,7 @@ export function makeAutoRelay({ address, rpc, sign, sendPrivate, board, landed, 
     s.inFlight = { jobId: job.jobId, hash: String(h).toLowerCase() === String(hash).toLowerCase() ? hash : h, block: Number(BigInt(blockObj.number)), feeWei: String(ethFeeWei(job.publicValues)) };
     write(s);
     return { did: 'sent', why: 'Sent privately. Waiting for it to land…', job, hash: s.inFlight.hash, bal };
+    } catch (e) { if (s.inFlight?.jobId !== job.jobId) taken.delete(job.jobId); throw e; }      // so does one a read failed under
   }
 
   // The send in flight alone, nothing new sent (the relay off): its state as settleInFlight says it, or null with none on its way.

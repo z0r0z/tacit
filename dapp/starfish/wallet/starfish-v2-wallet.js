@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+} from '/starfish/wallet/starfish-v2.js?cb=692ad306';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1185,7 +1185,12 @@ const POST_WINDOW_MS = 5 * 60_000;
 const posting = new Set();
 const STALLED_MS = 15 * 60_000;
 // What a send the leader took leaves cleared on its row.
-const TAKEN = { leader: null, routeDown: false, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
+// A spend no leader took when it was made has no row in the activity list: it gets one (`act`, kept with it) once one takes it.
+function rowOnTaken(short, record, id) {
+  if (!record.act || !record.payload) return;
+  try { addRow(activityStore(), short, { ...record.act, id, at: Date.now(), marks: marksOf(bytes(record.payload)) }); } catch { /* the scan shows it */ }
+}
+const TAKEN = { act: null, leader: null, routeDown: false, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
 // A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
 // doubling to an hour), and is not shown as in line meanwhile (`standing`).
 function keepRefused(short, record, e) {
@@ -1418,6 +1423,7 @@ async function reconcilePending(wallet, options = {}) {
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
+        rowOnTaken(short, record, nextId);
         pendingPut(short, pendingInfo({ ...record, id: nextId, ...TAKEN }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
       } catch (e) {
@@ -1435,7 +1441,7 @@ async function reconcilePending(wallet, options = {}) {
 async function repost(short, record) {
   try {
     const reposted = await resendRow(short, record), id = statusId(reposted?.id);
-    if (id) { pendingDrop(short, record.id); pendingPut(short, pendingInfo({ ...record, id, ...TAKEN }, reposted)); return pendingInfo({ ...record, id, ...TAKEN }, reposted); }
+    if (id) { pendingDrop(short, record.id); rowOnTaken(short, record, id); pendingPut(short, pendingInfo({ ...record, id, ...TAKEN }, reposted)); return pendingInfo({ ...record, id, ...TAKEN }, reposted); }
   } catch (e) { if (e?.status === 400) keepRefused(short, record, e); else pendingPut(short, { id: record.id, retryAt: Date.now() + 30_000 }); }
   const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
   return current ? pendingInfo(current) : null;
@@ -1451,6 +1457,7 @@ async function resendNow(wallet, id) {
   if (!reposted) return { status: 'restarting', ...(pendingRead(short).find((x) => String(x.id) === String(row.id))?.routeDown ? { routeDown: true } : {}) };
   const nextId = statusId(reposted?.id) || row.id;
   if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
+  rowOnTaken(short, row, nextId);
   pendingPut(short, pendingInfo({ ...row, id: nextId, ...TAKEN }, reposted));
   return reposted;
 }
@@ -1519,7 +1526,7 @@ async function announce(spent, options = {}, wait = true) {
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
   // (`posting`: a leader is being asked. A row still saying so once no page is posting it was cut off by a reload: see reconcilePending)
-  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true }) }));
+  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true, ...(options.activity ? { act: options.activity } : {}) }) }));
   if (early && !options.direct) posting.add(localId);
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
   if (options.direct) {
@@ -2425,7 +2432,9 @@ async function zapDeposit(wallet, asset, units, options = {}) {
     const have = readWord(await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`).catch(() => '0'.repeat(64)));
     if (have && have < payAmount) throw said('Your Ethereum wallet has less ETH than this. Nothing was sent.');
   } else {
-    const have = readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => '0x'));
+    const got = await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => null);
+    if (got == null) throw said('Your Ethereum wallet\u2019s balance could not be read just now. Nothing was sent. Try again in a moment.');
+    const have = readWord(got);
     if (have < payAmount) throw said('Your Ethereum wallet holds less of that token than this. Nothing was sent.');
   }
   await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: options.note, lands: String(terms.paidOut(shares - fee)), pay: options.payText, more: options.more, places: 6, exact: false, ...(lp ? { via, payAmount: String(payAmount), spender: zap, token } : {}) });
@@ -2558,7 +2567,9 @@ async function resolveRecipient(raw) {
   throw new Error('Enter a tacit2: address or a .wei, .gwei or .eth name.');
 }
 // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
-const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && !['landed', 'refused', 'unsent'].includes(x.status));
+// (one posted to Ethereum is out too, whatever a leader said of it, until a block takes it: a day is well past that)
+const postedOut = (x) => !!x.forcedTx && x.forcedOutcome !== 'reverted' && x.status !== 'landed' && Date.now() - Number(x.forcedAt || 0) < 86_400_000;
+const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && (!['landed', 'refused', 'unsent'].includes(x.status) || postedOut(x)));
 async function send(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
   // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
@@ -2605,7 +2616,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
     if (typeof options.beforePost === 'function') await options.beforePost();   // exit and call: its intent is published once the proof is made, before the leader is asked
-    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: typed ? 'withdraw' : 'send', asset: Number(asset), units: String(value + feeUnits) } });
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: options.activityKind || (typed ? 'withdraw' : 'send'), asset: Number(asset), units: String(value + feeUnits) } });
   });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts };
@@ -2931,7 +2942,7 @@ function decodeIntent(h) {
 /// Finds this wallet's exit-and-call intents on Ethereum (the router's `Announced` events whose payee, refund address or canceller is the connected
 /// account or one of `addresses`), checks each against its escrow, and keeps any this browser does not hold. -> the intents found.
 /// This browser's intents as a backup file's text (an intent is public data: it moves nothing and names no key, but it is the one thing a refund needs).
-function exportIntents(wallet) { return JSON.stringify({ kind: 'tacit-v2-intents', version: 1, intents: intentsRead(wallet.shortAddress()).map((r) => ({ escrow: r.escrow, note: r.note, intent: JSON.parse(intentJson(r.intent)) })) }, null, 1); }
+function exportIntents(wallet) { return JSON.stringify({ kind: 'tacit-v2-intents', version: 1, intents: intentsRead(wallet.shortAddress()).map((r) => ({ escrow: r.escrow, note: r.note, intent: JSON.parse(intentJson(r.intent)), ...(r.swap ? { swap: r.swap } : {}) })) }, null, 1); }
 /// A backup file's intents, each checked against the escrow the router derives for it, kept beside those this browser holds. -> how many were new.
 async function importIntents(wallet, text) {
   let list; try { const j = JSON.parse(String(text)); list = Array.isArray(j) ? j : j?.intents; } catch {}
@@ -2942,12 +2953,12 @@ async function importIntents(wallet, text) {
     const escrow = await escrowFor(intent).catch(() => '');
     if (!escrow || (r.escrow && String(r.escrow).toLowerCase() !== escrow)) continue;
     if (rows.some((x) => String(x.escrow).toLowerCase() === escrow)) continue;
-    rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup' }); added++;
+    rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup', ...(swapMetaOk(wallet, r.swap, intent) ? { swap: r.swap } : {}) }); added++;
   }
   if (added && !intentsWrite(short, rows)) throw new Error('This browser could not keep the restored swaps. Your file is unchanged: try again.');
   return added;
 }
-async function recoverIntents(wallet, { addresses = [] } = {}) {
+async function recoverIntents(wallet, { addresses = [], swapOf = null, only = null } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
   let me = null; try { me = owner(); } catch { /* a recovery-phrase account with no wallet connected: the typed address alone */ }
@@ -2959,10 +2970,13 @@ async function recoverIntents(wallet, { addresses = [] } = {}) {
     if (![intent.to, intent.refund, intent.canceller].some((a) => mine.has(String(a).toLowerCase()))) continue;
     const escrow = `0x${strip(l.topics?.[1] || '').slice(24)}`.toLowerCase();
     if (await escrowFor(intent).catch(() => '') !== escrow) continue;   // an event whose intent is not the one its escrow commits to
-    found.push({ escrow, intent });
+    // (`swapOf`: a private swap of this wallet's is kept as one, so the page's runner takes it up; one already kept is left as it is. `only`: which of them count)
+    const swap = typeof swapOf === 'function' ? swapOf(intent) : null;
+    if (typeof only === 'function' && !(await only({ escrow, intent, swap }))) continue;
+    found.push({ escrow, intent, ...(swap ? { swap } : {}) });
     const had = rows.find((r) => String(r.escrow).toLowerCase() === escrow);
     if (had && had.status === 'done') had.status = 'saved';   // its escrow's balance says whether it is done
-    if (!had) rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: 'Recovered from Ethereum' });
+    if (!had) rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: swap ? `${tokenName(swap.from)} \u2192 ${tokenName(swap.to)}` : 'Recovered from Ethereum', ...(swap ? { swap } : {}) });
   }
   if (found.length && !intentsWrite(short, rows)) throw new Error('This browser could not keep the recovered swaps. They are still on Ethereum: try again.');
   return found;
@@ -3047,7 +3061,19 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   // The router runs an intent only when its escrow holds at least `intent.amount` (else it reverts NotFunded until the deadline, or the exit asset is refunded early), and the exit pays at the
   // rate of the block it lands in, not the rate read here: the endpoints that were read may differ by POOL_AGREE_BPS (the dearest is taken), and a rate that moves, or a rounding unit, would make an
   // exit that pays one unit less than the quote short for good. So the intent asks for the quote less that room and a couple of units; what the escrow holds above it goes to the refund address.
-  const room = INTENT_ROOM_UNITS + proceeds * POOL_AGREE_BPS / 10_000n, asked = proceeds - room;
+  let room = INTENT_ROOM_UNITS + proceeds * POOL_AGREE_BPS / 10_000n;
+  if (fields.room === 'tight') {
+    // A swap back into the pool cannot leave half a percent of every exit behind in a box. No block lowers a pool's rate, so the exit pays at least what the LOWEST rate the endpoints gave pays
+    // for its shares (the reading a deposit is built on): the intent asks for that, less a few units for rounding. An endpoint that answers low only leaves more for the refund address; one that
+    // answers high changes nothing here.
+    const low = await chainPool(Number(asset), 'deposit', false), lowTerms = termsFor(Number(asset), low.pool, low.shares);
+    let least; try { least = BigInt(lowTerms.paidOut(terms.bought(value, 0n))); } finally { lowTerms.free?.(); }
+    // (an endpoint far below the others would shrink the swap and send the rest round again, for a second set of fees: past the agreement the spend's own reading
+    // is held to, nothing is sent)
+    if (proceeds > least && (proceeds - least) * 10_000n > proceeds * POOL_AGREE_BPS) throw said('Your Ethereum endpoints disagree about the pool. Try again in a minute. Nothing was sent.');
+    room = 2n * INTENT_ROOM_UNITS + (proceeds > least ? proceeds - least : 0n);
+  }
+  const asked = proceeds - room;
   if (asked <= 0n) throw new Error('That amount is too small to swap. Nothing was sent.');
   // `fields.plan(askedWei)` builds the calls and floors from the amount the escrow will certainly hold (what a swap must be sized to), after it is known
   if (typeof fields.plan === 'function') fields = { ...fields, ...(await fields.plan(asked * UNIT)) };
@@ -3068,12 +3094,13 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     kind: 'exit-and-call', asset: tokenName(asset), amount: String(value), exitProceeds: String(proceeds), intentAmount: String(asked), escrow, bounty: String(intent.bounty), deadline: String(intent.deadline),
     calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), ...(options.name ? { name: options.name } : {}), to: intent.to, refund: intent.refund, canceller: intent.canceller,
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
+    ...(fields.keep?.swap ? { back: { from: fields.keep.swap.from, to: fields.keep.swap.to, keeper: !!fields.keep.swap.relay } } : {}),
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
   const short = wallet.shortAddress(), before = intentsReadWhole(short);
   const earlier = before.some((r) => r.escrow === escrow);   // an earlier try of this same intent may still be on its way: its row is never forgotten
   const rows = before.filter((r) => r.escrow !== escrow);
-  rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
+  rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined, ...(fields.keep || {}) });
   const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
   if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
   // Nothing can reach the escrow until the proven spend is handed to `announce`, which keeps its bytes for a resend or a forced post. A failure before
@@ -3100,7 +3127,10 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       if (await txOutcome(hash) === 'reverted') throw said('Ethereum refused the transaction publishing the swap details. Nothing was sent.');
       intentMark(short, escrow, 'announced');
     };
-    const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null, beforePost: async () => { await publishNow(); handedOver = true; } });
+    // `options.handOver({ intent, escrow })` gives the intent to whoever will run it (a keeper), once, at the same moment: a keeper that refuses it ends this with nothing sent
+    let given = false;
+    const giveNow = async () => { if (given || typeof options.handOver !== 'function') return; await options.handOver({ intent, escrow }); given = true; };
+    const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null, beforePost: async () => { await publishNow(); await giveNow(); handedOver = true; } });
     return { ...posted, intent, escrow, published: publish === true };
   } catch (e) { forget(); throw e; }
 }
@@ -3251,8 +3281,8 @@ async function ethExitPlan(key, to, wei) {
   const unwrap = `49404b7c${word(floor)}${addr(to)}`;
   return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: r.token, amount: dx, push: false, data: `0xac9650d8${bytesArrayArg([swap, unwrap])}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
-/// The token an intent's exit pays its escrow: wstETH for asset 4, else DAI (every other swap here withdraws DAI).
-const intentToken = (intent) => (BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
+/// The token an intent's exit pays its escrow: none for ETH (asset 1, a private swap out of ETH), wstETH for asset 4, else DAI (every other swap here leaves DAI).
+const intentToken = (intent) => (BigInt(intent.asset) === 1n ? null : BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
 /// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde, bold, or eth for plain ETH), or of wstETH as ETH (`key` 'wsteth-eth'), to the Ethereum address `to`. The exit lands in
 /// the escrow; the swap runs when `executeIntent` is sent for it (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to
 /// `to` (`refund`) in the coin that was withdrawn.
@@ -3270,14 +3300,212 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
   if (e) return exitAndCall(wallet, e.asset, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: e.note, plan: (wei) => ethExitPlan(key, to, wei) }, options);
   return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
 }
+// ───────────── Swap in private: one coin out, another back in through a deposit box ─────────────
+// A swap between two of the pool's coins with no Ethereum account in it. The coin held exits to the escrow of an intent whose one call is a Uniswap route (SwapRouter02) into the other coin, paid
+// straight to a deposit box of this wallet's own keys; that box is then completed into a deposit like any other (`completeBox`), so the bought coin is private again. What the swap leaves of the
+// exit's coin, and all of it if the swap is never run, goes to the same key's box of the coin that left, which completes back in the same way. Box n of this flow is the wallet's box at index
+// SWAP_BASE + n, one n for each swap: the keys alone find every box again, and no two swaps share an address. A keeper (the relay) runs the intent for its `bounty`, which the run itself pays in the
+// exit's coin; with no keeper the connected wallet runs it. On Ethereum it shows that someone swapped this much, not who, and not where the coin came from or goes inside the pool.
+// Fork-tested against the live beta core, router and boxes, for all six pairs: contracts/starfish/test/TacitV2CallsSwapBackFork.t.sol.
+const SWAP_BASE = 0x53570000;
+const SWAP_ASSETS = Object.freeze([1, 3, 4]);
+const SWAP_TOKEN = Object.freeze({ 1: null, 3: DAI_TOKEN, 4: WSTETH_TOKEN });
+// The floor under the quote. The swap runs once the exit's block has landed, about twenty minutes after the quote, and the price moves meanwhile: a pair whose price moves gets 1%,
+// wstETH against ETH (one coin and its staked form) 0.3%. A price past the floor fails the run whole, and it is run again when the price is back.
+const SWAP_PAIRS = Object.freeze({
+  '3>1': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN), slip: 100n },
+  '4>1': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN), slip: 30n },
+  '1>3': { path: uniPath(WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: 100n },
+  '1>4': { path: uniPath(WETH_TOKEN, 100n, WSTETH_TOKEN), slip: 30n },
+  '3>4': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN, 100n, WSTETH_TOKEN), slip: 100n },
+  '4>3': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: 100n },
+});
+// How long a swap may wait to run. Its exit lands in a few minutes; a price past the floor is tried again until then, and after it the coin that left goes back to its box.
+const SWAP_DEADLINE_SECONDS = 2 * 3600;
+const swapPair = (from, to) => { const p = SWAP_PAIRS[`${Number(from)}>${Number(to)}`]; if (!p) throw new Error('Those two coins cannot be swapped here. Nothing was sent.'); return p; };
+/// The pairs a private swap takes, as [from, to] asset numbers.
+export const swapPairs = () => Object.keys(SWAP_PAIRS).map((k) => k.split('>').map(Number));
+/// What `wei` of one coin buys of the other along the route (Uniswap's quoter), the floor a swap would be held to, and whether the route is too thin for it (the rate at the full amount more
+/// than 2% under the rate at a tenth of it). → { quoted, floor, thin } in the bought coin's base units.
+export async function swapOutCheck(from, to, wei) {
+  const p = swapPair(from, to), dx = BigInt(wei);
+  if (dx <= 0n) return { quoted: 0n, floor: 0n, thin: false };
+  const quoted = await ethOutQuote(p, dx), probe = dx / 10n;
+  const thin = probe > 0n ? quoted * probe * 100n < (await ethOutQuote(p, probe)) * dx * 98n : false;
+  return { quoted, floor: quoted * (10000n - p.slip) / 10000n, thin };
+}
+/// The call and floor of the intent that swaps `wei` of `from` into `to` and pays it to `box`. Into ETH the route ends in WETH kept by SwapRouter02 and unwrapped to the box in the same multicall;
+/// into a token the route pays the box itself. Out of ETH the call carries the ETH (SwapRouter02 wraps it); out of a token the escrow approves exactly the amount for the call.
+async function swapPlan(from, to, box, wei) {
+  const dx = BigInt(wei), { quoted, floor, thin } = await swapOutCheck(from, to, dx);
+  if (quoted <= 0n || floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
+  if (thin) throw new Error(`The ${tokenName(Number(from))} to ${tokenName(Number(to))} pools are too thin for this much right now. Try less. Nothing was sent.`);
+  return { calls: [swapCall(from, to, box, dx, floor)], outTokens: [], minOuts: [], swap: { key: `${Number(from)}>${Number(to)}`, quoted, floor } };
+}
+/// The one call of a swap's intent: `dx` of `from` along the pair's route, `floor` the least of `to` it may pay, to `box`. (Also what a swap found again on Ethereum
+/// is checked against, byte for byte: `swapMetaOf`.)
+function swapCall(from, to, box, dx, floor) {
+  const p = swapPair(from, to);
+  const path = p.path.padEnd(Math.ceil(p.path.length / 64) * 64, '0');
+  const exactInput = (recipient) => `b858183f${word(32)}${word(128)}${addr(recipient)}${word(dx)}${word(floor)}${word(p.path.length / 2)}${path}`;
+  const data = Number(to) === 1 ? `0xac9650d8${bytesArrayArg([exactInput(ROUTER_SELF), `49404b7c${word(floor)}${addr(box)}`])}` : `0x${exactInput(box)}`;
+  return Number(from) === 1
+    ? { target: SWAP_ROUTER02, value: BigInt(dx), token: `0x${'00'.repeat(20)}`, amount: 0n, push: false, data }
+    : { target: SWAP_ROUTER02, value: 0n, token: SWAP_TOKEN[Number(from)], amount: BigInt(dx), push: false, data };
+}
+/// Whether `intent` is a swap of this wallet's own, from the keys alone, and if so its record (`swap`, as `swapPrivate` keeps it). `boxes`: this wallet's swap
+/// addresses, lower case -> { n, asset }. It is one when it pays one slot's box of another coin, refunds that slot's box of the coin that leaves, and its one call
+/// is exactly the call this wallet builds for that pair, amount and floor (the floor is read out of the call, then the call is built again and compared).
+function swapMetaOf(wallet, intent, boxes) {
+  try {
+    const from = Number(BigInt(intent.asset)), pay = boxes.get(String(intent.to).toLowerCase()), back = boxes.get(String(intent.refund).toLowerCase());
+    if (!pay || !back || pay.n !== back.n || back.asset !== from || pay.asset === from || !SWAP_PAIRS[`${from}>${pay.asset}`]) return null;
+    if (intent.calls?.length !== 1 || intent.outTokens?.length || intent.minOuts?.length) return null;
+    const call = intent.calls[0], dx = from === 1 ? BigInt(call.value) : BigInt(call.amount), data = strip(call.data).toLowerCase();
+    if (dx <= 0n || dx + BigInt(intent.bounty) > BigInt(intent.amount)) return null;
+    const at = data.indexOf(word(dx));   // `exactInput` names the amount, then the floor
+    if (at < 0) return null;
+    const floor = BigInt(`0x${data.slice(at + 64, at + 128) || '0'}`);
+    if (floor <= 0n) return null;
+    const built = swapCall(from, pay.asset, intent.to, dx, floor), same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    if (strip(built.data).toLowerCase() !== data || !same(built.target, call.target) || !same(built.token, call.token) || built.value !== BigInt(call.value) || built.amount !== BigInt(call.amount) || call.push) return null;
+    const relay = /^0x0{40}$/i.test(String(intent.canceller || '')) ? null : String(intent.canceller).toLowerCase();
+    const meta = { v: 1, n: pay.n, from, to: pay.asset, toBox: String(intent.to).toLowerCase(), fromBox: String(intent.refund).toLowerCase(), bounty: String(intent.bounty), relay,
+      units: String(BigInt(intent.amount) / UNIT), quoted: String(floor), floor: String(floor), found: true };
+    return swapMetaOk(wallet, meta, intent) ? meta : null;
+  } catch { return null; }
+}
+/// For a browser that kept nothing (another device, cleared storage): this wallet's swaps that are still on their way, found again from Ethereum and the keys
+/// alone. The relay publishes each swap it takes (the router's `Announced`); the ones that pay this wallet's swap addresses are read back, checked against their
+/// escrows and against the call this wallet builds, and kept, so the page's runner takes each from where it stands. -> how many were found that were not kept.
+async function swapRecover(wallet) {
+  const short = wallet.shortAddress();
+  let top = Number(storageGet(swapNextKey(short)) || 0);
+  if (!Number.isSafeInteger(top) || top < 0) top = 0;
+  for (const r of intentsRead(short)) if (Number.isSafeInteger(r.swap?.n)) top = Math.max(top, r.swap.n + 1);
+  const slots = Math.min(0xffff, Math.max(SWAP_RECOVER_SLOTS, top + 32)), boxes = new Map();
+  for (let n = 0; n < slots; n++) for (const a of SWAP_ASSETS) boxes.set(hex(wallet.boxAt(SWAP_BASE + n, a)).toLowerCase(), { n, asset: a });
+  const had = new Set(intentsRead(short).map((r) => String(r.escrow).toLowerCase()));
+  // only swaps still on their way: the escrow holds the exit, or may yet (its time has not run out). One that is over has nothing left to find here: a coin it
+  // left at a one-time address is found by `swapScan`.
+  const live = async ({ escrow, intent, swap }) => !!swap && !had.has(escrow) && ['ready', 'refundable', 'short', 'waiting'].includes((await intentStatus({ escrow, intent, status: 'saved' })).state);
+  const found = await recoverIntents(wallet, { addresses: [...boxes.keys()], swapOf: (intent) => swapMetaOf(wallet, intent, boxes), only: live });
+  return found.length;
+}
+const SWAP_RECOVER_SLOTS = 96;
+/// The three boxes of swap slot `n` and where each stands on Ethereum: what it holds of its coin, and whether it was ever completed or reclaimed (`epoch` above zero).
+async function swapSlotState(wallet, n) {
+  const c = configuredContracts(), i = SWAP_BASE + n;
+  return Promise.all(SWAP_ASSETS.map(async (a) => {
+    const box = hex(wallet.boxAt(i, a));
+    const [held, epoch] = await Promise.all([publicHeld(a, null, null, box), readWordQuorum(c.boxes, `${BOX_SEL.epoch}${addr(hex(wallet.boxOwner(i, a)))}${assetWord(a)}`)]);
+    return { n, index: i, asset: a, box, held: BigInt(held.have), moved: BigInt(`0x${epoch}`) > 0n };
+  }));
+}
+const swapNextKey = (short) => `tacit-v2-swap-next:${short}`;
+/// The first swap slot never used: past every slot a swap kept in this browser took, and one whose boxes Ethereum says hold nothing and never moved.
+async function swapSlot(wallet) {
+  const short = wallet.shortAddress();
+  let n = 0;
+  for (const r of intentsRead(short)) if (Number.isSafeInteger(r.swap?.n)) n = Math.max(n, r.swap.n + 1);
+  const kept = Number(storageGet(swapNextKey(short)) || 0);
+  if (Number.isSafeInteger(kept) && kept > n) n = kept;
+  for (let tries = 0; tries < 64 && n < 0xffff; tries++, n++) {
+    if (!(await swapSlotState(wallet, n)).some((b) => b.held > 0n || b.moved)) return n;
+  }
+  throw new Error('No unused swap address was found. Try again in a moment. Nothing was sent.');
+}
+/// The boxes of this wallet's swap slots that hold a coin now, found from the keys alone (for a browser that kept nothing): slots in order, until eight in a row were
+/// never used (a swap that did not start leaves its slot unused, so a few in a row can sit before one that was), and past every slot this browser knows of.
+async function swapScan(wallet, { most = 1024, gap = 8 } = {}) {
+  const found = [], short = wallet.shortAddress();
+  let top = Number(storageGet(swapNextKey(short)) || 0);
+  if (!Number.isSafeInteger(top) || top < 0) top = 0;
+  for (const r of intentsRead(short)) if (Number.isSafeInteger(r.swap?.n)) top = Math.max(top, r.swap.n + 1);
+  for (let n = 0, misses = 0; n < most && (misses < gap || n < top); n++) {
+    const boxes = await swapSlotState(wallet, n);
+    for (const b of boxes) if (b.held > 0n) found.push(b);
+    misses = boxes.some((b) => b.held > 0n || b.moved) ? 0 : misses + 1;
+  }
+  return found;
+}
+/// Refuses a swap whose bought coin the pool has no room for under its cap: it would wait in its box until there is room.
+async function swapRoom(to, wei) {
+  const chain = await chainPool(Number(to), 'deposit');
+  if (chain.cap == null || BigInt(chain.cap) === (1n << 64n) - 1n) return;
+  const room = BigInt(chain.cap) > BigInt(chain.pool) ? BigInt(chain.cap) - BigInt(chain.pool) : 0n;
+  if (BigInt(wei) / UNIT > room) throw said(`Starfish has room for ${assetValue(Number(to), room, 6)} ${tokenName(Number(to))} right now, less than this swap would bring in. Try less. Nothing was sent.`);
+}
+/// Whether a swap's kept record is this wallet's own and its intent's: its two boxes are the ones the keys give for its slot, and the intent pays them.
+function swapMetaOk(wallet, m, intent) {
+  try {
+    if (!m || m.v !== 1 || !Number.isSafeInteger(m.n) || m.n < 0 || m.n >= 0xffff || !SWAP_PAIRS[`${m.from}>${m.to}`]) return false;
+    const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    return same(m.toBox, hex(wallet.boxAt(SWAP_BASE + m.n, m.to))) && same(m.fromBox, hex(wallet.boxAt(SWAP_BASE + m.n, m.from))) && same(intent.to, m.toBox) && same(intent.refund, m.fromBox);
+  } catch { return false; }
+}
+/// Swaps `amount` (value units, as `send`) of `from` into `to`, both coins of the pool, and brings it back in private. `options.keeper` ({ relay, bounty }: the relay's address and what
+/// it asks, in the base units of `from`, to run the swap) and `options.handOver({ intent, escrow })` (gives the keeper the intent before the spend is sent; a keeper that refuses ends it with
+/// nothing sent) make it run with no Ethereum account; without them the connected wallet runs it with `executeIntent` once the exit's block has landed. → { intent, escrow, swap, ...posted }.
+async function swapPrivate(wallet, from, amount, to, options = {}) {
+  from = Number(from); to = Number(to);
+  swapPair(from, to);
+  requireCalls();
+  assertOpenForDeposits();   // the bought coin comes back in as a deposit
+  if (typeof wallet.boxAt !== 'function' || typeof wallet.boxOwner !== 'function') throw new Error('This build of the Starfish wallet has no deposit boxes on this deployment. Nothing was sent.');
+  const keeper = options.keeper || null;
+  if (keeper && (!/^0x[0-9a-f]{40}$/i.test(String(keeper.relay || '')) || !/^\d+$/.test(String(keeper.bounty ?? '')))) throw new Error('The relay\'s terms for the swap could not be read. Nothing was sent.');
+  const bounty = keeper ? BigInt(keeper.bounty) : 0n;
+  // what the relay asks to run it is held to the wallet's cap on any relay's fee (a twentieth of the amount, or the coin's floor), whatever the relay names
+  if (bounty / UNIT > feeCap(from, BigInt(amount))) throw said(`Running this swap costs ${assetValue(from, bounty / UNIT, 6)} ${tokenName(from)} at this gas price, more than this wallet pays for a swap of this size. Try a larger amount, or wait for gas to come down. Nothing was sent.`);
+  const n = await swapSlot(wallet), index = SWAP_BASE + n;
+  const toBox = hex(wallet.boxAt(index, to)), fromBox = hex(wallet.boxAt(index, from));
+  // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row. `tip`, `tipBack`: what the relay asked, when the swap was
+  // made, to bring a coin in from its one-time address, the bought one and the one that left: what it asks later is held to these)
+  const num = (k) => (/^\d+$/.test(String(options[k] ?? '')) ? { [k]: String(options[k]) } : {});
+  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack') };
+  const r = await exitAndCall(wallet, from, amount, {
+    bounty, calls: [], outTokens: [], minOuts: [], to: toBox, refund: fromBox, canceller: keeper ? keeper.relay : undefined, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
+    note: `${tokenName(from)} \u2192 ${tokenName(to)}`, room: 'tight', keep: { swap: meta },
+    plan: async (wei) => {
+      if (bounty >= BigInt(wei)) throw said(`That is too little to swap: running the swap costs ${assetValue(from, bounty / UNIT, 6)} ${tokenName(from)} right now. Nothing was sent.`);
+      const plan = await swapPlan(from, to, toBox, BigInt(wei) - bounty);
+      await swapRoom(to, plan.swap.quoted);
+      Object.assign(meta, { quoted: String(plan.swap.quoted), floor: String(plan.swap.floor) });
+      return plan;
+    },
+  }, { ...options, announce: false, activityKind: 'swap' });
+  storageSet(swapNextKey(wallet.shortAddress()), String(n + 1));
+  return { ...r, swap: meta };
+}
+/// Where a swap stands, from Ethereum alone: its escrow (as `intentStatus`), then the two boxes of its slot. `stage`: 'leaving' (the exit's block has not landed), 'ready' (the escrow holds the
+/// exit: the swap can run), 'arrived' (the bought coin is in its box: complete it), 'returned' (the swap did not run and the coin that left is in its box: complete it), 'refundable' (time ran out
+/// with the exit still in its escrow), 'short' (the escrow holds less than the swap needs), 'done' (nothing of it is left on Ethereum). A box counts as holding the swap's coin from half of what
+/// was expected: the few units a swap leaves behind, or dust someone sent, are not it.
+async function swapStatus(row) {
+  const m = row.swap;
+  if (!m) throw new Error('That is not a swap of this page.');
+  const [st, got, back] = await Promise.all([intentStatus(row), publicHeld(m.to, null, null, m.toBox), publicHeld(m.from, null, null, m.fromBox)]);
+  const floor = BigInt(m.floor || 0), asked = BigInt(row.intent.amount), has = BigInt(got.have), kept = BigInt(back.have);
+  const stage = floor > 0n && has * 2n >= floor ? 'arrived' : kept * 2n >= asked ? 'returned'
+    : st.state === 'ready' || st.state === 'refundable' || st.state === 'short' ? st.state : st.state === 'waiting' ? 'leaving' : 'done';
+  return { stage, got: has, back: kept, escrow: st };
+}
+/// Writes what a page learned of a swap into its kept record (the deposit that completes it, when it was last tried): `patch` is merged into the row's `swap`.
+function swapMark(short, escrow, patch) {
+  const rows = intentsReadWhole(short), i = rows.findIndex((r) => r.escrow === escrow);
+  if (i < 0 || !rows[i].swap) return false;
+  rows[i] = { ...rows[i], swap: { ...rows[i].swap, ...patch } };
+  return intentsWrite(short, rows);
+}
 /// Where a stored intent stands: the exit's coin its escrow holds (a read by quorum), compared with what it asks for.
 // What an escrow holds counts what the core credited it but did not send (the router pulls that first). An empty escrow is done once the router
 // says its intent ran (`ran`, so a swap finished from another page or browser shows as done too), or once its deadline has passed: nothing is left
 // to press then, and if its block lands later the escrow holds funds again and it shows as one to refund.
 async function intentStatus(row) {
-  const c = configuredContracts(), esc = addr(row.escrow);
+  const c = configuredContracts(), esc = addr(row.escrow), token = intentToken(row.intent);
   const [held, owed] = await Promise.all([
-    readWordQuorum(intentToken(row.intent), `70a08231${esc}`),
+    token ? readWordQuorum(token, `70a08231${esc}`) : readWordQuorum(MULTICALL3, `4d2301cc${esc}`),   // (ETH: Multicall3's getEthBalance, a read like the others)
     readWordQuorum(c.chain, `${OWED_SELECTOR}${assetWord(BigInt(row.intent.asset))}${esc}`).catch(() => '0'),
   ]);
   const have = BigInt(`0x${held}`) + BigInt(`0x${strip(owed) || '0'}`);
@@ -3581,6 +3809,14 @@ function adapter(root) {
     exportIntents: async () => exportIntents(await use()),
     importIntents: async (text) => importIntents(await use(), text),
     intentMark: async (escrow, status) => intentMark((await use()).shortAddress(), escrow, status),
+    // a swap between two of the pool's coins that comes back in private (see `swapPrivate`): the swap itself, where one stands, the boxes the keys find, and what a page notes of one
+    swapPrivate: async (from, amount, to, options = {}) => { const w = await use(); const r = await swapPrivate(w, from, BigInt(amount), to, options); saveCounters(w, w.shortAddress()); return r; },
+    swapStatus: async (row) => { await use(); return swapStatus(row); },
+    swapScan: async (options = {}) => swapScan(await use(), options),
+    swapRecover: async () => swapRecover(await use()),
+    swapSlot: async (n) => swapSlotState(await use(), Number(n)),
+    swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
+    swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),
     resend: async (id) => resendNow(await use(), id),
     register: async () => register(await use()),
@@ -3624,7 +3860,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

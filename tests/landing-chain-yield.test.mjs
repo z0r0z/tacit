@@ -19,7 +19,7 @@ function rig({ chain, headEth = null, cache = null, failAt = null, TACPon = fals
   const head = headEth ?? chain[chain.length - 1].ethBlock + 20;
   const store = new Map(cache ? [['tacit-chain-yield-v1', JSON.stringify(cache)]] : []);
   const env = {
-    API: 'https://api.test', TACP: { on: TACPon, yld: null }, html: (s, ...v) => ({ s: s.reduce((t, x, i) => t + x + (v[i]?.s ?? v[i] ?? ''), '') }), icoHtml: (i) => `<ico ${i}>`, fmsPaint: () => { log.paints++; },
+    API: 'https://api.test', grp: (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ','), TACP: { on: TACPon, yld: null }, html: (s, ...v) => ({ s: s.reduce((t, x, i) => t + x + (v[i]?.s ?? v[i] ?? ''), '') }), icoHtml: (i) => `<ico ${i}>`, fmsPaint: () => { log.paints++; },
     navigator: { connection: saveData ? { saveData: true } : undefined }, rpc: async (m) => { log.rpc = (log.rpc || 0) + 1; return '0x' + head.toString(16); },
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); log.stored = v; } },
     fetch: async (url) => { log.fetches.push(url); if (failAt != null && log.fetches.length === failAt) throw new Error('down'); const m = /before=(\d+)/.exec(url), before = m ? Number(m[1]) : Infinity; const rows = chain.filter((b) => b.height < before).sort((x, y) => y.height - x.height).slice(0, 100); return { ok: true, json: async () => ({ rollup: rows, first: 1, kept: 1200, ...(apiYield !== undefined && !m ? { yield: apiYield } : {}) }) }; },

@@ -422,6 +422,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
         return sess;
       } catch (e) {
         if (S.opening !== me) return null;
+        if (S.stop) { S.stop(); S.stop = null; }
         S.sess = null; note(wording(e), !slowNet(e));
         if (slowNet(e)) setTimeout(() => { if (keyS.unlocked && keyS.key.pubHex === pub && !S.sess) openSession(); }, retryMs);
         return null;

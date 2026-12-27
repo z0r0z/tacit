@@ -146,7 +146,7 @@ async function ask(wait = ASK_LIFE, holders = 0) {
       if (best && !G.rec && G.gen === gen) {
         G.rec = { ...pick(best.rec), at: best.at, born: best.born };
         seal(); hold();
-        if (late || G.settled) said();
+        if (late || G.settled || G.abandoned) said();
       }
       done();
     };

@@ -4,8 +4,8 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=51bee002';
-import { openBtcWallet } from '/trade/btc-session.js?cb=8629341f';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
+import { openBtcWallet } from '/trade/btc-session.js?cb=1cfd7196';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -14,7 +14,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
-import '/relay-route.js?cb=31451bdf';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=7e913c4f';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -27,7 +27,7 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
 const TACIT_URL = '/tacit.js?cb=a8bac903';
-const CHAIN_URL = '/govern/chain.js?cb=6c96dc00';
+const CHAIN_URL = '/govern/chain.js?cb=39f090ee';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
@@ -1026,8 +1026,9 @@ async function openWithChain(c) {
     (n) => say(`Counting the TAC delegated to you… ${n} holders checked so far.`));
 }
 async function finalize() {
+  const id = S.p.id;
   S.busy = true; render();
-  try { await getJson(`/proposal/${S.p.id}/finalize`, { method: 'POST' }); S.busy = false; await loadProposal(S.p.id, { quiet: true }); }
+  try { await getJson(`/proposal/${id}/finalize`, { method: 'POST' }); S.busy = false; if (S.p?.id === id) await loadProposal(id, { quiet: true }); else render(); }
   catch (e) { S.busy = false; render(); say(plain(e), true); }
 }
 // the API's words, said plainly

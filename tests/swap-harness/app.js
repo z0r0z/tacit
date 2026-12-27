@@ -4,7 +4,7 @@
 import { makeConnect } from '/trade/connect.js?cb=80d09761';
 import { rpc, api, esc, fmtUnits, parseUnits, plain, usd, $ } from '/trade/util.js?cb=d4b2bf29';
 import { aprText } from '/trade/farm-read.js?cb=e6c499d7';
-import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=740eac71';
+import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=eb913f33';
 
 const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
 const P = { tab: location.hash === '#earn' ? 'earn' : 'swap', farm: 'precision', farms: null, px: {} };
@@ -41,7 +41,7 @@ function paintEarn() {
   $('#farm').hidden = f.k !== 'precision';
   $('#privfarm').hidden = f.k === 'precision';
   if (f.k === 'precision' && !farmUi) {
-    farmUi = import('/trade/farm.js?cb=bbe5b8d1').then(({ mountFarm }) => mountFarm($('#farm'), { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => P.px.ethUsd, txLink, onDone: () => card.readBalances() }));
+    farmUi = import('/trade/farm.js?cb=c18eff8c').then(({ mountFarm }) => mountFarm($('#farm'), { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => P.px.ethUsd, txLink, onDone: () => card.readBalances() }));
   }
   if (f.k !== 'precision') $('#privfarm').innerHTML = `<a class="go priv" href="/#farm/private-${f.pid}">Farm ${esc(f.name)} privately →</a>`;
 }

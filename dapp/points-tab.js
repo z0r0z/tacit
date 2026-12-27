@@ -177,8 +177,8 @@ function renderBody(addr, points, claim) {
     <div class="section" style="margin-top:14px;">
       <div class="section-header">TAC reward</div>
       <div class="section-body" style="font-size:13px;">
-        <div>Running total: <strong>${esc(fmtWei(cumulativeWei))} TAC</strong></div>
-        ${claimLive
+        ${!claim ? '<div class="muted">Your TAC reward could not be read right now. Try again shortly.</div>' : `<div>Running total: <strong>${esc(fmtWei(cumulativeWei))} TAC</strong></div>`}
+        ${!claim ? '' : claimLive
           ? `<div class="muted" style="margin-top:4px;">Unclaimed: ${esc(fmtWei(unclaimedWei))} TAC.</div>`
           : `<div class="muted" style="margin-top:4px;">This is a running entitlement, not yet claimable on-chain — the reward distributor hasn't been deployed. It'll show a claim button here once it is.</div>`}
         ${hasUnclaimed ? `
@@ -329,6 +329,7 @@ export async function renderPointsTab(wallet, helpers = {}) {
     fetchJson(`${POINTS_BASE}/points/${addr}`),
     fetchJson(`${POINTS_BASE}/claim/${addr}`),
   ]);
+  if (seq !== renderSeq) return; // another address was asked for meanwhile
   if (!points) {
     body.innerHTML = '<div class="muted">Could not load points right now — try again shortly.</div>';
     showSeason2(seq, body, season2, again, { addr, eth });

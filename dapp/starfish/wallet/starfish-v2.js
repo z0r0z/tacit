@@ -306,7 +306,12 @@ function minutesFor(seconds) {
 // timings. A field the node did not give is left out; nothing is worked out from the clock alone, and no wait is promised.
 // a time kept by the page is in ms; the node's own clock is in seconds, and one that reaches the card in seconds is read as such (not as a day in 1970)
 const msOf = (t) => { const n = Number(t); return n > 0 && n < 1e11 ? n * 1000 : n; };
-const agoText = (s) => (s < 90 ? 'a minute' : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h${Math.round((s % 3600) / 60) ? ` ${Math.round((s % 3600) / 60)} min` : ''}` : 'over a day');
+const agoText = (s) => {
+  if (s < 90) return 'a minute';
+  if (s >= 86400) return 'over a day';
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+};
 /// Short plain facts about a spend waiting at a leader, as the leader reports them (`receipt` is its answer for this spend, `state` its GET /state).
 /// The Starfish block a waiting spend is for: the one its receipt names, else the one after the leader's newest.
 export function blockFor(receipt, state) {
@@ -1032,6 +1037,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!w) return setStatus('Your account is still opening. Nothing was sent. Try again in a moment.', true);
     // asked of the chain before anything is proven: a frozen chain takes no forced entry
     if (direct && ui.mode === 'send' && !V2_ALPHA && (await w.frozen?.().catch(() => false)) === true) { ui.chainFrozen = true; render(); return setStatus(FROZEN_DIRECT, true); }
+    if (ui.busy) return;      // (another press began while this one was asking)
     const kind = ui.mode, action = kind === 'deposit' ? 'Deposit' : kind === 'send' ? 'Send privately' : 'Move to Starfish';
     // "Skip leaders": only for a send or withdraw, never on the alpha chain, and not once the chain is frozen
     if (direct && !directAvailable({ mode: kind, alpha: V2_ALPHA, frozen: directFrozen() })) return setStatus(V2_ALPHA ? 'This chain takes no direct post from here.' : kind !== 'send' ? 'Only a send or a withdraw can be posted directly.' : FROZEN_DIRECT, true);
@@ -1039,7 +1045,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     ui.leaders = null;
     ui.opened = null; ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     let holds = true;   // the busy flag is this press's to clear
-    const coin = ui.asset;
+    const coin = ui.asset, to = ui.recipient;
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
@@ -1087,7 +1093,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const all = kind === 'deposit' && allIn();
       // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
       if (kind === 'send' && maxed()) {
-        const m = await Promise.resolve(w.sendable?.(ui.asset.id)).catch(() => null);
+        const m = await Promise.resolve(w.sendable?.(coin.id)).catch(() => null);
         if (!live()) return;
         if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
         // held in more than two notes, and more than one payment moves: said before anything is proven, with the field set to what does go
@@ -1099,8 +1105,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         }
       }
       // where only a withdrawal is made, a name stands for the Ethereum address it points to
-      const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, ...(V2_ALPHA || ui.withdrawOnly ? { ethereum: true } : {}), onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
-      const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
+      const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, ...(V2_ALPHA || ui.withdrawOnly ? { ethereum: true } : {}), onStage, ...(direct ? { direct: true } : {}), pending: { asset: coin.id, amount: String(amount || ''), recipient: to, kind } };
+      const result = kind === 'deposit' ? await w.deposit?.(coin.id, amount, options) : kind === 'send' ? await w.send?.(coin.id, amount, to, options) : await w.newBox?.(coin.id);
       if (result == null) throw new Error('This action is not available on this page. Nothing was sent.');
       if (!live()) return;
       if (result.direct) {

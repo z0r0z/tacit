@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/lnEpjxUnYypItjpZ6lAwJjOMjFlQpkXhxRSADQaljs=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-50+GANOmT/IbUxH4bNRjDdxGSqP8e/GbBX/0f2HHT1c=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -44,7 +44,7 @@
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=4385f1c7">
+<link rel="modulepreload" href="/private-route.js?cb=6ef729ab">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -576,7 +576,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 /* a bridge under way: a dot on the header's Bridge link, or on the menu button where the links are in the menu (chrome.js adds both) */
 .sn .bd { position: absolute; top: 5px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }
 .sn > a > .bd { top: 8px; right: auto; left: 26px; width: 7px; height: 7px; }
-@container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
 /* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
 .sn > a.sa:not([hidden]) { display: inline-flex; }
 .sn > a.sa[hidden] { display: none; }
@@ -865,7 +864,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=34ff321e"></script>
+<script type="module" src="/chrome.js?cb=90e84294"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -903,7 +902,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
             <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
-            <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <hr class="pr">
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
@@ -1054,10 +1052,10 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints, namesNote, namesNoteOrTx } from '/private-route.js?cb=4385f1c7';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints, namesNote, namesNoteOrTx } from '/private-route.js?cb=6ef729ab';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=c2efde8a';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=46b13a90';
 import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
@@ -3133,6 +3131,8 @@ function holderBoost() {
   return TACB.who === who && TACB.v ? TACB.v : { now: 1, held: 1 };
 }
 let PTSINFO = false;
+// ETH deposited here earns points outside season 2 (its 90 days from 2026-12-22 pay for other things: ptsLede says which).
+const depEarns = (ms = Date.now()) => ms < Date.UTC(2026, 11, 22) || ms >= Date.UTC(2026, 11, 22) + 90 * 864e5;
 const PTS_WHY = 'A deposit earns 1,000 points per ETH, times an early bonus that shrinks as deposits add up, a boost for holding TAC for a day, and 1.2 with Privacy Pools. An estimate: the program counts from its own records.';
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-ptsinfo]');
@@ -3148,6 +3148,7 @@ function pointsEst(a) {
   return { pts: (Number(a) / 1e18) * 1000 * early * hold * pp, known, why };
 }
 function pointsRow(a) {
+  if (!depEarns()) return '';
   const e = pointsEst(a);
   return html`<div class="kv"><span class="pts-line"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC points <button class="link" type="button" id="pts-how" data-ptsinfo aria-expanded="${PTSINFO}">how?</button></span><b class="num">${e.known ? '≈ ' : 'at least '}${ptsFmt(e.pts)}${e.why ? html` <small class="mute">${e.why}</small>` : ''}</b></div>
     <p class="note mute" data-ptsnote ${PTSINFO ? '' : 'hidden'}>${PTS_WHY}</p>`;
@@ -4846,7 +4847,7 @@ function drawReq() {
       ${!r.amount ? html`<div class="amt act"><input id="req-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${ethIcon}ETH</span></div>` : ''}
       ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || noWallet ? html`<button class="btn" type="button" id="req-priv"${noWallet ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || noWallet ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
       ${used ? html`<p class="note warn">${BOX_USED}</p>` : ''}
-      <p class="note">${DEPOSITS_PAUSED ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + ' It earns you TAC points. '}Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
+      <p class="note">${DEPOSITS_PAUSED ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + (depEarns() ? ' It earns you TAC points. ' : ' ')}Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
   sayLive($('#req-status'), own ? '' : r.paid ? html`${{
     mining: html`<span class="spin" aria-hidden="true"></span>Paid ${exact(r.paid.a)} ETH · waiting for the block`,
     pending: html`<span class="warn">Paid ${exact(r.paid.a)} ETH, still pending. Check it on the explorer before paying again.</span>`,
@@ -4979,7 +4980,7 @@ async function payFromWallet(btn) {
       const swept = async () => BigInt(await rpc('eth_getBalance', [box, 'latest']).catch(() => '0x1')) === 0n || (n0 != null && (await receiveCount(c, box).catch(() => n0)) > n0);
       for (let i = 0; i < 120 && REQ.v === r; i++) { if (await swept()) { r.state = 'in'; paintReq(); return; } await sleep(10_000); }
       if (REQ.v === r) { r.state = 'later'; paintReq(); }
-    } catch (e) { if (!r.paid) forgetPaid(r); r.err = errText(e); r.state = r.paid ? r.state : null; r.step = null; paintReq(); }
+    } catch (e) { if (!r.paid && !sentMaybe(e)) forgetPaid(r); r.err = errText(e); r.state = r.paid ? r.state : null; r.step = null; paintReq(); }
     finally { r.paying = false; paintDevice(); }
   });
 }
@@ -5013,7 +5014,7 @@ const PTS_OK = 'tacit-pay-pts-ok-v1';
 const ptsOk = (who) => { try { return !!who && sessionStorage.getItem(PTS_OK) === who; } catch { return false; } };
 const ptsAllow = (who) => { try { sessionStorage.setItem(PTS_OK, who); } catch {} };
 function ptsExpect(c, a) {
-  if (!S.wallet || !a) return;
+  if (!S.wallet || !a || !depEarns()) return;
   const who = lc(S.wallet);
   PTS.expect = [{ who, c, a: BigInt(a), est: pointsEst(a).pts, at: Date.now(), seen: new Set((PTS.v?.deposits || []).map((d) => d.tx_hash)), pts: null }, ...PTS.expect].slice(0, 6);
   if (ptsOk(who)) readPoints(true);
@@ -5062,12 +5063,12 @@ function paintPoints() {
   const owed = v ? v.owed + (PTS.o2?.who === PTS.who ? PTS.o2.owed : 0n) : 0n, s2 = Date.now() >= SEASON2.start;   // season 1's TAC to claim, and season 2's with it; from season 2's first day there is no season 1 figure for today
   keepFocus(el, () => mountOnce(el, html`
     <p class="lede-s" id="pts-lede">${ptsLede()}</p>
-    <ul class="perks">
+    ${depEarns() ? html`<ul class="perks">
       <li><span><b>1,000+ points per ETH</b> deposited on ${crow(CHAINS, ',')} more while the pool is young.</span></li>
       <li><span><b>1.2×</b> if your wallet has received ETH from <a id="pts-pp" href="https://v1.privacypools.com" target="_blank" rel="noopener">Privacy Pools</a>.</span></li>
       <li><span>ETH you leave in the private pools keeps earning points each day. <a id="pts-hold" href="/#points">Count what you hold →</a></span></li>
       <li><span>Paying a link or deposit address from your wallet counts too; holding TAC adds a boost.</span></li>
-    </ul>
+    </ul>` : ''}
     ${S.wallet ? (v ? html`<div class="earn${s2 ? ' two' : ''}">
         <div><b class="num">${ptsFmt(v.points)}</b><span>your points${v.pool && v.pool < v.points ? ` · ${ptsFmt(v.pool)} from the pool` : ''}</span></div>
         ${s2 ? '' : html`<div><b class="num">${fmt(v.today, 18, 2)}</b><span>TAC today${v.share ? ` · ${v.share * 100 < 0.1 ? 'under 0.1' : (v.share * 100).toFixed(1)}%` : ''}</span></div>`}
@@ -5638,8 +5639,8 @@ function tokSigner(t) {
   s.batch = (calls, sent) => sendBatch(t.chain, calls, sent);
   return s;
 }
-const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=5238ddec'));
-const PAY_WITH = lazy(() => import('/pay-with.js?cb=81731747'));
+const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=34f9fb59'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=c42c3520'));
 const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
 // Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
 async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {
@@ -6036,7 +6037,8 @@ function drawTokReq(r) {
     started: html`<span class="warn">A payment of ${fmt(r.paid.a, t.dec, 6)} ${t.sym} for this request began in this browser, and the page closed before it was out. Check ${r.paid.self ? 'your wallet' : 'Activity'} before paying again.</span> <button class="link" type="button" id="req-again">Pay again</button>`,
   }[r.state] || ''} ${r.paid.h ? txLink(r.paid.c, r.paid.h) : ''}`
     : held ? html`<span class="spin" aria-hidden="true"></span>Waiting for the payment in progress to finish…`
-    : r.state === 'proving' ? html`<span class="spin" aria-hidden="true"></span>${r.step || 'Getting ready…'}` : r.err ? html`<span class="err">${r.err}</span>` : '');
+    : r.state === 'proving' ? html`<span class="spin" aria-hidden="true"></span>${r.step || 'Getting ready…'}` : r.err ? html`<span class="err">${r.err}</span>`
+    : r.lost ? html`<span class="err">That payment failed. Nothing was lost but its network fee. It can be paid again.</span> ${txLink(r.lost.c, r.lost.h)}` : '');
   if (typed && $('#req-amt')) $('#req-amt').value = typed;
   $('#req-again')?.addEventListener('click', () => { forgetPaid(r); Object.assign(r, { paid: null, state: null, err: null }); paintReq(); });
   $('#req-x').onclick = () => { leaveBar(r.src); REQ.v = null; renderApp(); };
@@ -6058,7 +6060,7 @@ async function tokPayFromWallet(r) {
   const t = r.tok, a = r.amount || parseUnits($('#req-amt')?.value || '', t.dec);
   if (!a) { r.err = 'Enter an amount.'; return paintReq(); }
   if (S.busy) return toast('Finish the payment in progress first.', true);
-  Object.assign(r, { err: null, state: 'proving', step: 'Getting ready…', paying: true }); paintReq();
+  Object.assign(r, { err: null, lost: null, state: 'proving', step: 'Getting ready…', paying: true }); paintReq();
   const step = (m) => { r.step = stepWords(m); paintReq(); };
   try {
     const res = await resolveRecipient(r.bp);
@@ -6080,7 +6082,7 @@ async function tokPayFromWallet(r) {
     }
     Object.assign(r, { paid: { h, c: t.chain, a, self: true }, paidAt: Date.now(), state: 'mining' });
     rememberPaid(r); watchPaid(r); clearDraft('f-amt', 'f-to');
-  } catch (e) { if (!r.paid) forgetPaid(r); Object.assign(r, { err: errText(e), state: null }); }
+  } catch (e) { if (!r.paid && !sentMaybe(e)) forgetPaid(r); Object.assign(r, { err: errText(e), state: null }); }
   r.paying = false;
   paintReq();
 }

@@ -163,6 +163,7 @@ const PATIENT_PERCENTILE = Number(process.env.HEADER_TIP_PERCENTILE || 10);
 const TIP_FLOOR_RATE_WEI = BigInt(process.env.HEADER_TIP_FLOOR_WEI || '1000000'); // 0.001 gwei
 const TIP_WAIT_MS = Number(process.env.HEADER_TIP_WAIT_MS || 90_000);
 const GAS_PER_HEADER = 180_000n;
+const TX_GAS_CAP = 16_777_216n;                  // the most gas one transaction may use (EIP-7825)
 const SETTLE_RESERVE_GAS = CFG.settleFundsGas;   // settle-relay's fee cap: 3x base
 const ATTEST_RESERVE_GAS = CFG.attestGasBudget;  // what an attest needs held (lib/attest-fees.js)
 // The fee cap of the first offer, as a multiple of the base fee: a node asks the wallet to hold gas x cap, so a lower cap lets a thin wallet
@@ -228,7 +229,15 @@ async function submitAdvance(from, to, { notes = [], ctx = '' } = {}) {
       log(`the node will not estimate that batch for this wallet — trying ${to - from + 1} header${to > from ? 's' : ''}`);
       continue;
     }
-    const gas = (estimate * 125n) / 100n;
+    // A batch whose estimate leaves no margin under the per-transaction gas cap is halved; the limit sent never exceeds the cap.
+    if ((estimate * 105n) / 100n > TX_GAS_CAP) {
+      if (to <= from) throw new Error(`advanceTip for one header estimates ${estimate} gas, over the ${TX_GAS_CAP} one transaction may use`);
+      to = from + Math.max(1, Math.floor((to - from + 1) / 2)) - 1;
+      log(`that batch estimates ${estimate} gas, too close to the ${TX_GAS_CAP} one transaction may use — trying ${to - from + 1} header${to > from ? 's' : ''}`);
+      continue;
+    }
+    const padded = (estimate * 125n) / 100n;
+    const gas = padded > TX_GAS_CAP ? TX_GAS_CAP : padded;
     const need = gas * maxFeePerGas;
     if (need > budget) {
       // Gas is close to linear in the header count; one header of margin covers the fixed part.

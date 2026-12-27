@@ -690,7 +690,8 @@ export function makeBurnDepositUx(deps) {
       const fn = STAGE_ADVANCE[cur.stage];
       if (!fn) return cur;
       const result = await fn(cur, { walletPriv, onProgress, selfSettle, maxFeeRate, go });
-      return cur.lastError ? putRecord({ ...result, lastError: null, errorCount: 0 }) : result;
+      // (an error this step has just written stays: only the one from before it is cleared)
+      return cur.lastError && JSON.stringify(result?.lastError ?? null) === JSON.stringify(cur.lastError) ? putRecord({ ...result, lastError: null, errorCount: 0 }) : result;
     } catch (e) {
       const now_ = at && getRecord(walletPub, id);
       if (now_ && now_.stage === at.stage && !(WAITS.has(at.stage) && passing(e))) {

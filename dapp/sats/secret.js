@@ -19,7 +19,7 @@ const MAINNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ || 'https
 let btcPoolRoute = null;
 const relayRouted = async (url, init) => {
   let f = null;
-  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=4385f1c7').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
+  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=6ef729ab').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
   if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');
   return (f || ((u, i) => globalThis.fetch(u, i)))(url, init);
 };
@@ -1740,10 +1740,10 @@ export function mountMainnet(root, ctx) {
 
   async function loadShielded() {
     const pw = poolWallet(); if (!pw) return;
-    const owner = who?.pubHex;
+    const owner = who?.pubHex, id = asset();
     shielded = { ...shielded, loading: true }; render();
-    try { const notes = await poolNotes(pw, asset()); if (who?.pubHex !== owner) return; shielded = { loading: false, notes }; }
-    catch (e) { if (who?.pubHex !== owner) return; shielded = { ...shielded, loading: false }; errs.receive = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e); }
+    try { const notes = await poolNotes(pw, id); if (who?.pubHex !== owner || asset() !== id) return; shielded = { loading: false, notes }; }
+    catch (e) { if (who?.pubHex !== owner || asset() !== id) return; shielded = { ...shielded, loading: false }; errs.receive = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e); }
     render();
   }
 
