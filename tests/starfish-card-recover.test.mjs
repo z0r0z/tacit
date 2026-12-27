@@ -193,3 +193,18 @@ test('Max on a deposit reads the wallet balance again, so it does not offer what
   click(max());
   await eventually(() => assert.ok(Number($('sfc-amt').value) > 0 && Number($('sfc-amt').value) < 2, $('sfc-amt').value));
 });
+
+test('a manual retry without a receipt never promises an automatic resend', async () => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.resend = 'local:abc';
+  $('sfc-form').append(button);
+  const ids = [];
+  stub.resend = async id => { ids.push(id); return { status: 'restarting' }; };
+  try {
+    click(button);
+    await eventually(() => assert.match($('sfc-say').textContent, /Resend now/), 1500);
+    assert.deepEqual(ids, ['local:abc']);
+    assert.doesNotMatch($('sfc-say').textContent, /automatically/);
+  } finally { button.remove(); delete stub.resend; }
+});

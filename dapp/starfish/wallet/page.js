@@ -5,13 +5,13 @@ import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/
 import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=6ef729ab';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=692ad306';
-import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=712b6111';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=ce3bafe2';
+import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=baaee609';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 // preload-later:begin
-for (const u of ["/starfish/wallet/move.js?cb=6809988f","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/starfish/wallet/move.js?cb=0ab36f42","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
@@ -157,7 +157,7 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   $('move').hidden = V2_ALPHA || !moveOpen();
   if (!$('move').hidden) {
-    (moveMod ||= import('/starfish/wallet/move.js?cb=6809988f')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=0ab36f42')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));

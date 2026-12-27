@@ -5,7 +5,7 @@
 // relay that completes deposit boxes, so no Ethereum account of the person's sends or signs anything. A swap that cannot run (the price went past its floor
 // until its time ran out) comes back the same way, as the coin that left. Everything is found again from what the wallet keeps and from Ethereum, so a page
 // that was closed picks each swap up where it stands.
-import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=6809988f';
+import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=0ab36f42';
 import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
 
 export const SWAP_COINS = Object.freeze([1, 3, 4]);

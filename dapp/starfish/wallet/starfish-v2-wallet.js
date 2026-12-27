@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=692ad306';
+} from '/starfish/wallet/starfish-v2.js?cb=ce3bafe2';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -205,18 +205,23 @@ function saveCounters(wallet, short) {
   try { const c = wallet.counters(); storageSet(countersKey(short), JSON.stringify([String(c[0]), String(c[1])])); } catch {}
 }
 function pendingKey(short) { return `tacit-v2-pending:${short}`; }
-function pendingRead(short) {
+// An unreadable journal cannot authorize a replacement write or rule out a stale posting flag.
+function pendingSnapshot(short) {
   try {
-    const rows = JSON.parse(storageGet(pendingKey(short)) || '[]');
-    return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : [];
-  } catch { return []; }
+    const raw = store()?.getItem(pendingKey(short));
+    if (raw === undefined) return null;
+    const rows = JSON.parse(raw ?? '[]');
+    return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : null;
+  } catch { return null; }
 }
+function pendingRead(short) { return pendingSnapshot(short) ?? []; }
 // No cap on the rows: every row is a spend that has not landed (landed and refused ones are dropped), and its bytes are the only copy a forced send or a deposit's reclaim can be built
 // from, so one is never evicted to make room (a count cap dropped the oldest in silence). When the browser's storage is full the write fails as a whole, the rows already kept stay, and
 // `pendingPut` says so: `announce` tells the page its new spend was not saved.
 function pendingWrite(short, rows) { return storageSet(pendingKey(short), JSON.stringify(rows)); }
 function pendingPut(short, row) {
-  const rows = pendingRead(short), key = String(row.id);
+  const rows = pendingSnapshot(short), key = String(row.id);
+  if (!rows) return [];
   const at = rows.findIndex((x) => String(x.id) === key);
   if (at >= 0) rows[at] = { ...rows[at], ...row };
   else rows.push(row);
@@ -224,7 +229,8 @@ function pendingPut(short, row) {
   return rows;
 }
 function pendingDrop(short, id) {
-  const rows = pendingRead(short).filter((x) => String(x.id) !== String(id));
+  const rows = pendingSnapshot(short)?.filter((x) => String(x.id) !== String(id));
+  if (!rows) return [];
   pendingWrite(short, rows);
   return rows;
 }
@@ -1610,7 +1616,9 @@ async function announce(spent, options = {}, wait = true) {
   if (key) retrying.add(key);
   // Remember only failed writes: a saved posting flag would otherwise trigger another post on the next scan.
   function checkPostingFlag() {
-    if (key && pendingRead(short).some(r => r.id === localId && r.posting)) stalePosts.add(key);
+    if (!key) return;
+    const rows = pendingSnapshot(short);
+    if (!rows || rows.some(r => r.id === localId && r.posting)) stalePosts.add(key);
   }
   let posted;
   try {

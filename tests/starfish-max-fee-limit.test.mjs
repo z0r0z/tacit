@@ -271,3 +271,18 @@ test('an incoming payment is said to be not final until it lands', async () => {
   assert.match(line.textContent, /^Incoming, not final until it lands \(~\d+ min\) · 5 TAC$/);
   incoming = [];
 });
+
+test('a local send that still has no receipt asks for manual retry after a restart', async () => {
+  waiting = [{ id: 'local:abc', kind: 'send', asset: 2, amount: '60000000000', status: 'unsent', acceptedAt: Date.now(), payload: '0x' + 'cd'.repeat(400), leader: 'restarting' }];
+  const ids = [];
+  wallet.resend = async id => { ids.push(id); return { status: 'restarting' }; };
+  try {
+    const card = await open();
+    card.state.readAt = 0; await card.refresh(); await settle();
+    assert.doesNotMatch(root.textContent, /by itself|resent automatically/);
+    await press('[data-v2-resend]');
+    assert.deepEqual(ids, ['local:abc']);
+    assert.match(card.state.status, /Resend now/);
+    assert.doesNotMatch(root.textContent, /by itself|resent automatically/);
+  } finally { waiting = []; delete wallet.resend; }
+});

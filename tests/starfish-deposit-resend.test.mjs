@@ -382,18 +382,21 @@ test('a failed first post can be retried on this page, but never while still pos
   }
 });
 
-test('a failed storage update after refusal does not make this page auto-post the spend', async t => {
+for (const failure of ['writes', 'reads and writes', 'reads']) test(`failed ${failure} after refusal cannot trigger an automatic repost`, async t => {
   store = new Map(); posts = 0;
-  const write = localStorage.setItem;
-  t.after(() => { localStorage.setItem = write; });
+  const write = localStorage.setItem, read = localStorage.getItem;
+  const restore = () => { localStorage.setItem = write; localStorage.getItem = read; };
+  t.after(restore);
   leader = { spend: () => {
-    localStorage.setItem = () => { throw Error('full'); };
+    if (failure.includes('reads')) localStorage.getItem = () => { throw Error('unavailable'); };
+    if (failure.includes('writes')) localStorage.setItem = () => { throw Error('full'); };
     return reply(400, { error: 'refused' });
   } };
   const spent = { payload: () => new Uint8Array(400).fill(0xab) };
   await assert.rejects(T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postTries: 0 }, false));
-  localStorage.setItem = write;
+  restore();
   const [saved] = rows();
+  assert.ok(saved?.payload);
   assert.equal(saved.posting, true, 'the original flag is still on disk');
   leader = { spend: () => reply(200, { id: 'beef', status: 'queued' }) };
   await T.reconcilePending(wallet);
@@ -401,4 +404,21 @@ test('a failed storage update after refusal does not make this page auto-post th
   await T.resendNow(wallet, saved.id);
   assert.equal(posts, 2);
   assert.equal(rows()[0].id, 'beef');
+});
+
+test('the initial post keeps its lock while waiting between attempts', async () => {
+  store = new Map(); posts = 0;
+  leader = { spend: () => posts === 1 ? reply(503, { error: 'starting' }) : reply(200, { id: 'beef', status: 'queued' }) };
+  let waiting;
+  const backoff = new Promise(resolve => { waiting = resolve; });
+  const first = T.announce({ payload: () => new Uint8Array(400).fill(0xcd) }, {
+    short: 'd00d', pending: { kind: 'send' }, postDelayMs: 10, postTries: 1,
+    onStage: stage => { if (stage === 'restarting') waiting(); },
+  }, false);
+  // This continuation runs before the retry timer, regardless of scheduler load.
+  await Promise.race([backoff, first.then(() => assert.fail('expected backoff'))]);
+  await assert.rejects(T.resendNow(wallet, rows()[0].id), /already being sent/);
+  assert.equal(posts, 1);
+  assert.equal((await first).id, 'beef');
+  assert.equal(posts, 2);
 });
