@@ -9,7 +9,7 @@ import {
 } from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 // preload-later:begin
-for (const u of ["/private-route.js?cb=4385f1c7","/evm-pool-relays.js","/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=6ef729ab","/evm-pool-relays.js","/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const $ = (id) => document.getElementById(id);

@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b46365cc'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b4be2a67'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -548,8 +548,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=948c821f'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=9faa35d7').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=6809988f'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=30a16df5').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1300,7 +1300,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=71e9c741').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=bfd51d8e').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1540,12 +1540,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=9faa35d7')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=30a16df5')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=948c821f')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=6809988f')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1924,7 +1924,7 @@ async function go(direct = false) {
   S.busy = true; say(''); paint();
   const mine = ++flow;
   holding = true;
-  let flowDone = false, fl = null;
+  let flowDone = false, fl = null, psUnsent = null;
   const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; if (S.flight === fl) S.flight = null; paint(); holding = false; };
   try {
     if (!S.root) { await connect(); return; }
@@ -1984,6 +1984,7 @@ async function go(direct = false) {
       swap.keeper = await swap.lib.swapQuote(id, swap.to);
       await psWake(true);
       if (mine !== flow) return;
+      psUnsent = () => { if (swap.escrow && !swap.taken) Promise.resolve(w.swapMark(swap.escrow, { unsent: true })).then(psKick, psKick); };
     }
     if (sp && S.stable?.key === stableKey() && S.stable.thin != null) throw new Error(`The ${sp.symbol} pool is too thin for this amount. Use USDC or USDT for more. Nothing was sent.`);
     const onStage = (stage, info = {}) => {
@@ -1992,7 +1993,8 @@ async function go(direct = false) {
       // a swap's row is its own from the moment the leader has the spend that takes the coin out: the wallet's record of it notes that spend and what was said would land
       if (stage === 'accepted' && swap?.escrow && info.id != null) {
         const est = swap.quoted != null ? psLands(swap.tip, swap.quoted, swap.to) : null;
-        Promise.resolve(w.swapMark(swap.escrow, { exitId: String(info.id), ...(est ? { est: String(est) } : {}) })).then(psKick, psKick);
+        swap.taken = true;
+        Promise.resolve(w.swapMark(swap.escrow, { exitId: String(info.id), unsent: false, ...(est ? { est: String(est) } : {}) })).then(psKick, psKick);
       }
       if (flowDone || mine !== flow) return;
       if (stage === 'warning') say(info.message, { bad: true });
@@ -2076,6 +2078,9 @@ async function go(direct = false) {
       S.flights = S.flights.filter((f) => f !== fl);
       if (fl.sent && mine === flow && !$('sfc-amt').value) $('sfc-amt').value = fl.typed;
     }
+    // a swap whose spend no leader took (refused when it was posted, or never answered): its record is kept, since the wallet may still send that spend again, and
+    // its row says it did not start unless Ethereum comes to hold its coin
+    psUnsent?.();
     if (mine !== flow) { paint(); return; }
     // "no two notes cover this" with more than two notes held: the fix is one click away
     const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);

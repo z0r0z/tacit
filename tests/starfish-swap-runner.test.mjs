@@ -123,14 +123,91 @@ await check('the relay is handed a swap it holds none of, once a minute at most'
   assert.equal(x.calls.hand, 2);
 });
 
-await check('a spend that never left ends the swap as not started', async () => {
+await check('a spend the node refused ends the swap as not started, once Ethereum says it holds nothing of it', async () => {
   const x = world();
   x.rows.get('exit-1').state = 'refused';
   const r = await x.tick();
   assert.equal(r.phase, 'failed');
   assert.equal(x.kept[0].swap.end, 'failed');
-  assert.equal(x.calls.status, 0, 'Ethereum is not asked about a swap that never left');
+  assert.equal(x.calls.status, 1, 'Ethereum is read first: it has the last word');
   assert.equal(x.runner.active(), false);
+  assert.equal(x.calls.complete.length, 0);
+});
+
+await check('a refused spend whose coin is on Ethereum all the same is a swap under way, not a failed one', async () => {
+  const x = world();
+  x.rows.get('exit-1').state = 'refused'; x.chain.stage = 'ready';
+  const r = await x.tick();
+  assert.equal(r.phase, 'swapping');
+  assert.equal(x.kept[0].swap.end, undefined);
+});
+
+await check('a swap that did not start is watched for a day: if its spend is taken later, it goes on and is shown again', async () => {
+  const x = world();
+  x.rows.get('exit-1').state = 'refused';
+  await x.tick();
+  await x.runner.dismiss(x.escrow);
+  assert.equal(x.runner.rows().length, 0);
+  // Ethereum is asked every five minutes, not more
+  const asked = x.calls.status;
+  await x.tick(60_000); await x.tick(60_000);
+  assert.equal(x.calls.status, asked);
+  await x.tick(4 * 60e3);
+  assert.equal(x.calls.status, asked + 1);
+  assert.equal(x.kept[0].swap.end, 'failed');
+  // the wallet sent the spend again and a block took it: the escrow holds the exit
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'ready';
+  let r = await x.tick(6 * 60e3);
+  assert.equal(x.kept[0].swap.end, ''); assert.equal(x.kept[0].swap.shown, true);
+  assert.ok(r, 'its row is back');
+  r = await x.tick(1000);
+  assert.equal(r.phase, 'swapping');
+  assert.ok(x.runner.active());
+  // and it runs to its end like any other
+  x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  assert.equal((await x.tick(13_000)).phase, 'landing');
+  // after a day a swap that did not start is not looked at again
+  const y = world();
+  y.rows.get('exit-1').state = 'refused';
+  await y.tick();
+  await y.tick(25 * 3600e3);
+  const n0 = y.calls.status;
+  y.chain.stage = 'ready';
+  await y.tick(10 * 60e3);
+  assert.equal(y.calls.status, n0);
+});
+
+await check('a spend no leader took when it was made (no row of its own) is not started either; its time running out never reads as done', async () => {
+  const x = world();
+  delete x.kept[0].swap.exitId; x.kept[0].swap.unsent = true;
+  assert.equal((await x.tick()).phase, 'failed');
+  // no word at all of the spend (the page closed as it was sent): it waits as leaving, and at its deadline nothing was used, so it did not start
+  const y = world();
+  delete y.kept[0].swap.exitId;
+  y.slot[0].moved = false;
+  assert.equal((await y.tick()).phase, 'leaving');
+  y.chain.stage = 'done';
+  const r = await y.tick(2 * 3600e3 + 60_000);
+  assert.equal(r.phase, 'failed'); assert.equal(y.kept[0].swap.end, 'failed');
+});
+
+await check('how a swap ended is read from which one-time address was used, and an ordinary deposit is never taken for the swap\'s own', async () => {
+  // the bought coin's address was completed (from another browser): done
+  const a = world();
+  a.rows.get('exit-1').state = 'landed'; a.chain.stage = 'done';
+  assert.equal((await a.tick()).phase, 'done'); assert.equal(a.kept[0].swap.end, 'swapped');
+  // the address of the coin that left was completed: it came back
+  const b = world();
+  b.rows.get('exit-1').state = 'landed'; b.chain.stage = 'done'; b.slot[0].moved = false; b.slot[1].moved = true;
+  assert.equal((await b.tick()).phase, 'back'); assert.equal(b.kept[0].swap.end, 'returned');
+  // neither was used and the person has since made a deposit of the coin the swap buys: that deposit is theirs, not the swap's
+  const c = world();
+  c.rows.delete('exit-1'); c.chain.stage = 'done'; c.slot[0].moved = false;
+  c.rows.set('dep-own', { id: 'dep-own', state: 'waiting' });
+  c.env.depositNear = () => 'dep-own';
+  const r = await c.tick();
+  assert.equal(r.phase, 'failed'); assert.equal(c.kept[0].swap.inId, undefined);
+  assert.deepEqual([...c.runner.covered()], ['exit-1'], 'the deposit keeps its own row');
 });
 
 await check('a price past the floor is said, and the person\'s wallet is offered only when the relay cannot', async () => {
@@ -312,7 +389,7 @@ await check('a row is dismissed only once its swap is over, and its record stays
   await x.runner.dismiss(x.escrow);
   assert.equal(x.runner.rows().length, 1, 'a swap on its way cannot be dismissed');
   x.rows.get('exit-1').state = 'refused';
-  await x.tick(1000);
+  await x.tick(13_000);
   await x.runner.dismiss(x.escrow);
   assert.equal(x.runner.rows().length, 0);
   assert.equal(x.kept.length, 1, 'the record a refund needs is kept');

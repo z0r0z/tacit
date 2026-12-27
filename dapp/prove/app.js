@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=31451bdf';
+import '/relay-route.js?cb=7e913c4f';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
@@ -997,7 +997,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=4385f1c7');
+  const { ROUTE } = await import('/private-route.js?cb=6ef729ab');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;

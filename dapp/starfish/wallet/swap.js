@@ -53,6 +53,8 @@ const withLock = (name, run) => (globalThis.navigator?.locks ? navigator.locks.r
 const OVER = new Set(['refused', 'failed', 'superseded', 'gone', 'notmade', 'returned']);   // how the wallet says a spend or a deposit of its own ended without landing
 const WORTH = 2n;   // a coin left at a one-time address is brought in when it is worth this many times what that costs
 const READ_WAITING_MS = 45_000, READ_MOVING_MS = 12_000, ASK_MS = 15_000, HAND_MS = 60_000, RETRY_MS = 90_000, SLOW_MS = 10 * 60e3, TIDY_AFTER_MS = 2 * 60e3, TIDY_EVERY_MS = 5 * 60e3;
+const FAILED_READ_MS = 5 * 60e3, FAILED_WATCH_MS = 86_400e3;
+const HELD = new Set(['ready', 'arrived', 'returned', 'refundable', 'short']);   // Ethereum holds the swap's coin: it did leave the pool
 
 /// The runner. `env`:
 ///   wallet()            the open wallet (the adapter of starfish-v2-wallet.js), or null
@@ -131,13 +133,28 @@ export function makeSwapRunner(env) {
     if (moved || now() - Number(m.endAt || 0) > 86_400e3) await mark(w, row, { tidy: true });
   }
 
+  // The swap did not start: the spend that takes its coin out did not go, and Ethereum holds nothing of it.
+  async function fail(w, row, v) { v.phase = 'failed'; v.note = ''; v.readAt = now(); await mark(w, row, { end: 'failed', endAt: now(), tidy: true }); }
+
   async function step(w, row) {
     const m = row.swap, v = viewOf(row);
     v.ask = null;
-    if (m.end) { v.phase = m.end === 'swapped' ? 'done' : m.end === 'returned' ? 'back' : 'failed'; if (m.end !== 'failed') await tidy(w, row, v); return; }
-    // the spend that takes the coin out never left this wallet: there is nothing to wait for
+    if (m.end === 'failed') {
+      v.phase = 'failed';
+      // A spend the node refused is sent again by the wallet and can still be taken. Ethereum is asked now and then for a day: if the coin did leave after all,
+      // the swap goes on from where it stands (and its row is shown again if it was dismissed).
+      if (now() - Number(m.endAt || 0) > FAILED_WATCH_MS || now() - v.readAt < FAILED_READ_MS) return;
+      const st = await w.swapStatus(row);
+      v.readAt = now();
+      if (!HELD.has(st.stage)) return;
+      await mark(w, row, { end: '', endAt: 0, tidy: false, shown: true });
+      v.phase = 'leaving'; v.readAt = 0;
+      return;
+    }
+    if (m.end) { v.phase = m.end === 'swapped' ? 'done' : 'back'; await tidy(w, row, v); return; }
+    // the wallet's own row for the spend that takes the coin out. One that was refused or replaced did not go: Ethereum is still read first, and has the last word
     const exit = m.exitId ? env.rowOf(m.exitId) : null;
-    if (exit && ['refused', 'failed', 'superseded'].includes(exit.state)) { v.phase = 'failed'; v.note = ''; await mark(w, row, { end: 'failed', endAt: now(), tidy: true }); return; }
+    const dead = exit ? ['refused', 'failed', 'superseded'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
     // the deposit that brings it back in is out: the wallet's own row says when its block has landed
     const dep = m.inId || m.backId;
     if (dep) {
@@ -147,14 +164,14 @@ export function makeSwapRunner(env) {
       else if (d || now() - Number(m.inAt || m.backAt || 0) < 3600e3) { v.phase = m.inId ? 'landing' : 'back-landing'; return; }
     }
     // Ethereum is asked: often while the swap can move, seldom while it waits for its block (the wallet's own row says when that has landed)
-    const waiting = v.phase === 'leaving' && !(exit && exit.state === 'landed');
+    const waiting = v.phase === 'leaving' && !dead && !(exit && exit.state === 'landed');
     if (now() - v.readAt < (waiting ? READ_WAITING_MS : READ_MOVING_MS)) return;
     const st = await w.swapStatus(row);
     v.readAt = now();
     const index = w.swapBase + m.n;
     if (st.stage === 'arrived') { v.phase = 'arriving'; v.got = st.got; if (await bring(w, row, v, { asset: m.to, box: m.toBox, held: st.got, index })) v.phase = 'landing'; return; }
     if (st.stage === 'returned') { v.phase = 'back-arriving'; if (await bring(w, row, v, { asset: m.from, box: m.fromBox, held: st.back, index, back: true })) v.phase = 'back-landing'; return; }
-    if (st.stage === 'leaving') { v.phase = 'leaving'; await relayLook(row, v); return; }
+    if (st.stage === 'leaving') { if (dead) return fail(w, row, v); v.phase = 'leaving'; await relayLook(row, v); return; }
     if (st.stage === 'ready') {
       v.phase = 'swapping'; v.readyAt ||= now();
       const r = await relayLook(row, v);
@@ -169,12 +186,26 @@ export function makeSwapRunner(env) {
       if (st.stage === 'refundable' && forOwner(row, v, v.lateAt)) v.ask = 'refund';
       return;
     }
-    // nothing of it is left on Ethereum: it was brought in (here before a reload, or from another browser), or never left
-    const near = env.depositNear?.(m.to, madeAt(row)) ?? null;
-    if (near != null) { await mark(w, row, { inId: String(near), inAt: now() }); v.phase = 'landing'; return; }
+    // Nothing of it is left on Ethereum. Its two one-time addresses say how it ended: the one that was completed is the one its coin came to (brought in here
+    // before a reload, or from another browser). Neither: the coin never left.
+    const boxes = await w.swapSlot(m.n), used = (asset) => boxes.some((b) => Number(b.asset) === Number(asset) && b.moved);
+    if (used(m.to)) {
+      // (a deposit of the bought coin still on its way is the completion this page did not get to note)
+      const near = env.depositNear?.(m.to, madeAt(row)) ?? null;
+      if (near != null) { await mark(w, row, { inId: String(near), inAt: now() }); v.phase = 'landing'; return; }
+      await mark(w, row, { end: 'swapped', endAt: now() });
+      v.phase = 'done';
+      return;
+    }
+    if (used(m.from)) {
+      const near = env.depositNear?.(m.from, madeAt(row)) ?? null;
+      if (near != null) { await mark(w, row, { backId: String(near), backAt: now() }); v.phase = 'back-landing'; return; }
+      await mark(w, row, { end: 'returned', endAt: now() });
+      v.phase = 'back';
+      return;
+    }
     if (exit && !['landed'].includes(exit.state) && !OVER.has(exit.state)) { v.phase = 'leaving'; return; }   // its escrow reads empty because its block has not landed yet
-    await mark(w, row, { end: 'swapped', endAt: now() });
-    v.phase = 'done';
+    await fail(w, row, v);
   }
 
   async function tick() {
