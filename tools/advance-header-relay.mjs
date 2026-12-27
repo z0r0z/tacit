@@ -19,7 +19,7 @@
 //   --esplora URL  Bitcoin esplora, comma-separated for fallbacks (default: blockstream.info).
 //   --run          actually broadcast. Without it, this prints the plan and sends nothing.
 //
-// Batches at most 40 headers per transaction (a gas-bounding choice mirroring header-relay.js's own default,
+// Batches at most 16 headers per transaction (a gas-bounding choice mirroring header-relay.js's own default,
 // not a contract limit — advanceTip accepts any nonzero multiple of 80 bytes). If the relay's on-chain tip is
 // not the canonical block at its own height (a fork, or a branch someone else submitted), this refuses rather
 // than attempting recovery — that needs the same care header-relay.js's own findResumeHeight gives it; ask an
@@ -38,7 +38,7 @@ const _cat = (arrs) => { const t = arrs.reduce((s, a) => s + a.length, 0); const
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(nobleSha256, key, _cat(m));
 
 const HEADER_RELAY = '0x20A6ddc2C6E620c6248B5A34E85996516FDd19D0'; // docs/DEPLOYMENTS.md — BitcoinLightRelay
-const MAX_BATCH = 40;
+const MAX_BATCH = 16;
 
 const argv = process.argv.slice(2);
 const arg = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };

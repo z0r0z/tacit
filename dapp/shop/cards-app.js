@@ -7,10 +7,10 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, private
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=b84494a0';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=e8b5402b';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=078506e0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=347eed53';
+import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
+import { mountMarket } from '/shop/market.js?cb=3b3654d2';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -153,7 +153,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.last[k] = null;
     try {
       const j = await (await fetch(`${SALES_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}&limit=1`, { signal: AbortSignal.timeout(8000) })).json();
-      const x = j?.ok ? j.sales?.[0] : null;
+      if (!j?.ok) throw new Error('unread');
+      const x = j.sales?.[0];
       if (x && /^\d+$/.test(String(x.price))) { C.last[k] = x; if (C.view) renderModal(); }
     } catch { delete C.last[k]; }
   }
@@ -351,6 +352,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         say('Sent. Waiting for it to be confirmed.');
         const r = await conn.wallet.receipt(hash);
         if (r.status !== '0x1') throw Object.assign(new Error(`That did not go through, and nothing was taken.${txLink(hash)}`), { shown: true });
+        c.done?.(hash);
       }
     }
     return hash;
@@ -388,7 +390,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       await readBids(true);
     } catch (e) {
       if (e?.shown) say(e.message, true);
-      else if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before offering again.`, true);
+      else if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before offering again.`, true);
       else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; renderOfferUi(); }
   }
@@ -404,7 +406,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       C.offerNote = `Offer cancelled: what it locked is back in your wallet.${txLink(hash)}`; say('');
       await readBids(true);
     } catch (e) {
-      if (e?.shown) say(e.message, true); else if (hash) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
+      if (e?.shown) say(e.message, true); else if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; renderOfferUi(); }
   }
   async function acceptOffer(bidId, collection, tokenId) {
@@ -420,7 +422,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (!sameAddress(decodeAddress(await call(collection, ownerOfData(id))), who)) { say('This card is no longer in this wallet.', true); return; }
       const approved = decodeBool(await call(collection, isApprovedForAllData(who, FLOOR)));
       if (approved !== true) calls.push({ to: collection, data: setApprovalForAllData(FLOOR), what: `let the board take your ${esc(colOf(collection))} card when you accept (once for the collection)` });
-      const hit = { to: FLOOR, data: hitNftData(o.id, [id], o.pays, o.eth), what: `accept ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}` };
+      // (a climbing offer pays a little less at the newest block's time than at this clock's: the least taken is what it paid a minute ago)
+      const bid = C.bids?.find((b) => b.id === o.id), least = bid ? proceedsFor(bid, nowSec() - 60) : o.pays;
+      let sold = null;
+      const hit = { to: FLOOR, data: hitNftData(o.id, [id], least < o.pays ? least : o.pays, o.eth), done: (h) => { sold = h; }, what: `accept ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}` };
       calls.push(hit);
       if (calls.length === 1) {
         say('Checking the offer before it is sent.');
@@ -429,13 +434,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }
       const mineListing = myListing({ collection, tokenId: id });
       if (mineListing) calls.push({ to: shopFor(mineListing), data: cancelData(mineListing.listing), what: 'take your listing of it off sale' });
-      hash = await sendAll(calls, who);
+      try { hash = await sendAll(calls, who); } catch (e) { if (!sold) throw e; hash = sold; }      // sold: the listing left behind cannot sell a card that has gone
       C.offerNote = `Sold to the offer: ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'} is in your wallet.${txLink(hash)}`; say('');
       if (Array.isArray(C.mine)) C.mine = C.mine.filter((m) => !(sameAddress(m.collection, collection) && BigInt(m.tokenId) === id));
       closeModal(false);
       await readBids(true); readShelf();
     } catch (e) {
-      if (e?.shown) say(e.message, true); else if (hash) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
+      if (e?.shown) say(e.message, true); else if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; renderOfferUi(); }
   }
   // what is typed and chosen in the offer form is kept as it is (the hint and the picture follow without a redraw, so the keyboard stays where it is)
@@ -1074,7 +1079,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=804750df').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=d3d653b0').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1143,6 +1148,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const rows = itemRows();
     const bought = C.done ? `<p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
+      : C.done.late ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. It is taking longer than usual to reach <code>${esc(C.done.to)}</code>: look there again in a while.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p>` : '';
     const waiting = sfLines();
     put(part('cdone'), bought || waiting ? `<div class="bought" id="bought" tabindex="-1">${bought}${waiting}</div>` : '');
@@ -1373,7 +1379,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const rows = itemRows();
     if (rows.length === 1) { if (rows[0].bare) openAny(rows[0].c, rows[0].t); else openView({ id: rows[0].id }); } else if (!rows.length) part('cview').querySelector('[data-any]')?.click();
   });
-  cardsEl.addEventListener('blur', (e) => { if (e.target.id === 'reqaddr') { clearTimeout(reqTimer); checkReqAddr(); } }, true);
+  cardsEl.addEventListener('blur', (e) => { if (e.target.id === 'reqaddr') { clearTimeout(reqTimer); if (C.req.addr.trim() !== reqSeen || !(C.req.status || C.req.checking)) checkReqAddr(); } }, true);
   cardsEl.addEventListener('submit', (e) => { if (e.target.id === 'reqform') { e.preventDefault(); submitCollectionRequest(); } });
 
   // ── a card's page (the modal) ──
@@ -1795,7 +1801,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (sameAddress(to, who) && Array.isArray(C.mine)) C.mine = [{ collection: L.collection, tokenId: L.tokenId }, ...C.mine];
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
-      if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
+      if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
       else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; render(); renderMine(); readShelf(); }
   }
@@ -1885,7 +1891,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
       // what actually happened: sent and not yet confirmed, or the swap done and the buy not
-      if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
+      if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
       else if (swapped) say(`${esc(e?.message || 'The purchase was not sent.')} The swap went through: the TAC is in your wallet, and you can buy with it.`, true);
       else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; render(true); renderMine(); readShelf(); }
@@ -1904,19 +1910,20 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const r = await conn.wallet.receipt(hash);
       if (r.status !== '0x1') { say(`It did not go through.${txLink(hash)}`, true); return; }
       C.list = C.list.filter((y) => y.id !== id); C.noteAt = null; say('');
-    } catch (e) { say(hash ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
+    } catch (e) { say(hash && !e?.replaced ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
     finally { C.busy = null; render(); renderMine(); readShelf(); }
   }
 
   // ── asking for a collection to be added (contracts/src/CollectionRequests.sol) ──
   const reqSay = (text, bad = false) => { C.req.note = text; C.req.bad = bad; };
-  let reqGen = 0;
+  let reqGen = 0, reqSeen = '';
   // Reads, never the wallet: whether the address is a contract, whether it already has an open request, whether a shop already sells it, and whether it says it is an
   // ERC-721. Every open shop is asked: the request contract refuses what the first shop sells, and new listings go to the newest. The multisig that decides owns them all, and allows
   // an accepted collection in the newest itself. `reqGen` drops the answer to a check an address typed over before it came back.
   async function checkReqAddr() {
     const addr = C.req.addr.trim();
     const gen = ++reqGen;
+    reqSeen = addr;
     if (!isAddress(addr)) { C.req.status = addr ? { kind: 'invalid', msg: 'That is not a valid Ethereum address.' } : null; C.req.checking = false; render(true); return; }
     C.req.checking = true; C.req.status = null; render(true);
     try {
@@ -1977,7 +1984,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       C.req.status = { kind: 'open', state: 'pending', at: Math.floor(Date.now() / 1000), paid: fee, mine: true }; C.req.memo = '';
       reqSay(`Asked. The shop's owner has 90 days to decide; if nothing happens by then, you can take the ${esc(amountText(fee))} TAC back yourself.${txLink(hash)}`);
     } catch (e) {
-      reqSay(hash ? `Sent, not confirmed yet.${txLink(hash)} Check it there before asking again.` : esc(e?.message || 'It did not go through.'), true);
+      reqSay(hash && !e?.replaced ? `Sent, not confirmed yet.${txLink(hash)} Check it there before asking again.` : esc(e?.message || 'It did not go through.'), true);
     } finally { C.req.busy = false; render(true); }
   }
   // Once the 90-day review window has passed with nothing decided: the fee comes back whole, to whoever asked.
@@ -1995,7 +2002,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (r.status !== '0x1') { reqSay(`It did not go through.${txLink(hash)}`, true); return; }
       C.req.status = { ...C.req.status, state: 'reclaimed' };
       reqSay(`Reclaimed.${txLink(hash)}`);
-    } catch (e) { reqSay(hash ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
+    } catch (e) { reqSay(hash && !e?.replaced ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
     finally { C.req.busy = false; render(true); }
   }
   function reqHtml() {
@@ -2024,7 +2031,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <p class="note">Ask for it to be added here. The fee pays for the review, and goes to the TAC reserve if the answer is yes. It comes back if the answer is no (unless the request is spam), or after 90 days with no answer.</p>
       <label class="to"><span>Collection contract address</span><input id="reqaddr" inputmode="text" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(R.addr)}"></label>
       ${body}
-      ${R.note ? `<p class="cnote${R.bad ? ' bad' : ''}">${esc(R.note)}</p>` : ''}
+      ${R.note ? `<p class="cnote${R.bad ? ' bad' : ''}">${R.note}</p>` : ''}
       <button class="linkbtn" type="button" id="reqtoggle">Close</button>
     </form>`;
   }
@@ -2143,7 +2150,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }
       say(`Called back.${txLink(hash)}`);
     } catch (e) {
-      if (pending && hash) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
+      if (pending && hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
     } finally { C.busy = null; await readShelf(); renderMine(true); render(true); }
   }
   // the cheapest listing of each kind that is not this wallet's own, in each currency: what its cards are measured against
@@ -2203,7 +2210,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const amount = Number(wei) / 1e18, usd = amount * (field === 'tac' ? t : e);
     const other = field === 'tac' ? usd / e : usd / t;
     const dp = field === 'tac' ? (other >= 1 ? 4 : 6) : (other >= 100 ? 0 : other >= 1 ? 2 : 4);
-    const fill = other.toFixed(dp).replace(/\.?0+$/, '');
+    const fill = dp ? other.toFixed(dp).replace(/\.?0+$/, '') : other.toFixed(0);
     return { text: `≈ ${Number(fill).toLocaleString('en-US', { maximumFractionDigits: dp })} ${field === 'tac' ? 'ETH' : 'TAC'} · ${usdText(usd)}`, fill };
   }
   const convHtml = (field, wei, withFill = true) => { const c = convert(field, wei); return c ? `${esc(c.text)}${withFill ? ` <button class="linkbtn" type="button" data-fill="${field === 'tac' ? 'eth' : 'tac'}" data-value="${esc(c.fill)}">use it for ${field === 'tac' ? 'ETH' : 'TAC'}</button>` : ''}` : ''; };
@@ -2355,11 +2362,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const priceTac = parsePrice(C.form.tac) || 0n, priceEth = parsePrice(C.form.eth) || 0n;
     if (!priceTac && !priceEth) return;
     pressed('sell');
-    if (!C.loaded) { say('Reading the shelf first, to call back any earlier listing of this card.'); await readShelf(); if (!C.loaded) { say('The shelf could not be read, so nothing was listed. Try again in a moment.', true); return; } }
+    if (!C.chainDone) { say('Reading the shelf first, to call back any earlier listing of this card.'); await readShelf(); if (!C.chainDone) { say('The shelf could not be read, so nothing was listed. Try again in a moment.', true); return; } }
     const who = W.account, old = myListing(m);
     // every earlier listing of this card by this wallet that could still sell (one hidden from the shelf because the shop lost its approval would come back
     // with the new approval): all are called back with the new listing
     const olds = C.allLive.filter((y) => sameAddress(y.listing.seller, who) && sameAddress(y.listing.collection, m.collection) && y.listing.tokenId === BigInt(m.tokenId));
+    if (old && !olds.some((y) => y.id === old.id)) olds.push(old);
     C.busy = 'sell'; renderMine(); render(true);
     let hash = null, pending = false, calledBack = false, L = null, sig = null;
     try {
@@ -2391,7 +2399,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       sig = await conn.wallet.signTyped(listingTyped(L, SHOP, 1), who);
       const calls = [];
       if (!approved) calls.push({ to: m.collection, data: setApprovalForAllData(SHOP), what: `let the shop move your ${collectionOf(m.collection)?.name || 'cards'} when one sells (once for the collection)` });
-      for (const o of olds) calls.push({ to: SHOP, data: cancelData(o.listing), what: olds.length > 1 ? 'take an earlier price off sale' : 'take the old price off sale', old: true });
+      for (const o of olds) calls.push({ to: shopFor(o), data: cancelData(o.listing), what: olds.length > 1 ? 'take an earlier price off sale' : 'take the old price off sale', old: true });
       calls.push({ to: SHOP, data: postData(L, sig), what: 'put it on the shelf' });
       // the post, made as a read: a refusal is said before anything is sent (an old listing being called back in the same batch does not change it)
       try { await rpc('eth_call', [{ from: who, to: SHOP, data: postData(L, sig) }, 'latest']); }
@@ -2423,7 +2431,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       } catch { /* the next shelf read shows it */ }
       C.sell = null;
     } catch (e) {
-      if (pending && hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before listing again.`, true);
+      if (pending && hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before listing again.`, true);
       else if (calledBack) say(`${esc(e?.message || 'The new price was not posted.')} The old price is already off sale: press List again to post the new one.`, true);
       else say(esc(e?.message || 'It did not go through.'), true);
     }

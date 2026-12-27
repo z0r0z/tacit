@@ -1,0 +1,471 @@
+#!/usr/bin/env node
+// A private swap inside Starfish beta, end to end on an anvil fork of mainnet, through the real Swap tab: the real page, card and wasm wallet in headless Chrome, the real
+// relay with its swap desk (server/starfish-move.mjs + server/starfish-swap.mjs), and the live TacitV2Calls, SwapRouter02, TacitV2Boxes and TacitBlocksV2 contracts.
+//
+// What is real: the tab and its price line, the wallet's question, the swap's one-time addresses and intent (the wallet's own `swapPrivate`: slot, tight room, Uniswap quote,
+// floor), the hand-over to the relay, the relay's `execute` on the fork, the bought coin at its one-time address, and the page bringing it in by itself: the wallet proves the
+// completion, the relay sends it, and the live boxes contract deposits it into the live core. The same again for a swap whose price goes past its floor: the relay returns the
+// coin that left after the deadline, and the page brings that back in (there the fall in price is played too: written into the Uniswap pool, see section C).
+//
+// What is played: the spend that takes the coin out of the pool. A fork has no leader to land a block, and this wallet holds no notes there, so the wallet's balance is
+// set (the wasm `Wallet.balance`) and the spend itself is stood in for (`__test.setSpender`): the test then puts the exit's coin in the escrow, as the block that lands it
+// would. For the same reason nothing here sees the last step, the block that takes the deposit in: the row is followed up to "waiting for a block". The Starfish node is
+// answered here with the live node's own fee and state, read once; nothing is posted to it.
+//   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/starfish-swap-fork.browser.mjs
+//   ONLY=swap | phone | back | lost   runs one section
+// Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { makeStarfishMove } from '../server/starfish-move.mjs';
+import { withStarfishSwaps, memSwapStore, ANNOUNCE_GAS, SEL } from '../server/starfish-swap.mjs';
+import { answerAsks } from './helpers/ask-sheet.mjs';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
+const DAPP = new URL('../dapp/', import.meta.url).pathname;
+const PORT = 32000 + Math.floor(Math.random() * 900), ANVIL = PORT + 1000, SHOTS = process.env.SHOTS || null, ONLY = process.env.ONLY || '';
+const CHAIN = '0x000000000000001a8f86d612db457d7c0252a282', BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c', CALLS = '0x000000000001d6c63b3b5a3013ab50215c407afb';
+const TOKEN = { 1: null, 3: '0x6b175474e89094c44da98b954eedeac495271d0f', 4: '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' }, SLOT = { 3: '2', 4: '0' }, SYM = { 1: 'ETH', 3: 'DAI', 4: 'wstETH' }, KEY = { 1: 'eth', 3: 'dai', 4: 'wsteth' };
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', SWAP_ROUTER02 = '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45';
+// anvil's published development keys
+const USER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', USER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const ok = (m) => console.log(`ok - ${m}`);
+// the card's own import of the wallet (the same URL gives the same module, so its test hooks reach the wallet the card uses)
+const WALLET_URL = /['"](\/starfish\/wallet\/starfish-v2-wallet\.js\?cb=[0-9a-f]{8})['"]/.exec(readFileSync(join(DAPP, 'starfish/card.js'), 'utf8'))[1];
+
+const anvil = spawn('anvil', ['--fork-url', process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com', '--port', String(ANVIL), '--chain-id', '1', '--silent', '--no-storage-caching', '--auto-impersonate', '--retries', '10'], { stdio: 'ignore' });
+const RPC = `http://127.0.0.1:${ANVIL}`;
+async function rpc(method, params = []) {
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const j = await r.json();
+  if (j.error) throw Object.assign(new Error(j.error.message), { revert: j.error.code === 3 || /revert/i.test(j.error.message || '') });
+  return j.result;
+}
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+const read = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
+const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
+const bal = async (asset, who) => (TOKEN[asset] ? BigInt(await read(TOKEN[asset], '0x70a08231' + word(who))) : BigInt(await rpc('eth_getBalance', [who, 'latest'])));
+const erc = async (token, who) => BigInt(await read(token, '0x70a08231' + word(who)));
+// puts `wei` of the asset at `who`, as the block that lands an exit pays it: a token by its balance slot, ETH by the node
+async function fund(asset, who, wei) {
+  if (!TOKEN[asset]) return rpc('anvil_setBalance', [who, '0x' + wei.toString(16)]);
+  await rpc('anvil_setStorageAt', [TOKEN[asset], cast('index', 'address', who, SLOT[asset]), '0x' + word(wei)]);
+  assert.equal(await bal(asset, who), wei, `${SYM[asset]} balance slot`);
+}
+const head = async () => BigInt(await rpc('eth_blockNumber'));
+const txsOf = async (from, afterBlock) => {
+  const out = [], top = await head();
+  for (let b = afterBlock + 1n; b <= top; b++) for (const t of (await rpc('eth_getBlockByNumber', ['0x' + b.toString(16), true])).transactions) if (t.from.toLowerCase() === from) out.push(t);
+  return out;
+};
+
+let relay = null, skew = 0;   // skew: how far the fork's clock was moved on (the section where a swap's time runs out); the relay and the page follow it
+const nodePosts = [], relayPosts = [], exits = [];
+let liveFee = null, liveState = null;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/starfish-move/')) { if (req.method === 'POST') relayPosts.push(req.url); return relay(req, res); }
+  let file = join(DAPP, decodeURIComponent(new URL(req.url, 'http://local').pathname));
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+  if (!existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  res.end(readFileSync(file));
+}).listen(PORT);
+const BASE = `http://127.0.0.1:${PORT}`;
+const RPC_HOSTS = /^(tacit-node-gw\.onrender\.com|ethereum-rpc\.publicnode\.com|eth\.drpc\.org|1rpc\.io|rpc\.mevblocker\.io|eth-mainnet\.public\.blastapi\.io)$/;
+
+let browser = null, born = 0n;
+// log reads stay on the fork's own blocks: the public node behind it limits them
+const localLogs = (body) => {
+  const j = JSON.parse(body);
+  for (const q of Array.isArray(j) ? j : [j]) {
+    const f = q.method === 'eth_getLogs' && q.params?.[0];
+    if (!f) continue;
+    if (BigInt(f.fromBlock || 0) < born) f.fromBlock = '0x' + born.toString(16);
+    if (/^0x/.test(f.toBlock || '') && BigInt(f.toBlock) < born) f.toBlock = f.fromBlock;
+  }
+  return JSON.stringify(j);
+};
+async function context({ phone = false, width = 390 } = {}) {
+  const ctx = await browser.newContext({ viewport: phone ? { width, height: 844 } : { width: 1280, height: 1000 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
+  await ctx.route('**/*', async (route) => {
+    const req = route.request(), u = new URL(req.url());
+    if (u.hostname === '127.0.0.1') return route.continue();
+    if (RPC_HOSTS.test(u.hostname) && req.method() === 'POST') {
+      const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: localLogs(req.postData()) });
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: await r.text() });
+    }
+    return route.abort();
+  });
+  await ctx.exposeFunction('__ethSign', (hex) => cast('wallet', 'sign', '--private-key', USER_KEY, hex));
+  await ctx.exposeFunction('__ethRpc', async (method, params) => rpc(method, params));
+  await ctx.exposeFunction('__exit', (asset, value, escrow, id) => { exits.push({ asset, value: BigInt(value), escrow: String(escrow).toLowerCase(), id }); });
+  await ctx.exposeFunction('__node', (path, method) => {
+    if (method === 'POST') { nodePosts.push(path); return { id: `0x${String(nodePosts.length).padStart(64, '0')}`, status: 'queued' }; }
+    if (path.startsWith('/fee')) return liveFee;
+    if (path.startsWith('/state')) return liveState;
+    if (path.startsWith('/receipt')) return { status: 'queued' };
+    return {};
+  });
+  await ctx.addInitScript(({ user, ms }) => {
+    if (ms) { const real = Date.now.bind(Date); Date.now = () => real() + ms; }
+    const route = async (url, init = {}) => {
+      const u = new URL(url);
+      const out = await window.__node(u.pathname.replace(/^\/v2-beta/, '') + u.search, init.method || 'GET', init.body || null);
+      return new Response(JSON.stringify(out), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const v2 = { movePollMs: 2500, moveFetch: (url, init) => fetch(new URL(url).pathname, init) };
+    Object.defineProperty(v2, 'routeFetch', { get: () => route, set: () => {} });
+    window.__tacitV2 = v2;
+    window.ethereum = {
+      isMetaMask: true, on() {}, removeListener() {},
+      async request({ method, params }) {
+        if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [user];
+        if (method === 'eth_chainId') return '0x1';
+        if (method === 'personal_sign') return window.__ethSign(params[0]);
+        if (method === 'wallet_switchEthereumChain') return null;
+        return window.__ethRpc(method, params || []);
+      },
+    };
+  }, { user: USER, ms: skew });
+  return ctx;
+}
+async function open(ctx, path) {
+  const page = await ctx.newPage();
+  page.errors = []; page.asks = [];
+  page.on('pageerror', (e) => page.errors.push(String(e)));
+  page.on('dialog', (d) => { page.asks.push(d.message()); d.accept(); });
+  await answerAsks(page, { accept: true, onText: (t) => { page.asks.push(t); } });   // the page asks in its own sheet (ask.js): answered yes, its words kept
+  await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
+  return page;
+}
+const shot = async (page, name) => { if (SHOTS) await page.locator('#sf-card').screenshot({ path: join(SHOTS, `${name}.png`) }); };
+const noOverflow = async (page, what) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), `${what}: horizontal overflow`);
+const txt = (page, sel) => page.locator(sel).innerText().catch(() => '');
+const says = async (page) => `button "${await txt(page, '#sfc-go')}" | say "${await txt(page, '#sfc-say')}" | line "${(await txt(page, '#sfc-line')).replace(/\s+/g, ' ')}" | rows "${(await txt(page, '#sfc-acts')).replace(/\s+/g, ' ')}"`;
+async function until(what, fn, timeout = 240_000, page = null) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${what}${page ? ` | ${await says(page)}` : ''}`);
+    await pause(700);
+  }
+}
+// the deposit the boxes contract made into the core for this one-time address (the core's Deposited log, asset and sender indexed, the refund address in its data)
+async function completed(asset, box, after, timeout = 300_000, page = null) {
+  return until(`the box ${box} is completed`, async () => {
+    const logs = await rpc('eth_getLogs', [{ address: CHAIN, fromBlock: '0x' + after.toString(16), topics: ['0x6d416aa11f7b944874fb73a05959b85779562f9bec1bcfe93dfa8ad5ad743c37', '0x' + word(asset), '0x' + word(BOXES)] }]);
+    const hit = logs.find((l) => l.data.slice(2 + 3 * 64 + 24, 2 + 4 * 64) === box.slice(2).toLowerCase());
+    return hit ? { tx: await rpc('eth_getTransactionByHash', [hit.transactionHash]), units: BigInt('0x' + hit.data.slice(2 + 64, 2 + 128)) } : null;
+  }, timeout, page);
+}
+// The wallet as the card loads it, with a private balance to swap and the spend that takes it out stood in for (see the head of this file).
+async function playWallet(page, shares) {
+  await page.evaluate(async ({ url, shares }) => {
+    const glue = await import('/starfish/wallet/tacit_wallet_v2.js');
+    if (typeof glue.Wallet?.prototype?.balance !== 'function') throw new Error('the wasm wallet has no balance() to stand in for');
+    glue.Wallet.prototype.balance = function (asset) { return BigInt(shares[Number(asset)] || 0); };
+    const wm = await import(url);
+    wm.__test.setSpender(async (wallet, asset, value, escrow, options = {}) => {
+      await options.beforePost?.();   // (the wallet's own order: the intent is handed to the relay before anything is sent)
+      const id = `0x${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+      await window.__exit(Number(asset), String(value), String(escrow), id);
+      options.onStage?.('accepted', { id });
+      return { id, acceptedAt: Date.now(), receipt: null, payload: '0x', pending: { id } };
+    });
+  }, { url: WALLET_URL, shares });
+}
+async function signIn(page, want) {
+  await page.waitForSelector('#sf-card:not([hidden])');
+  for (let i = 0; i < 8 && !want.test(await txt(page, '#sfc-go')); i++) { await page.click('#sfc-go').catch(() => {}); await pause(5000); }
+  assert.match(await txt(page, '#sfc-go'), want, `signed in: ${await says(page)}`);
+  await page.waitForFunction(() => !document.querySelector('#sfc-bal .sfc-load') && !document.getElementById('sfc-bal').hidden, null, { timeout: 180_000 });   // the first scan is done: the balances are figures
+}
+const figure = (s) => Number(String(s).replace(/[^\d.]/g, ''));
+const lineRows = (page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#sfc-line dl > div')].map((d) => [d.querySelector('dt').textContent.trim(), d.querySelector('dd').textContent.trim()])));
+const rowOf = (page) => page.evaluate(() => { const li = [...document.querySelectorAll('#sfc-acts > li')].find((x) => String(x.dataset.key).startsWith('ps:')); return li ? { text: li.innerText.replace(/\s+/g, ' ').trim(), step: li.querySelector('ol [aria-current]')?.textContent || '', bar: li.querySelector('.sfc-prog span')?.textContent || '', left: li.querySelector('.sfc-prog em')?.textContent || '', leg: li.querySelector('.sfc-prog')?.dataset.leg || '', done: !!li.querySelector('.sfc-prog[data-done]') } : null; });
+
+// One swap through the tab: `from` → `to` for `amount` (as typed). Answers what moved.
+async function swapThroughTheTab(page, { from, to, amount, name, back = false, lost = null }) {
+  const relayHad = { from: await bal(from, relay.relay) };
+  // 1. the tab: the coin that leaves, the coin to swap into, the amount, and what it comes to
+  await page.click('[data-tab="swap"]');
+  await page.click(`#sfc-coins [data-asset="${KEY[from]}"]`);
+  if ((await txt(page, '#sfc-ps-name')) !== SYM[to]) { await page.click('#sfc-ps-coin'); await page.click(`#sfc-ps-menu [data-ps="${KEY[to]}"]`); }
+  assert.equal(await txt(page, '#sfc-ps-name'), SYM[to]);
+  assert.equal(await page.locator('#sfc-coins [data-asset="tac"]').isVisible(), false, 'TAC is not offered on the Swap tab');
+  assert.equal(await page.locator(`#sfc-ps-menu [data-ps="${KEY[from]}"]`).evaluate((e) => e.hidden), true, 'a coin is not swapped into itself');
+  await page.fill('#sfc-amt', amount);
+  await until('the price line', async () => /private/.test((await lineRows(page))['You get'] || ''), 60_000, page);
+  const line = await lineRows(page);
+  assert.match(line['You get'], new RegExp(`^\\u2248 [\\d,.]+ ${SYM[to]} private$`));
+  assert.match(line['At least'], new RegExp(`^[\\d,.]+ ${SYM[to]}$`));
+  assert.match(line.Fees, new RegExp(`^\\u2248 [\\d.]+ ${SYM[from]} \\+ [\\d.]+ ${SYM[to]}$`));
+  assert.equal(line['Arrives in'], 'about 25 minutes');
+  assert.ok(figure(line['At least']) < figure(line['You get']) && figure(line['At least']) > figure(line['You get']) * 0.98, `the floor is just under the estimate: ${line['At least']} vs ${line['You get']}`);
+  assert.equal(await txt(page, '#sfc-go'), `Swap to ${SYM[to]}`);
+  assert.equal(await page.locator('#sfc-to-row').isVisible(), false, 'no recipient is asked for');
+  await shot(page, `${name}-1-price`);
+  await noOverflow(page, `${name} price`);
+
+  // 2. one press and one yes: the wallet builds the swap, the relay takes it, and the coin "leaves"
+  const exitsBefore = exits.length, asksBefore = page.asks.length, block = await head();
+  await page.click('#sfc-go');
+  await until('the swap is started', async () => /Swap started/.test(await txt(page, '#sfc-say')) || (exits.length > exitsBefore && null), 240_000, page);
+  const asked = page.asks.slice(asksBefore);
+  assert.equal(asked.length, 1, `one question: ${JSON.stringify(asked)}`);
+  assert.match(asked[0], new RegExp(`^Swap [\\d,.]+ ${SYM[from]} to ${SYM[to]}\\n`));
+  assert.match(asked[0], /No account of yours is in it/);
+  assert.match(asked[0], new RegExp(`You get about [\\d,.]+ ${SYM[to]} in your private balance, and at least [\\d,.]+ ${SYM[to]}\\.`));
+  assert.equal(exits.length, exitsBefore + 1, 'one spend was made');
+  const exit = exits.at(-1);
+  assert.equal(exit.asset, from);
+  assert.match(await txt(page, '#sfc-say'), new RegExp(`your ${SYM[to]} arrives in about 25 minutes`));
+  assert.equal(await page.inputValue('#sfc-amt'), '', 'the form is free again');
+  // the relay holds the swap, handed over before the spend
+  const job = [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow);
+  assert.ok(job, 'the relay holds the swap');
+  const intent = job.intent, toBox = intent.to.toLowerCase(), fromBox = intent.refund.toLowerCase();
+  assert.equal(String(intent.canceller).toLowerCase(), relay.relay, 'the relay may cancel a swap that came up short');
+  assert.ok(BigInt(intent.bounty) > 0n && BigInt(intent.bounty) < BigInt(intent.amount) / 20n, 'a bounty in the coin that leaves, a small part of it');
+  assert.ok(![toBox, fromBox, exit.escrow].includes(USER), 'none of the swap addresses is the connected account');
+  assert.ok(!JSON.stringify(intent).toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in the intent');
+  // what the intent asks of the escrow is just under what the typed amount pays out (the 0.1% exit fee, and a few units of room): not half a percent under it
+  const typedWei = BigInt(Math.round(Number(amount) * 1e8)) * 10n ** 10n, asks = BigInt(intent.amount);
+  assert.ok(asks < typedWei * 999n / 1000n + 10n ** 12n && asks > typedWei * 9985n / 10000n, `the intent asks for ${asks} of ${typedWei} typed`);
+  let row = await until('the swap has its row', async () => rowOf(page), 30_000, page);
+  assert.equal(row.step, 'Leaving'); assert.equal(row.leg, 'leaving');
+  assert.match(row.text, new RegExp(`^Swap [\\d,.]+ ${SYM[from]} \\u2192 \\u2248 [\\d,.]+ ${SYM[to]}`));
+  assert.match(row.left, /^~\d+ min$/);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#sfc-acts > li').length), await page.evaluate(() => document.querySelectorAll('#sfc-acts > li[data-key^="ps:"]').length), 'the swap is one row');
+  await shot(page, `${name}-2-leaving`);
+  assert.equal(await bal(to, toBox), 0n); assert.equal(await bal(from, fromBox), 0n);
+
+  // (a browser that loses what it kept while the coin is leaving: see section D)
+  if (lost) await lost({ page, exit, intent });
+
+  // 3. the block that lands the exit pays the escrow (played), a few units over what the intent asks, as a rate that rose a little does
+  const spare = 4n * 10n ** 10n;
+  if (back) await back.before({ from, to, intent });
+  await fund(from, exit.escrow, asks + spare);
+  if (back) return back.after({ page, from, to, exit, intent, toBox, fromBox, asks, spare, block, name, relayHad });
+
+  // 4. the relay runs the swap: the bought coin is at its one-time address, the bounty is the relay's
+  await until('the relay runs the swap', async () => BigInt(await read(CALLS, '0xabbdf9af' + word(exit.escrow))) !== 0n, 120_000, page);
+  const bought = await bal(to, toBox);
+  assert.ok(bought > 0n, 'the bought coin is at its one-time address');
+  assert.ok(Number(bought) / 1e18 >= figure(line['At least']), `at least the floor the line showed: ${Number(bought) / 1e18} vs ${line['At least']}`);
+  const run = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS && t.input.slice(2, 10) === SEL.execute);
+  assert.ok(run, 'the relay sent the run');
+  assert.ok(!run.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in the run');
+  if (from !== 1) assert.equal(await bal(from, relay.relay) - relayHad.from, BigInt(intent.bounty), 'the relay was paid the bounty');
+  assert.equal(await bal(from, exit.escrow), 0n, 'nothing of the exit is left in the escrow');
+  assert.equal(await erc(WETH, exit.escrow), 0n); assert.equal(await erc(WETH, SWAP_ROUTER02), 0n);
+  assert.equal(await bal(from, fromBox), spare, 'what the swap left of the exit is at the other one-time address');
+
+  // 5. the page brings it in by itself: proven in the page, sent by the relay, deposited by the live boxes contract into the live core
+  const done = await completed(to, toBox, block, 420_000, page);
+  assert.equal(done.tx.from.toLowerCase(), relay.relay, 'the relay sent the completion');
+  assert.equal(done.tx.to.toLowerCase(), BOXES);
+  assert.ok(!done.tx.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in the completion');
+  const left = await bal(to, toBox);
+  assert.ok(done.units * 10n ** 10n <= bought && done.units * 10n ** 10n > bought * 97n / 100n, `the deposit is what was bought, less the relay's tip: ${done.units} units of ${bought} wei`);
+  assert.ok(left < 10n ** 10n, `the one-time address is empty but for less than a unit: ${left}`);
+  row = await until('the row says a block is awaited', async () => { const r = await rowOf(page); return r?.leg === 'landing' ? r : null; }, 90_000, page);
+  assert.equal(row.step, 'Arriving');
+  assert.equal(row.bar, `Waiting for a block to take your ${SYM[to]} in`);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#sfc-acts > li').length), await page.evaluate(() => document.querySelectorAll('#sfc-acts > li[data-key^="ps:"]').length), 'still one row: the deposit that brings it in has none of its own');
+  assert.match(await txt(page, `#sfc-bal [data-bal="${to}"]`), /arriving/, 'the bought coin counts as arriving in the balance');
+  await shot(page, `${name}-3-landing`);
+  await noOverflow(page, `${name} landing`);
+  assert.deepEqual(page.asks.slice(asksBefore).length, 1, 'nothing more was asked');
+  return { bought, units: done.units, line, intent };
+}
+
+try {
+  for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch (e) { if (i > 60) throw e; await pause(1000); } }
+  born = await head();
+  // the live node's own fee and state, read once: what the page would be told (pools, shares, fees), for the block the fork is at
+  [liveFee, liveState] = await Promise.all(['fee', 'state'].map(async (p) => (await fetch(`https://api.tacit.finance/v2-beta/${p}`, { signal: AbortSignal.timeout(20_000) })).json()));
+  assert.ok(liveFee?.assets?.length >= 4, 'the live node answered its fees');
+  const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC };   // (the private endpoints are the fork here: nothing is sent anywhere else)
+  const clock = () => Date.now() + skew;
+  relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
+  assert.ok(relay.swaps, 'the relay runs swaps');
+  await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
+  await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
+  const userNonce = BigInt(await rpc('eth_getTransactionCount', [USER, 'latest']));
+  browser = await chromium.launch({ channel: 'chrome' });
+  // a private balance to swap from: 20,000 DAI, 5 ETH and 5 wstETH, in the pool's shares
+  const SHARES = { 1: '500000000', 3: '2000000000000', 4: '500000000' };
+  let ctx, page;
+
+  if (!ONLY || ONLY === 'swap') {
+    // A. desktop: DAI to ETH, the whole way
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=swap&asset=dai');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Swap to ETH$/);
+    assert.equal(await page.locator('#sfc-tabs [data-tab="swap"]').getAttribute('aria-selected'), 'true', 'a link opens the Swap tab');
+    const spendsBefore = nodePosts.length;
+    const a = await swapThroughTheTab(page, { from: 3, to: 1, amount: '1500', name: 'desktop-dai-eth' });
+    assert.equal(nodePosts.length, spendsBefore + 1, 'the node was told of one spend: the deposit that brings the ETH in');
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    ok(`DAI to ETH through the Swap tab: 1,500 DAI bought ${Number(a.bought) / 1e18} ETH (line: ${a.line['You get']}, at least ${a.line['At least']}, fees ${a.line.Fees}); the relay ran it and the page brought ${Number(a.units) / 1e8} ETH into the live core by itself`);
+
+    // a reload in the middle: the row is found again from what the wallet keeps, where it was
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await playWallet(page, SHARES);
+    await signIn(page, /^(Deposit|Swap to \w+)$/);
+    const again = await until('the row is back after a reload', async () => { const r = await rowOf(page); return r?.leg === 'landing' ? r : null; }, 120_000, page);
+    assert.equal(again.step, 'Arriving');
+    assert.equal(relayPosts.filter((p) => p === '/starfish-move/complete').length, 1, 'the completion was not made twice');
+    ok('after a reload the swap is one row again, where it was, and nothing is sent twice');
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+  }
+
+  if (!ONLY || ONLY === 'phone') {
+    // B. a phone: wstETH to ETH, and the five tabs fit
+    for (const width of [350, 390]) {
+      ctx = await context({ phone: true, width });
+      page = await open(ctx, '/starfish/?tab=swap&asset=wsteth');
+      await page.waitForSelector('#sf-card:not([hidden])');
+      await noOverflow(page, `phone ${width}`);
+      const tabs = await page.evaluate(() => [...document.querySelectorAll('#sfc-tabs button')].map((b) => ({ name: b.textContent, fits: b.scrollWidth <= b.clientWidth + 1, w: b.clientWidth })));
+      assert.deepEqual(tabs.map((t) => t.name), ['Deposit', 'Send', 'Swap', 'Withdraw', 'Receive']);
+      assert.ok(tabs.every((t) => t.fits), `every tab's word fits at ${width}px: ${JSON.stringify(tabs)}`);
+      if (SHOTS) await page.locator('#sf-card').screenshot({ path: join(SHOTS, `phone-${width}-tabs.png`) });
+      if (width !== 390) { await ctx.close(); continue; }
+      await playWallet(page, SHARES);
+      await signIn(page, /^Swap to ETH$/);
+      const b = await swapThroughTheTab(page, { from: 4, to: 1, amount: '0.5', name: 'phone-wsteth-eth' });
+      ok(`wstETH to ETH on a phone: 0.5 wstETH bought ${Number(b.bought) / 1e18} ETH (line: ${b.line['You get']}, at least ${b.line['At least']}); brought in by itself, ${Number(b.units) / 1e8} ETH`);
+      assert.deepEqual(page.errors, []);
+      await ctx.close();
+    }
+    ok('the five tabs fit a 350 px and a 390 px phone with no sideways scroll');
+  }
+
+  if (!ONLY || ONLY === 'back') {
+    // C. a swap whose price goes past its floor (ETH to DAI, held to 1%): it does not run, the relay returns the ETH after the deadline, and the page brings it back in
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=swap&asset=eth');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Swap to DAI$/);
+    const r = await swapThroughTheTab(page, {
+      from: 1, to: 3, amount: '1', name: 'desktop-eth-dai-back',
+      back: {
+        // Before the exit lands, ETH falls 2.5% against the dollar. The move is played by writing the new price into the WETH/USDC pool the route goes through (its
+        // `slot0`: the square-root price and the tick that goes with it): a sale large enough to move that pool reads too much of it through a fork to finish in a test.
+        // What refuses the swap afterwards is the real router, on its own floor.
+        before: async ({ intent }) => {
+          const call = intent.calls[0].data, floor = BigInt('0x' + call.slice(10 + 64 * 4, 10 + 64 * 5)), dx = BigInt('0x' + call.slice(10 + 64 * 3, 10 + 64 * 4));
+          const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', path = WETH.slice(2) + '0001f4' + USDC.slice(2) + '000064' + TOKEN[3].slice(2);
+          const quoted = async () => BigInt('0x' + (await read('0x61fFE014bA17989E743c5F6cB21bF9697530B21e', '0xcdca1753' + word(64) + word(dx) + word(path.length / 2) + path.padEnd(Math.ceil(path.length / 64) * 64, '0'))).slice(2, 66));
+          const first = await quoted();
+          assert.ok(first >= floor, `the swap would run before the price moves: ${first} against a floor of ${floor}`);
+          const pool = '0x' + (await read('0x1F98431c8aD98523631AE4a59f267346ea31F984', '0x1698ee82' + word(USDC) + word(WETH) + word(500))).slice(26);
+          const slot0 = BigInt(await rpc('eth_getStorageAt', [pool, '0x0', 'latest'])), M160 = (1n << 160n) - 1n, M24 = (1n << 24n) - 1n;
+          // (USDC is token0: the pool's price is WETH for a USDC, which rises as ETH falls)
+          const sqrt = (slot0 & M160) * 10125n / 10000n, tick = BigInt.asIntN(24, (slot0 >> 160n) & M24) + 249n;
+          await rpc('anvil_setStorageAt', [pool, '0x0', '0x' + word((slot0 & ~(M160 | (M24 << 160n))) | sqrt | (BigInt.asUintN(24, tick) << 160n))]);
+          const now = await quoted();
+          assert.ok(now < floor && now > floor * 95n / 100n, `the swap would now buy ${now}, a little under its floor of ${floor}`);
+          console.log(`  the price moved: the swap would now buy ${Number(now) / 1e18} DAI, under its floor of ${Number(floor) / 1e18} (it was ${Number(first) / 1e18})`);
+        },
+        after: async ({ page, from, to, exit, intent, fromBox, toBox, asks, spare, block, name }) => {
+          // the relay tries, the price is past the floor, and the row says so calmly, with when it comes back
+          let row = await until('the row says the price is awaited', async () => { const r = await rowOf(page); return /Waiting for the price/.test(r?.bar || '') ? r : null; }, 180_000, page);
+          assert.equal(row.step, 'Swapping');
+          assert.match(row.text, /The price moved past your minimum\. The swap runs as soon as it comes back\. If it has not by \d{1,2}[:.]\d{2}/);
+          assert.equal(BigInt(await read(CALLS, '0xabbdf9af' + word(exit.escrow))), 0n, 'the swap did not run');
+          assert.equal(await bal(from, exit.escrow), asks + spare, 'the ETH is still in its escrow');
+          // the relay published the swap (`announce`, which moves nothing) and sent no run: a run would revert at this price
+          const relaySent = await txsOf(relay.relay, block);
+          for (const t of relaySent) assert.equal((await rpc('eth_getTransactionReceipt', [t.hash])).status, '0x1', 'nothing the relay sent reverted');
+          assert.deepEqual(relaySent.map((t) => t.input.slice(2, 10)).filter((x) => x !== SEL.announce), [], 'the relay sent nothing but the publication: no run that would revert');
+          assert.ok(relaySent.length <= 1, 'the swap is published once');
+          await shot(page, `${name}-3-price`);
+          // the deadline passes (two hours): the fork's clock, the relay's and the page's all move on
+          const ms = (2 * 3600 + 120) * 1000;
+          await rpc('evm_increaseTime', [ms / 1000]); await rpc('evm_mine', []);
+          skew += ms;
+          await page.evaluate((add) => { const was = Date.now.bind(Date); Date.now = () => was() + add; }, ms);
+          await until('the relay returns the ETH', async () => (await bal(from, fromBox)) > 0n, 180_000, page);
+          const back = await bal(from, fromBox);
+          assert.equal(back, asks + spare, 'all of it came back to the one-time address of the coin that left (the return is free)');
+          assert.equal(await bal(to, toBox), 0n, 'nothing was bought');
+          const ret = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS && t.input.slice(2, 10) === SEL.refund);
+          assert.ok(ret && ret.input.startsWith('0xa3aa3c40'), 'the relay sent the refund');
+          // and the page brings it back in by itself
+          const done = await completed(from, fromBox, block, 420_000, page);
+          assert.equal(done.tx.from.toLowerCase(), relay.relay);
+          assert.ok(done.units * 10n ** 10n <= back && done.units * 10n ** 10n > back * 97n / 100n, 'the ETH that left is deposited again, less the relay\'s tip');
+          row = await until('the row says it is coming back', async () => { const r = await rowOf(page); return r?.leg === 'back-landing' ? r : null; }, 90_000, page);
+          assert.equal(row.step, 'Coming back');
+          assert.equal(row.bar, 'Waiting for a block to take your ETH back in');
+          await shot(page, `${name}-4-back`);
+          return { back, units: done.units, intent };
+        },
+      },
+    });
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    ok(`a swap whose price went past its floor did not run: after its two hours the relay returned ${Number(r.back) / 1e18} ETH for free and the page brought ${Number(r.units) / 1e8} ETH back in by itself`);
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+  }
+
+  if (!ONLY || ONLY === 'lost') {
+    // D. the browser loses everything it kept while the coin is leaving (DAI to wstETH). The relay published the swap on Ethereum when it took it; "Find a swap that
+    // did not arrive" finds it again from that and the wallet's keys alone, and it goes on to its end as if nothing had happened.
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=swap&asset=dai');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Swap to ETH$/);
+    let announceGas = 0n;
+    const r = await swapThroughTheTab(page, {
+      from: 3, to: 4, amount: '1200', name: 'desktop-dai-wsteth-lost',
+      lost: async ({ page, exit }) => {
+        const said = await until('the relay published the swap on Ethereum', async () => (await rpc('eth_getLogs', [{ address: CALLS, fromBlock: '0x' + born.toString(16), toBlock: 'latest', topics: ['0x29802826b60e7aa4419bb439d68eacfa5e2f74bb202d97fd6760f43706669481', '0x' + word(exit.escrow)] }]))[0] || null, 120_000, page);
+        const tx = await rpc('eth_getTransactionByHash', [said.transactionHash]);
+        assert.equal(tx.from.toLowerCase(), relay.relay, 'the relay published it');
+        assert.ok(!tx.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in what was published');
+        announceGas = BigInt((await rpc('eth_getTransactionReceipt', [said.transactionHash])).gasUsed);
+        assert.ok(announceGas <= ANNOUNCE_GAS, `publishing took ${announceGas} gas, within the ${ANNOUNCE_GAS} the quote allows for it`);
+        // everything the browser kept of the swap is gone
+        const wiped = await page.evaluate(() => { let n = 0; for (const k of Object.keys(localStorage)) if (/^tacit-v2-(intents|swap-next):/.test(k)) { localStorage.removeItem(k); n++; } return n; });
+        assert.ok(wiped >= 1, 'the kept swap was in this browser\'s storage');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await playWallet(page, SHARES);
+        await signIn(page, /^(Deposit|Swap to \w+)$/);
+        await page.click('[data-tab="swap"]');
+        await pause(9000);
+        assert.ok(!(await rowOf(page)), 'nothing is shown: this browser kept nothing of it');
+        await page.click('[data-swap-tool="psfind"]');
+        await until('the swap is found again', async () => /still on the way/.test(await txt(page, '#sfc-say')) || null, 240_000, page);
+        const row = await until('its row is back', async () => rowOf(page), 30_000, page);
+        assert.equal(row.leg, 'leaving'); assert.equal(row.step, 'Leaving');
+        assert.match(row.text, /^Swap [\d,.]+ DAI \u2192 /);
+        await shot(page, 'desktop-dai-wsteth-lost-found');
+      },
+    });
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    ok(`a browser that lost its records found the swap again from Ethereum and the keys (the relay had published it, ${announceGas} gas): 1,200 DAI bought ${Number(r.bought) / 1e18} wstETH and the page brought ${Number(r.units) / 1e8} wstETH in by itself`);
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+  }
+
+  console.log(`all passed. Starfish node POSTs answered locally: ${nodePosts.length}; none left this machine.`);
+} finally {
+  await browser?.close().catch(() => {});
+  relay?.swaps?.stop?.();
+  anvil.kill();
+  server.close();
+}

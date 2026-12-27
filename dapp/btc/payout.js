@@ -44,9 +44,11 @@ export function makePayout({ getUx }) {
   const account = () => (acct ||= makeEvmAccount({ secp, keccak256: keccak_256, sha256 }));
   const tacitAddress = (priv) => checksummed(account().deriveEvmAccount(Uint8Array.from(priv), 'mainnet').address);
 
+  // (an amount no note equals is taken out of a larger one, which costs the relay more: the amounts are known once `largest` has read them)
+  let amounts = null;
   async function quote(units) {
     const ux = await getUx(), v = BigInt(units);
-    const minFee = await ux.quoteOpFee('cETH', 'unwrap');
+    const minFee = await ux.quoteOpFee('cETH', !amounts || amounts.includes(v) ? 'unwrap' : 'sendunwrap');
     const { fee, net } = ux.quoteUnwrapFee(v, 'cETH', { minFee });
     return { fee: BigInt(fee), net: BigInt(net) };
   }
@@ -80,6 +82,7 @@ export function makePayout({ getUx }) {
   async function largest(key) {
     const ux = await getUx();
     const { byAsset } = await ux.balance(Uint8Array.from(key.priv), { bridge: false, cbtc: false });
+    amounts = ethNotes(byAsset).map((n) => BigInt(n.value));
     return ethNotes(byAsset).reduce((m, n) => (BigInt(n.value) > m ? BigInt(n.value) : m), 0n);
   }
 

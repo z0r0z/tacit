@@ -136,6 +136,14 @@ test('volumeOf reads deposit and exit amounts per asset and leaves out a record 
   assert.deepEqual(C.volumeOf({}).in, [0n, 0n, 0n, 0n]);
 });
 
+test('a landing scan reads the newest blocks again, and goes back for a height it missed', () => {
+  const at = (...hs) => new Map(hs.map((h) => [h, { height: h, block: 1000 + h * 100 }]));
+  assert.equal(C.scanFrom(new Map(), 999, 1000), 1000);                 // nothing read yet: from the start
+  assert.equal(C.scanFrom(at(1, 2, 3), 2000, 1000), 1937);              // the last 64 blocks once more
+  assert.equal(C.scanFrom(at(1, 2, 4, 5), 9000, 1000), 1200);           // 3 is missing: from the landing before it
+  assert.equal(C.scanFrom(at(7, 8), 9000, 1000), 8937);                 // a record that does not begin at 1 is not a gap
+  assert.equal(C.scanFrom(at(1), 1010, 1000), 1000);                    // never before the start
+});
 test('the deposit count under the card is the tracker\'s: announced only when every landed block is read and checked, and the same number as its deposits tile', async () => {
   // three real folded blocks (2, 0 and 3 deposits), then what the tracker would put on its element and the card read back
   const pvs = [pubWords({ 10: 0n, 12: 1000n }), pubWords({ 10: 0n, 12: 2000n }), pubWords({ 10: 0n, 12: 3000n })], L = [lists(1, 2, 0), lists(1, 0, 0), lists(1, 3, 0)];

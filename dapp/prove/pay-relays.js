@@ -44,23 +44,23 @@ export function startPayRelays(ctx, { forwarders = [], fetchImpl = globalThis.fe
   async function load() {
     const [entries, min, delay] = await Promise.all([readEntries({ call: raw }), call(calls.minStake()).then(BigInt), call(calls.unstakeDelay()).then(BigInt)]);
     const t = now();
-    const rows = entries.map((e) => ({ ...e, state: stateOf(e, { now: t, minStake: min }), route: 'unknown' }));
+    const rows = entries.map((e) => ({ ...e, state: stateOf(e, { now: t, minStake: min }), route: null }));
     model = { rows, min, delay: Number(delay), at: t };
     paint();
     // the route check is slower than the chain read: filled in as each answers
     let i = 0;
-    await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => { while (i < rows.length) { const r = rows[i++]; if (r.state === 'listed') { r.route = await routeOf(r); paint(); } } }));
+    await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => { while (i < rows.length) { const r = rows[i++]; if (r.state === 'listed') { r.route = await routeOf(r); paintList(); } } }));
   }
 
   const who = (a) => `<span class="who">${face(a)}${esc(short(a))}</span>`;
-  function paint() {
-    if (!model) return;
+  function paint() { if (!model) return; paintList(); paintMine(); }
+  // the list alone: the owner's own rows hold fields being typed in, so a route answering does not redraw them
+  function paintList() {
     const { rows } = model;
     box.innerHTML = rows.length
-      ? rows.map((e) => `<div class="kv"><span>${who(e.relayer)}</span><b>${esc(tacText(e.stake))} TAC · ${esc(e.state === 'leaving' ? `leaving, ready ${day(e.exitAt)}` : STATE_TEXT[e.state])}${e.state === 'listed' ? `<small>${e.route === 'yes' ? 'reached through the private route' : e.route === 'no' ? 'no private route key: wallets cannot use it' : 'private route: checking…'}</small>` : ''}</b></div>`).join('')
+      ? rows.map((e) => `<div class="kv"><span>${who(e.relayer)}</span><b>${esc(tacText(e.stake))} TAC · ${esc(e.state === 'leaving' ? `leaving, ready ${day(e.exitAt)}` : STATE_TEXT[e.state])}${e.state === 'listed' ? `<small>${e.route === 'yes' ? 'reached through the private route' : e.route === 'no' ? 'no private route key: wallets cannot use it' : e.route === 'unknown' ? 'private route: could not be checked' : 'private route: checking…'}</small>` : ''}</b></div>`).join('')
       : '<p class="plan">No relay is listed yet.</p>';
     box.insertAdjacentHTML?.('beforeend', `<div class="kv"><span>To list one</span><b>${esc(tacText(model.min))} TAC, ${Math.round(model.delay / 86400)}-day wait to leave</b></div>`);
-    paintMine();
   }
 
   // the command to run one: no owner named, so the command makes a fresh address to hold the stake (an owner is public on chain: a connected wallet is not made it)

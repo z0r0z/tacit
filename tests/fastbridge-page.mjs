@@ -100,7 +100,9 @@ const WEB = `http://127.0.0.1:${web.address().port}`;
 
 // a provider, the real LP service of the machine tests
 const { w } = httpWorld();
-const lp = await serve(w, { config: configFor(w, { quote: { feeBps: 30, flatFee: 200 } }), origins: ['*'] });
+// (it trades TAC for TAC: the page lists no provider of another pair)
+const TAC_ID = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
+const lp = await serve(w, { config: configFor(w, { quote: { btcAsset: TAC_ID, evmAsset: '0x' + TAC_ID, feeBps: 30, flatFee: 200 } }), origins: ['*'] });
 const claimPub = bytesToHex(w.lW.wallet.pub);
 
 
@@ -111,7 +113,7 @@ await new Promise((r) => boardServer.listen(0, '127.0.0.1', r));
 const BOARD = `http://127.0.0.1:${boardServer.address().port}`;
 {
   const priv = new Uint8Array(32).fill(9), keys = gatewayOf(priv);
-  const info = { btcAsset: bytesToHex(new Uint8Array(32).fill(0xf0)), evmAsset: bytesToHex(new Uint8Array(32).fill(0xf0)), minAmount: '1000000000', maxAmount: '50000000000', available: '20000000000', feeBps: 50, flatFee: '0', csvBlocks: 144, evmWindowSecs: 14400 };
+  const info = { btcAsset: TAC_ID, evmAsset: TAC_ID, minAmount: '1000000000', maxAmount: '50000000000', available: '20000000000', feeBps: 50, flatFee: '0', csvBlocks: 144, evmWindowSecs: 14400 };
   await makeAdPublisher({ board, handle: async () => ({ status: 200, body: info }), claimPriv: priv, claimPub: bytesToHex(secp.getPublicKey(priv, true)), keys, name: 'Board provider', everySecs: 60 }).publish();
 }
 let n = 0, fails = 0;
@@ -125,9 +127,11 @@ async function visit(path, { entry = null, seed = null } = {}) {
   if (entry) await page.route(/\/fast\/app\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: entry }));
   const bad = [];
   page.on('pageerror', (e) => bad.push(`page error: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') bad.push(`console: ${m.text()}`); });
-  page.on('requestfailed', (r) => bad.push(`request failed: ${r.url()} ${r.failure()?.errorText}`));
-  page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
+  // every provider is asked for the other direction's terms (fast/discover.js), and one that sells only one way, as this one does, answers 404: not a fault
+  const oneWay = (url) => url === `${lp.base}/reverse/info`;
+  page.on('console', (m) => { if (m.type() === 'error' && !oneWay(m.location().url)) bad.push(`console: ${m.text()}`); });
+  page.on('requestfailed', (r) => { if (!oneWay(r.url())) bad.push(`request failed: ${r.url()} ${r.failure()?.errorText}`); });
+  page.on('response', (r) => { if (r.status() >= 400 && !oneWay(r.url())) bad.push(`${r.status()} ${r.url()}`); });
   await page.goto(WEB + path, { waitUntil: 'networkidle' });
   return { page, bad, shot: async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); } };
 }
@@ -197,7 +201,7 @@ try {
   {
     const { page, bad } = await visit(`/fast/?board=${encodeURIComponent(BOARD)}`);
     await page.waitForFunction(() => /fee/.test(document.getElementById('fx-lp')?.textContent || ''), null, { timeout: 15000 });
-    ok(/Board provider/.test(await text(page, '#fx-lp')) && /0\.50%/.test(await text(page, '#fx-lp')) && /to 200 TAC now/.test(await text(page, '#fx-lp')), `the provider on the board is listed (${await text(page, '#fx-lp')})`);
+    ok(/^Provider [0-9a-f]{12}/.test(await text(page, '#fx-lp')) && /0\.50%/.test(await text(page, '#fx-lp')) && /to 200 TAC now/.test(await text(page, '#fx-lp')), `the provider on the board is listed, by its key and not the name it gives itself (${await text(page, '#fx-lp')})`);
     ok(!(await page.$eval('#fx-go', (e) => e.hidden)), 'the page offers to open the wallet');
     ok(bad.length === 0, `no errors (${bad.join(' | ')})`);
     await page.context().close();
@@ -209,7 +213,7 @@ try {
     await page.click('#fx-go');
     await page.waitForFunction(() => !document.getElementById('fx-form').hidden && /on Bitcoin/.test(document.getElementById('fx-bal').textContent), null, { timeout: 5000 });
     ok(/12,345\.5 TAC on Bitcoin/.test(await text(page, '#fx-bal')), `the TAC on Bitcoin is shown (${await text(page, '#fx-bal')})`);
-    ok(/2 providers online/.test(await text(page, '#fx-lp')) && /from 0\.20%/.test(await text(page, '#fx-lp')), `two providers are summed up (${await text(page, '#fx-lp')})`);
+    ok(/2 providers online/.test(await text(page, '#fx-lp')) && /cheapest 0\.20%/.test(await text(page, '#fx-lp')), `two providers are summed up (${await text(page, '#fx-lp')})`);
     ok((await text(page, '#fx-go')) === 'Bridge' && await page.$eval('#fx-go', (e) => e.disabled), 'the button reads Bridge and waits for an amount');
     ok(await page.$eval('#fx-list', (e) => !e.hidden) && (await page.$$('#fx-list .fx-rec')).length === 4, 'the bridges under way are listed');
     await page.fill('#fx-amt', '5');

@@ -6,7 +6,7 @@ import { readSpot, readPrecision } from '/trade/farm-read.js?cb=e6c499d7';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
   forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
-import { mountCards } from '/shop/cards-app.js?cb=4d2b496f';
+import { mountCards } from '/shop/cards-app.js?cb=92e10bc2';
 let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -198,7 +198,7 @@ async function buy(id) {
     if (r.status !== '0x1') { say(`It did not go through, and nothing was taken.${txLink(hash)}`, true); return; }
     finishBuy({ hash, id, row, to, who });
   } catch (e) {
-    if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
+    if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
     else say(esc(e?.message || 'It did not go through.'), true);
   } finally { S.busy = null; render(); renderAfter(); readShelf(); readBalance(); }
 }
@@ -304,7 +304,7 @@ async function zapBuy(id) {
     if (r.status !== '0x1') { say(`It did not go through, and nothing was taken.${txLink(hash)}`, true); return; }
     finishBuy({ hash, id, row, to, who });
   } catch (e) {
-    if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
+    if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before buying again.`, true);
     else say(esc(e?.message || 'It did not go through.'), true);
   } finally { S.busy = null; render(); renderAfter(); readShelf(); readBalance(); }
 }
@@ -349,7 +349,7 @@ async function useDeploy() {
     U.tokens = U.tokens.filter((t) => t.id !== id); U.sel = '';
     if (S.done?.id === id) { S.done = null; renderAfter(); }
   } catch (e) {
-    if (hash) set(`Sent, not confirmed yet.${txLink(hash)} Check it there before trying again.`, true);
+    if (hash && !e?.replaced) set(`Sent, not confirmed yet.${txLink(hash)} Check it there before trying again.`, true);
     else set(esc(e?.message || 'It did not go through.'), true);
   } finally { U.busy = false; renderUse(); }
 }

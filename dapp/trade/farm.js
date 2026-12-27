@@ -88,8 +88,9 @@ export function mountFarm(host, ctx) {
     const who = W.account;
     F.lp = (await readLpS2()) || F.lp;
     if (who && F.mineFor !== who) {
-      F.mine = await fetch(`${POINTS_S2}/lp?address=${who}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).then((j) => j?.mine || null).catch(() => null);
-      F.mineFor = who;
+      const j = await fetch(`${POINTS_S2}/lp?address=${who}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (W.account !== who) return;
+      F.mine = j?.mine || null; F.mineFor = j ? who : null;      // (unread: asked again at the next look)
     }
     if (!who) { F.mine = null; F.mineFor = null; }
   }
@@ -116,7 +117,7 @@ export function mountFarm(host, ctx) {
   function renderPos() {
     const x = F.x, el = $('#fm-pos');
     if (!x || !W.account || x.who !== W.account || !(x.lp > 0n || x.oldStaked > 0n || x.oldEarned > 0n)) { posKey = ''; el.hidden = true; el.innerHTML = ''; return; }
-    const m = F.mine, key = [x.who, x.lp, x.supply, x.r0, x.r1, x.oldStaked, x.oldEarned, F.wdOpen, F.outPct, m?.daysCredited, m?.creditedWei, F.lp?.terms?.dailyWei, ethUsd()].join('|');
+    const m = F.mine, key = [x.who, x.lp, x.supply, x.r0, x.r1, x.oldStaked, x.oldEarned, F.wdOpen, F.outPct, m?.daysCredited, m?.creditedWei, F.mineFor, F.lp?.terms?.dailyWei, ethUsd()].join('|');
     if (key === posKey && !el.hidden) return;
     posKey = key; el.hidden = false;
     const mine = x.supply ? { eth: x.lp * x.r0 / x.supply, tac: x.lp * x.r1 / x.supply } : { eth: 0n, tac: 0n };
@@ -128,7 +129,7 @@ export function mountFarm(host, ctx) {
       <div class="kv"><span>Worth</span><b>${worthUsd ? `about ${worthUsd} · ` : ''}${share(x.lp, x.supply)} of the pool</b></div>
       <div class="kv"><span>Earning</span><b>${per != null ? `about ${amt(wad(per), 2)} TAC a day${tacUsd(wad(per)) ? ` · ${tacUsd(wad(per))}` : ''}` : '—'}</b></div>
       <div class="kv"><span>Time as a provider</span><b>${esc(daysTxt)}</b></div>
-      <div class="kv"><span>Points earned</span><b>${m?.creditedWei && BigInt(m.creditedWei) > 0n ? `${amt(BigInt(m.creditedWei), 2)} TAC` : '0 TAC'}</b></div>
+      <div class="kv"><span>Points earned</span><b>${m?.creditedWei && BigInt(m.creditedWei) > 0n ? `${amt(BigInt(m.creditedWei), 2)} TAC` : F.mineFor ? '0 TAC' : '—'}</b></div>
       <details class="wd" id="fm-wd"${F.wdOpen ? ' open' : ''}><summary>Withdraw</summary>
       <div class="fm-out"><div class="seg" id="fm-pct" role="group" aria-label="How much">${[['25', '25%'], ['50', '50%'], ['100', 'All']].map(([v, l]) => `<button type="button" data-pct="${v}" aria-pressed="${F.outPct === v}">${l}</button>`).join('')}</div></div>
       <div class="fm-rcpt" id="fm-out-rcpt" hidden></div>
@@ -385,6 +386,7 @@ export function mountFarm(host, ctx) {
     if (wei > room) { wei = room; use = wei > 0n ? capTac(up(tacFor(wei, x), 2), x) : use; }
     const pair = wei > 0n;
     ethIn.value = pair ? plain(wei) : ''; tacIn.value = plain(use);
+    F.mode = 'pair'; F.modeSet = true;
     renderForm();
     await requote();
     return { mode: pair ? 'pair' : 'tac', tac: use, wei: pair ? wei : 0n, left: all > use ? all - use : 0n, all, need };
