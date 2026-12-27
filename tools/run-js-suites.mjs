@@ -4,6 +4,8 @@
 //   node tools/run-js-suites.mjs                     every worker and relay suite not skipped
 //   node tools/run-js-suites.mjs --dapp              every tests/*.test.mjs that no other workflow runs, and is not skipped
 //   node tools/run-js-suites.mjs --dapp --shard 2/6  the second sixth of them
+//   node tools/run-js-suites.mjs --chain --jobs 1    the suites that start the tacit-block node (build it first: contracts/sp1/confidential/tacit-block/node; they pick
+//                                                    their ports from the same range, so one at a time)
 //   node tools/run-js-suites.mjs --jobs 4            how many at once (default: as many as there are cores, capped at 8)
 //   node tools/run-js-suites.mjs --timeout 180       seconds per suite (default 120)
 //   node tools/run-js-suites.mjs --offline           cut the suites off from the internet (what CI does)
@@ -59,7 +61,6 @@ const SKIP = new Map(Object.entries({
 }));
 
 // The same for --dapp.
-const NODE = 'starts the tacit-block node, a Rust program built with cargo (contracts/sp1/confidential/tacit-block/node)';
 const BUILT = 'needs circuit files that are built and not in the repo (dapp/circuits)';
 const SOLC = 'compiles a contract and compares: needs solc and contracts/lib, and skips itself without them';
 const LIVE = 'reads live mainnet services, with no stand-in for them';
@@ -74,21 +75,9 @@ const DAPP_SKIP = new Map(Object.entries({
   'tests/evm-pool-zk.test.mjs': BUILT,
   'tests/mixer-e2e.test.mjs': BUILT,
   'tests/splitter-bytecode.test.mjs': SOLC,
-  'tests/tacit-chain-client.test.mjs': NODE,
-  'tests/tacit-chain-fee-force.test.mjs': NODE,
-  'tests/tacit-chain-key-record.test.mjs': NODE,
-  'tests/tacit-chain-mempool-restart.test.mjs': NODE,
-  'tests/tacit-chain-merge-send.test.mjs': NODE,
-  'tests/tacit-chain-node-intake.test.mjs': NODE,
-  'tests/tacit-chain-pool-moves.test.mjs': NODE,
-  'tests/tacit-chain-pq-id.test.mjs': NODE,
-  'tests/tacit-chain-shield-ways.test.mjs': NODE,
-  'tests/tacit-chain-wallet.test.mjs': NODE,
-  'tests/tacit-node-limits.test.mjs': NODE,
-  'tests/tacit-node-shield-cap.test.mjs': NODE,
-  'tests/tacit-stealth-withdraw-node.test.mjs': NODE,
-  'tests/tacit-stealth-withdraw-pq-node.test.mjs': NODE,
 }));
+// A suite that starts the tacit-block node, a Rust program: --chain runs these, --dapp does not.
+const STARTS_NODE = /target\/release\/tacit-block-node/;
 // tests/ suites that another workflow runs: starfish-js.yml, pool-v2.yml, and browser-suites.yml (every suite that names playwright).
 const ELSEWHERE = /^tests\/(starfish-.*|pool-v2-.*|esplora-route|route-api|tacit-chain-reads-route|wallet-prompts)\.test\.mjs$/;
 
@@ -96,7 +85,7 @@ const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i > 0
 const has = (name) => process.argv.includes(name);
 const JOBS = Math.max(1, Number(arg('--jobs', Math.min(8, Math.max(2, cpus().length)))));
 const TIMEOUT = Math.max(10, Number(arg('--timeout', 120))) * 1000;
-const OFFLINE = has('--offline'), DAPP = has('--dapp');
+const OFFLINE = has('--offline'), CHAIN = has('--chain'), DAPP = has('--dapp') || CHAIN;
 const [PART, PARTS] = arg('--shard', '1/1').split('/').map(Number);
 if (!(PARTS >= 1 && PART >= 1 && PART <= PARTS)) { console.error('--shard is <part>/<of>'); process.exit(1); }
 // A suite that fails is run once more (a failure that passes on the second go is reported as flaky, not red): the timing-sensitive ones fail on a busy machine and
@@ -115,12 +104,12 @@ const inScope = async (rel) => {
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(join(ROOT, rel), 'utf8').catch(() => '');
   const relay = /worker\/src|worker-relay\/src|discord-watch\/|tools\/commit-feed/.test(src);
-  return DAPP ? !relay && !ELSEWHERE.test(rel) && !/playwright/.test(src) : relay;
+  return DAPP ? !relay && !ELSEWHERE.test(rel) && !/playwright/.test(src) && STARTS_NODE.test(src) === CHAIN : relay;
 };
 
 const all = named.length ? named : (await Promise.all(discovered.map(async (r) => ((await inScope(r)) ? r : null)))).filter(Boolean);
 const skip = DAPP ? DAPP_SKIP : SKIP;
-if (DAPP && !named.length) for (const r of skip.keys()) if (!all.includes(r)) { console.error(`DAPP_SKIP names ${r}, which --dapp does not cover`); process.exit(1); }
+if (DAPP && !CHAIN && !named.length) for (const r of skip.keys()) if (!all.includes(r)) { console.error(`DAPP_SKIP names ${r}, which --dapp does not cover`); process.exit(1); }
 const run = all.filter((r) => !skip.has(r)).sort().filter((_, i) => i % PARTS === PART - 1);
 const skipped = all.filter((r) => skip.has(r)).sort();
 
