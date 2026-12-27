@@ -1181,8 +1181,9 @@ const resendDelay = (tries) => (tries <= 0 ? 0 : Math.min(15_000 * 2 ** (tries -
 const askedWait = (e, fallback) => (Number(e?.retryAfter) > 0 ? Math.min(Math.max(Number(e.retryAfter) * 1000, 1_000), 60_000) : fallback);
 /// How long a new spend is resent to a leader that is starting before the page gives up (a leader replaying its queue took about 2.5 minutes).
 const POST_WINDOW_MS = 5 * 60_000;
-// Rows kept before a leader was asked whose post this page is still making
-const posting = new Set();
+// A stale posting flag after a failed storage write is not an interrupted reload on this page.
+// Only the in-flight lock below blocks a manual retry.
+const stalePosts = new Set();
 const STALLED_MS = 15 * 60_000;
 // What a send the leader took leaves cleared on its row.
 // A spend no leader took when it was made has no row in the activity list: it gets one (`act`, kept with it) once one takes it.
@@ -1231,7 +1232,7 @@ async function resendRow(short, record, background = false) {
   const key = retryKey(short, record.id);
   if (record.shelved)
     throw new Error('Check the status of this spend before retrying.');
-  if (retrying.has(key) || posting.has(record.id)) throw new Error('This spend is already being sent.');
+  if (retrying.has(key)) throw new Error('This spend is already being sent.');
   if (!pendingSame(short, record)) throw new Error('This spend changed. Refresh to check its status.');
   retrying.add(key);
   try {
@@ -1265,6 +1266,7 @@ async function resendRow(short, record, background = false) {
     }
     rows[at] = pendingInfo({ ...record, id, ...TAKEN }, reply);
     if (!pendingWrite(short, rows)) throw new Error('The reply could not be saved. Check this spend before retrying.');
+    stalePosts.delete(key);
     if (id !== record.id) renameRow(activityStore(), short, record.id, id);
     rowOnTaken(short, record, id);
     return reply;
@@ -1416,7 +1418,7 @@ async function reconcilePending(wallet, options = {}) {
     if (String(record.id).startsWith('local:')) {
       // a send cut off by a reload has no answer. While it is still fresh the same bytes go again (a node that had them answers from its receipt)
       const at = options.now || Date.now();
-      if (record.posting && record.payload && !posting.has(record.id) && at - Number(record.acceptedAt) < POST_WINDOW_MS && at >= Number(record.retryAt || 0)) {
+      if (record.posting && record.payload && !stalePosts.has(retryKey(short, record.id)) && at - Number(record.acceptedAt) < POST_WINDOW_MS && at >= Number(record.retryAt || 0)) {
         options.onStage?.('retrying', record);
         const current = await repost(short, row);
         if (current) out.push(current);
@@ -1597,13 +1599,18 @@ async function announce(spent, options = {}, wait = true) {
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
   // (`posting`: a leader is being asked. A row still saying so once no page is posting it was cut off by a reload: see reconcilePending)
   if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true, ...(options.activity ? { act: options.activity } : {}) }) }));
-  if (early && !options.direct) posting.add(localId);
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
   if (options.direct) {
     if (!early || !pendingRead(short).some((x) => String(x.id) === localId)) throw said('This browser could not save the spend, so nothing was posted. Enable browser storage and try again.');
     // (the card's activity row is drawn once the spend is posted, in `force`: a cancelled post leaves no row behind)
     if (options.activity) pendingPut(short, { id: localId, activity: options.activity });
     return { direct: true, id: localId, payload, acceptedAt: Date.now(), receipt: null, pending: { ...(options.pending || {}), id: localId, status: 'unsent' } };
+  }
+  const key = early && retryKey(short, localId);
+  if (key) retrying.add(key);
+  // Remember only failed writes: a saved posting flag would otherwise trigger another post on the next scan.
+  function checkPostingFlag() {
+    if (key && pendingRead(short).some(r => r.id === localId && r.posting)) stalePosts.add(key);
   }
   let posted;
   try {
@@ -1630,17 +1637,23 @@ async function announce(spent, options = {}, wait = true) {
       e = said(`The leader did not take this deposit${why ? ` (it said: "${why}")` : ''}. Nothing was sent and nothing was taken. Press Deposit again for a fresh one.`, { cause: e, status: 400, nodeReason: e.nodeReason });
     }
     if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: !!transientError(e) });
+    checkPostingFlag();
     throw e;
+  } finally {
+    // The first request owns the lock through all its retries and backoff, never through a later manual resend.
+    if (key) retrying.delete(key);
   }
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   // a leader that answers without an id has not taken the spend: the copy kept above stays (for a resend or "Force this spend")
   if (!record.id) {
     if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.', posting: false, unanswered: false });
+    checkPostingFlag();
     throw said(options.pending?.kind === 'deposit' ? 'The leader answered without taking the deposit. Nothing was sent and nothing was taken: try again in a minute.' : 'The leader did not take the spend. It is saved here: send it again, or post it to Ethereum yourself.', { status: 502 });
   }
   if (record.id && short) {
     pendingPut(short, pendingInfo(record, posted));
     if (early && pendingRead(short).some((x) => String(x.id) === String(record.id))) pendingDrop(short, localId);
+    checkPostingFlag();
     // the browser's storage is full or blocked: the spend's bytes (the only copy for a forced send) are NOT saved
     if (!pendingRead(short).some((x) => String(x.id) === String(record.id))) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
   }

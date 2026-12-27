@@ -355,3 +355,50 @@ test('a failed receipt save keeps the swap proof without publishing activity', a
   assert.equal(rows()[0].id, 'abc8');
   assert.deepEqual(JSON.parse(store.get('tacit-v2-activity:d00d')).map(r => r.id), ['abc8']);
 });
+
+test('a failed first post can be retried on this page, but never while still posting', async () => {
+  for (const answer of [reply(503, { error: 'starting' }), reply(400, { error: 'refused' }), reply(200, { status: 'queued' })]) {
+    store = new Map(); posts = 0;
+    let start, finish;
+    const started = new Promise(resolve => { start = resolve; });
+    leader = { spend: () => new Promise(resolve => { finish = resolve; start(); }) };
+    const spent = { payload: () => new Uint8Array(400).fill(0xcd) };
+    const first = T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postTries: 0 }, false);
+    await started;
+    const [saved] = rows();
+    await assert.rejects(T.resendNow(wallet, saved.id), /already being sent/);
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1);
+    finish(answer);
+    await assert.rejects(first);
+    assert.equal(rows()[0].posting, false);
+    assert.equal(rows()[0].payload, saved.payload);
+    leader = { spend: () => reply(200, { id: 'beef', status: 'queued' }) };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1, 'the failed post waits for a manual retry');
+    await T.resendNow(wallet, saved.id);
+    assert.equal(posts, 2);
+    assert.deepEqual(rows().map(r => [r.id, r.payload]), [['beef', saved.payload]]);
+  }
+});
+
+test('a failed storage update after refusal does not make this page auto-post the spend', async t => {
+  store = new Map(); posts = 0;
+  const write = localStorage.setItem;
+  t.after(() => { localStorage.setItem = write; });
+  leader = { spend: () => {
+    localStorage.setItem = () => { throw Error('full'); };
+    return reply(400, { error: 'refused' });
+  } };
+  const spent = { payload: () => new Uint8Array(400).fill(0xab) };
+  await assert.rejects(T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postTries: 0 }, false));
+  localStorage.setItem = write;
+  const [saved] = rows();
+  assert.equal(saved.posting, true, 'the original flag is still on disk');
+  leader = { spend: () => reply(200, { id: 'beef', status: 'queued' }) };
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  await T.resendNow(wallet, saved.id);
+  assert.equal(posts, 2);
+  assert.equal(rows()[0].id, 'beef');
+});
