@@ -844,4 +844,18 @@ await check('a relay that let the prepared deposits go is handed them again; a p
   assert.ok(busy.prepared.length > 1);
 });
 
+await check('with only some amounts handed over when the swap runs, the row does not say the page can go', async () => {
+  const x = aheadWorld();
+  const hand = x.env.arrive;
+  x.env.arrive = async (...a) => { if (x.handed.length >= 1) throw new Error('down'); return hand(...a); };
+  x.runner = M.makeSwapRunner(x.env); x.row = () => x.runner.rows()[0];
+  await x.tick();
+  assert.equal(x.handed.length, 1);
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  x.setIdle(false);
+  x.relay.answer = { ...x.relay.answer, state: 'ran' };
+  const r = await x.tick(46_000);
+  assert.equal(r.away, '');
+});
+
 console.log(`${n} checks passed`);

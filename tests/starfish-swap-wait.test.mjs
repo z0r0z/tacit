@@ -60,7 +60,7 @@ test('a swap says what brings the coin in, and when the page can go', () => {
   assert.match(src, /S\.psAway \? 'Keep Starfish open until the swap below says you can close it\.' : 'Keep Starfish open, or come back to it later\.'/);
   assert.match(src, /S\.psAway = !!swap\.keeper\.arrive;/, 'as the relay\'s terms at the press say');
   const run = readFileSync(new URL('../dapp/starfish/wallet/swap.js', import.meta.url), 'utf8');
-  assert.match(run, /away: !m\.arrive \|\| v\.aheadOff \|\| m\.unsent === true \? '' : m\.ahead\?\.done \|\| RELAY_OVER\.has\(v\.relay\?\.state\) \? \(relayHas\(v\) \? 'ready' : ''\)/, 'ready only once the relay holds them');
+  assert.match(run, /away: !m\.arrive \|\| v\.aheadOff \|\| m\.unsent === true \? '' : m\.ahead\?\.done \? \(relayHas\(v\) \? 'ready' : ''\) : v\.aheadWait \|\| RELAY_OVER/, 'ready only once the relay holds them');
   assert.match(run, /if \(told === 'none' \|\| told === 'unfit'\) return false;[\s\S]{0,200}return h\?\.to > 0 && h\?\.back > 0;/, 'for both outcomes while the swap has not run, and never once the relay gave it up');
 });
 

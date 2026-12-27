@@ -475,7 +475,7 @@ export function makeSwapRunner(env) {
         inAt: Number(m.inAt || m.backAt || 0), endAt: Number(m.endAt || 0), shown: m.shown !== false,
         // whether the relay can bring this one in with the page closed: 'ready' once it holds the prepared deposits, 'making' while they are made ('' where it does not)
         // ('' too while none can be made just now, or the spend that takes the coin out still has to be sent from here: the page is then to be kept open)
-        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done || RELAY_OVER.has(v.relay?.state) ? (relayHas(v) ? 'ready' : '') : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
+        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done ? (relayHas(v) ? 'ready' : '') : v.aheadWait || RELAY_OVER.has(v.relay?.state) ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
       };
     }).filter((r) => r.shown).sort((a, b) => a.at - b.at);
   }
