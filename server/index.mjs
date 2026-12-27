@@ -80,8 +80,10 @@ if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
 const v2Beta = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_BETA_NODE_URL, prefix: '/v2-beta', env: { ...env, V2_PEER_NODES: process.env.V2_BETA_PEER_NODES || '' } });
 if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-beta/');
 // The relay that completes Starfish beta TAC deposit boxes, under /starfish-move/ (server/starfish-move.mjs), off until STARFISH_MOVE_RELAY_KEY is set.
-const move = (await import('./starfish-move.mjs')).makeStarfishMove({ env: process.env });
-if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}`);
+// With it, the same account runs private swaps for their owner (server/starfish-swap.mjs), kept in the key-value store; STARFISH_MOVE_SWAPS=0 turns that off.
+const swapDesk = await import('./starfish-swap.mjs');
+const move = swapDesk.withStarfishSwaps((await import('./starfish-move.mjs')).makeStarfishMove({ env: process.env }), { env: process.env, store: swapDesk.kvSwapStore(driver) });
+if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}${move.swaps ? ', running private swaps' : ''}`);
 // The relay that completes Tide Pool deposit boxes (the SPX page's move), under /tide-move/ (server/tide-move.mjs), off until TIDE_MOVE_RELAY_KEY and TIDE_MOVE_BOXES are set.
 const tide = (await import('./tide-move.mjs')).makeTideMove({ env: process.env, exitStore: (await import('./tide-exit.mjs')).kvExitStore(driver) });
 if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tide-move/ from ${tide.relay} for ${tide.boxes}${tide.sweep ? ', turning its tips into ETH' : ''}`);

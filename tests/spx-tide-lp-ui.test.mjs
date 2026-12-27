@@ -26,7 +26,7 @@ let walletEth = 2n * 10n ** 18n;
 const padA = (a) => word(BigInt(a));
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
-  rpc: async (m, p) => { reads.push([m]); if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return p[0] === ME ? '0x' : '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
+  rpc: async (m, p) => { reads.push([m]); if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === '0f28c97d') return '0x' + word(BigInt(n) * 12n); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return p[0] === ME ? '0x' : '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
   read: async (to, data) => {
     const s = data.slice(2, 10); reads.push(['read', to, s]);
     if (s === sel.height || s === sel.state) return '0x' + word(poolHeight);
@@ -617,6 +617,18 @@ await check('the page opens on the token figure: what is arriving is never drawn
   assert.match(pos(b), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/, `said: ${pos(b)}`); assert.doesNotMatch(pos(b), /≈ … SPX|≈ [\d.]+ LP(?! once)/);
   open(); quoteGate = null; hasRoot = true; await tick(); await landAll();
 });
+await check('a deposit that has landed is not said to be on its way, with the keys shut', async () => {
+  const pub = 'pubkey0123456789abcdef';
+  await landAll(); hasRoot = false;
+  T.followSpend(pub, 'join', { id: '8c'.repeat(32), txHash: '0x' + 'ab'.repeat(32) }, { units: '4985', slot: 1 });
+  const r = document.createElement('div'); document.body.append(r); UI.mountTideLp(r, host); await tick();
+  assert.match(text(r), /YOUR DEPOSIT, ON ITS WAY/);
+  L.writeWaits(pub, L.readWaits(pub, globalThis.localStorage).map((x) => ({ ...x, stage: 'done', endedAt: Date.now() })), globalThis.localStorage);
+  r.querySelector('[data-tide-wait]').__wait.refresh(); document.dispatchEvent(new window.CustomEvent('tide-wait', { detail: { stage: 'done' } })); await tick();
+  assert.doesNotMatch(text(r), /ON ITS WAY|arriving with the next block/i, `said: ${text(r).slice(0, 600)}`);
+  assert.match(text(r), /It is in the pool and shows in your balance\./); assert.ok(btn(r, 'SHOW MY POSITION'));
+  r.remove(); hasRoot = true; await landAll();
+});
 await check('SEND and EXIT say what is held, in SPX, where the amount is chosen; an exit shows an estimate at once while its plan is worked out; RECEIVE has the pool address to copy too', async () => {
   await landAll(); m.refresh(); await tick();
   const have = (pane) => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
@@ -678,6 +690,8 @@ const exitsOf = () => L.readExits(PUB, globalThis.localStorage);
 await check('EXIT through the relay: the terms name it and tip it a share of the exit, it is handed them, and this account is asked to send nothing', async () => {
   await landAll(); L.writeExits(PUB, [], globalThis.localStorage);
   globalThis.__tacitTide.relayFetch = fakeRelay; m.state.relayAt = null; m.state.relaySays = {};
+  // an exit of 100,000 units, so the tip the relay asks is a small share of it
+  const sendable = wallet.sendable; wallet.sendable = async () => ({ send: 100_000n });
   m.refresh(); await tick(); btn(root, 'EXIT').click(); await tick(); choose('kind', 'token'); await tick(); await tick();
   assert.match(text(leavePane()), /The relay settles it once its block lands, for under 0\.01 SPX \(0\.002%\) of it: your account sends nothing more\./, `said: ${text(leavePane())}`);
   assert.doesNotMatch(text(leavePane()), /Settle before/);
@@ -696,6 +710,7 @@ await check('EXIT through the relay: the terms name it and tip it a share of the
   assert.equal(posted.length, 1, 'the relay is handed the exit as soon as the leader has it'); assert.deepEqual(posted[0][2], { slot: 1, terms: rec.terms });
   assert.match(text(root), /The relay settles it once its block lands\./);
   assert.ok(!btn(root, 'SETTLE') && !btn(root, 'SETTLE ONCE IT LANDS') && !btn(root, 'SETTLE IT MYSELF'), 'nothing for this account to send');
+  wallet.sendable = sendable;
 });
 
 await check('a relayed exit is marked paid only once the relay says so and Ethereum shows the box empty', async () => {

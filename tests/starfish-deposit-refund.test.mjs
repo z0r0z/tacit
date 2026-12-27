@@ -19,6 +19,7 @@ const { rows, paintActs } = runInNewContext(part('const KINDS =', 'function bala
   setInterval() {}, WAIT: 'usual wait', yld: null, gainOf: () => null, typed: () => amount, available: () => null,
   zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null,
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
+  psRows: () => [], psOn: () => null,   // no private swap is under way in this picture
 });
 const line = () => { const got = rows(); return typeof got === 'string' ? got : got.map((r) => (typeof r === 'string' ? r : r.filter(Boolean).join(' | '))).join('\n'); };
 const root = document.querySelector('main');

@@ -26,14 +26,14 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=e4206fed">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=8629341f">
+<link rel="modulepreload" href="/fast/app.js?cb=ac67b6c6">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=1cfd7196">
 <link rel="modulepreload" href="/evm-account.js">
-<link rel="modulepreload" href="/tab-key.js?cb=c2efde8a">
+<link rel="modulepreload" href="/tab-key.js?cb=46b13a90">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/tacit-chain-root.js">
-<link rel="modulepreload" href="/trade/key.js?cb=51bee002">
+<link rel="modulepreload" href="/trade/key.js?cb=a719d4d2">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
 <link rel="modulepreload" href="/evm-wallet.js?cb=6cf496d9">
 <link rel="modulepreload" href="/identity-message.js">
@@ -52,16 +52,16 @@
 <link rel="modulepreload" href="/sign-wait.js?cb=3d41cf74">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/trade/poolux.js?cb=59d125e5">
-<link rel="modulepreload" href="/fast/ui.js?cb=73054c3b">
+<link rel="modulepreload" href="/fast/ui.js?cb=bce7ddfa">
 <link rel="modulepreload" href="/fast/fmt.js">
 <link rel="modulepreload" href="/fast/route.js">
 <link rel="modulepreload" href="/fastbridge-price.js">
 <link rel="modulepreload" href="/fast/sweep.js">
 <link rel="modulepreload" href="/fast/via-sats.js">
 <link rel="modulepreload" href="/fast/ladder.js">
-<link rel="modulepreload" href="/fast/provide.js?cb=f61834e1">
-<link rel="modulepreload" href="/fast/bound.js?cb=646fbfb0">
-<link rel="modulepreload" href="/fast/reverse.js?cb=68f3fe67">
+<link rel="modulepreload" href="/fast/provide.js?cb=0818e8c4">
+<link rel="modulepreload" href="/fast/bound.js?cb=37ac2327">
+<link rel="modulepreload" href="/fast/reverse.js?cb=87bfee45">
 <link rel="modulepreload" href="/fast/discover.js?cb=72074be1">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=b6b97ab6">
@@ -356,7 +356,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 /* a bridge under way: a dot on the header's Bridge link, or on the menu button where the links are in the menu (chrome.js adds both) */
 .sn .bd { position: absolute; top: 5px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }
 .sn > a > .bd { top: 8px; right: auto; left: 26px; width: 7px; height: 7px; }
-@container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
 /* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
 .sn > a.sa:not([hidden]) { display: inline-flex; }
 .sn > a.sa[hidden] { display: none; }
@@ -645,7 +644,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=34ff321e"></script>
+<script type="module" src="/chrome.js?cb=90e84294"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -674,7 +673,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
             <a class="pr" href="/#/chains" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
-            <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <hr class="pr">
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
@@ -720,10 +718,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </main>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/fast/wire.js?cb=a2c2ee24">
+<link rel="modulepreload" href="/fast/wire.js?cb=36f466aa">
 <link rel="modulepreload" href="/bitcoin-taproot-wallet.js">
 <link rel="modulepreload" href="/adaptor-btc-tx.js">
-<link rel="modulepreload" href="/fastbridge-btc.js?cb=48dbdc90">
+<link rel="modulepreload" href="/fastbridge-btc.js?cb=4adc1a0b">
 <link rel="modulepreload" href="/btc-pool-zap.js">
 <link rel="modulepreload" href="/confidential-crosslane-guard.js">
 <link rel="modulepreload" href="/esplora-route.js">
@@ -776,6 +774,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=e4206fed"></script>
+<script type="module" src="/fast/app.js?cb=ac67b6c6"></script>
 </body>
 </html>

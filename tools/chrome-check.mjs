@@ -30,15 +30,15 @@ let failed = 0;
 const ok = (c, m, extra = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}${extra ? ` (${extra})` : ''}`); if (!c) failed++; };
 
 // (2026-12-24: swapping, the pools, bridging, borrowing and paying are the front page's card, so the header has five sections and no panel under any; the bridge
-// and borrowing are the menu's first two entries, at every width)
+// is the menu's first entry, at every width; nothing lists borrowing, which is off for now)
 const HEADER = 'Home:/ Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/';
-const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/ More:/#/menu', FIRST = 'Bridge:/#/chains Borrow:/vault/';
+const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/ More:/#/menu', FIRST = 'Bridge:/#/chains';
 const SIDE = 'Home Portfolio $TAC Rewards NFT shop Prove More Starfish';
 // (2026-11-28: the menu is in three named groups on main, Yours, Make and Help build, and every way between the chains is the Bridge section's)
 const MENU = 'Assets:/assets/ Tacit chain:/tac/ Pay pool:/pay/ TAC orders:/trade/tac/orders/ Etch:/etch/ Shop:/shop/ FACE:/face/ Taxis:/taxis/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/ Govern:/govern/ Crowd:/crowd/ Q-Day:/pq/#qday';
 const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
 // page → the section or menu entry marked as the page you are on (none for a page neither lists)
-const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
+const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': null, '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
 const VIEWS = { desktop: { width: 1280, height: 800 }, tablet: { width: 959, height: 800 }, 'phone 390': { width: 390, height: 800 }, 'phone 360': { width: 360, height: 800 }, 'phone 320': { width: 320, height: 700 } };
 
 const browser = await chromium.launch();
@@ -94,7 +94,7 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     else if (wide) ok(seen.header === HEADER && seen.bar === '', `${tag}: and the five sections sit beside the mark, with no bar at the foot`, `${seen.header} | ${seen.bar}`);
     else ok(seen.bar === BAR && seen.header === '', `${tag}: and on a phone four sections and More are the bar at the foot`, `${seen.bar} | ${seen.header}`);
     ok(seen.under === '', `${tag}: no section has a panel under it`, seen.under);
-    ok(seen.phone === FIRST, `${tag}: the bridge and borrowing are the menu's first entries`, seen.phone);
+    ok(seen.phone === FIRST, `${tag}: the bridge is the menu's first entry`, seen.phone);
     if (sidebar) ok(seen.side === SIDE, `${tag}: the sidebar lists its own rows, with More for the rest`, seen.side);
     ok(seen.chain === 0, `${tag}: the Tacit chain has no entry of its own`);
     ok(seen.marked === (here || ''), `${tag}: the page you are on is marked${here ? ` (${here})` : ' (none)'}`, seen.marked);
@@ -127,15 +127,15 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     await page.close();
   }
 }
-// The bridge and borrowing have no row in the side menu: the More page lists them at every width, and More is the row marked on their pages.
+// The bridge and borrowing have no row in the side menu: the More page lists the bridge at every width, and More is the row marked on their pages.
 console.log('== the bridge and borrowing, on a wide window');
 {
   const page = await ctx.newPage();
   await page.setViewportSize(VIEWS.desktop);
   await page.goto(`http://127.0.0.1:${WEB}/#/menu`, { waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.waitForSelector('html[data-sec="menu/"] #sec-head a[href="/#/chains"]', { timeout: 15000 }).catch(() => {});
-  const shown = await page.evaluate(() => ['/#/chains', '/vault/'].every((h) => { const b = document.querySelector(`#sec-head a[href="${h}"]`)?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0; }));
-  ok(shown, 'desktop: the More page lists the bridge and borrowing');
+  const shown = await page.evaluate(() => { const b = document.querySelector('#sec-head a[href="/#/chains"]')?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0 && !document.querySelector('#sec-head a[href^="/vault/"]'); });
+  ok(shown, 'desktop: the More page lists the bridge, and no way to borrow');
   for (const path of ['/bridge/', '/vault/']) {
     await page.goto(`http://127.0.0.1:${WEB}${path}`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.waitForSelector('#tacit-sidebar a[aria-current="page"]', { timeout: 15000 }).catch(() => {});

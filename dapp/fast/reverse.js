@@ -86,7 +86,7 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
     if (!S.sess) return;
     // the balance and the provider list are read together: neither waits for the other
     await Promise.all([
-      (async () => { try { const bal = await S.sess.available(); if (S.sess) S.bal = bal; } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); } })(),
+      (async () => { try { const sess = S.sess, bal = await sess.available(); if (S.sess === sess) S.bal = bal; } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); } })(),
       (async () => { try { const l = await providers(); S.list = l; } catch { /* the list stays as it was */ } })(),
     ]);
     paint();
@@ -95,6 +95,7 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
   async function load() {
     if (S.sess || S.loading || !keyS.unlocked) return;
     const pub = keyS.key.pubHex;
+    let failed = false;
     S.loading = true; paint();
     try {
       const sess = await open();
@@ -104,7 +105,10 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
       await refresh();
       clearInterval(S.timer);
       S.timer = setInterval(refresh, refreshMs);
-    } catch (e) { S.sess = null; note(String((e && e.message) || e).slice(0, 160), true); } finally { S.loading = false; paint(); }
+    } catch (e) { S.sess = null; failed = true; note(String((e && e.message) || e).slice(0, 160), true); } finally {
+      S.loading = false; paint();
+      if (keyS.unlocked && !S.sess && root.open && (!failed || keyS.key.pubHex !== pub)) load();      // the key was changed, or locked and opened again, while it was read
+    }
   }
   // the balance moves as a swap goes on; read it again a moment after the swaps change
   let soon = 0;

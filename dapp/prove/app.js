@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=31451bdf';
+import '/relay-route.js?cb=7e913c4f';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
@@ -320,11 +320,11 @@ function paintFeed() {
 // fits them in it, so a busier floor is a denser one (past the smallest size the rest are counted). This address comes first, then the
 // nodes whose proof landed in the last few minutes, which are ringed.
 const ONLINE_MS = 20 * 60_000, HOT_MS = 3 * 60_000, FACE_PX = [28, 24, 20, 16], FACE_GAP = 6;
-function crowdFit(n, width, height) {
+function crowdFit(n, width, height, more = '') {
   const room = (px) => Math.max(1, Math.floor((width + FACE_GAP) / (px + FACE_GAP))) * Math.max(1, Math.floor((height + FACE_GAP) / (px + FACE_GAP)));
   for (const px of FACE_PX) if (n <= room(px)) return { px, show: n };
   const px = FACE_PX[FACE_PX.length - 1];
-  return { px, show: Math.max(1, room(px) - 2) };                  // the last places hold the count of the rest
+  return { px, show: Math.max(1, room(px) - Math.max(2, Math.ceil((more.length * 7 + 14 + FACE_GAP) / (px + FACE_GAP)))) };   // the last places hold the count of the rest, as many as its digits need
 }
 let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false, poolTried = false, boardTried = false;   // the floor as drawn; whether each of its four readings has been tried, and whether the proofs' has answered
 function paintCrowd() {
@@ -343,7 +343,7 @@ function paintCrowd() {
   if (!total) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
   const hot = new Set(feed.filter((p) => t - p.at < HOT_MS).map((p) => (p.house ? 'gpu' : p.miner)));
   const rank = (k) => (k === me() ? 0 : hot.has(k) ? 1 : 2), keys = [...seen.keys()].sort((a, b) => rank(a) - rank(b));
-  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
+  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6, `+${total}`), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
   const html = keys.slice(0, Math.min(keys.length, fit.show)).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
     + (rest > 0 ? `<span class="more-n" style="--px:${fit.px}px" title="${rest} more">+${rest}</span>` : '');
   $('#crowd-n').textContent = `${total} ${total === 1 ? 'node' : 'nodes'} online`;
@@ -697,7 +697,7 @@ $('#review-copy').addEventListener('click', async () => {
 // picked. Out of sight until PHASE1_API names a coordinator. The line is for the visitor's kind of computer (guessed from the browser,
 // refined where it tells the architecture), until the switch picks another.
 let phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
-let cerHeads = {}, cerPicked = null, cerChosen = false;
+let cerHeads = {}, cerMissed = {}, cerPicked = null, cerChosen = false;
 let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
 navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); if (phase1Read) paintPhase1(); } }).catch(() => {});
 function paintPhase1() {
@@ -734,8 +734,13 @@ function paintPhase1() {
 async function readPhase1() {
   const live = liveCeremonies();
   const [l, p, ...hs] = await Promise.all([health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000), ...live.map((c) => get(`${c.api}/api/head`, 8000))]);
-  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i])]));
-  phase1Local = cleanLocal(l); phase1Pay = p; phase1Read = true; paintPhase1();
+  // one or two missed reads keep the last answer; a third in a row says the ceremony is not reachable
+  cerHeads = Object.fromEntries(live.map((c, i) => {
+    const h = cleanHead(hs[i]);
+    cerMissed[c.id] = h ? 0 : (cerMissed[c.id] || 0) + 1;
+    return [c.id, h ?? (cerMissed[c.id] < 3 ? cerHeads[c.id] ?? null : null)];
+  }));
+  phase1Local = cleanLocal(l); phase1Pay = p ?? phase1Pay; phase1Read = true; paintPhase1();
 }
 for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
 function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }
@@ -968,7 +973,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=ad56e50b').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=45751ebc').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -992,7 +997,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=4385f1c7');
+  const { ROUTE } = await import('/private-route.js?cb=6ef729ab');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;

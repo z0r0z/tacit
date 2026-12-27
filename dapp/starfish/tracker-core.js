@@ -203,6 +203,14 @@ export function totals(rows) {
 // commitments. The tracker writes it on its element as `data-deposits` only when its picture holds every landed block, none flagged: '' while a block is still unread or
 // flagged, for the picture kept from an earlier visit (not yet checked against the chain) and for demo data. The card reads it back with `depositsRead` and so downloads no block
 // lists from the node to count the same deposits again (about 0.9 MB on a first visit, and more with every block).
+// Where a landing scan starts. The node that answers a log read can be behind the one that gave the newest block, and says nothing of what it has not seen: so the last
+// `back` blocks are read again each time, and a height missing between two landings is looked for from the landing before it.
+export function scanFrom(landed, scanned, start, back = 64) {
+  let from = scanned + 1 - back, low = Infinity, high = 0;
+  for (const h of landed.keys()) { if (h < low) low = h; if (h > high) high = h; }
+  if (high) { let h = low; while (landed.has(h + 1)) h++; if (h < high) from = Math.min(from, landed.get(h).block); }
+  return Math.max(start, from);
+}
 export function depositsAnnounced(d) {
   if (!d || d.notLive || d.demo || d.syncing || d.indexing || !d.totals) return '';
   const h = d.height, t = d.totals;
