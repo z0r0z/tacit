@@ -47,6 +47,15 @@ test('the row counts the block that takes the bought coin in at the leader’s e
   assert.equal(left('landing'), '~17 min');
 });
 
+test('a swap says the page is what brings the coin in, and when the page can go', () => {
+  // (2026-12-27: a swap of 2.56 ETH ran while its page was closed, and its wstETH waited at its one-time address. "Nothing more to press" had not said to stay.)
+  const parts = src.slice(src.indexOf('function psParts('), src.indexOf('async function psFinish('));
+  assert.match(parts, /landing\$\/\.test\(r\.phase\) \? 'You can close this page now\./, 'once the deposit is made the row lets the page go');
+  assert.match(parts, /Keep Starfish open, or come back to it later: your \$\{back \? a\.symbol : b\.symbol\} is brought in while this page is open\./);
+  assert.match(src, /with nothing more to press\. Keep Starfish open, or come back to it later: the swap finishes while this page is open\./, 'the question says it before the yes');
+  assert.match(src, /arrives in \$\{psWait\(\)\}\. Keep Starfish open, or come back to it later\.`/, 'and the line after the press');
+});
+
 test('no fixed wait is left in what the Swap tab says', () => {
   assert.ok(!/PS_WAIT\b/.test(src));
   const swapWords = src.slice(src.indexOf('const psArrives'), src.indexOf('function psProgress('));

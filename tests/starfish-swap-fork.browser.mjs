@@ -12,7 +12,7 @@
 // would. For the same reason nothing here sees the last step, the block that takes the deposit in: the row is followed up to "waiting for a block". The Starfish node is
 // answered here with the live node's own fee and state, read once; nothing is posted to it.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/starfish-swap-fork.browser.mjs
-//   ONLY=swap | phone | back | lost   runs one section
+//   ONLY=swap | phone | wsteth | back | lost   runs one section
 // Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -232,7 +232,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   assert.equal(exits.length, exitsBefore + 1, 'one spend was made');
   const exit = exits.at(-1);
   assert.equal(exit.asset, from);
-  assert.match(await txt(page, '#sfc-say'), new RegExp(`your ${SYM[to]} arrives in ${swapWait()}`));
+  assert.match(await txt(page, '#sfc-say'), new RegExp(`your ${SYM[to]} arrives in ${swapWait()}\\. Keep Starfish open, or come back to it later\\.$`));
   assert.equal(await page.inputValue('#sfc-amt'), '', 'the form is free again');
   // the relay holds the swap, handed over before the spend
   const job = [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow);
@@ -248,6 +248,9 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   let row = await until('the swap has its row', async () => rowOf(page), 30_000, page);
   assert.equal(row.step, 'Leaving'); assert.equal(row.leg, 'leaving');
   assert.match(row.text, new RegExp(`^Swap [\\d,.]+ ${SYM[from]} \\u2192 \\u2248 [\\d,.]+ ${SYM[to]}`));
+  // the page is what brings the bought coin in: the row, the question and the line after the press all say to keep it or come back
+  assert.match(row.text, new RegExp(`Keep Starfish open, or come back to it later: your ${SYM[to]} is brought in while this page is open\\.`));
+  assert.match(asked[0], /Keep Starfish open, or come back to it later: the swap finishes while this page is open\./);
   assert.match(row.left, /^~\d+ min$/);
   assert.equal(await page.evaluate(() => document.querySelectorAll('#sfc-acts > li').length), await page.evaluate(() => document.querySelectorAll('#sfc-acts > li[data-key^="ps:"]').length), 'the swap is one row');
   await shot(page, `${name}-2-leaving`);
@@ -286,6 +289,8 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   row = await until('the row says a block is awaited', async () => { const r = await rowOf(page); return r?.leg === 'landing' ? r : null; }, 90_000, page);
   assert.equal(row.step, 'Arriving');
   assert.equal(row.bar, `Waiting for a block to take your ${SYM[to]} in`);
+  assert.match(row.text, /You can close this page now\. It shows as done here once its block lands\./);
+  assert.ok(!/Keep Starfish open/.test(row.text), 'once the coin is on its way in the row no longer asks for the page');
   assert.equal(await page.evaluate(() => document.querySelectorAll('#sfc-acts > li').length), await page.evaluate(() => document.querySelectorAll('#sfc-acts > li[data-key^="ps:"]').length), 'still one row: the deposit that brings it in has none of its own');
   assert.match(await txt(page, `#sfc-bal [data-bal="${to}"]`), /arriving/, 'the bought coin counts as arriving in the balance');
   await shot(page, `${name}-3-landing`);
@@ -357,6 +362,19 @@ try {
       await ctx.close();
     }
     ok('the five tabs fit a 350 px and a 390 px phone with no sideways scroll');
+  }
+
+  if (!ONLY || ONLY === 'wsteth') {
+    // B2. ETH to wstETH in size: the bought coin is a token whose deposit goes by wstETH's rate, and the amount is a real user's (2026-12-27, 2.56 ETH)
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=swap&asset=eth');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Swap to \w+$/);
+    const w = await swapThroughTheTab(page, { from: 1, to: 4, amount: '2.56', name: 'desktop-eth-wsteth' });
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    ok(`ETH to wstETH in size: 2.56 ETH bought ${Number(w.bought) / 1e18} wstETH (line: ${w.line['You get']}, at least ${w.line['At least']}, fees ${w.line.Fees}); the relay ran it and the page brought ${Number(w.units) / 1e8} wstETH into the live core by itself`);
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
   }
 
   if (!ONLY || ONLY === 'back') {

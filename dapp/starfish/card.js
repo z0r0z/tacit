@@ -1424,7 +1424,7 @@ function psConfirm(info, v) {
   const get = psLands(tip, info.swap.quoted, b.id), least = psLands(tip, info.swap.floor, b.id);
   return [`Swap ${v(info.amount)} to ${b.symbol}`,
     get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol} at today\u2019s fees. The swap itself pays no less than ${c(info.swap.floor)} ${b.symbol}; the fee to bring it in follows Ethereum\u2019s gas price.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
-    `It arrives in ${psWait()}, with nothing more to press.`,
+    `It arrives in ${psWait()}, with nothing more to press. Keep Starfish open, or come back to it later: the swap finishes while this page is open.`,
     '',
     'Ethereum sees a swap of this amount between one-time addresses. No account of yours is in it.',
     `If the price stays past your minimum for two hours, the swap does not run and your ${info.asset} comes back to your private balance, less the fees.`,
@@ -1494,6 +1494,9 @@ function psParts(r) {
   else if (price) notes.push(`The price moved past your minimum. The swap runs as soon as it comes back. If it has not by ${psClock(r.deadline)}, your ${a.symbol} returns to your private balance.`);
   else if (gas) notes.push('Gas is high on Ethereum right now. The swap runs by itself when it comes down.');
   else if (back) notes.push(`The swap did not run: the price stayed past your minimum, or Ethereum would not take it. Your ${a.symbol} is on its way back to your private balance.`);
+  // The page is what brings the coin in from its one-time address, the one step no one else can make: until it is made the row says to keep the page (a
+  // swap whose page was closed waits there, safe, until the page is opened again), and once it is made, that the page can go.
+  if (!r.note) notes.push(/landing$/.test(r.phase) ? 'You can close this page now. It shows as done here once its block lands.' : `Keep Starfish open, or come back to it later: your ${back ? a.symbol : b.symbol} is brought in while this page is open.`);
   // the last resort, when the relay cannot: the person's own wallet, asked first (`psFinish`)
   if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
   return { head, steps, prog: { leg: { name: r.phase, at: psSince(r), say, held: price || gas || !!r.ask || !!r.note } }, more: notes.map((x) => `<p data-calm>${x}</p>`).join('') };
@@ -2039,7 +2042,7 @@ async function go(direct = false) {
         else stepTo('Wallet', permit ? `Sign the ${assetOf(S.asset.key).symbol} permit in your wallet` : 'Proved. Getting the transaction ready', permit ? 'Sign in your wallet\u2026' : 'Check your wallet\u2026');
       }
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${psWait()}.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
+        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${psWait()}. Keep Starfish open, or come back to it later.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
         if (stableOutPick()) setTimeout(paintSwaps, 800);
         // (a deposit's amount went, and its coins flew, when its transaction went out)
         if (!fl?.sent) { $('sfc-amt').value = ''; if (t === 'deposit') cheer(); }
