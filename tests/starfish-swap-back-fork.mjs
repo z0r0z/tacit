@@ -21,7 +21,9 @@ const rpc = async (method, params = []) => { const r = await (await fetch(RPC_UR
 for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
 const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 const read = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
-wm.configureV2Wallet({ chainId: 1, exitAndCall: true, read, readEach: async (to, data) => { const w = await read(to, data); return [w, w]; } });   // the page asks several endpoints and needs two to agree: the fork is both
+// (`keccak`, as the page gives it: with it the wallet computes each escrow itself and asks the router only about an intent that is nobody's)
+const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
+wm.configureV2Wallet({ chainId: 1, exitAndCall: true, keccak: keccak_256, read, readEach: async (to, data) => { const w = await read(to, data); return [w, w]; } });   // the page asks several endpoints and needs two to agree: the fork is both
 const T = wm.__test;
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
 const ROUTER = '0x000000000001d6c63b3b5a3013ab50215c407afb', CHAIN = '0x000000000000001a8f86d612db457d7c0252a282';
@@ -57,6 +59,8 @@ for (const pair of (process.env.PAIRS || '3>1,4>1,1>3,1>4,3>4,4>3').split(',')) 
     const intent = { asset: '0x' + from.toString(16).padStart(64, '0'), amount, bounty, calls: plan.calls.map((c) => ({ ...c })), outTokens: plan.outTokens, minOuts: plan.minOuts, to: toBox, refund: fromBox, deadline: BigInt(now + 6 * 3600), nonce: ++nonce, canceller: keeper };
     T.checkIntent(intent, { chain: CHAIN, router: ROUTER, now });
     const escrow = await T.escrowFor(intent);
+    // the address the wallet computed is the live router's own for this intent (asked of the fork here; the page never asks)
+    assert.equal(escrow, '0x' + (await read(ROUTER, '0xf4c04d8f' + (32).toString(16).padStart(64, '0') + T.encodeIntent(intent))).slice(-40).toLowerCase(), 'the computed escrow is the router\'s');
     // the exit pays a few units more than the intent asks for, as it does when the pool's rate rose a little
     await fund(from, escrow, amount + SPARE);
     assert.equal(await bal(from, escrow), amount + SPARE, 'escrow funded');

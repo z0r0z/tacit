@@ -19,11 +19,9 @@ const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.j
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const TO = '0x' + '11'.repeat(20);
-T.configure({
-  exitAndCall: true,
-  // every read is one word, or two for a pool: a share is worth what it was
-  read: async (to, data) => (data.startsWith('0xb5217bb4') ? '0x' + word(10n ** 12n) + word(10n ** 12n) : '0x' + word(data.startsWith('0xf4c04d8f') ? BigInt('0x' + '77'.repeat(20)) : 2n ** 62n)),
-});
+// every read is one word, or two for a pool: a share is worth what it was
+const READ = async (to, data) => (data.startsWith('0xb5217bb4') ? '0x' + word(10n ** 12n) + word(10n ** 12n) : '0x' + word(data.startsWith('0xf4c04d8f') ? BigInt('0x' + '77'.repeat(20)) : 2n ** 62n));
+T.configure({ exitAndCall: true, read: READ });
 T.setScanner(async () => ({ incoming: [] }));
 const wallet = { shortAddress: () => 'abcd', balance: () => 1000n * 10n ** 8n, height: () => 0 };
 const rows = () => JSON.parse(store.get('tacit-v2-intents:abcd') || '[]');
@@ -96,14 +94,34 @@ test('a sealed copy opens under its own slot and wallet, and under nothing else'
 test('a sealed copy is small enough to publish, and shows nothing of its swap', async () => {
   const relay = readFileSync(new URL('../server/starfish-swap.mjs', import.meta.url), 'utf8');
   const most = Number(/export const SEAL_MAX = (\d+);/.exec(relay)[1]);
+  const sizes = new Set();
   for (const [from, to] of PAIRS) {
     const i = swapIntent(from, to), seal = await T.swapSeal(ROOT, 1, LANDER, 3, i), size = (seal.data.length - 2) / 2;
-    assert.ok(size <= most - 200, `${from}>${to}: ${size} bytes, the relay takes ${most}`);
-    assert.ok(size < T.encodeIntent(i).length / 2 / 2, 'packed to under half the intent');
+    sizes.add(size);
+    assert.equal(size, 476, `${from}>${to}: one size for every pair, so the length says nothing of what is bought`);
+    assert.ok(size <= most, `the relay takes ${most}`);
+    assert.ok(size < T.encodeIntent(i).length / 2, 'smaller than the intent');
     // nothing of the swap is readable in it: not its addresses, not its amounts, not the router
     for (const x of [BOX_A, BOX_B, RELAY, T.swapCall(from, to, BOX_A, 1n, 1n).target]) assert.ok(!seal.data.includes(x.slice(2).toLowerCase()));
     assert.ok(!seal.data.includes(word(BigInt(i.amount)).replace(/^0+/, '')));
   }
+  assert.equal(sizes.size, 1);
+  // a larger intent still seals to a round size, and opens again; one too large to open again is refused when it is made, not saved and lost
+  const big = swapIntent(3, 1); big.calls = [0, 1, 2].map((k) => ({ ...big.calls[0], data: '0x' + Array.from({ length: 300 }, (_, j) => ((j * 13 + k + 1) % 251 + 1).toString(16).padStart(2, '0')).join('') }));
+  const bigSeal = await T.swapSeal(ROOT, 1, LANDER, 3, big), bigSize = (bigSeal.data.length - 2) / 2;
+  assert.ok(bigSize > 476 && (bigSize - 28) % 64 === 0, `a round size: ${bigSize}`);
+  same(await T.swapUnseal(ROOT, 1, LANDER, 3, bigSeal.data), big);
+  const huge = swapIntent(3, 1); huge.calls = [0, 1, 2, 3].map((k) => ({ ...huge.calls[0], data: '0x' + Array.from({ length: 1000 }, (_, j) => ((j * 7 + k + 1) % 251 + 1).toString(16).padStart(2, '0')).join('') }));
+  await assert.rejects(T.swapSeal(ROOT, 1, LANDER, 3, huge), /too large to seal/);
+  const zeros = swapIntent(3, 1); zeros.calls = [{ ...zeros.calls[0], data: '0x' + '00'.repeat(17_000) }];
+  await assert.rejects(T.swapSeal(ROOT, 1, LANDER, 3, zeros), /too large to seal/);
+  // a copy an account saves itself is tagged with that account too: two accounts of one wallet are not joined by it, and the copy opens whichever sent it
+  const A = '0x' + '5a'.repeat(20), B = '0x' + '6b'.repeat(20);
+  const fromA = await T.swapSeal(ROOT, 1, LANDER, T.OUT_SEAL_SLOT, swapIntent(3, 1), A), fromB = await T.swapSeal(ROOT, 1, LANDER, T.OUT_SEAL_SLOT, swapIntent(3, 1), B);
+  assert.notEqual(fromA.tag, fromB.tag);
+  assert.equal(fromA.tag, await T.swapSealTag(ROOT, 1, LANDER, T.OUT_SEAL_SLOT, A));
+  assert.notEqual(fromA.tag, await T.swapSealTag(ROOT, 1, LANDER, T.OUT_SEAL_SLOT));
+  same(await T.swapUnseal(ROOT, 1, LANDER, T.OUT_SEAL_SLOT, fromB.data), swapIntent(3, 1));
   // made twice, a copy differs (a fresh nonce), and so does every slot's tag; the tag is the same each time and says nothing of the wallet's other slots
   const i = swapIntent(3, 1), a = await T.swapSeal(ROOT, 1, LANDER, 3, i), b = await T.swapSeal(ROOT, 1, LANDER, 3, i);
   assert.notEqual(a.data, b.data); assert.equal(a.tag, b.tag);
@@ -137,15 +155,58 @@ test('a wallet with nothing kept finds its swap again from the sealed copy on Et
   // without the keys' help nothing is found: the record pays nobody this wallet knows
   assert.deepEqual(await T.recoverIntents(wallet, { addresses: [BOX_A, BOX_B] }), []);
   const found = await T.recoverIntents(wallet, { addresses: [BOX_A, BOX_B], unseal });
-  assert.equal(found.length, 2, 'the copy, each time it was published');
+  assert.equal(found.length, 1, 'one swap, though its copy was published twice');
   same(found[0].intent, i);
   assert.equal(found[0].escrow, '0x' + '77'.repeat(20), 'the escrow the router derives for the opened intent, not the record’s');
   assert.equal(rows().length, 1, 'kept once');
   same(rows()[0].intent, i);
   // a copy the wallet's key opens is its own whatever it pays: it needs no address of the account's to vouch for it
   store.clear();
-  assert.equal((await T.recoverIntents(wallet, { unseal })).length, 2);
+  assert.equal((await T.recoverIntents(wallet, { unseal })).length, 1);
   assert.equal(rows().length, 1);
+  // `only` is told which records the key opened; and a copy that opens but whose escrow cannot be placed ends the search with an error: it is never "none"
+  store.clear();
+  const told = [];
+  await T.recoverIntents(wallet, { addresses: [BOX_A, BOX_B], unseal, only: async (x) => { told.push(x.sealed); return true; } });
+  assert.deepEqual(told, [true]);
+  store.clear();
+  T.configure({ read: async () => { throw new Error('node down'); } });
+  await assert.rejects(T.recoverIntents(wallet, { unseal }), /could not be read from Ethereum just now/);
+  assert.equal(rows().length, 0);
+  T.configure({ read: READ });
+});
+
+test('an escrow is computed here as the router computes it, and asked of no node', async () => {
+  const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
+  const relay = await import('../server/starfish-swap.mjs');
+  const ROUTER = '0x000000000001d6c63b3b5a3013ab50215c407afb', IMPL = '0x' + 'c1'.repeat(20), asked = [];
+  // a router that answers as the real one does: its box code, and for an escrow the clone address at the intent's salt (the relay's own, separately written, rule)
+  const router = async (to, data) => {
+    asked.push(data);
+    if (data.startsWith('0x' + relay.SEL.boxImpl)) return '0x' + word(BigInt(IMPL));
+    if (data.startsWith('0xf4c04d8f')) return '0x' + word(BigInt(relay.escrowAddress(data.slice(10 + 64), IMPL)));
+    return '0x' + word(0);
+  };
+  T.configure({ keccak: keccak_256, read: router });
+  try {
+    const i = swapIntent(3, 1), j = swapIntent(1, 4);
+    const e = await T.escrowFor(i);
+    assert.equal(e, relay.escrowAddress(T.encodeIntent(i), IMPL), 'the wallet and the relay compute the same address');
+    assert.equal(await T.escrowFor(j), relay.escrowAddress(T.encodeIntent(j), IMPL));
+    assert.notEqual(e, await T.escrowFor(j));
+    // the router was asked for its box code and for the escrow of an intent that is nobody's, once each: never about a swap
+    const body = asked.join('').toLowerCase();
+    for (const x of [BOX_A, BOX_B, RELAY]) assert.ok(!body.includes(x.slice(2)), 'no swap address reached a node');
+    assert.ok(!body.includes(T.encodeIntent(i)) && !body.includes(T.encodeIntent(j)));
+    assert.equal(asked.filter((d) => d.startsWith('0xf4c04d8f')).length, 1);
+    await T.escrowFor(i);
+    assert.equal(asked.filter((d) => d.startsWith('0xf4c04d8f')).length, 1, 'checked once');
+    assert.equal(T.escrowLocal(ROUTER, IMPL, T.encodeIntent(i)), e);
+  } finally { T.configure({ keccak: undefined, read: READ }); }
+  // a router whose answer is not the address computed here: nothing is trusted, nothing is sent
+  T.configure({ keccak: keccak_256, contracts: { calls: '0x' + '0d'.repeat(20) }, read: async (to, data) => (data.startsWith('0xf4c04d8f') ? '0x' + word(BigInt('0x' + 'ee'.repeat(20))) : '0x' + word(BigInt(IMPL))) });
+  try { await assert.rejects(T.escrowFor(swapIntent(3, 1)), /could not confirm the swap address/); }
+  finally { T.configure({ keccak: undefined, contracts: undefined, read: READ }); }
 });
 
 test('a withdrawal swapped on its way out saves a sealed copy, never the swap itself', async () => {
@@ -172,4 +233,55 @@ test('a withdrawal swapped on its way out saves a sealed copy, never the swap it
   store.clear();
   const plainOut = await swap(100n * 10n ** 8n, { publishIntent: async () => true });
   assert.equal(String(sent[0].data).toLowerCase(), T.intentCall('announce', plainOut.intent).toLowerCase());
+});
+
+test('looking for lost swaps: a sealed copy counts while its exit may still land; a record in the open counts only when its escrow holds the coin', async () => {
+  store.clear();
+  const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
+  const relay = await import('../server/starfish-swap.mjs');
+  const IMPL = '0x' + 'c1'.repeat(20), DAI_TOKEN = '0x6b175474e89094c44da98b954eedeac495271d0f', held = new Map();
+  // this wallet's swap addresses: one per slot and coin
+  const boxOf = (i, a) => Uint8Array.from({ length: 20 }, (_, k) => (k === 0 ? 0xb0 : k === 1 ? a : k === 2 ? (i - T.SWAP_BASE) & 255 : 0x44));
+  const w = { shortAddress: () => 'abcd', boxAt: boxOf };
+  const boxHex = (n, a) => '0x' + [...boxOf(T.SWAP_BASE + n, a)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const later = String(Math.floor(Date.now() / 1000) + 3600);
+  const mine = (n, nonce) => {
+    const dx = 1500n * 10n ** 18n, floor = 9n * 10n ** 17n, c = T.swapCall(3, 1, boxHex(n, 1), dx, floor), bounty = 10n ** 18n;
+    return { asset: '0x' + word(3), amount: String(dx + bounty), bounty: String(bounty), calls: [{ ...c, value: String(c.value), amount: String(c.amount) }], outTokens: [], minOuts: [], to: boxHex(n, 1), refund: boxHex(n, 3), deadline: later, nonce: String(nonce), canceller: RELAY };
+  };
+  const escrowOf = (i) => relay.escrowAddress(T.encodeIntent(i), IMPL);
+  T.configure({
+    keccak: keccak_256,
+    read: async (to, data) => {
+      if (data.startsWith('0x' + relay.SEL.boxImpl)) return '0x' + word(BigInt(IMPL));
+      if (data.startsWith('0xf4c04d8f')) return '0x' + word(BigInt(relay.escrowAddress(data.slice(10 + 64), IMPL)));
+      if (data.startsWith('0x70a08231') && String(to).toLowerCase() === DAI_TOKEN) return '0x' + word(held.get('0x' + data.slice(-40)) || 0n);
+      return '0x' + word(0);
+    },
+  });
+  try {
+    const TOPIC = '0x29802826b60e7aa4419bb439d68eacfa5e2f74bb202d97fd6760f43706669481', ZERO = '0x' + '00'.repeat(20);
+    const plainLog = (i) => ({ topics: [TOPIC, '0x' + word(BigInt(escrowOf(i)))], data: '0x' + word(32) + T.encodeIntent(i) });
+    const sealedLog = async (n, i) => { const seal = await T.swapSeal(ROOT, 1, LANDER, n, i); return { topics: [TOPIC, '0x' + word(1)], data: '0x' + word(32) + T.encodeIntent(T.sealCarrier(seal)) }; };
+    // slot 2: a record in the open that pays this wallet's (public, once used) addresses, with nothing in its escrow: anyone could have written it
+    const planted = mine(2, 901);
+    // slot 3: this wallet's own sealed copy, its exit not landed yet
+    const waiting = mine(3, 902);
+    // slot 4: a record in the open whose escrow holds the coin (a swap from before copies were sealed)
+    const funded = mine(4, 903); held.set(escrowOf(funded), BigInt(funded.amount));
+    assert.ok(T.swapMetaOf(w, planted, new Map([[boxHex(2, 1), { n: 2, asset: 1 }], [boxHex(2, 3), { n: 2, asset: 3 }]])), 'the planted record does look like a swap of this wallet');
+    const logs = [plainLog(planted), await sealedLog(3, waiting), await sealedLog(3, waiting), plainLog(funded)];
+    T.configure({ getLogs: async () => logs });
+    const seal = { tag: (n) => T.swapSealTag(ROOT, 1, LANDER, n), open: (n, data) => T.swapUnseal(ROOT, 1, LANDER, n, data) };
+    assert.equal(await T.swapRecover(w, seal), 2, 'the sealed one (once) and the funded one');
+    const kept = rows().map((r) => r.escrow).sort();
+    assert.deepEqual(kept, [escrowOf(waiting), escrowOf(funded)].sort());
+    assert.ok(!kept.includes(escrowOf(planted)), 'the planted record made no row');
+    assert.ok(rows().every((r) => r.swap && r.swap.from === 3 && r.swap.to === 1));
+    // found again: nothing new
+    assert.equal(await T.swapRecover(w, seal), 0);
+    // with no keys to open copies, only the funded record in the open is found
+    store.clear();
+    assert.equal(await T.swapRecover(w, null), 1);
+  } finally { T.configure({ keccak: undefined, read: READ }); }
 });
