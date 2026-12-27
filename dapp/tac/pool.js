@@ -171,7 +171,7 @@ export function makeTacPool(ctx) {
     return (relayP ||= loadSecret().then(() => S.poolClientFor('mainnet').relayInfo()).then((info) => {
       relayLive = !!info; const f = info?.fees?.['0x' + S.TAC_ASSET_MAINNET]; relayFee = f == null ? null : BigInt(f);
       relayFund = info?.fundAddress || null;
-    }, () => { relayLive = false; relayFee = null; }).finally(() => paintSendComb()));
+    }, () => { relayP = null; relayLive = false; relayFee = null; }).finally(() => paintSendComb()));
   }
   const relayFeeUnits = () => (relayLive && relayFee != null ? relayFee : 0n);
   const combineFee = () => (relayLive && relayFee != null ? relayFee : null);
