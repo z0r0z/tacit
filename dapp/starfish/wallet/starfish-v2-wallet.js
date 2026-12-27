@@ -3275,8 +3275,8 @@ async function ethExitPlan(key, to, wei) {
   const unwrap = `49404b7c${word(floor)}${addr(to)}`;
   return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: r.token, amount: dx, push: false, data: `0xac9650d8${bytesArrayArg([swap, unwrap])}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
-/// The token an intent's exit pays its escrow: wstETH for asset 4, else DAI (every other swap here withdraws DAI).
-const intentToken = (intent) => (BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
+/// The token an intent's exit pays its escrow: none for ETH (asset 1, a private swap out of ETH), wstETH for asset 4, else DAI (every other swap here leaves DAI).
+const intentToken = (intent) => (BigInt(intent.asset) === 1n ? null : BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
 /// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde, bold, or eth for plain ETH), or of wstETH as ETH (`key` 'wsteth-eth'), to the Ethereum address `to`. The exit lands in
 /// the escrow; the swap runs when `executeIntent` is sent for it (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to
 /// `to` (`refund`) in the coin that was withdrawn.
@@ -3314,6 +3314,8 @@ const SWAP_PAIRS = Object.freeze({
   '3>4': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN, 100n, WSTETH_TOKEN), slip: 100n },
   '4>3': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: 100n },
 });
+// How long a swap may wait to run. Its exit lands in a few minutes; a price past the floor is tried again until then, and after it the coin that left goes back to its box.
+const SWAP_DEADLINE_SECONDS = 2 * 3600;
 const swapPair = (from, to) => { const p = SWAP_PAIRS[`${Number(from)}>${Number(to)}`]; if (!p) throw new Error('Those two coins cannot be swapped here. Nothing was sent.'); return p; };
 /// The pairs a private swap takes, as [from, to] asset numbers.
 export const swapPairs = () => Object.keys(SWAP_PAIRS).map((k) => k.split('>').map(Number));
@@ -3401,7 +3403,8 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
   const bounty = keeper ? BigInt(keeper.bounty) : 0n;
   const n = await swapSlot(wallet), index = SWAP_BASE + n;
   const toBox = hex(wallet.boxAt(index, to)), fromBox = hex(wallet.boxAt(index, from));
-  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null };
+  // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row)
+  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...(/^\d+$/.test(String(options.est ?? '')) ? { est: String(options.est) } : {}) };
   const r = await exitAndCall(wallet, from, amount, {
     bounty, calls: [], outTokens: [], minOuts: [], to: toBox, refund: fromBox, canceller: keeper ? keeper.relay : undefined, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
     note: `${tokenName(from)} \u2192 ${tokenName(to)}`, room: 'tight', keep: { swap: meta },
@@ -3441,9 +3444,9 @@ function swapMark(short, escrow, patch) {
 // says its intent ran (`ran`, so a swap finished from another page or browser shows as done too), or once its deadline has passed: nothing is left
 // to press then, and if its block lands later the escrow holds funds again and it shows as one to refund.
 async function intentStatus(row) {
-  const c = configuredContracts(), esc = addr(row.escrow);
+  const c = configuredContracts(), esc = addr(row.escrow), token = intentToken(row.intent);
   const [held, owed] = await Promise.all([
-    readWordQuorum(intentToken(row.intent), `70a08231${esc}`),
+    token ? readWordQuorum(token, `70a08231${esc}`) : readWordQuorum(MULTICALL3, `4d2301cc${esc}`),   // (ETH: Multicall3's getEthBalance, a read like the others)
     readWordQuorum(c.chain, `${OWED_SELECTOR}${assetWord(BigInt(row.intent.asset))}${esc}`).catch(() => '0'),
   ]);
   const have = BigInt(`0x${held}`) + BigInt(`0x${strip(owed) || '0'}`);
@@ -3751,6 +3754,7 @@ function adapter(root) {
     swapPrivate: async (from, amount, to, options = {}) => { const w = await use(); const r = await swapPrivate(w, from, BigInt(amount), to, options); saveCounters(w, w.shortAddress()); return r; },
     swapStatus: async (row) => { await use(); return swapStatus(row); },
     swapScan: async (options = {}) => swapScan(await use(), options),
+    swapSlot: async (n) => swapSlotState(await use(), Number(n)),
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),

@@ -27,7 +27,7 @@ const WAIT = 'about 20 minutes';
 const lands = (...more) => ['Lands in', WAIT, ['A block takes it in, usually within 40 minutes', ...more].join('. ') + '.'];
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { owed: [], held: [], owedWatch: [], move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, payStable: null, stableIn: true, stable: null, outStable: null, outQ: null, swaps: [], address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false, flight: null, flights: [] };
+const S = { owed: [], held: [], owedWatch: [], move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, payStable: null, stableIn: true, stable: null, outStable: null, outQ: null, psTo: null, psQ: null, swaps: [], address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false, flight: null, flights: [] };
 const COMBINE_FIRST = 'Combine your notes first', COMBINE_LABEL = 'Combine notes';
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 // a name a withdrawal may be typed as: the wallet reads the Ethereum address it points to
@@ -103,7 +103,7 @@ function load() {
       signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: await onEthereum(provider()) }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
       signTypedData: async (typed, who) => (await onEthereum(provider())).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
     });
-    return { evm, read, rpc, factory: wm.default, outQuote: wm.stableOutQuote, outCheck: wm.stableOutCheck, usdsRoom: wm.usdsRoom, stableRoom: wm.stableRoom };
+    return { evm, read, rpc, factory: wm.default, outQuote: wm.stableOutQuote, outCheck: wm.stableOutCheck, swapCheck: wm.swapOutCheck, usdsRoom: wm.usdsRoom, stableRoom: wm.stableRoom };
   }).catch((e) => { lib = null; throw e; }));
 }
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
@@ -203,7 +203,7 @@ async function balances() {
   reading = true;
   try {
     const v = await w.view();
-    if (w === wallet()) { S.view = v; S.balances = v.balances; settleFlights(v.rows || []); }
+    if (w === wallet()) { S.view = v; S.balances = v.balances; settleFlights(v.rows || []); psWake().then(psKick, () => {}); }
     if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
     readFails = 0;
   } catch {
@@ -224,7 +224,7 @@ async function balances() {
 const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
 
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
-const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal', combine: 'Combined notes' };
+const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal', combine: 'Combined notes', swap: 'Swap' };
 // A spend on its way shows as one bar. It follows the usual time of a block and never claims to be done before the wallet has seen it land.
 const USUAL = 5.5 * 60e3;
 // The leader's own estimate (GET /fee `estimateSeconds`) when it has given one: the bar then follows that, and the line says it. Without one, a block usually takes a few minutes.
@@ -255,6 +255,13 @@ function tickBars() {
     el.querySelector('i').style.transform = `scaleX(${p.toFixed(4)})`;
     el.querySelector('span').textContent = label;
     el.querySelector('em').textContent = left;
+  }
+  // a private swap's one bar, over its legs (`psProgress`)
+  for (const el of document.querySelectorAll('#sfc-acts [data-leg]')) {
+    const { p, late, left } = psProgress(el.dataset.leg, Number(el.dataset.at)), held = el.hasAttribute('data-held');
+    el.querySelector('i').style.transform = `scaleX(${p.toFixed(4)})`;
+    el.querySelector('span').textContent = late && !held ? 'Taking longer than usual. Still safe' : el.dataset.say;
+    el.querySelector('em').textContent = held ? '' : left;
   }
 }
 setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
@@ -294,7 +301,10 @@ const stepAt = (r) => (r.state === 'flight' ? Math.max(0, ACT_STEPS.indexOf(r.st
 const flightRow = (f) => ({ id: f.id ?? f.key, key: f.key, kind: 'deposit', asset: f.asset, units: f.units, state: !f.sent ? 'flight' : f.mined ? 'waiting' : 'sent', at: f.sent, txHash: f.txHash, step: f.step, label: f.label });
 function shownRows() {
   if (!S.root) return [];
-  return [...(S.view?.rows || []), ...(S.flights || []).filter((f) => !f.seen).map(flightRow)];
+  // a private swap is one row (`psParts`): the wallet's own rows for its legs (the spend that takes the coin out, the deposit that brings the other in) are not shown beside it
+  const swaps = psRows(), held = psOn()?.covered() || null, fresh = swaps.some((x) => !x.exitId && x.phase === 'leaving');
+  return [...(S.view?.rows || []).filter((r) => !(held?.has(String(r.id)) || (fresh && r.kind === 'swap'))), ...(S.flights || []).filter((f) => !f.seen).map(flightRow),
+    ...swaps.map((x) => ({ id: `ps:${x.escrow}`, key: `ps:${x.escrow}`, kind: 'ps', state: x.phase === 'done' || x.phase === 'back' ? 'landed' : 'swap', ps: x }))];
 }
 // The wallet has read these rows: a deposit under way that is among them is the wallet's row from now on.
 function settleFlights(rows) {
@@ -303,6 +313,7 @@ function settleFlights(rows) {
 }
 // What one row shows, in the parts `drawAct` keeps apart: the head, a deposit's steps, the bar, and the words under it.
 function actParts(r) {
+  if (r.kind === 'ps') return psParts(r.ps);
   const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
@@ -333,11 +344,14 @@ function drawAct(li, r, p) {
   if (!p.prog) prog?.remove();
   else {
     if (!prog) { prog = document.createElement('div'); prog.className = 'sfc-prog'; prog.innerHTML = BAR; more.before(prog); }
-    const { done = false, busy = null, t0 = null, sent = false } = p.prog;
+    const { done = false, busy = null, t0 = null, sent = false, text = '', leg = null } = p.prog;
     prog.toggleAttribute('data-done', done); prog.toggleAttribute('data-busy', busy != null); prog.toggleAttribute('data-sent', sent);
     if (t0 != null) prog.dataset.t0 = String(t0); else prog.removeAttribute('data-t0');
+    // (a swap's bar: the leg it is on, since when, and what to say of it)
+    if (leg) { prog.dataset.leg = leg.name; prog.dataset.at = String(leg.at); prog.dataset.say = leg.say; prog.toggleAttribute('data-held', !!leg.held); }
+    else { prog.removeAttribute('data-leg'); prog.removeAttribute('data-at'); prog.removeAttribute('data-say'); prog.removeAttribute('data-held'); }
     // (a bar that is done or still busy is drawn by its style alone: the width a tick left on it goes)
-    if (t0 == null) { prog.querySelector('i').style.transform = ''; prog.querySelector('span').textContent = done ? 'Done' : busy; prog.querySelector('em').textContent = ''; }
+    if (t0 == null && !leg) { prog.querySelector('i').style.transform = ''; prog.querySelector('span').textContent = done ? text || 'Done' : busy; prog.querySelector('em').textContent = ''; }
   }
   if (more.dataset.h !== p.more) { more.dataset.h = p.more; more.innerHTML = p.more; }
 }
@@ -360,7 +374,7 @@ function paintActs() {
 }
 /// The activity list's markup for these rows (exported for the page's own screenshots and tests).
 function actsHtml(rows) {
-  const bar = (g) => (g.done ? `<div class="sfc-prog" data-done>${BAR.replace('<span>', '<span>Done')}</div>` : g.busy != null ? `<div class="sfc-prog" data-busy>${BAR.replace('<span>', `<span>${g.busy}`)}</div>` : `<div class="sfc-prog" data-t0="${g.t0}"${g.sent ? ' data-sent' : ''}>${BAR}</div>`);
+  const bar = (g) => (g.leg ? `<div class="sfc-prog" data-leg="${g.leg.name}" data-at="${g.leg.at}" data-say="${esc(g.leg.say)}"${g.leg.held ? ' data-held' : ''}>${BAR}</div>` : g.done ? `<div class="sfc-prog" data-done>${BAR.replace('<span>', `<span>${g.text || 'Done'}`)}</div>` : g.busy != null ? `<div class="sfc-prog" data-busy>${BAR.replace('<span>', `<span>${g.busy}`)}</div>` : `<div class="sfc-prog" data-t0="${g.t0}"${g.sent ? ' data-sent' : ''}>${BAR}</div>`);
   return rows.map((r) => {
     const p = actParts(r);
     return p ? `<li data-state="${r.state}"><div>${p.head}</div>${p.steps ? `<ol>${p.steps}</ol>` : ''}${p.prog ? bar(p.prog) : ''}<div class="sfc-more">${p.more}</div></li>` : '';
@@ -373,6 +387,9 @@ function balanceRow(a) {
   // what is on its way in is in the figure from the moment it is sent, and named beside it until its block is scanned: the figure does not jump when it lands
   if (coming > 0n) small.push(`<small data-arriving>${fmt(coming)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
+  // a swap on its way to this coin: what it is expected to bring, until the deposit that brings it in is out (it then counts as arriving)
+  const swap = psComing(a.id);
+  if (swap > 0n) small.push(`<small data-arriving>\u2248 ${about(swap)} from a swap</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
   const have = S.balances?.[a.id] != null ? BigInt(S.balances[a.id]) : S.balances ? 0n : null;
   return `<li data-bal="${a.id}"><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${have != null ? `<b>${have + coming > 0n ? fmt(have + coming) : '0'}</b>` : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.map((x) => ` ${x}`).join('')}</span></li>`;
@@ -898,6 +915,7 @@ function swapsFetch() {
     // every kept swap is read (a row marked done whose escrow still holds DAI is not done), and the ones that need a press come first: an old swap is the likeliest to need its refund
     const out = [];
     for (const r of await w.intents()) {
+      if (r.swap) continue;   // a private swap is carried through by its runner (swap.js) and shown as one row above
       let st = null;
       try { st = await w.intentStatus(r); } catch { /* unread: shown as waiting */ }
       if (st?.state === 'done') continue;
@@ -970,11 +988,11 @@ async function takeHeld(n) {
 function renderSwaps() {
   const box = $('sfc-swaps'), rows = S.root ? S.swaps : [], owed = S.root ? S.owed : [], held = S.root ? S.held : [];
   // (the coins that can go out as another one: DAI and wstETH. A deposit no block took is looked for from the Deposit tab.)
-  const swaps = rows.length || S.tab === 'withdraw' && (S.asset.id === 3 || S.asset.id === 4), find = S.tab === 'deposit';
-  box.hidden = !S.root || S.tab === 'receive' || !swaps && !find && !owed.length && !held.length;
+  const swaps = rows.length || S.tab === 'withdraw' && (S.asset.id === 3 || S.asset.id === 4), find = S.tab === 'deposit', lost = S.tab === 'swap';
+  box.hidden = !S.root || S.tab === 'receive' || !swaps && !find && !lost && !owed.length && !held.length;
   const tools = document.createElement('div');
   tools.className = 'sfc-swaps-tools';
-  for (const [act, label] of [...(swaps ? [['recover', 'Recover swaps'], ['backup', 'Back up swaps'], ['restore', 'Restore a backup']] : []), ...(find ? [['held', 'Find a deposit that did not arrive']] : [])]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.swapTool = act; b.textContent = label; tools.append(b); }
+  for (const [act, label] of [...(swaps ? [['recover', 'Recover swaps'], ['backup', 'Back up swaps'], ['restore', 'Restore a backup']] : []), ...(find ? [['held', 'Find a deposit that did not arrive']] : []), ...(lost ? [['psfind', 'Find a swap that did not arrive']] : [])]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.swapTool = act; b.textContent = label; tools.append(b); }
   box.replaceChildren(tools, ...held.map((r, n) => {
     const row = document.createElement('div'), what = document.createElement('span'), b = document.createElement('button');
     what.textContent = `${fmt(BigInt(r.amount))} ${assetOf(Number(BigInt(r.asset))).symbol} deposited ${dayOf(r.madeAt)}, held by the contract. ${r.now ? 'It can be taken back now.' : `A block may still take it. If none does, it can be taken back from ${dayOf(r.reclaimAt)}.`}`;
@@ -1013,6 +1031,7 @@ async function swapTool(act) {
   const w = S.root ? wallet() : null;
   if (!w || S.busy) return;
   if (act === 'held') { if (typeof w.heldDeposits === 'function') await findHeld(w); return; }
+  if (act === 'psfind') { await psFind(); return; }
   try {
     if (act === 'backup') { saveSwapsFile(await w.exportIntents()); say('Backup saved. Keep the file: it can refund a swap if this browser forgets it.'); return; }
     if (act === 'restore') {
@@ -1166,6 +1185,7 @@ function line() {
   const unread = v == null ? 'set by gas' : `${feeText(v)} ${a.symbol}`, late = `If never picked up, it is returned in ${a.symbol} after 7 days`;
   let n = typed();
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
+  if (S.tab === 'swap' && (!S.root || !n || v == null)) return psIdle(a);
   if (!n || v == null) {
     if (S.tab === 'send') return [['They get', 'the full amount'], ['Fee', `${unread}, on top`], lands()];
     if (S.tab === 'withdraw') return [['You get', 'the amount less 0.1%', 'The 0.1% exit fee stays in the pool.'], ['Fee', `${unread}, on top`], lands()];
@@ -1193,6 +1213,7 @@ function line() {
     const coming = landingOf(a.id);
     return coming > 0n ? `That is more than you can spend yet\n${fmt(have)} ${a.symbol} is spendable now, ${fmt(coming)} is still arriving` : `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
   }
+  if (S.tab === 'swap') return psLine(n, v, a);
   if (S.tab === 'send') return [['They get', `${fmt(n)} ${a.symbol}`], ['Fee', `${feeText(v)} ${a.symbol}, on top`], lands()];
   if (stableOutPick()) return outLine(n, v, a);
   return [['You get', `\u2248 ${about(n - n / 1000n)} ${a.symbol} on Ethereum`, 'After the 0.1% exit fee, which stays in the pool.'], ['Fee', `${feeText(v)} ${a.symbol}, on top`], lands()];
@@ -1208,7 +1229,7 @@ function paintLine() {
   const html = (rows.length ? `<dl class="sfc-r">${rows.map(([name, value, more]) => (more
     ? `<div><dt><button type="button" class="sfc-tip" data-tip="${esc(name)}" aria-expanded="${toldOf === name}">${esc(name)}</button></dt> <dd>${esc(value)}</dd> <dd class="more"${toldOf === name ? '' : ' hidden'}>${esc(more)}</dd></div>`
     : `<div><dt>${esc(name)}</dt> <dd>${esc(value)}</dd></div>`)).join('\n')}</dl>` : '') + notes.map((x) => `<p>${esc(x)}</p>`).join('\n');
-  el.dataset.rows = S.tab === 'deposit' ? '4' : '3';
+  el.dataset.rows = S.tab === 'deposit' || S.tab === 'swap' ? '4' : '3';
   el.toggleAttribute('data-stop', typeof got === 'string');
   if (el.dataset.html === html) return;
   const on = el.contains(document.activeElement) ? document.activeElement.dataset.tip : null;
@@ -1264,6 +1285,246 @@ function feeStop() {
   if (v == null || n > v) return limitStop();
   const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
+}
+
+// ───────────── Swap: one of the pool's coins for another, in private ─────────────
+// The coin held leaves to a one-time swap address, a relay runs the swap on Uniswap for a fee the swap itself pays, and the bought coin comes back in through a
+// one-time deposit address of this wallet's own keys (the wallet: `swapPrivate`; the page's runner: /starfish/wallet/swap.js; the relay: server/starfish-swap.mjs).
+// One press starts it and nothing else is pressed: the addresses, the completion and the relay are carried by the runner and never shown. What the card shows is
+// what a swap comes to before the press, and one row for each swap after it.
+const PS_COINS = [1, 3, 4];   // ETH, DAI, wstETH: the coins that trade against each other
+const PS_WAIT = 'about 25 minutes';
+const PS_UNIT = 10n ** 10n;
+const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
+// the coin swapped into: the one picked, or ETH (DAI when ETH is the one that leaves)
+const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
+const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
+let psMod = null, ps = null, psFor = null, psSig = '';
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=00000000').catch((e) => { psMod = null; throw e; }));
+const psOn = () => (ps && psFor === S.root ? ps : null);
+const psRows = () => psOn()?.rows() || [];
+// The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
+async function psWake(need = false) {
+  const root = S.root, w = root ? wallet() : null;
+  if (!w || typeof w.swapStatus !== 'function') return null;
+  if (psOn()) return ps;
+  if (!need && !(await Promise.resolve(w.intents?.()).catch(() => null))?.some((r) => r.swap)) return null;
+  const m = await psLib();
+  if (S.root !== root) return null;
+  if (!psOn()) {
+    psFor = root; psSig = '';
+    ps = m.makeSwapRunner({
+      wallet: () => (S.root === root ? wallet() : null),
+      rowOf: (id) => S.view?.rows?.find((r) => String(r.id) === String(id)) || null,
+      // (a deposit of that coin made since, still on its way, that no swap of this wallet has as its own)
+      depositNear: (asset, since) => {
+        const held = psOn()?.covered() || new Set();
+        return S.view?.rows?.find((r) => r.kind === 'deposit' && Number(r.asset) === Number(asset) && Number(r.at) > since && ['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled', 'held'].includes(r.state) && !held.has(String(r.id)))?.id ?? null;
+      },
+      feeWei: (asset) => (feeShown(psFee(asset), 'deposit') ?? 0n) * PS_UNIT,
+      idle: () => !S.busy && !S.lock,
+      onChange: psChanged,
+    });
+  }
+  return ps;
+}
+function psKick() { psOn()?.tick().catch(() => {}); }
+// The rows changed. When a swap moved on a leg (the deposit that brings it in went out, a block took it) the balances are read again: they moved with it.
+function psChanged() {
+  const sig = psRows().map((r) => `${r.escrow}:${r.phase}:${r.inId || ''}:${r.backId || ''}`).join();
+  if (sig !== psSig) { psSig = sig; balances(); } else paintSoon();
+}
+// What swaps on their way are expected to bring of a coin, in value units: counted until the deposit that brings it in is out (from then it is the wallet's own "arriving").
+const psComing = (id) => psRows().reduce((n, r) => (r.to === Number(id) && ['leaving', 'swapping', 'arriving'].includes(r.phase) ? n + (r.est ?? r.quoted / PS_UNIT) : n), 0n);
+// What `wei` of a coin at its one-time address comes to in private, in value units: less the relay's tip for bringing it in, as a deposit of the rest shows
+// (null while the fee is unread, 0 when the fees take all of it).
+const psLands = (tip, wei, to) => { const u = (BigInt(wei) - BigInt(tip ?? 0n)) / PS_UNIT; return u > 0n ? depositEstimate(u, psFee(to), false) : 0n; };
+
+// The price of the swap typed: the relay's fee for running it and its tips for bringing a coin in, and what Uniswap's route pays for what is left (the wallet's own
+// quote, the one a swap is then held to). Asked once the typing stops, kept for that amount, and read again as it ages.
+const psKey = () => `${S.asset.id}>${psTo()}:${typed()}`;
+let psTimer = null, psWant = '';
+function pricePs() {
+  const n = typed(), key = psKey(), q = S.psQ?.key === key ? S.psQ : null;
+  if (S.tab !== 'swap' || !S.root || !n) { clearTimeout(psTimer); psWant = ''; return; }
+  if (psWant === key || (q && Date.now() - q.at < (q.down ? 15_000 : 45_000))) return;
+  clearTimeout(psTimer);
+  psWant = key;
+  psTimer = setTimeout(async () => {
+    const from = S.asset.id, to = psTo(), next = { key, pair: `${from}>${to}`, at: 0, wei: 0n };
+    try {
+      const [{ swapCheck }, m] = await Promise.all([load(), psLib()]);
+      const [keeper, tip, tipBack] = await Promise.all([m.swapQuote(from, to), m.swapTip(to), m.swapTip(from)]);
+      // (what reaches the swap: the amount less the pool's 0.1% exit fee, less the relay's fee for running it)
+      Object.assign(next, { bounty: keeper.bounty, tip, tipBack, wei: (n - n / 1000n) * PS_UNIT - keeper.bounty });
+      if (next.wei > 0n) Object.assign(next, await swapCheck(from, to, next.wei));
+    } catch (e) { next.down = e?.said ? String(e.message).replace(/\s*Nothing was sent\.?$/, '') : 'The swap price could not be read just now. It is asked again in a moment.'; }
+    next.at = Date.now();
+    if (psWant === key) psWant = '';
+    if (key !== psKey()) return;
+    S.psQ = next;
+    paint();
+  }, q ? 0 : 400);
+}
+// too little for the relay to bring in at this gas price, as the bought coin or (if the swap never runs) as the coin that left: it would wait at its one-time address
+const psSmall = (q) => q.quoted <= 5n * q.tip || q.wei <= 5n * q.tipBack;
+const psArrives = (a, b) => ['Arrives in', PS_WAIT, `Nothing more to press. Your ${a.symbol} leaves in the next block, the swap runs on Uniswap, and a block takes your ${b.symbol} in, usually within 45 minutes. It goes on by itself while Starfish is open here, and picks up where it was when you come back.`];
+// the Swap tab's rows with no amount typed, or no wallet open
+function psIdle(a) {
+  const b = psCoin(psTo()), one = dollarsOf(a.key), other = dollarsOf(b.key);
+  return [['You get', `${b.symbol}, in your private balance`, 'It leaves and comes back through one-time addresses: no Ethereum account of yours is in the swap.'],
+    ...(one && other ? [['Price now', `1 ${a.symbol} \u2248 ${(one / other).toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${b.symbol}`]] : []),
+    ['Fees', 'set by gas'], psArrives(a, b)];
+}
+// the Swap tab's rows for the amount typed (`v`: the leader's fee for the spend that takes the coin out, on top of the amount)
+function psLine(n, v, a) {
+  const b = psCoin(psTo()), q = S.psQ?.key === psKey() ? S.psQ : null;
+  if (!q) return [['You get', 'Getting the swap price\u2026'], ['Fees', 'set by gas'], psArrives(a, b)];
+  if (q.down) return q.down;
+  if (q.wei <= 0n) return 'That is too little to swap at this gas price';
+  if (q.thin) return `The ${a.symbol} to ${b.symbol} pools are too thin for that much right now.\nTry less.`;
+  if (!q.quoted) return `No ${b.symbol} price for this amount right now`;
+  const get = psLands(q.tip, q.quoted, b.id), least = psLands(q.tip, q.floor, b.id);
+  if (get === 0n || least === 0n || psSmall(q)) return 'That is too little to swap at this gas price';
+  // the fees, each in the coin it is paid in: to leave and be swapped (the leader, the relay), and to come back in (the relay, the leader)
+  const out = v + (q.bounty + PS_UNIT - 1n) / PS_UNIT, back = (q.tip + PS_UNIT - 1n) / PS_UNIT + (feeShown(psFee(b.id), 'deposit') ?? 0n);
+  const slip = Number((q.quoted - q.floor) * 10_000n / q.quoted) / 100, share = Number((out + back * q.wei / q.quoted) * 1000n / n) / 10;
+  return [
+    get == null ? ['You get', `\u2248 ${about(q.quoted / PS_UNIT)} ${b.symbol}`, 'An estimate at the price now, before the fee to bring it in.'] : ['You get', `\u2248 ${about(get)} ${b.symbol} private`, 'An estimate at the price now, after the fees below. It lands in your private balance.'],
+    ['At least', `${about(least ?? q.floor / PS_UNIT)} ${b.symbol}`, `The swap runs only at this or better: ${slip}% under the price now. If the price stays past it for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
+    ['Fees', `\u2248 ${feeText(out)} ${a.symbol} + ${feeText(back)} ${b.symbol}`, `To send it out and run the swap, in ${a.symbol}; to bring your ${b.symbol} in, in ${b.symbol}. They follow Ethereum\u2019s gas price. The pool\u2019s 0.1% exit fee and Uniswap\u2019s own fee are already in what you get.`],
+    psArrives(a, b),
+    ...(share >= 5 ? [`The fees are about ${share < 10 ? share.toFixed(1) : Math.round(share)}% of this amount`] : []),
+  ];
+}
+// What stops the Swap button before it is pressed, in its own words: no price or no relay just now, a route too thin, or too little for the fees at this gas price.
+function psStop() {
+  if (S.tab !== 'swap' || !typed()) return null;
+  const q = S.psQ?.key === psKey() ? S.psQ : null;
+  if (!q) return null;
+  if (q.down) return 'Try again in a moment';
+  if (q.wei <= 0n) return 'Increase the amount';
+  if (q.thin) return 'Try a smaller amount';
+  if (!q.quoted) return 'No price right now';
+  return psSmall(q) || psLands(q.tip, q.quoted, psTo()) === 0n || psLands(q.tip, q.floor, psTo()) === 0n ? 'Increase the amount' : null;
+}
+// "Swap to": the two coins the one that leaves can become
+function paintPs() {
+  const to = psCoin(psTo());
+  for (const o of $('sfc-ps-menu').children) { const c = assetOf(o.dataset.ps); o.hidden = c.id === S.asset.id; o.setAttribute('aria-selected', String(c.id === to.id)); }
+  $('sfc-ps-name').textContent = to.symbol; setCoin('sfc-ps-use', to.key);
+  pricePs();
+}
+// what the wallet's question before a swap says
+function psConfirm(info, v) {
+  const b = psCoin(info.back.to), tip = S.psQ?.pair === `${info.back.from}>${info.back.to}` ? S.psQ.tip : 0n, c = (wei) => about(BigInt(wei) / PS_UNIT);
+  const get = psLands(tip, info.swap.quoted, b.id), least = psLands(tip, info.swap.floor, b.id);
+  return [`Swap ${v(info.amount)} to ${b.symbol}`,
+    get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol}.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
+    `It arrives in ${PS_WAIT}, with nothing more to press.`,
+    '',
+    'Ethereum sees a swap of this amount between one-time addresses. No account of yours is in it.',
+    `If the price stays past your minimum for two hours, the swap does not run and your ${info.asset} comes back to your private balance, less the fees.`,
+    '', 'Continue?'].join('\n');
+}
+
+// One row for a swap, from the press until it is dismissed: three steps and one bar over all of them. The bar follows the usual time of each leg (the block that takes
+// the coin out, the swap, the block that takes the other in) and never says a leg is done before the runner has seen it done.
+const PS_STEPS = ['Leaving', 'Swapping', 'Arriving'], PS_STEPS_BACK = ['Leaving', 'Not swapped', 'Coming back'];
+const PS_STEP = { leaving: 0, swapping: 1, arriving: 2, landing: 2, returning: 1, 'back-arriving': 2, 'back-landing': 2 };
+const PS_LAND_MS = 17 * 60e3;   // a deposit's usual wait for its block (see WAIT)
+const PS_LEGS = {
+  leaving: { lo: 0.03, hi: 0.2, ms: () => usual() + 60e3, next: 'swapping' },
+  swapping: { lo: 0.2, hi: 0.28, ms: () => 75e3, next: 'arriving' },
+  arriving: { lo: 0.28, hi: 0.34, ms: () => 60e3, next: 'landing' },
+  landing: { lo: 0.34, hi: 0.97, ms: () => PS_LAND_MS, next: null },
+  returning: { lo: 0.2, hi: 0.28, ms: () => 5 * 60e3, next: 'back-arriving' },
+  'back-arriving': { lo: 0.28, hi: 0.34, ms: () => 60e3, next: 'back-landing' },
+  'back-landing': { lo: 0.34, hi: 0.97, ms: () => PS_LAND_MS, next: null },
+};
+function psProgress(name, at) {
+  const leg = PS_LEGS[name] || PS_LEGS.leaving, ms = leg.ms(), x = Math.max(0, Date.now() - at) / ms;
+  const f = x < 1 ? 0.9 * x : 0.9 + 0.08 * (1 - Math.exp(1 - x));
+  let rest = Math.max(0, 1 - x) * ms;
+  for (let k = leg.next; k; k = PS_LEGS[k].next) rest += PS_LEGS[k].ms();
+  const left = Math.ceil(rest / 60e3);
+  return { p: leg.lo + (leg.hi - leg.lo) * f, late: x >= 2.75, left: x >= 1 && !leg.next ? `${Math.floor(x * ms / 60e3)} min so far` : left <= 1 ? 'about a minute' : `~${left} min` };
+}
+// since when a swap has been on the leg it is on (a page opened in the middle of one counts from then)
+const psSeen = new Map();
+function psSince(r) {
+  const was = psSeen.get(r.escrow);
+  if (was?.phase === r.phase) return was.at;
+  const at = r.phase === 'leaving' && r.at ? r.at : /landing$/.test(r.phase) && r.inAt ? r.inAt : Date.now();
+  psSeen.set(r.escrow, { phase: r.phase, at });
+  return at;
+}
+const psClock = (sec) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function psParts(r) {
+  const a = psCoin(r.from), b = psCoin(r.to), id = String(r.escrow).replace(/[^\w]/g, '');
+  if (!a || !b) return null;
+  const over = r.phase === 'done' || r.phase === 'back' || r.phase === 'failed', back = /^back|^returning/.test(r.phase);
+  const gets = r.phase === 'done' && r.landed != null ? `${fmt(r.landed)} ${b.symbol}` : r.est != null ? `\u2248 ${about(r.est)} ${b.symbol}` : b.symbol;
+  const head = `<span>Swap</span><b>${fmt(r.units)} ${a.symbol}${back || r.phase === 'failed' ? '' : ` \u2192 ${gets}`}</b>${over ? `<button type="button" data-dismiss="ps:${id}" aria-label="Dismiss">\u00d7</button>` : ''}`;
+  if (r.phase === 'failed') return { head, steps: '', prog: null, more: '<p data-bad>This swap did not start. Nothing left your balance.</p>' };
+  if (r.phase === 'done') return { head, steps: '', prog: { done: true }, more: '' };
+  if (r.phase === 'back') return { head, steps: '', prog: { done: true, text: 'Returned' }, more: `<p data-calm>The swap did not run, so your ${a.symbol} came back to your private balance${r.backLanded != null ? `: ${fmt(r.backLanded)} ${a.symbol} after the fees` : ''}.</p>` };
+  const at = PS_STEP[r.phase] ?? 0;
+  const steps = (back ? PS_STEPS_BACK : PS_STEPS).map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('');
+  const price = r.phase === 'swapping' && /price is past/.test(r.why), gas = r.phase === 'swapping' && /cheaper gas/.test(r.why);
+  const say = r.phase === 'leaving' ? 'Leaving your private balance'
+    : r.phase === 'swapping' ? (price ? 'Waiting for the price to come back' : gas ? 'Waiting for gas to come down' : r.ask ? 'Waiting to be run' : 'Swapping on Uniswap')
+    : r.phase === 'arriving' ? `Bringing your ${b.symbol} into your private balance`
+    : r.phase === 'landing' ? `Waiting for a block to take your ${b.symbol} in`
+    : r.phase === 'returning' ? `Sending your ${a.symbol} back`
+    : r.phase === 'back-arriving' ? `Bringing your ${a.symbol} back in` : `Waiting for a block to take your ${a.symbol} back in`;
+  const notes = [];
+  if (r.note) notes.push(esc(r.note));
+  else if (price) notes.push(`The price moved past your minimum. The swap runs as soon as it comes back. If it has not by ${psClock(r.deadline)}, your ${a.symbol} returns to your private balance.`);
+  else if (gas) notes.push('Gas is high on Ethereum right now. The swap runs by itself when it comes down.');
+  else if (r.phase === 'returning') notes.push(`The swap did not run: the price stayed past your minimum, or Ethereum would not take it. Your ${a.symbol} is on its way back to your private balance.`);
+  // the last resort, when the relay cannot: the person's own wallet, asked first (`psFinish`)
+  if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
+  return { head, steps, prog: { leg: { name: r.phase, at: psSince(r), say, held: price || gas || !!r.ask || !!r.note } }, more: notes.map((x) => `<p data-calm>${x}</p>`).join('') };
+}
+// The last resort: a swap the relay has not run, or has not sent back after its time, finished from the connected wallet. Asked first: that wallet shows on Ethereum.
+async function psFinish(escrow, act) {
+  const r = psOn(), row = r?.rows().find((x) => String(x.escrow).replace(/[^\w]/g, '') === escrow);
+  if (!r || !row || S.busy) return;
+  const yes = await askYes(act === 'refund'
+    ? 'Take this swap back with your connected wallet?\n\nIts time ran out and the relay has not sent it back. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the sender. The coin still goes to its one-time address, and from there back into your private balance.'
+    : 'Run this swap with your connected wallet?\n\nThe relay has not run it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the one that ran the swap. What it buys still goes to its one-time address, and from there into your private balance.', { ok: act === 'refund' ? 'Take it back' : 'Run it' });
+  if (!yes || S.busy) return;
+  S.busy = true; paint();
+  try {
+    say('Confirm in your wallet.');
+    const done = await r.finish(row.escrow, act === 'refund' ? 'refund' : 'run', () => say('Sent. Waiting for Ethereum to confirm it\u2026'));
+    say(done?.outcome === 'mined' ? 'Done. It is on its way into your private balance.' : 'Sent. It goes on from here once Ethereum confirms it.');
+  } catch (e) { say(plain(e), { bad: true }); }
+  finally { S.busy = false; paint(); psKick(); }
+}
+// A swap's row is dismissed once it is over: its record stays with the wallet, and the wallet's own rows for its legs go with it.
+async function psDismiss(id) {
+  const r = psOn(), row = r?.rows().find((x) => String(x.escrow).replace(/[^\w]/g, '') === id), w = wallet();
+  if (!r || !row) throw new Error('That swap is not shown here.');
+  await r.dismiss(row.escrow);
+  for (const leg of [row.exitId, row.inId, row.backId]) if (leg) await Promise.resolve(w?.dismiss(leg)).catch(() => {});
+}
+// "Find a swap that did not arrive": a browser that kept nothing of a swap (another device, cleared storage) finds its coin again from the keys alone, at the
+// one-time addresses the wallet gives, and brings it in.
+let psFinding = false;
+async function psFind() {
+  if (psFinding) return;
+  psFinding = true; say('Looking at this wallet\u2019s one-time swap addresses on Ethereum. This can take a minute.');
+  try {
+    const r = await psWake(true), found = r ? await r.scan() : [];
+    const list = (rows) => rows.map((x) => `${about(x.held / PS_UNIT)} ${psCoin(x.asset).symbol}`).join(' and ');
+    const brought = found.filter((x) => x.brought), left = found.filter((x) => !x.brought);
+    say(!found.length ? 'Nothing from a swap is waiting on Ethereum for this wallet.'
+      : brought.length ? `Found ${list(brought)}. It is on its way into your private balance.${left.length ? ` ${list(left)} is too little to be worth the fee to bring in right now.` : ''}`
+        : left.every((x) => x.small) ? `Found ${list(left)}: too little to be worth the fee to bring in at this gas price. It stays where it is.` : `Found ${list(left)}, but it could not be brought in just now. Try again in a minute.`);
+  } catch (e) { say(plain(e), { bad: true }); }
+  finally { psFinding = false; balances(); }
 }
 
 // TAC from Tacit V1 and a Tornado Cash note, two ways of paying: drawn by /starfish/wallet/move.js and tornado.js in the amount's place.
@@ -1334,7 +1595,7 @@ function paintGift() {
 const HERE = V2_ALPHA ? null : { name: 'Starfish beta', chainId: 1, chain: V2_CONTRACTS.chain };
 const TACIT2_NOTE = 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment.';
 const inboxLine = (symbol) => `For ${symbol} from any wallet or exchange: press Show my address.`;
-const WORDS = { deposit: 'Private money that earns', send: 'Pay anyone in private', withdraw: 'To any Ethereum address', receive: 'Get paid in private' };
+const WORDS = { deposit: 'Private money that earns', send: 'Pay anyone in private', swap: 'One coin for another, in private', withdraw: 'To any Ethereum address', receive: 'Get paid in private' };
 const setCoin = (id, key) => $(id).setAttribute('href', `#tk-${key}`);
 // "Pay with": the ways the chosen coin can be paid for, a menu where there is more than one. Then the amount's own words: which side of the deposit it is, and in what coin.
 function paintPay() {
@@ -1378,12 +1639,16 @@ function paint() {
   }
   $('sfc-pay').hidden = t !== 'deposit';
   if (t === 'deposit') paintPay();
-  else { $('sfc-stable-mode').hidden = true; $('sfc-amt-label').classList.remove('vh'); $('sfc-amt-label').textContent = { send: 'You send', withdraw: 'You withdraw', receive: 'You receive' }[t]; }
+  else { $('sfc-stable-mode').hidden = true; $('sfc-amt-label').classList.remove('vh'); $('sfc-amt-label').textContent = { send: 'You send', swap: 'You swap', withdraw: 'You withdraw', receive: 'You receive' }[t]; }
+  // Swap: the three coins that trade against each other, and the one to swap into
+  $('sfc-coins').toggleAttribute('data-swap', t === 'swap');
+  $('sfc-ps').hidden = t !== 'swap';
+  if (t === 'swap') paintPs();
   $('sfc-unit').textContent = unit().symbol; setCoin('sfc-coin-use', unit().key); $('sfc-tile').dataset.coin = unit().key;
   $('sfc-tile').hidden = t === 'receive';
   const len = $('sfc-amt').value.length;
   $('sfc-amt').dataset.len = len > 11 ? 'longer' : len > 6 ? 'long' : '';
-  $('sfc-to-row').hidden = t === 'deposit' || t === 'receive';
+  $('sfc-to-row').hidden = t === 'deposit' || t === 'receive' || t === 'swap';
   const b = box();
   $('sfc-box').hidden = !(t === 'receive' && S.root && b);
   $('sfc-box-self').hidden = !(b && b.units);
@@ -1417,8 +1682,8 @@ function paint() {
   go.disabled = S.busy || (S.opening && !S.root);
   $('sfc-direct').hidden = !(S.root && directOn());
   $('sfc-direct').disabled = S.busy || !!(S.root && (capStop() || feeStop()));
-  go.textContent = !S.root ? (S.opening || S.busy ? 'Opening…' : S.address ? 'Sign to open' : 'Connect wallet') : S.busy && S.flight?.button ? S.flight.button : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
-  const stop = S.root && !S.busy ? capStop() || feeStop() : null;
+  go.textContent = !S.root ? (S.opening || S.busy ? 'Opening…' : S.address ? 'Sign to open' : 'Connect wallet') : S.busy && S.flight?.button ? S.flight.button : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'swap' ? (S.busy ? 'Starting your swap\u2026' : `Swap to ${psCoin(psTo()).symbol}`) : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
+  const stop = S.root && !S.busy ? capStop() || feeStop() || psStop() : null;
   if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   paintBal(bal);
@@ -1447,7 +1712,7 @@ export const coverError = (n) => `You hold ${n} notes; one payment uses up to tw
 export const errorOffersCombine = (e, counts, id) => /not enough in two notes/i.test(String(e?.message || e)) && offersCombine(counts, id);
 function paintCombine() {
   const el = $('sfc-combine'), id = S.asset.id, n = S.root ? noteCount(id) : 0;
-  el.hidden = !(S.root && (S.tab === 'send' || S.tab === 'withdraw') && offersCombine(S.view?.noteCounts, id));
+  el.hidden = !(S.root && (S.tab === 'send' || S.tab === 'withdraw' || S.tab === 'swap') && offersCombine(S.view?.noteCounts, id));
   if (el.hidden) return;
   $('sfc-combine-n').textContent = `${n} ${S.asset.symbol} notes: ${notesSplit(S.view?.noteSplit?.[id]).split}. One payment uses up to two.`;
   const b = el.querySelector('button');
@@ -1565,12 +1830,14 @@ function rowMenu(pick) {
 // contract for it (the Withdraw tab then lists it, `owedFetch`), and what a swap pays reaches it whatever its code does.
 async function confirmSpend(info) {
   const exits = (info?.kind === 'send' && info.exit && info.asset === 'ETH') || info?.kind === 'exit-and-call';
-  if (!exits) return confirmText(info);
+  // (a private swap pays a one-time address of this wallet's own keys: there is no recipient whose code could matter)
+  if (!exits || info.back) return confirmText(info);
   const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
   return confirmText(await withCodeNote(info, (a) => jsonRpc(URLS, walletRpcFetch(1))('eth_getCode', [a, 'latest']), { note: CARD_CODE_NOTE, ran: (a) => { S.owedWatch = [...new Set([...S.owedWatch, String(a).toLowerCase()])].slice(-8); } }));
 }
 function confirmText(info) {
   const v = (units) => `${formatValue(BigInt(units))} ${info.asset}`;
+  if (info.kind === 'exit-and-call' && info.back && info.swap) return askYes(psConfirm(info, v), { ok: 'Swap' });
   if (info.kind === 'exit-and-call' && info.swap) {
     const p = [ETH_FROM_DAI, ETH_FROM_WSTETH, ...STABLE_PAY].find((x) => x.key === info.swap.key), c = (raw) => (Number(raw) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
     return askYes([`Withdraw ${v(info.amount)} and swap it to ${p.symbol}`, `About ${v(info.exitProceeds)} exits to a swap escrow, after the 0.1% exit fee.`, `The swap pays at least ${c(info.swap.floor)} ${p.symbol} (quoted ${c(info.swap.quoted)}) to ${info.name ? `${info.name} (${info.to})` : info.to}.`, `Any ${info.asset} left over, or all of it if the swap is never run, goes to ${info.refund} as ${info.asset}.`, '', 'This swap is public on Ethereum. The ordinary withdrawal is the one that stays private.', 'After the block lands, press Finish swap to run it from your wallet.', ...(info.codeNote ? ['', info.codeNote] : []), '', 'Continue?'].join('\n'));
@@ -1645,6 +1912,7 @@ function letGo() {
   S.busy = false; S.lock = false; S.opening = false; S.taking = null;
   S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; S.owed = []; S.owedWatch = []; S.held = []; S.swaps = [];
   swapsAt = 0; owedAt = 0;
+  ps = null; psFor = null; S.psQ = null; psSeen.clear();   // (a swap under way is the wallet's own record: it goes on when that wallet opens again)
   clearReadNote(); say(''); paint();
 }
 async function go(direct = false) {
@@ -1667,6 +1935,9 @@ async function go(direct = false) {
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw new Error('Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
     if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
+    // a coin a swap bought is being brought in right now (a proof is being made on this device): this one waits its turn
+    for (let i = 0; psOn()?.busy() && i < 360 && mine === flow; i++) { if (!i) say('Finishing a step of your swap first\u2026'); await new Promise((ok) => setTimeout(ok, 500)); }
+    if (mine !== flow) return;
     // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
     if (t !== 'deposit' && S.maxed?.tab === t && S.maxed.asset === S.asset.id && S.maxed.value === $('sfc-amt').value) {
       const m = await Promise.resolve(w.sendable?.(S.asset.id)).catch(() => null);
@@ -1701,10 +1972,24 @@ async function go(direct = false) {
     else if (swapping()) kind = 'eth-swap';
     const sp = stablePay();
     if (sp) kind = 'stable-swap';
+    // Swap: the relay's terms for running it are read now (they are part of what is proven), and the runner that carries it through is made ready
+    const swap = t === 'swap' ? { to: psTo(), lib: await psLib(), escrow: null, quoted: null } : null;
+    if (swap) {
+      if (!PS_COINS.includes(id) || !PS_COINS.includes(swap.to) || swap.to === id) throw new Error('Pick two different coins to swap. Nothing was sent.');
+      say('Getting your swap ready\u2026');
+      swap.keeper = await swap.lib.swapQuote(id, swap.to);
+      await psWake(true);
+      if (mine !== flow) return;
+    }
     if (sp && S.stable?.key === stableKey() && S.stable.thin != null) throw new Error(`The ${sp.symbol} pool is too thin for this amount. Use USDC or USDT for more. Nothing was sent.`);
     const onStage = (stage, info = {}) => {
       // (the wallet goes on asking about a spend after the form is free again: when it says the block has landed, the card reads at once, not at its next look)
       if (stage === 'landed') { balances(); return; }
+      // a swap's row is its own from the moment the leader has the spend that takes the coin out: the wallet's record of it notes that spend and what was said would land
+      if (stage === 'accepted' && swap?.escrow && info.id != null) {
+        const est = swap.quoted != null ? psLands(swap.tip, swap.quoted, swap.to) : null;
+        Promise.resolve(w.swapMark(swap.escrow, { exitId: String(info.id), ...(est ? { est: String(est) } : {}) })).then(psKick, psKick);
+      }
       if (flowDone || mine !== flow) return;
       if (stage === 'warning') say(info.message, { bad: true });
       else if (stage === 'restarting') {
@@ -1738,7 +2023,7 @@ async function go(direct = false) {
         else stepTo('Wallet', permit ? `Sign the ${assetOf(S.asset.key).symbol} permit in your wallet` : 'Proved. Getting the transaction ready', permit ? 'Sign in your wallet\u2026' : 'Check your wallet\u2026');
       }
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
+        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${PS_WAIT}.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
         if (stableOutPick()) setTimeout(paintSwaps, 800);
         // (a deposit's amount went, and its coins flew, when its transaction went out)
         if (!fl?.sent) { $('sfc-amt').value = ''; if (t === 'deposit') cheer(); }
@@ -1757,7 +2042,15 @@ async function go(direct = false) {
     if (fl) options.confirm = (info) => { if (/^\d+$/.test(String(info?.lands ?? ''))) { fl.units = BigInt(info.lands); paintActs(); } return confirmSpend(info); };
     if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }
     const so = stableOutPick();
-    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);
+    if (swap) {
+      // (what the wallet asks before it proves carries the quote the swap is held to: the row's estimate is worked out from that one)
+      swap.tip = S.psQ?.pair === `${id}>${swap.to}` ? S.psQ.tip : 0n;
+      options.confirm = (info) => { if (/^\d+$/.test(String(info?.swap?.quoted ?? ''))) swap.quoted = BigInt(info.swap.quoted); return confirmSpend(info); };
+      options.keeper = { relay: swap.keeper.relay, bounty: String(swap.keeper.bounty) };
+      // the relay takes the swap before the spend is sent: if it refuses, nothing leaves
+      options.handOver = async ({ intent, escrow }) => { await swap.lib.swapHand(intent); swap.escrow = escrow; };
+    }
+    const r = t === 'deposit' ? await w.deposit(id, amount, options) : swap ? await w.swapPrivate(id, amount, swap.to, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);
     if (r?.direct) {
       if (mine !== flow) return;
       // proven and saved on this device, no leader asked: the same `force` call as "Send it yourself", after a confirm that states the cost
@@ -1817,7 +2110,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
       li?.setAttribute('data-gone', '');
       const back = () => { li?.removeAttribute('data-gone'); };
       const w = wallet();
-      if (!w) back(); else w.dismiss(gone.dataset.dismiss).then(balances, back);
+      if (!w) back(); else if (gone.dataset.dismiss.startsWith('ps:')) psDismiss(gone.dataset.dismiss.slice(3)).then(balances, back); else w.dismiss(gone.dataset.dismiss).then(balances, back);
     }
     if (S.lock && (tab || chip || pay || smode)) return;
     if (pay) { payWith(pay.dataset.pay === 'eth'); settle(); }
@@ -1833,6 +2126,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
       S.tab = tab.dataset.tab;
       if (S.tab !== 'deposit') S.payStable = null;
       if (S.tab !== 'withdraw') S.outStable = null;
+      // Swap takes the three coins that trade against each other: from TAC it opens on one that is held
+      if (S.tab === 'swap') { if (!PS_COINS.includes(S.asset.id)) S.asset = psCoin(PS_COINS.find((id) => BigInt(S.balances?.[id] ?? 0) > 0n) ?? 1); psWake(true).catch(() => {}); }
       if (S.gift === 'make') S.gift = null;
       $('sfc-to').value = '';
       settle();
@@ -1846,8 +2141,13 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (owedBtn && !S.lock) { const [a, to] = owedBtn.dataset.owed.split(':'); sendOwed(Number(a), to); }
     const heldBtn = e.target.closest('[data-held]');
     if (heldBtn && !S.lock) takeHeld(Number(heldBtn.dataset.held));
-    const swapBtn = e.target.closest('[data-swap]');
+    const swapBtn = e.target.closest('#sfc-swaps [data-swap]');
     if (swapBtn && !S.lock) runSwap(swapBtn.dataset.swap, swapBtn.dataset.act);
+    // Swap: the coin to swap into, and the last resort of a swap the relay could not finish
+    const psBtn = e.target.closest('#sfc-ps-menu [data-ps]');
+    if (psBtn && !S.lock) { S.psTo = assetOf(psBtn.dataset.ps).id; say(''); paint(); }
+    const psAsk = e.target.closest('[data-ps-ask]');
+    if (psAsk && !S.lock && !S.busy) psFinish(psAsk.dataset.psAsk, psAsk.dataset.act);
     const againBtn = e.target.closest('[data-resend]'), takeBtn = e.target.closest('[data-reclaim]');
     if ((againBtn || takeBtn) && !S.lock && S.root && !(takeBtn && S.taking)) {
       const w = wallet(), id = (againBtn || takeBtn).dataset[againBtn ? 'resend' : 'reclaim'];
@@ -1859,6 +2159,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     // a coin of the tray, or a way of paying that has its own (a stablecoin into DAI, TAC from V1, a Tornado Cash note)
     if (chip && !(chip.closest('#sfc-coins') && chip.dataset.asset === landing().key && !S.move)) {
       const k = chip.dataset.asset, sc = STABLE_PAY.find((p) => p.key === k), move = k === 'eth-tornado' ? 'tornado' : k === 'tac-v1';
+      if (S.tab === 'swap' && assetOf(k).id === psTo()) S.psTo = S.asset.id;   // the coin that was being swapped into, picked as the one to swap: the two change places
       Object.assign(S, { move, asset: assetOf(sc ? 'dai' : move === 'tornado' ? 'eth' : move ? 'tac' : k), payStable: sc ? sc.key : null, payEth: false, payPicked: 0, yield: false, swap: null, stable: null, outStable: null, outQ: null });
       $('sfc-amt').value = '';
       settle();
@@ -1891,7 +2192,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   $('sfc-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (S.root && feeStop()) { paint(); return; }
+    if (S.root && (feeStop() || psStop())) { paint(); return; }
     go();
   });
   $('sfc-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); publishName(); } });
@@ -1905,7 +2206,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
-  rowMenu($('sfc-pick')); rowMenu($('sfc-out-pick'));
+  rowMenu($('sfc-pick')); rowMenu($('sfc-out-pick')); rowMenu($('sfc-ps-pick'));
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
   if (moveOpen() && asked.get('move') === 'tac') {
@@ -1922,7 +2223,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   const handed = !S.move && /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   if (handed) { S.tab = 'deposit'; $('sfc-amt').value = handed; }
   // and a link can open a tab (the landing's Send)
-  if (!S.move && !handed && ['send', 'withdraw', 'receive'].includes(asked.get('tab'))) { S.tab = asked.get('tab'); S.payStable = null; }
+  if (!S.move && !handed && ['send', 'swap', 'withdraw', 'receive'].includes(asked.get('tab'))) { S.tab = asked.get('tab'); S.payStable = null; }
+  if (S.tab === 'swap' && !PS_COINS.includes(S.asset.id)) S.asset = assetOf('eth');
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);
   if (opened()) S.gift = 'claim';
@@ -1942,6 +2244,14 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   tacSwitch();
   setInterval(() => { if (document.hidden) return; fee(); balances(); swapsFetch(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
   setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
+  // A swap on its way is looked at every few seconds, in a tab left in the background too (its runner asks Ethereum far less often than that, and goes on by itself);
+  // with none on its way, once a minute. On the Swap tab the price shown is read again as it ages.
+  let psAt = 0;
+  setInterval(() => {
+    const r = psOn();
+    if (r && (r.active() || (!document.hidden && Date.now() - psAt > 60_000))) { psAt = Date.now(); r.tick().catch(() => {}); }
+    if (S.tab === 'swap' && !document.hidden) pricePs();
+  }, 6000);
 } else {
   card.hidden = true;
   $('sfc-earn').hidden = true;

@@ -131,7 +131,7 @@ export async function pendingDeposits(env, boxes) {
 }
 
 let routed = null;
-const relayFetch = (path, init) => {
+export const relayFetch = (path, init) => {
   const url = `https://api.tacit.finance${path}`;
   if (globalThis.__tacitV2?.moveFetch) return globalThis.__tacitV2.moveFetch(url, init);
   // through the private route or not at all
