@@ -10,6 +10,8 @@
 // What the key can do here: call `complete` on the one boxes contract, for TAC or ETH, with no value, only when the call simulates now and its tip is
 // worth at least what the gas can cost. The gas price it signs with is at most the tip's worth over the gas limit, the day's spend is capped, and
 // sending stops for the day after MAX_REVERTS completions that were mined and reverted.
+// The same key also runs private swaps for their owner (server/starfish-swap.mjs, which says what it sends and when): `execute` and `refund` on the
+// exit-and-call router, through `own.send` below, so under the same day's cap and in the same nonce order.
 //
 //   STARFISH_MOVE_RELAY_KEY        32-byte hex key of a dedicated account holding a little ETH (nothing else may send from it)
 //   STARFISH_MOVE_RPC_URLS         comma-separated Ethereum mainnet endpoints
@@ -227,7 +229,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
           // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim') reverts++; }
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside) reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -237,7 +239,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
           try {
             await call('eth_estimateGas', [{ from: relay, to: job.to || boxes, data: job.data }]);
-            if (publicFallback && now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
+            if (publicFallback && !job.quiet && now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
@@ -326,13 +328,15 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
 
   // The relay's own call (the Tide Pool relay turning its tips into ETH, server/tide-move.mjs): sent in the same turn and nonce order as completions,
   // under the same day's gas reservation, watched the same way, and its nonce taken back with a transfer of nothing once `until` (seconds) has passed.
-  async function sendOwn({ to, data, until, label = 'own' }) {
+  // `quiet`: never offered to the public mempool (a swap run for its owner, server/starfish-swap.mjs: its price floor is an old one). `aside`: a revert of it
+  // does not count towards the reverts that stop completions for the day (its sender keeps its own count).
+  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false }) {
     to = String(to || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
     if (open.length) throw new Refusal(409, 'the relay has sends in flight');
     const id = idOf(data);
-    const job = { id, state: 'queued', owner: `own:${label}`, validUntil: BigInt(until), at: now(), hashes: [], to };
+    const job = { id, state: 'queued', owner: `own:${label}`, validUntil: BigInt(until), at: now(), hashes: [], to, quiet: !!quiet, aside: !!aside };
     await inTurn(async () => {
       today();
       if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
@@ -401,6 +405,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     job: (id) => jobs.get(id),
     call: chainCall,
     gas: gasTerms,
+    weiPer,
     ready: () => { today(); return reverts < MAX_REVERTS && reserved < dailyWei; },
     sign: (digest) => { const sig = secp.sign(bytesOf(digest), bytesOf(key)); return { v: 27 + sig.recovery, r: sig.r, s: sig.s }; },
   };

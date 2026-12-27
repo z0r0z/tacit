@@ -1,0 +1,348 @@
+// The Starfish beta's private swaps, run for their owner (dapp/starfish/wallet/swap.js). A private swap exits one of the pool's coins to the escrow of a
+// TacitV2Calls intent whose one call is a Uniswap route into another coin, paid to a deposit box of the wallet's own keys. The page hands this relay the intent
+// before the exit is sent; the relay runs it (`execute`) once the exit has landed in its escrow, and that call pays it the intent's bounty in the coin that left.
+// So no Ethereum account of the owner's sends anything about the swap. The relay can do nothing else with an intent: an escrow's address is the hash of its
+// intent, so a changed intent names an escrow nothing was paid to.
+//
+//   GET  /starfish-move/swap-quote-<from>-<to>  -> { relay, bounty, ready }   bounty: the least of coin <from> (base units) a swap should name now, with room
+//   POST /starfish-move/swap  { intent }        -> { escrow, state, why?, txHash? }   state: waiting, sending, ran, returning, returned
+//   GET  /starfish-move/swap/<escrow>           -> the same
+//
+// What the key does here: `execute` on the one router, for an exit of ETH, DAI or wstETH whose one call goes to Uniswap's SwapRouter02, only when the call runs
+// now and its bounty is worth the gas; and `refund` on the same router, which pays the intent's own refund address, for an exit it was handed that can no longer
+// run (its deadline has passed, or the exit paid short and the intent names this relay its canceller), at most MAX_FREE of them a day, since nothing pays for
+// those. A run goes out privately only, never to the public mempool: its price floor was fixed when the exit was made. Both go through the relay's own send
+// (server/starfish-move.mjs `own.send`): under the day's gas cap, in the one nonce order. What it holds is kept in `store`, so a restart forgets none.
+import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
+import { Refusal } from './starfish-move.mjs';
+import { clientIpFrom } from './harness.mjs';
+
+export const CALLS = '0x000000000001d6c63b3b5a3013ab50215c407afb';    // TacitV2Calls, the beta's exit-and-call router
+export const CORE = '0x000000000000001a8f86d612db457d7c0252a282';     // TacitBlocksV2, the beta's core
+export const SWAP_ROUTER02 = '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45';
+const ZERO = '0x' + '00'.repeat(20);
+// the coins a private swap moves, by the core's asset number, and the token each is on Ethereum (ETH: none)
+export const SWAP_TOKENS = Object.freeze({ 1: ZERO, 3: '0x6b175474e89094c44da98b954eedeac495271d0f', 4: '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' });
+// Gas a run takes, by pair, measured on a fork with the wallet's own calldata (tests/starfish-swap-back-fork.mjs) and a fifth on top: the quote is sized by it.
+export const SWAP_GAS = Object.freeze({ '3>1': 480_000n, '4>1': 380_000n, '1>3': 440_000n, '1>4': 340_000n, '3>4': 520_000n, '4>3': 520_000n });
+export const SWAP_CARRIED = [
+  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap\/0x[0-9a-f]{40})$/],
+  ['POST', /^\/starfish-move\/swap$/],
+];
+const UNIT = 10n ** 10n;
+const MAX_GAS = 900_000n;
+const MAX_RETURN_GAS = 300_000n;
+const AHEAD_SECS = 12n * 3600n;      // the furthest deadline taken (the page plans two hours ahead)
+const KEEP_AFTER_SECS = 2n * 86400n; // held this long past the deadline, then let go (its owner, or anyone, may still return it)
+const PATIENT_MS = 15 * 60e3;        // an exit that has waited this long for cheaper gas is run when its bounty covers half of it: a return would cost as much
+const MAX_HELD = 500;
+const MAX_SENDS = 5;                 // runs tried for one swap
+const MAX_RETURNS = 2;               // returns tried for one swap
+const MAX_FREE = 24;                 // returns sent in a UTC day
+const MAX_REVERTS = 3;               // runs mined and reverted in a UTC day before the desk stops running (it still returns)
+const PER_PASS = 40;
+const PASS_MS = 20_000;
+const QUOTE_MS = 12_000;
+const BODY_MAX = 8192;
+const DATA_MAX = 2048;               // bytes of the one call's data
+const NEW_PER_CLIENT = { max: 30, ms: 10 * 60e3 };
+const NEW_ALL = { max: 200, ms: 10 * 60e3 };
+const FINAL = new Set(['ran', 'returned']);
+
+const enc = new TextEncoder();
+const sel = (sig) => bytesToHex(keccak_256(enc.encode(sig))).slice(0, 8);
+const INTENT = '(bytes32,uint256,uint256,(address,uint256,address,uint256,bool,bytes)[],address[],uint256[],address,address,uint64,uint256,address)';
+export const SEL = Object.freeze({
+  execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
+  owed: sel('owed(bytes32,address)'), balanceOf: sel('balanceOf(address)'), exactInput: 'b858183f', multicall: 'ac9650d8',
+});
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+const addrWord = (a) => String(a).slice(2).toLowerCase().padStart(64, '0');
+const asWord = (x) => { const s = String(x || '').replace(/^0x/, ''); if (s.length < 64) throw new Error('unreadable'); return BigInt('0x' + s.slice(0, 64)); };
+const ceilDiv = (a, b) => (a + b - 1n) / b;
+
+/// An intent as a page keeps it (numbers as decimal text), held to the one shape this relay runs: an exit of ETH, DAI or wstETH, one call to SwapRouter02 that
+/// spends no more than the exit less the bounty, nothing swept by the router (the route pays its recipient itself).
+export function parseIntent(x) {
+  const bad = (why = 'not a swap this relay runs') => new Refusal(400, why);
+  const addr = (v) => { const s = String(v || '').toLowerCase(); if (!/^0x[0-9a-f]{40}$/.test(s)) throw bad(); return s; };
+  const num = (v, bits = 256) => { const s = String(v ?? ''); if (!/^\d{1,78}$/.test(s) || BigInt(s) >> BigInt(bits)) throw bad(); return BigInt(s); };
+  if (!x || typeof x !== 'object') throw bad();
+  const assetHex = String(x.asset || '').toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(assetHex)) throw bad();
+  const asset = Number(BigInt(assetHex));
+  if (!Object.hasOwn(SWAP_TOKENS, asset)) throw bad('this relay runs swaps of ETH, DAI and wstETH only');
+  const i = { asset: assetHex, amount: num(x.amount), bounty: num(x.bounty), to: addr(x.to), refund: addr(x.refund), deadline: num(x.deadline, 64), nonce: num(x.nonce), canceller: addr(x.canceller ?? ZERO) };
+  if (i.amount === 0n || i.bounty === 0n || i.bounty >= i.amount) throw bad();
+  if (i.refund === ZERO || i.to === ZERO) throw bad();
+  if (!Array.isArray(x.calls) || x.calls.length !== 1 || !Array.isArray(x.outTokens) || x.outTokens.length || !Array.isArray(x.minOuts) || x.minOuts.length) throw bad();
+  const c = x.calls[0] || {}, data = String(c.data || '').toLowerCase();
+  if (!/^0x([0-9a-f]{2})+$/.test(data) || data.length > 2 + 2 * DATA_MAX || ![SEL.exactInput, SEL.multicall].includes(data.slice(2, 10))) throw bad();
+  const call = { target: addr(c.target), value: num(c.value), token: addr(c.token), amount: num(c.amount), push: c.push === true, data };
+  if (call.target !== SWAP_ROUTER02 || call.push) throw bad();
+  const spend = i.amount - i.bounty;
+  if (asset === 1 ? !(call.token === ZERO && call.amount === 0n && call.value > 0n && call.value <= spend) : !(call.token === SWAP_TOKENS[asset] && call.value === 0n && call.amount > 0n && call.amount <= spend)) throw bad();
+  i.calls = [call]; i.outTokens = []; i.minOuts = [];
+  return i;
+}
+const intentOut = (i) => ({ asset: i.asset, amount: String(i.amount), bounty: String(i.bounty), calls: i.calls.map((c) => ({ target: c.target, value: String(c.value), token: c.token, amount: String(c.amount), push: c.push, data: c.data })),
+  outTokens: [], minOuts: [], to: i.to, refund: i.refund, deadline: String(i.deadline), nonce: String(i.nonce), canceller: i.canceller });
+/// The tuple `Intent` as the ABI encodes it (no selector, no outer offset), as the wallet does (dapp/starfish/wallet/starfish-v2-wallet.js `encodeIntent`).
+export function encodeIntent(i) {
+  const bytes = (h) => { const b = h.replace(/^0x/, ''); return word(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); };
+  const call = (c) => addrWord(c.target) + word(c.value) + addrWord(c.token) + word(c.amount) + word(c.push ? 1 : 0) + word(192) + bytes(c.data);
+  const bodies = i.calls.map(call);
+  let at = bodies.length * 32;
+  const calls = word(bodies.length) + bodies.map((b) => { const o = word(at); at += b.length / 2; return o; }).join('') + bodies.join('');
+  const outs = word(i.outTokens.length) + i.outTokens.map(addrWord).join(''), mins = word(i.minOuts.length) + i.minOuts.map(word).join('');
+  const o1 = 11 * 32, o2 = o1 + calls.length / 2, o3 = o2 + outs.length / 2;
+  return i.asset.slice(2) + word(i.amount) + word(i.bounty) + word(o1) + word(o2) + word(o3) + addrWord(i.to) + addrWord(i.refund) + word(i.deadline) + word(i.nonce) + addrWord(i.canceller) + calls + outs + mins;
+}
+
+/// Where the relay keeps the swaps it holds: the server's key-value driver, or memory (tests).
+export function kvSwapStore(driver, ns = 'starfish-swap') {
+  return {
+    async put(job) { await driver.put(ns, job.escrow, Buffer.from(JSON.stringify(job), 'utf8'), { expiresAt: Number(BigInt(job.deadline) + KEEP_AFTER_SECS) * 1000 }); },
+    async delete(escrow) { await driver.delete(ns, escrow); },
+    async all() {
+      const out = [];
+      for (let after = null; ;) {
+        const r = await driver.list(ns, { limit: 500, after });
+        for (const e of r.entries) {
+          const row = await driver.get(ns, e.name);
+          try { const j = JSON.parse(Buffer.from(row.value).toString('utf8')); if (j?.escrow === e.name) out.push(j); } catch { /* a row that does not read is left alone */ }
+        }
+        if (r.complete || !r.entries.length) return out;
+        after = r.entries[r.entries.length - 1].name;
+      }
+    },
+  };
+}
+export function memSwapStore(rows = new Map()) {
+  return { async put(job) { rows.set(job.escrow, JSON.stringify(job)); }, async delete(escrow) { rows.delete(escrow); }, async all() { return [...rows.values()].map((s) => JSON.parse(s)); } };
+}
+
+function bucket({ max, ms }, now) {
+  const seen = new Map();
+  const live = (k, t) => (seen.get(k) || []).filter((x) => t - x < ms);
+  return {
+    full: (k) => live(k, now()).length >= max,
+    add: (k) => {
+      const t = now();
+      if (seen.size > 20_000) for (const key of [...seen.keys()]) if (!live(key, t).length) seen.delete(key);
+      seen.set(k, [...live(k, t), t]);
+    },
+  };
+}
+
+/// The relay's swap desk. `own` is the relay's (server/starfish-move.mjs `handler.own`, with `weiPer`), `relay` its address. `passMs` 0: no timer (tests call `pass`).
+export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}, now = () => Date.now(), passMs = PASS_MS, log = (m) => console.log(`[starfish-swap] ${m}`) }) {
+  relay = String(relay).toLowerCase();
+  const secs = () => BigInt(Math.floor(now() / 1000));
+  const clients = bucket(NEW_PER_CLIENT, now), all = bucket(NEW_ALL, now);
+  const jobs = new Map();
+  let loading = null;
+  const load = () => (loading ||= store.all().then((rows) => { for (const j of rows) if (!jobs.has(j.escrow)) jobs.set(j.escrow, j); }).catch((e) => { loading = null; throw e; }));
+  const save = (job) => store.put(job);
+  // returns sent and runs reverted, by UTC day
+  let day = '', freeSent = 0, reverts = 0;
+  const today = () => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; freeSent = 0; reverts = 0; } };
+  const running = () => { today(); return reverts < MAX_REVERTS; };
+
+  const escrowOf = async (i) => {
+    const a = '0x' + word(asWord(await own.call(CALLS, `0x${SEL.escrowOf}${word(32)}${encodeIntent(i)}`))).slice(24);
+    if (a === ZERO || a === CALLS || a === CORE) throw new Refusal(502, 'the router named no escrow for this swap');
+    return a;
+  };
+  // what the escrow holds of the exit's coin and what the core has credited it: a run and a return both collect the credit first
+  const funds = async (asset, escrow) => {
+    const [held, owed] = await Promise.all([
+      asset === 1 ? own.rpc('eth_getBalance', [escrow, 'latest']).then((x) => BigInt(x)) : own.call(SWAP_TOKENS[asset], `0x${SEL.balanceOf}${addrWord(escrow)}`).then(asWord),
+      own.call(CORE, `0x${SEL.owed}${word(asset)}${addrWord(escrow)}`).then(asWord),
+    ]);
+    return held + owed;
+  };
+  const hasRun = async (escrow) => asWord(await own.call(CALLS, `0x${SEL.ran}${addrWord(escrow)}`)) !== 0n;
+
+  const quotes = new Map();
+  async function quote(from, to) {
+    const key = `${from}>${to}`;
+    if (!Object.hasOwn(SWAP_GAS, key)) throw new Refusal(400, 'this relay does not run that swap');
+    let q = quotes.get(key);
+    if (!q || now() - q.at > QUOTE_MS) {
+      q = { at: now(), p: (async () => {
+        const [g, v, bal] = await Promise.all([own.gas(), own.weiPer(BigInt(from)), own.rpc('eth_getBalance', [relay, 'latest'])]);
+        // sized for gas at twice today's base fee: the run is sent when the exit's block has landed, some minutes on
+        const wei = SWAP_GAS[key] * (2n * g.base + g.prio);
+        return { bounty: ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT, funded: BigInt(bal) >= 2n * wei };
+      })() };
+      quotes.set(key, q);
+      q.p.catch(() => quotes.delete(key));
+    }
+    const { bounty, funded } = await q.p;
+    return { relay, bounty: String(bounty), ready: funded && own.ready() && running() };
+  }
+  // the least a swap out of `asset` is quoted now, whichever coin it buys
+  const leastQuote = async (asset) => {
+    let least = null;
+    for (const key of Object.keys(SWAP_GAS)) if (key.startsWith(`${asset}>`)) { const b = BigInt((await quote(asset, Number(key.slice(2)))).bounty); if (least == null || b < least) least = b; }
+    return least;
+  };
+
+  const shown = (j) => ({ escrow: j.escrow, state: j.state, ...(j.why ? { why: j.why } : {}), ...(j.txHash ? { txHash: j.txHash } : {}) });
+
+  async function submit(body, client) {
+    const i = parseIntent(body?.intent), asset = Number(BigInt(i.asset));
+    if (i.deadline + KEEP_AFTER_SECS < secs() || i.deadline > secs() + AHEAD_SECS) throw new Refusal(400, 'the swap’s deadline is not one this relay takes');
+    await load();
+    const escrow = await escrowOf(i);
+    const had = jobs.get(escrow);
+    if (had) {
+      // handed over again: one that was over is looked at again when its escrow holds the exit's coin (a payment that came after)
+      if (FINAL.has(had.state) && (await funds(asset, escrow)) > 0n) { Object.assign(had, { state: 'waiting', why: '', funded: true }); delete had.txHash; await save(had); }
+      return had;
+    }
+    if (clients.full(client) || all.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
+    // a bounty under a quarter of what is asked now would only sit here: it could not pay for its run
+    if (i.bounty * 4n < await leastQuote(asset)) throw new Refusal(402, 'the bounty does not cover the gas');
+    if (jobs.size >= MAX_HELD) {
+      // room is made by letting go the oldest swap that is over, or that never landed: its page hands it over again
+      const [old] = [...jobs.values()].filter((j) => FINAL.has(j.state) || (j.state === 'waiting' && !j.funded)).sort((a, b) => (FINAL.has(a.state) ? 0 : 1) - (FINAL.has(b.state) ? 0 : 1) || a.at - b.at);
+      if (!old) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
+      jobs.delete(old.escrow); await store.delete(old.escrow);
+    }
+    clients.add(client); all.add('all');
+    const job = { escrow, intent: intentOut(i), deadline: String(i.deadline), at: now(), state: 'waiting', why: 'waiting for its block', sends: 0, returns: 0, funded: false };
+    jobs.set(escrow, job);
+    try { await save(job); } catch (e) { jobs.delete(escrow); throw e; }
+    return job;
+  }
+
+  const done = (job, state, txHash) => { job.state = state; job.why = ''; if (txHash) job.txHash = txHash; return save(job); };
+  const stays = (job, why) => { const was = job.why; job.why = why; return was === why ? undefined : save(job); };
+  const sendOr = async (job, call, then) => {
+    try { then(await own.send(call)); return save(job); }
+    catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      if (e.status !== 409) log(`${job.escrow}: ${e.message}`);
+      return undefined;   // the relay is busy or not sending: asked again at the next pass
+    }
+  };
+
+  // what the escrow holds goes to the intent's own refund address: nothing pays the relay for it, so a day has its count
+  async function giveBack(job, i, asset) {
+    if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one: its owner can, from the page');
+    today();
+    if (freeSent >= MAX_FREE) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
+    const data = `0x${SEL.refund}${word(64)}${addrWord(SWAP_TOKENS[asset])}${encodeIntent(i)}`;
+    let est;
+    try { est = BigInt(await own.rpc('eth_estimateGas', [{ from: relay, to: CALLS, data }])); }
+    catch (e) { if (!e?.revert) throw e; return stays(job, 'Ethereum would not return it just now'); }
+    if (est * 5n / 4n > MAX_RETURN_GAS) return stays(job, 'returning it takes more gas than this relay sends');
+    return sendOr(job, { to: CALLS, data, until: secs() + 600n, label: 'swap-return', aside: true }, (sent) => {
+      freeSent++;
+      Object.assign(job, { state: 'returning', sendId: sent.id, txHash: sent.txHash, returns: job.returns + 1, why: '' });
+      log(`returning ${job.escrow}: ${sent.txHash}`);
+    });
+  }
+
+  async function look(job) {
+    const i = parseIntent(job.intent), asset = Number(BigInt(i.asset));
+    if (job.state === 'sending' || job.state === 'returning') {
+      const s = own.job(job.sendId);
+      if (s && (s.state === 'queued' || s.state === 'sent')) return undefined;
+      if (s?.state === 'mined') return done(job, job.state === 'sending' ? 'ran' : 'returned', s.txHash);
+      if (s?.state === 'reverted' && job.state === 'sending') { today(); reverts++; log(`${job.escrow}: its run was mined and reverted (${reverts} today)`); }
+      // not landed, or sent before a restart: what the router and the escrow say tells which
+      job.state = 'waiting'; delete job.txHash;
+      await save(job);
+    }
+    const [ran, total] = await Promise.all([hasRun(job.escrow), funds(asset, job.escrow)]);
+    const late = secs() > i.deadline;
+    if (total === 0n) {
+      if (ran) return done(job, 'ran');
+      // once funded and now empty, with no run: it went back to its refund address
+      return job.funded ? done(job, 'returned') : stays(job, late ? 'its exit has not landed' : 'waiting for its block');
+    }
+    const whole = total * 2n >= i.amount;   // dust someone sent to the address is not the exit
+    if (whole && !job.funded) { job.funded = true; job.fundedAt = now(); await save(job); }
+    if (ran) return whole ? giveBack(job, i, asset) : done(job, 'ran');
+    if (late) return whole ? giveBack(job, i, asset) : stays(job, 'its exit has not landed');
+    if (total < i.amount) {
+      if (!whole) return stays(job, 'waiting for its block');
+      // the exit paid less than the swap needs, which no run can use: this relay may return it early only as the intent's canceller
+      return i.canceller === relay ? giveBack(job, i, asset) : stays(job, 'the exit paid less than the swap needs: it is returned after its deadline');
+    }
+    if (!running()) return stays(job, 'the relay is not running swaps just now: its owner can, from the page');
+    if (job.sends >= MAX_SENDS) return stays(job, 'the relay could not run this one: its owner can, from the page');
+    const data = `0x${SEL.execute}${word(32)}${encodeIntent(i)}`;
+    let est;
+    try { est = BigInt(await own.rpc('eth_estimateGas', [{ from: relay, to: CALLS, data }])); }
+    catch (e) {
+      if (!e?.revert) throw e;
+      return stays(job, /too little received/i.test(String(e.message)) ? 'the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline' : 'Ethereum would not run it just now');
+    }
+    if (est * 5n / 4n > MAX_GAS) return stays(job, 'it takes more gas than this relay sends');
+    const [g, v] = await Promise.all([own.gas(), own.weiPer(BigInt(asset))]);
+    const worth = i.bounty * v / 10n ** 18n, cost = est * (g.base + g.prio);
+    const patient = now() - (job.fundedAt || now()) > PATIENT_MS;
+    if (worth < (patient ? cost / 2n : cost)) return stays(job, 'waiting for cheaper gas');
+    const until = secs() + 600n < i.deadline ? secs() + 600n : i.deadline;
+    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true }, (sent) => {
+      Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
+      log(`running ${job.escrow}: ${sent.txHash}`);
+    });
+  }
+
+  let passing = false;
+  async function pass() {
+    if (passing) return;
+    passing = true;
+    try {
+      await load();
+      for (const [escrow, j] of jobs) if (secs() > BigInt(j.deadline) + KEEP_AFTER_SECS) { jobs.delete(escrow); await store.delete(escrow); }
+      const todo = [...jobs.values()].filter((j) => !FINAL.has(j.state)).sort((a, b) => (a.seen || 0) - (b.seen || 0)).slice(0, PER_PASS);
+      for (const job of todo) {
+        job.seen = now();
+        try { await look(job); } catch (e) { log(`${job.escrow}: ${String(e?.message || e).slice(0, 160)}`); }
+      }
+    } catch (e) { log(String(e?.message || e).slice(0, 160)); }
+    finally { passing = false; }
+  }
+  let timer = null;
+  if (passMs > 0) { timer = setInterval(() => { pass(); }, passMs); timer.unref?.(); }
+
+  const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+  const owns = (req) => /^\/starfish-move\/swap([-/?]|$)/.test(String(req.url));
+  async function handle(nodeReq, nodeRes) {
+    const method = String(nodeReq.method || 'GET').toUpperCase(), path = String(nodeReq.url).split('?')[0];
+    if (method === 'OPTIONS') { nodeReq.resume(); nodeRes.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); nodeRes.end(); return; }
+    if (!SWAP_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a relay call' }); }
+    try {
+      if (method === 'GET') {
+        const q = /^\/starfish-move\/swap-quote-([134])-([134])$/.exec(path);
+        if (q) return json(nodeRes, 200, await quote(Number(q[1]), Number(q[2])));
+        await load();
+        const j = jobs.get(path.slice('/starfish-move/swap/'.length));
+        return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such swap' });
+      }
+      const chunks = []; let n = 0;
+      for await (const ch of nodeReq) { n += ch.length; if (n > BODY_MAX) return json(nodeRes, 413, { error: 'too large' }); chunks.push(ch); }
+      let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(nodeRes, 400, { error: 'the body is not JSON' }); }
+      return json(nodeRes, 200, shown(await submit(body, clientIpFrom(nodeReq, env))));
+    } catch (e) {
+      if (e instanceof Refusal) return json(nodeRes, e.status, { error: e.message });
+      log(String(e?.message || e).slice(0, 160));
+      return json(nodeRes, 502, { error: 'the relay could not finish this request' });
+    }
+  }
+  return { owns, handle, pass, submit, quote, jobs, stop: () => { if (timer) clearInterval(timer); } };
+}
+
+/// The Starfish relay (server/starfish-move.mjs `makeStarfishMove`) with its swap desk beside it: the same handler, and the swap calls answered first. Off with the
+/// relay, or with STARFISH_MOVE_SWAPS=0.
+export function withStarfishSwaps(move, { env = {}, store, now, passMs, log = (m) => console.log(`[starfish-swap] ${m}`) } = {}) {
+  if (!move || String(env.STARFISH_MOVE_SWAPS ?? '').trim() === '0') return move;
+  const swaps = makeStarfishSwaps({ own: move.own, relay: move.relay, env, log, ...(store ? { store } : {}), ...(now ? { now } : {}), ...(passMs != null ? { passMs } : {}) });
+  return Object.assign(async (req, res) => (swaps.owns(req) ? swaps.handle(req, res) : move(req, res)), move, { swaps });
+}

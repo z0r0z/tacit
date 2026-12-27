@@ -1,0 +1,350 @@
+// The relay's swap desk (server/starfish-swap.mjs) over a stand-in for the relay and the chain: what it takes, what it sends and when, what it never sends,
+// that a restart forgets nothing, and that its selectors and paths are the wallet's and the private route's. The same against the live router on a fork, with
+// the wallet's own intents: tests/starfish-swap-relay-fork.mjs.
+//   node tests/starfish-swap-relay.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, SWAP_CARRIED, SEL, parseIntent, encodeIntent, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { Refusal } from '../server/starfish-move.mjs';
+import { API_CARRIED } from '../server/sealed-api.mjs';
+
+let n = 0;
+const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+const RELAY = '0x' + '5e'.repeat(20), TO_BOX = '0x' + '70'.repeat(20), FROM_BOX = '0x' + 'f0'.repeat(20), OTHER = '0x' + '6b'.repeat(20), ZERO = '0x' + '00'.repeat(20);
+const DAI = SWAP_TOKENS[3];
+const hexOf = (h) => Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16));
+
+// the relay and the chain: what escrows hold, what ran, gas, prices, the relay's own sends
+function world() {
+  const w = {
+    t: 1_800_000_000_000, held: new Map(), eth: new Map(), owed: new Map(), ran: new Set(), base: 10n ** 9n, prio: 10n ** 8n, weiPer: { 1: 10n ** 18n, 3: 5n * 10n ** 14n, 4: 12n * 10n ** 17n },
+    bal: 10n ** 17n, est: 400_000n, estReturn: 90_000n, reverts: null, ready: true, sends: [], jobs: new Map(), busy: false,
+  };
+  w.escrowOf = (i) => '0x' + bytesToHex(keccak_256(hexOf(encodeIntent(parseIntent(i))))).slice(24);
+  w.own = {
+    call: async (to, data) => {
+      const s = data.slice(2, 10), last = '0x' + data.slice(-40);
+      if (to === CALLS && s === SEL.escrowOf) { assert.equal(data.slice(10, 74), word(32)); return '0x' + word('0x' + bytesToHex(keccak_256(hexOf(data.slice(74)))).slice(24)); }
+      if (to === CALLS && s === SEL.ran) return '0x' + word(w.ran.has(last) ? 1 : 0);
+      if (to === CORE && s === SEL.owed) return '0x' + word(w.owed.get(last) || 0n);
+      if (s === SEL.balanceOf) return '0x' + word(w.held.get(`${to}:${last}`) || 0n);
+      throw new Error('unexpected read ' + s);
+    },
+    rpc: async (m, p) => {
+      if (m === 'eth_getBalance') return '0x' + (p[0] === RELAY ? w.bal : w.eth.get(p[0]) || 0n).toString(16);
+      if (m === 'eth_estimateGas') {
+        assert.equal(p[0].from, RELAY); assert.equal(p[0].to, CALLS);
+        const run = p[0].data.slice(2, 10) === SEL.execute;
+        if (run && w.reverts) throw Object.assign(new Error(w.reverts), { revert: true });
+        return '0x' + (run ? w.est : w.estReturn).toString(16);
+      }
+      throw new Error('unexpected ' + m);
+    },
+    gas: async () => ({ base: w.base, prio: w.prio, least: w.base + w.prio, most: 2n * w.base + w.prio }),
+    weiPer: async (asset) => w.weiPer[Number(asset)],
+    ready: () => w.ready,
+    send: async (o) => {
+      // as the relay's own send: one at a time
+      if (w.busy || [...w.jobs.values()].some((j) => j.state === 'sent' || j.state === 'queued')) throw new Refusal(409, 'the relay has sends in flight');
+      const id = 'id' + w.sends.length, job = { id, state: 'sent', txHash: '0x' + (w.sends.length + 1).toString(16).padStart(64, '0') };
+      w.sends.push(o); w.jobs.set(id, job); return job;
+    },
+    job: (id) => w.jobs.get(id),
+  };
+  w.rows = new Map();
+  w.desk = () => makeStarfishSwaps({ own: w.own, relay: RELAY, store: memSwapStore(w.rows), now: () => w.t, passMs: 0, log: () => {} });
+  w.secs = () => BigInt(Math.floor(w.t / 1000));
+  return w;
+}
+const AMOUNT = 2000n * 10n ** 18n, BOUNTY = 2n * 10n ** 18n;
+// an intent as the wallet keeps it: DAI out through SwapRouter02, paid to a box, the rest and a refund to the box of the coin that left
+const intent = (w, over = {}) => {
+  const k = over.k ?? 0; delete over.k;
+  return {
+    asset: '0x' + word(3), amount: String(AMOUNT), bounty: String(BOUNTY),
+    calls: [{ target: SWAP_ROUTER02, value: '0', token: DAI, amount: String(AMOUNT - BOUNTY), push: false, data: '0xb858183f' + word(32) + word(k) }],
+    outTokens: [], minOuts: [], to: TO_BOX, refund: FROM_BOX, deadline: String(w.secs() + 7200n), nonce: String(1000 + k), canceller: RELAY, ...over,
+  };
+};
+const ethIntent = (w, over = {}) => intent(w, { asset: '0x' + word(1), amount: String(10n ** 18n), bounty: String(10n ** 15n), calls: [{ target: SWAP_ROUTER02, value: String(10n ** 18n - 10n ** 15n), token: ZERO, amount: '0', push: false, data: '0xac9650d8' + word(32) }], ...over });
+const fund = (w, i, amount = BigInt(i.amount)) => { const e = w.escrowOf(i); if (BigInt(i.asset) === 1n) w.eth.set(e, amount); else w.held.set(`${SWAP_TOKENS[Number(BigInt(i.asset))]}:${e}`, amount); return e; };
+const mine = (w, k = w.sends.length - 1, state = 'mined') => { w.jobs.get('id' + k).state = state; };
+const refuses = async (p, status, re) => { await assert.rejects(p, (e) => e instanceof Refusal && e.status === status && (!re || re.test(e.message))); };
+
+await check('its selectors are the wallet\'s, and its contracts the page\'s', async () => {
+  const wallet = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2-wallet.js', import.meta.url), 'utf8');
+  const sels = /const CALLS_SEL = Object\.freeze\(\{ escrowOf: '([0-9a-f]{8})', announce: '[0-9a-f]{8}', execute: '([0-9a-f]{8})', refund: '([0-9a-f]{8})' \}\)/.exec(wallet);
+  assert.deepEqual([SEL.escrowOf, SEL.execute, SEL.refund], sels.slice(1));
+  assert.equal(/OWED_SELECTOR = '([0-9a-f]{8})', RAN_SELECTOR = '([0-9a-f]{8})'/.exec(wallet).slice(1).join(), [SEL.owed, SEL.ran].join());
+  const cfg = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2.js', import.meta.url), 'utf8').toLowerCase();
+  for (const a of [CALLS, CORE]) assert.ok(cfg.includes(a), `${a} is one of the page's contracts`);
+  assert.ok(wallet.toLowerCase().includes(SWAP_ROUTER02));
+  // every pair the wallet swaps has its gas here, and no other
+  const pairs = [...wallet.matchAll(/^  '([134]>[134])': \{ path: uniPath\(/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(Object.keys(SWAP_GAS).sort(), pairs);
+});
+
+await check('it takes the wallet\'s swap and nothing shaped otherwise', async () => {
+  const w = world();
+  assert.equal(parseIntent(intent(w)).calls[0].amount, AMOUNT - BOUNTY);
+  assert.equal(parseIntent(ethIntent(w)).calls[0].value, 10n ** 18n - 10n ** 15n);
+  const call = intent(w).calls[0];
+  for (const [name, bad] of [
+    ['TAC', { asset: '0x' + word(2) }], ['no asset', { asset: '0x' + word(9) }], ['no bounty', { bounty: '0' }], ['a bounty of everything', { bounty: String(AMOUNT) }],
+    ['two calls', { calls: [call, call] }], ['no call', { calls: [] }], ['another target', { calls: [{ ...call, target: OTHER }] }], ['a push', { calls: [{ ...call, push: true }] }],
+    ['another token', { calls: [{ ...call, token: SWAP_TOKENS[4] }] }], ['more than the exit', { calls: [{ ...call, amount: String(AMOUNT) }] }], ['ETH with a token exit', { calls: [{ ...call, value: '1' }] }],
+    ['another function', { calls: [{ ...call, data: '0xdeadbeef' + word(1) }] }], ['no data', { calls: [{ ...call, data: '0x' }] }], ['an output swept', { outTokens: [ZERO], minOuts: ['1'] }],
+    ['no refund address', { refund: ZERO }], ['a number as text', { amount: '0x10' }], ['a negative', { nonce: '-1' }],
+  ]) assert.throws(() => parseIntent(intent(w, bad)), (e) => e instanceof Refusal && e.status === 400, name);
+  assert.throws(() => parseIntent(ethIntent(w, { calls: [{ ...ethIntent(w).calls[0], token: DAI }] })), Refusal);
+  assert.throws(() => parseIntent(null), Refusal);
+});
+
+await check('the quote is the pair\'s gas at twice the base fee, in the coin that leaves', async () => {
+  const w = world(), d = w.desk();
+  const q = await d.quote(3, 1);
+  assert.equal(q.relay, RELAY); assert.equal(q.ready, true);
+  const wei = SWAP_GAS['3>1'] * (2n * w.base + w.prio);
+  const up = (x, y) => (x + y - 1n) / y;
+  assert.equal(BigInt(q.bounty), up(up(wei * 10n ** 18n, w.weiPer[3]), 10n ** 10n) * 10n ** 10n);
+  assert.equal(BigInt((await d.quote(1, 4)).bounty), SWAP_GAS['1>4'] * (2n * w.base + w.prio));
+  await refuses(d.quote(3, 3), 400);
+  await refuses(d.quote(2, 1), 400);
+  w.t += 13_000; w.bal = 10n ** 12n;
+  assert.equal((await d.quote(3, 1)).ready, false, 'a relay short of ETH is not ready');
+});
+
+await check('a swap is kept once, and one that cannot pay for its run is refused', async () => {
+  const w = world(), d = w.desk();
+  const a = await d.submit({ intent: intent(w) }, 'c1');
+  assert.equal(a.state, 'waiting'); assert.equal(a.escrow, w.escrowOf(intent(w)));
+  assert.equal((await d.submit({ intent: intent(w) }, 'c2')).escrow, a.escrow);
+  assert.equal(d.jobs.size, 1); assert.equal(w.rows.size, 1);
+  await refuses(d.submit({ intent: intent(w, { k: 1, bounty: '1000' }) }, 'c1'), 402);
+  await refuses(d.submit({ intent: intent(w, { k: 2, deadline: String(w.secs() + 13n * 3600n) }) }, 'c1'), 400, /deadline/);
+  await refuses(d.submit({ intent: intent(w, { k: 3, deadline: String(w.secs() - 3n * 86400n) }) }, 'c1'), 400, /deadline/);
+  await refuses(d.submit({ intent: { ...intent(w), calls: [] } }, 'c1'), 400);
+  for (let k = 10; k < 40; k++) await d.submit({ intent: intent(w, { k }) }, 'c9');
+  await refuses(d.submit({ intent: intent(w, { k: 99 }) }, 'c9'), 429);
+});
+
+await check('it runs a swap once its exit has landed, privately, and is done when the run is mined', async () => {
+  const w = world(), d = w.desk(), i = intent(w);
+  await d.submit({ intent: i }, 'c');
+  await d.pass();
+  assert.equal(w.sends.length, 0, 'nothing is sent before the exit lands');
+  assert.equal(d.jobs.get(w.escrowOf(i)).why, 'waiting for its block');
+  fund(w, i);
+  await d.pass();
+  assert.equal(w.sends.length, 1);
+  const s = w.sends[0];
+  assert.equal(s.to, CALLS); assert.equal(s.quiet, true); assert.equal(s.aside, true); assert.equal(s.label, 'swap');
+  assert.equal(s.data, `0x${SEL.execute}${word(32)}${encodeIntent(parseIntent(i))}`);
+  assert.equal(BigInt(s.until), w.secs() + 600n);
+  assert.equal(d.jobs.get(w.escrowOf(i)).state, 'sending');
+  await d.pass();
+  assert.equal(w.sends.length, 1, 'one send while it is out');
+  mine(w); w.ran.add(w.escrowOf(i)); w.held.clear();
+  await d.pass();
+  const j = d.jobs.get(w.escrowOf(i));
+  assert.equal(j.state, 'ran'); assert.equal(j.txHash, '0x' + '1'.padStart(64, '0'));
+  await d.pass();
+  assert.equal(w.sends.length, 1);
+});
+
+await check('an exit the core credited (not pushed) counts, and an ETH exit is read as ETH', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = ethIntent(w, { k: 5 });
+  await d.submit({ intent: i }, 'c'); await d.submit({ intent: e }, 'c');
+  w.owed.set(w.escrowOf(i), AMOUNT);
+  fund(w, e);
+  await d.pass();
+  assert.equal(w.sends.length, 1, 'one send at a time');
+  mine(w, 0);
+  await d.pass();
+  assert.equal(w.sends.length, 2);
+  assert.deepEqual(w.sends.map((s) => s.data.slice(2, 10)), [SEL.execute, SEL.execute]);
+});
+
+await check('a price past the floor waits, and the exit is returned once its deadline has passed', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = w.escrowOf(i);
+  await d.submit({ intent: i }, 'c');
+  fund(w, i);
+  w.reverts = 'execution reverted: Too little received';
+  await d.pass();
+  assert.equal(w.sends.length, 0);
+  assert.match(d.jobs.get(e).why, /price is past/);
+  w.reverts = null; w.t += 7201e3;
+  await d.pass();
+  assert.equal(w.sends.length, 1);
+  const s = w.sends[0];
+  assert.equal(s.data, `0x${SEL.refund}${word(64)}${DAI.slice(2).padStart(64, '0')}${encodeIntent(parseIntent(i))}`);
+  assert.equal(s.label, 'swap-return'); assert.ok(!s.quiet);
+  assert.equal(d.jobs.get(e).state, 'returning');
+  mine(w); w.held.clear();
+  await d.pass();
+  assert.equal(d.jobs.get(e).state, 'returned');
+});
+
+await check('gas dearer than the bounty waits, then runs at half once it has waited a quarter of an hour', async () => {
+  const w = world(), d = w.desk(), i = intent(w), e = w.escrowOf(i);
+  await d.submit({ intent: i }, 'c');
+  fund(w, i);
+  // the bounty is worth 2 DAI = 1e15 wei; the run costs 400,000 gas
+  w.base = 4n * 10n ** 9n;
+  await d.pass();
+  assert.equal(w.sends.length, 0); assert.equal(d.jobs.get(e).why, 'waiting for cheaper gas');
+  w.t += 16 * 60e3;
+  await d.pass();
+  assert.equal(w.sends.length, 1, 'at up to twice the bounty once it has waited');
+  const w2 = world(), d2 = w2.desk(), i2 = intent(w2);
+  await d2.submit({ intent: i2 }, 'c'); fund(w2, i2);
+  w2.base = 9n * 10n ** 9n; w2.t += 16 * 60e3; await d2.pass(); w2.t += 16 * 60e3; await d2.pass();
+  assert.equal(w2.sends.length, 0, 'never at more than twice the bounty');
+});
+
+await check('an exit that paid short is returned early only as its canceller, and dust is not an exit', async () => {
+  const w = world(), d = w.desk(), i = intent(w), o = intent(w, { k: 1, canceller: OTHER }), dust = intent(w, { k: 2 });
+  for (const x of [i, o, dust]) await d.submit({ intent: x }, 'c');
+  fund(w, i, AMOUNT - 10n ** 10n); fund(w, o, AMOUNT - 10n ** 10n); fund(w, dust, 5n);
+  await d.pass();
+  assert.equal(w.sends.length, 1);
+  assert.equal(w.sends[0].data.slice(2, 10), SEL.refund);
+  assert.ok(w.sends[0].data.endsWith(encodeIntent(parseIntent(i))));
+  assert.match(d.jobs.get(w.escrowOf(o)).why, /returned after its deadline/);
+  assert.equal(d.jobs.get(w.escrowOf(dust)).why, 'waiting for its block');
+  mine(w); w.held.delete(`${DAI}:${w.escrowOf(i)}`);
+  w.t += 7201e3;
+  await d.pass();
+  assert.equal(w.sends.length, 2, 'the other is returned after its deadline, the dust never');
+  assert.ok(w.sends[1].data.endsWith(encodeIntent(parseIntent(o))));
+  mine(w); await d.pass(); await d.pass();
+  assert.equal(w.sends.length, 2);
+  assert.equal(d.jobs.get(w.escrowOf(dust)).why, 'its exit has not landed');
+});
+
+await check('a run that someone else made, or that was returned from the page, ends it with nothing sent', async () => {
+  const w = world(), d = w.desk(), i = intent(w), o = intent(w, { k: 1 });
+  await d.submit({ intent: i }, 'c'); await d.submit({ intent: o }, 'c');
+  fund(w, i); w.busy = true;
+  await d.pass();
+  assert.equal(d.jobs.get(w.escrowOf(i)).funded, true);
+  w.ran.add(w.escrowOf(i)); w.ran.add(w.escrowOf(o)); w.held.clear(); w.busy = false;
+  await d.pass();
+  assert.equal(d.jobs.get(w.escrowOf(i)).state, 'ran'); assert.equal(d.jobs.get(w.escrowOf(o)).state, 'ran');
+  const w2 = world(), d2 = w2.desk(), x = intent(w2);
+  await d2.submit({ intent: x }, 'c'); fund(w2, x); w2.busy = true; await d2.pass(); w2.held.clear(); w2.busy = false; await d2.pass();
+  assert.equal(d2.jobs.get(w2.escrowOf(x)).state, 'returned');
+  assert.equal(w.sends.length + w2.sends.length, 0);
+});
+
+await check('a restart forgets nothing: a swap out when it stopped is read from the chain', async () => {
+  const w = world(), d = w.desk(), i = intent(w), o = intent(w, { k: 1 });
+  await d.submit({ intent: i }, 'c'); await d.submit({ intent: o }, 'c');
+  fund(w, i);
+  await d.pass();
+  assert.equal(w.sends.length, 1);
+  // a new process: the relay's own job list is empty, the store is not
+  w.jobs.clear(); w.ran.add(w.escrowOf(i)); w.held.clear();
+  const d2 = w.desk();
+  await d2.pass();
+  assert.equal(d2.jobs.get(w.escrowOf(i)).state, 'ran');
+  assert.equal(d2.jobs.get(w.escrowOf(o)).state, 'waiting');
+  fund(w, o);
+  await d2.pass();
+  assert.equal(w.sends.length, 2);
+  // and one whose send was lost goes again
+  w.jobs.clear();
+  const d3 = w.desk();
+  await d3.pass();
+  assert.equal(w.sends.length, 3);
+  assert.equal(d3.jobs.get(w.escrowOf(o)).sends, 2);
+});
+
+await check('runs that were mined and reverted stop the running for the day, not the returning', async () => {
+  const w = world(), d = w.desk();
+  const list = [0, 1, 2, 3].map((k) => intent(w, { k }));
+  for (const x of list) { await d.submit({ intent: x }, 'c'); fund(w, x); }
+  for (let k = 0; k < 3; k++) { await d.pass(); assert.equal(w.sends.length, k + 1); mine(w, k, 'reverted'); }
+  await d.pass(); await d.pass();
+  assert.equal(w.sends.length, 3, 'no fourth run today');
+  assert.equal((await d.quote(3, 1)).ready, false);
+  assert.match(d.jobs.get(w.escrowOf(list[3])).why, /not running swaps/);
+  w.t += 7201e3;
+  await d.pass();
+  assert.equal(w.sends.length, 4); assert.equal(w.sends[3].label, 'swap-return');
+  // the next day it runs again
+  mine(w, 3); w.held.delete(`${DAI}:${w.escrowOf(list[3])}`);
+  w.t += 86400e3;
+  const late = intent(w, { k: 9 });
+  await d.submit({ intent: late }, 'c'); fund(w, late);
+  await d.pass(); await d.pass();
+  assert.ok(w.sends.some((s) => s.label === 'swap' && s.data.endsWith(encodeIntent(parseIntent(late)))));
+  assert.equal((await d.quote(3, 1)).ready, true);
+});
+
+await check('a day has its count of returns, and one swap its tries', async () => {
+  const w = world(), d = w.desk(), list = Array.from({ length: 26 }, (_, k) => intent(w, { k }));
+  for (const [k, x] of list.entries()) { await d.submit({ intent: x }, `c${k % 3}`); fund(w, x); }
+  w.reverts = 'execution reverted: Too little received';
+  w.t += 7201e3;
+  // each return is mined and its escrow emptied before the next pass
+  for (let k = 0; k < 30; k++) {
+    await d.pass();
+    if (w.sends.length > k) { mine(w, k); const x = list.find((i) => w.sends[k].data.endsWith(encodeIntent(parseIntent(i)))); w.held.delete(`${DAI}:${w.escrowOf(x)}`); }
+  }
+  assert.equal(w.sends.length, 24, 'no more than a day\'s returns');
+  assert.equal([...d.jobs.values()].filter((j) => j.state === 'returned').length, 24);
+  assert.equal([...d.jobs.values()].filter((j) => /returns for today/.test(j.why || '')).length, 2);
+  // a return that keeps failing to land is tried twice, then left to its owner
+  const w2 = world(), d2 = w2.desk(), x = intent(w2);
+  await d2.submit({ intent: x }, 'c'); fund(w2, x); w2.t += 7201e3;
+  for (let k = 0; k < 4; k++) { await d2.pass(); if (w2.sends.length > k) mine(w2, k, 'dropped'); }
+  assert.equal(w2.sends.length, 2);
+  assert.match(d2.jobs.get(w2.escrowOf(x)).why, /its owner can/);
+});
+
+await check('over HTTP: its three calls, and nothing else', async () => {
+  const w = world(), d = w.desk();
+  const ask = async (method, url, body) => {
+    const req = Object.assign(Readable.from(body == null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]), { method, url, headers: {}, socket: { remoteAddress: '10.0.0.1' } });
+    let status = 0, text = '';
+    await d.handle(req, { writeHead: (s) => { status = s; }, end: (t) => { text = t || ''; } });
+    return { status, json: text ? JSON.parse(text) : null };
+  };
+  assert.ok(d.owns({ url: '/starfish-move/swap' })); assert.ok(d.owns({ url: '/starfish-move/swap-quote-3-1' })); assert.ok(d.owns({ url: '/starfish-move/swap/0xabc' }));
+  assert.ok(!d.owns({ url: '/starfish-move/quote' })); assert.ok(!d.owns({ url: '/starfish-move/swaps' })); assert.ok(!d.owns({ url: '/starfish-move/complete' }));
+  const q = await ask('GET', '/starfish-move/swap-quote-4-1');
+  assert.equal(q.status, 200); assert.equal(q.json.relay, RELAY); assert.match(q.json.bounty, /^\d+$/);
+  for (const [m, u] of [['GET', '/starfish-move/swap-quote-2-1'], ['GET', '/starfish-move/swap'], ['POST', '/starfish-move/swap-quote-3-1'], ['DELETE', '/starfish-move/swap'], ['GET', '/starfish-move/swap/0x12']]) assert.equal((await ask(m, u)).status, 404, `${m} ${u}`);
+  assert.equal((await ask('GET', '/starfish-move/swap-quote-3-3')).status, 400);
+  const i = intent(w), p = await ask('POST', '/starfish-move/swap', { intent: i });
+  assert.equal(p.status, 200); assert.deepEqual(p.json, { escrow: w.escrowOf(i), state: 'waiting', why: 'waiting for its block' });
+  assert.deepEqual((await ask('GET', `/starfish-move/swap/${w.escrowOf(i)}`)).json, p.json);
+  assert.equal((await ask('GET', `/starfish-move/swap/0x${'ab'.repeat(20)}`)).status, 404);
+  assert.equal((await ask('POST', '/starfish-move/swap', 'not json')).status, 400);
+  assert.equal((await ask('POST', '/starfish-move/swap', { intent: { ...i, calls: [] } })).status, 400);
+  assert.equal((await ask('POST', '/starfish-move/swap', 'x'.repeat(9000))).status, 413);
+});
+
+await check('the private route carries it, on the server and on the page, and the relay answers the rest as before', async () => {
+  const paths = [['GET', '/starfish-move/swap-quote-3-1'], ['GET', '/starfish-move/swap-quote-1-4'], ['POST', '/starfish-move/swap'], ['GET', `/starfish-move/swap/0x${'ab'.repeat(20)}`]];
+  for (const [m, p] of paths) assert.ok(API_CARRIED.some(([mm, re]) => mm === m && re.test(p)), `${m} ${p}`);
+  const page = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
+  for (const [, re] of SWAP_CARRIED) assert.ok(page.includes(String(re)), `the page's route list has ${re}`);
+  const w = world(), seen = [];
+  const move = Object.assign(async (req) => { seen.push(req.url); }, { relay: RELAY, boxes: '0xb', own: w.own });
+  const both = withStarfishSwaps(move, { env: {}, store: memSwapStore(), passMs: 0, log: () => {} });
+  assert.equal(both.relay, RELAY); assert.equal(both.own, w.own); assert.ok(both.swaps);
+  await both({ url: '/starfish-move/quote', method: 'GET' });
+  assert.deepEqual(seen, ['/starfish-move/quote']);
+  let status = 0;
+  await both(Object.assign(Readable.from([]), { url: '/starfish-move/swap-quote-3-1', method: 'GET', headers: {} }), { writeHead: (s) => { status = s; }, end: () => {} });
+  assert.equal(status, 200); assert.equal(seen.length, 1);
+  assert.equal(withStarfishSwaps(null, {}), null);
+  assert.equal(withStarfishSwaps(move, { env: { STARFISH_MOVE_SWAPS: '0' } }), move);
+});
+
+console.log(`${n} checks passed`);
