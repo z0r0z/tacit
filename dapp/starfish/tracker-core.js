@@ -373,6 +373,17 @@ export function liveness({ now, lastLanded, window: win, height }) {
   const age = now - lastLanded;
   return { state: age > 2 * win + 600 ? 'stalled' : age > win ? 'slow' : 'ok', age };
 }
+// What the headline figures become when the chain's height and its last landing are read alone, ahead of the whole read. `shown` is what the tracker element
+// carries ({ height, landed, notes }: strings, '' for none; a returning visitor's are the picture this browser kept at the last visit), `read` what the chain
+// says now (numbers). null when there is nothing newer to show: no block yet, the same figures, or a height below the one shown (a node that is behind never
+// takes the page back). A note count belongs to the height it was counted at, so one shown for an older height is cleared (`notes: ''`) until the whole read
+// has counted the new one; otherwise the count is left as it is.
+export function headlineOver(shown, read) {
+  const height = Number(read && read.height) || 0, landed = Number(read && read.landed) || 0;
+  const had = Number(shown && shown.height) || 0, hadLanded = Number(shown && shown.landed) || 0;
+  if (!height || height < had || (height === had && landed <= hadLanded)) return null;
+  return { height: String(height), landed: landed ? String(landed) : '', ...(height !== had && shown && shown.notes ? { notes: '' } : {}) };
+}
 // What the page says about the chain's state. The chain lands a block when there are spends to land, so a gap after a landing is quiet, never trouble:
 // a chain that has landed a block reads LIVE (a "slow" liveness is shown as ok), and only a long gap with nothing landing reads as waiting for the next block.
 export const shownState = (s) => (s === 'slow' || s === 'stalled' ? 'ok' : s);
