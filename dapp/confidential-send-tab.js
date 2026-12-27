@@ -603,7 +603,7 @@ function wireInvoice(wallet, ux) {
     if (st) st.textContent = 'Paying the invoice…';
     try {
       const r = await ux.payInvoice({ payerPriv: wallet.priv, invoice });
-      if (st) st.innerHTML = 'Paid'
+      if (st) st.innerHTML = 'Payment sent'
         + (r && r.txHash ? ` (<code class="addr">${r.txHash}</code>)` : '')
         + ' — the recipient’s note settles after the deposit confirms.';
     } catch (e) { if (st) st.textContent = 'Payment failed: ' + (e && e.message || e); }
