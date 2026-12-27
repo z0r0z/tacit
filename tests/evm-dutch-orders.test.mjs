@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // dapp/evm-dutch-orders.js without a chain: the curve a typed price pair makes, the board's price formula, a real getListings answer decoded, which
 // orders a wallet may see and take, and the best-price plan. (tests/evm-dutch-orders-fork.mjs runs the same module against the live contracts.)
-//   node --import ./tests/register-site-loader.mjs tests/evm-dutch-orders.test.mjs
+//   node tests/evm-dutch-orders.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import {
+import { register } from 'node:module';
+register('./recover-loader.mjs', import.meta.url);   // the page's modules import each other by site address ('/evm-limit-orders.js?cb=…'), as the host serves them
+const {
   E18, TAC_ERC20, WETH, ZERO_ADDR, curveLegs, buildPlaceCurve, buildDutchFill, buildDutchCancel, decListings, classifyDutch, priceAt, dutchRow, swapRow, unitAt,
   visibleTo, canTake, bestPlan, topOfBook, decTakeFor,
-} from '../dapp/evm-dutch-orders.js';
-import { niceSpan, horizonFor, pctFrom, durText, axisTicks, axisText } from '../dapp/trade/orders/curves.js';
-import { kindOf, nameOf } from '../dapp/trade/orders/names.js';
+} = await import('../dapp/evm-dutch-orders.js');
+const { niceSpan, horizonFor, pctFrom, durText, axisTicks, axisText } = await import('../dapp/trade/orders/curves.js');
+const { kindOf, nameOf } = await import('../dapp/trade/orders/names.js');
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('  ok   ' + name); };

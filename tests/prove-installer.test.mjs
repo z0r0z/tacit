@@ -267,7 +267,7 @@ const linuxEnv = (w, extra = {}) => ({ FAKE_OS: 'Linux', FAKE_ARCH: 'x86_64', TA
 function wsl(w, extra = {}, version = WSL2) {
   const f = join(w.dir, 'proc-version');
   writeFileSync(f, version);
-  return linuxEnv(w, { WSL_DISTRO_NAME: 'Ubuntu', TACIT_PROC_VERSION: f, ...extra });
+  return linuxEnv(w, { WSL_DISTRO_NAME: 'Ubuntu', TACIT_PROC_VERSION: f, TACIT_SYSTEMD_RUN: join(w.dir, 'no-systemd'), ...extra });   // (the machine the test runs on may have systemd itself)
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 

@@ -156,7 +156,7 @@ test('the stage module prices a size and private.js cuts from a note over it and
 // ── a swap to an address is two jobs: each is named for what it is, and a payout that did not start is kept ──
 // (22 Nov 2026: the swap's Activity row, "Swap 100 TAC for ETH to 0x…", read Done once its job settled; the payout it named had not run and the tETH waited in the sender's own private balance.)
 function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
-  const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
+  const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('function payoutRun('));
   assert.ok(src.includes('function payoutLine('), 'the payout store and its line are one block of card.js');
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
@@ -270,8 +270,8 @@ test('the line says it goes on by itself while it can, and why it stopped when i
 
 // ── the payout that goes on by itself: the card's own function, run against stand-ins ──
 export const tickOf = (o = {}) => {
-  const storeSrc = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
-  const tickSrc = card.slice(card.indexOf('// ── a payout that did not start goes on by itself ──'), card.indexOf('// ── end of the payout that goes on by itself ──'));
+  const storeSrc = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('function payoutRun('));
+  const tickSrc = card.slice(card.indexOf('const PAYOUT_WAIT = '), card.indexOf('function exitLine('));
   assert.ok(tickSrc.includes('async function payoutTick('), 'the tick is one block of card.js');
   const store = {}, clock = { t: 1800000000 }, said = [], remembered = [], timers = [], exits = [], swaps = [];
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
@@ -399,7 +399,7 @@ test('a card still showing the payout is cleared once it is sent, and one showin
 });
 
 test('the card starts it when it holds a payout, and a swap that stops starts it too', () => {
-  assert.match(card, /checkExits\(\)\.catch\(\(\) => \{\}\);\s*if \(readPayouts\(\)\.length\) \{ setTimeout\(payoutSay, 1500\); payoutSoon\(PAYOUT_POLL\); \}/, 'on load, the line a moment after the card is drawn');
+  assert.match(card, /checkExits\(\)\.catch\(\(\) => \{\}\);\s*(?:if \(H\.atomicFirst[^\n]*\n\s*)?if \(readPayouts\(\)\.length\) \{ setTimeout\(payoutSay, 1500\); payoutSoon\(PAYOUT_POLL\); \}/, 'on load, the line a moment after the card is drawn');
   assert.match(card, /pub: pv\.pub, tries: 0, run: 0, at: now\(\) \}\);\s*payoutSoon\(PAYOUT_WAIT\[0\]\);/, 'after the swap, once the new note has had a little time');
   assert.match(card, /It goes on to the address by itself in a minute while this page stays open and your key is open; or press Swap privately to send it now\./, 'and the card says so');
 });

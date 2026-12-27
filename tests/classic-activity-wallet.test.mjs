@@ -6,7 +6,14 @@
 //
 // Run: `node tests/classic-activity-wallet.test.mjs`
 
+import { register } from 'node:module';
 import { JSDOM } from './_jsdom.mjs';
+// The wallet's own transaction reads go through the private route (dapp/esplora-route.js), never to an explorer in the open. The page's route code runs as it is; only the
+// sealed request under it ('/sealed-request.js?cb=…', which a browser is served and Node is not) is replaced, by globalThis.__road below.
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (/^\\/sealed-request\\.js(\\?|$)/.test(s)) return { url: 'data:text/javascript,export const makeSealedFetch = () => (u, i) => globalThis.__road(String(u), i);', shortCircuit: true };
+  return next(s, c);
+}`));
 const dom = new JSDOM(`<!doctype html><html><body>
   <div class="tabs subtabs" data-group="wallet"><button class="tab" data-tab="wallet">Overview</button><button class="tab" data-tab="holdings">Holdings</button></div>
   <details class="wallet-manage"><summary>Manage wallet</summary></details>
@@ -27,13 +34,23 @@ globalThis.__TACIT_NO_INIT__ = true;
 localStorage.setItem('tacit-network-v1', 'mainnet');
 
 const txs = new Map();         // txid -> esplora tx
-const txCalls = [];
+const txCalls = [];            // the transactions read through the route
+const inOpen = [];             // the reads naming a transaction or an address that were not
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+const read = (path) => {       // what the API answers for one esplora path: { status, body }
+  const m = /\/tx\/([0-9a-f]{64})$/.exec(path);
+  if (m) { txCalls.push(m[1]); return txs.has(m[1]) ? { status: 200, body: txs.get(m[1]) } : { status: 404, body: 'not found' }; }
+  if (/\/address\/[a-z0-9]+$/.test(path)) return { status: 200, body: { chain_stats: { tx_count: 1 }, mempool_stats: { tx_count: 0 } } };
+  return { status: 404, body: 'not found' };
+};
+globalThis.__road = async (url, init) => {
+  if (/\/chain\/main\/batch$/.test(url)) return json(JSON.parse(init.body).paths.map(read));
+  if (/\/chain\/main\//.test(url)) { const a = read(url); return json(a.body, a.status); }
+  throw new Error('offline: ' + url);
+};
 globalThis.fetch = async (input) => {
   const url = String(input?.url ?? input);
-  const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
-  let m = /\/tx\/([0-9a-f]{64})$/.exec(url);
-  if (m) { txCalls.push(m[1]); return txs.has(m[1]) ? json(txs.get(m[1])) : new Response('not found', { status: 404 }); }
-  if (/\/address\/[a-z0-9]+$/.test(url)) return json({ chain_stats: { tx_count: 1 }, mempool_stats: { tx_count: 0 } });
+  if (/\/(tx|address|scripthash)\/|\/txs\/batch/.test(url)) inOpen.push(url);
   if (/\/blocks\/tip\/height$/.test(url)) return new Response('900000', { status: 200 });
   throw new Error('offline: ' + url);
 };
@@ -125,6 +142,7 @@ ok('both entries of the batch got wallet A', log().filter((e) => e.txid === hex(
 ok('an atomic take is not resolved (its first output is the maker\'s layout)', !log().find((e) => e.txid === hex(3)).addr && !txCalls.includes(hex(3)));
 ok('a first output that is not the take\'s dust output is not resolved', !log().find((e) => e.txid === hex(4)).addr);
 ok('a buy the chain does not know stays untagged', !log().find((e) => e.txid === hex(5)).addr);
+ok('and it was read through the private route, nothing in the open', inOpen.length === 0);
 ok('one read per txid', txCalls.filter((t) => t === hex(2)).length === 1);
 ok('the Activity rows name wallet A too', await until(() => text('#activity-list').includes(`made with wallet ${tag(A.addr)}`)));
 txCalls.length = 0;
