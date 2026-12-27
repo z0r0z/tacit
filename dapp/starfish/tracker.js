@@ -6,8 +6,8 @@ import { TRACKER } from '/starfish/tracker-config.js?cb=bdc6b28d';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
-} from '/starfish/tracker-core.js?cb=5a513525';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren, scanFrom,
+} from '/starfish/tracker-core.js?cb=e25034a1';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
 for (const u of ["/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -288,7 +288,7 @@ async function logs(r, topics, from, to) {     // the ranges side by side, so a 
 // its Published log, and a time a log did not carry from its block, as before.
 const FIRST = TRACKER.strip + 1, CHUNK = 32;
 async function history(r, B) {
-  for (const l of await logs(r, [TOPIC.Landed], Math.max(S.scanned + 1, TRACKER.startBlock || B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); }
+  for (const l of await logs(r, [TOPIC.Landed], TRACKER.startBlock ? scanFrom(S.landed, S.scanned, TRACKER.startBlock) : Math.max(S.scanned + 1, B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); }
   S.scanned = B;
   const want = [...S.landed.keys()].sort((a, b) => b - a).filter((h) => !S.published.has(h));
   const take = want.slice(0, S.backfill == null ? FIRST : CHUNK);
