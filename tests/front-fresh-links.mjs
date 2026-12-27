@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The front page's readable links, opened by somebody who has never been here (nothing stored, so the card opens on Starfish and the swap card is not there yet):
-// a link that names a token opens that token with its amount; a name nobody lists leaves the card as it was; and the Bitcoin lane shows its way back to Ethereum.
+// a link that names a token opens that token with its amount; a name nobody lists leaves the card as it was; the Bitcoin lane shows its way back to Ethereum; and Sign in pressed before the page's code is here opens its sheet once it is.
 //   PLAYWRIGHT=<path to playwright-core> node tests/front-fresh-links.mjs        (Node 22; SHOTS=<dir> saves screenshots)
 import { createRequire } from 'node:module';
 import http from 'node:http';
@@ -66,6 +66,19 @@ try {
       ok(await page.evaluate(() => !document.querySelector('#hx-swap .mode')?.getClientRects().length), 'and an ordinary swap here shows no switch');
     }
     await done('lane');
+  }
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } }), page = await ctx.newPage(); let go; const held = new Promise((r) => { go = r; });
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
+    await page.route(/\/front\/main\.js(\?|$)/, async (r) => { await held; await r.continue(); });      // the page's own code, slow to arrive
+    await page.goto(BASE + '/', { waitUntil: 'commit' });
+    await page.click('#wallet'); await page.waitForTimeout(300);
+    ok(!(await page.$('#ws-in')), 'Sign in, pressed before the page can answer, has nothing to open yet');
+    go();
+    ok(await until(page, () => !!document.querySelector('dialog[open] #ws-in')), 'and its sheet opens once the page can');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(600);
+    ok(!(await page.$('dialog[open]')), 'once: put away, it stays away');
+    await ctx.close();
   }
 } catch (e) { ok(false, `the run stopped: ${String(e.message).split('\n')[0]}`); }
 await browser.close(); server.close();

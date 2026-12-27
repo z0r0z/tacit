@@ -92,6 +92,8 @@
       var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
       else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
+      var w = e.target.closest && e.target.closest('#wallet');
+      if (w && !w.onclick) window.__walletAsk = 1;      // Sign in, pressed before the module could answer: it is answered when it is here (front/main.js)
     }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {

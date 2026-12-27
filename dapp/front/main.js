@@ -17174,6 +17174,8 @@ if (window.__hxAsk) setTimeout(() => {
   if (ask && ask === TILE.asked && HX.tab === 'starfish') window.__hxAsk = null;      // front/tile.js has shown it already
   else if (ask) hxPreset(ask, '');
 });
+// and the header's Sign in, pressed then (front-route.js kept the press): its sheet opens now, unless something else has been opened since
+if (window.__walletAsk) setTimeout(() => { window.__walletAsk = null; if (!document.querySelector('dialog[open]')) $('#wallet').click(); });
 // the first screen's pools line: its figures, read once the page is drawn (Starfish's state is the read the counters above already make)
 if ($('#hero-pl-n')) setTimeout(() => { try { sfRead(); } catch { } });
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
