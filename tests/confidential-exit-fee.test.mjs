@@ -253,7 +253,11 @@ const gasUx = (wei, need = 0n) => {
       if (fee < need) return { ok: false, status: 400, statusText: 'Bad Request', text: async () => JSON.stringify({ error: 'submitJob: relay fee below the current floor — re-quote higher or self-settle' }) };
       return { ok: true, status: 200, text: async () => JSON.stringify({ jobId: 'j' + fees.length, status: 'pending' }) };
     }
-    if (ref.down && ref.down.has(String(url))) throw new Error('this node does not answer');
+    // Fail the first gas read only. The fallback can retry the same nodes at ref.wei.
+    if (body.method === 'eth_gasPrice' && ref.failOnce?.delete(String(url))) {
+      delete ref.per[String(url)];
+      throw new Error('this node did not answer');
+    }
     // ref.per: what each node says the gas price is (the real ones disagree); ref.wei is what the rest say
     const one = (b) => ({ jsonrpc: '2.0', id: b.id ?? 1, result: b.method === 'eth_gasPrice' ? '0x' + (ref.per && ref.per[String(url)] != null ? ref.per[String(url)] : ref.wei).toString(16) : '0x0' });
     const obj = Array.isArray(body) ? body.map(one) : one(body);
@@ -347,11 +351,18 @@ test('the gas price is the second highest of the nodes asked: one node out of li
 test('a node that does not answer is left out of the gas read; with two answers the highest; with none the usual race finds a price', async () => {
   await withClock(async () => {
     const urls = gasUx(50n * GWEI).ux.cfg.rpcs.map((u) => (typeof u === 'string' ? u : u.url)).slice(0, 5);
-    const run = async (per, down) => { const u = gasUx(20n * GWEI); u.ref.per = Object.fromEntries(urls.map((url, k) => [url, per[k] * GWEI])); u.ref.down = new Set(down.map((k) => urls[k])); return u.ux.quoteOpFee('cETH', 'unwrap'); };
+    const run = async (per, down) => {
+      const u = gasUx(20n * GWEI);
+      u.ref.per = Object.fromEntries(urls.map((url, k) => [url, per[k] * GWEI]));
+      u.ref.failOnce = new Set(down.map((k) => urls[k]));
+      const quote = await u.ux.quoteOpFee('cETH', 'unwrap');
+      assert.equal(u.ref.failOnce.size, 0, 'each simulated outage was exercised');
+      return quote;
+    };
     const at = (g) => gasUx(g * GWEI).ux.quoteOpFee('cETH', 'unwrap');
     assert.equal(await run([15n, 16n, 50n, 15n, 15n], [2]), await at(15n), 'the wild node is down: four answer, the second highest of 16, 15, 15, 15 is 15');
     assert.equal(await run([15n, 16n, 50n, 15n, 15n], [2, 3, 4]), await at(16n), 'only two answer (15 and 16): the highest');
-    assert.equal(await run([15n, 16n, 50n, 15n, 15n], [0, 1, 2, 3, 4]), await at(20n), 'none of the five answers: the usual race over every node still finds a price (here 20 gwei, what the rest say)');
+    assert.equal(await run([15n, 16n, 50n, 15n, 15n], [0, 1, 2, 3, 4]), await at(20n), 'none of the five answers on the first read: the fallback gets 20 gwei on retry');
   });
 });
 
