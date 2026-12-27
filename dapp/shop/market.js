@@ -80,7 +80,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     try {
       const j = await get(`${MARKET_API}/history?c=${row.c}&days=${days}${row.part ? `&g=${row.group}` : ''}`);
       M.hist[k] = j?.ok && (!row.part || j.g === row.group) ? { state: 'ok', at: nowSec(), points: cleanPoints(j.points) } : { state: 'building', at: nowSec() - 240, points: null };
-    } catch { M.hist[k] = { state: 'building', at: nowSec() - 240, points: null }; }     // asked again within a minute
+    } catch { M.hist[k] = { state: 'building', at: nowSec() - 240, points: h?.points || null }; }     // asked again within a minute
     redraw();
   }
 
