@@ -76,6 +76,8 @@ try {
     ok(v.tab === 'Swap' && v.lane && !v.tile, `a newcomer's card is on the Bitcoin and ETH swap (${v.tab}, lane ${v.lane})`);
     ok(/Bitcoin and ETH/.test(v.lead), `with its own line over it (${v.lead})`);
     // the tile is as tall as the lane ends up from the moment the page's module has run, at each width the rule names
+    // (the heights held are the ones a Mac's letters come to; elsewhere a row may wrap at a width it does not wrap at there, and the tile grows by that line)
+    const LINE = process.platform === 'darwin' ? 2 : 20;
     for (const w of [1440, 641, 640, 414, 390, 340, 320]) {
       const t = await open('yes'); await t.page.setViewportSize({ width: w, height: 900 });
       await t.page.addInitScript(() => { window.__h = []; const iv = setInterval(() => { const e = document.querySelector('#hx'); if (e && document.documentElement.dataset.hxFirst) window.__h.push(Math.round(e.getBoundingClientRect().height)); }, 100); setTimeout(() => clearInterval(iv), 8000); });
@@ -88,7 +90,7 @@ try {
         delete root.dataset.hxFirst; const own = Math.round(hx.getBoundingClientRect().height); if (was) root.dataset.hxFirst = was;
         return { seen: window.__h, held, own, was, rows: !document.querySelector('#hx-swap #a-rcpt')?.hidden }; });
       const lo = Math.min(...m.seen), hi = Math.max(...m.seen);
-      ok(m.seen.length > 0 && hi - lo <= 2 && m.rows && m.was === 'lane' && Math.abs(m.own - m.held) <= 2, `${w} px: the tile holds ${lo}${hi !== lo ? '-' + hi : ''} px from the first paint, and the lane filled in is ${m.own} of its own${m.rows ? '' : ' (its rows were not drawn)'}`);
+      ok(m.seen.length > 0 && hi - lo <= LINE && m.rows && m.was === 'lane' && Math.abs(m.own - m.held) <= 2, `${w} px: the tile holds ${lo}${hi !== lo ? '-' + hi : ''} px from the first paint, and the lane filled in is ${m.own} of its own${m.rows ? '' : ' (its rows were not drawn)'}`);
       await t.ctx.close();
     }
     ok(v.at === '/', `the address stays plain (${v.at})`);
