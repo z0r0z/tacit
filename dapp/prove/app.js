@@ -734,8 +734,9 @@ function paintPhase1() {
 async function readPhase1() {
   const live = liveCeremonies();
   const [l, p, ...hs] = await Promise.all([health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000), ...live.map((c) => get(`${c.api}/api/head`, 8000))]);
-  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i])]));
-  phase1Local = cleanLocal(l); phase1Pay = p; phase1Read = true; paintPhase1();
+  // a read that fails keeps the last answer: the card does not blink out and back
+  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i]) ?? cerHeads[c.id] ?? null]));
+  phase1Local = cleanLocal(l); phase1Pay = p ?? phase1Pay; phase1Read = true; paintPhase1();
 }
 for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
 function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }
@@ -968,7 +969,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=b102133d').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=78caf968').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
