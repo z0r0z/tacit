@@ -17275,7 +17275,16 @@ const route = () => {
     const SRC = { eth: 'ether', ether: 'ether', teth: 'eth', tac: 'tac', wtac: 'wtac' }, s1 = pretty[2].toLowerCase(), s2 = (pretty[3] || '').toLowerCase();
     if (pretty[1] === 'earn') history.replaceState(null, '', location.pathname + location.search);
     (async () => {
-      const addrOf = async (v) => { if (/^0x[0-9a-f]{40}$/.test(v)) return v; for (let i = 0; i < 150 && !SWC.card?.findToken; i++) await sleep(100); return (await SWC.card?.findToken?.(v)) || null; };
+      // (a token's name is looked up by the swap card, which is not there until a tab that uses it is opened: open it for the look, and go back if the name is not found)
+      const addrOf = async (v) => {
+        if (/^0x[0-9a-f]{40}$/.test(v)) return v;
+        const was = !SWC.card && HX.tab !== 'swap' ? { tab: HX.tab, flow: HX.flow, v1: HX.v1 } : null;
+        if (was) { HX.v1 = true; hxSetTab('shield'); paintHx(); }
+        for (let i = 0; i < 150 && !SWC.card?.findToken; i++) await sleep(100);
+        const a = (await SWC.card?.findToken?.(v)) || null;
+        if (was) { HX.v1 = was.v1; if (!a) { HX.tab = was.tab; HX.flow = was.flow; paintHx(); } }
+        return a;
+      };
       if (pretty[1] === 'shield') {
         if (SRC[s1] === 'ether' && s2) { const a = await addrOf(s2); if (a) hxPreset(`shield:ether:${a}`, amt); }
         else if (!s2 && (s1 === 'eth' || s1 === 'ether')) hxPreset('shield:ether:defi', amt);

@@ -42,7 +42,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=af05947a">
-<link rel="modulepreload" href="/front/main.js?cb=2f7e05e5">
+<link rel="modulepreload" href="/front/main.js?cb=43af4b8b">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -400,9 +400,9 @@ main:focus { outline: none; }
 /* the front page under the card: the farms and their APR, and of the pills only the airdrop's;
    the card's pool line waits for an amount, and its Bitcoin and Ethereum switch is the Swap tab's (Shield's From lists Bitcoin's coins) */
 :root:not([data-page]) #hx .swc:has(#amt:placeholder-shown) #homes:has(> .one) { display: none; }
-:root:not([data-page]) #hx:has([data-hxm="shield"][aria-selected="true"]) .swc:not(.atom):not(.btc) .mode, html:not([data-page], [data-view], [data-sec]) #hx .swc:not(.atom):not(.btc) .mode { display: none; }
+:root:not([data-page]) #hx:has([data-hxm="shield"][aria-selected="true"]) .hx-swap:not(.atom):not(.btc) .mode, html:not([data-page], [data-view], [data-sec]) #hx .hx-swap:not(.atom):not(.btc) .mode { display: none; }
 /* the DeFi section's Swap: Bitcoin and ETH are swapped under Bridge (its BTC ⇄ ETH swap tab), so the card's chain switch is not shown here */
-html[data-sec="defi/swap"] #hx .swc:not(.atom):not(.btc) .mode { display: none; }
+html[data-sec="defi/swap"] #hx .hx-swap:not(.atom):not(.btc) .mode { display: none; }
 /* Pay's Claim links tab: making the link is the one thing to do there, so its button is the solid one (TAC's page keeps it quiet, the second way under Send) */
 html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); background: var(--ink); border-color: var(--ink); }
 /* the coin list's Private tab: the pool a coin is in, as a small heading over its coins */
@@ -448,6 +448,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
 @media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
 @media (max-width: 338px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
+@media (max-width: 330px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 541px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
@@ -3637,7 +3638,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=2f7e05e5"></script>
+<script type="module" src="/front/main.js?cb=43af4b8b"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=2519f22d"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>
