@@ -614,4 +614,154 @@ await check('a swap is handed to the relay with its sealed copy, and handed agai
   assert.deepEqual(plain, [null]);
 });
 
+// ── deposits prepared ahead: the page need not stay open ──
+// a world whose relay brings swaps in: what was prepared, what was handed over, and the node's receipts
+function aheadWorld(o) {
+  const x = world(o);
+  Object.assign(x.kept[0].swap, { arrive: 1, tip: String(x.relay.tip), tipBack: String(x.relay.tip) });
+  x.prepared = []; x.handed = []; x.arriveFails = null; x.receipt = 'queued';
+  x.w.prepareBox = async (index, asset, amount, opt) => { x.prepared.push({ index, asset, amount, ...opt }); return { data: `0xd${x.prepared.length}`, payload: `0xp${x.prepared.length}`, amount: String(amount), lands: String(BigInt(amount) - 1000n) }; };
+  x.w.swapReceipt = async () => ({ status: x.receipt });
+  x.env.arrive = async (escrow, data, payload) => {
+    if (x.arriveFails) throw x.arriveFails;
+    x.handed.push({ escrow, data, payload });
+    const held = x.relay.answer.holds || { to: 0, back: 0 }, side = x.prepared[x.prepared.length - 1].refund === x.toBox ? 'to' : 'back';
+    x.relay.answer = { ...x.relay.answer, holds: { ...held, [side]: held[side] + 1 } };
+    return { ...x.relay.answer };
+  };
+  x.env.pause = async () => {};
+  x.runner = M.makeSwapRunner(x.env);
+  x.row = () => x.runner.rows()[0];
+  x.tick = async (ms = 0) => { x.t.now += ms; await x.runner.tick(); return x.row(); };
+  return x;
+}
+
+await check('right after the swap starts the deposits are prepared, the likeliest amount first, one for the coin that left, and handed to the relay', async () => {
+  const x = aheadWorld();
+  const r = await x.tick();
+  const tip = x.relay.tip * 6n / 5n, quoted = 91n * E18 / 100n, floor = 9n * E18 / 10n, amountOf = (t) => String((t - tip) / UNIT);
+  const want = [...[0, -25, 25, -60, 60, -130].map((b) => quoted * BigInt(10_000 + b) / 10_000n).filter((t) => t > floor), floor].map(amountOf);
+  const to = x.prepared.filter((p) => p.asset === 1), back = x.prepared.filter((p) => p.asset === 3);
+  assert.deepEqual(to.map((p) => p.amount), want);
+  assert.equal(back.length, 1);
+  assert.equal(back[0].amount, String((1500n * E18 - tip) / UNIT));
+  for (const p of x.prepared) {
+    assert.equal(p.index, BASE); assert.equal(p.tip, tip); assert.equal(p.tipTo, RELAY);
+    assert.equal(p.validUntil, x.kept[0].intent.deadline + 3600n);
+    assert.equal(p.refund, p.asset === 1 ? x.toBox : x.fromBox);
+  }
+  assert.equal(x.handed.length, x.prepared.length);
+  assert.equal(x.kept[0].swap.ahead.done, 1);
+  assert.equal(x.kept[0].swap.ahead.to[want[0]], String(BigInt(want[0]) - 1000n));
+  assert.equal(r.away, 'ready');
+  // done once: nothing is prepared again
+  await x.tick(60_000); await x.tick(60_000);
+  assert.equal(x.prepared.length, want.length + 1);
+});
+
+await check('the coin arrives: the relay is left to bring it in, and the row follows its deposit to the block', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  let r = await x.tick(20_000);
+  assert.equal(r.phase, 'arriving'); assert.equal(x.calls.complete.length, 0);
+  r = await x.tick(60_000);
+  assert.equal(x.calls.complete.length, 0, 'not within the time the relay is left');
+  // the relay's deposit is mined: the box is empty, and its report names the spend
+  const amount = x.prepared[1].amount;
+  x.relay.answer = { state: 'ran', holds: { to: 0, back: 0 }, in: { state: 'in', side: 'to', amount, spend: 'spend-9' } };
+  x.chain.stage = 'done'; x.chain.got = 0n;
+  r = await x.tick(20_000);
+  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.inId, 'spend-9'); assert.equal(x.kept[0].swap.byRelay, 1);
+  assert.equal(r.landed, BigInt(amount) - 1000n, 'what it lands is what was prepared for that amount');
+  r = await x.tick(20_000);
+  assert.equal(r.phase, 'landing', 'the node has not landed it yet');
+  x.receipt = 'landed';
+  r = await x.tick(21_000);
+  assert.equal(r.phase, 'done'); assert.equal(x.kept[0].swap.end, 'swapped');
+  assert.equal(x.calls.complete.length, 0);
+});
+
+await check('a page that was closed takes up what the relay did; a node that forgot the receipt is not read as landed at once', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  const amount = x.prepared[0].amount;
+  // reopened after the relay brought it in: nothing of the swap is left on Ethereum
+  x.relay.answer = { state: 'ran', in: { state: 'in', side: 'to', amount, spend: 'spend-1' } };
+  x.chain.stage = 'done'; x.receipt = 'missing';
+  x.runner = M.makeSwapRunner(x.env); x.row = () => x.runner.rows()[0];
+  let r = await x.tick(20 * 60_000);
+  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.inId, 'spend-1');
+  r = await x.tick(21_000);
+  assert.equal(r.phase, 'landing');
+  r = await x.tick(16 * 60_000);
+  assert.equal(r.phase, 'done');
+});
+
+await check('a relay that does not bring it in: the page does, after the time it is left, or at once when the relay gives it up', async () => {
+  for (const gaveUp of [false, true]) {
+    const x = aheadWorld();
+    await x.tick();
+    x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+    if (gaveUp) x.relay.answer = { ...x.relay.answer, state: 'ran', in: { state: 'none' } };
+    await x.tick(20_000);
+    assert.equal(x.calls.complete.length, gaveUp ? 1 : 0);
+    if (!gaveUp) { await x.tick(3 * 60_000 + 1000); assert.equal(x.calls.complete.length, 1); }
+    assert.equal(x.row().phase, 'landing');
+  }
+  // one that is being sent is waited for longer
+  const x = aheadWorld();
+  await x.tick();
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  x.relay.answer = { ...x.relay.answer, state: 'ran', in: { state: 'sending', side: 'to' } };
+  await x.tick(20_000); await x.tick(5 * 60_000);
+  assert.equal(x.calls.complete.length, 0);
+  await x.tick(6 * 60_000);
+  assert.equal(x.calls.complete.length, 1);
+});
+
+await check('nothing is prepared where the relay takes none, has already run the swap, or gas is past what was seen; a refusal leaves the page to do it', async () => {
+  const plain = world();
+  plain.w.prepareBox = async () => { throw new Error('should not be asked'); };
+  await plain.tick();
+  assert.equal(plain.row().away, '');
+  const ran = aheadWorld();
+  ran.relay.answer = { state: 'ran' };
+  await ran.tick();
+  assert.equal(ran.prepared.length, 0);
+  const dear = aheadWorld();
+  dear.relay.tip *= 4n;
+  await dear.tick(); await dear.tick(6_000);
+  assert.equal(dear.prepared.length, 0); assert.equal(dear.row().away, 'making');
+  dear.relay.tip /= 4n;
+  await dear.tick(31_000);
+  assert.ok(dear.prepared.length > 1, 'once gas is back they are made');
+  const off = aheadWorld();
+  off.arriveFails = Object.assign(new Error('this relay does not bring swaps in'), { status: 503 });
+  await off.tick();
+  assert.equal(off.prepared.length, 1); assert.equal(off.row().away, '');
+  await off.tick(60_000);
+  assert.equal(off.prepared.length, 1);
+  const flaky = aheadWorld();
+  flaky.arriveFails = new Error('down');
+  for (let k = 0; k < 8; k++) await flaky.tick(31_000);
+  assert.equal(flaky.prepared.length, 4); assert.equal(flaky.row().away, '');
+});
+
+await check('a relay that let the prepared deposits go is handed them again; a person busy with something else is not interrupted', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  const n = x.prepared.length;
+  x.relay.answer = { state: 'waiting', why: 'waiting for its block' };
+  await x.tick(70_000); await x.tick(16_000);
+  assert.equal(x.prepared.length, 2 * n);
+  const busy = aheadWorld();
+  busy.setIdle(false);
+  await busy.tick();
+  assert.equal(busy.prepared.length, 0);
+  busy.setIdle(true);
+  await busy.tick(6_000);
+  assert.ok(busy.prepared.length > 1);
+});
+
 console.log(`${n} checks passed`);

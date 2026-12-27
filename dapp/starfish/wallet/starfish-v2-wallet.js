@@ -3608,7 +3608,8 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
   // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row. `tip`, `tipBack`: what the relay asked, when the swap was
   // made, to bring a coin in from its one-time address, the bought one and the one that left: what it asks later is held to these)
   const num = (k) => (/^\d+$/.test(String(options[k] ?? '')) ? { [k]: String(options[k]) } : {});
-  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack') };
+  // (`arrive`: the relay takes deposits prepared ahead for what the swap pays, and brings it in itself)
+  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack'), ...(keeper?.arrive ? { arrive: 1 } : {}) };
   const r = await exitAndCall(wallet, from, amount, {
     bounty, calls: [], outTokens: [], minOuts: [], to: toBox, refund: fromBox, canceller: keeper ? keeper.relay : undefined, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
     note: `${tokenName(from)} \u2192 ${tokenName(to)}`, room: 'tight', keep: { swap: meta },
@@ -3757,6 +3758,29 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash };
+}
+/// A deposit of box `index` of `asset` made ready and sent nowhere: the box's signed `complete` call and the proven spend that takes that deposit in, for whoever
+/// is to send it later (the swap relay, once a swap has paid the box: dapp/starfish/wallet/swap.js). It is completeBox up to the point where anything leaves:
+/// the box is not read, no node is told and no row is made. `options`: refund, tip (base units), tipTo, validUntil (unix seconds). → { data, payload, amount, lands }.
+async function prepareBox(wallet, index, asset, amount, options = {}) {
+  assertOpenForDeposits();
+  const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
+  if (value <= 0n || value >= 1n << 64n) throw new Error('Enter a positive amount.');
+  const refund = bytes(options.refund, 20), tip = BigInt(options.tip ?? 0), tipTo = bytes(options.tipTo, 20), validUntil = BigInt(options.validUntil);
+  const [feeQuote, chain] = await Promise.all([leaderRead(readV2Fee()), chainPool(id, 'deposit')]);
+  const terms = termsFor(id, chain.pool, chain.shares), f = feeEntry(feeQuote, id);
+  const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  const shares = terms.bought(value, depositRoomBps(id, chain));
+  if (shares <= fee) throw said(`The amount is too small for the ${assetValue(id, terms.paidOut(fee))} ${tokenName(id)} node fee.`);
+  checkFee(terms, id, fee, value, options);
+  const epoch = await boxEpoch(wallet, i, id, options.read);
+  let call = null;
+  const { spent } = await proveFitting(() => {
+    call = wallet.completeBox(i, terms, shares, value, fee, refund, tip, tipTo, validUntil, epoch);
+    return call.spent();
+  }, options);
+  saveCounters(wallet, wallet.shortAddress());
+  return { data: completeCall(id, call, spent, refund, tip, tipTo, validUntil), payload: hex(spent.payload()), amount: String(value), lands: String(terms.paidOut(shares - fee)) };
 }
 /// Sends box `index` of `asset`'s whole balance of `token` (default ETH) to `to`, which is named by the caller and signed by the box's owner.
 async function reclaimBox(wallet, index, asset, to, options = {}) {
@@ -3987,6 +4011,7 @@ function adapter(root) {
     swapScan: async (options = {}) => swapScan(await use(), options),
     swapRecover: async () => swapRecover(await use(), { tag: (n) => swapSealTag(rootBytes(root), sealChain(), lander, n), open: (n, data) => swapUnseal(rootBytes(root), sealChain(), lander, n, data) }),
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
+    swapReceipt: async (id) => readReceipt(statusId(id)),
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),
@@ -4019,6 +4044,7 @@ function adapter(root) {
       return { asset: Number(asset), boxSignature: hex(call.signature()) };
     },
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
+    prepareBox: async (index, asset, amount, options = {}) => prepareBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },
     benchmark: async (asset = 1, amount = 1000000n) => {
