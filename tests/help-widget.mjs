@@ -63,7 +63,8 @@ async function open(rel, { on = true, off = false, viewport = { width: 1100, hei
 }
 const frameOf = async (page) => { const h = await page.waitForSelector('#hw-p iframe', { state: 'attached', timeout: 15000 }); const f = await h.contentFrame(); await f.waitForSelector('#q', { timeout: 15000 }); return f; };
 const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: join(SHOTS, `${name}.png`) }); };
-const gap = (page) => page.evaluate(() => { const r = document.querySelector('.hw-b').getBoundingClientRect(); return { right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width) }; });
+// (the resting spot: the button itself stands half past the window's edge while something of the page's is under it)
+const gap = (page) => page.evaluate(() => { const r = document.querySelector('.hw').getBoundingClientRect(); return { right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width) }; });
 
 try {
 // ── shown by default (LIVE in chrome.js), hidden for a browser that chose "off" ──
@@ -155,9 +156,9 @@ for (const width of [320, 360, 390]) {
   await page.addInitScript(() => { window.__tacitUpd = true; });
   let etag = 'W/"one"';
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
-  await page.route(`${BASE}/pay/`, (route) => (route.request().method() === 'HEAD' ? route.fulfill({ status: 200, headers: { etag, 'content-type': 'text/html' }, body: '' }) : route.continue()));
+  await page.route(`${BASE}/pay/eth/`, (route) => (route.request().method() === 'HEAD' ? route.fulfill({ status: 200, headers: { etag, 'content-type': 'text/html' }, body: '' }) : route.continue()));
   await page.clock.install();
-  await page.goto(`${BASE}/pay/`, { waitUntil: 'load' });
+  await page.goto(`${BASE}/pay/eth/`, { waitUntil: 'load' });      // (/pay/ sends a visitor here, and the notice asks after the address it is on)
   await page.locator('.hw-b').waitFor({ state: 'visible', timeout: 15000 });
   etag = 'W/"two"';
   await page.clock.runFor(11 * 60e3);
@@ -166,6 +167,47 @@ for (const width of [320, 360, 390]) {
   const m = await page.evaluate(() => { const r = (e) => e.getBoundingClientRect(); const a = r(document.querySelector('[role=status] button')), l = r(document.querySelector('.hw-b'));
     const e = document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2); return { apart: a.right <= l.left || a.left >= l.right || a.bottom <= l.top || a.top >= l.bottom, reached: !!e && !!e.closest('[role=status]') }; });
   ok(m.apart && m.reached, `${width} px: the notice's Reload button is clear of the launcher and is what a tap reaches`);
+  await ctx.close();
+}
+
+// ── it stands half way over words, pictures and controls, at any width ──
+for (const [name, viewport] of [['a phone', { width: 375, height: 760 }], ['a wide window', { width: 1100, height: 800 }]]) {
+  const { page, ctx } = await open('pay/eth/index.html', { viewport });
+  await page.locator('.hw-b').waitFor({ state: 'visible' });
+  // a panel of the page's own in the corner, under the launcher, with what is asked in it
+  const under = async (html) => {
+    await page.evaluate((html) => {
+      document.getElementById('probe')?.remove();
+      const d = document.createElement('div'); d.id = 'probe'; d.innerHTML = html;
+      const at = document.getElementById('hw').getBoundingClientRect();      // (a phone's stands higher, clear of the bar)
+      d.style.cssText = `position:fixed;right:0;bottom:${innerHeight - at.bottom - 12}px;width:260px;height:${at.height + 24}px;z-index:700;display:flex;align-items:center;justify-content:flex-end;padding-right:16px;background:#fff;color:#000`;
+      document.body.append(d); dispatchEvent(new Event('resize'));
+    }, html);
+    await page.waitForTimeout(400);
+    return page.evaluate(() => ({ peek: document.getElementById('hw').classList.contains('hw-peek'), seen: Math.round(innerWidth - document.querySelector('.hw-b').getBoundingClientRect().left) }));
+  };
+  const bare = await under('');
+  ok(!bare.peek && bare.seen === 68, `${name}: over an empty spot it stands whole`);
+  const words = await under('<span>0.25 ETH</span>');
+  ok(words.peek && words.seen === 26, `${name}: over words it stands half way (${words.seen} px of it)`);
+  const drawn = await under('<span aria-hidden="true">· · · · · ·</span>');
+  ok(!drawn.peek, `${name}: what is drawn for looks does not move it`);
+  const picture = await under('<img alt="a card" width="40" height="40" src="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22/>">');
+  ok(picture.peek, `${name}: over a picture it stands half way`);
+  await under('<span>0.25 ETH</span>');
+  const at = await page.evaluate(() => { const r = document.querySelector('.hw-b').getBoundingClientRect(); return { x: innerWidth - 8, y: r.top + r.height / 2 }; });
+  await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.waitForTimeout(450); await page.mouse.up();
+  ok(await page.locator('#hw-p').isVisible(), `${name}: a slow press on the half that shows opens the panel`);
+  await ctx.close();
+}
+{
+  const { page, ctx } = await open('pay/eth/index.html', { viewport: { width: 1100, height: 800 } });
+  await page.locator('.hw-b').waitFor({ state: 'visible' });
+  await page.evaluate(() => { const d = document.createElement('div'); d.textContent = 'words in the corner'; d.style.cssText = 'position:fixed;right:16px;bottom:34px;z-index:700'; document.body.append(d); dispatchEvent(new Event('resize')); });
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Shift+Tab');      // (the launcher is the last thing on the page)
+  await page.waitForTimeout(400);
+  ok(await page.evaluate(() => document.activeElement.className === 'hw-b' && !document.getElementById('hw').classList.contains('hw-peek')), 'reached by the keyboard it is shown whole');
   await ctx.close();
 }
 
