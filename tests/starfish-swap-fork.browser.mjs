@@ -25,7 +25,7 @@ import http from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
-import { withStarfishSwaps, memSwapStore, depositKey, ANNOUNCE_GAS, SEL } from '../server/starfish-swap.mjs';
+import { withStarfishSwaps, memSwapStore, depositNullifier, pendingKey, ANNOUNCE_GAS, SEL } from '../server/starfish-swap.mjs';
 import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -70,7 +70,7 @@ const txsOf = async (from, afterBlock) => {
 
 let relay = null, skew = 0;   // skew: how far the fork's clock was moved on (the section where a swap's time runs out); the relay and the page follow it
 const nodePosts = [], relayPosts = [], exits = [];
-let liveFee = null, liveState = null, receiptSays = 'queued';
+let liveFee = null, liveState = null;
 // what the card should say a swap takes, worked out here from the fee the page is served: two blocks at the leader's estimate (or the usual 5.5 and 17 minutes with none), the swap and the hand-over
 const swapWait = () => {
   const est = Number(liveFee?.estimateSeconds) > 0 ? Number(liveFee.estimateSeconds) / 60 : 0;
@@ -119,7 +119,7 @@ async function context({ phone = false, width = 390 } = {}) {
     if (method === 'POST') { nodePosts.push(path); return { id: `0x${String(nodePosts.length).padStart(64, '0')}`, status: 'queued' }; }
     if (path.startsWith('/fee')) return liveFee;
     if (path.startsWith('/state')) return liveState;
-    if (path.startsWith('/receipt')) return { status: receiptSays };
+    if (path.startsWith('/receipt')) return { status: 'queued' };
     return {};
   });
   await ctx.addInitScript(({ user, ms }) => {
@@ -509,7 +509,7 @@ try {
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.header?.deposit?.body) { console.log(`  the live node refused a prepared spend: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); return { status: 400, body: { error: String(j?.error || r.status) } }; }
       took.push({ asset: Number(j.header.asset), ...j.header.deposit });
-      return { status: 200, body: { id: j.hash, status: 'queued', nullifiers: [`0x${depositKey(j.header.deposit.body)}`] } };
+      return { status: 200, body: { id: j.hash, status: 'queued', nullifiers: [`0x${depositNullifier(j.header.deposit.body)}`] } };
     };
     relay.swaps.stop();
     const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };
@@ -565,6 +565,11 @@ try {
     assert.ok(took.some((x) => x.asset === 1 && BigInt(x.amount) === done.units), 'the spend the node read takes in exactly the deposit that was made');
     ok(`page closed ${one.seconds} s after the press (${one.held.to} deposits prepared for the ETH, 1 for the DAI): the relay ran the swap and brought ${Number(done.units) / 1e8} ETH into the live core by itself; ${Number(left) / 1e18} ETH left at the one-time address`);
 
+    // the pool holds that deposit until a block takes it
+    const key = pendingKey({ asset: 1n, shares: BigInt(one.job.in.dep.shares), body: one.job.in.dep.body, amount: done.units, refund: toBox });
+    const heldBy = async () => BigInt(`0x${(await rpc('eth_call', [{ to: CHAIN, data: `0x${SEL.pending}${key.slice(2)}` }, 'latest'])).slice(26, 66)}`);
+    assert.equal(await heldBy(), BigInt(toBox), 'the live pool holds the deposit the relay made, refundable to the one-time address');
+
     // coming back: the row follows the relay's deposit to its block, and nothing is pressed or sent
     const back = await open(ctx, '/starfish/?tab=swap&asset=dai');
     await playWallet(back, SHARES);
@@ -572,8 +577,19 @@ try {
     let row = await until('the row follows the relay\'s deposit', async () => { const r = await rowOf(back); return r?.leg === 'landing' ? r : null; }, 120_000, back);
     assert.equal(row.bar, 'Waiting for a block to take your ETH in');
     await shot(back, 'away-dai-eth-2-landing');
-    receiptSays = 'landed';
-    row = await until('the row is done once the node says the block landed', async () => { const r = await rowOf(back); return r && !r.leg ? r : null; }, 90_000, back);
+    await pause(70_000);
+    assert.equal((await rowOf(back))?.leg, 'landing', 'the row waits as long as the pool holds the deposit');
+    // a block takes it (played: the pool's record of the pending deposit is cleared, as a landing clears it)
+    let taken = false;
+    for (let at = 0n; at < 120n && !taken; at++) {
+      const slot = BigInt(cast('keccak', `0x${key.slice(2)}${at.toString(16).padStart(64, '0')}`));
+      if (BigInt(await rpc('eth_getStorageAt', [CHAIN, `0x${slot.toString(16).padStart(64, '0')}`, 'latest'])) === 0n) continue;
+      for (let k = 0n; k < 3n; k++) await rpc('anvil_setStorageAt', [CHAIN, `0x${(slot + k).toString(16).padStart(64, '0')}`, `0x${'0'.repeat(64)}`]);
+      await rpc('evm_mine', []);
+      taken = (await heldBy()) === 0n;
+    }
+    assert.ok(taken, 'the pool no longer holds it');
+    row = await until('the row is done once the pool no longer holds the deposit', async () => { const r = await rowOf(back); return r && !r.leg ? r : null; }, 420_000, back);
     assert.match(row.text, new RegExp(`Swap 1,?500 DAI \\u2192 [\\d,.]+ ETH`));
     assert.equal(back.asks.length, 0, 'nothing was asked');
     assert.equal(relayPosts.filter((u) => u === '/starfish-move/complete').length, pageCompletes);
@@ -582,8 +598,7 @@ try {
     await until('the finished row is put away', async () => !(await rowOf(back)), 30_000, back);
     assert.deepEqual(back.errors, []);
     await back.close();
-    receiptSays = 'queued';
-    ok('reopened, the page shows the relay\'s deposit on its way and then done, with nothing pressed or sent');
+    ok('reopened, the page shows the relay\'s deposit on its way while the pool holds it and then done, with nothing pressed or sent');
 
     // E2. its time runs out before the exit lands: the relay returns the DAI and brings it back into the pool, with no page open
     block = await head();
