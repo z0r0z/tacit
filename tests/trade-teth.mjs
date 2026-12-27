@@ -567,7 +567,7 @@ try {
   ok(/Ethereum wallet/.test(ways) && /Open your Tacit wallet/.test(ways) && !/Bitcoin wallet/.test(ways), 'the key is offered from an Ethereum wallet or a passkey (no Bitcoin wallet: that is tacit.finance\'s)');
   await p.click('.bsheet.top [data-in="eth"]');
   await until(p, () => !document.querySelector('.bsheet'), null, 15000);
-  await until(p, () => /Preparing your note|relay is proving|Confirm in your wallet/.test(document.querySelector('#status').textContent) || document.querySelector('#steps li[data-s="now"]'));
+  await until(p, () => document.querySelector('#steps li')?.dataset.s === 'done');      // (the key's step stays under way while the page reads what the key holds)
   await shot(p, 'steps');
   const steps = await p.$$eval('#steps li', (ls) => ls.map((l) => `${l.dataset.s}:${l.textContent}`));
   ok(steps.length === 5 && /^done:Open your Tacit wallet/.test(steps[0]) && steps.some((x) => /Tacit’s relay proves it/.test(x)), `the steps show, the key's already done, and the relay proves it first (${steps.map((x) => x.split(':')[0]).join(' ')})`);
