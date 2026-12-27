@@ -291,7 +291,7 @@ async function restoreTabKey() {
         window.dispatchEvent(new Event('eip6963:requestProvider'));
         await new Promise((r) => setTimeout(r, 120));
       } finally { window.removeEventListener('eip6963:announceProvider', announced); }
-      const answers = await Promise.all([...providers].map((p) => p.request({ method: 'eth_accounts' }).catch(() => [])));
+      const answers = await Promise.all([...providers].map((p) => Promise.race([p.request({ method: 'eth_accounts' }).catch(() => []), new Promise((r) => setTimeout(r, 4000, []))])));
       if (!answers.some((accounts) => Array.isArray(accounts) && accounts.some((a) => String(a).toLowerCase() === want))) {
         if (answers.some((accounts) => accounts?.length)) tabKeyClear();
         return false;
