@@ -356,11 +356,11 @@ try {
     await page.waitForSelector('.sm summary', { state: 'attached' });
     await page.waitForTimeout(500);
     const read = () => page.evaluate(() => {
-      const s = document.querySelector('.sn-d a[href="/#/chains"]'), d = s.querySelector(':scope > .bd'), l = s.getAttribute('aria-label') || '';
-      return { dot: !!d && !d.hidden, label: l, tag: /(\d+) needs you$/.test(l) ? `${/(\d+) needs you$/.exec(l)[1]} needs you` : /(\d+) bridges? under way$/.test(l) ? `${/(\d+) bridges? under way$/.exec(l)[1]} under way` : '' };
+      const s = document.querySelector('.sm summary'), d = s.querySelector(':scope > .bd'), t = document.querySelector('.sm-p a[href="/#/chains"] .br-n');
+      return { dot: !!d && !d.hidden, label: s.getAttribute('aria-label') || '', tag: t && !t.hidden ? t.textContent : '' };
     });
     let m = await read();
-    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the header's Bridge entry carries a dot and says what waits on the holder (${JSON.stringify(m)})`);
+    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the header's More carries a dot, and Bridge in its menu says what waits on the holder (${JSON.stringify(m)})`);
     await page.evaluate(([pub, a, b]) => {
       localStorage.setItem('tacit-burndep-bridge-v1:mainnet:' + pub, a); localStorage.setItem('tacit-crossout-bridge-v1:mainnet:' + pub, b);
       window.dispatchEvent(new StorageEvent('storage', { key: 'tacit-crossout-bridge-v1:mainnet:' + pub }));
@@ -374,8 +374,20 @@ try {
     }, [PUB, JSON.stringify(OUT.map((r) => ({ ...r, stage: 'minted' })))]);
     await page.waitForTimeout(300);
     m = await read();
-    ok(!m.dot && !m.tag && m.label === 'Bridge', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
+    ok(!m.dot && !m.tag && m.label === 'More pages', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
     await browser.close();
+  }
+
+  // ── and it can be seen, whichever of the site's menus the screen has: the sidebar's More, the header's, the phone bar's; then Bridge itself says it ──
+  for (const [width, sel, at] of [[1280, '#tacit-sidebar .ts-dot', 'the sidebar'], [800, '.sm > summary > .bd', 'the header'], [390, '.bn a[href="/#/menu"] > .bd', 'the phone bar']]) {
+    for (const seed of [true, false]) {
+      const { browser, page } = await openPage({ width, height: 800 }, { path: '/vault/', seed });
+      await page.waitForTimeout(700);
+      const seen = await page.locator(sel).filter({ visible: true }).count();
+      ok(seen === (seed ? 1 : 0), seed ? `${at} (${width} px) shows a dot on More while a bridge is under way` : `${at} (${width} px) shows none with no bridge under way`);
+      if (seed && width === 800) { await page.click('.sm > summary'); ok((await page.locator('.sm-p a[href="/#/chains"] .br-n').filter({ visible: true }).textContent()) === '1 needs you', 'and Bridge, in the menu it opens, says what waits'); }
+      await browser.close();
+    }
   }
 
   // ── a move back Bitcoin will not take: the row says what Bitcoin said, and what to press ──

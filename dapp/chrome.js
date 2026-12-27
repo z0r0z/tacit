@@ -12,14 +12,17 @@
   const m = document.querySelector('.sm');
   if (!m) return;
   const OUT = 'tacit-crossout-bridge-v1:mainnet:', IN = 'tacit-burndep-bridge-v1:mainnet:';
-  // the dot goes on the Bridge section's entry under the header's DeFi (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
-  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn-d a[href="/#/chains"]') || m.querySelector('summary');
+  // the dot goes on the Bridge section's entry in the header's bar (More, where the bar has no such entry, and then on the phone bar's More too; the sidebar follows the
+  // header's, syncSidebar); Bridge's own entry in More's menu also says the count
+  const link = m.querySelector('.sm-p a[href="/#/chains"], .sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn-d a[href="/#/chains"]') || m.querySelector('summary');
   if (!summary) return;
   const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); d.hidden = true; return d; };
   const dot = mark(), tag = document.createElement('span');
   tag.style.cssText = 'margin-left:auto;font-size:12px;color:var(--orange,#c2410c)';
-  tag.hidden = true;
+  tag.hidden = true; tag.className = 'br-n';
   summary.append(dot);
+  const bar = summary.matches('summary') ? document.querySelector('.bn a[href="/#/menu"]') : null, barDot = mark();
+  if (bar) bar.append(barDot);
   if (link) link.append(tag);
   const label = summary.getAttribute('aria-label') || summary.textContent.trim() || 'More pages';
   const MINER_WAIT = 12 * 3600e3, PLANS = 'tacit-lite-bridge-plan-v1', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -60,10 +63,11 @@
   window.tacitBridges = count;
   const paint = () => {
     const { under, needs } = count();
-    dot.hidden = tag.hidden = !under;
+    dot.hidden = barDot.hidden = tag.hidden = !under;
     tag.textContent = under ? (needs ? `${needs} needs you` : `${under} under way`) : '';
     const says = under ? `, ${under} bridge${under === 1 ? '' : 's'} under way${needs ? `, ${needs} needs you` : ''}` : '';
     summary.setAttribute('aria-label', label + says);
+    if (bar) { if (says) bar.setAttribute('aria-label', 'More' + says); else bar.removeAttribute('aria-label'); }
   };
   paint();
   addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(OUT) || e.key.startsWith(IN) || e.key === PLANS) paint(); });
@@ -420,7 +424,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       const groups = [];
       for (const el of document.querySelector('.sm-p')?.children || []) {
         if (el.matches('p.smg')) groups.push({ name: el.textContent.trim(), rows: [] });
-        else if (el.matches('a')) { if (!groups.length) groups.push({ name: 'Sections', phone: true, rows: [] }); groups.at(-1).rows.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+        else if (el.matches('a')) { if (!groups.length) groups.push({ name: 'Sections', phone: true, rows: [] }); groups.at(-1).rows.push(row(el.getAttribute('href'), nameOf(el), el.querySelector('.br-n:not([hidden])')?.textContent || ABOUT[el.getAttribute('href')] || '')); }
       }
       head.innerHTML = `<h1 tabindex="-1">More</h1>${groups.map((g) => `<section class="sh-g${g.phone ? ' sh-ph' : ''}"><h2>${esc(g.name)}</h2><ul>${g.rows.join('')}</ul></section>`).join('')}`;
       head.dataset.of = 'menu';
@@ -633,11 +637,12 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
       || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'))
       || (section ? 'menu' : undefined);
+    const more = source.querySelector('.sm > summary'), waits = !!more?.querySelector('.bd:not([hidden])');      // (a bridge under way, where the header marks More for it)
     for (const [key, {link, original, name}] of links) {
       if (key === active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
-      link.setAttribute('aria-label', original?.getAttribute('aria-label') || name);
-      link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
+      link.setAttribute('aria-label', original?.getAttribute('aria-label') || (key === 'menu' && waits ? more.getAttribute('aria-label') : name));
+      link.classList.toggle('ts-dot', key === 'menu' ? waits : !!original?.querySelector('.bd:not([hidden])'));
     }
     for (const sub of nav.querySelectorAll('.ts-sub')) {
       const over = sub.previousElementSibling;
