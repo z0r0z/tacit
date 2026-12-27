@@ -91,9 +91,9 @@ assert.ok(calls.sync.length >= 1 && calls.sync.every((c) => c.w === pw && c.t ==
   assert.deepEqual(calls.hist[0].o, { relayFund: 'bc1qrelayfund' }, 'with the relay’s funding address, to tell its fee output apart');
   const rows = [...$('tp-hist').querySelectorAll('.kv')].map((r) => r.textContent.replace(/\s+/g, ' ').trim());
   assert.equal(rows.length, 4);
-  assert.match(rows[0], /^Jan 15 · Taken out for sale, to bc1qzwnfncdg…ttg50z\s*−987\.07564851 TAC\s*1a1a1a1a1a…$/);
-  assert.match(rows[1], /^Jan 14 · Shielded\s*\+987 TAC\s*6161616161…$/);
-  assert.match(rows[2], /^Jan 13 · Withdrawn to your Bitcoin address\s*−987 TAC\s*9393939393…$/);
+  assert.match(rows[0], /^Jan 15 · Taken out for sale, to bc1qzwnfncdg…ttg50z\s*−987\.07564851 TAC\s*1a1a1a1a1a…tacitscan ↗$/);
+  assert.match(rows[1], /^Jan 14 · Shielded\s*\+987 TAC\s*6161616161…tacitscan ↗$/);
+  assert.match(rows[2], /^Jan 13 · Withdrawn to your Bitcoin address\s*−987 TAC\s*9393939393…tacitscan ↗$/);
   assert.equal(rows[3].startsWith(`Jun 1, ${Y - 1} · Received`), true, `a past year is named: ${rows[3]}`);
   assert.equal($('tp-hist-go').textContent, 'Hide history');
   await click('tp-hist-go');
