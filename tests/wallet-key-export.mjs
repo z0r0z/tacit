@@ -80,7 +80,7 @@ try {
   // ── signed out ──
   await page.waitForSelector('#wallet');
   await openSheet();
-  ok(/Looking for your key\? Sign in first/.test(await text('#wallet-body')), 'signed out, the sheet says where the key is once signed in');
+  ok(/Where do I find my Tacit private key\?/.test(await text('#sheet-wallet')), 'signed out, the sheet’s help says where the key is once signed in');
 
   // ── signed in with the wallet ──
   await page.waitForTimeout(1500);

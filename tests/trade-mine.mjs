@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { RPC_HOSTS } from './eth-hosts.mjs';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
@@ -100,7 +101,7 @@ async function openPage(viewport, { wallet = false, hash = '#btc=on', utxos = []
   });
   await ctx.route(/^https:\/\/(api\.coinbase\.com|api\.kraken\.com|api\.coingecko\.com)\//, (route) => route.fulfill(ok200({ data: { amount: '100000' }, result: { XXBTZUSD: { c: ['100000'] } }, bitcoin: { usd: 100000 } })));
   await ctx.route(/^https:\/\/ipfs\.filebase\.io\//, (route) => route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' }));
-  const page = await ctx.newPage(), errors = [], blocked = [];
+  const page = await ctx.newPage(), errors = [], blocked = []; await direct(ctx);
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource/.test(t)) errors.push(t); } });
   await page.goto(`http://127.0.0.1:${WEB}/trade/tac/${hash}`);

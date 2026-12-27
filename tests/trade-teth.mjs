@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { RPC_HOSTS } from './eth-hosts.mjs';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
@@ -369,7 +370,7 @@ async function openPage(viewport, { wallet = false, reject = false, hash = '', s
     return r.fulfill({ status: 404, headers: cors, body: '{}' });
   });
   await ctx.route('**/walletconnect.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const WC_PROJECT_ID = "test"; export function announceWalletConnect() { return { provider: null, disconnect: async () => {} }; } export function wcSheets() { return { onPair() {}, onAsk() {} }; } export function dialogHost() { return () => ({}); }' }));
-  const page = await ctx.newPage(), errors = [], blocked = [];
+  const page = await ctx.newPage(), errors = [], blocked = []; await direct(ctx);
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource/.test(t)) errors.push(t.slice(0, 200)); } });
   await page.goto(`http://127.0.0.1:${WEB}/teth/${hash}`);
@@ -604,7 +605,7 @@ try {
   await until(p, () => /tETH on Bitcoin/.test(document.querySelector('#held')?.textContent || ''), null, 15000);
   ok(/0\.007\s+tETH on Bitcoin, in 2 notes/.test(await text(p, '#held')) && (await p.$eval('#held a.linkbtn', (a) => a.getAttribute('href'))) === '/#private/bitcoin/back', `a key that holds tETH on Bitcoin sees it beside its private balance, with a way to bring it back (${await text(p, '#held')})`);
   const links = await p.$$eval('#uses a.use', (as) => as.map((a) => [a.querySelector('b').textContent, a.getAttribute('href')]));
-  ok(links.length === 6 && links[0][1] === '/#private/send' && links.find((l) => /Bridge/.test(l[0]))[1] === '/#private/bitcoin/out' && links.find((l) => /Bring tETH back/.test(l[0]))[1] === '/#private/bitcoin/back' && links.find((l) => /Back to ETH/.test(l[0]))[1] === '/#card=shield:eth:wallet', `six ways on, each a link that opens tacit.finance ready (${links.map((l) => l[1]).join(' ')})`);
+  ok(links.length === 7 && links.some((l) => l[1] === '/swap/#pool') && links[0][1] === '/#private/send' && links.find((l) => /Bridge/.test(l[0]))[1] === '/#private/bitcoin/out' && links.find((l) => /Bring tETH back/.test(l[0]))[1] === '/#private/bitcoin/back' && links.find((l) => /Back to ETH/.test(l[0]))[1] === '/#card=shield:eth:wallet', `seven ways on, each a link that opens tacit.finance ready (${links.map((l) => l[1]).join(' ')})`);
   await p.fill('#use-amt', '0.05');
   const links2 = await p.$$eval('#uses a.use', (as) => as.map((a) => a.getAttribute('href')));
   ok(links2.filter((h) => h.includes('&amt=0.05')).length === 2 && !links2.some((h) => /private\/bitcoin.*amt/.test(h)), `the amount rides on the swap and take-out links (the bridge asks for its own) (${links2.filter((h) => h.includes('amt')).join(' ')})`);

@@ -87,6 +87,7 @@ async function open(pagePath, opts, run) {
       case 'eth_call': return reply('0x' + '0'.repeat(24) + (String(q.params[0]?.to).toLowerCase() === to ? expected.slice(2) : '0'.repeat(40)));
       case 'eth_estimateGas': if (opts.flipOnEstimate) await page.evaluate(() => { window.__w.chain = '0x2105'; }); return reply('0x2dc6c0');
       case 'eth_gasPrice': return reply('0x3b9aca00');
+      case 'eth_getTransactionCount': return reply('0x5');
       case 'eth_getTransactionReceipt': st.polls++; return reply(opts.slowReceipt && st.polls <= 2 ? null : { status: '0x1', blockNumber: '0x1', gasUsed: '0x1' });
       default: return reply(null);
     }

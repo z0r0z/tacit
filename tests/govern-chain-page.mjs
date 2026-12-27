@@ -23,6 +23,7 @@ import { govChainProposeId } from '../worker/src/gov-chain.js';
 import { govEthProposeMessage } from '../worker/src/governance.js';
 import { concatBytes } from '@noble/hashes/utils';
 import { TAC as TAC_TOKEN } from '../dapp/trade/farm-read.js';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -132,7 +133,7 @@ const leaderHits = [];
 async function open(hash, { viewport = { width: 1280, height: 900 }, scheme = 'light', tacit = true, failChain = false, chainVote = true, realChain = false, devOverride = false } = {}) {
   Object.assign(ctl, { opened: [], proves: [], plans: 0, posts: [], chainCalls: 0, loads: 0, evil: [] });
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx);
   const errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) csp.push(t.slice(0, 200)); if (process.env.DEBUG) console.log('  console:', t.slice(0, 200)); });
@@ -505,7 +506,7 @@ const rowAfter = async (setup, hash = chainId, o = {}) => {
     const seen = { signed: [], plans: [], proves: [], posts: [] };
     // the chain stand-ins and the opening routes are this section's; `open` sets up the rest
     const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
-    const page = await ctx.newPage();
+    const page = await ctx.newPage(); await direct(ctx);
     const errs = [], csp = [];
     page.on('pageerror', (e) => errs.push(e.message));
     page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) csp.push(m.text().slice(0, 200)); });

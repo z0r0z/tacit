@@ -19,6 +19,7 @@ import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 import { TAC as TAC_TOKEN } from '../dapp/trade/farm-read.js';
 import { voteMessage, delegateMessage } from '../dapp/govern/message.js';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -153,7 +154,7 @@ const btcCalls = [];
 let btcSlow = 0;      // ms a Bitcoin vote's proof takes in the stand-in
 async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null, coins = null, touch = false } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme, hasTouch: touch, isMobile: touch });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx);
   const errs = [], csp = [], signed = [];
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) csp.push(t.slice(0, 200)); if (process.env.DEBUG) console.log('  console:', t.slice(0, 200)); });

@@ -65,7 +65,7 @@ const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: join(SHO
   await page.waitForFunction(() => document.getElementById('nodes').textContent !== '');
   ok((await page.title()) === 'tacit help', 'the tab says "tacit help"');
   ok((await page.locator('h1').innerText()).replace(/\s+/g, ' ').trim() === 'tacit help', 'the heading is "tacit help"');
-  ok((await page.locator('header.top .brand').innerText()).replace(/\s+/g, ' ').trim().toLowerCase() === 'tacit help' && (await page.locator('header.top .brand svg').count()) === 1, 'the header brand reads "tacit help" with the logo');
+  ok((await page.locator('header.top .brand').getAttribute('aria-label')) === 'tacit help' && (await page.locator('header.top .brand svg').count()) === 1, 'the header brand reads "tacit help" with the logo');
   ok(!/=>|\$\{|`/.test(await page.locator('body').innerText()), 'no stray template or code text on the page');
   ok((await page.locator('#nodes').innerText()) === '3 community machines online', 'the count of machines online is shown');
   ok((await page.locator('#eg button').count()) === 3, 'three example questions');
@@ -95,9 +95,10 @@ const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: join(SHO
   await page.waitForFunction(() => document.querySelectorAll('#out .a').length === 1 && document.getElementById('go').disabled === false);
   await page.waitForFunction(() => true);
   ok(asks.length === 2 && asks[1].body.q === 'What do I get for holding TAC?', 'control+enter asks');
+  const example = (await page.locator('#eg button:nth-child(2)').innerText()).trim();
   await page.click('#eg button:nth-child(2)');
   await page.waitForFunction(() => document.getElementById('go').disabled === false);
-  ok(asks.length === 3 && asks[2].body.q === 'Can I get my notes back with just my key?' && (await page.inputValue('#q')) === asks[2].body.q, 'an example question asks itself and fills the box');
+  ok(asks.length === 3 && asks[2].body.q === example && (await page.inputValue('#q')) === asks[2].body.q, 'an example question asks itself and fills the box');
   ok(errs.length === 0 && csp.length === 0, 'no page error, no CSP violation');
   await shot(page, 'help-answer-light');
   await ctx.close();
