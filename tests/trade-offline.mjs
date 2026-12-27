@@ -27,6 +27,8 @@ const text = (p, s) => p.$eval(s, (e) => e.textContent.replace(/\s+/g, ' ').trim
 // every Ethereum node the page may ask: with one left reachable the page reads the pools from it and never says it could not
 const NODES = new RegExp(`^https://(${RPC_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|')})/`);
 
+// tools/run-browser-suites.mjs runs this cut off from the internet; what needs a live price is then left out, and said so. With --online all of it runs.
+const OFFLINE = /noweb-browser/.test(process.env.NODE_OPTIONS || '') && !process.env.BROWSER_ONLINE;
 const b = await chromium.launch();
 try {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } }), p = await ctx.newPage();
@@ -40,7 +42,7 @@ try {
   ok(/^Could not read the pools\. Try again$/.test(await text(p, '#px-sub')), 'the head says the pools could not be read, and offers another go (not "reading" for ever)');
   ok(/^Could not read the price history\. Try again in a moment\.$/.test(await text(p, '#chart')), 'the chart says its history could not be read (not that nothing has traded)');
   ok(/Could not read the Bitcoin order book/.test(await text(p, '#ladders')) && /Could not read the Bitcoin order book\./.test(await text(p, '#depthchart')) && !!(await p.$('#ladders [data-retry]')) && (await p.$eval('#ob-peek', (e) => e.hidden)), 'the Bitcoin book says so too, with a Try again, and no hint about pressing a price');
-  ok(/Could not read the farm/.test(await text(p, '#fm-stats')), 'and so does the farm');
+  ok(/Could not read the pool\. Try again in a moment\./.test(await text(p, '#fm-stats')), 'and so does the farm');
   const a0 = api, r0 = rpc;
   await p.waitForTimeout(6500);
   ok(api > a0 && rpc > r0, `the page tries again by itself within seconds (${api - a0} API and ${rpc - r0} node reads in 6 s)`);
@@ -57,10 +59,14 @@ try {
   await p.fill('#amt', '0.05');
   await p.waitForFunction(() => /Could not read the pools/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 60000 });
   ok(/Could not read the pools\. Try again in a moment\./.test(await text(p, '#status')), 'a quote the nodes refused says so');
-  await ctx.unroute(NODES);
-  await ctx.route(NODES, (r) => r.continue());
+  const r1 = rpc; await ctx.unroute(NODES); await ctx.route(NODES, (r) => { rpc++; return r.continue(); });
+  for (let i = 0; i < 60 && rpc === r1; i++) await p.waitForTimeout(500);
+  ok(rpc > r1, `the page asks the nodes again by itself, the amount not retyped (${rpc - r1} reads)`);
+  if (OFFLINE) console.log('  skip - the quote landing once they answer: it needs a live price');
+  else {
   const back = await p.waitForFunction(() => !document.querySelector('#out')?.classList.contains('ph') && !/Could not read/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 90000 }).then(() => true, () => false);
   ok(back, 'and asks again itself when they answer again: the quote lands without retyping the amount');
+  }
   ok(errors.length === 0, `no page errors from the refusals (${errors.slice(0, 2).join(' | ')})`);
   await ctx.close();
 } catch (e) { fails++; console.log('FAIL   ' + (e.stack || e).toString().split('\n').slice(0, 4).join(' / ')); }

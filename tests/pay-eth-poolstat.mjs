@@ -51,7 +51,7 @@ const browser = await chromium.launch();
 async function open({ width, connected, reads, tally = 0, chain = 1, big = false, all = false }) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'light' });
   if (connected) await ctx.addInitScript(WALLET);
-  if (chain !== 1) await ctx.addInitScript((c) => { try { localStorage.setItem('tacit-pay-chain-v1', JSON.stringify(c)); } catch { } }, chain);       // the chain the page was last on
+  if (chain !== 1) await ctx.addInitScript((c) => { try { localStorage.setItem('tacit-pay-chains', 'all'); localStorage.setItem('tacit-pay-chain-v1', JSON.stringify(c)); } catch { } }, chain);       // the chain the page was last on
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
   await ctx.routeWebSocket(/^wss?:\/\/(?!127\.0\.0\.1|localhost)/, (ws) => ws.close());
   await ctx.route('http://127.0.0.1:47815/**', (r) => r.abort('connectionrefused'));
@@ -106,9 +106,9 @@ try {
     }
   }
 
-  // the read answers, the tally a second behind it: the form holds one height from its first frame on, through the figures arriving in two pieces
+  // the read answers, the tally some seconds behind it: the form holds one height from its first frame on, through the figures arriving in two pieces
   for (const [width, label, reserve] of [[390, 'a phone', 54], [1280, 'a desktop', 36]]) {
-    const { ctx, page } = await open({ width, connected: false, reads: true, tally: 1200 });
+    const { ctx, page } = await open({ width, connected: false, reads: true, tally: 4000 });
     await page.waitForFunction(() => /transacted in/.test(document.querySelector('#poolstat')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForTimeout(500);
     const frames = (await page.evaluate(() => window.__frames)), live = frames.slice(frames.findIndex((f) => f.form));
@@ -141,7 +141,7 @@ try {
     const frames = (await page.evaluate(() => window.__frames)), live = frames.slice(frames.findIndex((f) => f.form));
     const rows = [...new Set(frames.filter((f) => f.c > 0).map((f) => f.c))], tops = [...new Set(live.map((f) => f.top))];       // the row over every frame from the first, the empty row before its tabs included
     const tabs = await page.$$eval('#chains button', (bs) => bs.map((b) => b.querySelector('small') ? b.querySelector('small').textContent.replace(/\u00a0/g, '·').trim() : 'no figure line'));
-    ok(tabs.length === 2 && tabs.every((t) => t !== 'no figure line'), `${label}: every tab has its figure line, from the first (${tabs.join(' | ')})`);
+    ok(tabs.length === 3 && tabs.every((t) => t !== 'no figure line'), `${label}: every tab has its figure line, from the first (${tabs.join(' | ')})`);
     ok(rows.length === 1 && rows[0] >= 69 && tops.length === 1, `${label}: the chain row held one height (${rows.join('px, ')}px) and the form one place (${tops.join('px, ')}px), over ${live.length} frames`);
     await ctx.close();
   }
@@ -188,7 +188,10 @@ try {
     const frames = (await page.evaluate(() => window.__frames)), live = frames.slice(frames.findIndex((f) => f.form));
     const heights = [...new Set(live.map((f) => f.h))], tops = [...new Set(live.map((f) => f.top))], text = (await page.$eval('#poolstat', (e) => e.innerText)).replace(/\s+/g, ' ').trim();
     const name = chain === 1 ? 'Ethereum' : 'Robinhood';
-    ok(short ? text.startsWith(`${name} pool: `) : text.startsWith(`The pool on ${name} holds `), `${width}px: the line reads "${text.slice(0, 40)}…", ${short ? 'the short lead' : 'the sentence'}`);
+    // whether the sentence takes a fourth line is a matter of how wide the system draws its letters, so it is measured here; on a Mac it is known too
+    const over = await page.evaluate(() => { const e = document.querySelector('#poolstat'), was = e.className, min = e.style.minHeight; e.classList.remove('tight'); e.style.minHeight = '0'; const h = e.getBoundingClientRect().height; e.className = was; e.style.minHeight = min; return h > 55; });
+    if (process.platform === 'darwin') ok(over === short, `${width}px: the sentence ${over ? 'would take a fourth line' : 'fits in three lines'} here, as it did when this was written`);
+    ok(text.startsWith(over ? `${name} pool: ` : `The pool on ${name} holds `), `${width}px: the line reads "${text.slice(0, 40)}…", ${over ? 'the short lead, the sentence being a line too long' : 'the sentence, which fits'}`);
     ok(/ transacted in [\d,]+ deposits\.$/.test(text) && /[\d.,]+ ETH in [\d,]+ notes · /.test(text), `${width}px: whichever lead, the figures are all there (${text.slice(-60)})`);
     ok(heights.length === 1 && heights[0] === 54 && tops.length === 1, `${width}px: the line held three lines' room (${heights.join('px, ')}px) and the form one place (${tops.join('px, ')}px), over ${live.length} frames`);
     await ctx.close();

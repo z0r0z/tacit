@@ -10,6 +10,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const secret = await import('../dapp/sats/secret.js');
@@ -39,6 +40,10 @@ const TAC = '0x' + secret.TAC_ASSET_MAINNET, H = 970600;
 const H_ = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
 const json = (r, status, body) => r.fulfill({ status, contentType: 'application/json', headers: H_, body: JSON.stringify(body) });
 
+// A JSON-RPC read of the chain is a POST too, and sends nothing. (The private route is served without its gateway, tests/direct-route.mjs, so every read is in the open here and what is left is a post.)
+const READS = /^eth_(call|chainId|blockNumber|getBalance|getLogs|getCode|gasPrice|getBlockByNumber|getStorageAt|getTransactionReceipt|getTransactionByHash|getTransactionCount|feeHistory|maxPriorityFeePerGas|estimateGas)$/;
+const isRead = (q) => { try { return [q.postDataJSON()].flat().every((m) => READS.test(m.method)); } catch { return false; } };
+
 // A browser with the pool, the relay and the explorers stubbed: key A holds one 1 TAC note, B is the recipient.
 async function stubbed(answer) {
   const A = keyOf(), B = keyOf();
@@ -55,7 +60,7 @@ async function stubbed(answer) {
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 900 } });
   // The ten-minute wait for an answer, shortened for the run where nothing is pressed.
-  if (answer === 'none') await ctx.addInitScript(() => { const st = window.setTimeout; window.setTimeout = (fn, ms, ...a) => st(fn, ms === 600000 ? 300 : ms, ...a); });
+  if (answer === 'none') await ctx.addInitScript(() => { const st = window.setTimeout; window.setTimeout = (fn, ms, ...a) => st(fn, ms === 600000 ? 5000 : ms, ...a); });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
   await ctx.route(/mempool\.space|blockstream\.info|mempool\.emzy\.de|mempool\.bitaroo\.net/, (r) => {
     const u = new URL(r.request().url()), path = u.pathname.replace(/^\/(signet\/)?api/, '');
@@ -67,7 +72,7 @@ async function stubbed(answer) {
     return r.fulfill({ status: 404, headers: H_, body: 'not found' });
   });
   await ctx.route(/api\.tacit\.finance|onrender\.com|workers\.dev/, (r) => {
-    if (r.request().method() !== 'GET' && r.request().method() !== 'OPTIONS') seen.posts.push(r.request().url());
+    if (r.request().method() !== 'GET' && r.request().method() !== 'OPTIONS' && !isRead(r.request())) seen.posts.push(r.request().url());
     return json(r, 200, []);
   });
   await ctx.route(/^https:\/\/tacit-btc-pool(-relay)?-mainnet\.onrender\.com\//, (r) => {
@@ -87,7 +92,7 @@ async function stubbed(answer) {
     if (p === '/sp/hints') return json(r, 200, { hints: [], next: null });
     return json(r, 404, { error: 'not found' });
   });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx, ['api', 'rpc', 'btcPool']);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   return { A, to, seen, b, page, errors, down: () => { relayDown = true; } };

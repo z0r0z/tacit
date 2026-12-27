@@ -4,7 +4,7 @@
 //   - ETH is the default (the plain shield, to private ETH) and the To coin is a button
 //   - the picker lists ETH and tokens, not TAC, WETH or a private-only coin, and searches
 //   - picking PEPE prices ETH -> private PEPE ("swap, then shield"), the button says what it is, a link to share is offered
-//   - picking ETH again is the plain shield; Withdraw's To coin is not a button; paying with a token (DAI) goes back to shielding it as it is
+//   - picking ETH again is the plain shield; Withdraw's To coin picks the wallet or Bitcoin; paying with a token (DAI) goes back to shielding it as it is
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/shield-buy-any.mjs
 import { createRequire } from 'node:module';
@@ -30,8 +30,10 @@ const server = http.createServer((req, res) => {
 }).listen(0);
 await new Promise((r) => server.on('listening', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
+// tools/run-browser-suites.mjs runs this cut off from the internet; what needs a live price is then left out, and said so. With --online all of it runs.
+const OFFLINE = /noweb-browser/.test(process.env.NODE_OPTIONS || '') && !process.env.BROWSER_ONLINE;
 const b = await chromium.launch();
-const NOISE = /CORS policy|ERR_FAILED|Failed to load resource/;
+const NOISE = /CORS policy|ERR_FAILED|ERR_NAME_NOT_RESOLVED|Failed to load resource/;
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } }), p = await ctx.newPage(), bad = [];
 p.on('pageerror', (e) => bad.push('script error: ' + e.message));
 p.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) bad.push('console: ' + m.text().slice(0, 160)); if (/Content Security Policy/.test(m.text())) bad.push('CSP: ' + m.text().slice(0, 160)); });
@@ -65,6 +67,8 @@ await waitFor(/Shield ETH/);
 ok(await clickable(), 'Shield, paid in ETH: the To coin is a button');
 await p.click('#get-coin');
 await p.waitForSelector('#pk:not([hidden]) .pk-r', { timeout: 10000 });
+// (opened before the token list is in, it shows the wallet's coins and fills in by itself: it is not opened again here)
+await p.waitForFunction(() => document.querySelectorAll('#pk .pk-r:not([hidden])').length > 20, null, { timeout: 15000 }).catch(() => {});
 const all = await rows(), keys = all.map((r) => r.k);
 ok(keys.includes('0x0000000000000000000000000000000000000000') && all.length > 20, `the picker lists ETH and tokens (${all.length})`);
 ok(!keys.some((k) => /^0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2$/i.test(k)) && !keys.some((k) => /^@/.test(k)), 'WETH and the private-only coins are not offered');
@@ -74,6 +78,10 @@ const found = await rows();
 ok(found.length > 0 && /PEPE/.test(found[0].t), 'it searches');
 await p.click('#pk .pk-r:not([hidden])');
 await p.fill('#amt', '0.01');
+if (OFFLINE) {
+  ok(/To DeFi pool \S+ PEPE/.test(await waitFor(/To DeFi pool \S+ PEPE/, 15000)), 'picking PEPE makes it the coin that comes out, in the DeFi pool');
+  console.log('  skip - its price, its Privacy row and the start of a pool for it: they come with a live quote');
+} else {
 const t = await waitFor(/swap, then shield/i, 40000);
 ok(/PEPE/.test(t) && /private PEPE/.test(t) && /swap, then shield/i.test(t), 'picking PEPE prices ETH into private PEPE: swap, then shield');
 const tp = await waitFor(/Privacy 3 deposits in 30 days · low/, 20000);ok(/Privacy 3 deposits in 30 days · low/.test(tp) && asked === 1, 'the PEPE buy says how crowded its private side is: 3 deposits in 30 days, low (the endpoint is asked once)');
@@ -83,6 +91,7 @@ ok(/Pool none for tETH \/ PEPE yet · start one/.test(hint) || !/Pool none for/.
 ok(await p.evaluate(() => { const c = document.querySelector('#copy'); return !!c && !c.hidden; }), 'a link to share is offered for it (the buy has its own link: tests/shield-buy-link.mjs)');
 const go = await p.evaluate(() => document.querySelector('#go')?.innerText);
 ok(/Connect wallet/.test(go), 'with no wallet the button asks to connect');
+}
 await p.click('#get-coin');
 await p.waitForSelector('#pk:not([hidden]) .pk-r', { timeout: 10000 });
 await p.click('#pk .pk-r[data-k="0x0000000000000000000000000000000000000000"]');
@@ -100,11 +109,16 @@ await tab('Shield');
 await waitFor(/Shield/);
 await p.waitForTimeout(800);
 ok(await clickable(), 'back on Shield the To coin is still a button');
-// the flip is Withdraw, whose To coin is not a button and which forgets the token
+// the flip is Withdraw, whose To coin says where it goes (the wallet, or the coin on Bitcoin) and which forgets the token
 await p.click('#flip');
 await waitFor(/Withdraw/i, 15000);
 await p.waitForTimeout(800);
-ok(!(await clickable()) && !/PEPE/.test(await tile()), 'Withdraw: the To coin is not a button and the chosen token is forgotten');
+await p.click('#get-coin');
+await p.waitForSelector('#pk:not([hidden]) .pk-r', { timeout: 10000 });
+const outs = (await rows()).map((r) => r.k);
+ok(outs.length > 0 && outs.every((k) => /^@x[wb]:/.test(k)) && !/PEPE/.test(await tile()), `Withdraw: the To coin picks where it goes, the wallet or Bitcoin, and the chosen token is forgotten (${outs.join(' ')})`);
+await p.keyboard.press('Escape');
+await p.waitForTimeout(400);
 await p.click('#flip');
 await p.waitForTimeout(1200);
 // paying with a token you hold goes back to shielding it as it is

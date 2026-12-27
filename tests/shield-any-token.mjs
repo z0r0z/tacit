@@ -12,6 +12,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { openCard } from './open-card.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'dapp');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
@@ -34,6 +35,7 @@ const browser = await chromium.launch({ headless: true });
 for (const [tag, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   const ctx = await browser.newContext({ viewport });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
+  await openCard(ctx);
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -83,14 +85,14 @@ for (const [tag, viewport] of [['desktop', { width: 1280, height: 900 }], ['phon
   await page.waitForSelector('#pay-coin');
   await page.waitForFunction(() => !document.querySelector('#flip')?.disabled);
   await page.click('#flip');
-  await page.waitForFunction(() => document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim() === 'Withdraw');
+  await page.waitForFunction(() => document.querySelector('#hx [role=tab][aria-selected=true]')?.textContent.trim() === 'Withdraw');
   await open();
   ok(await page.$('#pk-q') === null, `${tag}: Withdraw's list has no token search`);
   ok(JSON.stringify(await groups()) === '["Private"]', `${tag}: and holds only the private coins (${(await groups()).join(' | ')})`);
   ok((await rows()).every((r) => /^@/.test(r.k)), `${tag}: every row is a private coin`);
   await page.keyboard.press('Escape');
   await page.click('#flip');
-  await page.waitForFunction(() => document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim() === 'Shield');
+  await page.waitForFunction(() => document.querySelector('#hx [role=tab][aria-selected=true]')?.textContent.trim() === 'Shield');
   await open();
   ok(await page.$('#pk-q') !== null, `${tag}: turned back to Shield, the search is there again`);
   await page.keyboard.press('Escape');

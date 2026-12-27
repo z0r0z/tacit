@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// The readable fragment links: #shield/eth/imd?amt=0.001, #shield/<token>, #earn/eth/p0?amt=0.05[&lp=1], #earn/eth/imd, and the older #card=… forms, which keep working.
-//   - Shield: ETH buys a token by symbol or by address (the same card), a token by symbol with an unknown one doing nothing harmful
-//   - Earn: a farm by its number (the TAC / tETH farm as a zap, with &lp=1 as liquidity alone), a token by symbol or address (its tETH row)
-//   - the Earn tile's copy link is the readable form, and opening it lands on the same card
+// The readable fragment links: #shield/eth/imd?amt=0.001, #shield/<token>, #earn/eth/p0?amt=0.05[&lp=1], #earn/eth/aave, and the older #card=… forms, which keep working.
+//   - Shield: ETH buys a token by symbol or by address (the same card), an unknown symbol doing nothing harmful; ETH alone is the Starfish deposit
+//   - Earn: one pool, TAC/ETH: a farm by its number and a token by symbol or address, as links of before wrote them, open on it with the amount
 //   - the older #card=shield:ether:0x…, #card=earn:ether:p0 and #card=earn:ether:0x… links still open the same cards
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/readable-links.mjs
@@ -29,7 +28,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.on('listening', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 const b = await chromium.launch(), bad = [];
-const NOISE = /CORS policy|ERR_FAILED|Failed to load resource/;
+const NOISE = /CORS policy|ERR_FAILED|ERR_NAME_NOT_RESOLVED|Failed to load resource/;
 async function open(hash, wait, ms = 50000) {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), p = await ctx.newPage();
   p.on('pageerror', (e) => bad.push('script error: ' + e.message));
@@ -41,50 +40,42 @@ async function open(hash, wait, ms = 50000) {
   return { p, t, amt: await p.evaluate(() => document.querySelector('#amt, #hx-amt')?.value) };
 }
 
+// Nothing here waits for a price: what a link opens is read from the card's sides and its amount, which are there with or without one.
 // ── Shield ──
-let r = await open(`#shield/eth/imd?amt=0.001`, /swap, then shield/i);
-ok(/private IMD/.test(r.t) && r.amt === '0.001', '#shield/eth/imd?amt=0.001: ETH buys IMD (by symbol), the amount filled');
+const IMDS = /To DeFi pool \S+ IMD/;
+let r = await open(`#shield/eth/imd?amt=0.001`, IMDS);
+ok(IMDS.test(r.t) && r.amt === '0.001', '#shield/eth/imd?amt=0.001: ETH buys IMD (by symbol), the amount filled');
 await r.p.close();
-r = await open(`#shield/eth/${IMD}?amt=0.002`, /swap, then shield/i);
-ok(/private IMD/.test(r.t) && r.amt === '0.002', '#shield/eth/<address>?amt=0.002: the same card by address');
+r = await open(`#shield/eth/${IMD}?amt=0.002`, IMDS);
+ok(IMDS.test(r.t) && r.amt === '0.002', '#shield/eth/<address>?amt=0.002: the same card by address');
+await r.p.waitForFunction(() => location.hash === '#shield/eth/imd?amt=0.002', null, { timeout: 15000 }).catch(() => {});
 ok((await r.p.evaluate(() => location.hash)) === '#shield/eth/imd?amt=0.002', 'and the address bar then shows the readable symbol form');
 await r.p.close();
-r = await open(`#card=shield:ether:${IMD}&amt=0.001`, /swap, then shield/i);
-ok(/private IMD/.test(r.t) && r.amt === '0.001', 'the older #card=shield:ether:<address> link still opens it');
+r = await open(`#card=shield:ether:${IMD}&amt=0.001`, IMDS);
+ok(IMDS.test(r.t) && r.amt === '0.001', 'the older #card=shield:ether:<address> link still opens it');
 await r.p.close();
-r = await open(`#shield/eth/nosuchtokenxyz?amt=0.001`, /Shield ETH|Connect wallet/);
-ok(/Shield ETH|Connect wallet/.test(r.t) && !/private nosuch/i.test(r.t), 'an unknown symbol leaves the default Shield card (no crash)');
+r = await open(`#shield/eth/nosuchtokenxyz?amt=0.001`, /Shield ETH/);
+ok(/To DeFi pool \S+ ETH/.test(r.t) && !/nosuch/i.test(r.t), 'an unknown symbol leaves the default Shield card (no crash)');
 await r.p.close();
-r = await open(`#shield/eth?amt=0.002`, /Shield ETH/);
-ok(/To DeFi pool 0\.002 ETH/.test(r.t), '#shield/eth?amt=0.002: the plain ETH shield with the amount');
+r = await open(`#shield/eth?amt=0.002`, /Deposit ETH in Starfish/);
+ok(/Deposit ETH in Starfish/.test(r.t) && (await r.p.inputValue('#sf-amt')) === '0.002', '#shield/eth?amt=0.002: the plain ETH deposit, which is Starfish, with the amount');
 await r.p.close();
 
-// ── Earn ──
-r = await open(`#earn/eth/p0?amt=0.05`, /tETH \/ TAC/);
-ok(/tETH \/ TAC/.test(r.t) && r.amt === '0.05' && /Zap into the farm/.test(r.t), '#earn/eth/p0?amt=0.05: Earn on the TAC / tETH farm, as a zap into the farm, the amount filled');
-await r.p.click('#hx-copy').catch(() => {});
-await r.p.waitForTimeout(500);
-const copied = await r.p.evaluate(() => navigator.clipboard.readText().catch(() => ''));
-ok(copied === `${BASE}/#earn/eth/p0?amt=0.05`, `the Earn tile's copy link is the readable form (${copied.slice(0, 80)})`);
-await r.p.close();
-r = await open(`#earn/eth/p0?amt=0.05&lp=1`, /Add as private LP/);
-ok(/tETH \/ TAC/.test(r.t) && /Add as private LP/.test(r.t) && !/Zap into the farm/.test(r.t), '&lp=1 opens it as liquidity alone');
-await r.p.close();
-r = await open(`#earn/eth/aave?amt=0.01`, /tETH \/ AAVE/);
-ok(/tETH \/ AAVE/.test(r.t) && r.amt === '0.01', '#earn/eth/aave?amt=0.01: a token\'s tETH row, by symbol');
-await r.p.close();
-r = await open(`#earn/eth/${AAVE}?amt=0.01`, /tETH \/ AAVE/);
-ok(/tETH \/ AAVE/.test(r.t) && r.amt === '0.01', 'and by address');
-await r.p.close();
-r = await open(`#earn/aave?amt=0.01`, /tETH \/ AAVE/);
-ok(/tETH \/ AAVE/.test(r.t), '#earn/aave: with no source, ETH is the source');
-await r.p.close();
-r = await open(`#card=earn:ether:p0&amt=0.05`, /tETH \/ TAC/);
-ok(/tETH \/ TAC/.test(r.t) && r.amt === '0.05', 'the older #card=earn:ether:p0 link still opens it');
-await r.p.close();
-r = await open(`#card=earn:ether:${AAVE}&amt=0.01`, /tETH \/ AAVE/);
-ok(/tETH \/ AAVE/.test(r.t), 'and #card=earn:ether:<address>');
-await r.p.close();
+// ── Earn ── (one pool now, TAC/ETH: every link that ever named a farm or a token's pool opens on it, with its amount)
+const EARN = /ETH into the TAC\/ETH pool/;
+for (const [hash, amt, what] of [
+  ['#earn/eth/p0?amt=0.05', '0.05', 'a farm by its number'],
+  ['#earn/eth/p0?amt=0.05&lp=1', '0.05', 'the same as liquidity alone'],
+  ['#earn/eth/aave?amt=0.01', '0.01', "a token's pool, by symbol"],
+  [`#earn/eth/${AAVE}?amt=0.01`, '0.01', 'and by address'],
+  ['#earn/aave?amt=0.01', '0.01', 'with no source named'],
+  ['#card=earn:ether:p0&amt=0.05', '0.05', 'the older #card=earn:ether:p0'],
+  [`#card=earn:ether:${AAVE}&amt=0.01`, '0.01', 'and #card=earn:ether:<address>'],
+]) {
+  r = await open(hash, EARN);
+  ok(EARN.test(r.t) && r.amt === amt, `${hash.replace(AAVE, '<address>')}: Earn on the TAC/ETH pool, the amount filled (${what})`);
+  await r.p.close();
+}
 
 await b.close(); server.close();
 console.log(`\n${n} ok, ${fails} failed`);

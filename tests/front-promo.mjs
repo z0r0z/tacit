@@ -55,6 +55,7 @@ async function open(probe, storage = null) {
     if (/\/swap\/atomic-market\.js(\?|$)/.test(u) && !/[?&]real=1/.test(u)) return r.fulfill({ status: 200, contentType: 'text/javascript', body: MARKET });
     return r.continue();
   });
+  await ctx.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });      // (the switch front/main.js HX_PAIR_ON reads: the opening is off on the site until V2, and this holds it to its behaviour)
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   return { ctx, page, errors };
@@ -91,7 +92,7 @@ try {
       await t.ctx.close();
     }
     ok(v.at === '/', `the address stays plain (${v.at})`);
-    ok(v.mem == null && v.off == null, 'and nothing is written to what the card remembers');
+    ok(v.mem === JSON.stringify({ tab: 'swap', flow: 'shield' }) && v.off == null, 'and nothing is written to what the card remembers (it is as openCard left it)');
     await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.lane);
     ok(v.lane && v.tab === 'Swap', 'so it is there again on the next visit');
     // 2. the visitor chooses something else
@@ -102,8 +103,8 @@ try {
     await s.page.waitForTimeout(800); v = await see(s.page);
     ok(v.tab === 'Swap' && !v.lane && v.tile && !/BTC/.test(JSON.parse(v.mem || '{}').swq || ''), `back on Swap it is the Ethereum swap, and the lane was never remembered (lane ${v.lane}, ${JSON.parse(v.mem || '{}').swq})`);
     await s.page.click('#hx [data-hxm="shield"]'); await settled(s.page, (x) => x.tab === 'Shield' && x.tile);
-    await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.sf);
-    ok(v.tab === 'Shield' && !v.lane && v.sf, `the next visit opens where the visitor left the card, Shield on Starfish beta, the lane a tab away (${v.tab})`);
+    await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.tab === 'Shield' && x.tile);
+    ok(v.tab === 'Shield' && !v.lane && v.tile, `the next visit opens where the visitor left the card, on Shield, the lane a tab away (${v.tab})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
     await s.ctx.close();
   }
