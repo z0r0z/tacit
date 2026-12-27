@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=56604970">
+<link rel="modulepreload" href="/prove/app.js?cb=52cf2308">
 <link rel="modulepreload" href="/relay-route.js?cb=31451bdf">
 <link rel="modulepreload" href="/private-route.js?cb=4385f1c7">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -485,7 +485,7 @@ pre.cmd code::before { content: '$ '; color: var(--mute); -webkit-user-select: n
 .eyebrow .me + .card-link { margin-left: 4px; }
 @media (hover: hover) { .card-link:hover { color: var(--ink); background: var(--hair); } }
 @media (pointer: coarse) { .card-link { padding: 10px; margin: -10px -10px -10px auto; } .eyebrow .me + .card-link { margin-left: 0; } }
-.bank { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.bank { list-style: none; margin: 12px 0 0; padding: 0; display: grid; align-content: start; gap: 6px; }
 .bank li { display: flex; justify-content: space-between; gap: 12px; font: 13px/1.4 var(--mono); }
 .bank li code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank li code b { color: var(--warn); font-weight: 600; }
@@ -1331,6 +1331,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=56604970"></script>
+<script type="module" src="/prove/app.js?cb=52cf2308"></script>
 </body>
 </html>

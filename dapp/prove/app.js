@@ -320,11 +320,11 @@ function paintFeed() {
 // fits them in it, so a busier floor is a denser one (past the smallest size the rest are counted). This address comes first, then the
 // nodes whose proof landed in the last few minutes, which are ringed.
 const ONLINE_MS = 20 * 60_000, HOT_MS = 3 * 60_000, FACE_PX = [28, 24, 20, 16], FACE_GAP = 6;
-function crowdFit(n, width, height) {
+function crowdFit(n, width, height, more = '') {
   const room = (px) => Math.max(1, Math.floor((width + FACE_GAP) / (px + FACE_GAP))) * Math.max(1, Math.floor((height + FACE_GAP) / (px + FACE_GAP)));
   for (const px of FACE_PX) if (n <= room(px)) return { px, show: n };
   const px = FACE_PX[FACE_PX.length - 1];
-  return { px, show: Math.max(1, room(px) - 2) };                  // the last places hold the count of the rest
+  return { px, show: Math.max(1, room(px) - Math.max(2, Math.ceil((more.length * 7 + 14 + FACE_GAP) / (px + FACE_GAP)))) };   // the last places hold the count of the rest, as many as its digits need
 }
 let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false, poolTried = false, boardTried = false;   // the floor as drawn; whether each of its four readings has been tried, and whether the proofs' has answered
 function paintCrowd() {
@@ -343,7 +343,7 @@ function paintCrowd() {
   if (!total) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
   const hot = new Set(feed.filter((p) => t - p.at < HOT_MS).map((p) => (p.house ? 'gpu' : p.miner)));
   const rank = (k) => (k === me() ? 0 : hot.has(k) ? 1 : 2), keys = [...seen.keys()].sort((a, b) => rank(a) - rank(b));
-  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
+  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6, `+${total}`), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
   const html = keys.slice(0, Math.min(keys.length, fit.show)).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
     + (rest > 0 ? `<span class="more-n" style="--px:${fit.px}px" title="${rest} more">+${rest}</span>` : '');
   $('#crowd-n').textContent = `${total} ${total === 1 ? 'node' : 'nodes'} online`;
