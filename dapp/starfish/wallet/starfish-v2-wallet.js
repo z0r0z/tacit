@@ -3310,15 +3310,18 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
 const SWAP_BASE = 0x53570000;
 const SWAP_ASSETS = Object.freeze([1, 3, 4]);
 const SWAP_TOKEN = Object.freeze({ 1: null, 3: DAI_TOKEN, 4: WSTETH_TOKEN });
-// The floor under the quote. The swap runs once the exit's block has landed, about twenty minutes after the quote, and the price moves meanwhile: a pair whose price moves gets 1%,
-// wstETH against ETH (one coin and its staked form) 0.3%. A price past the floor fails the run whole, and it is run again when the price is back.
+// The floor under the quote. The swap runs once the exit's block has landed, twenty minutes or more after the quote, and the price moves meanwhile: the run pays the price of its own moment,
+// and the floor is only the least it may pay. A pair whose price moves (ETH or wstETH against DAI) gets 3%: on mainnet a 1% floor was passed by a fall of ETH between the quote and the block,
+// and a swap past its floor waits out its deadline and comes back less the fees, which is worse for its owner than a run a little under the quote. wstETH against ETH (one coin and its staked
+// form) gets 1%. A price past the floor fails the run whole, and it is run again when the price is back.
+const SWAP_SLIP_MOVING = 300n, SWAP_SLIP_STAKED = 100n;
 const SWAP_PAIRS = Object.freeze({
-  '3>1': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN), slip: 100n },
-  '4>1': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN), slip: 30n },
-  '1>3': { path: uniPath(WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: 100n },
-  '1>4': { path: uniPath(WETH_TOKEN, 100n, WSTETH_TOKEN), slip: 30n },
-  '3>4': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN, 100n, WSTETH_TOKEN), slip: 100n },
-  '4>3': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: 100n },
+  '3>1': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN), slip: SWAP_SLIP_MOVING },
+  '4>1': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN), slip: SWAP_SLIP_STAKED },
+  '1>3': { path: uniPath(WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: SWAP_SLIP_MOVING },
+  '1>4': { path: uniPath(WETH_TOKEN, 100n, WSTETH_TOKEN), slip: SWAP_SLIP_STAKED },
+  '3>4': { path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN, 100n, WSTETH_TOKEN), slip: SWAP_SLIP_MOVING },
+  '4>3': { path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN, 500n, USDC_TOKEN, 100n, DAI_TOKEN), slip: SWAP_SLIP_MOVING },
 });
 // How long a swap may wait to run. Its exit lands in a few minutes; a price past the floor is tried again until then, and after it the coin that left goes back to its box.
 const SWAP_DEADLINE_SECONDS = 2 * 3600;

@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=5a3421b6'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=9eebc2ea'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1394,7 +1394,7 @@ function psLine(n, v, a) {
   const slip = Number((q.quoted - q.floor) * 10_000n / q.quoted) / 100, share = Number((out + back * q.wei / q.quoted) * 1000n / n) / 10;
   return [
     get == null ? ['You get', `\u2248 ${about(q.quoted / PS_UNIT)} ${b.symbol}`, 'An estimate at the price now, before the fee to bring it in.'] : ['You get', `\u2248 ${about(get)} ${b.symbol} private`, 'An estimate at the price now, after the fees below. It lands in your private balance.'],
-    ['At least', `${about(least ?? q.floor / PS_UNIT)} ${b.symbol}`, `The swap runs only at this or better: ${slip}% under the price now. If the price stays past it for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
+    ['At least', `${about(least ?? q.floor / PS_UNIT)} ${b.symbol}`, `The least it pays, ${slip}% under the price now: room for the price to move while the swap waits for its block. It pays the price at the moment it runs, usually close to the estimate. If the price stays past this for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
     ['Fees', `\u2248 ${feeText(out)} ${a.symbol} + ${feeText(back)} ${b.symbol}`, `To send it out and run the swap, in ${a.symbol}; to bring your ${b.symbol} in, in ${b.symbol}. They follow Ethereum\u2019s gas price. The pool\u2019s 0.1% exit fee and Uniswap\u2019s own fee are already in what you get.`],
     psArrives(a, b),
     ...(share >= 5 ? [`The fees are about ${share < 10 ? share.toFixed(1) : Math.round(share)}% of this amount`] : []),

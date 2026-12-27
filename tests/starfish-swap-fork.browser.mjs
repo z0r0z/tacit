@@ -208,7 +208,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   assert.match(line['At least'], new RegExp(`^[\\d,.]+ ${SYM[to]}$`));
   assert.match(line.Fees, new RegExp(`^\\u2248 [\\d.]+ ${SYM[from]} \\+ [\\d.]+ ${SYM[to]}$`));
   assert.equal(line['Arrives in'], 'about 25 minutes');
-  assert.ok(figure(line['At least']) < figure(line['You get']) && figure(line['At least']) > figure(line['You get']) * 0.98, `the floor is just under the estimate: ${line['At least']} vs ${line['You get']}`);
+  assert.ok(figure(line['At least']) < figure(line['You get']) && figure(line['At least']) > figure(line['You get']) * 0.96, `the floor is a few percent under the estimate, no more: ${line['At least']} vs ${line['You get']}`);
   assert.equal(await txt(page, '#sfc-go'), `Swap to ${SYM[to]}`);
   assert.equal(await page.locator('#sfc-to-row').isVisible(), false, 'no recipient is asked for');
   await shot(page, `${name}-1-price`);
@@ -354,7 +354,7 @@ try {
   }
 
   if (!ONLY || ONLY === 'back') {
-    // C. a swap whose price goes past its floor (ETH to DAI, held to 1%): it does not run, the relay returns the ETH after the deadline, and the page brings it back in
+    // C. a swap whose price goes past its floor (ETH to DAI, held to 3%): it does not run, the relay returns the ETH after the deadline, and the page brings it back in
     ctx = await context();
     page = await open(ctx, '/starfish/?tab=swap&asset=eth');
     await playWallet(page, SHARES);
@@ -362,7 +362,7 @@ try {
     const r = await swapThroughTheTab(page, {
       from: 1, to: 3, amount: '1', name: 'desktop-eth-dai-back',
       back: {
-        // Before the exit lands, ETH falls 2.5% against the dollar. The move is played by writing the new price into the WETH/USDC pool the route goes through (its
+        // Before the exit lands, ETH falls 4% against the dollar. The move is played by writing the new price into the WETH/USDC pool the route goes through (its
         // `slot0`: the square-root price and the tick that goes with it): a sale large enough to move that pool reads too much of it through a fork to finish in a test.
         // What refuses the swap afterwards is the real router, on its own floor.
         before: async ({ intent }) => {
@@ -374,7 +374,7 @@ try {
           const pool = '0x' + (await read('0x1F98431c8aD98523631AE4a59f267346ea31F984', '0x1698ee82' + word(USDC) + word(WETH) + word(500))).slice(26);
           const slot0 = BigInt(await rpc('eth_getStorageAt', [pool, '0x0', 'latest'])), M160 = (1n << 160n) - 1n, M24 = (1n << 24n) - 1n;
           // (USDC is token0: the pool's price is WETH for a USDC, which rises as ETH falls)
-          const sqrt = (slot0 & M160) * 10125n / 10000n, tick = BigInt.asIntN(24, (slot0 >> 160n) & M24) + 249n;
+          const sqrt = (slot0 & M160) * 10200n / 10000n, tick = BigInt.asIntN(24, (slot0 >> 160n) & M24) + 396n;   // ETH falls 4%: past a 3% floor
           await rpc('anvil_setStorageAt', [pool, '0x0', '0x' + word((slot0 & ~(M160 | (M24 << 160n))) | sqrt | (BigInt.asUintN(24, tick) << 160n))]);
           const now = await quoted();
           assert.ok(now < floor && now > floor * 95n / 100n, `the swap would now buy ${now}, a little under its floor of ${floor}`);
