@@ -74,7 +74,7 @@ const OPEN = (ids, ends = NOW_S + 86400) => ({ 'tacit-gov-open-v1': { at: Date.n
 try {
   const DESK = { width: 1280, height: 860 }, PHONE = { width: 390, height: 844 };
 
-  // ── $TAC has a Vote tab, the last of seven, and an open vote not yet shown is a dot on $TAC and on the tab
+  // ── $TAC has a Vote tab, the last of six, and an open vote not yet shown is a dot on $TAC and on the tab
   {
     const { ctx, page } = await open(DESK, '/trade/tac/', OPEN([A]));
     await page.waitForFunction(() => typeof window.tacitVotes === 'function');
@@ -131,12 +131,12 @@ try {
     ok(kept.open?.open?.length === 2 && kept.seen?.length === 2 && s.votes === 0 && !s.entryDot, 'it keeps what is open and marks both shown');
     await ctx.close();
   }
-  // ── a phone: seven tabs in two rows, four and three; the dot is on the bar's $TAC
+  // ── a phone: six tabs in two rows, four and two; the dot is on the bar's $TAC
   {
     const { ctx, page } = await open(PHONE, '/trade/tac/', { ...OPEN([A, B]), 'tacit-gov-seen-v1': [A] });
     await page.waitForFunction(() => typeof window.tacitVotes === 'function');
     const s = await state(page);
-    ok(JSON.stringify(s.rows) === '[4,3]', `on a phone the tabs are four and three (${JSON.stringify(s.rows)})`);
+    ok(JSON.stringify(s.rows) === '[4,2]', `on a phone the tabs are four and two (${JSON.stringify(s.rows)})`);
     ok(s.votes === 1 && s.barDot && s.tabDot, 'one vote not yet shown: a dot on the bar\'s $TAC and on the Vote tab');
     ok(!s.sideways, 'and the page does not scroll sideways');
     ok(s.pill === true, 'the pill is under the current tab, in its row');
@@ -146,7 +146,7 @@ try {
     const { ctx, page } = await open({ width: 320, height: 700 }, '/govern/?in=tac', {});
     await page.waitForFunction(() => document.documentElement.dataset.sec === 'tac/vote', null, { timeout: 10000 }).catch(() => {});
     const s = await state(page);
-    ok(JSON.stringify(s.rows) === '[4,3]' && !s.sideways && s.current === 'Vote' && s.pill === true, `at 320 px too, with Vote current (${JSON.stringify(s.rows)})`);
+    ok(JSON.stringify(s.rows) === '[4,2]' && !s.sideways && s.current === 'Vote' && s.pill === true, `at 320 px too, with Vote current (${JSON.stringify(s.rows)})`);
     await ctx.close();
   }
   // ── a browser that refuses the page its storage (cookies blocked): the Govern page still lists its proposals, and there is simply no dot
