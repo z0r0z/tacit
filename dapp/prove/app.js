@@ -697,7 +697,7 @@ $('#review-copy').addEventListener('click', async () => {
 // picked. Out of sight until PHASE1_API names a coordinator. The line is for the visitor's kind of computer (guessed from the browser,
 // refined where it tells the architecture), until the switch picks another.
 let phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
-let cerHeads = {}, cerPicked = null, cerChosen = false;
+let cerHeads = {}, cerMissed = {}, cerPicked = null, cerChosen = false;
 let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
 navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); if (phase1Read) paintPhase1(); } }).catch(() => {});
 function paintPhase1() {
@@ -734,8 +734,12 @@ function paintPhase1() {
 async function readPhase1() {
   const live = liveCeremonies();
   const [l, p, ...hs] = await Promise.all([health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000), ...live.map((c) => get(`${c.api}/api/head`, 8000))]);
-  // a read that fails keeps the last answer: the card does not blink out and back
-  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i]) ?? cerHeads[c.id] ?? null]));
+  // one or two missed reads keep the last answer; a third in a row says the ceremony is not reachable
+  cerHeads = Object.fromEntries(live.map((c, i) => {
+    const h = cleanHead(hs[i]);
+    cerMissed[c.id] = h ? 0 : (cerMissed[c.id] || 0) + 1;
+    return [c.id, h ?? (cerMissed[c.id] < 3 ? cerHeads[c.id] ?? null : null)];
+  }));
   phase1Local = cleanLocal(l); phase1Pay = p ?? phase1Pay; phase1Read = true; paintPhase1();
 }
 for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
