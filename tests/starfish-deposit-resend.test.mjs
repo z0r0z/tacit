@@ -332,3 +332,26 @@ test('a recovered swap enters activity once, only after its receipt is saved', a
     assert.deepEqual(activity().map(r => [r.id, r.kind, r.units]), [['abc9', 'swap', '123']]);
   }
 });
+
+test('a failed receipt save keeps the swap proof without publishing activity', async t => {
+  const key = 'tacit-v2-pending:d00d';
+  const saved = row('local:abc8', { kind: 'swap', posting: true, payload: '0x' + '00'.repeat(400),
+    act: { kind: 'swap', asset: 1, units: '123' } });
+  store = new Map([[key, JSON.stringify([saved])]]);
+  leader = { spend: () => reply(200, { id: 'abc8', status: 'queued' }) };
+  const write = localStorage.setItem;
+  t.after(() => { localStorage.setItem = write; });
+  // Only pending storage fails. An early activity write must remain observable.
+  localStorage.setItem = (k, v) => {
+    if (k === key) throw Error('full');
+    write.call(localStorage, k, v);
+  };
+  await assert.rejects(T.resendNow(wallet, saved.id), /could not be saved/);
+  assert.deepEqual(rows(), [saved]);
+  assert.equal(store.has('tacit-v2-activity:d00d'), false);
+
+  localStorage.setItem = write;
+  await T.resendNow(wallet, saved.id);
+  assert.equal(rows()[0].id, 'abc8');
+  assert.deepEqual(JSON.parse(store.get('tacit-v2-activity:d00d')).map(r => r.id), ['abc8']);
+});
