@@ -21,7 +21,7 @@ import http from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
-import { withStarfishSwaps, memSwapStore, ANNOUNCE_GAS } from '../server/starfish-swap.mjs';
+import { withStarfishSwaps, memSwapStore, ANNOUNCE_GAS, SEL } from '../server/starfish-swap.mjs';
 import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -261,7 +261,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   const bought = await bal(to, toBox);
   assert.ok(bought > 0n, 'the bought coin is at its one-time address');
   assert.ok(Number(bought) / 1e18 >= figure(line['At least']), `at least the floor the line showed: ${Number(bought) / 1e18} vs ${line['At least']}`);
-  const run = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS);
+  const run = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS && t.input.slice(2, 10) === SEL.execute);
   assert.ok(run, 'the relay sent the run');
   assert.ok(!run.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in the run');
   if (from !== 1) assert.equal(await bal(from, relay.relay) - relayHad.from, BigInt(intent.bounty), 'the relay was paid the bounty');
@@ -387,7 +387,11 @@ try {
           assert.match(row.text, /The price moved past your minimum\. The swap runs as soon as it comes back\. If it has not by \d{1,2}[:.]\d{2}/);
           assert.equal(BigInt(await read(CALLS, '0xabbdf9af' + word(exit.escrow))), 0n, 'the swap did not run');
           assert.equal(await bal(from, exit.escrow), asks + spare, 'the ETH is still in its escrow');
-          assert.equal((await txsOf(relay.relay, block)).length, 0, 'the relay sent nothing that would revert');
+          // the relay published the swap (`announce`, which moves nothing) and sent no run: a run would revert at this price
+          const relaySent = await txsOf(relay.relay, block);
+          for (const t of relaySent) assert.equal((await rpc('eth_getTransactionReceipt', [t.hash])).status, '0x1', 'nothing the relay sent reverted');
+          assert.deepEqual(relaySent.map((t) => t.input.slice(2, 10)).filter((x) => x !== SEL.announce), [], 'the relay sent nothing but the publication: no run that would revert');
+          assert.ok(relaySent.length <= 1, 'the swap is published once');
           await shot(page, `${name}-3-price`);
           // the deadline passes (two hours): the fork's clock, the relay's and the page's all move on
           const ms = (2 * 3600 + 120) * 1000;
@@ -398,7 +402,7 @@ try {
           const back = await bal(from, fromBox);
           assert.equal(back, asks + spare, 'all of it came back to the one-time address of the coin that left (the return is free)');
           assert.equal(await bal(to, toBox), 0n, 'nothing was bought');
-          const ret = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS);
+          const ret = (await txsOf(relay.relay, block)).find((t) => t.to?.toLowerCase() === CALLS && t.input.slice(2, 10) === SEL.refund);
           assert.ok(ret && ret.input.startsWith('0xa3aa3c40'), 'the relay sent the refund');
           // and the page brings it back in by itself
           const done = await completed(from, fromBox, block, 420_000, page);
