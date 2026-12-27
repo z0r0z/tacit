@@ -432,8 +432,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         const last = (e) => !!ethNodes.lastResort?.(e.url), wide = _eps.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (last(a) - last(b)) || (narrow(a) - narrow(b)) || (isShared(a.url) - isShared(b.url)) || (a.span < b.span) - (a.span > b.span) || i - j).map(([e]) => e);
         const byUrl = new Map(wide.map((e) => [e.url, e]));
         const ordered = _logHealth.order(wide.map((e) => e.url)).map((u) => byUrl.get(u));
-        const refused = (ep) => refuses(ep.url, 'eth_getLogs', [{ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + Math.min(ep.span, to - start + 1) - 1).toString(16) }], to);
-        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(_namesNoOne(params) && _wallet.usable('eth_getLogs', [params]) ? [_walletEp] : [])];
+        const range = (ep) => ({ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + ep.span - 1).toString(16) });
+        const refused = (ep) => refuses(ep.url, 'eth_getLogs', [range(ep)], to);
+        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(_namesNoOne(params) && _wallet.usable('eth_getLogs', [{ ...params, ...range(_walletEp) }]) ? [_walletEp] : [])];
         for (const ep of eps) {
           let span = Math.min(to - start + 1, ep.span);
           for (let tries = 0; tries < 16 && !got; tries++) {

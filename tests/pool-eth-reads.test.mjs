@@ -11,7 +11,7 @@ import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { hmac } from '../node_modules/@noble/hashes/hmac.js';
 import { sha256 as nobleSha256 } from '../node_modules/@noble/hashes/sha2.js';
-import { ETH_NODES, ETH_LOG_NODES } from '../dapp/eth-nodes.js';
+import { ETH_NODES, ETH_LOG_NODES, logSpan } from '../dapp/eth-nodes.js';
 
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
@@ -114,13 +114,15 @@ test('two readers in a page (the same module loaded twice) ask the nodes for a r
   const ask = (ux) => ux.fetchEvents({ fromBlock: head - 120_000, toBlock: head });
   await Promise.all([ask(a), ask(b)]);
   const logCalls = w.asked.filter(([, m]) => m === 'eth_getLogs');
-  assert.equal(logCalls.length, 3, 'a hundred and twenty thousand blocks in three ranges, each asked once though two readers wanted it');
+  const ranges = Math.ceil(120_001 / logSpan(ETH_LOG_NODES[0]));                         // our own node serves them, a chunk of its span at a time
+  assert.ok(ranges > 1, 'the read takes several ranges');
+  assert.equal(logCalls.length, ranges, 'a hundred and twenty thousand blocks, each range asked once though two readers wanted it');
   // asked again soon after: each reader re-reads only the last blocks, which are not final yet, and the two share that one read
   await Promise.all([ask(a), ask(b)]);
-  assert.equal(w.asked.filter(([, m]) => m === 'eth_getLogs').length, 4, 'one more read, for both');
+  assert.equal(w.asked.filter(([, m]) => m === 'eth_getLogs').length, ranges + 1, 'one more read, for both');
 });
 
-test('a deep read of logs goes to our own node first (45,000 blocks, kept from block 25,998,000), and the nodes a browser gets 429s from (mevblocker, BuidlGuidl: last resorts) are not asked while it serves', async () => {
+test('a deep read of logs goes to our own node first (in chunks of 15,000 blocks, kept from block 25,998,000), and the nodes a browser gets 429s from (mevblocker, BuidlGuidl: last resorts) are not asked while it serves', async () => {
   mem.clear();
   const head = 30_000_000;
   const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x' + head.toString(16) : method === 'eth_getLogs' ? [] : '0x0')])));
@@ -142,8 +144,10 @@ test('log nodes are tried wide first, the shared key among the wide ones last; t
   const seen = [...new Set(order)];
   const at = (frag) => seen.findIndex((u) => u.includes(frag));
   assert.ok(at('rpc.mevblocker.io') >= 0 && at('nodereal') >= 0 && at('stakely') >= 0, 'every node was tried: ' + seen.join(' '));
-  assert.ok(at('nodereal') < at('stakely') && at('nodereal') < at('1rpc.io'), 'the shared key (wide) before the nodes of 25 and 50 blocks');
-  assert.ok(at('stakely') < at('rpc.mevblocker.io') && at('1rpc.io') < at('rpc.mevblocker.io') && at('nodereal') < at('rpc.mevblocker.io'), 'mevblocker (429s from a browser) after every other node');
+  assert.equal(at('tacit-node-gw'), 0, 'our own node (wide, its own quota) first');
+  assert.equal(at('1rpc.io'), -1, '1rpc.io left the lists on 2026-11-26 and is not asked');
+  assert.ok(at('nodereal') < at('stakely'), 'the shared key (wide) before the node of 25 blocks');
+  assert.ok(at('stakely') < at('rpc.mevblocker.io') && at('nodereal') < at('rpc.mevblocker.io'), 'mevblocker (429s from a browser) after every other node');
 });
 
 test('a node that is certain to refuse a range is not asked, and one whose quota is used up is not asked again during its rest', async () => {
@@ -310,25 +314,48 @@ test('the newest blocks of the wallet\'s pass are asked for again: a deposit tha
   assert.equal(await ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' }), 1, 'index 1 is free again');
 });
 
-test('a record kept in the browser counts only once its own pass has finished; until then the history is read from the nodes', async () => {
-  mem.clear();
-  const head = DEPLOY + 200_000, asks = [], logs = twoWraps(head);
+// A record kept in the browser is checked only at the end of the pass that starts from it. A wrap read that finds such a pass under way waits for it (since 2026-12-01: it used to walk the
+// asset's whole history beside the pass, minutes of it), and never answers from the record before that.
+function recordWorld() {
+  const head = DEPLOY + 200_000, asks = [], logs = twoWraps(head), st = { failing: false };
   // the browser kept a pass up to head - 100 (index 0's deposit inside it); this page's pass is under way, asking the nodes for the blocks since
   const record = { v: 1, finalTo: head - 100, logs: [logs[0]] };
-  let release; const gate = new Promise((r) => { release = r; });
+  const gate = new Promise((r) => { st.release = r; });
   const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, async (method, params) => {
     if (method === 'eth_blockNumber') return '0x' + head.toString(16);
     if (method !== 'eth_getLogs') return '0x0';
     const [from, to] = range(params), [t0, , asset] = params[0].topics;
     asks.push([u, from, to, Array.isArray(t0) ? 'all' : 'asset']);
-    if (Array.isArray(t0)) await gate;
+    if (Array.isArray(t0)) { await gate; if (st.failing) return { error: { code: -32000, message: 'service temporarily unavailable' } }; }
     return logs.filter((l) => { const b = parseInt(l.blockNumber, 16); return b >= from && b <= to && (!asset || l.topics[2] === asset); });
   }])));
   const ux = w.uxWith({ logStore: { get: async (key) => (key.includes('|[[') ? record : null), put: async () => {}, del: async () => {} } }); // the record is the pass of every event (its topics are one list)
+  return { ux, head, asks, st, ofAsset: () => asks.filter((a) => a[3] === 'asset') };
+}
+
+test('a record kept in the browser counts only once its own pass has finished: a wrap read waits for the pass under way, then reads only the blocks after it', async () => {
+  mem.clear();
+  const { ux, head, asks, st, ofAsset } = recordWorld();
   const pass = ux.fetchEvents({ include: ['wraps'] });
   await new Promise((r) => setTimeout(r, 50));
-  const idx = await ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' });
-  assert.equal(idx, 2);
-  assert.ok(asks.some(([, from, , kind]) => kind === 'asset' && from === DEPLOY), 'the asset\'s deposits were read from the deploy block: ' + JSON.stringify(asks.filter((a) => a[3] === 'asset').slice(0, 2)));
-  release(); await pass;
+  assert.ok(asks.some((a) => a[3] === 'all'), 'the pass is under way');
+  let idx = null;
+  const read = ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' }).then((v) => { idx = v; });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(idx, null, 'no index is given out while the record is unchecked');
+  assert.equal(ofAsset().length, 0, 'and the history is not walked beside the pass');
+  st.release(); await pass; await read;
+  assert.equal(idx, 2, 'index 0 (in the record) and index 1 (in the newest blocks) are both taken');
+  assert.ok(ofAsset().length >= 1 && ofAsset().every(([, from]) => from > head - 500), 'only recent blocks were asked for: ' + JSON.stringify(ofAsset().slice(0, 3)));
+});
+
+test('a record kept in the browser whose pass fails is not counted: the asset\'s history is read from the nodes', async () => {
+  mem.clear();
+  const { ux, st, ofAsset } = recordWorld();
+  const pass = assert.rejects(() => ux.fetchEvents({ include: ['wraps'] }), /service temporarily unavailable/);
+  await new Promise((r) => setTimeout(r, 50));
+  const read = ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' });
+  st.failing = true; st.release(); await pass;
+  assert.equal(await read, 2);
+  assert.ok(ofAsset().some(([, from]) => from === DEPLOY), 'the asset\'s deposits were read from the deploy block: ' + JSON.stringify(ofAsset().slice(0, 2)));
 });
