@@ -251,11 +251,13 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function recipientOf(lanes) {
     await ready();
     const keys = [lanes?.evm?.ownerPub, lanes?.btc?.spendPub].filter(Boolean).map(hx);
+    let unread = false;
     for (const k of [...new Set(keys)]) {
-      const a = await keyRecord(k).catch(() => null);
+      const a = await keyRecord(k).catch(() => { unread = true; return null; });
       if (a) { try { return w.decodeAddress(a); } catch { } }
     }
     if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
+    if (unread) throw Object.assign(new Error('The Tacit chain did not answer about that address. Try again in a moment.'), { unread: true });
     throw new Error('tacit chain: this Tacit address has not opened the Tacit chain yet');
   }
   let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;
@@ -377,8 +379,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function incomingNotes() {
     await ready();
     const bases = [...new Set([cfg.leader, await incomingBase()].filter(Boolean))];
-    const rs = (await Promise.all(bases.map((b) => api('GET', '/pending-notes', undefined, b).catch(() => null))))
-      .filter((x) => x?.ok && Array.isArray(x.leaves) && x.leaves.length && x.memos?.length === x.leaves.length);
+    const all = await Promise.all(bases.map((b) => api('GET', '/pending-notes', undefined, b).catch(() => null)));
+    if (!all.some((x) => x?.ok)) throw new Error('tacit chain: the notes on their way could not be read');      // (an unread list is not an empty one)
+    const rs = all.filter((x) => x?.ok && Array.isArray(x.leaves) && x.leaves.length && x.memos?.length === x.leaves.length);
     // Every leaf is trial-opened on every poll, and the endpoints are a leader's: one of them (the slot's names its own) can list as many as it likes. No more than INCOMING_MAX are opened.
     const seen = new Set(), r = { ok: true, leaves: [], memos: [] };
     for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k) && r.leaves.length < INCOMING_MAX) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });

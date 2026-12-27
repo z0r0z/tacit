@@ -2460,7 +2460,8 @@ async function weiPrice(label) {
     { to: WNS, data: '1bf1fffb' + id },
     { to: WNS, data: '6352211e' + id },
   ]);
-  return { id, available: !!avail && wordAt(avail, 0) === 1n, price: (fee ? wordAt(fee, 0) : 0n) + (prem ? wordAt(prem, 0) : 0n), owner: owner ? '0x' + strip(owner).slice(24, 64) : null };
+  if (!avail) throw new Error('That name could not be read just now. Try again in a moment.');      // (unread is not taken)
+  return { id, available: wordAt(avail, 0) === 1n, price: (fee ? wordAt(fee, 0) : 0n) + (prem ? wordAt(prem, 0) : 0n), owner: owner ? '0x' + strip(owner).slice(24, 64) : null };
 }
 function weiForm(f, status) {
   if (!S.key) { mount(f, html`<p class="note">Open your Tacit wallet to register a name people can pay privately.</p>`); return; }

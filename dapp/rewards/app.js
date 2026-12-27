@@ -181,7 +181,7 @@ function afterSettle2(address, seen) {
     kept.delete(`points2:${address}`);
     readSeason2(address).then((s2) => {
       if (!s2 || out.dataset.address !== address) return;
-      paintSeason2(address, s2); tot.pts2 = owed2(s2); paintTotal();
+      paintSeason2(address, s2); total2(s2);
       const now = s2.state === 'live' ? s2.earned : null;
       if (n < 5 && was != null && now === was) timer2 = setTimeout(() => tries(n + 1), 120e3); else { earned2 = now; afterSettle2(address, now); }
     }).catch(() => {});
@@ -343,14 +343,17 @@ function farmRow(address) {
   return `<div class="rw"><h3>Old farm<span class="tag">ended</span></h3>${figure(Number(m.earned) / 1e18, tac(m.earned, 4), 'TAC')}<p class="st mute">${esc(worth)} · its own rewards ended 19 Dec${m.staked > 0n ? ', and a stake still counts for season 2’s pool reward' : ''}</p>`
     + `<button class="act" type="button" data-open-farm>${mine && m.earned > 0n ? 'Claim in the pool' : 'Open the pool'}</button></div>`;
 }
-let tot = { address: null, air: null, pts: null, pts2: 0n, farm: null, bad: false };
+let tot = { address: null, air: null, pts: null, pts2: null, farm: null, bad: false, badP: false, bad2: false };
+// season 2's part, from its reading (null: it could not be read)
+const total2 = (s2) => { tot.pts2 = owed2(s2); tot.bad2 = !s2; paintTotal(); };
 function paintTotal() {
   paintBoth();
   if (!$('#tot') || tot.address !== out.dataset.address || [tot.air, tot.pts, tot.farm].some((v) => v == null)) return;
-  const sum = tot.air + tot.pts + tot.pts2 + tot.farm;
-  if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
-  paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : tot.bad ? '' : 'Nothing to claim yet');
-  paintNext(sum === 0n && !tot.bad);
+  const sum = tot.air + tot.pts + (tot.pts2 ?? 0n) + tot.farm, bad = tot.bad || tot.badP || tot.bad2;
+  if (tot.pts2 == null && sum === 0n) return;      // nothing so far, and season 2 has not answered yet
+  if (!bad && tot.pts2 != null && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
+  paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : bad ? '' : 'Nothing to claim yet');
+  paintNext(sum === 0n && !bad);
 }
 let farmNow = null;
 function paintNext(nothing = $('#c-next')?.dataset.on === '1') {
@@ -554,7 +557,7 @@ async function claim(kind, address, btn, to = '') {
         s2 = await readSeason2(address);
         if (!(s2?.state === 'live' && s2.owed >= was)) break;
       }
-      if (s2 && out.dataset.address === address) { paintSeason2(address, s2); tot.pts2 = owed2(s2); paintTotal(); }
+      if (s2 && out.dataset.address === address) { paintSeason2(address, s2); total2(s2); }
       return true;
     }
     let a, p;
@@ -566,7 +569,7 @@ async function claim(kind, address, btn, to = '') {
     }
     if (out.dataset.address === address) {
       paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
-      tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
+      tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || tot.bad; tot.badP = !!p.error; paintTotal();
     }
     return true;
   } catch (e) {
@@ -714,7 +717,7 @@ let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=bbe5b8d1'), import('/trade/util.js?cb=d4b2bf29'), import('/evm-trade-venues.js?cb=e517972e'),
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=c18eff8c'), import('/trade/util.js?cb=d4b2bf29'), import('/evm-trade-venues.js?cb=e517972e'),
     call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
     .then(([{ mountFarm }, U, E]) => {
       const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
@@ -864,7 +867,7 @@ async function run(raw) {
     remember(q);
     out.dataset.address = who.address;
     out.innerHTML = `${whoLine(who, q)}${YOURS}`;
-    tot = { address: who.address, air: null, pts: null, pts2: 0n, farm: null, bad: false }; stakeOf = null; extra2 = null;
+    tot = { address: who.address, air: null, pts: null, pts2: null, farm: null, bad: false, badP: false, bad2: false }; stakeOf = null; extra2 = null;
     paintSeen(who.address);   // what this browser saw for it last time, at once; each fresh reading below takes its row's place
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
@@ -878,7 +881,7 @@ async function run(raw) {
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
     a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); if (s.reason !== 'error') seenSet(who.address, 'air', { reason: s.reason, eligible: s.eligible, claimed: s.claimed, claimable: s.claimable, deadline: s.deadline, amountWei: String(s.amountWei ?? ''), amountTac: s.amountTac, message: s.message }); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; tot.badP = !!v.error; paintTotal(); });
     // season 2: asked beside the others and waited for by nothing (the lookup ends without it); its row is drawn when it answers, quietly, whatever it says
     // (what the address is earning now is read beside it: the row waits a moment for that, so it is drawn once and whole, and takes it in later if it is slower)
     const x2 = readExtras2(who.address, ctl.signal).then((x) => { if (my === seq && x) { extra2 = { address: who.address, x }; seenSet(who.address, 'x2', x); } return x; }, () => null);
@@ -888,10 +891,10 @@ async function run(raw) {
       if (my !== seq) return;
       await Promise.race([x2, sleep(350)]);
       if (my !== seq) return;
-      s2Now = s2; paintSeason2(who.address, s2); tot.pts2 = owed2(s2); paintTotal();
+      s2Now = s2; paintSeason2(who.address, s2); total2(s2);
       earned2 = s2?.state === 'live' ? s2.earned : null; afterSettle2(who.address, earned2);
       if (owed2(s2) > 0n && !(can.air === true || can.pts === true)) { given = true; react('up'); said('Something to claim'); }
-    }, () => {});
+    }, () => { if (my === seq) total2(null); });
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
@@ -932,8 +935,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); store.set(SEEN, '{}'); showRecent(); return; }
   if (e.target.closest('[data-again]')) {
     const a = out.dataset.address;
-    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paintSeason2(a, s2); tot.pts2 = owed2(s2); paintTotal(); } }); }
-    else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); }
+    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paintSeason2(a, s2); total2(s2); } }); }
+    else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; tot.badP = !!p.error; paintTotal(); } }); }
     return;
   }
   if (cl) { const toward = cl.dataset.claim === 'airdrop-to'; claim(toward ? 'airdrop' : cl.dataset.claim, cl.dataset.addr, cl, toward ? $('#to-q').value.trim() || ' ' : ''); return; }
