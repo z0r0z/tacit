@@ -135,7 +135,7 @@ assert.equal(calls.pay[0].poolWallet, pw, 'paid from the key’s pool wallet');
 assert.equal(calls.pay[0].to, 'tacit1someone');
 assert.equal(calls.pay[0].amount, 10n * TAC);
 assert.equal(calls.pay[0].maxFee, (2n * TAC * 5n) / 4n, 'a fee up to a quarter over the one shown goes through');
-assert.match(st('tp-st-send'), /Sent 10 TAC in aaaaaaaaaa…\. The relay posted it/);
+assert.match(st('tp-st-send'), /Sent 10 TAC in aaaaaaaaaa…tacitscan ↗\. The relay posted it/);
 
 // A claim link: its secret is kept on this device before the payment, then listed with its link
 type('tp-claim-amt', '5');
@@ -202,14 +202,14 @@ assert.equal($('tp-wait').hidden, true, 'nothing to say while every shield is jo
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: '' }];
 await click('tp-refresh');
 assert.equal($('tp-wait').hidden, false);
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd…tacitscan ↗ · ask in the Tacit Discord/);
 assert.ok($('tp-wait').querySelector(`a[href="https://mempool.space/tx/${'dd'.repeat(32)}"]`), 'it links the transaction');
 assert.equal(tp.totals().refused.length, 1);
 assert.doesNotMatch(st('tp-bal'), /joining/, 'and the refused amount is not counted as on its way');
 // with the pool's reason: it is said instead of the guess that the pool holds no note
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: 'The pool did not accept the TAC note it spent as a valid note of this asset.' }];
 await click('tp-refresh');
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd…tacitscan ↗ · ask in the Tacit Discord/);
 assert.doesNotMatch(st('tp-wait'), /holds no note/);
 refusedNow = [];
 await click('tp-refresh');
