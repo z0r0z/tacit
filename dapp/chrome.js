@@ -277,7 +277,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
-    "defi": ["DeFi", "Farm, privately when you want.", [
+    "defi": ["DeFi", "Swap and farm, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "", "farm"],
       ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
@@ -297,7 +297,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     "rewards": ["Rewards", "What is yours to claim, and what pays TAC today.", []]
   };
   // the More page's line for each page of the menu: short, for a tile
-  const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
+  const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
     '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
     '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
     '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/pq/#qday': 'Post-quantum account backup' };

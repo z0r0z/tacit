@@ -3244,7 +3244,7 @@ function farmJoin(el, p, status, has) {
   if (!bA && tethComing()) comingPoll('farm');
   zapsRead();
   const comingNote = html`${zapCallout(pid)}${!bA && tethComing() ? html`<div class="callout" data-coming><span>${COMING_TETH} The farm opens with your amount once it lands.</span></div>` : ''}${P.scan.partial ? html`<p class="note err">Part of your private balance could not be read, so a side may show as none. <button class="link" type="button" data-retry="farm">Read it again</button></p>` : ''}`;
-  const getB = { tac: ['tac', 'Shield TAC'], cusd: ['borrow', 'Borrow cUSD'], cbtc: ['borrow', 'Mint cBTC'] }[kB] || ['tac', `Get private ${other}`];
+  const getB = { tac: ['tac', 'Shield TAC'], cusd: ['card=swap:ether:cusd:private', 'Buy cUSD'], cbtc: ['borrow', 'Mint cBTC'] }[kB] || ['tac', `Get private ${other}`];
   const goGet = (b) => { if (running('farm')) return; const wrap = b.dataset.joinGet === 'private', label = pairName(p.pair); FARM.back = wrap ? { link: `farm/private-${pid}`, label: `farm it in ${label}`, at: Date.now() } : { pid, label, at: Date.now() }; if (wrap) hxDraft({ mode: 'wrap', all: true }); $('#sheet-farm').close(); openLink(b.dataset.joinGet); };
   FARM.jm ||= {};
   const mode = FARM.jm[pid] || (bA && bB ? 'pair' : bA ? 'a' : bB ? 'b' : 'eth');

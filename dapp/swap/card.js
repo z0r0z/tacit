@@ -1095,7 +1095,7 @@ function quotePaint() {
   if (gate) { S.gapNow = gapShown; if (S.ack && S.gapNow > (S.ackGap ?? 0) + 0.02) S.ack = false; }
   if (busy) { } else if (gate) {
     const pub = r.priv ? '.' : ', then make it public.';
-    const alt = S.get === lc(R.CUSD) ? ` <a href="/vault/#btc">Borrow cUSD at $1</a>${pub}` : S.get === lc(R.CBTC) ? ` <a href="/vault/#btc">Mint cBTC 1:1</a>${pub}` : '';
+    const alt = S.get === lc(R.CBTC) ? ` <a href="/vault/#btc">Mint cBTC 1:1</a>${pub}` : '';
     if (!ackbox.querySelector('input') || ackbox.dataset.k !== `${S.pay}>${S.get}${moves ? ':m' : ''}`) {
       ackbox.dataset.k = `${S.pay}>${S.get}${moves ? ':m' : ''}`;
       const tac = S.pay === lc(R.TAC) || S.get === lc(R.TAC) || moves;
@@ -1110,7 +1110,7 @@ function quotePaint() {
   if (deposit) depositSoon(q);
   if (!S.busy) { if (S.note) say(S.note.h, S.note.cls); else say(lineFor(q, r, kind)); }
 }
-const mintAlt = () => (S.get === lc(R.CUSD) ? ['Borrow cUSD at $1 instead', '/vault/#btc'] : S.get === lc(R.CBTC) ? ['Mint cBTC 1:1 instead', '/vault/#btc'] : null);
+const mintAlt = () => (S.get === lc(R.CBTC) ? ['Mint cBTC 1:1 instead', '/vault/#btc'] : null);
 const gateButton = () => { const a = mintAlt(); return a ? [a[0], true, 'priv'] : ['Accept the price above to swap', false]; };
 function button(q, r, kind, gate) {
   const pay = tokenOf(S.pay), get = tokenOf(S.get);
@@ -1196,7 +1196,6 @@ function lineFor(q, r, kind) {
 }
 function privRow(q, r) {
   const m = vsMarket(q, r);
-  if (m != null && m <= BAD && S.get === lc(R.CUSD)) return ['Cheaper', 'borrow cUSD at $1 →', '', 'The vault makes cUSD for a dollar', '/vault/#btc'];
   if (m != null && m <= BAD && S.get === lc(R.CBTC)) return ['Cheaper', 'mint cBTC 1:1 →', '', 'The vault makes cBTC against bitcoin', '/vault/#btc'];
   const p = q.pools?.[q.pools.length - 1], f = p && farmOn(p);
   return f ? ['Earn', `${f.apr != null ? `${aprText(f.apr)} on ` : ''}${f.name} →`, '', `Deepen ${f.name} privately: add liquidity and farm it`, `/#farm/private-${Number(f.pid)}`] : null;

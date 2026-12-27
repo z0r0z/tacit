@@ -40,13 +40,13 @@ await test('the page and the service agree on the multiplier for random weeks', 
 await test('a first deposit of the week counts x1 and points to a second kind of activity', () => {
   const r = hxWeek(SPEC, [], TODAY, kindOf, one, 'private', 80);
   assert.equal(r.f, 1);
-  assert.match(r.tip, /^Counts 1× toward today’s pot\. A swap or a loan this week lifts it to 1\.25×\.$/);
+  assert.match(r.tip, /^Counts 1× toward today’s pot\. A swap or a \.wei name this week lifts it to 1\.25×\.$/);
 });
 
 await test('another kind and a second day are each worth a step, and the tip names the next one', () => {
   const r = hxWeek(SPEC, [row(1, 'zswapeth', 100)], TODAY, kindOf, one, 'private', 80);
   assert.equal(r.f, 1.5);
-  assert.match(r.tip, /^Counts 1\.5× toward today’s pot\. A loan or a \.wei name this week lifts it to 1\.75×\.$/);
+  assert.match(r.tip, /^Counts 1\.5× toward today’s pot\. A \.wei name or a market bet this week lifts it to 1\.75×\.$/);
   const same = hxWeek(SPEC, [row(0, 'wrap', 100)], TODAY, kindOf, one, 'private', 80);
   assert.equal(same.f, 1);
   const two = hxWeek({ ...SPEC, maxKinds: 0 }, [], TODAY, kindOf, one, 'private', 80);
