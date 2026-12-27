@@ -4011,7 +4011,8 @@ function adapter(root) {
     swapScan: async (options = {}) => swapScan(await use(), options),
     swapRecover: async () => swapRecover(await use(), { tag: (n) => swapSealTag(rootBytes(root), sealChain(), lander, n), open: (n, data) => swapUnseal(rootBytes(root), sealChain(), lander, n, data) }),
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
-    swapReceipt: async (id) => readReceipt(statusId(id)),
+    // whether the pool still holds a deposit the relay made from a swap's one-time address (null when Ethereum cannot say)
+    swapDeposit: async ({ asset, shares, amount, body, refund }) => { await use(); return depositOnChain({ asset: word(asset), shares, amount, body, refund }); },
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),

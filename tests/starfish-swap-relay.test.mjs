@@ -5,8 +5,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
-import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositKey, parseIntent, parseSeal, encodeIntent, escrowAddress, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { createHmac } from 'node:crypto';
+import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, parseIntent, parseSeal, encodeIntent, escrowAddress, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -14,7 +15,15 @@ let n = 0;
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const RELAY = '0x' + '5e'.repeat(20), TO_BOX = '0x' + '70'.repeat(20), FROM_BOX = '0x' + 'f0'.repeat(20), OTHER = '0x' + '6b'.repeat(20), ZERO = '0x' + '00'.repeat(20);
-const DAI = SWAP_TOKENS[3], IMPL = '0x' + 'c1'.repeat(20), BOXES = '0x' + 'b0'.repeat(20), TO_KEY = '0x' + '71'.repeat(20), FROM_KEY = '0x' + 'f1'.repeat(20), UNIT = 10n ** 10n;
+// the two boxes' keys (a box's owner signs its completions), and what the boxes contract calls a completion's digest
+const hexKeccak = (hex) => '0x' + bytesToHex(keccak_256(Uint8Array.from(String(hex).match(/../g), (x) => parseInt(x, 16))));
+secp.etc.hmacSha256Sync = (key, ...msgs) => { const h = createHmac('sha256', key); for (const m of msgs) h.update(m); return Uint8Array.from(h.digest()); };
+const bytesOf = (hex) => Uint8Array.from(String(hex).replace(/^0x/, '').match(/../g), (x) => parseInt(x, 16));
+const addressOf = (key) => '0x' + bytesToHex(keccak_256(secp.getPublicKey(bytesOf(key), false).slice(1))).slice(24);
+const KEYS = new Map(['71', 'f1', '33'].map((b) => [addressOf(b.repeat(32)), b.repeat(32)]));
+const [TO_KEY, FROM_KEY, WRONG_KEY] = [...KEYS.keys()];
+const digestOf = (args) => hexKeccak(args);
+const DAI = SWAP_TOKENS[3], IMPL = '0x' + 'c1'.repeat(20), BOXES = '0x' + 'b0'.repeat(20), UNIT = 10n ** 10n;
 const hexOf = (h) => Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16));
 
 // the relay and the chain: what escrows hold, what ran, gas, prices, the relay's own sends
@@ -36,6 +45,9 @@ function world() {
   w.own = {
     call: async (to, data) => {
       const s = data.slice(2, 10), last = '0x' + data.slice(-40);
+      // the boxes contract's digest of a completion, and whether the pool still holds a deposit
+      if (to === BOXES && s === SEL.completeDigest) return digestOf(data.slice(10));
+      if (to === CORE && s === SEL.pending) return '0x' + word(w.pending.has('0x' + data.slice(10, 74)) ? 1 : 0);
       if (to === CALLS && s === SEL.boxImpl) return '0x' + word(w.impl);
       if (to === CALLS && s === SEL.escrowOf) { assert.equal(data.slice(10, 74), word(32)); w.escrowAsks.push(data); return '0x' + word(escrowAddress(data.slice(74), IMPL)); }
       if (to === CALLS && s === SEL.ran) return '0x' + word(w.ran.has(last) ? 1 : 0);
@@ -79,7 +91,7 @@ function world() {
     },
   };
   // the boxes contract's `boxOf`, the completions the relay sent, and the Starfish node: what it was handed and what it says of each spend
-  w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
+  w.pending = new Set(); w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
   w.nodePosts = []; w.nodeSays = null;
   w.node = async (payload, client) => { w.order.push('node'); w.nodePosts.push({ payload, client }); return w.nodeSays ? w.nodeSays(payload) : { status: 200, body: { id: 'spend' + w.nodePosts.length, status: 'accepted' } }; };
   w.rows = new Map(); w.rungs = new Map();
@@ -111,8 +123,16 @@ const published = (seal) => `0x${SEL.announce}${word(32)}${encodeIntent({ ...car
 const refuses = async (p, status, re) => { await assert.rejects(p, (e) => e instanceof Refusal && e.status === status && (!re || re.test(e.message))); };
 // a box's signed `complete` call as the wallet makes it (dapp/starfish/wallet/starfish-v2-wallet.js `completeCall`), and the proven spend that goes with it
 const TIP = 3n * 10n ** 15n;
-const completion = (w, { asset = 1, owner = TO_KEY, amount, refund = TO_BOX, tip = TIP, tipTo = RELAY, until = w.secs() + 7200n + 2400n, shares = amount }) =>
-  `0x6cb392d2${word(asset)}${word(owner)}${word(shares)}${word(amount)}${word(amount * 7n + 1n)}${word(refund)}${word(tip)}${word(tipTo)}${word(until)}${word(320)}${word(65)}${'5a'.repeat(65)}${'00'.repeat(31)}`;
+const completion = (w, { asset = 1, owner = TO_KEY, amount, refund = TO_BOX, tip = TIP, tipTo = RELAY, until = w.secs() + 7200n + 2400n, shares = amount, signer = owner }) => {
+  const addr = (a) => String(a).slice(2).toLowerCase().padStart(64, '0'), body = word(amount * 7n + 1n);
+  const digest = digestOf(`${addr(owner)}${word(asset)}${word(shares)}${word(amount)}${body}${addr(refund)}${word(tip)}${addr(tipTo)}${word(until)}`);
+  // (an owner no key is held for signs with another's: such a hand-in is refused before its signature is looked at)
+  const sg = secp.sign(bytesOf(digest), bytesOf(KEYS.get(signer.toLowerCase()) || KEYS.get(WRONG_KEY)));
+  const sig = sg.toCompactHex() + (27 + sg.recovery).toString(16);
+  return `0x6cb392d2${word(asset)}${word(owner)}${word(shares)}${word(amount)}${body}${word(refund)}${word(tip)}${word(tipTo)}${word(until)}${word(320)}${word(65)}${sig}${'00'.repeat(31)}`;
+};
+// the deposit that call makes, as the pool keys it
+const held = (data) => pendingKey(decodeComplete(data));
 const spendOf = (amount, size = 400) => '0x' + Array.from({ length: size }, (_, j) => Number((amount + BigInt(j)) & 255n).toString(16).padStart(2, '0')).join('');
 
 await check('its selectors are the wallet\'s, and its contracts the page\'s', async () => {
@@ -672,17 +692,70 @@ await check('once the swap has run, the largest prepared deposit that fits is se
   assert.match(w.nodePosts[0].client, /^fd53(:[0-9a-f]{4}){7}$/);
   assert.equal(w.nodePosts[0].client, `fd53:${escrow.slice(2, 30).match(/.{4}/g).join(':')}`);
   let j = d.jobs.get(escrow);
-  assert.deepEqual([j.in.state, j.in.amount, j.in.spend, j.in.txHash], ['sending', '99', 'spend1', w.completes[0].job.txHash]);
+  assert.deepEqual([j.in.state, j.in.amount, j.in.txHash], ['sending', '99', w.completes[0].job.txHash]);
   // while it is out nothing else is sent
   await d.pass(); await d.pass();
   assert.equal(w.completes.length, 1); assert.equal(w.nodePosts.length, 1);
-  w.completes[0].job.state = 'mined'; w.eth.set(TO_BOX, UNIT - 1n);
+  const key = held(w.completes[0].data);
+  w.completes[0].job.state = 'mined'; w.eth.set(TO_BOX, UNIT - 1n); w.pending.add(key);
   await d.pass();
   j = d.jobs.get(escrow);
-  assert.deepEqual([j.in.state, j.in.over, j.in.amount, j.in.spend], ['in', true, '99', 'spend1']);
-  assert.equal(w.rungs.size, 0);   // every spend it held for the swap is let go
+  assert.deepEqual([j.in.state, j.in.over, j.in.amount], ['in', undefined, '99']);
+  assert.deepEqual([...w.rungs.keys()], [`${escrow}:to:99`]);   // the others are let go; this one's spend is kept while the pool holds its deposit
+  // what a page is told of it: enough to ask the pool for the deposit, and nothing of the spend
+  const told = d.shown(d.jobs.get(escrow)).in;
+  assert.deepEqual([told.state, told.amount, told.shares, told.body.length, typeof told.at, told.spend], ['in', '99', '99', 66, 'number', undefined]);
+  w.t += 61_000; await d.pass();
+  assert.equal(w.nodePosts.length, 1, 'not handed again within a few minutes');
+  w.t += 3 * 60_000; await d.pass();
+  assert.deepEqual(w.nodePosts.map((x) => x.payload), [spendOf(99n), spendOf(99n)], 'a node that dropped it gets it back');
+  // a block takes it: the pool no longer holds it
+  w.pending.delete(key); w.t += 61_000; await d.pass();
+  j = d.jobs.get(escrow);
+  assert.deepEqual([j.in.state, j.in.over], ['in', true]);
+  assert.equal(w.rungs.size, 0);
+  w.t += 10 * 60_000; await d.pass();
+  assert.equal(w.completes.length, 1); assert.equal(w.nodePosts.length, 2);
+});
+
+await check('a deposit reclaimed to its box is not reported as in', async () => {
+  const w = boxed(world()), d = w.desk(), i = intent(w), escrow = w.escrowOf(i);
+  await d.submit({ intent: i }, 'page'); await settle();
+  await hand(d, w, i, [99n]);
+  await ranOnce(d, w, i);
+  w.eth.set(TO_BOX, 100n * UNIT + TIP);
   await d.pass();
-  assert.equal(w.completes.length, 1);
+  w.pending.add(held(w.completes[0].data)); w.completes[0].job.state = 'mined'; w.eth.set(TO_BOX, 0n);
+  await d.pass();
+  assert.equal(d.jobs.get(escrow).in.state, 'in');
+  w.pending.clear(); w.eth.set(TO_BOX, 100n * UNIT); w.t += 61_000; await d.pass();
+  assert.deepEqual([d.jobs.get(escrow).in.state, d.jobs.get(escrow).in.over], ['none', true]);
+});
+
+await check('a node that is down, busy or full costs no prepared deposit', async () => {
+  const w = boxed(world()), d = w.desk(), i = intent(w), escrow = w.escrowOf(i);
+  await d.submit({ intent: i }, 'page'); await settle();
+  await hand(d, w, i, [100n, 99n]);
+  await ranOnce(d, w, i);
+  w.eth.set(TO_BOX, 100n * UNIT + TIP);
+  for (const say of [{ status: 503, body: { error: 'starting' } }, { status: 429, body: {} }, { status: 502, body: '' }, { status: 400, body: { error: 'the mempool is full' } }]) {
+    w.nodeSays = () => say;
+    for (let k = 0; k < 8; k++) { w.t += 3 * 60_000; await d.pass(); }
+    const j = d.jobs.get(escrow);
+    assert.deepEqual([j.in.state, j.in.over, w.completes.length, w.rungs.size], ['wait', undefined, 0, 2], JSON.stringify(say));
+    assert.equal(j.arrive.to.rungs.some((r) => r.bad || r.fails), false);
+  }
+  w.nodeSays = null; w.t += 3 * 60_000; await d.pass();
+  assert.equal(w.completes.length, 1); assert.equal(w.completes[0].c.amount, 100n);
+});
+
+await check('a hand-in is taken only with the box’s own signature', async () => {
+  const w = boxed(world()), d = w.desk(), i = intent(w), escrow = w.escrowOf(i);
+  await d.submit({ intent: i }, 'page'); await settle();
+  await refuses(d.arrive({ escrow, data: completion(w, { amount: 100n, signer: WRONG_KEY }), payload: spendOf(100n) }, 'page'), 400, /not signed/);
+  assert.equal(w.rungs.size, 0);
+  await d.arrive({ escrow, data: completion(w, { amount: 100n }), payload: spendOf(100n) }, 'page');
+  assert.equal(w.rungs.size, 1);
 });
 
 await check('a spend the node does not take sends nothing; the next deposit down is tried, and one the leader prices out waits', async () => {
@@ -705,14 +778,13 @@ await check('a spend the node does not take sends nothing; the next deposit down
   assert.equal(w.completes.length, 0); assert.equal(w.nodePosts.length, 2);
   assert.equal(d.jobs.get(escrow).arrive.to.rungs.some((r) => r.bad), false);
   w.t += 121_000;
-  // refused for good (its proof, its anchor): that deposit is given up, and the next one down goes
+  // refused for what it is (its proof, its anchor): the next one down goes, and it is tried again only after the others
   w.nodeSays = (p) => (p === spendOf(100n) ? { status: 400, body: { error: 'the proof does not verify' } } : { status: 200, body: { id: 'ok99', status: 'accepted' } });
   await d.pass();
   assert.equal(w.completes.length, 0);
-  assert.deepEqual(d.jobs.get(escrow).arrive.to.rungs.map((r) => !!r.bad), [true, false]);
-  await d.pass();
+  assert.deepEqual(d.jobs.get(escrow).arrive.to.rungs.map((r) => [!!r.bad, r.fails || 0]), [[false, 1], [false, 0]]);
+  w.t += 31_000; await d.pass();
   assert.equal(w.completes.length, 1); assert.equal(w.completes[0].c.amount, 99n);
-  assert.equal(d.jobs.get(escrow).in.spend, 'ok99');
   // an answer with no id, or one that says refused, is not a spend taken
   const w2 = boxed(world()), d2 = w2.desk(), i2 = intent(w2);
   await d2.submit({ intent: i2 }, 'page'); await settle();
@@ -757,15 +829,16 @@ await check('gas above its tip waits; a busy box is left alone; what its page br
   w2.eth.set(TO_BOX, 100n * UNIT + TIP);          // (the node that read it empty was a few blocks behind)
   await d2.pass();
   assert.equal(w2.completes.length, 1);
-  // a completion that would not go through (the rate left it behind, the signature is over): the next one down, and after five tries it is left to the page
+  // a completion that would not go through (the rate left it behind): the others are tried, each only a few times, and then it is left to the page
   const w3 = boxed(world()), d3 = w3.desk(), i3 = intent(w3), e3 = w3.escrowOf(i3);
   await d3.submit({ intent: i3 }, 'page'); await settle();
   await hand(d3, w3, i3, [100n, 99n, 98n, 97n, 96n, 95n]);
   await ranOnce(d3, w3, i3);
   w3.eth.set(TO_BOX, 100n * UNIT + TIP);
   w3.completeRefuse = new Refusal(400, 'the completion would not go through now');
-  for (let k = 0; k < 7; k++) await d3.pass();
-  assert.deepEqual([d3.jobs.get(e3).in.state, d3.jobs.get(e3).in.over, d3.jobs.get(e3).in.tries], ['none', true, 5]);
+  for (let k = 0; k < 24; k++) { w3.t += 31_000; await d3.pass(); if (k === 11) assert.equal(d3.jobs.get(e3).in.over, undefined, 'twelve refusals in, it is still trying'); }
+  w3.t += 31_000; await d3.pass();
+  assert.deepEqual([d3.jobs.get(e3).in.state, d3.jobs.get(e3).in.over, d3.jobs.get(e3).in.tries], ['none', true, 0]);
   assert.equal(w3.completes.length, 0);
 });
 
@@ -783,10 +856,10 @@ await check('a completion mined and reverted is not sent twice; one lost with a 
   assert.deepEqual(w.completes.map((x) => x.c.amount), [100n, 99n]);
   // the relay restarts while the second is out: its send is not known any more, the box no longer covers it, so it went through
   const d2 = w.desk();
-  w.jobs.clear(); w.eth.set(TO_BOX, UNIT + 7n);
+  w.jobs.clear(); w.eth.set(TO_BOX, UNIT + 7n); w.pending.add(held(w.completes[1].data));
   await d2.pass();
   const j = d2.jobs.get(escrow);
-  assert.deepEqual([j.in.state, j.in.over, j.in.amount], ['in', true, '99']);
+  assert.deepEqual([j.in.state, j.in.over, j.in.amount], ['in', undefined, '99']);
   assert.equal(w.completes.length, 2);
   // and one restarted before anything was sent goes on from what the store holds
   const w2 = boxed(world()), i2 = intent(w2);
@@ -857,7 +930,7 @@ await check('a prepared spend is held to the deposit its call makes; hand-ins th
   await ranOnce(d, w, i);
   w.eth.set(TO_BOX, 100n * UNIT + TIP);
   // the node lists what the spend uses up: one that does not use up this deposit is not sent for, and the next down is tried
-  const keyOf = (amount) => '0x' + depositKey(word(amount * 7n + 1n));
+  const keyOf = (amount) => '0x' + depositNullifier(word(amount * 7n + 1n));
   w.nodeSays = (p) => ({ status: 200, body: { id: 'x', status: 'queued', nullifiers: p === spendOf(100n) ? [keyOf(12345n)] : [keyOf(99n)] } });
   await d.pass();
   assert.equal(w.completes.length, 0);

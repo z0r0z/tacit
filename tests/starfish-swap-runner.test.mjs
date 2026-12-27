@@ -197,7 +197,7 @@ await check('a spend no leader took when it was made (no row of its own) is not 
   delete y.kept[0].swap.exitId;
   y.slot[0].moved = false;
   assert.equal((await y.tick()).phase, 'leaving');
-  y.chain.stage = 'done';
+  y.rows.get('exit-1').state = 'landed'; y.chain.stage = 'done';
   const r = await y.tick(2 * 3600e3 + 60_000);
   assert.equal(r.phase, 'failed'); assert.equal(y.kept[0].swap.end, 'failed');
 });
@@ -619,9 +619,9 @@ await check('a swap is handed to the relay with its sealed copy, and handed agai
 function aheadWorld(o) {
   const x = world(o);
   Object.assign(x.kept[0].swap, { arrive: 1, tip: String(x.relay.tip), tipBack: String(x.relay.tip) });
-  x.prepared = []; x.handed = []; x.arriveFails = null; x.receipt = 'queued';
+  x.prepared = []; x.handed = []; x.arriveFails = null; x.pool = { held: true, pastTaking: false }; x.asked = [];
   x.w.prepareBox = async (index, asset, amount, opt) => { x.prepared.push({ index, asset, amount, ...opt }); return { data: `0xd${x.prepared.length}`, payload: `0xp${x.prepared.length}`, amount: String(amount), lands: String(BigInt(amount) - 1000n) }; };
-  x.w.swapReceipt = async () => ({ status: x.receipt });
+  x.w.swapDeposit = async (q) => { x.asked.push(q); return x.pool; };
   x.env.arrive = async (escrow, data, payload) => {
     if (x.arriveFails) throw x.arriveFails;
     x.handed.push({ escrow, data, payload });
@@ -659,7 +659,11 @@ await check('right after the swap starts the deposits are prepared, the likelies
   assert.equal(x.prepared.length, want.length + 1);
 });
 
-await check('the coin arrives: the relay is left to bring it in, and the row follows its deposit to the block', async () => {
+// what the relay tells of a deposit it made: enough to ask the pool for it
+const BODY = '0x' + 'bd'.repeat(32);
+const madeIn = (x, amount) => ({ state: 'ran', holds: { to: 0, back: 0 }, in: { state: 'in', side: 'to', amount, shares: '777', body: BODY, at: x.t.now, txHash: '0x' + '9'.repeat(64) } });
+
+await check('the coin arrives: the relay is left to bring it in, and the row is done only once the pool no longer holds the deposit', async () => {
   const x = aheadWorld();
   await x.tick();
   x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
@@ -667,35 +671,74 @@ await check('the coin arrives: the relay is left to bring it in, and the row fol
   assert.equal(r.phase, 'arriving'); assert.equal(x.calls.complete.length, 0);
   r = await x.tick(60_000);
   assert.equal(x.calls.complete.length, 0, 'not within the time the relay is left');
-  // the relay's deposit is mined: the box is empty, and its report names the spend
   const amount = x.prepared[1].amount;
-  x.relay.answer = { state: 'ran', holds: { to: 0, back: 0 }, in: { state: 'in', side: 'to', amount, spend: 'spend-9' } };
+  x.relay.answer = madeIn(x, amount);
   x.chain.stage = 'done'; x.chain.got = 0n;
   r = await x.tick(20_000);
-  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.inId, 'spend-9'); assert.equal(x.kept[0].swap.byRelay, 1);
+  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.byRelay, 1);
   assert.equal(r.landed, BigInt(amount) - 1000n, 'what it lands is what was prepared for that amount');
-  r = await x.tick(20_000);
-  assert.equal(r.phase, 'landing', 'the node has not landed it yet');
-  x.receipt = 'landed';
   r = await x.tick(21_000);
+  assert.deepEqual(x.asked.at(-1), { asset: 1, shares: '777', amount, body: BODY, refund: x.toBox });
+  for (let k = 0; k < 4; k++) r = await x.tick(30 * 60_000);
+  assert.equal(r.phase, 'landing', 'however long: the pool still holds it');
+  r = await x.tick(2 * 3600e3);
+  assert.match(r.note, /held up/);
+  x.pool = { held: false };
+  r = await x.tick(21_000);
+  assert.equal(r.phase, 'landing', 'one read is not taken for it');
+  r = await x.tick(61_000);
   assert.equal(r.phase, 'done'); assert.equal(x.kept[0].swap.end, 'swapped');
   assert.equal(x.calls.complete.length, 0);
 });
 
-await check('a page that was closed takes up what the relay did; a node that forgot the receipt is not read as landed at once', async () => {
+await check('a page that was closed takes up what the relay did; a deposit not seen yet is not read as landed', async () => {
   const x = aheadWorld();
   await x.tick();
   const amount = x.prepared[0].amount;
-  // reopened after the relay brought it in: nothing of the swap is left on Ethereum
-  x.relay.answer = { state: 'ran', in: { state: 'in', side: 'to', amount, spend: 'spend-1' } };
-  x.chain.stage = 'done'; x.receipt = 'missing';
+  x.relay.answer = madeIn(x, amount);
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'done'; x.pool = { held: false };
   x.runner = M.makeSwapRunner(x.env); x.row = () => x.runner.rows()[0];
-  let r = await x.tick(20 * 60_000);
-  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.inId, 'spend-1');
-  r = await x.tick(21_000);
+  let r = await x.tick(6_000);
   assert.equal(r.phase, 'landing');
-  r = await x.tick(16 * 60_000);
+  r = await x.tick(30_000); r = await x.tick(60_000);
+  assert.equal(r.phase, 'landing', 'not in its first two minutes');
+  r = await x.tick(60_000); r = await x.tick(61_000);
   assert.equal(r.phase, 'done');
+});
+
+await check('a deposit the pool gave back to the one-time address is brought in by the page', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  const amount = x.prepared[0].amount;
+  x.relay.answer = madeIn(x, amount);
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'done'; x.pool = { held: false };
+  const box = (await x.w.swapSlot(0))[0];
+  let r = await x.tick(20_000);
+  assert.equal(r.phase, 'landing');
+  box.held = BigInt(amount) * UNIT + x.relay.tip;
+  x.chain.stage = 'arrived'; x.chain.got = box.held;
+  r = await x.tick(3 * 60_000); r = await x.tick(61_000);
+  assert.equal(x.kept[0].swap.inId, ''); assert.equal(x.kept[0].swap.relayGone, 1);
+  r = await x.tick(20_000);
+  assert.equal(x.calls.complete.length, 1, 'at once: the relay is not waited for again');
+});
+
+await check('a report that does not name the deposit is not taken up, and no close-the-page claim is made without what it needs', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  x.relay.answer = { ...x.relay.answer, holds: { to: 3, back: 0 } };
+  let r = await x.tick(46_000);
+  assert.equal(r.away, '', 'a swap that came back could not be brought in');
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  x.relay.answer = { state: 'ran', holds: { to: 3, back: 0 }, in: { state: 'none' } };
+  r = await x.tick(16_000);
+  assert.equal(r.away, '', 'the relay gave it up');
+  const y = aheadWorld();
+  await y.tick();
+  y.relay.answer = { state: 'ran', in: { state: 'in', side: 'to', amount: y.prepared[0].amount } };
+  y.rows.get('exit-1').state = 'landed'; y.chain.stage = 'done';
+  await y.tick(20_000);
+  assert.ok(!y.kept[0].swap.byRelay);
 });
 
 await check('a relay that does not bring it in: the page does, after the time it is left, or at once when the relay gives it up', async () => {

@@ -64,6 +64,7 @@ const OPEN = new Set(['queued', 'sent']);
 const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
 const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
 const OWN_AHEAD_SECS = 4n * 3600n;   // the furthest end of a completion the swap desk holds for a swap: signed when the swap was made, sent after it ran
+const OWN_SEND_MS = 240e3;           // and how long a send of one is left unmined before its nonce is taken back: its signature lasts hours, and every send behind it waits
 const REOFFER_MS = 20e3;             // a send not mined yet is handed to its endpoints again this often: one that missed it the first time gets it the next
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
@@ -268,7 +269,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
           // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside) reverts++; }
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside && !job.desk) reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -282,7 +283,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
-        const spent = job.dead || now() / 1000 > Number(until(job)) + 30;
+        const spent = job.dead || now() / 1000 > Number(until(job)) + 30 || (!!job.stopAt && now() > job.stopAt);
         if (spent && job.hashes.length < 6 && now() - (job.cancelAt ?? (job.dead ? 0 : job.sentAt)) > 60e3) {
           job.cancelAt = now();
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
@@ -309,7 +310,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     const c = decodeComplete(data);
     const id = idOf(data);
     const had = jobs.get(id);
-    if (had && had.state !== 'refused') return had;
+    // (one of the desk's that was taken back unmined may be sent again)
+    if (had && had.state !== 'refused' && !(own && had.state === 'dropped')) return had;
     if (!assets.includes(c.asset)) throw new Refusal(400, `this relay completes ${assetWords} boxes only`);
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
@@ -322,7 +324,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     if (open.length >= MAX_OPEN) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
     if (open.some((j) => j.owner === c.owner)) throw new Refusal(409, 'a completion of this box is already being sent');
     checks.add('all');
-    const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [] };
+    const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [], ...(own ? { desk: true } : {}) };
     jobs.set(id, job);
     for (const [k, j] of jobs) if (!OPEN.has(j.state) && now() - j.at > KEEP_MS) jobs.delete(k);
     try {
@@ -356,7 +358,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         if (before) await before();
         if (!own) clients.add(client);
         reserved += cost;
-        Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase() });
+        Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase(), ...(own ? { stopAt: now() + OWN_SEND_MS } : {}) });
         const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: boxes, data: data.toLowerCase() });
         job.txHash = tx.txHash;
         job.raw = tx.raw;

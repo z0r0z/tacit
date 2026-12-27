@@ -78,7 +78,9 @@ const AHEAD_SIGN_SECS = 3600n;         // a prepared deposit is good this long p
 const AHEAD_PAUSE_MS = 250;            // between two proofs, so the page stays usable
 const AHEAD_RETRY_MS = 30_000, AHEAD_TRIES = 4;
 const RELAY_FIRST_MS = 3 * 60e3, RELAY_SENDING_MS = 10 * 60e3;   // how long the relay is left to bring a coin in before the page does
-const RECEIPT_MS = 20_000, RECEIPT_GONE_MS = 15 * 60e3;
+// A deposit the relay made is followed on the pool itself: held until a block takes it (or it is reclaimed to the box). Gone is believed only on two reads a
+// minute apart, and not in its first two minutes: a node a few blocks behind reads a deposit just made as never there.
+const LAND_MS = 20_000, SETTLE_MS = 2 * 60e3, GONE_MS = 60_000, HELD_UP_MS = 3 * 3600e3;
 const HELD = new Set(['ready', 'arrived', 'returned', 'refundable', 'short']);   // Ethereum holds the swap's coin: it did leave the pool
 
 /// The runner. `env`:
@@ -266,19 +268,49 @@ export function makeSwapRunner(env) {
     }
     return v.relay?.in || null;
   }
-  // The relay's deposit is mined: the row follows it to its block, as it would one the page made itself.
+  // The relay's deposit is mined: the row follows it until a block takes it. -> false for a report that does not name the deposit.
   async function adopt(w, row, v, told, back) {
-    const lands = String(row.swap.ahead?.[back ? 'back' : 'to']?.[told.amount] || ''), id = String(told.spend || told.txHash || 'relay');
-    await mark(w, row, back ? { backId: id, backAt: now(), backUnits: lands, byRelay: 1 } : { inId: id, inAt: now(), inUnits: lands, byRelay: 1 });
-    v.note = '';
+    if (!/^\d+$/.test(String(told.shares || '')) || !/^0x[0-9a-f]{64}$/i.test(String(told.body || '')) || !/^\d+$/.test(String(told.amount || ''))) return false;
+    const lands = String(row.swap.ahead?.[back ? 'back' : 'to']?.[told.amount] || ''), id = String(told.txHash || 'relay'), at = Math.min(Number(told.at) || now(), now());
+    await mark(w, row, { ...(back ? { backId: id, backAt: at, backUnits: lands } : { inId: id, inAt: at, inUnits: lands }), byRelay: 1, dep: { shares: String(told.shares), amount: String(told.amount), body: told.body } });
+    v.note = ''; v.depAt = 0; v.goneAt = 0;
     v.phase = back ? 'back-landing' : 'landing';
+    return true;
+  }
+  // Where a deposit the relay made stands, asked of the pool. Neither the relay nor a node is taken for it: the row is done only once the pool no longer
+  // holds the deposit and the one-time address does not hold the coin again (one that was reclaimed goes back there, and this page brings it in).
+  async function follow(w, row, v) {
+    const m = row.swap, back = !m.inId, asset = back ? m.from : m.to;
+    v.phase = back ? 'back-landing' : 'landing';
+    if (now() - (v.depAt || 0) < LAND_MS) return;
+    v.depAt = now();
+    const on = await w.swapDeposit({ asset, shares: m.dep.shares, amount: m.dep.amount, body: m.dep.body, refund: back ? m.fromBox : m.toBox }).catch(() => null);
+    if (!on) return;
+    const since = now() - Number((back ? m.backAt : m.inAt) || 0);
+    if (on.held) {
+      v.goneAt = 0;
+      v.note = on.pastTaking || since > HELD_UP_MS ? 'The deposit that brings it in is held up. It is safe: if no block takes it, it goes back to your one-time address.' : '';
+      return;
+    }
+    if (since < SETTLE_MS) return;
+    if (!v.goneAt) { v.goneAt = now(); return; }
+    if (now() - v.goneAt < GONE_MS) return;
+    const box = (await w.swapSlot(m.n)).find((b) => Number(b.asset) === Number(asset));
+    if (!box) return;
+    if (box.held >= BigInt(m.dep.amount) * UNIT) {
+      await mark(w, row, { ...(back ? { backId: '' } : { inId: '' }), byRelay: 0, dep: null, relayGone: 1, tryAt: 0 });
+      v.readAt = 0;
+      return;
+    }
+    await mark(w, row, { end: back ? 'returned' : 'swapped', endAt: now() });
+    v.phase = back ? 'back' : 'done';
   }
   // A coin is at its one-time address. -> true while the relay is left to bring it in: it holds a prepared deposit for that address, has not given it up,
   // and has had no longer than it takes. A report that its deposit is mined is taken up here.
   async function relayBrings(w, row, v, back) {
+    if (!row.swap.arrive || row.swap.relayGone) return false;
     const told = await relayIn(row, v), side = back ? 'back' : 'to';
-    if (told?.state === 'in' && (told.side || 'to') === side) { await adopt(w, row, v, told, back); return true; }
-    if (!row.swap.arrive) return false;
+    if (told?.state === 'in' && (told.side || 'to') === side && (await adopt(w, row, v, told, back))) return true;
     v.arrivedAt ||= now();
     const holds = v.relay?.holds?.[side] > 0 || told?.state === 'sending';
     if (!holds || told?.state === 'none' || now() - v.arrivedAt >= (told?.state === 'sending' ? RELAY_SENDING_MS : RELAY_FIRST_MS)) return false;
@@ -309,22 +341,16 @@ export function makeSwapRunner(env) {
     const dead = exit ? ['refused', 'failed', 'superseded'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
     // the deposit that brings it back in is out: the wallet's own row says when its block has landed
     const dep = m.inId || m.backId;
+    if (dep && m.byRelay && m.dep) return follow(w, row, v);
     if (dep) {
       const d = env.rowOf(dep), since = now() - Number(m.inAt || m.backAt || 0);
-      // one the relay sent has no row of the wallet's: the node's receipt for its spend says when it has landed
-      if (!d && m.byRelay && typeof w.swapReceipt === 'function' && now() - (v.receiptAt || 0) >= RECEIPT_MS) {
-        v.receiptAt = now();
-        v.receipt = (await w.swapReceipt(dep).catch(() => null))?.status || v.receipt;
-      }
-      // (a node that restarted keeps what waits and forgets what has landed: one it no longer knows of a while later has landed)
-      const landed = d?.state === 'landed' || (!d && m.byRelay && (v.receipt === 'landed' || (v.receipt === 'missing' && since > RECEIPT_GONE_MS)));
+      const landed = d?.state === 'landed';
       if (landed) { await mark(w, row, { end: m.inId ? 'swapped' : 'returned', endAt: now() }); v.phase = m.inId ? 'done' : 'back'; return; }
       if (d && OVER.has(d.state)) await mark(w, row, m.inId ? { inId: '', tryAt: 0 } : { backId: '', tryAt: 0 });   // it did not land: what Ethereum holds says what is next
-      else if (d || since < 3600e3 || (m.byRelay && ['queued', 'building', 'refused'].includes(v.receipt))) {
+      else if (d || since < 3600e3) {
         v.phase = m.inId ? 'landing' : 'back-landing';
         // a deposit no block has taken: the wallet's own row for it is shown beside this one (see `covered`), with what can be done
-        v.note = d && NEEDS.has(d.state) ? 'The deposit that brings it in is held up. Its own row here says what can be done.'
-          : v.receipt === 'refused' ? 'The deposit that brings it in is held up. It is safe: if no block takes it, it goes back to your one-time address.' : '';
+        v.note = d && NEEDS.has(d.state) ? 'The deposit that brings it in is held up. Its own row here says what can be done.' : '';
         return;
       }
     }
@@ -358,8 +384,8 @@ export function makeSwapRunner(env) {
     // before a reload, or from another browser). Neither: the coin never left.
     const boxes = await w.swapSlot(m.n), used = (asset) => boxes.some((b) => Number(b.asset) === Number(asset) && b.moved);
     // the relay brought it in: its report names the deposit, which is then followed to its block
-    const told = used(m.to) || used(m.from) ? await relayIn(row, v) : null;
-    if (told?.state === 'in') return adopt(w, row, v, told, told.side === 'back');
+    const told = !m.relayGone && (used(m.to) || used(m.from)) ? await relayIn(row, v) : null;
+    if (told?.state === 'in' && (await adopt(w, row, v, told, told.side === 'back'))) return;
     if (told?.state === 'sending') { v.phase = told.side === 'back' ? 'back-arriving' : 'arriving'; return; }
     if (used(m.to)) {
       // (a deposit of the bought coin still on its way is the completion this page did not get to note)
@@ -402,6 +428,16 @@ export function makeSwapRunner(env) {
     if (sig !== drawn) { drawn = sig; env.onChange(); }
   }
 
+  // Whether the relay holds what it needs to bring this swap's coin in as it now stands: both outcomes while the swap has not run.
+  function relayHas(v) {
+    const h = v.relay?.holds, told = v.relay?.in?.state;
+    if (told === 'sending' || told === 'in') return true;
+    if (told === 'none') return false;
+    if (v.phase === 'returning' || v.phase === 'back-arriving') return h?.back > 0;
+    if (v.phase === 'arriving') return h?.to > 0;
+    return h?.to > 0 && h?.back > 0;
+  }
+
   /// What the card shows of each kept swap, oldest first. `phase`: leaving, swapping, arriving, landing, done; returning, back-arriving, back-landing, back (a swap
   /// that did not run and came back as the coin that left); failed (it never left). `ask`: 'run' or 'refund' when the person's own wallet is offered as the last resort.
   function rows() {
@@ -415,7 +451,7 @@ export function makeSwapRunner(env) {
         inAt: Number(m.inAt || m.backAt || 0), endAt: Number(m.endAt || 0), shown: m.shown !== false,
         // whether the relay can bring this one in with the page closed: 'ready' once it holds the prepared deposits, 'making' while they are made ('' where it does not)
         // ('' too while none can be made just now, or the spend that takes the coin out still has to be sent from here: the page is then to be kept open)
-        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done && (v.relay?.holds?.to > 0 || v.relay?.in) ? 'ready' : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
+        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done ? (relayHas(v) ? 'ready' : '') : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
       };
     }).filter((r) => r.shown).sort((a, b) => a.at - b.at);
   }
