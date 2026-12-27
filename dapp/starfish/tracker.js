@@ -396,7 +396,10 @@ async function fromKept(state) {
 // would say "soon" and "--" of a chain that is running on a first visit, and on a later one the height and the last landing of the visit before (the kept picture),
 // hours old, for as long as the visitor stays above the tracker. So the two figures they show first, the chain's height and when it last landed, are read at once
 // and again every HEADLINE_MS while the page is shown: one small eth_call through the same route, not the history. Once the tracker is near, the whole read takes over.
-const HEADLINE_MS = 30000;
+// A minute apart: blocks land many minutes apart, and each read seals a request on the main thread (about 50 to 100 ms measured), so it is kept off the page's
+// first moments where a kept picture already shows something (`whenIdle`), and is not sent more often than the figures can change by much.
+const HEADLINE_MS = 60000;
+const whenIdle = (f) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 600));
 async function headline() {
   const r = await reader();
   const res = await readAll(r, [SIG.height, SIG.lastLanded].map((sig) => ({ to: TRACKER.chain, data: callData(sig) })), 'latest');
@@ -441,8 +444,8 @@ if (root) {
     // and the page's live strip shows the note count's place (glyphs.js)
     const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); })
       .then(() => root.classList.add('sft-near'));
-    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; kept or not, the headline figures are read (a moment later: a
-    // tracker that is already near reads everything, and needs no headline) and read again while the tracker is out of sight
-    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => { setTimeout(() => headlines(true), 80); return near; }).finally(() => { armed = true; clearTimeout(headlineTimer); go(); });
+    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; kept or not, the headline figures are read (a moment later, and
+    // with a kept picture drawn once the page is idle: a tracker that is already near reads everything, and needs no headline) and read again while the tracker is out of sight
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => { if (drawn) whenIdle(() => headlines(true)); else setTimeout(() => headlines(true), 80); return near; }).finally(() => { armed = true; clearTimeout(headlineTimer); go(); });
   }
 }
