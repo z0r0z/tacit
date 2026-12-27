@@ -1,6 +1,6 @@
-// tile.js: the front page's card, as markup and as the few choices it holds: a deposit into Starfish or into the Tide Pool, a tab each, and More, the other things one wallet does.
-// Everything is a function of a small state, { tab, pool, pay, amt }, so three places draw the same card: the build, which writes it into index.html (tile:begin) so it is
-// whole in the first paint; this module, which works it (tabs, coins, amount, the button) from the moment it arrives; and front/main.js, which takes it over when that far larger
+// tile.js: the front page's card, as markup and as the few choices it holds: a deposit into Starfish or into the Tide Pool, every coin of both in one grid, and under it the other
+// things one wallet does, a tile each. Everything is a function of a small state, { pool, pay, amt }, so three places draw the same card: the build, which writes it into index.html (tile:begin) so it is
+// whole in the first paint; this module, which works it (coins, amount, the button) from the moment it arrives; and front/main.js, which takes it over when that far larger
 // file is there and fills in what the pools hold and pay. It reads no network, key or balance. Run in Node (the build) it only gives back its markup.
 const MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => MAP[c]);
@@ -19,37 +19,26 @@ export const PL = [
   { k: 'pepe', sym: 'PEPE', ic: 'pepe', at: 'tide', id: 2, page: '/pepe/', pay: [['eth', 'ETH', 'eth'], ['pepe', 'PEPE', 'pepe']] },
   ...(PL_BOLD ? [{ k: 'bold', sym: 'BOLD', ic: 'bold', at: 'tide', id: 3, page: '/bold/', solo: true, pay: [['bold', 'BOLD', 'bold']] }] : []),
 ];
-/** The two ways in, a tab each over its own coins: [key, name, what it is], in the words the rest of the page has for them. */
-const WAYS = [['sf', 'Starfish', 'Private money that earns'], ['tide', 'Tide Pool', 'Liquidity that stays private']];
-/** More, each on its own page: [icon, name, what it is, where]. The last is the V1 pool's own card, which opens in this one's place. */
+/** The other things, each a tile under the deposit: [icon, name, what it is, where]. The last is the V1 pool's own card, which opens in this one's place. */
 const MORE = [
   ['send', 'Send', 'Pay anyone in private', '/starfish/?tab=send'],
   ['swap', 'Swap', 'Best price, private or not', '/#/defi/swap'],
   ['bridge', 'Bridge', 'Bitcoin to Ethereum, and back', '/#/chains'],
   ['farm', 'Farm', 'TAC/ETH, paid in points', '/farm/'],
-  ['borrow', 'Borrow', 'Dollars against your bitcoin', '/vault/'],
-  ['shop', 'NFT shop', 'Pay from your private balance', '/shop/'],
+  ['shop', 'NFTs', 'The NFT shop: pay from your private balance', '/shop/'],
   ['shield', 'V1 pool', 'The first pool, still open', ''],
 ];
-export const START = { tab: '', pool: 'eth', pay: '', amt: '' };
+export const START = { pool: 'eth', pay: '', amt: '' };
 export const isPair = (p) => p.at === 'tide' && !p.solo;      // a Tide Pool pair: what is held is the pair's liquidity, not the coin alone
 const nameOf = (p) => (isPair(p) ? `${p.sym}/ETH` : p.sym);
 export const poolOf = (k) => PL.find((x) => x.k === k) || PL[0];
 export const payOf = (p, k) => p.pay.find(([x]) => x === k) || p.pay[0];
-/** The tab the card is on: More, or the one its pool is under. */
-export const tabOf = (s) => (s.tab === 'more' ? 'more' : poolOf(s.pool).at);
 /** A pool and what it is paid with, or null for a pool there is not. A card remembered on a stablecoin (the old picker's USDC and USDT) is DAI's pool, paid with it. */
 export function pickPool(k, pay = '') {
   const old = { usdc: ['dai', 'usdc'], usdt: ['dai', 'usdt'] }[k];
   if (old) [k, pay] = old;
   if (!PL.some((x) => x.k === k)) return null;
-  return { tab: '', pool: k, pay: poolOf(k).pay.some(([x]) => x === pay) ? pay : '' };
-}
-const LEFT = {};
-/** What a press on a tab changes: Starfish and the Tide Pool come back on the coin they were left on. */
-function pickTab(s, t) {
-  LEFT[poolOf(s.pool).at] = [s.pool, s.pay];
-  return t === 'more' ? { tab: t } : pickPool(...(LEFT[t] || [PL.find((p) => p.at === t).k]));
+  return { pool: k, pay: poolOf(k).pay.some(([x]) => x === pay) ? pay : '' };
 }
 export const amountOk = (v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && Number(v) > 0;
 /** What was typed, as an amount: digits and one point (a comma is a point). */
@@ -83,62 +72,53 @@ export function rowsOf(p, pk, f = {}) {
 }
 export const rowsHtml = (rows) => rows.map(([t, v, tip]) => `<div title="${esc(tip)}"><dt>${esc(t)}</dt><dd>${esc(v)}</dd></div>`).join('');
 const goText = (p, psym) => (p.at === 'sf' ? `Deposit ${psym} in Starfish` : p.solo ? `Deposit ${p.sym}` : `Deposit in ${nameOf(p)}`);
-export const farmText = (apr) => (apr ? `TAC/ETH, ${apr} a year in points` : 'TAC/ETH, paid in points');
-/** What this sign-in still holds in the V1 pool ([key, words]), with its ways out; nothing for anyone else, who has the V1 pool under More. */
+/** What this sign-in still holds in the V1 pool ([key, words]), with its ways out; nothing for anyone else, who has the V1 pool's tile below. */
 export function v1Html(held = []) {
   if (!held.length) return '';
   const list = held.map(([, t], i) => `${i ? (i === held.length - 1 ? ' and ' : ', ') : ''}<b>${esc(t)}</b>`).join('');
   return `<p>In the V1 pool you hold ${list}. <button type="button" class="link" data-sfw>Withdraw</button>${held.some(([k]) => k === 'tac') ? ' · <a href="/starfish/?move=tac">Move TAC to Starfish</a>' : ''} · <button type="button" class="link" data-sfv1>Open the V1 pool</button></p>`;
 }
 /** What the card's markup depends on: drawn again only when this changes (the amount is the field's own, the figures are written into it). */
-export const tileKey = (s) => { const at = tabOf(s), p = poolOf(s.pool); return at === 'more' ? at : `${at}:${p.k}:${payOf(p, s.pay)[0]}`; };
-function depositHtml(s, at, figs) {
+export const tileKey = (s) => { const p = poolOf(s.pool); return `${p.k}:${payOf(p, s.pay)[0]}`; };
+/** The line over the coins: where the chosen one goes. */
+const leadText = (p) => (p.at === 'sf' ? 'Starfish: private money that earns' : p.solo ? `Tide Pool: private ${p.sym}` : 'Tide Pool: liquidity that stays private');
+/** Under a coin's name in the card: what its pool has paid, or what BOLD is until its pool has paid something. */
+export const chipText = (p, fig) => fig || (p.solo ? 'dollar coin' : '');
+const moreHtml = () => `<nav class="hxd-m" aria-label="More">${MORE.map(([ic, name, say, href]) => {
+  const body = `<svg class="gl" aria-hidden="true"><use href="#g-${ic}"/></svg><b>${name}</b>`, tip = `title="${esc(say)}" aria-label="${esc(`${name}: ${say}`)}"`;
+  return href ? `<a href="${href}" ${tip}>${body}</a>` : `<button type="button" data-sfv1 ${tip}>${body}</button>`;
+}).join('')}</nav>`;
+/** The whole card, as it stands inside #hx-body. `figs` is what was last known of the pools (keepFigs). */
+export function tileHtml(s, figs = null) {
   const p = poolOf(s.pool), [pk, psym, pic] = payOf(p, s.pay), f = figs?.by || {};
   const chip = (x) => { const on = x.k === p.k; return `<button type="button" role="radio" class="hxd-c" data-pl="${x.k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${ico(x.ic)}<b>${esc(nameOf(x))}</b><small class="num" data-ply="${x.k}">${esc(chipText(x, f[x.k]?.chip))}</small></button>`; };
   const coin = p.pay.length < 2 ? `<span class="coin one">${ico(pic)}${esc(psym)}</span>`
     : `<span class="coin" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Pay with: ${esc(psym)}. Change" data-pk="sf-coin">${ico(pic)}${esc(psym)}<span class="car" aria-hidden="true">▾</span><select id="sf-coin" tabindex="-1" aria-hidden="true" inert><optgroup label="Pay with, from your wallet" data-place="wallet">${p.pay.map(([k, u, ic]) => `<option value="${k}" data-u="${u}" data-ic="${ic}" data-sub="${esc(paySub(p, k))}"${k === pk ? ' selected' : ''}>${u}</option>`).join('')}</optgroup></select></span>`;
-  return `<p class="hxd-l"><span>${WAYS.find(([k]) => k === at)[2]}</span><span class="num" id="hxd-sum">${esc(figs?.sums?.[at])}</span></p>`
-    + `<div class="hxd" id="hxd" role="radiogroup" aria-label="What to deposit into">${PL.filter((x) => x.at === at).map(chip).join('')}</div>`
+  return `<div class="hx-b swc hxd-b" id="hx-panel" data-tile="${tileKey(s)}">`
+    + `<p class="hxd-l"><span>${leadText(p)}</span><span class="num" id="hxd-sum">${esc(figs?.sums?.[p.at])}</span></p>`
+    + `<div class="hxd" id="hxd" role="radiogroup" aria-label="What to deposit into">${[...PL.filter((x) => !isPair(x)), ...PL.filter(isPair)].map(chip).join('')}</div>`
     + `<div class="f"><div class="fh"><span>You deposit</span><span class="num" id="sf-bal">from your wallet</span></div><div class="fm"><input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${esc(psym)} to deposit" value="${esc(s.amt)}">${coin}</div><div class="ff"><span class="num" id="sf-usd"></span></div></div>`
     + `<dl class="hxd-r" id="sf-rc">${rowsHtml(rowsOf(p, pk, { ...f[p.k], pts: figs?.pts }))}</dl>`
-    + `<div class="act"><button class="go" type="button" id="sf-go">${esc(goText(p, psym))}</button></div><div class="hx-sf1" id="sf-v1"></div>`;
+    + `<div class="act"><button class="go" type="button" id="sf-go">${esc(goText(p, psym))}</button></div><div class="hx-sf1" id="sf-v1"></div>${moreHtml()}</div>`;
 }
-/** Under a coin's name in the card: what its pool has paid, or what BOLD is until its pool has paid something. */
-export const chipText = (p, fig) => fig || (p.solo ? 'dollar coin' : '');
-const moreHtml = (figs) => `<div class="hxd-m">${MORE.map(([ic, name, say, href]) => {
-  const row = `<svg class="gl" aria-hidden="true"><use href="#g-${ic}"/></svg><b>${name}</b><span${ic === 'farm' ? ' id="hxd-farm"' : ''}>${esc(ic === 'farm' ? farmText(figs?.farm) : say)}</span>`;
-  return href ? `<a href="${href}">${row}</a>` : `<button type="button" data-sfv1>${row}</button>`;
-}).join('')}</div>`;
-/** The whole card, as it stands inside #hx-body: its tabs and its panel. `figs` is what was last known of the pools (keepFigs). */
-export function tileHtml(s, figs = null) {
-  const at = tabOf(s), tab = ([k, name]) => `<button type="button" role="tab" id="hx-tab-${k}" data-hxt="${k}" aria-controls="hx-panel" aria-selected="${k === at}" tabindex="${k === at ? 0 : -1}">${name}</button>`;
-  return `<div class="hxd-h" role="tablist" aria-label="What to do" data-at="${at}">${[...WAYS, ['more', 'More']].map(tab).join('')}</div>`
-    + `<div class="hx-b swc hxd-b" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${at}" data-tile="${tileKey(s)}">${at === 'more' ? moreHtml(figs) : depositHtml(s, at, figs)}</div>`;
-}
-/** Draws the card in its box. Its tabs are kept and marked anew, so the line under them slides to the one that is open; its panel is new. */
+/** Draws the card in its box: its panel anew, in place of the one that stands. */
 export function drawTile(box, s, figs) {
   const next = document.createElement('template');
   next.innerHTML = tileHtml(s, figs);
-  const head = box.querySelector(':scope > .hxd-h'), to = next.content.firstChild;
-  if (!head) { box.replaceChildren(next.content); return; }
-  const turned = head.dataset.at !== to.dataset.at, panel = next.content.lastChild;
-  head.dataset.at = to.dataset.at;
-  [...head.children].forEach((b, i) => { for (const a of ['aria-selected', 'tabindex']) b.setAttribute(a, to.children[i].getAttribute(a)); });
-  if (turned) panel.classList.add('turned');
-  box.querySelector(':scope > #hx-panel').replaceWith(panel);
+  const old = box.querySelector(':scope > #hx-panel.hxd-b');
+  if (old) old.replaceWith(next.content);
+  else box.replaceChildren(next.content);
 }
 /** The card's presses and keys, all caught at its box, so a card drawn again needs no wiring. `api` is whoever holds its state: get() gives it, set(change) changes it and draws,
  *  amount(v) keeps what is typed, and ask('withdraw' | 'v1' | 'pay') is for what only front/main.js can do. */
 export function wireTile(box, api, signal) {
   const on = (ev, f) => box.addEventListener(ev, f, { signal }), focus = (sel) => box.querySelector(sel)?.focus();
-  const tab = (t, keys) => { const s = api.get(); if (t !== tabOf(s)) api.set(pickTab(s, t)); if (keys) focus(`[data-hxt="${t}"]`); };
   const pool = (k, keys) => { if (k !== api.get().pool) api.set(pickPool(k)); if (keys) focus(`[data-pl="${k}"]`); };
   const go = () => location.assign(linkOf(api.get()));
   on('click', (e) => {
-    const t = e.target.closest?.('[data-hxt], [data-pl], #sf-go, [data-sfw], [data-sfv1], .coin[data-pk="sf-coin"]');
+    const t = e.target.closest?.('[data-pl], #sf-go, [data-sfw], [data-sfv1], .coin[data-pk="sf-coin"]');
     if (!t) return;
-    if (t.dataset.hxt) tab(t.dataset.hxt);
-    else if (t.dataset.pl) pool(t.dataset.pl, e.detail === 0);
+    if (t.dataset.pl) pool(t.dataset.pl, e.detail === 0);
     else if (t.id === 'sf-go') go();
     else api.ask('sfw' in t.dataset ? 'withdraw' : 'sfv1' in t.dataset ? 'v1' : 'pay');
   });
@@ -146,18 +126,18 @@ export function wireTile(box, api, signal) {
   on('change', (e) => { if (e.target.id !== 'sf-coin') return; const s = api.get(), k = e.target.value; if (k === payOf(poolOf(s.pool), s.pay)[0]) return; api.set({ ...pickPool(s.pool, k) }); focus('.coin[data-pk="sf-coin"]'); });
   on('keydown', (e) => {
     if (e.target.id === 'sf-amt') { if (e.key === 'Enter') { e.preventDefault(); go(); } return; }
-    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], row = e.target.closest?.('.hxd-h, #hxd');
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], row = e.target.closest?.('#hxd');
     if (!d || !row) return;
     e.preventDefault();
-    const all = [...row.children], to = all[(all.indexOf(e.target.closest('button')) + d + all.length) % all.length].dataset;
-    if (to.hxt) tab(to.hxt, true); else pool(to.pl, true);
+    const all = [...row.children];
+    pool(all[(all.indexOf(e.target.closest('button')) + d + all.length) % all.length].dataset.pl, true);
   });
 }
 
 /* ---- in the page, until main.js is there ---- */
 const FIGS = 'tacit-tile-v2', KEEP = 6 * 3600e3, MEM = 'tacit-hx-card-v1';
 /** What the pools held and paid when this browser last read it, in words, for six hours: a card opened again shows it at once, and it is read again as it is shown.
- *  { sums: { sf, tide }, pts, farm, by: { [pool]: { chip, gain, apr } } } */
+ *  { sums: { sf, tide }, pts, by: { [pool]: { chip, gain, apr } } } */
 export const keepFigs = (v) => { try { localStorage.setItem(FIGS, JSON.stringify({ ...v, at: Date.now() })); } catch { } };
 function keptFigs() { try { const v = JSON.parse(localStorage.getItem(FIGS) || 'null'); return v?.by && Date.now() - v.at < KEEP ? v : null; } catch { return null; } }
 /** The card as this module holds it. `live`: it was drawn by the build and is worked from here; `asked`: what opened it (a data-hx); `then`: what was pressed that only main.js can do. */
@@ -171,7 +151,7 @@ function early() {
   TILE.stop = () => off.abort();
   const draw = () => drawTile(box, TILE, TILE.figs);
   const set = (v) => { if (!v || tileKey({ ...TILE, ...v }) === tileKey(TILE)) return; Object.assign(TILE, v); draw(); };
-  const ask = (spec) => { if (spec === 'shield' || spec?.startsWith('pool:')) { TILE.asked = spec; set(spec === 'shield' ? { tab: '' } : pickPool(spec.slice(5))); } };
+  const ask = (spec) => { if (spec === 'shield' || spec?.startsWith('pool:')) { TILE.asked = spec; if (spec !== 'shield') set(pickPool(spec.slice(5))); } };
   try { const m = JSON.parse(localStorage.getItem(MEM) || 'null'), v = typeof m?.sfa === 'string' && pickPool(m.sfa, typeof m.sfp === 'string' ? m.sfp : ''); if (v) Object.assign(TILE, v); } catch { }
   if (TILE.figs || tileKey(TILE) !== tileKey(START)) draw();
   ask(window.__hxAsk);

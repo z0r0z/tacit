@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The front page's first screen: a line and two buttons, with the card shut until one of them (or a link to the card) opens it in place.
-// The card has three tabs: Starfish and the Tide Pool, each with its own coins and one amount, and More, a list of the other things the wallet does. A row under
-// the buttons opens it on its tab, its button goes to the pool's own page with the amount, and the V1 pool's own card is the last row of More. The Tide Pool's
-// coins are pairs, and named so, but for BOLD, which is held as itself.
+// The card is one grid of every coin a deposit can be (Starfish's four, BOLD and the Tide Pool's three pairs), one amount, and under its button a tile for each other
+// thing the wallet does. A row under the buttons opens it on a coin, its button goes to the pool's own page with the amount, and the V1 pool's own card is the last
+// tile. The Tide Pool's coins are pairs, and named so, but for BOLD, which is held as itself.
 // Nothing leaves the machine: the page is served from dapp/ and every request to another host is refused.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/front-open.mjs
@@ -39,16 +39,15 @@ const open = async (width, height) => {
 };
 const tab = (p) => p.evaluate(() => document.querySelector('#hx [data-hxm][aria-selected="true"]')?.dataset.hxm);
 const on = (p, k) => p.waitForFunction((k) => document.querySelector('#hx [data-hxm][aria-selected="true"]')?.dataset.hxm === k, k, { timeout: 15000 }).then(() => true, () => false);
-// the card on one of its own tabs, on a coin: that tab is marked, the coin is chosen, and only its own tab's coins are there
-const AT = { eth: 'sf', tac: 'sf', dai: 'sf', wsteth: 'sf', taclp: 'tide', spx: 'tide', pepe: 'tide', bold: 'tide' };
-const dep = (p, k = 'eth') => p.waitForFunction(([k, at]) => !document.querySelector('#hx [data-hxm]') && document.querySelector('#hx [data-hxt][aria-selected="true"]')?.dataset.hxt === at && document.querySelectorAll('#hxd [data-pl]').length === 4 && document.querySelector(`#hxd [data-pl="${k}"]`)?.getAttribute('aria-checked') === 'true', [k, AT[k]], { timeout: 15000 }).then(() => true, () => false);
+// the Deposit card on a coin: all eight are there, that one is chosen, and there are no tabs
+const dep = (p, k = 'eth') => p.waitForFunction((k) => !document.querySelector('#hx [data-hxm]') && !document.querySelector('#hx [role="tab"]') && document.querySelectorAll('#hxd [data-pl]').length === 8 && document.querySelector(`#hxd [data-pl="${k}"]`)?.getAttribute('aria-checked') === 'true', k, { timeout: 15000 }).then(() => true, () => false);
 const inside = (p, sel) => p.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; }, sel);
 try {
   await Promise.all([['desktop', 1280, 900], ['phone', 390, 844]].map(async ([name, w, h]) => {
     const { ctx, page, errors } = await open(w, h);
     await page.goto(BASE + '/'); await page.waitForSelector('#hx-body #hxd', { state: 'attached', timeout: 30000 });
     ok(!(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${name}: the first screen has its button and no card`);
-    ok(await inside(page, '.hero-pl [data-row="sf"]') && await inside(page, '.hero-pl [data-row="tide"]') && await page.evaluate(() => [...document.querySelectorAll('.hero-pl button')].map((b) => b.querySelectorAll('use').length).join() === '4,4'), `${name}: Starfish and the Tide Pool are under the buttons, a row each with its four coins, on the first screen`);
+    ok(await inside(page, '.hero-pl [data-row="sf"]') && await inside(page, '.hero-pl [data-row="tide"]') && await page.evaluate(() => [...document.querySelectorAll('.hero-pl button')].map((b) => b.querySelectorAll('use').length).join() === '4,3'), `${name}: Starfish and the Tide Pool are under the buttons, a row each with its coins (four, and the three pairs), on the first screen`);
     await page.click('.hero-go [data-hx="shield"]');
     ok(await dep(page, 'eth') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Go private opens the card on Starfish, on the same page`);
     await page.waitForTimeout(1500);
@@ -67,9 +66,9 @@ try {
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/how-${name}.png` });
     await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     if (process.env.SHOTS) { await page.waitForTimeout(1500); await page.screenshot({ path: `${process.env.SHOTS}/top-${name}.png` }); }
-    // a row under the buttons opens the card on its tab; what the card would open is the pool's own page, with the amount
+    // a row under the buttons opens the card on its coin; what the card would open is the pool's own page, with the amount
     await page.click('.hero-pl [data-row="tide"]');
-    ok(await dep(page, 'taclp'), `${name}: the Tide Pool's row opens the card on its tab`);
+    ok(await dep(page, 'taclp'), `${name}: the Tide Pool's row opens the card on its first pair`);
     await page.click('#hxd [data-pl="spx"]');
     ok(await dep(page, 'spx') && /SPX\/ETH/.test(await page.textContent('#sf-go')), `${name}: a coin there is chosen by a press (${await page.textContent('#sf-go')})`);
     await page.fill('#sf-amt', '0.5');
@@ -79,30 +78,27 @@ try {
     ok(went[0]?.pathname === '/spx/' && went[0].searchParams.get('enter') === '0.5' && went[0].searchParams.get('with') === 'eth', `${name}: its button goes to the SPX pool's page with the amount and the coin paid (${went[0]?.pathname}${went[0]?.search})`);
     await page.goBack();
     ok(await dep(page, 'spx') && await page.isVisible('#hx'), `${name}: Back from the pool's page is the card again, on the same pool`);
-    // a tab comes back on the coin it was left on
-    await page.click('[data-hxt="sf"]'); await dep(page, 'eth'); await page.click('[data-hxt="tide"]');
-    ok(await dep(page, 'spx'), `${name}: the Tide Pool's tab comes back on the coin it was left on`);
-    await page.click('[data-hxt="sf"]'); await page.click('#hxd [data-pl="dai"]'); await dep(page, 'dai');
+    await page.click('#hxd [data-pl="dai"]'); await dep(page, 'dai');
     await page.selectOption('#sf-coin', 'usdc'); await page.fill('#sf-amt', '250');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[1]?.pathname === '/starfish/' && went[1].searchParams.get('pay') === 'usdc' && went[1].searchParams.get('amt') === '250', `${name}: DAI paid in USDC goes to Starfish as its zap (${went[1]?.pathname}${went[1]?.search})`);
     await page.goBack(); await dep(page, 'dai');
     // BOLD is a coin held as itself: named alone among the pairs, its own words, and its page takes the amount alone
-    await page.click('[data-hxt="tide"]'); await dep(page, 'taclp');
     await page.click('#hxd [data-pl="bold"]'); await dep(page, 'bold');
-    ok(await page.evaluate(() => [...document.querySelectorAll('#hxd b')].map((b) => b.textContent).join()) === 'TAC/ETH,SPX/ETH,PEPE/ETH,BOLD' && /private BOLD/.test(await page.textContent('#sf-rc')) && !/liquidity/.test(await page.textContent('#sf-rc')), `${name}: BOLD is one more coin, not a pair's liquidity (${(await page.textContent('#sf-rc')).replace(/\s+/g, ' ').trim()})`);
+    ok(await page.evaluate(() => [...document.querySelectorAll('#hxd b')].map((b) => b.textContent).join()) === 'ETH,TAC,DAI,wstETH,BOLD,TAC/ETH,SPX/ETH,PEPE/ETH' && /private BOLD/.test(await page.textContent('#sf-rc')) && !/liquidity/.test(await page.textContent('#sf-rc')), `${name}: BOLD is one more coin, not a pair's liquidity (${(await page.textContent('#sf-rc')).replace(/\s+/g, ' ').trim()})`);
     await page.fill('#sf-amt', '100');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
     await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     await page.goBack(); await dep(page, 'bold');
-    // More: a row for each other thing, on its own page; the last is the V1 pool's own card, in this one's place. Go private brings Starfish and the Tide Pool back
-    await page.click('[data-hxt="more"]');
+    // the arrow keys go along the coins; under the button, a tile for each other thing, on its own page; the last is the V1 pool's own card, in this one's place
+    await page.focus('#hxd [data-pl="bold"]'); await page.keyboard.press('ArrowRight');
+    ok(await dep(page, 'taclp') && await page.evaluate(() => document.activeElement?.dataset.pl) === 'taclp', `${name}: the arrow keys go along the coins`);
+    await page.keyboard.press('ArrowLeft'); await dep(page, 'bold');
     const more = await page.evaluate(() => [...document.querySelectorAll('.hxd-m > *')].map((e) => `${e.querySelector('b').textContent} ${e.getAttribute('href') || 'here'}`).join(', '));
-    ok(more === 'Send /starfish/?tab=send, Swap /#/defi/swap, Bridge /#/chains, Farm /farm/, Borrow /vault/, NFT shop /shop/, V1 pool here' && !(await page.isVisible('#sf-go')), `${name}: More lists the rest (${more})`);
-    await page.focus('[data-hxt="more"]'); await page.keyboard.press('ArrowLeft');
-    ok(await dep(page, 'bold') && await page.evaluate(() => document.activeElement?.dataset.hxt) === 'tide', `${name}: the arrow keys go along the tabs`);
-    await page.keyboard.press('ArrowRight'); await page.click('.hxd-m [data-sfv1]'); await on(page, 'shield');
+    ok(more === 'Send /starfish/?tab=send, Swap /#/defi/swap, Bridge /#/chains, Farm /farm/, NFTs /shop/, V1 pool here', `${name}: the other things are under the button (${more})`);
+    ok(await page.evaluate(() => [...document.querySelectorAll('.hxd-m > *')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().width > 30) && document.documentElement.scrollWidth <= innerWidth), `${name}: their names fit their tiles`);
+    await page.click('.hxd-m [data-sfv1]'); await on(page, 'shield');
     await page.waitForFunction(() => !document.documentElement.classList.contains('hx-turn'));      // measured once the card has finished turning in
     const tops = [];
     for (const k of ['shield', 'send', 'earn', 'swap']) { await page.click(`#hx [data-hxm="${k}"]`); await on(page, k); await page.waitForTimeout(350); tops.push(await page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().top + scrollY))); }
@@ -136,13 +132,13 @@ try {
       ok(await page.isVisible('#hx'), 'pressed before the module has loaded, the card opens all the same');
       ok(await page.isVisible('#hxd [data-pl="eth"][aria-checked="true"]') && await page.isVisible('#sf-go') && !(await page.isVisible('#hx .hx-sk')), 'with the card itself in it, not a stand-in: its coins and its button are in the page (front/tile.js, by the build)');
       // it works before the page's module: a coin, an amount and the button, all from front/tile.js
-      await page.click('[data-hxt="tide"]'); await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '0,5');
+      await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '0,5');
       ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0.5' && /SPX\/ETH/.test(await page.textContent('#sf-go')), 'a tab, a coin and an amount can be chosen there already');
       await page.evaluate(() => { window.__same = document.querySelector('#sf-amt'); window.__same.focus(); });
       go();
       await page.waitForFunction(() => window.tacitBridges, null, { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(600);
       ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0.5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
-      await page.click('[data-hxt="sf"]'); await page.click('#hxd [data-pl="tac"]');
+      await page.click('#hxd [data-pl="tac"]');
       ok(await dep(page, 'tac') && /TAC in Starfish/.test(await page.textContent('#sf-go')), 'which works it from then on');
       await ctx.close();
     })(),
@@ -153,7 +149,7 @@ try {
       const went = []; await page.route(/\/(spx|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
       await page.goto(BASE + '/', { waitUntil: 'commit' });
       await page.click('.hero-pl [data-row="tide"]');
-      ok(await dep(page, 'taclp'), 'a row under the buttons opens the card on its tab with no module at all');
+      ok(await dep(page, 'taclp'), 'a row under the buttons opens the card on its coin with no module at all');
       await page.click('#hxd [data-pl="spx"]');
       await page.fill('#sf-amt', '2'); await page.click('#sf-go');
       await page.waitForFunction(() => document.title === 'there', null, { timeout: 8000 }).catch(() => {});
