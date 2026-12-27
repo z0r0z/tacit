@@ -3,6 +3,7 @@ export const TAKE_VB = 750;
 export const takeSatsAt = (feeRate) => 546 + Math.ceil(TAKE_VB * feeRate * 2);
 const FEE_WARM_MS = 30000;
 
+import { stuckTacExposure } from './fast/stuck-tac-policy.mjs';
 import { makeWatchdog } from './fastbridge-watch.js';
 import { makeEthereumLocker, confValue, EL_ENDED } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
@@ -40,10 +41,16 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
+    let stuckTacFee = null;
+    if (lineage && p.priceStuckTac) {
+      const decision = p.priceStuckTac(a);
+      if (!decision.accepted) throw Object.assign(new Error(decision.reason), { status: 400 });
+      stuckTacFee = decision.extraFee;
+    }
+    const fee = (a * bps) / 10000n + flatNow() + (stuckTacFee ?? (lineage ? (a * lineageBps) / 10000n : 0n));
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
-    return { btcValue: a, evmAmount: out, fee };
+    return { btcValue: a, evmAmount: out, fee, ...(stuckTacFee === null ? {} : { stuckTacFee }) };
   }
 
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
@@ -75,7 +82,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   }
 
   async function quote(amount, { lineage = false } = {}) {
-    const { btcValue, evmAmount } = price(amount, { lineage });
+    const { btcValue, evmAmount, stuckTacFee } = price(amount, { lineage });
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
@@ -88,7 +95,10 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     // the total the transaction locks (fastbridge-el.js confValue): a page splits a swap across providers only among those that say so
     q.legVouts = 1;
     // (sealed, it costs this side nothing to give: nothing is stored until it is used)
-    const sealed = macKey ? sealedId(q) : null;
+    // The existing stored quote format can carry a surcharge without changing
+    // the sealed quote id used by the rest of the providers.
+    if (stuckTacFee !== undefined) q.stuckTacFee = String(stuckTacFee);
+    const sealed = macKey && stuckTacFee === undefined ? sealedId(q) : null;
     if (sealed) { q.id = sealed; return q; }
     await store.put(q);
     return q;
@@ -173,7 +183,22 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
     },
   };
   // (an early record waits for its confirmations no longer than an extended reservation holds the payout)
-  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, policy: { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy } });
+  const stuckTac = config.stuckTac;
+  const policy = { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy };
+  if (stuckTac) {
+    policy.stuckTac = true;
+    policy.screen = async (inputs, { quote }) =>
+      stuckTac.screen(inputs, quote, stuckTacExposure(await swaps.list(), stuckTac.reconciled));
+  }
+  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, policy });
+  // Keep the exposure read and the accepted swap write in the same queue.
+  let admission = Promise.resolve();
+  function receive(offer) {
+    if (!stuckTac) return el.receive(offer);
+    const result = admission.then(() => el.receive(offer));
+    admission = result.catch(() => {});
+    return result;
+  }
   const health = { ok: true, lastTick: 0, lastError: null };
   const reported = new Set(), lastAlert = new Map(), unreadSince = new Map();
 
@@ -439,7 +464,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           try { await exclusive(async () => { await capacity(BigInt(q.evmAmount)); pending.set(sid, { amount: BigInt(q.evmAmount), until: now() + hold.reserveSecs }); held = true; }); } catch (e) { if (e.status) return { ok: false, retry: !!e.retry, why: e.message }; throw e; }
         }
       }
-      const r = await el.receive({ quoteId: body.quoteId, offer: body.offer, early });
+      const r = await receive({ quoteId: body.quoteId, offer: body.offer, early });
       const res = q ? reservations.get(q.id) : null;
       if (r.ok && res && res.swapId === sid && reservations.delete(q.id)) await keep(q.id);
       if (r.ok) stale();
@@ -475,7 +500,16 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
         const lineage = body.lineage === true;
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        return reply(await exclusive(async () => {
+          if (stuckTac && lineage) {
+            quotesHeld ??= (await quoteStore.list()).length;
+            if (quotesHeld >= maxQuotes) throw Object.assign(new Error('the provider holds too many open quotes'), { status: 503 });
+          }
+          await capacity(quoter.price(body.amount, { lineage }).evmAmount);
+          const made = await quoter.quote(body.amount, { lineage });
+          if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++;
+          return made;
+        }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
