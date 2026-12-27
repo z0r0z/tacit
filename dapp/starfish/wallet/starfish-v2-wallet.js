@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+} from '/starfish/wallet/starfish-v2.js?cb=692ad306';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1185,7 +1185,12 @@ const POST_WINDOW_MS = 5 * 60_000;
 const posting = new Set();
 const STALLED_MS = 15 * 60_000;
 // What a send the leader took leaves cleared on its row.
-const TAKEN = { leader: null, routeDown: false, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
+// A spend no leader took when it was made has no row in the activity list: it gets one (`act`, kept with it) once one takes it.
+function rowOnTaken(short, record, id) {
+  if (!record.act || !record.payload) return;
+  try { addRow(activityStore(), short, { ...record.act, id, at: Date.now(), marks: marksOf(bytes(record.payload)) }); } catch { /* the scan shows it */ }
+}
+const TAKEN = { act: null, leader: null, routeDown: false, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
 // A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
 // doubling to an hour), and is not shown as in line meanwhile (`standing`).
 function keepRefused(short, record, e) {
@@ -1418,6 +1423,7 @@ async function reconcilePending(wallet, options = {}) {
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
+        rowOnTaken(short, record, nextId);
         pendingPut(short, pendingInfo({ ...record, id: nextId, ...TAKEN }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
       } catch (e) {
@@ -1435,7 +1441,7 @@ async function reconcilePending(wallet, options = {}) {
 async function repost(short, record) {
   try {
     const reposted = await resendRow(short, record), id = statusId(reposted?.id);
-    if (id) { pendingDrop(short, record.id); pendingPut(short, pendingInfo({ ...record, id, ...TAKEN }, reposted)); return pendingInfo({ ...record, id, ...TAKEN }, reposted); }
+    if (id) { pendingDrop(short, record.id); rowOnTaken(short, record, id); pendingPut(short, pendingInfo({ ...record, id, ...TAKEN }, reposted)); return pendingInfo({ ...record, id, ...TAKEN }, reposted); }
   } catch (e) { if (e?.status === 400) keepRefused(short, record, e); else pendingPut(short, { id: record.id, retryAt: Date.now() + 30_000 }); }
   const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
   return current ? pendingInfo(current) : null;
@@ -1451,6 +1457,7 @@ async function resendNow(wallet, id) {
   if (!reposted) return { status: 'restarting', ...(pendingRead(short).find((x) => String(x.id) === String(row.id))?.routeDown ? { routeDown: true } : {}) };
   const nextId = statusId(reposted?.id) || row.id;
   if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
+  rowOnTaken(short, row, nextId);
   pendingPut(short, pendingInfo({ ...row, id: nextId, ...TAKEN }, reposted));
   return reposted;
 }
@@ -1519,7 +1526,7 @@ async function announce(spent, options = {}, wait = true) {
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
   // (`posting`: a leader is being asked. A row still saying so once no page is posting it was cut off by a reload: see reconcilePending)
-  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true }) }));
+  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true, ...(options.activity ? { act: options.activity } : {}) }) }));
   if (early && !options.direct) posting.add(localId);
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
   if (options.direct) {
@@ -2425,7 +2432,9 @@ async function zapDeposit(wallet, asset, units, options = {}) {
     const have = readWord(await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`).catch(() => '0'.repeat(64)));
     if (have && have < payAmount) throw said('Your Ethereum wallet has less ETH than this. Nothing was sent.');
   } else {
-    const have = readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => '0x'));
+    const got = await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => null);
+    if (got == null) throw said('Your Ethereum wallet\u2019s balance could not be read just now. Nothing was sent. Try again in a moment.');
+    const have = readWord(got);
     if (have < payAmount) throw said('Your Ethereum wallet holds less of that token than this. Nothing was sent.');
   }
   await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: options.note, lands: String(terms.paidOut(shares - fee)), pay: options.payText, more: options.more, places: 6, exact: false, ...(lp ? { via, payAmount: String(payAmount), spender: zap, token } : {}) });
@@ -2558,7 +2567,9 @@ async function resolveRecipient(raw) {
   throw new Error('Enter a tacit2: address or a .wei, .gwei or .eth name.');
 }
 // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
-const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && !['landed', 'refused', 'unsent'].includes(x.status));
+// (one posted to Ethereum is out too, whatever a leader said of it, until a block takes it: a day is well past that)
+const postedOut = (x) => !!x.forcedTx && x.forcedOutcome !== 'reverted' && x.status !== 'landed' && Date.now() - Number(x.forcedAt || 0) < 86_400_000;
+const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && (!['landed', 'refused', 'unsent'].includes(x.status) || postedOut(x)));
 async function send(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
   // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")

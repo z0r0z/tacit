@@ -3,7 +3,7 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=692ad306';
 import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
 
 const CSS = `
@@ -476,8 +476,10 @@ export function mountClaimGift(root, env, hash) {
     if (!S.adapter || S.checking || S.done || S.busy) return;
     if (!force && document.hidden) { schedule(); return; }
     S.checking = true; lookP.textContent = 'Reading the chain… the first time this takes a few seconds.'; sync();
+    const adapter = S.adapter;
     try {
-      const c = await giftContents(S.adapter);
+      const c = await giftContents(adapter);
+      if (S.adapter !== adapter) { S.checking = false; return look(true); }      // another PIN was opened meanwhile: this answer is not about it
       S.slow = 0;
       S.have = c.have; S.send = c.send; S.partial = c.partial; S.coming = c.coming;
       const ids = Object.keys(c.have).map(Number);
@@ -500,6 +502,7 @@ export function mountClaimGift(root, env, hash) {
     clearTimeout(S.timer);
     const has = S.asset != null && (S.have[S.asset] ?? 0n) > 0n;
     if (S.done || has) return;
+    if (!mounted.has(root)) return;
     S.timer = setTimeout(() => look(false).catch(() => {}), ms);
     S.timer.unref?.();
   }
@@ -554,4 +557,4 @@ export function mountClaimGift(root, env, hash) {
 }
 
 /// Takes a panel down: the next mount into `root` starts from the card's current choices.
-export function leaveGift(root) { mounted.delete(root); root.replaceChildren(); root.classList.remove('sfg'); }
+export function leaveGift(root) { clearTimeout(mounted.get(root)?.state?.timer); mounted.delete(root); root.replaceChildren(); root.classList.remove('sfg'); }
