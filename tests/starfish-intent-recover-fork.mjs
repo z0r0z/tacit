@@ -36,7 +36,12 @@ wm.configureV2Wallet({
   chainId: 1, exitAndCall: true, owner: me, read, readEach: async (to, data) => { const w = await read(to, data); return [w, w]; },
   sendTx: async (tx) => rpc('eth_sendTransaction', [{ from: me, to: tx.to, data: tx.data, value: '0x' + BigInt(tx.value || 0).toString(16), gas: '0x1e8480' }]),
   txStatus: async (hash) => { const rc = await rpc('eth_getTransactionReceipt', [hash]); return !rc ? null : rc.status === '0x1' ? 'mined' : 'reverted'; },
-  getLogs: async (f) => rpc('eth_getLogs', [f]),
+  // (asked in spans, as the page's own reader does: a node answers no more than 50,000 blocks at once, and the router is older than that now)
+  getLogs: async (f) => {
+    const to = f.toBlock === 'latest' ? BigInt(await rpc('eth_blockNumber')) : BigInt(f.toBlock), out = [];
+    for (let a = BigInt(f.fromBlock); a <= to; a += 40_000n) { const b = a + 39_999n < to ? a + 39_999n : to; out.push(...await rpc('eth_getLogs', [{ ...f, fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16) }])); }
+    return out;
+  },
 });
 const wallet = { shortAddress: () => 'feedbeef' };
 const bal = async (token, who) => BigInt(await read(token, '0x70a08231' + who.slice(2).toLowerCase().padStart(64, '0')));
@@ -101,6 +106,30 @@ await step('the backup file restores the intent into an empty browser, checked a
   store = new Map();
   assert.equal(await T.importIntents(wallet, JSON.stringify(forged)), 0, 'an edited intent no longer matches the escrow it names');
   await assert.rejects(T.importIntents(wallet, 'not json'), /not a swap backup/);
+});
+// The same through a sealed copy, which is what the page saves now: a swap that pays another address, of which nothing is in the open. The live router takes the
+// record (it checks nothing), and the wallet's key alone finds the swap again; without the key, and with another wallet's, it is not found.
+await step('a sealed copy lands on the live router, shows nothing of its swap, and is found again with the wallet\'s key alone', async () => {
+  const { readFileSync } = await import('node:fs');
+  const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+  glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+  const ROOT = Uint8Array.from({ length: 32 }, (_, k) => 200 - k), STRANGER = Uint8Array.from({ length: 32 }, () => 9), LANDER = '0x000000000000001a8f86d612db457d7c0252a282';
+  const sealed = { ...intent, to: other, refund: other, nonce: 0x5ea1edn }, sealedEscrow = await T.escrowFor(sealed);
+  const seal = await T.swapSeal(ROOT, 1, LANDER, T.OUT_SEAL_SLOT, sealed), data = T.intentCall('announce', T.sealCarrier(seal)).toLowerCase();
+  for (const [what, x] of [['who it pays', other], ['its escrow', sealedEscrow], ['its first call\'s target', sealed.calls[0].target], ['its first call', sealed.calls[0].data], ['its token out', sealed.outTokens[0]]]) assert.ok(!data.includes(String(x).toLowerCase().replace(/^0x/, '')), `${what} is not in what is sent`);
+  const rc = await receipt(await rpc('eth_sendTransaction', [{ from: me, to: ROUTER, data, gas: '0x1e8480' }]));
+  assert.equal(rc?.status, '0x1');
+  console.log(`  sealed copy: ${(seal.data.length - 2) / 2} bytes for an intent of ${T.encodeIntent(sealed).length / 2}, announce gas ${BigInt(rc.gasUsed)}`);
+  const withKey = (root) => (record) => (String(record.to).toLowerCase() === seal.tag && record.calls?.length === 1 ? T.swapUnseal(root, 1, LANDER, T.OUT_SEAL_SLOT, record.calls[0].data) : null);
+  store = new Map();
+  assert.ok(!(await T.recoverIntents(wallet)).some((f) => f.escrow === sealedEscrow), 'not found without the key: it pays an address that is not the account\'s');
+  store = new Map();
+  assert.ok(!(await T.recoverIntents(wallet, { unseal: withKey(STRANGER) })).some((f) => f.escrow === sealedEscrow), 'not found with another wallet\'s key');
+  store = new Map();
+  const got = (await T.recoverIntents(wallet, { unseal: withKey(ROOT) })).find((f) => f.escrow === sealedEscrow);
+  assert.ok(got, 'found with the wallet\'s key');
+  assert.equal(T.encodeIntent(got.intent), T.encodeIntent(sealed), 'byte-identical intent');
+  assert.ok(T.intentsRead('feedbeef').some((r) => r.escrow === sealedEscrow), 'kept in the browser again');
 });
 console.log(failed ? `${failed} failed` : 'all passed');
 done(failed ? 1 : 0);

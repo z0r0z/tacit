@@ -2958,7 +2958,7 @@ async function importIntents(wallet, text) {
   if (added && !intentsWrite(short, rows)) throw new Error('This browser could not keep the restored swaps. Your file is unchanged: try again.');
   return added;
 }
-async function recoverIntents(wallet, { addresses = [], swapOf = null, only = null } = {}) {
+async function recoverIntents(wallet, { addresses = [], swapOf = null, only = null, unseal = null } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
   let me = null; try { me = owner(); } catch { /* a recovery-phrase account with no wallet connected: the typed address alone */ }
@@ -2967,9 +2967,20 @@ async function recoverIntents(wallet, { addresses = [], swapOf = null, only = nu
   const rows = intentsReadWhole(short), found = [];
   for (const l of logs || []) {
     let intent; try { intent = decodeIntent(strip(l.data).slice(64)); } catch { continue; }
-    if (![intent.to, intent.refund, intent.canceller].some((a) => mine.has(String(a).toLowerCase()))) continue;
-    const escrow = `0x${strip(l.topics?.[1] || '').slice(24)}`.toLowerCase();
-    if (await escrowFor(intent).catch(() => '') !== escrow) continue;   // an event whose intent is not the one its escrow commits to
+    let escrow = `0x${strip(l.topics?.[1] || '').slice(24)}`.toLowerCase();
+    // (`unseal`: a swap is published as its owner's sealed copy, in a record that names no swap, see `swapSeal`: one this wallet's keys open is taken as the
+    // intent it holds; its escrow is the one the router derives for what was opened, not the record's)
+    let opened = null;
+    if (typeof unseal === 'function') { try { opened = await unseal(intent); } catch { opened = null; } }
+    if (opened) {
+      // (a copy this wallet's key opens was made by this wallet: AES-GCM says so. It needs no address of the account's to vouch for it, as a plain record does)
+      intent = opened;
+      escrow = await escrowFor(intent).catch(() => '');
+      if (!escrow) continue;
+    } else {
+      if (![intent.to, intent.refund, intent.canceller].some((a) => mine.has(String(a).toLowerCase()))) continue;
+      if (await escrowFor(intent).catch(() => '') !== escrow) continue;   // an event whose intent is not the one its escrow commits to
+    }
     // (`swapOf`: a private swap of this wallet's is kept as one, so the page's runner takes it up; one already kept is left as it is. `only`: which of them count)
     const swap = typeof swapOf === 'function' ? swapOf(intent) : null;
     if (typeof only === 'function' && !(await only({ escrow, intent, swap }))) continue;
@@ -3108,10 +3119,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   let handedOver = false;
   const forget = () => { if (handedOver || earlier) return; try { intentsWrite(short, intentsReadWhole(short).filter((r) => r.escrow !== escrow)); } catch {} };
   try {
-    // The intent is also published on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
-    // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. Sent from the connected
-    // account, the announcement links that account to the intent's addresses; when they differ, `options.publishIntent({ to, refund })` decides
-    // (true: publish; false: keep only this browser's copy), and with no such answer the copy is kept here only.
+    // The intent is also saved on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
+    // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. What is saved is a copy
+    // sealed for this wallet (`options.sealOut(intent)` -> { tag, data }, see `swapSeal`), in a record that names no swap: an intent in the open can
+    // be run by anyone, at the moment and the price they arrange. It is one transaction from the connected account; when the intent pays another
+    // address, `options.publishIntent({ to, refund })` decides (true: save it; false: keep only this browser's copy), and with no such answer the
+    // copy is kept here only. (With no `sealOut`, a caller of this module directly, the intent itself is published, as it was.)
     let me = ''; try { me = String(owner()).toLowerCase(); } catch { /* a recovery-phrase account with no wallet connected */ }
     const linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
     let publish = options.announce;
@@ -3121,8 +3134,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     const publishNow = async () => {
       if (publish !== true || published) return;   // a proof the leader refuses for its size is made again: the intent is published once
       published = true;
-      let hash;
-      try { hash = sentHash(await sendTx({ to: c.calls, data: intentCall('announce', intent), value: 0n, label: 'Publish the swap details on Ethereum, so they can be recovered' })); }
+      let hash, record = intent;
+      if (typeof options.sealOut === 'function') {
+        try { record = sealCarrier(await options.sealOut(intent)); }
+        catch (e) { throw said('This browser could not seal the swap details for safekeeping. Nothing was sent.', { cause: e }); }
+      }
+      try { hash = sentHash(await sendTx({ to: c.calls, data: intentCall('announce', record), value: 0n, label: 'Save a sealed copy of the swap details on Ethereum, so they can be recovered' })); }
       catch (e) { throw said(/cancel|reject|denied/i.test(String(e?.message || e)) ? 'You cancelled publishing the swap details. Nothing was sent.' : 'The swap details could not be published on Ethereum. Nothing was sent.', { cause: e }); }
       if (await txOutcome(hash) === 'reverted') throw said('Ethereum refused the transaction publishing the swap details. Nothing was sent.');
       intentMark(short, escrow, 'announced');
@@ -3381,7 +3398,7 @@ function swapMetaOf(wallet, intent, boxes) {
 /// For a browser that kept nothing (another device, cleared storage): this wallet's swaps that are still on their way, found again from Ethereum and the keys
 /// alone. The relay publishes each swap it takes (the router's `Announced`); the ones that pay this wallet's swap addresses are read back, checked against their
 /// escrows and against the call this wallet builds, and kept, so the page's runner takes each from where it stands. -> how many were found that were not kept.
-async function swapRecover(wallet) {
+async function swapRecover(wallet, seal = null) {
   const short = wallet.shortAddress();
   let top = Number(storageGet(swapNextKey(short)) || 0);
   if (!Number.isSafeInteger(top) || top < 0) top = 0;
@@ -3392,8 +3409,87 @@ async function swapRecover(wallet) {
   // only swaps still on their way: the escrow holds the exit, or may yet (its time has not run out). One that is over has nothing left to find here: a coin it
   // left at a one-time address is found by `swapScan`.
   const live = async ({ escrow, intent, swap }) => !!swap && !had.has(escrow) && ['ready', 'refundable', 'short', 'waiting'].includes((await intentStatus({ escrow, intent, status: 'saved' })).state);
-  const found = await recoverIntents(wallet, { addresses: [...boxes.keys()], swapOf: (intent) => swapMetaOf(wallet, intent, boxes), only: live });
+  // the sealed copies: each slot's tag, from the keys, and the copy published under it opened with that slot's key
+  let unseal = null;
+  if (seal) {
+    const tags = new Map();
+    for (let n = 0; n < slots; n++) tags.set((await seal.tag(n)).toLowerCase(), n);
+    unseal = async (record) => {
+      const n = tags.get(String(record.to).toLowerCase());
+      return n == null || record.calls?.length !== 1 ? null : seal.open(n, record.calls[0].data);
+    };
+  }
+  const found = await recoverIntents(wallet, { addresses: [...boxes.keys()], swapOf: (intent) => swapMetaOf(wallet, intent, boxes), only: live, unseal });
   return found.length;
+}
+// ───────────── A swap's intent, sealed for its owner ─────────────
+// A swap's intent is all anyone needs to run it, and whoever runs it chooses the moment: with the intent in the open, a trader can push the pools, run the swap at
+// its floor and trade back, and the owner is paid the floor where the market would have paid more. So the intent is not published. What goes on Ethereum for the
+// keys to find again (the relay sends it, `announce` on the router) is a copy only this wallet opens: the intent's ABI bytes, packed, under AES-256-GCM with a key
+// made from the wallet's seed and the swap's slot, in a record shaped like an intent that names no swap and is addressed to a tag made the same way. The record
+// tells nobody which swap it is, what it buys or where it pays. Slot n's key and tag: HMAC-SHA256(seed, label ‖ chain binding ‖ n), as an exit's salt is made.
+const SWAP_SEAL_LABEL = 'tacit-starfish-swap-seal-v1', SWAP_TAG_LABEL = 'tacit-starfish-swap-tag-v1', SWAP_SEAL_VERSION = 1;
+// (the slot of the copies an account saves itself, for a withdrawal that is swapped on its way out: above every swap slot. One tag for all of them: the account
+// that sends them is the same each time, so the tag joins nothing that is not joined already.)
+const OUT_SEAL_SLOT = 0xffffffff;
+/// What goes on Ethereum for a sealed copy: a record in the router's `Announced` shape that names no swap, addressed to the copy's tag, its one call's data the copy.
+const sealCarrier = (seal) => {
+  if (!/^0x[0-9a-f]{40}$/i.test(String(seal?.tag || '')) || !/^0x([0-9a-f]{2})+$/i.test(String(seal?.data || ''))) throw new Error('a sealed copy is a tag and its bytes');
+  const none = `0x${'00'.repeat(20)}`;
+  return { asset: `0x${word(0)}`, amount: 0n, bounty: 0n, calls: [{ target: none, value: 0n, token: none, amount: 0n, push: false, data: seal.data }], outTokens: [], minOuts: [], to: seal.tag, refund: seal.tag, deadline: 0n, nonce: 0n, canceller: none };
+};
+async function swapSealMac(rootB, chainId, lander, label, n) {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new Error('A swap slot is a whole number below 2^32.');
+  const te = new TextEncoder(), subtle = (globalThis.crypto || cfg.crypto).subtle;
+  const binding = new Uint8Array(await subtle.digest('SHA-256', concat(te.encode('tacit-v2-chain'), bytes(word(chainId), 32), bytes(lander, 20))));
+  const seed = seedFromRoot(rootB);
+  try {
+    const key = await subtle.importKey('raw', seed, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const k4 = new Uint8Array(4); new DataView(k4.buffer).setUint32(0, n);
+    return new Uint8Array(await subtle.sign('HMAC', key, concat(te.encode(label), binding, k4)));
+  } finally { seed.fill?.(0); }
+}
+const swapSealTag = async (rootB, chainId, lander, n) => hex((await swapSealMac(rootB, chainId, lander, SWAP_TAG_LABEL, n)).slice(0, 20));
+const swapSealKey = async (rootB, chainId, lander, n) => (globalThis.crypto || cfg.crypto).subtle.importKey('raw', await swapSealMac(rootB, chainId, lander, SWAP_SEAL_LABEL, n), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+// An intent's ABI bytes are mostly zeros (padding): a run of zeros is written as a zero byte and its length (1 to 255), every other byte as itself.
+function packZeros(b) {
+  const out = [];
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] !== 0) { out.push(b[i]); continue; }
+    let run = 1;
+    while (i + 1 < b.length && b[i + 1] === 0 && run < 255) { i++; run++; }
+    out.push(0, run);
+  }
+  return Uint8Array.from(out);
+}
+function unpackZeros(b, most = 16_384) {
+  const out = [];
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] !== 0) { out.push(b[i]); continue; }
+    const run = b[++i];
+    if (!run) throw new Error('a sealed swap is malformed');
+    for (let k = 0; k < run; k++) out.push(0);
+    if (out.length > most) throw new Error('a sealed swap is too long');
+  }
+  return Uint8Array.from(out);
+}
+/// The sealed copy of `intent` for swap slot `n`: { tag, data }, what the relay is handed to publish. A fresh nonce each time, so a copy made again differs.
+async function swapSeal(rootB, chainId, lander, n, intent) {
+  const subtle = (globalThis.crypto || cfg.crypto).subtle, iv = (globalThis.crypto || cfg.crypto).getRandomValues(new Uint8Array(12));
+  const plain = concat(Uint8Array.of(SWAP_SEAL_VERSION), packZeros(bytes(encodeIntent(intent))));
+  const sealed = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(SWAP_SEAL_LABEL) }, await swapSealKey(rootB, chainId, lander, n), plain));
+  return { tag: await swapSealTag(rootB, chainId, lander, n), data: hex(concat(iv, sealed)) };
+}
+/// A sealed copy opened with slot `n`'s key: the intent, or null when it is not this wallet's, was changed, or is malformed.
+async function swapUnseal(rootB, chainId, lander, n, data) {
+  try {
+    const all = bytes(data);
+    if (all.length < 12 + 16 + 2 || all.length > 4096) return null;
+    const subtle = (globalThis.crypto || cfg.crypto).subtle;
+    const plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12), additionalData: new TextEncoder().encode(SWAP_SEAL_LABEL) }, await swapSealKey(rootB, chainId, lander, n), all.slice(12)));
+    if (plain[0] !== SWAP_SEAL_VERSION) return null;
+    return decodeIntent(hexOfBytes(unpackZeros(plain.slice(1))));
+  } catch { return null; }
 }
 const SWAP_RECOVER_SLOTS = 96;
 /// The three boxes of swap slot `n` and where each stands on Ethereum: what it holds of its coin, and whether it was ever completed or reclaimed (`epoch` above zero).
@@ -3477,7 +3573,18 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
       Object.assign(meta, { quoted: String(plan.swap.quoted), floor: String(plan.swap.floor) });
       return plan;
     },
-  }, { ...options, announce: false, activityKind: 'swap' });
+  }, {
+    ...options, announce: false, activityKind: 'swap',
+    // the keeper is handed the intent to run and, with it, the owner's sealed copy to publish (`swapSeal`): never the intent itself in the open
+    handOver: typeof options.handOver !== 'function' ? undefined : async ({ intent, escrow }) => {
+      let seal = null;
+      if (typeof options.seal === 'function') {
+        try { seal = await options.seal(n, intent); }
+        catch (e) { throw said('This browser could not seal the swap\'s record for safekeeping. Nothing was sent.', { cause: e }); }
+      }
+      return options.handOver({ intent, escrow, seal });
+    },
+  });
   storageSet(swapNextKey(wallet.shortAddress()), String(n + 1));
   return { ...r, swap: meta };
 }
@@ -3707,6 +3814,9 @@ async function exitSaltOf(rootB, chainId, lander, k) {
 }
 function adapter(root) {
   const rootKey = keyOf(root);
+  const sealChain = () => Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1);
+  // the sealed copy of an intent this account saves on Ethereum itself (a withdrawal swapped on its way out): made once the wallet is ready, so `lander` is set
+  const sealOut = (intent) => swapSeal(rootBytes(root), sealChain(), lander, OUT_SEAL_SLOT, intent);
   let lander = null;
   let wallet = null;
   const ready = initWallet().then(async (info) => {
@@ -3802,21 +3912,28 @@ function adapter(root) {
     force: async (payload, options) => force(await use(), payload, options),
     frozen: async () => { await use(); return chainFrozen(); },
     // exit and call (beta chain, behind `__tacitV2.exitAndCall`): see the block above `adapter`
-    exitAndCall: async (asset, amount, fields, options = {}) => exitAndCall(await use(), Number(asset), BigInt(amount), fields, options),
+    exitAndCall: async (asset, amount, fields, options = {}) => exitAndCall(await use(), Number(asset), BigInt(amount), fields, { sealOut, ...options }),
     executeIntent: async (intent, onSent) => executeIntent(intent, onSent),
     refundIntent: async (intent, token, onSent) => refundIntent(intent, token, onSent),
     intents: async () => intentsRead((await use()).shortAddress()),
-    exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, options),
+    exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, { sealOut, ...options }),
     intentStatus: async (row) => intentStatus(row),
-    recoverIntents: async (options = {}) => recoverIntents(await use(), options),
+    recoverIntents: async (options = {}) => { const w = await use(), tag = (await swapSealTag(rootBytes(root), sealChain(), lander, OUT_SEAL_SLOT)).toLowerCase(); return recoverIntents(w, { unseal: (record) => (String(record.to).toLowerCase() === tag && record.calls?.length === 1 ? swapUnseal(rootBytes(root), sealChain(), lander, OUT_SEAL_SLOT, record.calls[0].data) : null), ...options }); },
     exportIntents: async () => exportIntents(await use()),
     importIntents: async (text) => importIntents(await use(), text),
     intentMark: async (escrow, status) => intentMark((await use()).shortAddress(), escrow, status),
     // a swap between two of the pool's coins that comes back in private (see `swapPrivate`): the swap itself, where one stands, the boxes the keys find, and what a page notes of one
-    swapPrivate: async (from, amount, to, options = {}) => { const w = await use(); const r = await swapPrivate(w, from, BigInt(amount), to, options); saveCounters(w, w.shortAddress()); return r; },
+    swapPrivate: async (from, amount, to, options = {}) => {
+      const w = await use();
+      const r = await swapPrivate(w, from, BigInt(amount), to, { ...options, seal: (n, intent) => swapSeal(rootBytes(root), sealChain(), lander, n, intent) });
+      saveCounters(w, w.shortAddress());
+      return r;
+    },
+    // the sealed copy of a kept swap, made again (for a relay that is handed the swap a second time)
+    swapSeal: async (row) => { await use(); return Number.isSafeInteger(row?.swap?.n) && row.intent ? swapSeal(rootBytes(root), sealChain(), lander, row.swap.n, row.intent) : null; },
     swapStatus: async (row) => { await use(); return swapStatus(row); },
     swapScan: async (options = {}) => swapScan(await use(), options),
-    swapRecover: async () => swapRecover(await use()),
+    swapRecover: async () => swapRecover(await use(), { tag: (n) => swapSealTag(rootBytes(root), sealChain(), lander, n), open: (n, data) => swapUnseal(rootBytes(root), sealChain(), lander, n, data) }),
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
@@ -3863,7 +3980,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { swapSeal, swapUnseal, swapSealTag, packZeros, unpackZeros, swapCall, sealCarrier, OUT_SEAL_SLOT, leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

@@ -205,7 +205,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   await until('the price line', async () => /private/.test((await lineRows(page))['You get'] || ''), 60_000, page);
   const line = await lineRows(page);
   assert.match(line['You get'], new RegExp(`^\\u2248 [\\d,.]+ ${SYM[to]} private$`));
-  assert.match(line['At least'], new RegExp(`^[\\d,.]+ ${SYM[to]}$`));
+  assert.match(line['At least'], new RegExp(`^[\\d,.]+ ${SYM[to]} at today\u2019s fees$`), 'the figure after the fee to bring it in is said to be today\u2019s');
   assert.match(line.Fees, new RegExp(`^\\u2248 [\\d.]+ ${SYM[from]} \\+ [\\d.]+ ${SYM[to]}$`));
   assert.equal(line['Arrives in'], 'about 25 minutes');
   assert.ok(figure(line['At least']) < figure(line['You get']) && figure(line['At least']) > figure(line['You get']) * 0.96, `the floor is a few percent under the estimate, no more: ${line['At least']} vs ${line['You get']}`);
@@ -222,7 +222,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   assert.equal(asked.length, 1, `one question: ${JSON.stringify(asked)}`);
   assert.match(asked[0], new RegExp(`^Swap [\\d,.]+ ${SYM[from]} to ${SYM[to]}\\n`));
   assert.match(asked[0], /No account of yours is in it/);
-  assert.match(asked[0], new RegExp(`You get about [\\d,.]+ ${SYM[to]} in your private balance, and at least [\\d,.]+ ${SYM[to]}\\.`));
+  assert.match(asked[0], new RegExp(`You get about [\\d,.]+ ${SYM[to]} in your private balance, and at least [\\d,.]+ ${SYM[to]} at today\u2019s fees\\. The swap itself pays no less than [\\d,.]+ ${SYM[to]};`));
   assert.equal(exits.length, exitsBefore + 1, 'one spend was made');
   const exit = exits.at(-1);
   assert.equal(exit.asset, from);
@@ -294,7 +294,7 @@ try {
   // the live node's own fee and state, read once: what the page would be told (pools, shares, fees), for the block the fork is at
   [liveFee, liveState] = await Promise.all(['fee', 'state'].map(async (p) => (await fetch(`https://api.tacit.finance/v2-beta/${p}`, { signal: AbortSignal.timeout(20_000) })).json()));
   assert.ok(liveFee?.assets?.length >= 4, 'the live node answered its fees');
-  const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC };   // (the private endpoints are the fork here: nothing is sent anywhere else)
+  const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };   // (the private endpoints, both kinds, are the fork here: nothing is sent anywhere else)
   const clock = () => Date.now() + skew;
   relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   assert.ok(relay.swaps, 'the relay runs swaps');
@@ -423,8 +423,9 @@ try {
   }
 
   if (!ONLY || ONLY === 'lost') {
-    // D. the browser loses everything it kept while the coin is leaving (DAI to wstETH). The relay published the swap on Ethereum when it took it; "Find a swap that
-    // did not arrive" finds it again from that and the wallet's keys alone, and it goes on to its end as if nothing had happened.
+    // D. the browser loses everything it kept while the coin is leaving (DAI to wstETH). The relay published the swap's sealed copy on Ethereum when it took it (never
+    // the swap itself, which anyone could then run); "Find a swap that did not arrive" finds it again from that and the wallet's keys alone, and it goes on to its
+    // end as if nothing had happened.
     ctx = await context();
     page = await open(ctx, '/starfish/?tab=swap&asset=dai');
     await playWallet(page, SHARES);
@@ -432,11 +433,17 @@ try {
     let announceGas = 0n;
     const r = await swapThroughTheTab(page, {
       from: 3, to: 4, amount: '1200', name: 'desktop-dai-wsteth-lost',
-      lost: async ({ page, exit }) => {
-        const said = await until('the relay published the swap on Ethereum', async () => (await rpc('eth_getLogs', [{ address: CALLS, fromBlock: '0x' + born.toString(16), toBlock: 'latest', topics: ['0x29802826b60e7aa4419bb439d68eacfa5e2f74bb202d97fd6760f43706669481', '0x' + word(exit.escrow)] }]))[0] || null, 120_000, page);
+      lost: async ({ page, exit, intent }) => {
+        const TOPIC = '0x29802826b60e7aa4419bb439d68eacfa5e2f74bb202d97fd6760f43706669481';
+        const said = await until('the relay published the swap\'s sealed copy on Ethereum', async () => (await rpc('eth_getLogs', [{ address: CALLS, fromBlock: '0x' + born.toString(16), toBlock: 'latest', topics: [TOPIC] }])).at(-1) || null, 120_000, page);
         const tx = await rpc('eth_getTransactionByHash', [said.transactionHash]);
         assert.equal(tx.from.toLowerCase(), relay.relay, 'the relay published it');
-        assert.ok(!tx.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in what was published');
+        assert.equal(tx.input.slice(2, 10), SEL.announce);
+        // what is on Ethereum names no swap: not its escrow, not where it pays or refunds, not the router it trades on, not its amount, not the connected account
+        const open = (tx.input + said.data + said.topics.join('')).toLowerCase(), bare = (a) => String(a).toLowerCase().replace(/^0x/, '');
+        for (const [what, a] of [['the connected account', USER], ['its escrow', exit.escrow], ['where it pays', intent.to], ['where it refunds', intent.refund], ['its call’s target', intent.calls[0].target], ['its call', intent.calls[0].data]]) assert.ok(!open.includes(bare(a)), `${what} is nowhere in what was published`);
+        assert.ok(!open.includes(BigInt(intent.amount).toString(16).padStart(64, '0')), 'its amount is nowhere in what was published');
+        assert.equal((await rpc('eth_getLogs', [{ address: CALLS, fromBlock: '0x' + born.toString(16), toBlock: 'latest', topics: [TOPIC, '0x' + word(exit.escrow)] }])).length, 0, 'nothing is published under the swap\'s own escrow');
         announceGas = BigInt((await rpc('eth_getTransactionReceipt', [said.transactionHash])).gasUsed);
         assert.ok(announceGas <= ANNOUNCE_GAS, `publishing took ${announceGas} gas, within the ${ANNOUNCE_GAS} the quote allows for it`);
         // everything the browser kept of the swap is gone
@@ -457,7 +464,7 @@ try {
       },
     });
     assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
-    ok(`a browser that lost its records found the swap again from Ethereum and the keys (the relay had published it, ${announceGas} gas): 1,200 DAI bought ${Number(r.bought) / 1e18} wstETH and the page brought ${Number(r.units) / 1e8} wstETH in by itself`);
+    ok(`a browser that lost its records found the swap again from Ethereum and the keys (the relay had published its sealed copy, ${announceGas} gas, and nothing of the swap in the open): 1,200 DAI bought ${Number(r.bought) / 1e18} wstETH and the page brought ${Number(r.units) / 1e8} wstETH in by itself`);
     assert.deepEqual(page.errors, []);
     await ctx.close();
   }

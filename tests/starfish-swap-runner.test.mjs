@@ -581,4 +581,37 @@ await check('busy says when a proof is being made', async () => {
   void real;
 });
 
+await check('a swap is handed to the relay with its sealed copy, and handed again with a copy made again from the keys', async () => {
+  // the hand-over itself: what is posted is the intent and the copy, to the relay's swap call
+  const posted = [];
+  globalThis.__swapStubs.relayFetch = async (path, o) => { posted.push({ path, o, body: JSON.parse(o.body) }); return { ok: true, status: 200, json: async () => ({ state: 'waiting' }) }; };
+  const src2 = src.replace('const { relayFetch, relayQuote, relaySubmit, completeEthBox } = globalThis.__swapStubs;', '');
+  const M2 = await import('data:text/javascript;base64,' + Buffer.from('const relayFetch = (...a) => globalThis.__swapStubs.relayFetch(...a); const { relayQuote, relaySubmit, completeEthBox } = globalThis.__swapStubs;\n// 2\n' + src2).toString('base64'));
+  const x = world(), i = (await x.w.intents())[0].intent, seal = { tag: '0x' + 'a7'.repeat(20), data: '0x' + '5c'.repeat(360) };
+  assert.equal((await M2.swapHand(i, seal)).state, 'waiting');
+  assert.equal(posted.length, 1); assert.equal(posted[0].path, '/starfish-move/swap'); assert.equal(posted[0].o.method, 'POST');
+  assert.deepEqual(posted[0].body.seal, seal);
+  assert.equal(posted[0].body.intent.to, i.to); assert.equal(posted[0].body.intent.nonce, String(i.nonce));
+  assert.deepEqual(Object.keys(posted[0].body).sort(), ['intent', 'seal']);
+  await M2.swapHand(i);
+  assert.deepEqual(Object.keys(posted[1].body), ['intent'], 'with no copy, none is named');
+  // the runner: a relay that holds none of the swap is handed it again, with a copy the wallet makes again
+  const y = world(), hands = [], made = [];
+  y.chain.stage = 'ready'; y.relay.answer = null;
+  y.w.swapSeal = async (row) => { made.push(row.escrow); return { tag: '0x' + 'b8'.repeat(20), data: '0x' + '6d'.repeat(300) }; };
+  y.env.hand = async (intent, sealed) => { hands.push({ intent, sealed }); return { state: 'waiting' }; };
+  const run = M.makeSwapRunner(y.env);
+  await run.tick();
+  assert.equal(hands.length, 1); assert.equal(made.length, 1);
+  assert.deepEqual(hands[0].sealed, { tag: '0x' + 'b8'.repeat(20), data: '0x' + '6d'.repeat(300) });
+  assert.equal(hands[0].intent.to, i.to);
+  // a wallet that cannot make one (an older build, or the copy failed): the swap is still handed over, to be run
+  const z = world(), plain = [];
+  z.chain.stage = 'ready'; z.relay.answer = null;
+  z.w.swapSeal = async () => { throw new Error('no crypto'); };
+  z.env.hand = async (intent, sealed) => { plain.push(sealed); return { state: 'waiting' }; };
+  await M.makeSwapRunner(z.env).tick();
+  assert.deepEqual(plain, [null]);
+});
+
 console.log(`${n} checks passed`);
