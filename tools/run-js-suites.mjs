@@ -1,6 +1,9 @@
-// Runs the worker and relay JS suites, in parallel, with a per-suite timeout — the gate behind .github/workflows/js-suites.yml.
+// Runs the JS unit suites, in parallel, with a per-suite timeout — the gate behind .github/workflows/js-suites.yml (the worker's and the relay's) and
+// .github/workflows/dapp-suites.yml (every other one, with --dapp).
 //
-//   node tools/run-js-suites.mjs                     every suite not skipped
+//   node tools/run-js-suites.mjs                     every worker and relay suite not skipped
+//   node tools/run-js-suites.mjs --dapp              every tests/*.test.mjs that no other workflow runs, and is not skipped
+//   node tools/run-js-suites.mjs --dapp --shard 2/6  the second sixth of them
 //   node tools/run-js-suites.mjs --jobs 4            how many at once (default: as many as there are cores, capped at 8)
 //   node tools/run-js-suites.mjs --timeout 180       seconds per suite (default 120)
 //   node tools/run-js-suites.mjs --offline           cut the suites off from the internet (what CI does)
@@ -55,11 +58,47 @@ const SKIP = new Map(Object.entries({
   'tests/btc-pool-wallet.test.mjs': 'passes offline but runs 130-175 s: no headroom under the gate cap',
 }));
 
+// The same for --dapp.
+const NODE = 'starts the tacit-block node, a Rust program built with cargo (contracts/sp1/confidential/tacit-block/node)';
+const BUILT = 'needs circuit files that are built and not in the repo (dapp/circuits)';
+const SOLC = 'compiles a contract and compares: needs solc and contracts/lib, and skips itself without them';
+const LIVE = 'reads live mainnet services, with no stand-in for them';
+const DAPP_SKIP = new Map(Object.entries({
+  'tests/amm-vk-circuit-pin.test.mjs': BUILT,
+  'tests/bridge-multigen.test.mjs': LIVE,
+  'tests/btc-pool-zk.test.mjs': BUILT,
+  'tests/ceremony-live-fetch.test.mjs': LIVE,
+  'tests/ceremony-vk-pin.test.mjs': BUILT,
+  'tests/etch-minter.test.mjs': SOLC,
+  'tests/evm-pool-gateway.test.mjs': BUILT,
+  'tests/evm-pool-zk.test.mjs': BUILT,
+  'tests/mixer-e2e.test.mjs': BUILT,
+  'tests/splitter-bytecode.test.mjs': SOLC,
+  'tests/tacit-chain-client.test.mjs': NODE,
+  'tests/tacit-chain-fee-force.test.mjs': NODE,
+  'tests/tacit-chain-key-record.test.mjs': NODE,
+  'tests/tacit-chain-mempool-restart.test.mjs': NODE,
+  'tests/tacit-chain-merge-send.test.mjs': NODE,
+  'tests/tacit-chain-node-intake.test.mjs': NODE,
+  'tests/tacit-chain-pool-moves.test.mjs': NODE,
+  'tests/tacit-chain-pq-id.test.mjs': NODE,
+  'tests/tacit-chain-shield-ways.test.mjs': NODE,
+  'tests/tacit-chain-wallet.test.mjs': NODE,
+  'tests/tacit-node-limits.test.mjs': NODE,
+  'tests/tacit-node-shield-cap.test.mjs': NODE,
+  'tests/tacit-stealth-withdraw-node.test.mjs': NODE,
+  'tests/tacit-stealth-withdraw-pq-node.test.mjs': NODE,
+}));
+// tests/ suites that another workflow runs: starfish-js.yml, pool-v2.yml, and browser-suites.yml (every suite that names playwright).
+const ELSEWHERE = /^tests\/(starfish-.*|pool-v2-.*|esplora-route|route-api|tacit-chain-reads-route|wallet-prompts)\.test\.mjs$/;
+
 const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt; };
 const has = (name) => process.argv.includes(name);
 const JOBS = Math.max(1, Number(arg('--jobs', Math.min(8, Math.max(2, cpus().length)))));
 const TIMEOUT = Math.max(10, Number(arg('--timeout', 120))) * 1000;
-const OFFLINE = has('--offline');
+const OFFLINE = has('--offline'), DAPP = has('--dapp');
+const [PART, PARTS] = arg('--shard', '1/1').split('/').map(Number);
+if (!(PARTS >= 1 && PART >= 1 && PART <= PARTS)) { console.error('--shard is <part>/<of>'); process.exit(1); }
 // A suite that fails is run once more (a failure that passes on the second go is reported as flaky, not red): the timing-sensitive ones fail on a busy machine and
 // pass on a quiet one, and a gate that cries wolf is one nobody reads. --retries 0 turns it off. A suite that TIMED OUT is not retried: that would double the wait.
 const RETRIES = Math.max(0, Number(arg('--retries', 1)));
@@ -72,22 +111,24 @@ const discovered = DIRS.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f
 // A tests/ suite is in scope when it is the explicit dapp conformance suite or exercises worker, relay, message-watcher
 // or commit-feed source; worker-relay's own suites always are.
 const inScope = async (rel) => {
-  if (rel === DAPP_CONFORMANCE) return true;
-  if (rel.startsWith('worker-relay/')) return true;
+  if (rel === DAPP_CONFORMANCE || rel.startsWith('worker-relay/')) return !DAPP;
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(join(ROOT, rel), 'utf8').catch(() => '');
-  return /worker\/src|worker-relay\/src|discord-watch\/|tools\/commit-feed/.test(src);
+  const relay = /worker\/src|worker-relay\/src|discord-watch\/|tools\/commit-feed/.test(src);
+  return DAPP ? !relay && !ELSEWHERE.test(rel) && !/playwright/.test(src) : relay;
 };
 
 const all = named.length ? named : (await Promise.all(discovered.map(async (r) => ((await inScope(r)) ? r : null)))).filter(Boolean);
-const run = all.filter((r) => !SKIP.has(r)).sort();
-const skipped = all.filter((r) => SKIP.has(r)).sort();
+const skip = DAPP ? DAPP_SKIP : SKIP;
+if (DAPP && !named.length) for (const r of skip.keys()) if (!all.includes(r)) { console.error(`DAPP_SKIP names ${r}, which --dapp does not cover`); process.exit(1); }
+const run = all.filter((r) => !skip.has(r)).sort().filter((_, i) => i % PARTS === PART - 1);
+const skipped = all.filter((r) => skip.has(r)).sort();
 
 if (has('--list')) {
   console.log(`${run.length} suites would run:`);
   for (const r of run) console.log('  ' + r);
   console.log(`\n${skipped.length} skipped:`);
-  for (const r of skipped) console.log(`  ${r}  — ${SKIP.get(r)}`);
+  for (const r of skipped) console.log(`  ${r}  — ${skip.get(r)}`);
   process.exit(0);
 }
 
@@ -107,12 +148,14 @@ const attempt = (rel) => new Promise((done) => {
   p.on('close', (code, signal) => {
     clearTimeout(kill);
     const secs = Math.round((Date.now() - t0) / 1000);
-    done({ rel, secs, ok: code === 0, timedOut: signal === 'SIGKILL', out });
+    // (with --dapp, a suite that says it skipped itself and checked nothing is not a pass)
+    const idle = DAPP && code === 0 && /^\s*(#\s*)?(\S+:\s*)?skip(ped|ping)?\b(?!\s+\d+\s*$)/im.test(out) && !/^\s*#?\s*(ok|✓|✔|pass(ed)?)\b(?!\s+\d+\s*$)(?!\s+\d+ - \S*\.test\.mjs)/im.test(out);
+    done({ rel, secs, ok: code === 0 && !idle, idle, timedOut: signal === 'SIGKILL', out });
   });
 });
 const one = async (rel) => {
   let r = await attempt(rel), tries = 1;
-  while (!r.ok && !r.timedOut && tries <= RETRIES) { const again = await attempt(rel); tries++; r = { ...again, secs: r.secs + again.secs, retried: again.ok }; }
+  while (!r.ok && !r.timedOut && !r.idle && tries <= RETRIES) { const again = await attempt(rel); tries++; r = { ...again, secs: r.secs + again.secs, retried: again.ok }; }
   return r;
 };
 
@@ -125,7 +168,7 @@ await Promise.all(Array.from({ length: Math.min(JOBS, run.length) }, async () =>
     const r = await one(run[i]);
     results.push(r);
     // One line per suite as it lands, so a CI log shows progress rather than a silent wait.
-    console.log(`${r.ok ? (r.retried ? 'ok (retry)' : 'ok  ') : r.timedOut ? 'TIME' : 'FAIL'}  ${String(r.secs).padStart(3)}s  ${r.rel}`);
+    console.log(`${r.ok ? (r.retried ? 'ok (retry)' : 'ok  ') : r.timedOut ? 'TIME' : r.idle ? 'SKIP' : 'FAIL'}  ${String(r.secs).padStart(3)}s  ${r.rel}`);
   }
 }));
 
@@ -133,14 +176,16 @@ const bad = results.filter((r) => !r.ok).sort((a, b) => (a.rel < b.rel ? -1 : 1)
 if (bad.length) {
   console.log(`\n${'='.repeat(70)}\n${bad.length} of ${results.length} suites did not pass:\n`);
   for (const r of bad) {
-    console.log(`── ${r.rel}${r.timedOut ? ` (killed after ${TIMEOUT / 1000}s)` : ''}`);
+    console.log(`── ${r.rel}${r.timedOut ? ` (killed after ${TIMEOUT / 1000}s)` : r.idle ? ' (skipped itself: nothing was checked)' : ''}`);
     const all = r.out.split('\n');
-    const lines = all.filter((l) => /^not ok|error:|AssertionError|Error:|^# (fail|pass)/.test(l.trim()));
+    // (`error: |-` puts its words on the lines after it: those are kept too)
+    const said = new Set(all.flatMap((l, i) => (/^\s*error: [|>]-?\s*$/.test(l) ? all.slice(i + 1, i + 6).map((x, k) => (/^\s+(code|name|stack|expected|actual|operator):/.test(x) ? -1 : i + 1 + k)) : [])));
+    const lines = all.filter((l, i) => said.has(i) || /^not ok|error:|AssertionError|Error:|^# (fail|pass)/.test(l.trim()));
     // A file-level "not ok 1 - /path/to/suite" with `error: 'test failed'` is node reporting that the file failed and
     // says nothing about WHY, so matching those lines alone can hide the cause completely — it did on this gate's first
     // run, where two suites reported only "test failed". When nothing matched names a cause, print the tail instead.
-    const named = lines.some((l) => /AssertionError|Error:(?! 'test failed')|^not ok \d+ - (?!\/)/.test(l.trim()));
-    for (const l of lines.slice(0, 12)) console.log('   ' + l.trim().slice(0, 200));
+    const named = lines.some((l) => /AssertionError|Error:(?! 'test failed')|^not ok \d+ - (?!\S*\.test\.mjs$)/.test(l.trim()));
+    for (const l of lines.slice(0, 40)) console.log('   ' + l.trim().slice(0, 200));
     if (!named) {
       const tail = all.filter((l) => l.trim() && !/^(ok|# (Sub|tests|pass|fail|cancel|skip|todo|dura))/.test(l.trim())).slice(-20);
       console.log('   ── its output (nothing above named a cause):');
