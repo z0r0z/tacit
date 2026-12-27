@@ -1299,7 +1299,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=fa965a01').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=12662227').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1336,7 +1336,8 @@ function psChanged() {
   if (sig !== psSig) { psSig = sig; balances(); } else paintSoon();
 }
 // What swaps on their way are expected to bring of a coin, in value units: counted until the deposit that brings it in is out (from then it is the wallet's own "arriving").
-const psComing = (id) => psRows().reduce((n, r) => (r.to === Number(id) && ['leaving', 'swapping', 'arriving'].includes(r.phase) ? n + (r.est ?? r.quoted / PS_UNIT) : n), 0n);
+// (a deposit the relay made has no row of the wallet's: its swap goes on counting it until the block lands)
+const psComing = (id) => psRows().reduce((n, r) => (r.to !== Number(id) ? n : ['leaving', 'swapping', 'arriving'].includes(r.phase) ? n + (r.est ?? r.quoted / PS_UNIT) : r.byRelay && r.phase === 'landing' ? n + (r.landed ?? r.est ?? r.quoted / PS_UNIT) : n), 0n);
 // What `wei` of a coin at its one-time address comes to in private, in value units: less the relay's tip for bringing it in, as a deposit of the rest shows
 // (null while the fee is unread, 0 when the fees take all of it).
 const psLands = (tip, wei, to) => { const u = (BigInt(wei) - BigInt(tip ?? 0n)) / PS_UNIT; return u > 0n ? depositEstimate(u, psFee(to), false) : 0n; };

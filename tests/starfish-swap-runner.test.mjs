@@ -669,10 +669,9 @@ await check('the coin arrives: the relay is left to bring it in, and the row is 
   const x = aheadWorld();
   await x.tick();
   x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
+  x.relay.answer = { ...x.relay.answer, state: 'ran', in: { state: 'sending', side: 'to' } };
   let r = await x.tick(20_000);
-  assert.equal(r.phase, 'arriving'); assert.equal(x.calls.complete.length, 0);
-  r = await x.tick(60_000);
-  assert.equal(x.calls.complete.length, 0, 'not within the time the relay is left');
+  assert.equal(r.phase, 'arriving'); assert.equal(x.calls.complete.length, 0, 'the relay says it is sending one');
   const amount = x.prepared[1].amount;
   x.relay.answer = madeIn(x, amount);
   x.chain.stage = 'done'; x.chain.got = 0n;
@@ -781,18 +780,16 @@ await check('a report that does not name the deposit is not taken up, and no clo
   assert.equal(y.row().phase, 'landing', 'the pool still holds a deposit this page prepared');
 });
 
-await check('a relay that does not bring it in: the page does, after the time it is left, or at once when the relay gives it up', async () => {
-  for (const gaveUp of [false, true]) {
+await check('an open page brings the coin in itself, at once; only one the relay says it is sending is left to it', async () => {
+  for (const state of [undefined, 'wait', 'unfit', 'none']) {
     const x = aheadWorld();
     await x.tick();
     x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;
-    if (gaveUp) x.relay.answer = { ...x.relay.answer, state: 'ran', in: { state: 'none' } };
+    if (state) x.relay.answer = { ...x.relay.answer, state: 'ran', in: { state } };
     await x.tick(20_000);
-    assert.equal(x.calls.complete.length, gaveUp ? 1 : 0);
-    if (!gaveUp) { await x.tick(3 * 60_000 + 1000); assert.equal(x.calls.complete.length, 1); }
+    assert.equal(x.calls.complete.length, 1, String(state));
     assert.equal(x.row().phase, 'landing');
   }
-  // one that is being sent is waited for longer
   const x = aheadWorld();
   await x.tick();
   x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'arrived'; x.chain.got = 92n * E18 / 100n;

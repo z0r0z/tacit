@@ -77,7 +77,7 @@ const AHEAD_MOVING = [0, -25, 25, -60, 60, -130];
 const AHEAD_SIGN_SECS = 6000n;         // a prepared deposit is good this long past the swap's deadline
 const AHEAD_PAUSE_MS = 250;            // between two proofs, so the page stays usable
 const AHEAD_RETRY_MS = 30_000, AHEAD_TRIES = 4;
-const RELAY_FIRST_MS = 3 * 60e3, RELAY_SENDING_MS = 10 * 60e3;   // how long the relay is left to bring a coin in before the page does
+const RELAY_SENDING_MS = 10 * 60e3;   // how long a completion the relay says it is sending is left to it
 // A deposit the relay made is followed on the pool itself: held until a block takes it (or it is reclaimed to the box). Gone is believed only on two reads a
 // minute apart, and not in its first two minutes: a node a few blocks behind reads a deposit just made as never there.
 const LAND_MS = 20_000, SETTLE_MS = 2 * 60e3, GONE_MS = 60_000, HELD_UP_MS = 3 * 3600e3, DEPS_MAX = 48;
@@ -307,7 +307,7 @@ export function makeSwapRunner(env) {
       // one the pool can no longer take in, or has held for its seven days, can be sent back by anyone: the relay does, and this wallet may
       v.takeBack = !!(on.pastTaking || (on.reclaimAt && now() / 1000 >= on.reclaimAt));
       v.ask = v.takeBack ? 'takeback' : null;
-      v.note = v.takeBack || since > HELD_UP_MS ? 'The deposit that brings it in is held up. It is safe: it can go back to your one-time address, and from there into your balance.' : '';
+      v.note = v.takeBack || since > HELD_UP_MS ? 'The deposit that brings it in is held up. It is safe: if no block takes it, it goes back to your one-time address (after seven days at the latest), and from there into your balance.' : '';
       return;
     }
     if (unread) return;
@@ -326,15 +326,15 @@ export function makeSwapRunner(env) {
     await mark(w, row, { end: back ? 'returned' : 'swapped', endAt: now() });
     v.phase = back ? 'back' : 'done';
   }
-  // A coin is at its one-time address. -> true while the relay is left to bring it in: it holds a prepared deposit for that address, has not given it up,
-  // and has had no longer than it takes. A report that its deposit is mined is taken up here.
+  // A coin is at its one-time address, with this page open: the page brings it in itself, all of it (the relay gives an open page a few minutes before it
+  // does). -> true while it is left to the relay: its deposit is made, or it says it is sending one.
   async function relayBrings(w, row, v, back) {
     if (!row.swap.arrive || row.swap.relayGone) return false;
     const told = await relayIn(row, v), side = back ? 'back' : 'to';
     if (told?.state === 'in' && (told.side || 'to') === side && (await adopt(w, row, v, told, back))) return true;
+    if (told?.state !== 'sending') return false;
     v.arrivedAt ||= now();
-    const holds = v.relay?.holds?.[side] > 0 || told?.state === 'sending';
-    if (!holds || told?.state === 'none' || told?.state === 'unfit' || now() - v.arrivedAt >= (told?.state === 'sending' ? RELAY_SENDING_MS : RELAY_FIRST_MS)) return false;
+    if (now() - v.arrivedAt >= RELAY_SENDING_MS) return false;
     v.note = '';
     return true;
   }
@@ -471,11 +471,11 @@ export function makeSwapRunner(env) {
         escrow: row.escrow, at: madeAt(row), from: m.from, to: m.to,
         units: m.units != null ? BigInt(m.units) : BigInt(row.intent.amount) / UNIT, est: m.est != null ? BigInt(m.est) : null, quoted: BigInt(m.quoted || 0), floor: BigInt(m.floor || 0),
         landed: /^\d+$/.test(String(m.inUnits || '')) ? BigInt(m.inUnits) : null, backLanded: /^\d+$/.test(String(m.backUnits || '')) ? BigInt(m.backUnits) : null,
-        phase: v.phase, why: v.why, note: v.note, ask: v.ask, busy: v.busy, deadline: Number(row.intent.deadline), inId: m.inId || null, backId: m.backId || null, exitId: m.exitId || null,
+        phase: v.phase, why: v.why, note: v.note, byRelay: !!m.byRelay, ask: v.ask, busy: v.busy, deadline: Number(row.intent.deadline), inId: m.inId || null, backId: m.backId || null, exitId: m.exitId || null,
         inAt: Number(m.inAt || m.backAt || 0), endAt: Number(m.endAt || 0), shown: m.shown !== false,
         // whether the relay can bring this one in with the page closed: 'ready' once it holds the prepared deposits, 'making' while they are made ('' where it does not)
         // ('' too while none can be made just now, or the spend that takes the coin out still has to be sent from here: the page is then to be kept open)
-        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done ? (relayHas(v) ? 'ready' : '') : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
+        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done || RELAY_OVER.has(v.relay?.state) ? (relayHas(v) ? 'ready' : '') : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
       };
     }).filter((r) => r.shown).sort((a, b) => a.at - b.at);
   }
