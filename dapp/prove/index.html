@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=52cf2308">
+<link rel="modulepreload" href="/prove/app.js?cb=25d1811b">
 <link rel="modulepreload" href="/relay-route.js?cb=31451bdf">
 <link rel="modulepreload" href="/private-route.js?cb=4385f1c7">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -1267,7 +1267,7 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
   <section class="grp" id="g-advance" aria-labelledby="h-advance" data-card="headers">
     <h2 id="h-advance"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Advance the header relay</h2>
     <div class="panel">
-      <p class="lede">Sends Bitcoin’s block headers to <code>BitcoinLightRelay.advanceTip</code>, which checks each one’s proof of work. Up to 40 headers a transaction, each confirmed in your wallet.</p>
+      <p class="lede">Sends Bitcoin’s block headers to <code>BitcoinLightRelay.advanceTip</code>, which checks each one’s proof of work. Up to 16 headers a transaction, each confirmed in your wallet.</p>
       <div class="plan" id="plan-box"><p><span class="sk" style="--w:30ch"></span></p></div>
       <button class="btn" id="btn-advance" type="button" disabled>Advance the relay</button>
       <ol class="stp" id="strip" hidden></ol>
@@ -1330,6 +1330,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=52cf2308"></script>
+<script type="module" src="/prove/app.js?cb=25d1811b"></script>
 </body>
 </html>

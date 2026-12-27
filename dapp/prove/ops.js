@@ -4,7 +4,7 @@
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=6cf496d9';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
-import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
+import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=225aac47';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
