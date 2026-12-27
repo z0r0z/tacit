@@ -2958,7 +2958,7 @@ async function importIntents(wallet, text) {
   if (added && !intentsWrite(short, rows)) throw new Error('This browser could not keep the restored swaps. Your file is unchanged: try again.');
   return added;
 }
-async function recoverIntents(wallet, { addresses = [] } = {}) {
+async function recoverIntents(wallet, { addresses = [], swapOf = null, only = null } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
   let me = null; try { me = owner(); } catch { /* a recovery-phrase account with no wallet connected: the typed address alone */ }
@@ -2970,10 +2970,13 @@ async function recoverIntents(wallet, { addresses = [] } = {}) {
     if (![intent.to, intent.refund, intent.canceller].some((a) => mine.has(String(a).toLowerCase()))) continue;
     const escrow = `0x${strip(l.topics?.[1] || '').slice(24)}`.toLowerCase();
     if (await escrowFor(intent).catch(() => '') !== escrow) continue;   // an event whose intent is not the one its escrow commits to
-    found.push({ escrow, intent });
+    // (`swapOf`: a private swap of this wallet's is kept as one, so the page's runner takes it up; one already kept is left as it is. `only`: which of them count)
+    const swap = typeof swapOf === 'function' ? swapOf(intent) : null;
+    if (typeof only === 'function' && !(await only({ escrow, intent, swap }))) continue;
+    found.push({ escrow, intent, ...(swap ? { swap } : {}) });
     const had = rows.find((r) => String(r.escrow).toLowerCase() === escrow);
     if (had && had.status === 'done') had.status = 'saved';   // its escrow's balance says whether it is done
-    if (!had) rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: 'Recovered from Ethereum' });
+    if (!had) rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: swap ? `${tokenName(swap.from)} \u2192 ${tokenName(swap.to)}` : 'Recovered from Ethereum', ...(swap ? { swap } : {}) });
   }
   if (found.length && !intentsWrite(short, rows)) throw new Error('This browser could not keep the recovered swaps. They are still on Ethereum: try again.');
   return found;
@@ -3065,6 +3068,9 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     // answers high changes nothing here.
     const low = await chainPool(Number(asset), 'deposit', false), lowTerms = termsFor(Number(asset), low.pool, low.shares);
     let least; try { least = BigInt(lowTerms.paidOut(terms.bought(value, 0n))); } finally { lowTerms.free?.(); }
+    // (an endpoint far below the others would shrink the swap and send the rest round again, for a second set of fees: past the agreement the spend's own reading
+    // is held to, nothing is sent)
+    if (proceeds > least && (proceeds - least) * 10_000n > proceeds * POOL_AGREE_BPS) throw said('Your Ethereum endpoints disagree about the pool. Try again in a minute. Nothing was sent.');
     room = 2n * INTENT_ROOM_UNITS + (proceeds > least ? proceeds - least : 0n);
   }
   const asked = proceeds - room;
@@ -3331,17 +3337,62 @@ export async function swapOutCheck(from, to, wei) {
 /// The call and floor of the intent that swaps `wei` of `from` into `to` and pays it to `box`. Into ETH the route ends in WETH kept by SwapRouter02 and unwrapped to the box in the same multicall;
 /// into a token the route pays the box itself. Out of ETH the call carries the ETH (SwapRouter02 wraps it); out of a token the escrow approves exactly the amount for the call.
 async function swapPlan(from, to, box, wei) {
-  const p = swapPair(from, to), dx = BigInt(wei), { quoted, floor, thin } = await swapOutCheck(from, to, dx);
+  const dx = BigInt(wei), { quoted, floor, thin } = await swapOutCheck(from, to, dx);
   if (quoted <= 0n || floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
   if (thin) throw new Error(`The ${tokenName(Number(from))} to ${tokenName(Number(to))} pools are too thin for this much right now. Try less. Nothing was sent.`);
+  return { calls: [swapCall(from, to, box, dx, floor)], outTokens: [], minOuts: [], swap: { key: `${Number(from)}>${Number(to)}`, quoted, floor } };
+}
+/// The one call of a swap's intent: `dx` of `from` along the pair's route, `floor` the least of `to` it may pay, to `box`. (Also what a swap found again on Ethereum
+/// is checked against, byte for byte: `swapMetaOf`.)
+function swapCall(from, to, box, dx, floor) {
+  const p = swapPair(from, to);
   const path = p.path.padEnd(Math.ceil(p.path.length / 64) * 64, '0');
   const exactInput = (recipient) => `b858183f${word(32)}${word(128)}${addr(recipient)}${word(dx)}${word(floor)}${word(p.path.length / 2)}${path}`;
   const data = Number(to) === 1 ? `0xac9650d8${bytesArrayArg([exactInput(ROUTER_SELF), `49404b7c${word(floor)}${addr(box)}`])}` : `0x${exactInput(box)}`;
-  const call = Number(from) === 1
-    ? { target: SWAP_ROUTER02, value: dx, token: `0x${'00'.repeat(20)}`, amount: 0n, push: false, data }
-    : { target: SWAP_ROUTER02, value: 0n, token: SWAP_TOKEN[Number(from)], amount: dx, push: false, data };
-  return { calls: [call], outTokens: [], minOuts: [], swap: { key: `${Number(from)}>${Number(to)}`, quoted, floor } };
+  return Number(from) === 1
+    ? { target: SWAP_ROUTER02, value: BigInt(dx), token: `0x${'00'.repeat(20)}`, amount: 0n, push: false, data }
+    : { target: SWAP_ROUTER02, value: 0n, token: SWAP_TOKEN[Number(from)], amount: BigInt(dx), push: false, data };
 }
+/// Whether `intent` is a swap of this wallet's own, from the keys alone, and if so its record (`swap`, as `swapPrivate` keeps it). `boxes`: this wallet's swap
+/// addresses, lower case -> { n, asset }. It is one when it pays one slot's box of another coin, refunds that slot's box of the coin that leaves, and its one call
+/// is exactly the call this wallet builds for that pair, amount and floor (the floor is read out of the call, then the call is built again and compared).
+function swapMetaOf(wallet, intent, boxes) {
+  try {
+    const from = Number(BigInt(intent.asset)), pay = boxes.get(String(intent.to).toLowerCase()), back = boxes.get(String(intent.refund).toLowerCase());
+    if (!pay || !back || pay.n !== back.n || back.asset !== from || pay.asset === from || !SWAP_PAIRS[`${from}>${pay.asset}`]) return null;
+    if (intent.calls?.length !== 1 || intent.outTokens?.length || intent.minOuts?.length) return null;
+    const call = intent.calls[0], dx = from === 1 ? BigInt(call.value) : BigInt(call.amount), data = strip(call.data).toLowerCase();
+    if (dx <= 0n || dx + BigInt(intent.bounty) > BigInt(intent.amount)) return null;
+    const at = data.indexOf(word(dx));   // `exactInput` names the amount, then the floor
+    if (at < 0) return null;
+    const floor = BigInt(`0x${data.slice(at + 64, at + 128) || '0'}`);
+    if (floor <= 0n) return null;
+    const built = swapCall(from, pay.asset, intent.to, dx, floor), same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    if (strip(built.data).toLowerCase() !== data || !same(built.target, call.target) || !same(built.token, call.token) || built.value !== BigInt(call.value) || built.amount !== BigInt(call.amount) || call.push) return null;
+    const relay = /^0x0{40}$/i.test(String(intent.canceller || '')) ? null : String(intent.canceller).toLowerCase();
+    const meta = { v: 1, n: pay.n, from, to: pay.asset, toBox: String(intent.to).toLowerCase(), fromBox: String(intent.refund).toLowerCase(), bounty: String(intent.bounty), relay,
+      units: String(BigInt(intent.amount) / UNIT), quoted: String(floor), floor: String(floor), found: true };
+    return swapMetaOk(wallet, meta, intent) ? meta : null;
+  } catch { return null; }
+}
+/// For a browser that kept nothing (another device, cleared storage): this wallet's swaps that are still on their way, found again from Ethereum and the keys
+/// alone. The relay publishes each swap it takes (the router's `Announced`); the ones that pay this wallet's swap addresses are read back, checked against their
+/// escrows and against the call this wallet builds, and kept, so the page's runner takes each from where it stands. -> how many were found that were not kept.
+async function swapRecover(wallet) {
+  const short = wallet.shortAddress();
+  let top = Number(storageGet(swapNextKey(short)) || 0);
+  if (!Number.isSafeInteger(top) || top < 0) top = 0;
+  for (const r of intentsRead(short)) if (Number.isSafeInteger(r.swap?.n)) top = Math.max(top, r.swap.n + 1);
+  const slots = Math.min(0xffff, Math.max(SWAP_RECOVER_SLOTS, top + 32)), boxes = new Map();
+  for (let n = 0; n < slots; n++) for (const a of SWAP_ASSETS) boxes.set(hex(wallet.boxAt(SWAP_BASE + n, a)).toLowerCase(), { n, asset: a });
+  const had = new Set(intentsRead(short).map((r) => String(r.escrow).toLowerCase()));
+  // only swaps still on their way: the escrow holds the exit, or may yet (its time has not run out). One that is over has nothing left to find here: a coin it
+  // left at a one-time address is found by `swapScan`.
+  const live = async ({ escrow, intent, swap }) => !!swap && !had.has(escrow) && ['ready', 'refundable', 'short', 'waiting'].includes((await intentStatus({ escrow, intent, status: 'saved' })).state);
+  const found = await recoverIntents(wallet, { addresses: [...boxes.keys()], swapOf: (intent) => swapMetaOf(wallet, intent, boxes), only: live });
+  return found.length;
+}
+const SWAP_RECOVER_SLOTS = 96;
 /// The three boxes of swap slot `n` and where each stands on Ethereum: what it holds of its coin, and whether it was ever completed or reclaimed (`epoch` above zero).
 async function swapSlotState(wallet, n) {
   const c = configuredContracts(), i = SWAP_BASE + n;
@@ -3364,10 +3415,14 @@ async function swapSlot(wallet) {
   }
   throw new Error('No unused swap address was found. Try again in a moment. Nothing was sent.');
 }
-/// The boxes of this wallet's swap slots that hold a coin now, found from the keys alone (for a browser that kept nothing): slots in order, until three in a row were never used.
-async function swapScan(wallet, { most = 48 } = {}) {
-  const found = [];
-  for (let n = 0, misses = 0; n < most && misses < 3; n++) {
+/// The boxes of this wallet's swap slots that hold a coin now, found from the keys alone (for a browser that kept nothing): slots in order, until eight in a row were
+/// never used (a swap that did not start leaves its slot unused, so a few in a row can sit before one that was), and past every slot this browser knows of.
+async function swapScan(wallet, { most = 1024, gap = 8 } = {}) {
+  const found = [], short = wallet.shortAddress();
+  let top = Number(storageGet(swapNextKey(short)) || 0);
+  if (!Number.isSafeInteger(top) || top < 0) top = 0;
+  for (const r of intentsRead(short)) if (Number.isSafeInteger(r.swap?.n)) top = Math.max(top, r.swap.n + 1);
+  for (let n = 0, misses = 0; n < most && (misses < gap || n < top); n++) {
     const boxes = await swapSlotState(wallet, n);
     for (const b of boxes) if (b.held > 0n) found.push(b);
     misses = boxes.some((b) => b.held > 0n || b.moved) ? 0 : misses + 1;
@@ -3401,10 +3456,14 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
   const keeper = options.keeper || null;
   if (keeper && (!/^0x[0-9a-f]{40}$/i.test(String(keeper.relay || '')) || !/^\d+$/.test(String(keeper.bounty ?? '')))) throw new Error('The relay\'s terms for the swap could not be read. Nothing was sent.');
   const bounty = keeper ? BigInt(keeper.bounty) : 0n;
+  // what the relay asks to run it is held to the wallet's cap on any relay's fee (a twentieth of the amount, or the coin's floor), whatever the relay names
+  if (bounty / UNIT > feeCap(from, BigInt(amount))) throw said(`Running this swap costs ${assetValue(from, bounty / UNIT, 6)} ${tokenName(from)} at this gas price, more than this wallet pays for a swap of this size. Try a larger amount, or wait for gas to come down. Nothing was sent.`);
   const n = await swapSlot(wallet), index = SWAP_BASE + n;
   const toBox = hex(wallet.boxAt(index, to)), fromBox = hex(wallet.boxAt(index, from));
-  // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row)
-  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...(/^\d+$/.test(String(options.est ?? '')) ? { est: String(options.est) } : {}) };
+  // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row. `tip`, `tipBack`: what the relay asked, when the swap was
+  // made, to bring a coin in from its one-time address, the bought one and the one that left: what it asks later is held to these)
+  const num = (k) => (/^\d+$/.test(String(options[k] ?? '')) ? { [k]: String(options[k]) } : {});
+  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack') };
   const r = await exitAndCall(wallet, from, amount, {
     bounty, calls: [], outTokens: [], minOuts: [], to: toBox, refund: fromBox, canceller: keeper ? keeper.relay : undefined, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
     note: `${tokenName(from)} \u2192 ${tokenName(to)}`, room: 'tight', keep: { swap: meta },
@@ -3754,6 +3813,7 @@ function adapter(root) {
     swapPrivate: async (from, amount, to, options = {}) => { const w = await use(); const r = await swapPrivate(w, from, BigInt(amount), to, options); saveCounters(w, w.shortAddress()); return r; },
     swapStatus: async (row) => { await use(); return swapStatus(row); },
     swapScan: async (options = {}) => swapScan(await use(), options),
+    swapRecover: async () => swapRecover(await use()),
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,

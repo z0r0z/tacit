@@ -8,11 +8,15 @@
 //   POST /starfish-move/swap  { intent }        -> { escrow, state, why?, txHash? }   state: waiting, sending, ran, returning, returned
 //   GET  /starfish-move/swap/<escrow>           -> the same
 //
+// Each swap it takes is also published on Ethereum (the router's `announce`, which moves nothing): an escrow cannot be opened without its intent, and the page that
+// made it may lose its copy, so the wallet's keys and Ethereum alone must be enough to find it again (`recoverIntents` in the wallet reads these events).
+//
 // What the key does here: `execute` on the one router, for an exit of ETH, DAI or wstETH whose one call goes to Uniswap's SwapRouter02, only when the call runs
 // now and its bounty is worth the gas; and `refund` on the same router, which pays the intent's own refund address, for an exit it was handed that can no longer
 // run (its deadline has passed, or the exit paid short and the intent names this relay its canceller), at most MAX_FREE of them a day, since nothing pays for
-// those. A run goes out privately only, never to the public mempool: its price floor was fixed when the exit was made. Both go through the relay's own send
-// (server/starfish-move.mjs `own.send`): under the day's gas cap, in the one nonce order. What it holds is kept in `store`, so a restart forgets none.
+// those. A run goes out privately only, never to the public mempool: its price floor was fixed when the exit was made. All go through the relay's own send
+// (server/starfish-move.mjs `own.send`): under a day's gas cap of their own, in the one nonce order. What it holds is kept in `store`, so a restart forgets none,
+// and a swap whose escrow holds its coin is kept until that escrow is empty.
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 import { Refusal } from './starfish-move.mjs';
 import { clientIpFrom } from './harness.mjs';
@@ -33,11 +37,17 @@ const UNIT = 10n ** 10n;
 const MAX_GAS = 900_000n;
 const MAX_RETURN_GAS = 300_000n;
 const AHEAD_SECS = 12n * 3600n;      // the furthest deadline taken (the page plans two hours ahead)
-const KEEP_AFTER_SECS = 2n * 86400n; // held this long past the deadline, then let go (its owner, or anyone, may still return it)
+const KEEP_AFTER_SECS = 2n * 86400n; // one that is over, or whose exit never landed, is held this long past the deadline, then let go
+const KEEP_FUNDED_SECS = 90n * 86400n; // how long the store keeps one whose escrow holds its coin (it is looked at until that escrow is empty)
+const LATE_SECS = 30n * 60n;         // a swap first handed over with less than this to its deadline was not made by the page a moment ago: see `giveBack`
+const EMPTY_MS = 90_000;             // an escrow that held the exit and reads empty is taken as returned only when it still reads so this much later
+const RUN_SECS = 180n;               // how long a run may wait to be included before its nonce is taken back (completions queue behind it)
+export const ANNOUNCE_GAS = 60_000n;        // what publishing an intent takes: the quote is sized with it
+const MAX_ANNOUNCES = 120;           // intents published in a UTC day before their escrow holds anything (one that is funded is always published)
 const PATIENT_MS = 15 * 60e3;        // an exit that has waited this long for cheaper gas is run when its bounty covers half of it: a return would cost as much
 const MAX_HELD = 500;
 const MAX_SENDS = 5;                 // runs tried for one swap
-const MAX_RETURNS = 2;               // returns tried for one swap
+const MAX_RETURNS = 2;               // returns tried for one swap in a UTC day
 const MAX_FREE = 24;                 // returns sent in a UTC day
 const MAX_REVERTS = 3;               // runs mined and reverted in a UTC day before the desk stops running (it still returns)
 const PER_PASS = 40;
@@ -53,7 +63,7 @@ const enc = new TextEncoder();
 const sel = (sig) => bytesToHex(keccak_256(enc.encode(sig))).slice(0, 8);
 const INTENT = '(bytes32,uint256,uint256,(address,uint256,address,uint256,bool,bytes)[],address[],uint256[],address,address,uint64,uint256,address)';
 export const SEL = Object.freeze({
-  execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
+  execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), announce: sel(`announce(${INTENT})`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
   owed: sel('owed(bytes32,address)'), balanceOf: sel('balanceOf(address)'), exactInput: 'b858183f', multicall: 'ac9650d8',
 });
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
@@ -102,7 +112,7 @@ export function encodeIntent(i) {
 /// Where the relay keeps the swaps it holds: the server's key-value driver, or memory (tests).
 export function kvSwapStore(driver, ns = 'starfish-swap') {
   return {
-    async put(job) { await driver.put(ns, job.escrow, Buffer.from(JSON.stringify(job), 'utf8'), { expiresAt: Number(BigInt(job.deadline) + KEEP_AFTER_SECS) * 1000 }); },
+    async put(job) { await driver.put(ns, job.escrow, Buffer.from(JSON.stringify(job), 'utf8'), { expiresAt: Number(BigInt(job.deadline) + (job.funded && !FINAL.has(job.state) ? KEEP_FUNDED_SECS : KEEP_AFTER_SECS)) * 1000 }); },
     async delete(escrow) { await driver.delete(ns, escrow); },
     async all() {
       const out = [];
@@ -144,9 +154,9 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   let loading = null;
   const load = () => (loading ||= store.all().then((rows) => { for (const j of rows) if (!jobs.has(j.escrow)) jobs.set(j.escrow, j); }).catch((e) => { loading = null; throw e; }));
   const save = (job) => store.put(job);
-  // returns sent and runs reverted, by UTC day
-  let day = '', freeSent = 0, reverts = 0;
-  const today = () => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; freeSent = 0; reverts = 0; } };
+  // returns sent, runs reverted and intents published, by UTC day
+  let day = '', freeSent = 0, reverts = 0, announces = 0;
+  const today = () => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; freeSent = 0; reverts = 0; announces = 0; } return day; };
   const running = () => { today(); return reverts < MAX_REVERTS; };
 
   const escrowOf = async (i) => {
@@ -172,15 +182,15 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (!q || now() - q.at > QUOTE_MS) {
       q = { at: now(), p: (async () => {
         const [g, v, bal] = await Promise.all([own.gas(), own.weiPer(BigInt(from)), own.rpc('eth_getBalance', [relay, 'latest'])]);
-        // sized for gas at twice today's base fee: the run is sent when the exit's block has landed, some minutes on
-        const wei = SWAP_GAS[key] * (2n * g.base + g.prio);
+        // sized for gas at twice today's base fee: the run is sent when the exit's block has landed, some minutes on (and the intent is published before that)
+        const wei = (SWAP_GAS[key] + ANNOUNCE_GAS) * (2n * g.base + g.prio);
         return { bounty: ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT, funded: BigInt(bal) >= 2n * wei };
       })() };
       quotes.set(key, q);
       q.p.catch(() => quotes.delete(key));
     }
     const { bounty, funded } = await q.p;
-    return { relay, bounty: String(bounty), ready: funded && own.ready() && running() };
+    return { relay, bounty: String(bounty), ready: funded && own.ready({ aside: true }) && running() };
   }
   // the least a swap out of `asset` is quoted now, whichever coin it buys
   const leastQuote = async (asset) => {
@@ -212,10 +222,34 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       jobs.delete(old.escrow); await store.delete(old.escrow);
     }
     clients.add(client); all.add('all');
-    const job = { escrow, intent: intentOut(i), deadline: String(i.deadline), at: now(), state: 'waiting', why: 'waiting for its block', sends: 0, returns: 0, funded: false };
+    const job = { escrow, intent: intentOut(i), deadline: String(i.deadline), at: now(), state: 'waiting', why: 'waiting for its block', sends: 0, returns: 0, funded: false,
+      ...(i.deadline < secs() + LATE_SECS ? { late: true } : {}) };
     jobs.set(escrow, job);
     try { await save(job); } catch (e) { jobs.delete(escrow); throw e; }
+    publish(job).catch((e) => log(`${escrow}: ${String(e?.message || e).slice(0, 160)}`));   // (not waited for: the page sends its exit on this answer)
     return job;
+  }
+
+  // The intent goes on Ethereum, so its owner's keys find it again with nothing kept: at once while the day's count lasts, and whatever the count once its escrow
+  // holds the exit. Sent like any call of the relay's own; one that did not land is sent again at a later pass. -> true when the relay's one send was asked for
+  async function publish(job) {
+    if (job.announced || FINAL.has(job.state)) return false;
+    if (job.announceId) {
+      const s = own.job(job.announceId);
+      if (s && (s.state === 'queued' || s.state === 'sent')) return true;
+      delete job.announceId;
+      if (s?.state === 'mined') { job.announced = true; await save(job); return false; }
+    }
+    today();
+    if (!job.funded && announces >= MAX_ANNOUNCES) return false;
+    const data = `0x${SEL.announce}${word(32)}${encodeIntent(parseIntent(job.intent))}`;
+    try {
+      const sent = await own.send({ to: CALLS, data, until: secs() + 600n, label: 'swap-announce', aside: true });
+      announces++;
+      job.announceId = sent.id;
+      await save(job);
+    } catch (e) { if (!(e instanceof Refusal)) throw e; }   // busy, or not sending: at a later pass
+    return true;
   }
 
   const done = (job, state, txHash) => { job.state = state; job.why = ''; if (txHash) job.txHash = txHash; return save(job); };
@@ -224,16 +258,21 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     try { then(await own.send(call)); return save(job); }
     catch (e) {
       if (!(e instanceof Refusal)) throw e;
-      if (e.status !== 409) log(`${job.escrow}: ${e.message}`);
-      return undefined;   // the relay is busy or not sending: asked again at the next pass
+      if (e.status === 409) return undefined;   // the relay has other sends in flight: asked again at the next pass
+      log(`${job.escrow}: ${e.message}`);
+      // the relay is not sending (its day's gas is spent, or it is out of ETH): the page is told, so it offers its owner the way to finish it. Anything else: the
+      // call stopped going through between the estimate and the send
+      return stays(job, e.status === 503 ? 'the relay is not sending just now: its owner can, from the page' : 'Ethereum would not run it just now');
     }
   };
 
   // what the escrow holds goes to the intent's own refund address: nothing pays the relay for it, so a day has its count
   async function giveBack(job, i, asset) {
-    if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one: its owner can, from the page');
-    today();
-    if (freeSent >= MAX_FREE) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
+    // (tried again each day: an escrow that holds its coin is never left for good)
+    if (job.returnDay !== today()) { job.returnDay = day; job.returns = 0; }
+    if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one today: its owner can, from the page');
+    // one first handed over at or after its deadline (never by the page, which hands a swap over as it makes it) takes no more than half the day's returns
+    if (freeSent >= (job.late ? MAX_FREE / 2 : MAX_FREE)) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
     const data = `0x${SEL.refund}${word(64)}${addrWord(SWAP_TOKENS[asset])}${encodeIntent(i)}`;
     let est;
     try { est = BigInt(await own.rpc('eth_estimateGas', [{ from: relay, to: CALLS, data }])); }
@@ -261,9 +300,13 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const late = secs() > i.deadline;
     if (total === 0n) {
       if (ran) return done(job, 'ran');
-      // once funded and now empty, with no run: it went back to its refund address
-      return job.funded ? done(job, 'returned') : stays(job, late ? 'its exit has not landed' : 'waiting for its block');
+      if (!job.funded) return stays(job, late ? 'its exit has not landed' : 'waiting for its block');
+      // once funded and now empty, with no run: it went back to its refund address. One read is not taken for it (a node a few blocks behind reads an escrow that
+      // holds its coin as empty): it must still read empty a while later
+      if (!job.emptyAt) { job.emptyAt = now(); return save(job); }
+      return now() - job.emptyAt >= EMPTY_MS ? done(job, 'returned') : undefined;
     }
+    if (job.emptyAt) delete job.emptyAt;
     const whole = total * 2n >= i.amount;   // dust someone sent to the address is not the exit
     if (whole && !job.funded) { job.funded = true; job.fundedAt = now(); await save(job); }
     if (ran) return whole ? giveBack(job, i, asset) : done(job, 'ran');
@@ -287,7 +330,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const worth = i.bounty * v / 10n ** 18n, cost = est * (g.base + g.prio);
     const patient = now() - (job.fundedAt || now()) > PATIENT_MS;
     if (worth < (patient ? cost / 2n : cost)) return stays(job, 'waiting for cheaper gas');
-    const until = secs() + 600n < i.deadline ? secs() + 600n : i.deadline;
+    // (a private send that is not included holds the relay's nonce, and every completion behind it, until `until`: it is kept short, and the run is sent again)
+    const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
     return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       log(`running ${job.escrow}: ${sent.txHash}`);
@@ -300,12 +344,17 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     passing = true;
     try {
       await load();
-      for (const [escrow, j] of jobs) if (secs() > BigInt(j.deadline) + KEEP_AFTER_SECS) { jobs.delete(escrow); await store.delete(escrow); }
+      // let go once over, or never landed, two days past the deadline. One whose escrow holds its coin stays until that escrow is empty
+      for (const [escrow, j] of jobs) if (secs() > BigInt(j.deadline) + KEEP_AFTER_SECS && (FINAL.has(j.state) || !j.funded)) { jobs.delete(escrow); await store.delete(escrow); }
       const todo = [...jobs.values()].filter((j) => !FINAL.has(j.state)).sort((a, b) => (a.seen || 0) - (b.seen || 0)).slice(0, PER_PASS);
       for (const job of todo) {
         job.seen = now();
         try { await look(job); } catch (e) { log(`${job.escrow}: ${String(e?.message || e).slice(0, 160)}`); }
       }
+      // intents not yet on Ethereum: those whose escrow holds the exit first, then the oldest. The relay sends one thing at a time, so the first one that asks
+      // for a send ends the walk; the rest wait for the next pass
+      const unsaid = [...jobs.values()].filter((j) => !j.announced && !FINAL.has(j.state)).sort((a, b) => (b.funded ? 1 : 0) - (a.funded ? 1 : 0) || a.at - b.at);
+      for (const job of unsaid) { try { if (await publish(job)) break; } catch (e) { log(`${job.escrow}: ${String(e?.message || e).slice(0, 160)}`); break; } }
     } catch (e) { log(String(e?.message || e).slice(0, 160)); }
     finally { passing = false; }
   }

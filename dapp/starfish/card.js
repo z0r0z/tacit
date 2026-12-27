@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b4be2a67'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=5a3421b6'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1300,7 +1300,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=bfd51d8e').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=d41e866b').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1496,7 +1496,7 @@ async function psFinish(escrow, act) {
   if (!r || !row || S.busy) return;
   const yes = await askYes(act === 'refund'
     ? 'Take this swap back with your connected wallet?\n\nIts time ran out and the relay has not sent it back. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the sender. The coin still goes to its one-time address, and from there back into your private balance.'
-    : 'Run this swap with your connected wallet?\n\nThe relay has not run it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the one that ran the swap. What it buys still goes to its one-time address, and from there into your private balance.', { ok: act === 'refund' ? 'Take it back' : 'Run it' });
+    : 'Run this swap with your connected wallet?\n\nThe relay has not run it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the one that ran the swap. It goes out in the open, where others can trade around it, so the swap may pay as little as its minimum, never less. What it buys still goes to its one-time address, and from there into your private balance.', { ok: act === 'refund' ? 'Take it back' : 'Run it' });
   if (!yes || S.busy) return;
   S.busy = true; paint();
   try {
@@ -1518,14 +1518,16 @@ async function psDismiss(id) {
 let psFinding = false;
 async function psFind() {
   if (psFinding) return;
-  psFinding = true; say('Looking at this wallet\u2019s one-time swap addresses on Ethereum. This can take a minute.');
+  psFinding = true; say('Looking on Ethereum for this wallet\u2019s swaps and its one-time swap addresses. This can take a minute.');
   try {
-    const r = await psWake(true), found = r ? await r.scan() : [];
+    const r = await psWake(true), { found = [], again = 0 } = r ? await r.scan() : {};
     const list = (rows) => rows.map((x) => `${about(x.held / PS_UNIT)} ${psCoin(x.asset).symbol}`).join(' and ');
     const brought = found.filter((x) => x.brought), left = found.filter((x) => !x.brought);
-    say(!found.length ? 'Nothing from a swap is waiting on Ethereum for this wallet.'
-      : brought.length ? `Found ${list(brought)}. It is on its way into your private balance.${left.length ? ` ${list(left)} is too little to be worth the fee to bring in right now.` : ''}`
-        : left.every((x) => x.small) ? `Found ${list(left)}: too little to be worth the fee to bring in at this gas price. It stays where it is.` : `Found ${list(left)}, but it could not be brought in just now. Try again in a minute.`);
+    // (a swap still on its way, found again from Ethereum: it has its row from here on, and goes on by itself)
+    const going = again ? `Found ${again === 1 ? 'a swap that is' : `${again} swaps that are`} still on the way: ${again === 1 ? 'it goes' : 'they go'} on from here, in your activity. ` : '';
+    say(!found.length ? going || 'Nothing from a swap is waiting on Ethereum for this wallet.'
+      : going + (brought.length ? `Found ${list(brought)}. It is on its way into your private balance.${left.length ? ` ${list(left)} is too little to be worth the fee to bring in right now.` : ''}`
+        : left.every((x) => x.small) ? `Found ${list(left)}: too little to be worth the fee to bring in at this gas price. It stays where it is.` : `Found ${list(left)}, but it could not be brought in just now. Try again in a minute.`));
   } catch (e) { say(plain(e), { bad: true }); }
   finally { psFinding = false; balances(); }
 }
@@ -2050,7 +2052,13 @@ async function go(direct = false) {
     const so = stableOutPick();
     if (swap) {
       // (what the wallet asks before it proves carries the quote the swap is held to: the row's estimate is worked out from that one)
-      swap.tip = S.psQ?.pair === `${id}>${swap.to}` ? S.psQ.tip : 0n;
+      const seen = S.psQ?.pair === `${id}>${swap.to}` && !S.psQ.down ? S.psQ : null;
+      swap.tip = seen ? seen.tip : 0n;
+      // the relay's fee for running it is asked again at the press: one that has doubled since the figures on the page were read is not signed for unseen
+      if (seen?.bounty && swap.keeper.bounty > 2n * BigInt(seen.bounty)) { S.psQ = null; pricePs(); throw new Error('The fee to run this swap went up while you were reading. Nothing was sent: check the new figures and press Swap again.'); }
+      // (the relay's tips for bringing a coin in, as shown: what it asks when the coin arrives is held to these)
+      if (seen?.tip) options.tip = String(seen.tip);
+      if (seen?.tipBack) options.tipBack = String(seen.tipBack);
       options.confirm = (info) => { if (/^\d+$/.test(String(info?.swap?.quoted ?? ''))) swap.quoted = BigInt(info.swap.quoted); return confirmSpend(info); };
       options.keeper = { relay: swap.keeper.relay, bounty: String(swap.keeper.bounty) };
       // the relay takes the swap before the spend is sent: if it refuses, nothing leaves

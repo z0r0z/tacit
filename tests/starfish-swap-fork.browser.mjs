@@ -12,7 +12,7 @@
 // would. For the same reason nothing here sees the last step, the block that takes the deposit in: the row is followed up to "waiting for a block". The Starfish node is
 // answered here with the live node's own fee and state, read once; nothing is posted to it.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/starfish-swap-fork.browser.mjs
-//   ONLY=swap | phone | back   runs one section
+//   ONLY=swap | phone | back | lost   runs one section
 // Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -21,7 +21,7 @@ import http from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
-import { withStarfishSwaps, memSwapStore } from '../server/starfish-swap.mjs';
+import { withStarfishSwaps, memSwapStore, ANNOUNCE_GAS } from '../server/starfish-swap.mjs';
 import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -192,7 +192,7 @@ const lineRows = (page) => page.evaluate(() => Object.fromEntries([...document.q
 const rowOf = (page) => page.evaluate(() => { const li = [...document.querySelectorAll('#sfc-acts > li')].find((x) => String(x.dataset.key).startsWith('ps:')); return li ? { text: li.innerText.replace(/\s+/g, ' ').trim(), step: li.querySelector('ol [aria-current]')?.textContent || '', bar: li.querySelector('.sfc-prog span')?.textContent || '', left: li.querySelector('.sfc-prog em')?.textContent || '', leg: li.querySelector('.sfc-prog')?.dataset.leg || '', done: !!li.querySelector('.sfc-prog[data-done]') } : null; });
 
 // One swap through the tab: `from` → `to` for `amount` (as typed). Answers what moved.
-async function swapThroughTheTab(page, { from, to, amount, name, back = false }) {
+async function swapThroughTheTab(page, { from, to, amount, name, back = false, lost = null }) {
   const relayHad = { from: await bal(from, relay.relay) };
   // 1. the tab: the coin that leaves, the coin to swap into, the amount, and what it comes to
   await page.click('[data-tab="swap"]');
@@ -246,6 +246,9 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false })
   assert.equal(await page.evaluate(() => document.querySelectorAll('#sfc-acts > li').length), await page.evaluate(() => document.querySelectorAll('#sfc-acts > li[data-key^="ps:"]').length), 'the swap is one row');
   await shot(page, `${name}-2-leaving`);
   assert.equal(await bal(to, toBox), 0n); assert.equal(await bal(from, fromBox), 0n);
+
+  // (a browser that loses what it kept while the coin is leaving: see section D)
+  if (lost) await lost({ page, exit, intent });
 
   // 3. the block that lands the exit pays the escrow (played), a few units over what the intent asks, as a rate that rose a little does
   const spare = 4n * 10n ** 10n;
@@ -411,6 +414,46 @@ try {
     });
     assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
     ok(`a swap whose price went past its floor did not run: after its two hours the relay returned ${Number(r.back) / 1e18} ETH for free and the page brought ${Number(r.units) / 1e8} ETH back in by itself`);
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+  }
+
+  if (!ONLY || ONLY === 'lost') {
+    // D. the browser loses everything it kept while the coin is leaving (DAI to wstETH). The relay published the swap on Ethereum when it took it; "Find a swap that
+    // did not arrive" finds it again from that and the wallet's keys alone, and it goes on to its end as if nothing had happened.
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=swap&asset=dai');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Swap to ETH$/);
+    let announceGas = 0n;
+    const r = await swapThroughTheTab(page, {
+      from: 3, to: 4, amount: '1200', name: 'desktop-dai-wsteth-lost',
+      lost: async ({ page, exit }) => {
+        const said = await until('the relay published the swap on Ethereum', async () => (await rpc('eth_getLogs', [{ address: CALLS, fromBlock: '0x' + born.toString(16), toBlock: 'latest', topics: ['0x29802826b60e7aa4419bb439d68eacfa5e2f74bb202d97fd6760f43706669481', '0x' + word(exit.escrow)] }]))[0] || null, 120_000, page);
+        const tx = await rpc('eth_getTransactionByHash', [said.transactionHash]);
+        assert.equal(tx.from.toLowerCase(), relay.relay, 'the relay published it');
+        assert.ok(!tx.input.toLowerCase().includes(USER.slice(2)), 'the connected account is nowhere in what was published');
+        announceGas = BigInt((await rpc('eth_getTransactionReceipt', [said.transactionHash])).gasUsed);
+        assert.ok(announceGas <= ANNOUNCE_GAS, `publishing took ${announceGas} gas, within the ${ANNOUNCE_GAS} the quote allows for it`);
+        // everything the browser kept of the swap is gone
+        const wiped = await page.evaluate(() => { let n = 0; for (const k of Object.keys(localStorage)) if (/^tacit-v2-(intents|swap-next):/.test(k)) { localStorage.removeItem(k); n++; } return n; });
+        assert.ok(wiped >= 1, 'the kept swap was in this browser\'s storage');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await playWallet(page, SHARES);
+        await signIn(page, /^(Deposit|Swap to \w+)$/);
+        await page.click('[data-tab="swap"]');
+        await pause(9000);
+        assert.ok(!(await rowOf(page)), 'nothing is shown: this browser kept nothing of it');
+        await page.click('[data-swap-tool="psfind"]');
+        await until('the swap is found again', async () => /still on the way/.test(await txt(page, '#sfc-say')) || null, 240_000, page);
+        const row = await until('its row is back', async () => rowOf(page), 30_000, page);
+        assert.equal(row.leg, 'leaving'); assert.equal(row.step, 'Leaving');
+        assert.match(row.text, /^Swap [\d,.]+ DAI \u2192 /);
+        await shot(page, 'desktop-dai-wsteth-lost-found');
+      },
+    });
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    ok(`a browser that lost its records found the swap again from Ethereum and the keys (the relay had published it, ${announceGas} gas): 1,200 DAI bought ${Number(r.bought) / 1e18} wstETH and the page brought ${Number(r.units) / 1e8} wstETH in by itself`);
     assert.deepEqual(page.errors, []);
     await ctx.close();
   }
