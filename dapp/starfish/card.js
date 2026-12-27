@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=6ef729ab';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=850bb93c';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=bfbe0f35';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=767f980b'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=52dc5a9b'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -548,8 +548,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=6809988f'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=30a16df5').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=39e6429c'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=16b4abb7').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1299,7 +1299,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=3a9ae2be').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=a25968b4').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1357,7 +1357,7 @@ function pricePs() {
       const [{ swapCheck }, m] = await Promise.all([load(), psLib()]);
       const [keeper, tip, tipBack] = await Promise.all([m.swapQuote(from, to), m.swapTip(to), m.swapTip(from)]);
       // (what reaches the swap: the amount less the pool's 0.1% exit fee, less the relay's fee for running it)
-      Object.assign(next, { bounty: keeper.bounty, tip, tipBack, wei: (n - n / 1000n) * PS_UNIT - keeper.bounty });
+      Object.assign(next, { bounty: keeper.bounty, tip, tipBack, away: keeper.arrive, wei: (n - n / 1000n) * PS_UNIT - keeper.bounty });
       if (next.wei > 0n) Object.assign(next, await swapCheck(from, to, next.wei));
     } catch (e) { next.down = e?.said ? String(e.message).replace(/\s*Nothing was sent\.?$/, '') : 'The swap price could not be read just now. It is asked again in a moment.'; }
     next.at = Date.now();
@@ -1369,7 +1369,8 @@ function pricePs() {
 }
 // too little for the relay to bring in at this gas price, as the bought coin or (if the swap never runs) as the coin that left: it would wait at its one-time address
 const psSmall = (q) => q.quoted <= 5n * q.tip || q.wei <= 5n * q.tipBack;
-const psArrives = (a, b) => ['Arrives in', psWait(), `Nothing more to press. Your ${a.symbol} leaves in the next block, the swap runs on Uniswap, and a block takes your ${b.symbol} in, usually within ${psWithin()}. It goes on by itself while Starfish is open here, and picks up where it was when you come back.`];
+// (`away`: the relay takes the swap's deposit prepared ahead, so the page may be closed once it holds it)
+const psArrives = (a, b, away = false) => ['Arrives in', psWait(), `Nothing more to press. Your ${a.symbol} leaves in the next block, the swap runs on Uniswap, and a block takes your ${b.symbol} in, usually within ${psWithin()}. ${away ? 'Keep Starfish open for about a minute after you start it, while this page gets your deposit ready. After that you can close it.' : 'It goes on by itself while Starfish is open here, and picks up where it was when you come back.'}`];
 // the Swap tab's rows with no amount typed, or no wallet open
 function psIdle(a) {
   const b = psCoin(psTo()), one = dollarsOf(a.key), other = dollarsOf(b.key);
@@ -1396,7 +1397,7 @@ function psLine(n, v, a) {
     // (the swap's own minimum is held on Ethereum; the fee to bring the coin in is taken at the gas price when it arrives, so the figure after it is today's)
     ['At least', least == null ? `${about(q.floor / PS_UNIT)} ${b.symbol}` : `${about(least)} ${b.symbol} at today\u2019s fees`, `The swap itself pays no less than ${about(q.floor / PS_UNIT)} ${b.symbol}, ${slip}% under the price now: room for the price to move while the swap waits for its block. It pays the price at the moment it runs, usually close to the estimate.${least == null ? '' : ` This figure takes off the fee to bring your ${b.symbol} in at today\u2019s gas price: if gas is dearer when it arrives, that fee is larger.`} If the price stays past the minimum for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
     ['Fees', `\u2248 ${feeText(out)} ${a.symbol} + ${feeText(back)} ${b.symbol}`, `To send it out and run the swap, in ${a.symbol}; to bring your ${b.symbol} in, in ${b.symbol}. They follow Ethereum\u2019s gas price. The pool\u2019s 0.1% exit fee and Uniswap\u2019s own fee are already in what you get.`],
-    psArrives(a, b),
+    psArrives(a, b, q.away),
     ...(share >= 5 ? [`The fees are about ${share < 10 ? share.toFixed(1) : Math.round(share)}% of this amount`] : []),
   ];
 }
@@ -1424,7 +1425,7 @@ function psConfirm(info, v) {
   const get = psLands(tip, info.swap.quoted, b.id), least = psLands(tip, info.swap.floor, b.id);
   return [`Swap ${v(info.amount)} to ${b.symbol}`,
     get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol} at today\u2019s fees. The swap itself pays no less than ${c(info.swap.floor)} ${b.symbol}; the fee to bring it in follows Ethereum\u2019s gas price.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
-    `It arrives in ${psWait()}, with nothing more to press. Keep Starfish open, or come back to it later: the swap finishes while this page is open.`,
+    `It arrives in ${psWait()}, with nothing more to press. ${S.psAway ? 'Keep Starfish open for a minute while it gets ready. After that you can close this page.' : 'Keep Starfish open, or come back to it later: the swap finishes while this page is open.'}`,
     '',
     'Ethereum sees a swap of this amount between one-time addresses. No account of yours is in it.',
     `If the price stays past your minimum for two hours, the swap does not run and your ${info.asset} comes back to your private balance, less the fees.`,
@@ -1496,7 +1497,11 @@ function psParts(r) {
   else if (back) notes.push(`The swap did not run: the price stayed past your minimum, or Ethereum would not take it. Your ${a.symbol} is on its way back to your private balance.`);
   // The page is what brings the coin in from its one-time address, the one step no one else can make: until it is made the row says to keep the page (a
   // swap whose page was closed waits there, safe, until the page is opened again), and once it is made, that the page can go.
-  if (!r.note) notes.push(/landing$/.test(r.phase) ? 'You can close this page now. It shows as done here once its block lands.' : `Keep Starfish open, or come back to it later: your ${back ? a.symbol : b.symbol} is brought in while this page is open.`);
+  const coming = back ? a.symbol : b.symbol;
+  if (!r.note) notes.push(/landing$/.test(r.phase) ? 'You can close this page now. It shows as done here once its block lands.'
+    : r.away === 'ready' && !r.busy ? `You can close this page now: the relay brings your ${coming} in when it arrives. If gas spikes, it waits safely until you come back.`
+    : r.away === 'making' ? `Keep Starfish open a moment while this page gets your ${coming} deposit ready${r.of ? ` (${r.made} of ${r.of})` : ''}. Then you can close it.`
+    : `Keep Starfish open, or come back to it later: your ${coming} is brought in while this page is open.`);
   // the last resort, when the relay cannot: the person's own wallet, asked first (`psFinish`)
   if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
   return { head, steps, prog: { leg: { name: r.phase, at: psSince(r), say, held: price || gas || !!r.ask || !!r.note } }, more: notes.map((x) => `<p data-calm>${x}</p>`).join('') };
@@ -1553,12 +1558,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=30a16df5')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=16b4abb7')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=6809988f')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=39e6429c')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -2042,7 +2047,7 @@ async function go(direct = false) {
         else stepTo('Wallet', permit ? `Sign the ${assetOf(S.asset.key).symbol} permit in your wallet` : 'Proved. Getting the transaction ready', permit ? 'Sign in your wallet\u2026' : 'Check your wallet\u2026');
       }
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${psWait()}. Keep Starfish open, or come back to it later.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
+        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${psWait()}. ${S.psAway ? 'Keep Starfish open until the swap below says you can close it.' : 'Keep Starfish open, or come back to it later.'}` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
         if (stableOutPick()) setTimeout(paintSwaps, 800);
         // (a deposit's amount went, and its coins flew, when its transaction went out)
         if (!fl?.sent) { $('sfc-amt').value = ''; if (t === 'deposit') cheer(); }
@@ -2071,7 +2076,8 @@ async function go(direct = false) {
       if (seen?.tip) options.tip = String(seen.tip);
       if (seen?.tipBack) options.tipBack = String(seen.tipBack);
       options.confirm = (info) => { if (/^\d+$/.test(String(info?.swap?.quoted ?? ''))) swap.quoted = BigInt(info.swap.quoted); return confirmSpend(info); };
-      options.keeper = { relay: swap.keeper.relay, bounty: String(swap.keeper.bounty) };
+      options.keeper = { relay: swap.keeper.relay, bounty: String(swap.keeper.bounty), arrive: swap.keeper.arrive };
+      S.psAway = !!swap.keeper.arrive;
       // the relay takes the swap before the spend is sent: if it refuses, nothing leaves
       options.handOver = async ({ intent, escrow, seal }) => { await swap.lib.swapHand(intent, seal); swap.escrow = escrow; };
     }

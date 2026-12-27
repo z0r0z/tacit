@@ -732,7 +732,7 @@ await check('nothing is prepared where the relay takes none, has already run the
   const dear = aheadWorld();
   dear.relay.tip *= 4n;
   await dear.tick(); await dear.tick(6_000);
-  assert.equal(dear.prepared.length, 0); assert.equal(dear.row().away, 'making');
+  assert.equal(dear.prepared.length, 0); assert.equal(dear.row().away, '', 'none can be made just now: the row asks for the page to stay open');
   dear.relay.tip /= 4n;
   await dear.tick(31_000);
   assert.ok(dear.prepared.length > 1, 'once gas is back they are made');

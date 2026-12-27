@@ -10,7 +10,7 @@
 // the swap starts: each is the box's signed `complete` call and its proven spend, for one amount around the quote, and one more for the coin that left. The
 // relay sends the one that fits once the swap has run. When the coin arrives the runner leaves it to the relay for a few minutes, and brings it in itself
 // when the relay has not.
-import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=6809988f';
+import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=39e6429c';
 import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
 
 export const SWAP_COINS = Object.freeze([1, 3, 4]);
@@ -414,7 +414,8 @@ export function makeSwapRunner(env) {
         phase: v.phase, why: v.why, note: v.note, ask: v.ask, busy: v.busy, deadline: Number(row.intent.deadline), inId: m.inId || null, backId: m.backId || null, exitId: m.exitId || null,
         inAt: Number(m.inAt || m.backAt || 0), endAt: Number(m.endAt || 0), shown: m.shown !== false,
         // whether the relay can bring this one in with the page closed: 'ready' once it holds the prepared deposits, 'making' while they are made ('' where it does not)
-        away: !m.arrive || v.aheadOff ? '' : m.ahead?.done && (v.relay?.holds?.to > 0 || v.relay?.in) ? 'ready' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
+        // ('' too while none can be made just now, or the spend that takes the coin out still has to be sent from here: the page is then to be kept open)
+        away: !m.arrive || v.aheadOff || m.unsent === true ? '' : m.ahead?.done && (v.relay?.holds?.to > 0 || v.relay?.in) ? 'ready' : v.aheadWait ? '' : 'making', made: v.aheadMade || 0, of: v.aheadOf || 0,
       };
     }).filter((r) => r.shown).sort((a, b) => a.at - b.at);
   }

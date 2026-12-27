@@ -47,13 +47,20 @@ test('the row counts the block that takes the bought coin in at the leader’s e
   assert.equal(left('landing'), '~17 min');
 });
 
-test('a swap says the page is what brings the coin in, and when the page can go', () => {
+test('a swap says what brings the coin in, and when the page can go', () => {
   // (2026-12-27: a swap of 2.56 ETH ran while its page was closed, and its wstETH waited at its one-time address. "Nothing more to press" had not said to stay.)
   const parts = src.slice(src.indexOf('function psParts('), src.indexOf('async function psFinish('));
   assert.match(parts, /landing\$\/\.test\(r\.phase\) \? 'You can close this page now\./, 'once the deposit is made the row lets the page go');
-  assert.match(parts, /Keep Starfish open, or come back to it later: your \$\{back \? a\.symbol : b\.symbol\} is brought in while this page is open\./);
-  assert.match(src, /with nothing more to press\. Keep Starfish open, or come back to it later: the swap finishes while this page is open\./, 'the question says it before the yes');
-  assert.match(src, /arrives in \$\{psWait\(\)\}\. Keep Starfish open, or come back to it later\.`/, 'and the line after the press');
+  // the page lets the person go before that only once the relay holds the prepared deposits, and not while the page itself is bringing the coin in
+  assert.match(parts, /r\.away === 'ready' && !r\.busy \? `You can close this page now: the relay brings your \$\{coming\} in when it arrives\. If gas spikes, it waits safely until you come back\.`/);
+  assert.match(parts, /r\.away === 'making' \? `Keep Starfish open a moment while this page gets your \$\{coming\} deposit ready/);
+  assert.match(parts, /: `Keep Starfish open, or come back to it later: your \$\{coming\} is brought in while this page is open\.`/);
+  // the question and the line after the press: where the relay cannot bring it in they ask for the page to stay, as before
+  assert.match(src, /S\.psAway \? 'Keep Starfish open for a minute while it gets ready\. After that you can close this page\.' : 'Keep Starfish open, or come back to it later: the swap finishes while this page is open\.'/);
+  assert.match(src, /S\.psAway \? 'Keep Starfish open until the swap below says you can close it\.' : 'Keep Starfish open, or come back to it later\.'/);
+  assert.match(src, /S\.psAway = !!swap\.keeper\.arrive;/, 'as the relay\'s terms at the press say');
+  const run = readFileSync(new URL('../dapp/starfish/wallet/swap.js', import.meta.url), 'utf8');
+  assert.match(run, /away: !m\.arrive \|\| v\.aheadOff \|\| m\.unsent === true \? '' : m\.ahead\?\.done && \(v\.relay\?\.holds\?\.to > 0 \|\| v\.relay\?\.in\) \? 'ready'/, 'ready only once the relay holds them');
 });
 
 test('no fixed wait is left in what the Swap tab says', () => {
