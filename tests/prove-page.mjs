@@ -54,7 +54,7 @@ const CHARGER = () => { const b = new EventTarget(); b.charging = true; window._
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // `more`: the node's other numbers and the checkpoint sit behind summaries, so the scenarios that read them open those first.
 // `busy`: a day whose proofs earned more points (50,000 in the pool, 10,000 on the board) than the day's 300 TAC covers at 0.01 TAC a point.
-async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, asking = 0, boardGpus = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null } = {}) {
+async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, asking = 0, boardGpus = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null, gpu = false } = {}) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' } : { viewport: { width: 1100, height: 900 }, ...(ua ? { userAgent: ua } : {}) });
   const page = await ctx.newPage();
   // The public Nostr relays are the outside world: a page under test must never post its stand-in jobs to them or read other people's, so
@@ -67,6 +67,8 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   // The page reads the relay's API through the private route: dapp/relay-route.js sets the hook with `||=`, and the route itself is tested in private-route.test.mjs. Here the hook is a
   // pass-through that records what it carried, so the stand-in API answers and the page never sends a sealed request to a real forwarder (which would answer with the live board).
   await page.addInitScript(() => { globalThis.__tacitRelayFetch = (u, i) => { (globalThis.__relayed ||= []).push(String(u)); return fetch(u, i); }; });
+  // the browser is the same wherever this runs: no share sheet, and no GPU for the page unless the scenario is about one
+  await page.addInitScript((g) => { delete Navigator.prototype.share; delete Navigator.prototype.canShare; if (!g) Object.defineProperty(Navigator.prototype, 'gpu', { configurable: true, get: () => undefined }); }, gpu);
   if (init) await page.addInitScript(init);
   const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [], dayReads = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -136,10 +138,14 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     if (u.pathname === '/helpdesk/credits') return json(route, { day: Math.floor(Date.now() / 86400000), over: false, miners: busy ? [] : [{ miner: ADDR.toLowerCase(), proofs: 0, points: 37 }] });
     return json(route, {}, 404);
   });
-  await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
+  // season 1's service, closed: the page reads its total once and adds it to what has been paid out
+  await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: false, pocket: { totalWei: '7500000000000000000000', creditedWei: '100000000000000000000', remainingWei: '0' } }));
+  // the ceremony coordinators' heads: open, a few contributions in
+  await page.route(/^https:\/\/tacit-p[12]-(ceremony|wrap|pool)\.onrender\.com\//, (route) => json(route, { index: 12, queue: 1, closed: false, sha256: 'a'.repeat(64) }));
+  await page.route('https://tacit-points-s2.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
   // (registered after the catch-all above: Playwright takes the last route that matches)
   // `days`: a paid day's public record (GET /mine/day/<n>) by its number; a day it has none for is not found (a day is a record only once it is paid)
-  await page.route('https://tacit-points.onrender.com/mine/day/*', (route) => {
+  await page.route('https://tacit-points-s2.onrender.com/mine/day/*', (route) => {
     const u = route.request().url(), n = Number(/\/mine\/day\/(\d+)/.exec(u)?.[1]), rec = days ? days(n) : null;
     dayReads.push(u);
     return rec ? json(route, { day: n, sha256: '0'.repeat(64), record: { v: 1, campaign: 'mine', day: n, ...rec } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not paid yet' });
@@ -150,7 +156,9 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
 }
 const text = (page, s) => page.locator(s).innerText();
 // the page's grinding threads, once their number is what is expected (the browser reports a thread started or ended a moment after the page asks)
-const threads = async (page, ok, ms = 4000) => { const t0 = Date.now(); while (!ok(page.workers().length) && Date.now() - t0 < ms) await page.waitForTimeout(50); return ok(page.workers().length); };
+// (the grinding threads alone: the page's art is drawn by a worker of its own)
+const grinders = (page) => page.workers().filter((w) => w.url().includes('/prove/salt-worker.js'));
+const threads = async (page, ok, ms = 4000) => { const t0 = Date.now(); while (!ok(grinders(page).length) && Date.now() - t0 < ms) await page.waitForTimeout(50); return ok(grinders(page).length); };
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
 
 const browser = await chromium.launch();
@@ -168,7 +176,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#net-join-pay').textContent.includes('TAC'), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#net-join')).replace(/\s+/g, ' ').startsWith('Start proving up to 0.2 TAC a proof'), 'the stage\'s button says what a proof pays', await text(page, '#net-join'));
     await page.waitForFunction(() => document.querySelector('#n-paid').textContent !== '—', null, { timeout: 8000 }).catch(() => {});
-    check((await text(page, '#n-paid')) === '291' && (await page.evaluate(() => document.querySelector('#n-paid').previousElementSibling.textContent)) === 'TAC paid out', 'the stage says how much TAC has been paid out so far', await text(page, '#n-paid'));
+    check((await text(page, '#n-paid')) === '391' && (await page.evaluate(() => document.querySelector('#n-paid').previousElementSibling.textContent)) === 'TAC paid out', 'the stage says how much TAC has been paid out so far, both seasons together', await text(page, '#n-paid'));
     await page.click('#net-join');
     await page.waitForFunction(() => document.querySelector('#desk').getBoundingClientRect().top < innerHeight - 200, null, { timeout: 5000 }).catch(() => {});
     check(await page.evaluate(() => document.activeElement.id === 'addr' && document.querySelector('#desk').getBoundingClientRect().top < innerHeight - 200), 'and takes the reader to the node\'s card, at the address field');
@@ -270,7 +278,7 @@ try {
       check(r.feed.l === r.gpu.l && r.gpu.t - r.feed.b === 18 && r.feed.l > r.node.r, 'the GPU card sits right under the activity, which is beside the node', JSON.stringify([r.feed, r.gpu, r.node]));
       const rv = await page.evaluate(() => { const e = document.querySelector('#review').getBoundingClientRect(); return { l: Math.round(e.left), t: Math.round(e.top) }; });
       check(rv.l === r.gpu.l && rv.t - r.gpu.b === 18, 'and the code-review card right under the GPU card', JSON.stringify([rv, r.gpu]));
-      check(Math.max(...r.rows) < 40, 'a feed row is one line', JSON.stringify(r.rows));
+      check(Math.max(...r.rows) < 70 && Math.max(...r.rows) - Math.min(...r.rows) <= 1, 'a feed row is two lines at most, and every row as tall as the next (the last has no rule under it)', JSON.stringify(r.rows));
     }
     {
       // the shop's deployment is noted in the salts card: the shop named plainly and linked to its page, and the contract linked to its verified source
@@ -585,8 +593,14 @@ try {
     check((await dep.count()) === 1 && (await dep.locator('a.dep').innerText()) === 'Deployed' && (await dep.locator('a.dep').getAttribute('href')) === `https://etherscan.io/address/${DEPLOYED}`
       && (await dep.locator('code').getAttribute('title')) === DEPLOYED && (await dep.locator('code').innerText()).startsWith('0x00000000000a9147'), 'an address with a contract on it says so, with the link to it, and shows the whole address on hover');
     check((await page.locator('#salt-bank li:not(.used) a').count()) === 0, 'the rest carry no link');
+    // beside the other cards the list takes the room its column has, its rows kept together; in one column it is a short list that scrolls
+    const tall = await page.locator('#salt-bank li').evaluateAll((l) => Math.max(...l.map((e) => e.getBoundingClientRect().height)));
+    check(tall < 40, 'a short list is not stretched over the card', String(tall));
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.locator('#salt-bank').evaluate((el) => { el.scrollTop = 1; el.scrollTop = 0; }); await page.waitForTimeout(200);
     const box = await page.locator('#salt-bank').evaluate((el) => ({ over: el.scrollHeight > el.clientHeight, y: getComputedStyle(el).overflowY, tab: el.tabIndex, more: el.classList.contains('more'), h: el.clientHeight, last: el.lastElementChild.getBoundingClientRect().top > el.getBoundingClientRect().bottom }));
     check(box.over && box.y === 'auto' && box.tab === 0 && box.more && box.last && box.h < 160, 'the list scrolls (from the keyboard too), shows the first rows with the rest below, and fades at the foot', JSON.stringify(box));
+    await page.setViewportSize({ width: 1100, height: 900 });
     await page.locator('#salt-bank').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction(() => !document.querySelector('#salt-bank').classList.contains('more') && document.querySelector('#salt-bank').lastElementChild.getBoundingClientRect().bottom <= document.querySelector('#salt-bank').getBoundingClientRect().bottom + 1);
     check(true, 'scrolled to the end, the last address is in view and the fade is gone');
@@ -772,7 +786,7 @@ try {
       'a computer with no prover: the tab is the first step (its button leads), and the setup line is the step after it ("Earn more")', `${await text(page, '#tab-main')} | ${await text(page, '#tab-main-say')}`);
     check((await text(page, '#tab-go')) === 'Enter your address first' && await page.locator('#tab-go').isVisible(), 'tab mining, no address: the button asks for one', await text(page, '#tab-go'));
     await page.click('#tab-go');
-    check(await page.evaluate(() => document.activeElement?.id === 'addr') && page.workers().length === 0, 'and a press takes the reader to the field, starting nothing');
+    check(await page.evaluate(() => document.activeElement?.id === 'addr') && grinders(page).length === 0, 'and a press takes the reader to the field, starting nothing');
     await page.fill('#addr', ADDR);
     await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Mine in this tab');
     check(!(await page.locator('#tab-rows').isVisible()) && (await text(page, '#tab-main')) === 'Start in this tab', 'before it starts there are no numbers, and the node card says Start in this tab', await text(page, '#tab-main'));
@@ -781,7 +795,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Stop mining in this tab' && !document.querySelector('#tab-rows').hidden);
     const cores = await page.evaluate(() => navigator.hardwareConcurrency || 2), want = Math.max(1, Math.floor(cores / 4));
     await page.waitForFunction((n) => document.querySelector('#tab-n').textContent.startsWith(`${n} of `), want);
-    check(await threads(page, (n) => n === want), 'a press starts a quarter of the cores as grinding threads', `${page.workers().length} workers, ${cores} cores`);
+    check(await threads(page, (n) => n === want), 'a press starts a quarter of the cores as grinding threads', `${grinders(page).length} workers, ${cores} cores`);
     if (noGpu) check(!(await page.locator('#tab-gpu-row').isVisible()), 'in a browser with no GPU for the page, no GPU is offered');
     await page.waitForFunction(() => /\d (k|M)\/s$/.test(document.querySelector('#tab-rate').textContent), null, { timeout: 30000 });
     check(true, 'the card shows how fast this tab grinds');
@@ -791,10 +805,10 @@ try {
     if (cores > 2) {
       await page.click('#tab-more');
       await page.waitForFunction((n) => document.querySelector('#tab-n').textContent.startsWith(`${n} of `), want + 1);
-      check(await threads(page, (n) => n === want + 1), 'one more core on a press of +', `${page.workers().length} workers`);
+      check(await threads(page, (n) => n === want + 1), 'one more core on a press of +', `${grinders(page).length} workers`);
       await page.click('#tab-less');
       await page.waitForFunction((n) => document.querySelector('#tab-n').textContent.startsWith(`${n} of `), want);
-      check(await threads(page, (n) => n === want) && (await page.evaluate(() => localStorage.getItem('tacit-prove-tab-threads'))) === String(want), 'and one fewer on −, the choice kept for the next visit', `${page.workers().length} workers`);
+      check(await threads(page, (n) => n === want) && (await page.evaluate(() => localStorage.getItem('tacit-prove-tab-threads'))) === String(want), 'and one fewer on −, the choice kept for the next visit', `${grinders(page).length} workers`);
     }
     // the first send is about 21 s after the start
     const t0 = Date.now(); while (!shares.length && Date.now() - t0 < 40000) await page.waitForTimeout(500);
@@ -808,7 +822,7 @@ try {
     check(/^\d[\d,]* shares? · .* TAC so far$/.test(await text(page, '#tab-today')), 'what the pool counted, and its part of the day\'s points, are shown', await text(page, '#tab-today'));
     await page.click('#tab-go');
     await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Mine in this tab');
-    check(await threads(page, (n) => n === 0) && !(await page.locator('#tab-rows').isVisible()), 'Stop ends the threads and puts the numbers away', `${page.workers().length} workers`);
+    check(await threads(page, (n) => n === 0) && !(await page.locator('#tab-rows').isVisible()), 'Stop ends the threads and puts the numbers away', `${grinders(page).length} workers`);
     check(!errors.length, 'tab mining: no page errors (the threads and the WebAssembly are allowed by the page\'s policy)', errors.join(' | '));
     await page.click('#tab-go');
     await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Stop mining in this tab');
@@ -818,10 +832,10 @@ try {
     const unplug = (charging) => page.evaluate((c) => { window.__battery.charging = c; window.__battery.dispatchEvent(new Event('chargingchange')); }, charging);
     await unplug(false);
     await page.waitForFunction(() => document.querySelector('#tab-rate').textContent === 'Paused on battery' && !document.querySelector('#tab-battery').hidden);
-    check(await threads(page, (n) => n === 0), 'on battery the threads stop, and the card says so and offers to go on', `${page.workers().length} workers`);
+    check(await threads(page, (n) => n === 0), 'on battery the threads stop, and the card says so and offers to go on', `${grinders(page).length} workers`);
     await unplug(true);
     await page.waitForFunction(() => document.querySelector('#tab-battery').hidden && document.querySelector('#tab-rate').textContent !== 'Paused on battery');
-    check(await threads(page, (n) => n >= 1), 'back on the charger they start again', `${page.workers().length} workers`);
+    check(await threads(page, (n) => n >= 1), 'back on the charger they start again', `${grinders(page).length} workers`);
     await unplug(false);
     await page.waitForFunction(() => !document.querySelector('#tab-battery').hidden);
     await page.click('#tab-battery');
@@ -849,7 +863,7 @@ try {
     await held.page.waitForTimeout(100);
     await held.page.click('#tab-go');
     await held.page.waitForFunction(() => document.querySelector('#tab-say').textContent === 'Another tab is mining already.');
-    check(held.page.workers().length === 0 && (await text(held.page, '#tab-go')) === 'Mine in this tab', 'while another tab mines, this one says so and starts nothing');
+    check(grinders(held.page).length === 0 && (await text(held.page, '#tab-go')) === 'Mine in this tab', 'while another tab mines, this one says so and starts nothing');
     await held.page.evaluate(() => window.__letGo());
     await held.page.waitForTimeout(100);
     await held.page.click('#tab-go');
@@ -870,7 +884,7 @@ try {
     await paused.page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Stop mining in this tab');
     local.v.mine = { ...local.v.mine, on: true };
     await paused.page.waitForFunction(() => document.querySelector('#tab-go').hidden, null, { timeout: 8000 });
-    check(await threads(paused.page, (n) => n === 0), 'when the prover starts mining, the tab stops and leaves it to the prover', `${paused.page.workers().length} workers`);
+    check(await threads(paused.page, (n) => n === 0), 'when the prover starts mining, the tab stops and leaves it to the prover', `${grinders(paused.page).length} workers`);
     await paused.ctx.close();
   }
   // the code-review card: no prover, an older prover, the model not yet fetched, and switching it on (the POST it sends, the record shown)
@@ -980,7 +994,7 @@ try {
   {
     const gpuBrowser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=WebGPU', '--use-angle=metal'] });
     try {
-      const { page, ctx, errors, shares } = await open(gpuBrowser, { v: null }, { more: false, minBits: 16, init: CHARGER });
+      const { page, ctx, errors, shares } = await open(gpuBrowser, { v: null }, { more: false, minBits: 16, init: CHARGER, gpu: true });
       await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
       const has = await page.evaluate(async () => !!(await navigator.gpu?.requestAdapter?.({ powerPreference: 'high-performance' })));
       if (!has) console.log('skip - no GPU for WebGPU in this browser: the shader is not run here');
@@ -1025,43 +1039,43 @@ try {
         await page.click('#tab-go');
         await page.waitForFunction(() => !document.querySelector('#tab-gpu-row').hidden && document.querySelector('#tab-gpu-row [data-gpu="half"]').getAttribute('aria-pressed') === 'true');
         const cores = await page.evaluate(() => navigator.hardwareConcurrency || 2), want = Math.max(1, Math.floor(cores / 4));
-        check(await threads(page, (n) => n === want + 1), 'with a GPU the page offers it, at half, and starts one more thread for it', `${page.workers().length} workers`);
+        check(await threads(page, (n) => n === want + 1), 'with a GPU the page offers it, at half, and starts one more thread for it', `${grinders(page).length} workers`);
         await page.waitForFunction(() => / M\/s$/.test(document.querySelector('#tab-rate').textContent), null, { timeout: 40000 });
         check(true, `the tab then grinds millions of salts a second (${await text(page, '#tab-rate')})`);
         const t0 = Date.now(); while (!shares.length && Date.now() - t0 < 40000) await page.waitForTimeout(500);
         const sent = shares[0] || { salts: [] }, bits = sent.salts.map((s) => poolSaltAddress(s).bits);
         check(sent.salts.length === 64 && bits.every((b) => b >= 16) && bits.every((b, i) => i === 0 || b <= bits[i - 1]) && bits[0] >= 20, 'its shares go to the pool, the best 64 first, each one the pool\'s own check counts', JSON.stringify(bits.slice(0, 6)));
         await page.click('#tab-gpu-row [data-gpu="off"]');
-        check(await threads(page, (n) => n === want) && (await page.getAttribute('#tab-gpu-row [data-gpu="off"]', 'aria-pressed')) === 'true', 'Off ends the GPU thread and leaves the cores', `${page.workers().length} workers`);
+        check(await threads(page, (n) => n === want) && (await page.getAttribute('#tab-gpu-row [data-gpu="off"]', 'aria-pressed')) === 'true', 'Off ends the GPU thread and leaves the cores', `${grinders(page).length} workers`);
         await page.click('#tab-gpu-row [data-gpu="full"]');
-        check(await threads(page, (n) => n === want + 1) && (await page.evaluate(() => localStorage.getItem('tacit-prove-tab-gpu'))) === 'full', 'Full starts it again, and the choice is kept', `${page.workers().length} workers`);
+        check(await threads(page, (n) => n === want + 1) && (await page.evaluate(() => localStorage.getItem('tacit-prove-tab-gpu'))) === 'full', 'Full starts it again, and the choice is kept', `${grinders(page).length} workers`);
         await shot(page, 'prove-tabmine-gpu');
         await page.click('#tab-go');
-        check(await threads(page, (n) => n === 0), 'Stop ends every thread, the GPU\'s too', `${page.workers().length} workers`);
+        check(await threads(page, (n) => n === 0), 'Stop ends every thread, the GPU\'s too', `${grinders(page).length} workers`);
         check(!errors.length, 'GPU mining: no page errors', errors.join(' | '));
         // beside tacit-prover: the prover has the cores, the tab adds the GPU alone, for the prover's address
         const local = { v: { mine: { miner: ADDR, on: true, job: null, proved: 0 } } };
-        const beside = await open(gpuBrowser, local, { more: false, minBits: 16, init: CHARGER });
+        const beside = await open(gpuBrowser, local, { more: false, minBits: 16, init: CHARGER, gpu: true });
         await beside.page.waitForFunction(() => document.querySelector('#tab-go').textContent === "Add this computer's GPU" && !document.querySelector('#tab-go').hidden, null, { timeout: 15000 });
         check(!(await beside.page.locator('#tab-main').isVisible()), 'with tacit-prover mining, a browser with a GPU offers to add it', await text(beside.page, '#tab-go'));
         await beside.page.fill('#addr', OTHER);   // another address in the field: the GPU still pays the one the prover pays
         await beside.page.click('#tab-go');
         await beside.page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Stop the GPU in this tab');
-        check(await threads(beside.page, (n) => n === 1) && !(await beside.page.locator('#tab-cores-row').isVisible()) && await beside.page.locator('#tab-gpu-row').isVisible(), 'it starts the GPU thread alone: the cores are the prover\'s', `${beside.page.workers().length} workers`);
+        check(await threads(beside.page, (n) => n === 1) && !(await beside.page.locator('#tab-cores-row').isVisible()) && await beside.page.locator('#tab-gpu-row').isVisible(), 'it starts the GPU thread alone: the cores are the prover\'s', `${grinders(beside.page).length} workers`);
         const bt = Date.now(); while (!beside.shares.length && Date.now() - bt < 40000) await beside.page.waitForTimeout(500);
         check(beside.shares[0]?.miner === ADDR && beside.shares[0]?.client === 'tacit-prove-tab/1+gpu', 'its shares go to the address the prover pays, named as the tab\'s GPU', JSON.stringify({ miner: beside.shares[0]?.miner, client: beside.shares[0]?.client }));
         // one read of the prover with no answer (a busy computer) changes nothing: the tab does not take the cores, or pay the field's address
         const sentBefore = beside.shares.length; local.skip = 1;
         await beside.page.waitForFunction(() => true); while (local.skip > 0) await beside.page.waitForTimeout(200);
         await beside.page.waitForTimeout(3500);
-        check(beside.page.workers().length === 1 && beside.shares.every((b) => b.miner === ADDR) && !(await beside.page.locator('#tab-main').isVisible()), 'a read of the prover that gets no answer changes nothing: the GPU thread alone, still paying the prover\'s address', JSON.stringify({ workers: beside.page.workers().length, miners: [...new Set(beside.shares.map((b) => b.miner))], sends: beside.shares.length - sentBefore }));
+        check(grinders(beside.page).length === 1 && beside.shares.every((b) => b.miner === ADDR) && !(await beside.page.locator('#tab-main').isVisible()), 'a read of the prover that gets no answer changes nothing: the GPU thread alone, still paying the prover\'s address', JSON.stringify({ workers: grinders(beside.page).length, miners: [...new Set(beside.shares.map((b) => b.miner))], sends: beside.shares.length - sentBefore }));
         local.v.mine = { ...local.v.mine, on: false };
-        check(await threads(beside.page, (n) => n === want + 1, 30000) && await beside.page.locator('#tab-cores-row').isVisible(), 'when the prover pauses, the tab takes up the cores too', `${beside.page.workers().length} workers`);
+        check(await threads(beside.page, (n) => n === want + 1, 30000) && await beside.page.locator('#tab-cores-row').isVisible(), 'when the prover pauses, the tab takes up the cores too', `${grinders(beside.page).length} workers`);
         local.v.mine = { ...local.v.mine, on: true };
-        check(await threads(beside.page, (n) => n === 1, 30000), 'and gives them back when it starts again', `${beside.page.workers().length} workers`);
+        check(await threads(beside.page, (n) => n === 1, 30000), 'and gives them back when it starts again', `${grinders(beside.page).length} workers`);
         await beside.page.click('#tab-gpu-row [data-gpu="off"]');
         await beside.page.waitForFunction(() => document.querySelector('#tab-go').textContent === "Add this computer's GPU");
-        check(await threads(beside.page, (n) => n === 0), 'GPU off, beside the prover, stops the tab: there is nothing else for it to do', `${beside.page.workers().length} workers`);
+        check(await threads(beside.page, (n) => n === 0), 'GPU off, beside the prover, stops the tab: there is nothing else for it to do', `${grinders(beside.page).length} workers`);
         check(!beside.errors.length, 'beside the prover: no page errors', beside.errors.join(' | '));
         await beside.ctx.close();
       }
