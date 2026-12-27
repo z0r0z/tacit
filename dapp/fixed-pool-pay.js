@@ -449,6 +449,7 @@ export function attach(env) {
         loadNotes();
         throw e;
       }
+      if (e?.code === 'DEPOSIT_CAP') throw e;      // refused here, before the wallet was asked for anything
       throw new Error(`None of it was deposited. ${env.errText(e)} If your wallet sent it after all, Find shows the notes once it is mined.`);
     }
     writeNotes(env.store, chainId, env.account(), [...readNotes(env.store, chainId, env.account()), ...out.notes.map(metaOf)]);
