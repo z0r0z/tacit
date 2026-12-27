@@ -90,11 +90,12 @@ const ARRIVE_ALL = { max: 4000, ms: 10 * 60e3 };
 const IN_TRIES = 5;                  // completions sent for one swap before it is left to its owner's page
 const RUNG_FAILS = 4;                // times one prepared deposit is found not to go through before it is passed over
 const CLIENT_BYTES_MAX = 16 * 1024 * 1024; // spends held for one caller (a swap's are about a megabyte)
+const RECLAIM_TRY_MS = 10 * 60e3;    // how often the pool is asked whether a deposit no block has taken can go back to its one-time address
 const REPOST_MS = 3 * 60e3;          // how often the spend of a deposit the pool still holds is handed to the node again
 const LAND_CHECK_MS = 60_000;
 const LAND_KEEP_SECS = 30n * 86400n; // how long a spend is kept for a deposit that has not landed (it may be reclaimed after 7 days)
 // what a node says when it cannot take a spend just now: nothing is held against the prepared deposit
-const NODE_BUSY = /less than the|busy|too many|mempool is full|already being spent|already waiting|starting|try again|unavailable/i;
+const NODE_BUSY = /less than the|busy|too many|as many|mempool is full|already being spent|already waiting|starting|try again|unavailable/i;
 const IN_WAIT_MS = 120_000;          // how long before one that could not go now (gas above its tip, the leader's fee above its own) is tried again
 const IN_SOON_MS = 30_000;
 // the key the pool holds a pending deposit by (TacitBlocksV2 `depositKey`)
@@ -118,7 +119,7 @@ const INTENT = '(bytes32,uint256,uint256,(address,uint256,address,uint256,bool,b
 export const SEL = Object.freeze({
   execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), announce: sel(`announce(${INTENT})`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
   owed: sel('owed(bytes32,address)'), balanceOf: sel('balanceOf(address)'), boxImpl: sel('BOX_IMPL()'), exactInput: 'b858183f', multicall: 'ac9650d8',
-  boxOf: sel('boxOf(bytes32,address)'), completeDigest: sel('completeDigest(address,bytes32,uint256,uint256,bytes32,address,uint256,address,uint64)'), pending: sel('pending(bytes32)'),
+  boxOf: sel('boxOf(bytes32,address)'), reclaim: sel('reclaim(bytes32,uint256,uint256,bytes32,address)'), completeDigest: sel('completeDigest(address,bytes32,uint256,uint256,bytes32,address,uint256,address,uint64)'), pending: sel('pending(bytes32)'),
 });
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const addrWord = (a) => String(a).slice(2).toLowerCase().padStart(64, '0');
@@ -324,7 +325,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (i.bounty * 4n < await leastQuote(asset)) throw new Refusal(402, 'the bounty does not cover the gas');
     if (jobs.size >= MAX_HELD) {
       // room is made by letting go the oldest swap that is over, or that never landed: its page hands it over again
-      const [old] = [...jobs.values()].filter((j) => !bringing(j) && (FINAL.has(j.state) || (j.state === 'waiting' && !j.funded))).sort((a, b) => (FINAL.has(a.state) ? 0 : 1) - (FINAL.has(b.state) ? 0 : 1) || a.at - b.at);
+      const [old] = [...jobs.values()].filter((j) => !bringing(j) && (FINAL.has(j.state) || (j.state === 'waiting' && !j.funded))).sort((a, b) => (rungBytesOf(a) ? 1 : 0) - (rungBytesOf(b) ? 1 : 0) || (FINAL.has(a.state) ? 0 : 1) - (FINAL.has(b.state) ? 0 : 1) || a.at - b.at);
       if (!old) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
       await dropRungs(old).catch(() => {});
       jobs.delete(old.escrow); await store.delete(old.escrow);
@@ -483,7 +484,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (!job) throw new Refusal(404, 'no such swap');
     if (job.in?.over) return job;
     if (arrives.full(client) || arrivesAll.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
-    arrives.add(client); arrivesAll.add('all');
+    arrives.add(client);
     const i = parseIntent(job.intent), from = Number(BigInt(i.asset));
     const side = c.refund === i.to ? 'to' : c.refund === i.refund ? 'back' : null, asset = Number(c.asset);
     if (!side || i.to === i.refund || !Object.hasOwn(SWAP_TOKENS, asset) || (side === 'back') !== (asset === from)) throw new Refusal(400, 'the prepared deposit is not of this swap’s boxes');
@@ -500,19 +501,25 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       set = ((job.arrive ||= {})[side] ||= { asset, owner: c.owner, rungs: [] });
     }
     if (set.owner !== c.owner || set.asset !== asset) throw new Refusal(400, 'the prepared deposit is not of this swap’s boxes');
+    // (while one is on its way or made, what was sent is what is followed: nothing handed in replaces it)
+    if (job.in && (job.in.sendId || job.in.state === 'in')) return job;
     const amount = String(c.amount), bytes = (payload.length - 2) / 2;
     const full = () => !set.rungs.some((r) => r.amount === amount) && set.rungs.length >= MAX_RUNGS[side];
     const tooMany = () => new Refusal(429, 'this swap has as many prepared deposits as the relay holds for one');
     if (full()) throw tooMany();
-    // room is made by letting go the prepared deposits of the oldest swap whose exit has not landed (a page that is still open hands them in again)
+    // room: one swap's prepared deposits are never dropped to take another's in, save that a swap whose exit has landed may take the room of ones whose has
+    // not (the newest first). Swaps with nothing landed share two thirds of it, so a flood of them leaves room for those that have.
+    const held = () => [...jobs.values()].filter((j) => !j.funded).reduce((n, j) => n + rungBytesOf(j), 0);
+    if (!job.funded && held() + bytes > rungBytesMax * 2 / 3) throw new Refusal(429, 'the relay holds no more prepared deposits just now');
     for (let over = rungBytes() + bytes - rungBytesMax; over > 0; over = rungBytes() + bytes - rungBytesMax) {
-      const [old] = [...jobs.values()].filter((j) => j !== job && !j.funded && rungBytesOf(j) > 0).sort((a, b) => a.at - b.at);
-      if (!old) throw new Refusal(429, 'the relay holds no more prepared deposits just now');
-      await dropRungs(old); await save(old);
+      const [young] = job.funded ? [...jobs.values()].filter((j) => j !== job && !j.funded && rungBytesOf(j) > 0).sort((a, b) => b.at - a.at) : [];
+      if (!young) throw new Refusal(429, 'the relay holds no more prepared deposits just now');
+      await dropRungs(young); await save(young);
     }
     // the box's own signature, good now: the contract says what digest it signs (which names the box's epoch), and the signer is recovered here
     const digest = await own.call(own.boxes, `0x${SEL.completeDigest}${addrWord(c.owner)}${word(c.asset)}${word(c.shares)}${word(c.amount)}${c.body.slice(2)}${addrWord(c.refund)}${word(c.tip)}${addrWord(c.tipTo)}${word(c.validUntil)}`);
     if (signerOf(digest, data.slice(10 + 11 * 64, 10 + 11 * 64 + 130)) !== c.owner) throw new Refusal(400, 'the prepared deposit is not signed by its box’s key');
+    arrivesAll.add('all');   // (the hand-ins of all callers are counted once their signature holds: unsigned ones cannot use them up)
     const by = bytesToHex(keccak_256(enc.encode(String(client)))).slice(0, 16);
     let mine = 0; for (const j of jobs.values()) for (const sd of ['to', 'back']) for (const r of j.arrive?.[sd]?.rungs || []) if (r.by === by) mine += r.bytes || 0;
     if (mine + bytes > CLIENT_BYTES_MAX) throw new Refusal(429, 'the relay holds as many prepared deposits for one caller as it may');
@@ -537,7 +544,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const side = job.state === 'ran' ? 'to' : 'back', set = job.arrive?.[side];
     // (the other box's are of no use now)
     if (job.arrive?.[side === 'to' ? 'back' : 'to']) { await dropRungs(job, side === 'to' ? 'back' : 'to'); await save(job); }
-    if (!brings || !set || !set.rungs.length) return undefined;
+    if (!brings || !set) return undefined;
+    if (!set.rungs.length) return undefined;
     const st = (job.in ||= { tries: 0 });
     st.side = side;
     const over = async (state, why = '') => { Object.assign(st, { state, why, over: true }); delete st.sendId; await dropRungs(job); return save(job); };
@@ -551,6 +559,17 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       const rung = set.rungs.find((r) => r.amount === st.amount);
       // gone from the pool: a block took it, or it was reclaimed to the box, which then holds it again
       if (!rung || !(await stillHeld(rung))) return over(rung && (await boxHolds(set.asset, box)) >= BigInt(rung.amount) * UNIT ? 'none' : 'in');
+      // no block could take it (the pool's rate passed it), or none has in the seven days: anyone may send it back to the one-time address, and the relay does
+      if (now() >= (st.reclaimAt || (st.at || 0) + RECLAIM_TRY_MS)) {
+        st.reclaimAt = now() + RECLAIM_TRY_MS;
+        const c = decodeComplete(rung.data);
+        // (the send is refused unsent while the pool still takes the deposit)
+        try {
+          const sent = await own.send({ to: CORE, data: `0x${SEL.reclaim}${word(c.asset)}${word(c.shares)}${word(c.amount)}${c.body.slice(2)}${addrWord(c.refund)}`, until: secs() + 600n, label: 'swap-reclaim', aside: true });
+          log(`${job.escrow}: sending back a deposit no block takes: ${sent.txHash}`);
+        } catch (e) { if (!(e instanceof Refusal)) log(`${job.escrow}: reclaim: ${String(e?.message || e).slice(0, 160)}`); }
+        return save(job);
+      }
       if (now() >= (st.repostAt || 0)) {
         st.repostAt = now() + REPOST_MS;
         const payload = await store.getRung(rungKey(job, side, rung.amount));
@@ -592,9 +611,11 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (st.emptyAt) delete st.emptyAt;
     if (st.tries >= IN_TRIES) return over('none', 'the relay could not bring this one in: its owner’s page does');
     const fits = set.rungs.filter((r) => BigInt(r.until) > secs() + 200n && BigInt(r.amount) * UNIT + BigInt(r.tip) <= held);
-    if (!fits.length) return over('none', 'no prepared deposit fits what arrived: its owner’s page brings it in');
+    // (not the end: more may still be handed in, and the pool's rate or the box may change. Its owner's page does not wait on it meanwhile)
+    const unfit = () => { const was = st.state; Object.assign(st, { state: 'unfit', why: '', nextAt: now() + IN_WAIT_MS }); return was === 'unfit' ? undefined : save(job); };
+    if (!fits.length) return unfit();
     const rung = fits.filter((r) => !r.bad && (r.fails || 0) < RUNG_FAILS).sort((a, b) => (a.fails || 0) - (b.fails || 0) || (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1))[0];
-    if (!rung) return over('none', 'the relay could not bring this one in: its owner’s page does');
+    if (!rung) return unfit();
     const payload = await store.getRung(rungKey(job, side, rung.amount));
     if (!payload) { rung.bad = true; return save(job); }
     let nodeSaid = '', wrong = false;
@@ -654,7 +675,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       // prepared deposits whose signatures have all passed are of no more use
       for (const j of jobs.values()) {
         const rungs = ['to', 'back'].flatMap((side) => j.arrive?.[side]?.rungs || []);
-        if (rungs.length && !j.in?.sendId && j.in?.state !== 'in' && rungs.every((r) => BigInt(r.until) <= secs())) { await dropRungs(j); await save(j); }
+        if (rungs.length && !j.in?.sendId && j.in?.state !== 'in' && rungs.every((r) => BigInt(r.until) <= secs())) { await dropRungs(j); if (j.in && !j.in.over) Object.assign(j.in, { state: 'none', over: true }); await save(j); }
       }
       // swaps that are over whose owner handed in prepared deposits: what they paid is brought in
       for (const job of [...jobs.values()].filter((j) => FINAL.has(j.state) && (j.arrive?.to || j.arrive?.back) && !j.in?.over).sort((a, b) => (a.inSeen || 0) - (b.inSeen || 0)).slice(0, PER_PASS)) {

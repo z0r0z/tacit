@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c2be67bc'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=8341bd63'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1299,7 +1299,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=9764a48a').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=fa965a01').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1503,21 +1503,24 @@ function psParts(r) {
     : r.away === 'making' ? `Keep Starfish open a moment while this page gets your ${coming} deposit ready${r.of ? ` (${r.made} of ${r.of})` : ''}. Then you can close it.`
     : `Keep Starfish open, or come back to it later: your ${coming} is brought in while this page is open.`);
   // the last resort, when the relay cannot: the person's own wallet, asked first (`psFinish`)
-  if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
+  if (r.ask === 'takeback') notes.push(`Your connected wallet can send it back now: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="takeback">Send it back with my wallet</button>`);
+  else if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
   return { head, steps, prog: { leg: { name: r.phase, at: psSince(r), say, held: price || gas || !!r.ask || !!r.note } }, more: notes.map((x) => `<p data-calm>${x}</p>`).join('') };
 }
 // The last resort: a swap the relay has not run, or has not sent back after its time, finished from the connected wallet. Asked first: that wallet shows on Ethereum.
 async function psFinish(escrow, act) {
   const r = psOn(), row = r?.rows().find((x) => String(x.escrow).replace(/[^\w]/g, '') === escrow);
   if (!r || !row || S.busy) return;
-  const yes = await askYes(act === 'refund'
+  const yes = await askYes(act === 'takeback'
+    ? 'Send this deposit back with your connected wallet?\n\nNo block has taken it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the sender. The coin goes to its one-time address, and from there back into your private balance.'
+    : act === 'refund'
     ? 'Take this swap back with your connected wallet?\n\nIts time ran out and the relay has not sent it back. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the sender. The coin still goes to its one-time address, and from there back into your private balance.'
-    : 'Run this swap with your connected wallet?\n\nThe relay has not run it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the one that ran the swap. It goes out in the open, where others can trade around it, so the swap may pay as little as its minimum, never less. What it buys still goes to its one-time address, and from there into your private balance.', { ok: act === 'refund' ? 'Take it back' : 'Run it' });
+    : 'Run this swap with your connected wallet?\n\nThe relay has not run it. Your wallet sends one transaction and pays its gas, so its address shows on Ethereum as the one that ran the swap. It goes out in the open, where others can trade around it, so the swap may pay as little as its minimum, never less. What it buys still goes to its one-time address, and from there into your private balance.', { ok: act === 'takeback' ? 'Send it back' : act === 'refund' ? 'Take it back' : 'Run it' });
   if (!yes || S.busy) return;
   S.busy = true; paint();
   try {
     say('Confirm in your wallet.');
-    const done = await r.finish(row.escrow, act === 'refund' ? 'refund' : 'run', () => say('Sent. Waiting for Ethereum to confirm it\u2026'));
+    const done = await r.finish(row.escrow, act === 'takeback' || act === 'refund' ? act : 'run', () => say('Sent. Waiting for Ethereum to confirm it\u2026'));
     say(done?.outcome === 'mined' ? 'Done. It is on its way into your private balance.' : 'Sent. It goes on from here once Ethereum confirms it.');
   } catch (e) { say(plain(e), { bad: true }); }
   finally { S.busy = false; paint(); psKick(); }

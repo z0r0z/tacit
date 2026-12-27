@@ -74,13 +74,13 @@ const RELAY_OVER = new Set(['ran', 'returned']);
 // against each other far less than either does against DAI. What arrives above the amount used is change, brought in by `tidy`.
 const AHEAD_STEADY = [0, -4, 4, -12, -30];
 const AHEAD_MOVING = [0, -25, 25, -60, 60, -130];
-const AHEAD_SIGN_SECS = 3600n;         // a prepared deposit is good this long past the swap's deadline
+const AHEAD_SIGN_SECS = 6000n;         // a prepared deposit is good this long past the swap's deadline
 const AHEAD_PAUSE_MS = 250;            // between two proofs, so the page stays usable
 const AHEAD_RETRY_MS = 30_000, AHEAD_TRIES = 4;
 const RELAY_FIRST_MS = 3 * 60e3, RELAY_SENDING_MS = 10 * 60e3;   // how long the relay is left to bring a coin in before the page does
 // A deposit the relay made is followed on the pool itself: held until a block takes it (or it is reclaimed to the box). Gone is believed only on two reads a
 // minute apart, and not in its first two minutes: a node a few blocks behind reads a deposit just made as never there.
-const LAND_MS = 20_000, SETTLE_MS = 2 * 60e3, GONE_MS = 60_000, HELD_UP_MS = 3 * 3600e3;
+const LAND_MS = 20_000, SETTLE_MS = 2 * 60e3, GONE_MS = 60_000, HELD_UP_MS = 3 * 3600e3, DEPS_MAX = 48;
 const HELD = new Set(['ready', 'arrived', 'returned', 'refundable', 'short']);   // Ethereum holds the swap's coin: it did leave the pool
 
 /// The runner. `env`:
@@ -202,7 +202,9 @@ export function makeSwapRunner(env) {
         const quoted = BigInt(m.quoted || 0), floor = BigInt(m.floor || 0);
         if (quoted <= 0n || floor <= 0n) continue;
         const bps = (m.from === 1 && m.to === 4) || (m.from === 4 && m.to === 1) ? AHEAD_STEADY : AHEAD_MOVING;
-        targets = [...bps.map((b) => quoted * BigInt(10_000 + b) / 10_000n).filter((t) => t > floor), floor];
+        // (the likeliest, then the floor, which fits whatever the swap pays, then the rest)
+        const [first, ...rest] = bps.map((b) => quoted * BigInt(10_000 + b) / 10_000n).filter((t) => t > floor);
+        targets = first === undefined ? [floor] : [first, floor, ...rest];
       }
       const seenAmounts = new Set();
       for (const t of targets) {
@@ -241,6 +243,9 @@ export function makeSwapRunner(env) {
         for (const r of todo) {
           if (w !== env.wallet() || !env.idle()) return;
           const dep = await w.prepareBox(w.swapBase + m.n, r.asset, r.amount, { refund: r.box, tip: r.tip, tipTo: m.relay, validUntil: until });
+          // (kept before it leaves this page, however the hand-over ends: it is by these that the pool is asked what became of the coin)
+          const at = (k) => String(dep.data).slice(10 + 64 * k, 74 + 64 * k);
+          if (String(dep.data).length >= 10 + 64 * 5) await mark(w, row, { deps: [...(row.swap.deps || []), { side: r.back ? 'back' : 'to', shares: String(BigInt(`0x${at(2)}`)), amount: r.amount, body: `0x${at(4)}`, lands: dep.lands }].slice(-DEPS_MAX) });
           const said = await arrive(row.escrow, dep.data, dep.payload);
           v.relay = said; v.relayAt = now();
           made[r.back ? 'back' : 'to'][r.amount] = dep.lands;
@@ -260,7 +265,7 @@ export function makeSwapRunner(env) {
   }
   // the relay's report on bringing this swap's coin in, asked no more often than it is asked about the swap (never handing the swap over)
   async function relayIn(row, v) {
-    if (!row.swap.arrive || !row.swap.relay) return null;
+    if (!row.swap.relay) return null;
     if (now() - v.askAt >= ASK_MS) {
       v.askAt = now();
       const r = await ask(row.escrow);
@@ -272,36 +277,52 @@ export function makeSwapRunner(env) {
   async function adopt(w, row, v, told, back) {
     if (!/^\d+$/.test(String(told.shares || '')) || !/^0x[0-9a-f]{64}$/i.test(String(told.body || '')) || !/^\d+$/.test(String(told.amount || ''))) return false;
     const lands = String(row.swap.ahead?.[back ? 'back' : 'to']?.[told.amount] || ''), id = String(told.txHash || 'relay'), at = Math.min(Number(told.at) || now(), now());
-    await mark(w, row, { ...(back ? { backId: id, backAt: at, backUnits: lands } : { inId: id, inAt: at, inUnits: lands }), byRelay: 1, dep: { shares: String(told.shares), amount: String(told.amount), body: told.body } });
+    await mark(w, row, { ...(back ? { backId: id, backAt: at, backUnits: lands } : { inId: id, inAt: at, inUnits: lands }), byRelay: 1, dep: { side: back ? 'back' : 'to', shares: String(told.shares), amount: String(told.amount), body: told.body, lands } });
     v.note = ''; v.depAt = 0; v.goneAt = 0;
     v.phase = back ? 'back-landing' : 'landing';
     return true;
   }
-  // Where a deposit the relay made stands, asked of the pool. Neither the relay nor a node is taken for it: the row is done only once the pool no longer
-  // holds the deposit and the one-time address does not hold the coin again (one that was reclaimed goes back there, and this page brings it in).
+  // The deposits that could have brought this side's coin in: those this page prepared, and the one the relay named.
+  const depsOf = (m, side) => [...(m.dep && (m.dep.side || side) === side ? [m.dep] : []), ...(m.deps || []).filter((d) => d.side === side && d.body !== m.dep?.body)];
+  // Where the coin the relay (or a page no longer here) took from its one-time address stands, asked of the pool. Neither the relay nor a node is taken for
+  // it: the row is done only once the pool holds none of the deposits it could have made and the one-time address does not hold the coin again (one that
+  // was sent back goes there, and this page brings it in).
   async function follow(w, row, v) {
-    const m = row.swap, back = !m.inId, asset = back ? m.from : m.to;
+    const m = row.swap, back = !m.inId, side = back ? 'back' : 'to', asset = back ? m.from : m.to, box = back ? m.fromBox : m.toBox;
     v.phase = back ? 'back-landing' : 'landing';
+    if (v.takeBack) v.ask = 'takeback';
     if (now() - (v.depAt || 0) < LAND_MS) return;
     v.depAt = now();
-    const on = await w.swapDeposit({ asset, shares: m.dep.shares, amount: m.dep.amount, body: m.dep.body, refund: back ? m.fromBox : m.toBox }).catch(() => null);
-    if (!on) return;
+    const cands = depsOf(m, side);
+    let unread = false, hit = null, on = null;
+    for (const d of cands) {
+      const r = await w.swapDeposit({ asset, shares: d.shares, amount: d.amount, body: d.body, refund: box }).catch(() => null);
+      if (!r) unread = true; else if (r.held) { hit = d; on = r; break; }
+    }
     const since = now() - Number((back ? m.backAt : m.inAt) || 0);
-    if (on.held) {
-      v.goneAt = 0;
-      v.note = on.pastTaking || since > HELD_UP_MS ? 'The deposit that brings it in is held up. It is safe: if no block takes it, it goes back to your one-time address.' : '';
+    if (hit) {
+      v.goneAt = 0; v.held = hit;
+      const units = String(hit.lands || ''), key = back ? 'backUnits' : 'inUnits';
+      if (units && m[key] !== units) await mark(w, row, { [key]: units });
+      // one the pool can no longer take in, or has held for its seven days, can be sent back by anyone: the relay does, and this wallet may
+      v.takeBack = !!(on.pastTaking || (on.reclaimAt && now() / 1000 >= on.reclaimAt));
+      v.ask = v.takeBack ? 'takeback' : null;
+      v.note = v.takeBack || since > HELD_UP_MS ? 'The deposit that brings it in is held up. It is safe: it can go back to your one-time address, and from there into your balance.' : '';
       return;
     }
+    if (unread) return;
+    v.takeBack = false; v.ask = null;
     if (since < SETTLE_MS) return;
     if (!v.goneAt) { v.goneAt = now(); return; }
     if (now() - v.goneAt < GONE_MS) return;
-    const box = (await w.swapSlot(m.n)).find((b) => Number(b.asset) === Number(asset));
-    if (!box) return;
-    if (box.held >= BigInt(m.dep.amount) * UNIT) {
+    const slot = (await w.swapSlot(m.n)).find((b) => Number(b.asset) === Number(asset));
+    if (!slot) return;
+    if (cands.some((d) => slot.held >= BigInt(d.amount) * UNIT)) {
       await mark(w, row, { ...(back ? { backId: '' } : { inId: '' }), byRelay: 0, dep: null, relayGone: 1, tryAt: 0 });
-      v.readAt = 0;
+      v.note = ''; v.readAt = 0;
       return;
     }
+    v.note = '';
     await mark(w, row, { end: back ? 'returned' : 'swapped', endAt: now() });
     v.phase = back ? 'back' : 'done';
   }
@@ -313,7 +334,7 @@ export function makeSwapRunner(env) {
     if (told?.state === 'in' && (told.side || 'to') === side && (await adopt(w, row, v, told, back))) return true;
     v.arrivedAt ||= now();
     const holds = v.relay?.holds?.[side] > 0 || told?.state === 'sending';
-    if (!holds || told?.state === 'none' || now() - v.arrivedAt >= (told?.state === 'sending' ? RELAY_SENDING_MS : RELAY_FIRST_MS)) return false;
+    if (!holds || told?.state === 'none' || told?.state === 'unfit' || now() - v.arrivedAt >= (told?.state === 'sending' ? RELAY_SENDING_MS : RELAY_FIRST_MS)) return false;
     v.note = '';
     return true;
   }
@@ -341,7 +362,7 @@ export function makeSwapRunner(env) {
     const dead = exit ? ['refused', 'failed', 'superseded'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
     // the deposit that brings it back in is out: the wallet's own row says when its block has landed
     const dep = m.inId || m.backId;
-    if (dep && m.byRelay && m.dep) return follow(w, row, v);
+    if (dep && m.byRelay) return follow(w, row, v);
     if (dep) {
       const d = env.rowOf(dep), since = now() - Number(m.inAt || m.backAt || 0);
       const landed = d?.state === 'landed';
@@ -391,6 +412,8 @@ export function makeSwapRunner(env) {
       // (a deposit of the bought coin still on its way is the completion this page did not get to note)
       const near = env.depositNear?.(m.to, madeAt(row)) ?? null;
       if (near != null) { await mark(w, row, { inId: String(near), inAt: now() }); v.phase = 'landing'; return; }
+      // (an emptied address says nothing of the block: with deposits prepared for it, the pool is asked)
+      if (!m.relayGone && depsOf(m, 'to').length) { await mark(w, row, { inId: 'relay', inAt: now(), byRelay: 1 }); v.depAt = 0; v.phase = 'landing'; return; }
       await mark(w, row, { end: 'swapped', endAt: now() });
       v.phase = 'done';
       return;
@@ -398,6 +421,7 @@ export function makeSwapRunner(env) {
     if (used(m.from)) {
       const near = env.depositNear?.(m.from, madeAt(row)) ?? null;
       if (near != null) { await mark(w, row, { backId: String(near), backAt: now() }); v.phase = 'back-landing'; return; }
+      if (!m.relayGone && depsOf(m, 'back').length) { await mark(w, row, { backId: 'relay', backAt: now(), byRelay: 1 }); v.depAt = 0; v.phase = 'back-landing'; return; }
       await mark(w, row, { end: 'returned', endAt: now() });
       v.phase = 'back';
       return;
@@ -432,7 +456,7 @@ export function makeSwapRunner(env) {
   function relayHas(v) {
     const h = v.relay?.holds, told = v.relay?.in?.state;
     if (told === 'sending' || told === 'in') return true;
-    if (told === 'none') return false;
+    if (told === 'none' || told === 'unfit') return false;
     if (v.phase === 'returning' || v.phase === 'back-arriving') return h?.back > 0;
     if (v.phase === 'arriving') return h?.to > 0;
     return h?.to > 0 && h?.back > 0;
@@ -466,7 +490,10 @@ export function makeSwapRunner(env) {
   async function finish(escrow, how, onSent) {
     const w = env.wallet(), row = kept.find((r) => r.escrow === escrow);
     if (!w || !row) throw said('This swap is not kept in this browser. Nothing was sent.');
-    const r = how === 'refund' ? await w.refundIntent(row.intent, SWAP_TOKEN[row.swap.from], onSent) : await w.executeIntent(row.intent, onSent);
+    const v = viewOf(row), back = !row.swap.inId;
+    const r = how === 'takeback' ? await w.swapTakeBack({ asset: back ? row.swap.from : row.swap.to, shares: v.held.shares, amount: v.held.amount, body: v.held.body, refund: back ? row.swap.fromBox : row.swap.toBox })
+      : how === 'refund' ? await w.refundIntent(row.intent, SWAP_TOKEN[row.swap.from], onSent) : await w.executeIntent(row.intent, onSent);
+    if (how === 'takeback') { v.takeBack = false; v.ask = null; v.depAt = 0; }
     viewOf(row).readAt = 0;
     return r;
   }

@@ -4013,6 +4013,8 @@ function adapter(root) {
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
     // whether the pool still holds a deposit the relay made from a swap's one-time address (null when Ethereum cannot say)
     swapDeposit: async ({ asset, shares, amount, body, refund }) => { await use(); return depositOnChain({ asset: word(asset), shares, amount, body, refund }); },
+    // sends one the pool will not take back to its one-time address, from the connected wallet (which pays the gas)
+    swapTakeBack: async ({ asset, shares, amount, body, refund }) => { await use(); return takeBackDeposit({ asset: word(asset), shares, amount, body, refund }); },
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),

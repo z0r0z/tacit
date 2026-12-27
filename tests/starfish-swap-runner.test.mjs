@@ -620,7 +620,8 @@ function aheadWorld(o) {
   const x = world(o);
   Object.assign(x.kept[0].swap, { arrive: 1, tip: String(x.relay.tip), tipBack: String(x.relay.tip) });
   x.prepared = []; x.handed = []; x.arriveFails = null; x.pool = { held: true, pastTaking: false }; x.asked = [];
-  x.w.prepareBox = async (index, asset, amount, opt) => { x.prepared.push({ index, asset, amount, ...opt }); return { data: `0xd${x.prepared.length}`, payload: `0xp${x.prepared.length}`, amount: String(amount), lands: String(BigInt(amount) - 1000n) }; };
+  x.w.prepareBox = async (index, asset, amount, opt) => { x.prepared.push({ index, asset, amount, ...opt }); const k = (v) => BigInt(v).toString(16).padStart(64, '0'), body = x.prepared.length.toString(16).padStart(64, '0');
+    return { data: `0x6cb392d2${k(asset)}${k(1)}${k(BigInt(amount) + 5n)}${k(amount)}${body}${'00'.repeat(32 * 9)}`, payload: `0xp${x.prepared.length}`, amount: String(amount), lands: String(BigInt(amount) - 1000n) }; };
   x.w.swapDeposit = async (q) => { x.asked.push(q); return x.pool; };
   x.env.arrive = async (escrow, data, payload) => {
     if (x.arriveFails) throw x.arriveFails;
@@ -640,14 +641,15 @@ await check('right after the swap starts the deposits are prepared, the likelies
   const x = aheadWorld();
   const r = await x.tick();
   const tip = x.relay.tip * 6n / 5n, quoted = 91n * E18 / 100n, floor = 9n * E18 / 10n, amountOf = (t) => String((t - tip) / UNIT);
-  const want = [...[0, -25, 25, -60, 60, -130].map((b) => quoted * BigInt(10_000 + b) / 10_000n).filter((t) => t > floor), floor].map(amountOf);
+  const [first, ...rest] = [0, -25, 25, -60, 60, -130].map((b) => quoted * BigInt(10_000 + b) / 10_000n).filter((t) => t > floor);
+  const want = [first, floor, ...rest].map(amountOf);
   const to = x.prepared.filter((p) => p.asset === 1), back = x.prepared.filter((p) => p.asset === 3);
   assert.deepEqual(to.map((p) => p.amount), want);
   assert.equal(back.length, 1);
   assert.equal(back[0].amount, String((1500n * E18 - tip) / UNIT));
   for (const p of x.prepared) {
     assert.equal(p.index, BASE); assert.equal(p.tip, tip); assert.equal(p.tipTo, RELAY);
-    assert.equal(p.validUntil, x.kept[0].intent.deadline + 3600n);
+    assert.equal(p.validUntil, x.kept[0].intent.deadline + 6000n);
     assert.equal(p.refund, p.asset === 1 ? x.toBox : x.fromBox);
   }
   assert.equal(x.handed.length, x.prepared.length);
@@ -723,6 +725,43 @@ await check('a deposit the pool gave back to the one-time address is brought in 
   assert.equal(x.calls.complete.length, 1, 'at once: the relay is not waited for again');
 });
 
+await check('a reopened page that hears nothing from the relay asks the pool for the deposits it prepared, and is not done while one is held', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  const n = x.prepared.length;
+  assert.equal(x.kept[0].swap.deps.length, n, 'every one is kept before it is handed over');
+  const mine = x.kept[0].swap.deps[1];
+  x.relay.answer = null;
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'done';
+  x.w.swapDeposit = async (q) => { x.asked.push(q); return { held: q.body === mine.body }; };
+  x.runner = M.makeSwapRunner(x.env); x.row = () => x.runner.rows()[0];
+  let r = await x.tick(6_000);
+  assert.equal(r.phase, 'landing'); assert.equal(x.kept[0].swap.end, undefined);
+  for (let k = 0; k < 4; k++) r = await x.tick(30 * 60_000);
+  assert.equal(r.phase, 'landing');
+  assert.equal(x.kept[0].swap.inUnits, mine.lands, 'what it lands is the held one’s');
+  x.w.swapDeposit = async () => ({ held: false });
+  r = await x.tick(21_000); r = await x.tick(61_000);
+  assert.equal(r.phase, 'done');
+});
+
+await check('a deposit no block can take offers the take-back from the connected wallet', async () => {
+  const x = aheadWorld();
+  await x.tick();
+  const amount = x.prepared[0].amount, took = [];
+  x.relay.answer = madeIn(x, amount);
+  x.rows.get('exit-1').state = 'landed'; x.chain.stage = 'done';
+  x.pool = { held: true, pastTaking: true };
+  x.w.swapTakeBack = async (q) => { took.push(q); return { outcome: 'mined' }; };
+  await x.tick(20_000);
+  let r = await x.tick(21_000);
+  assert.equal(r.ask, 'takeback'); assert.match(r.note, /held up/);
+  r = await x.tick(1000);
+  assert.equal(r.ask, 'takeback', 'between reads too');
+  await x.runner.finish(r.escrow, 'takeback', () => {});
+  assert.deepEqual(took[0], { asset: 1, shares: '777', amount, body: BODY, refund: x.toBox });
+});
+
 await check('a report that does not name the deposit is not taken up, and no close-the-page claim is made without what it needs', async () => {
   const x = aheadWorld();
   await x.tick();
@@ -738,7 +777,8 @@ await check('a report that does not name the deposit is not taken up, and no clo
   y.relay.answer = { state: 'ran', in: { state: 'in', side: 'to', amount: y.prepared[0].amount } };
   y.rows.get('exit-1').state = 'landed'; y.chain.stage = 'done';
   await y.tick(20_000);
-  assert.ok(!y.kept[0].swap.byRelay);
+  assert.equal(y.kept[0].swap.dep, undefined);
+  assert.equal(y.row().phase, 'landing', 'the pool still holds a deposit this page prepared');
 });
 
 await check('a relay that does not bring it in: the page does, after the time it is left, or at once when the relay gives it up', async () => {
