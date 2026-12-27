@@ -29,7 +29,7 @@ const STARFISH_TTL = 24 * 3600;                          // how long such an ord
 const GONE = 'That one is gone: sold, taken off sale, or no longer in the seller\'s wallet.';
 export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the states a Starfish order stays in
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=51bee002'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=a719d4d2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
   loadRoute = () => import('/private-route.js?cb=4385f1c7'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
   loadStarfish = () => import('/shop/cards-starfish.js?cb=cd4ecf23').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
