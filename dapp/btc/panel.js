@@ -184,8 +184,9 @@ export function mountSendPanel({ host, lane, notify = () => {} }) {
       paintTiers();
     } catch (e) { say('yb-form-say', esc(e.message || 'Could not read your coins just now.'), 'err'); }
   }
+  let rvSeq = 0;      // a review still being read when the panel closes is dropped
   function close() {
-    S.open = false; S.review = null; S.max = false; S.busy = false;
+    rvSeq++; S.open = false; S.review = null; S.max = false; S.busy = false;
     $('yb-form').hidden = true; $('yb-rv').hidden = true; $('yb-send').setAttribute('aria-expanded', 'false');
     $('yb-to').value = ''; $('yb-amt').value = '';
     for (const id of ['yb-to-say', 'yb-amt-say', 'yb-form-say', 'yb-rv-say']) say(id, '');
@@ -195,11 +196,14 @@ export function mountSendPanel({ host, lane, notify = () => {} }) {
     if (S.busy) return;
     const to = await checkTo(true), amt = checkAmt(true);
     if (!to || !amt) return;
+    if (!S.open || S.busy) return;
+    const my = ++rvSeq;
     S.busy = true; $('yb-review').disabled = true;
     say('yb-form-say', 'Checking your coins…');
     try {
       await readRates();
       const { coins, heldSats } = await readCoins();
+      if (my !== rvSeq) return;
       S.coins = coins; S.heldSats = heldSats;
       const rate = rateNow();
       if (!rate) throw new Error('Choose a fee.');
@@ -223,8 +227,8 @@ export function mountSendPanel({ host, lane, notify = () => {} }) {
       if (to.address === own()) $('yb-dl').insertAdjacentHTML('beforeend', '<div><dt>Note</dt><dd class="warn">This is your own address.</dd></div>');
       $('yb-form').hidden = true; $('yb-rv').hidden = false; say('yb-rv-say', ''); say('yb-form-say', '');
       $('yb-sign').focus();
-    } catch (e) { say('yb-form-say', esc(e.message || 'Could not plan the send.'), 'err'); }
-    finally { S.busy = false; $('yb-review').disabled = false; }
+    } catch (e) { if (my === rvSeq) say('yb-form-say', esc(e.message || 'Could not plan the send.'), 'err'); }
+    finally { if (my === rvSeq) S.busy = false; $('yb-review').disabled = false; }
   }
 
   async function signAndSend() {
@@ -247,7 +251,7 @@ export function mountSendPanel({ host, lane, notify = () => {} }) {
       lane.refresh?.();
       readStatus();
     } catch (e) {
-      say('yb-rv-say', esc(/broadcast refused/.test(String(e?.message)) ? `The explorers refused it: ${String(e.message).replace(/^broadcast refused:\s*/, '').slice(0, 140)}. Nothing was sent.` : e?.message || 'It could not be sent. Nothing was sent.'), 'err');
+      say('yb-rv-say', esc(e?.unsure ? 'No explorer answered, so it may or may not have gone out. Look for it in your address’s history before you send again.' : /broadcast refused/.test(String(e?.message)) ? `The explorers refused it: ${String(e.message).replace(/^broadcast refused:\s*/, '').slice(0, 140)}. Nothing was sent.` : e?.message || 'It could not be sent. Nothing was sent.'), 'err');
     } finally { S.busy = false; $('yb-sign').disabled = false; $('yb-back').disabled = false; }
   }
 

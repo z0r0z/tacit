@@ -2,7 +2,7 @@ import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '../tab-key.js';
 
 const TACIT_URL = '/tacit.js?cb=a8bac903';
-const SECRET_URL = '/sats/secret.js?cb=001b4440';
+const SECRET_URL = '/sats/secret.js?cb=c2d829e3';
 const ETH_URL = '/sats/eth.js?cb=10eb1231';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
@@ -291,7 +291,7 @@ async function restoreTabKey() {
         window.dispatchEvent(new Event('eip6963:requestProvider'));
         await new Promise((r) => setTimeout(r, 120));
       } finally { window.removeEventListener('eip6963:announceProvider', announced); }
-      const answers = await Promise.all([...providers].map((p) => p.request({ method: 'eth_accounts' }).catch(() => [])));
+      const answers = await Promise.all([...providers].map((p) => Promise.race([p.request({ method: 'eth_accounts' }).catch(() => []), new Promise((r) => setTimeout(r, 4000, []))])));
       if (!answers.some((accounts) => Array.isArray(accounts) && accounts.some((a) => String(a).toLowerCase() === want))) {
         if (answers.some((accounts) => accounts?.length)) tabKeyClear();
         return false;

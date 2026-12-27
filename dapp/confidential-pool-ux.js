@@ -3282,9 +3282,17 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     } else {
       if (!cfg.router) throw new Error('ERC20 invoice payment needs the ConfidentialRouter (not deployed)');
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600);
-      const sig = _router.signErc2612({ token: invoice.underlying, name: invoice.ticker, version: '1', owner: acct.address, value: amount, nonce: 0n, deadline, priv: acct.priv, spender: cfg.router });
+      const meta = assetByTicker[invoice.ticker] || { ticker: invoice.ticker };
+      if (wrapPermitType(meta) !== 'eip2612') throw new Error(`An invoice in ${meta.ticker} cannot be paid from here: the token takes no signed permit. Nothing was sent.`);
+      const permitNonce = await _erc2612Nonce(invoice.underlying, acct.address);
+      const sig = _router.signErc2612({ token: invoice.underlying, name: meta.permitName || meta.ticker, version: meta.permitVersion || '1', owner: acct.address, value: amount, nonce: permitNonce, deadline, priv: acct.priv, spender: cfg.router });
       to = cfg.router; value = 0n;
       calldata = _router.wrapWithPermitCalldata({ token: invoice.underlying, amount, commit: invoice.commit, deadline, v: sig.v, r: sig.r, s: sig.s });
+    }
+    // read first: a payment the contract would refuse is not sent
+    if (broadcast) {
+      try { await rpc('eth_call', [{ from: acct.address, to, value: '0x' + BigInt(value).toString(16), data: calldata }, 'latest']); }
+      catch (e) { throw new Error(`This payment would not go through, so nothing was sent: ${String((e && e.message) || e).slice(0, 160)}`); }
     }
     const nonce = BigInt(await rpc('eth_getTransactionCount', [acct.address, 'pending']));
     const tip = await _priorityTip();

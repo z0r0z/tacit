@@ -447,8 +447,8 @@ function updateTicket() {
   paintWeth();
 }
 function updatePlace() {
-  const P = S.P, v = placeView(), a = ammE18();
   defaults();
+  const P = S.P, v = placeView(), a = ammE18();
   for (const f of ['price', 'from', 'to']) {
     const el = host.querySelector(`[data-f="${f}"]`);
     if (el && document.activeElement !== el && !P.touched[f] && P[f]) el.value = plain(P[f], 18);
@@ -762,7 +762,7 @@ async function unwrap() {
 // ── recipient (private orders) ─────────────────────────────────────────────────
 let recTimer = 0, recSeq = 0;
 function onRecipient(text) {
-  const P = S.P;
+  const P = S.P, seq = ++recSeq;
   P.recip = text; P.rec = null; P.recErr = ''; P.ack = false;
   clearTimeout(recTimer);
   const k = kindOf(text);
@@ -770,7 +770,6 @@ function onRecipient(text) {
   if (k === 'bad') { P.recBusy = false; P.recErr = 'Enter an Ethereum address or a .wei name.'; return updateTicket(); }
   if (k === 'address') { P.recBusy = false; P.rec = { address: text.trim().toLowerCase(), name: null }; return updateTicket(); }
   P.recBusy = true; updateTicket();
-  const seq = ++recSeq;
   recTimer = setTimeout(async () => {
     try { const r = await resolveRecipient(text); if (seq === recSeq) { P.rec = r; P.recErr = ''; } }
     catch (e) { if (seq === recSeq) P.recErr = e.message; }

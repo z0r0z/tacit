@@ -75,7 +75,7 @@ function bondNote(it) {
 function actFoot(it) {
   if (it.kind === 'chain') {
     if (it.recv) return html`<div class="actr-f">Paid to you on the Tacit chain${it.height ? html`, first seen in block <span class="num">${it.height}</span>` : ', still landing'}. All of them are listed under TAC, Receive.</div>`;
-    return it.status === 'settled' ? html`<div class="actr-f">Landed on the Tacit chain${it.end ? html` in ${clock(it.end - it.at)}` : ''}${it.height ? html`, block <span class="num">${it.height}</span>` : ''}, posted to Ethereum</div>${/^Withdraw/.test(it.label || '') && chainOwed() > 0n ? html`<div class="actr-f"><b>${fmt(chainOwed(), 18, 4)} TAC is waiting for you on Ethereum.</b> <a href="/#card=shield:tac:wallet">Withdraw it</a> to send it to your wallet.</div>` : ''}`
+    return it.status === 'settled' ? html`<div class="actr-f">Landed on the Tacit chain${it.end ? html` in ${clock(it.end - it.at)}` : ''}${it.height ? html`, block <span class="num">${it.height}</span>` : ''}, posted to Ethereum</div>${/^Withdraw/.test(it.label || '') && chainOwed() > 0n ? html`<div class="actr-f"><b>${fmt(chainOwed(), 18, 4)} TAC is waiting for you on Ethereum.</b> <a href="/#card=shield:ctac:wallet">Withdraw it</a> to send it to your wallet.</div>` : ''}`
       : it.status === 'pending' ? html`<div class="actr-f">The leader has it. It lands in the next block, usually within a minute.</div>`
       : html`<div class="actr-f${it.status === 'failed' && !actStale(it) ? ' err' : ''}">${it.err || 'This page was closed before it landed. If it did not, it is kept and goes on by itself.'}</div>`;
   }
@@ -1391,7 +1391,7 @@ function renderDevice(el) {
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);
   const syncFailed = (e) => { DEV.err = e; rerender('eth'); sayErr($('#d-status'), e); };
-  wireSub(el, 'chain', pickPool);
+  wireSub(el, 'chain', pickDevPool);
   wireSub(el, 'dev', (m) => { DEV.mode = m; keep($('#sheet-eth'), render.eth); });
   if ((!W || DEV.bal == null) && !DEV.err) deviceSync().then(() => rerender('eth')).catch(syncFailed);
   if (!DEV.self && c?.keeper) keeperRead(c.keeper).then(() => { if (!DEV.self && keeperDown(c.keeper) && !(DEV.mode === 'out' && c.chainId === 1 && DEV.dest !== 'addr' && DEV.dest !== 'v1')) { DEV.self = true; rerender('eth'); } });
@@ -1631,7 +1631,7 @@ function renderDevice(el) {
   }
 }
 const devPools = () => [...DEVICE_CHAINS.filter((x) => x.chainId === 1 || x.chainId === DEV.chain.chainId || (S.key && (devBal(x.chainId, S.key.pubHex) ?? 0n) > 0n)).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]), ...TOKEN_POOLS.map((p) => [p.slug, p.name])];
-function pickPool(id) {
+function pickDevPool(id) {
   const p = TOKEN_POOLS.find((x) => x.slug === id), was = DEV.tok;
   if (p) DEV.tok = p; else setDeviceChain(DEVICE_CHAINS.find((x) => String(x.chainId) === id));
   if ((was?.slug || '') !== (p?.slug || '')) for (const i of $$('#d-form input')) i.value = '';
@@ -1655,7 +1655,7 @@ function renderTokenPool(el) {
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);
   const syncFailed = (e) => { TK.err = e; rerender('eth'); sayErr($('#d-status'), e); };
-  wireSub(el, 'chain', pickPool);
+  wireSub(el, 'chain', pickDevPool);
   wireSub(el, 'dev', (m) => { DEV.mode = m; keep($('#sheet-eth'), render.eth); });
   if ((!W || TK.bal == null) && !TK.err) tokenSync().then(() => rerender('eth')).catch(syncFailed);
   if (!TK.self && t?.keeper) keeperRead(t.keeper).then(() => { if (!TK.self && keeperDown(t.keeper)) { TK.self = true; rerender('eth'); } });
@@ -1983,23 +1983,27 @@ function btcSendForm(f, status, b) {
     } catch (e) { sayErr(status, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e); }
   });
 }
-const BNOTES = { pub: null, at: 0, loading: null, bridged: null, stranded: null, err: null, pick: {} };
+const BNOTES = { pub: null, at: 0, loading: null, bridged: null, stranded: null, err: null, unread: 0, pick: {} };
 function loadBridgedHere(force = false) {
   const pub = S.key?.pubHex;
   if (!pub) return Promise.resolve();
-  if (BNOTES.loading) return BNOTES.loading;
+  if (BNOTES.loading) return BNOTES.loadingPub === pub ? BNOTES.loading : BNOTES.loading.catch(() => {}).then(() => loadBridgedHere(force));
   if (!force && BNOTES.pub === pub && Date.now() - BNOTES.at < 60e3) return Promise.resolve();
+  if (BNOTES.pub !== pub) Object.assign(BNOTES, { pub, at: 0, bridged: null, stranded: null, err: null, unread: 0, pick: {} });
+  BNOTES.loadingPub = pub;
   return (BNOTES.loading = withKey(async (t) => {
     const sofar = [];
+    let unread = 0;
     const read = await Promise.all(BTC_NOTE_ASSETS.filter((a) => a !== CHAIN_ASSETS.cbtc).map((a) => t.bridgedNotes(a.id).then((r) => {
       const got = r.notes.map((n) => ({ ...n, aid: a.id }));
+      unread += r.unread || 0;
       if (got.length && S.key?.pubHex === pub && !(BNOTES.pub === pub && BNOTES.at)) { sofar.push(...got); Object.assign(BNOTES, { pub, bridged: [...sofar] }); if (BTC.mode === 'notes') rerender('btc'); }
       return got;
     })));
     try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=95a634df')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
     const stranded = (await t.strandedSwapSats?.().catch(() => null)) || null;
-    return { notes: read.flat(), stranded };
-  }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v.notes, stranded: v.stranded, err: null }); },
+    return { notes: read.flat(), stranded, unread };
+  }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v.notes, stranded: v.stranded, unread: v.unread, err: null }); },
     (e) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), err: e }); }).finally(() => { BNOTES.loading = null; }));
 }
 const noteKey = (n) => `${n.txid}:${n.vout}`;
@@ -2036,8 +2040,8 @@ function btcNotes(f, status, b) {
     ${BNOTES.loading && mine && !BNOTES.at && bridged.length ? html`<p class="note">Reading the rest…</p>` : ''}
     ${bridged.length ? html`<div class="blk"><div class="lbl sep"><span>Bridged to Bitcoin</span></div>
       <p class="note">These sit at your Taproot address. Move one to your Bitcoin address to send, split, combine or trade it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
-      ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv bn-row">${bnIco(n.aid)}<span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? (n.pending ? ' · waiting for 3 Bitcoin confirmations' : '') : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null && !n.pending ? '' : 'disabled'}>Move</button></div>`; })}</div>`
-      : mine && BNOTES.err ? html`<p class="note">Could not read the notes bridged to Bitcoin. <button class="link" type="button" id="bn-re">Try again</button></p>` : ''}
+      ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv bn-row">${bnIco(n.aid)}<span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? (n.pending ? ' · waiting for 3 Bitcoin confirmations' : '') : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null && !n.pending ? '' : 'disabled'}>Move</button></div>`; })}</div>` : ''}
+    ${mine && (BNOTES.err || BNOTES.unread) ? html`<p class="note">Could not read ${BNOTES.err && !bridged.length ? 'the' : 'all of the'} notes bridged to Bitcoin. <button class="link" type="button" id="bn-re">Try again</button></p>` : ''}
     ${BTC_POOL_LISTED && (toks.length || bridged.length) ? html`<p class="note">TAC and tETH on Bitcoin can also go into the <button class="link" type="button" data-btcpool>tETH / TAC pool</button>: swap in it, or add liquidity.</p>` : ''}
     ${toks.length && !satsFor(ASSET_SEND_SATS) ? html`<p class="note warn">Sending, splitting or combining these needs about ${Number(ASSET_SEND_SATS).toLocaleString('en-US')} sats at your Bitcoin address for its fee. Add some from Receive.</p>` : ''}`);
   $$('[data-bnpick]', f).forEach((x) => x.onchange = () => { BNOTES.pick[x.dataset.bnpick] = x.value; rerender('btc'); });
@@ -2456,7 +2460,8 @@ async function weiPrice(label) {
     { to: WNS, data: '1bf1fffb' + id },
     { to: WNS, data: '6352211e' + id },
   ]);
-  return { id, available: !!avail && wordAt(avail, 0) === 1n, price: (fee ? wordAt(fee, 0) : 0n) + (prem ? wordAt(prem, 0) : 0n), owner: owner ? '0x' + strip(owner).slice(24, 64) : null };
+  if (!avail) throw new Error('That name could not be read just now. Try again in a moment.');      // (unread is not taken)
+  return { id, available: wordAt(avail, 0) === 1n, price: (fee ? wordAt(fee, 0) : 0n) + (prem ? wordAt(prem, 0) : 0n), owner: owner ? '0x' + strip(owner).slice(24, 64) : null };
 }
 function weiForm(f, status) {
   if (!S.key) { mount(f, html`<p class="note">Open your Tacit wallet to register a name people can pay privately.</p>`); return; }
@@ -2625,10 +2630,11 @@ async function claimRewards(run, tell, status) {
   const have = () => freeNotes(P.scan?.notes).some((x) => rid && String(x.asset).toLowerCase() === rid) || wtacHere() > 0n;
   if (!owed.length && !have()) throw new Error(earned.length ? 'What your positions have earned is not yet worth turning into TAC: the unwrap costs more than it returns. It keeps growing; Claim rewards takes it once it is.' : 'Nothing to claim yet.');
   const n = owed.length + 1;
+  const notes = () => freeNotes(P.scan?.notes).filter((x) => rid && String(x.asset).toLowerCase() === rid), had = new Set(notes().map(kNote)), pub0 = wtacHere();
   for (const [i, pos] of owed.entries()) await stepHarvest(run, samePos(pos), stepOf(tell, i + 1, n), status);
-  const seen = () => freeNotes(P.scan?.notes).some((x) => rid && String(x.asset).toLowerCase() === rid);
-  for (let i = 0; owed.length && !seen() && !(wtacHere() > 0n) && i < 6; i++) { await sleep(5000); await scanIfNew().catch(() => {}); }
-  if (owed.length && !seen() && !(wtacHere() > 0n)) throw new Error('Harvested. The rewards are not showing yet: press Turn into TAC in a minute.');
+  const fresh = () => notes().filter((x) => !had.has(kNote(x))).length, here = () => fresh() >= owed.length || wtacHere() > pub0;
+  for (let i = 0; owed.length && !here() && i < 6; i++) { await sleep(5000); await scanIfNew().catch(() => {}); }
+  if (owed.length && !notes().length && !(wtacHere() > 0n)) throw new Error('Harvested. The rewards are not showing yet: press Turn into TAC in a minute.');
   return stepRedeem(run, stepOf(tell, n, n), status);
 }
 const LPS = { pid: null, to: '', part: 'all' };
@@ -3238,7 +3244,7 @@ function farmJoin(el, p, status, has) {
   if (!bA && tethComing()) comingPoll('farm');
   zapsRead();
   const comingNote = html`${zapCallout(pid)}${!bA && tethComing() ? html`<div class="callout" data-coming><span>${COMING_TETH} The farm opens with your amount once it lands.</span></div>` : ''}${P.scan.partial ? html`<p class="note err">Part of your private balance could not be read, so a side may show as none. <button class="link" type="button" data-retry="farm">Read it again</button></p>` : ''}`;
-  const getB = { tac: ['tac', 'Shield TAC'], cusd: ['borrow', 'Borrow cUSD'], cbtc: ['borrow', 'Mint cBTC'] }[kB] || ['tac', `Get private ${other}`];
+  const getB = { tac: ['tac', 'Shield TAC'], cusd: ['card=swap:ether:cusd:private', 'Buy cUSD'], cbtc: ['borrow', 'Mint cBTC'] }[kB] || ['tac', `Get private ${other}`];
   const goGet = (b) => { if (running('farm')) return; const wrap = b.dataset.joinGet === 'private', label = pairName(p.pair); FARM.back = wrap ? { link: `farm/private-${pid}`, label: `farm it in ${label}`, at: Date.now() } : { pid, label, at: Date.now() }; if (wrap) hxDraft({ mode: 'wrap', all: true }); $('#sheet-farm').close(); openLink(b.dataset.joinGet); };
   FARM.jm ||= {};
   const mode = FARM.jm[pid] || (bA && bB ? 'pair' : bA ? 'a' : bB ? 'b' : 'eth');

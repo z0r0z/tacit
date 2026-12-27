@@ -263,9 +263,10 @@ function wireTokenPicker() {
   async function choose(v) {
     const addr = norm(v), my = ++seq;
     say.textContent = 'Reading the token…';
-    let tk = null;
-    try { tk = await readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), addr }); } catch { }
+    let tk = null, down = false;
+    try { tk = await readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']).catch((e) => { down = true; throw e; }), addr }); } catch { down = true; }
     if (my !== seq) return;
+    if (!tk && down) return bad('That token could not be read just now. Try again in a moment.');
     if (!tk) return bad('That address is not an ERC-20 token on Ethereum. Check it and paste it again.');
     use(tk);
   }
@@ -439,7 +440,7 @@ function mineSay(text, front = false) {
   el.hidden = !text;
   el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=42c941d3').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=710b9350').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });

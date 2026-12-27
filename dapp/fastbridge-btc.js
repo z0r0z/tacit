@@ -308,15 +308,15 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
         throw new Error(`broadcast refused: ${said.slice(0, 160)}`);
       }
     }
-    let took = false, last = 'no explorer answered';
+    let took = false, last = 'no explorer answered', unsure = false;
     for (const b of list) {
       try {
         const r = await fetchImpl(b + '/tx', { method: 'POST', body: hex, headers: { 'content-type': 'text/plain' }, signal: AbortSignal.timeout(timeoutMs) });
         const text = (await r.text()).trim();
         if (r.ok || KNOWN.test(text)) { took = true; break; } else last = text.slice(0, 160);
-      } catch (e) { last = String((e && e.message) || e).slice(0, 160); }
+      } catch (e) { unsure = true; last = String((e && e.message) || e).slice(0, 160); }      // (no answer is not a refusal: it may have taken it)
     }
-    if (!took) throw new Error(`broadcast refused: ${last}`);
+    if (!took) throw Object.assign(new Error(`broadcast refused: ${last}`), { unsure });
   }
   // the commit first, then the reveal, which is asked again while the commit spreads (a sats transaction has no commit: it is the reveal alone)
   async function broadcast(pair) {

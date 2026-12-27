@@ -73,18 +73,18 @@ const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : 
 
 // The sections of the app, always in the header: home, what you hold, TAC, what there is to claim, and Starfish. A wide header names them, a
 // narrower one shows their glyphs, and on a phone four are the bar at the foot of the window (its fifth entry is the More page). Swapping, the pools,
-// bridging, borrowing and paying are the front page's own card now (z, 12-24): no section of their own here, and the bridge and borrowing are in the menu (SUBS).
+// bridging and paying are the front page's own card now (z, 12-24): no section of their own here, and the bridge is in the menu (SUBS).
 // DeFi, Pay and Bridge stay views of the front page (its card, TAC's page and its sheets, each cut to the one thing), reached from the card; TAC is everything that is
 // TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
-// notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
+// notes on Bitcoin; Rewards is a page of its own. Borrowing is off for now (z, 12-27): /vault/ stays for loans already open, and nothing links to it as a way to borrow. The menu holds the pages no section is, in three named groups: the holder's own
 // (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
 // the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
 // entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
 // counts and nothing else.
 const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
 const SUBS = {
-  // no MAIN entry is keyed `defi` (z, 12-24), so it draws no panel: its last two are the menu's first on a phone (REST)
-  defi: [['swap', '/#/defi/swap', 'Swap'], ['pools', '/farm/', 'Pools'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow']],
+  // no MAIN entry is keyed `defi` (z, 12-24), so it draws no panel: its last one is the menu's first on a phone (REST)
+  defi: [['swap', '/#/defi/swap', 'Swap'], ['pools', '/farm/', 'Pools'], ['chains', '/#/chains', 'Bridge']],
 };
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [

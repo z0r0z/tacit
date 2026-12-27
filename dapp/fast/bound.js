@@ -58,9 +58,10 @@ export function mountBound({ root, keyS, open, refreshMs = 60000 }) {
 
   async function refresh() {
     if (!S.sess) return;
+    const sess = S.sess;
     try {
-      const [notes, bal] = await Promise.all([S.sess.bound(), S.sess.balance()]);
-      if (S.sess) { S.notes = notes; S.bal = bal; }
+      const [notes, bal] = await Promise.all([sess.bound(), sess.balance()]);
+      if (S.sess === sess) { S.notes = notes; S.bal = bal; }
     } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); }
     paint();
   }
@@ -68,6 +69,7 @@ export function mountBound({ root, keyS, open, refreshMs = 60000 }) {
   async function load() {
     if (S.sess || S.loading || !keyS.unlocked) return;
     const pub = keyS.key.pubHex;
+    let failed = false;
     S.loading = true; paint();
     try {
       const sess = await open();
@@ -76,7 +78,10 @@ export function mountBound({ root, keyS, open, refreshMs = 60000 }) {
       await refresh();
       clearInterval(S.timer);
       S.timer = setInterval(refresh, refreshMs);
-    } catch (e) { S.sess = null; note(String((e && e.message) || e).slice(0, 160), true); } finally { S.loading = false; paint(); }
+    } catch (e) { S.sess = null; failed = true; note(String((e && e.message) || e).slice(0, 160), true); } finally {
+      S.loading = false; paint();
+      if (keyS.unlocked && !S.sess && root.open && (!failed || keyS.key.pubHex !== pub)) load();      // the key was changed, or locked and opened again, while it was read
+    }
   }
 
   async function bind() {

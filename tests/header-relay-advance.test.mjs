@@ -95,11 +95,11 @@ let n = 0; const ok = (s) => { console.log('  ok -', s); n++; };
   ok('a single header decodes back to a well-formed advanceTip(bytes) call');
 
   const batches = await advance.buildBatches({ from: 1, to: 85 });
-  assert.strictEqual(batches.length, 3); // 40 + 40 + 5
-  assert.deepStrictEqual(batches.map((b) => b.count), [40, 40, 5]);
+  assert.strictEqual(batches.length, 6); // five of 16, then 5
+  assert.deepStrictEqual(batches.map((b) => b.count), [16, 16, 16, 16, 16, 5]);
   assert.strictEqual(batches[0].from, 1);
-  assert.strictEqual(batches[2].to, 85);
-  ok('a backlog splits into batches of at most 40 headers');
+  assert.strictEqual(batches[5].to, 85);
+  ok('a backlog splits into batches of at most 16 headers');
 }
 
 // ── estimateGas(): a real RPC estimate with margin, never a hardcoded formula ───────────────────────────────────

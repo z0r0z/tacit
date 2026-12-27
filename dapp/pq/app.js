@@ -341,21 +341,24 @@ async function rotSeal() {
   }
 }
 async function rotFinish() {
-  const r = S.rot?.plan;
+  const r = S.rot?.plan, who = S.account;
   if (S.busy || !r) return;
   S.busy = true; paint();
   try {
     await ensureChain();
     const data = C.encRotate(r);
     // If this reverts, nothing is sent and the secret stays private.
-    await rpc('eth_call', [{ from: S.account, to: REGISTRY, data }, 'latest']);
+    await rpc('eth_call', [{ from: who, to: REGISTRY, data }, 'latest']);
+    if (S.account !== who || S.rot?.plan !== r) return;
     say(OUT.make, 'Confirm the transaction in your wallet…');
     const hash = await send(data);
+    if (S.account !== who || S.rot?.plan !== r) return;
     S.tx = hash;
     say(OUT.make, h('span', {}, 'Changing… ', scan(`tx/${hash}`, 'view')));
     const nonce = S.entry.nonce;
     for (const end = Date.now() + 30 * 60e3; Date.now() < end; await sleep(4000)) {
-      const e = await readEntry(S.account).catch(() => null);
+      const e = await readEntry(who).catch(() => null);
+      if (S.account !== who || S.rot?.plan !== r) return;
       if (e && e.nonce > nonce) {
         S.entry = e;
         forget();

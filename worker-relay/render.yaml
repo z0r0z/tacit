@@ -152,9 +152,9 @@ services:
       - key: HEADER_RELAY_LEAD
         value: "110"
       - key: HEADER_RELAY_MAX_BATCH
-        value: "20"
+        value: "16"
       - key: HEADER_RELAY_MIN_BATCH
-        value: "20"
+        value: "16"
       - key: HEADER_RELAY_MAX_STALE_BLOCKS
         value: "144"
       - key: HEADER_MAX_GAS_GWEI

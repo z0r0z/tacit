@@ -33,7 +33,7 @@ class El {
   insertAdjacentHTML(_, h) { this.innerHTML += h; }
   querySelector(sel) { const m = /\.relay\[data-id="(\d+)"\] \[data-k="(\w+)"\]/.exec(sel); return m ? { value: this.fields.get(`${m[1]}:${m[2]}`) ?? '' } : null; }
 }
-async function page({ entries, account = ME, allowance = 0n, balance = 10_000n * E18, minStake = 1000n * E18, forwarders = [], docs = {}, failRead = false, receipt = '0x1' } = {}) {
+async function page({ entries, account = ME, allowance = 0n, balance = 10_000n * E18, minStake = 1000n * E18, forwarders = [], docs = {}, failRead = false, receipt = '0x1', keyRead = null } = {}) {
   const els = { '#pay-box': new El(), '#pay-mine': new El(), '#pay-status': new El(), '#pay-cmd': new El() };
   const S = { address: account };
   const sent = [], errors = [], toasts = [];
@@ -61,7 +61,7 @@ async function page({ entries, account = ME, allowance = 0n, balance = 10_000n *
     waitReceipt: async () => ({ status: receipt }), landed: (r) => r.status === '0x1', txLink: (h) => `<a>${h.slice(-4)}</a>`,
     S, connect: async () => { S.address = ME; }, busy: (btn, fn) => { last = Promise.resolve().then(fn).catch((e) => errors.push(e.message)); },
   };
-  const fetchImpl = async (url) => { const m = /\/r\/1\/(0x[0-9a-f]{40})\/key$/.exec(url); const d = m && docs[m[1].toLowerCase()]; return d ? { ok: true, json: async () => ({ docs: [d] }) } : { ok: false, json: async () => ({}) }; };
+  const fetchImpl = keyRead ? () => keyRead(els) : (async (url) => { const m = /\/r\/1\/(0x[0-9a-f]{40})\/key$/.exec(url); const d = m && docs[m[1].toLowerCase()]; return d ? { ok: true, json: async () => ({ docs: [d] }) } : { ok: false, json: async () => ({}) }; });
   const card = startPayRelays(ctx, { forwarders, fetchImpl, now: () => 2_000_000_000 });
   await card.first;
   const click = async (act, id, fields = {}) => {
@@ -99,6 +99,21 @@ await check('a relay whose private route key a forwarder shows, signed by it, is
   const t = p.els['#pay-box'].innerHTML;
   assert.match(t, new RegExp(`${addr.slice(0, 6)}…${addr.slice(-4)}[\\s\\S]*reached through the private route`));
   assert.match(t, /0x2222…2222[\s\S]*no private route key: wallets cannot use it/);
+});
+await check('a route answering redraws the list alone: what the owner is typing in their own rows stays', async () => {
+  let before = null;
+  const p = await page({ entries: base(), forwarders: ['https://f1.test'], keyRead: async (els) => {
+    if (before === null) { before = els['#pay-box'].innerHTML; els['#pay-mine'].innerHTML += '<!-- typed -->'; }
+    return { ok: false, json: async () => ({}) };
+  } });
+  assert.match(before, /private route: checking…/);
+  assert.match(p.els['#pay-box'].innerHTML, /no private route key/); assert.doesNotMatch(p.els['#pay-box'].innerHTML, /checking…/);
+  assert.match(p.els['#pay-mine'].innerHTML, /<!-- typed -->/);
+});
+await check('a route no forwarder answered for says it could not be checked, not that it still is', async () => {
+  const p = await page({ entries: base(), forwarders: ['https://f1.test'], keyRead: async () => { throw new Error('down'); } });
+  const t = p.els['#pay-box'].innerHTML;
+  assert.match(t, /private route: could not be checked/); assert.doesNotMatch(t, /checking…|cannot use it/);
 });
 await check('no wallet: a button to connect; connected, only the relays that wallet owns, each with its controls', async () => {
   const p = await page({ entries: base(), account: null });

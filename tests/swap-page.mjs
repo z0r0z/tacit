@@ -417,7 +417,7 @@ if (!process.env.SKIP_GASRELAY) {
   }
   ok(gated ? /under/.test(await page.textContent('#ackbox')) : true, `tacUSD: ${gated ? 'a price far under the market is gated' : 'priced near the market, no gate'}`);
   if (gated) {
-    ok(/Borrow cUSD at \$1, then make it public/.test(await page.textContent('#ackbox')), 'the gate offers to borrow cUSD and make it public');
+    ok(!/borrow/i.test(await page.textContent('#ackbox')), 'the gate offers no loan');
     ok((await page.textContent('#go')).startsWith('Connect') || await page.isDisabled('#go'), 'the button waits for the acceptance (or a wallet)');
   }
   await shot(page, 'desktop-cusd');
@@ -547,7 +547,7 @@ if (!process.env.SKIP_GASRELAY) {
   await pick(page, 'get', 'cUSD');
   await quoted(page);
   { const gated = !!(await page.$('#ack'));
-    ok(!gated || /^(Accept the price above to swap|Borrow cUSD at \$1 instead)$/.test(await page.textContent('#go')), `a private swap far under the market waits for its acceptance too, or offers the vault (${await page.textContent('#go')})`); }
+    ok(!gated || /^Accept the price above to swap$/.test(await page.textContent('#go')), `a private swap far under the market waits for its acceptance too (${await page.textContent('#go')})`); }
   await ackIf(page);
   ok((await page.textContent('#go')) === 'Swap privately', 'private ETH → cUSD quotes the cut amount');
   // typing past 8 decimals stops at 8
