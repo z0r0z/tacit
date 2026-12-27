@@ -7,7 +7,7 @@
 import { bodyType } from './rpc-body.js';
 
 const HEADER_RELAY = '0x20A6ddc2C6E620c6248B5A34E85996516FDd19D0'; // docs/DEPLOYMENTS.md — BitcoinLightRelay
-const MAX_BATCH = 40;    // gas-bounding choice mirroring header-relay.js's own default; not a contract limit
+const MAX_BATCH = 16;    // gas-bounding choice mirroring header-relay.js's own default; not a contract limit
 const HEADER_LEAD = 110; // mirrors HEADER_RELAY_LEAD — how far past the reflection's attested height to go
 
 const SEL_TIP_HEIGHT = '0x1fd4827a';  // tipHeight()

@@ -313,3 +313,22 @@ test('a late receipt read shows the live retry only for the same proof', async (
       change === 'same' ? [[saved.id, saved.payload, 'resending']] : []);
   }
 });
+
+test('a recovered swap enters activity once, only after its receipt is saved', async () => {
+  for (const manual of [false, true]) {
+    const saved = row('local:abc9', { kind: 'swap', posting: true, payload: '0x' + '00'.repeat(400),
+      act: { kind: 'swap', asset: 1, units: '123' } });
+    store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]);
+    const activity = () => JSON.parse(store.get('tacit-v2-activity:d00d') || '[]');
+    leader = { spend: () => reply(200, { status: 'queued' }) };
+    await assert.rejects(T.resendNow(wallet, saved.id), /No receipt id/);
+    assert.deepEqual(activity(), []);
+    assert.deepEqual(rows()[0].act, saved.act);
+    store.set('tacit-v2-pending:d00d', JSON.stringify([{ ...rows()[0], retryAt: 0 }]));
+    leader = { spend: () => reply(200, { id: 'abc9', status: 'queued' }) };
+    if (manual) await T.resendNow(wallet, saved.id);
+    else await T.reconcilePending(wallet);
+    assert.equal(rows()[0].act, null);
+    assert.deepEqual(activity().map(r => [r.id, r.kind, r.units]), [['abc9', 'swap', '123']]);
+  }
+});

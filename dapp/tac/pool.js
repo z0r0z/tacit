@@ -7,7 +7,7 @@ const askYes = (text, opts) => {
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
-const SECRET_URL = '/sats/secret.js?cb=001b4440';
+const SECRET_URL = '/sats/secret.js?cb=c2d829e3';
 const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
 const CLAIM_URL = '/tac/claim.js?cb=3191f575';
 const WORKER = 'https://api.tacit.finance';
@@ -171,7 +171,7 @@ export function makeTacPool(ctx) {
     return (relayP ||= loadSecret().then(() => S.poolClientFor('mainnet').relayInfo()).then((info) => {
       relayLive = !!info; const f = info?.fees?.['0x' + S.TAC_ASSET_MAINNET]; relayFee = f == null ? null : BigInt(f);
       relayFund = info?.fundAddress || null;
-    }, () => { relayLive = false; relayFee = null; }).finally(() => paintSendComb()));
+    }, () => { relayP = null; relayLive = false; relayFee = null; }).finally(() => paintSendComb()));
   }
   const relayFeeUnits = () => (relayLive && relayFee != null ? relayFee : 0n);
   const combineFee = () => (relayLive && relayFee != null ? relayFee : null);

@@ -2,7 +2,7 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=51bee002';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
 import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=ee849312';
@@ -10,7 +10,7 @@ import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=a02e321a';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=a0fdd9d3';
 
 import { esploraGet } from '/esplora-route.js';
 const TACIT_URL = '/tacit.js?cb=a8bac903';
@@ -209,7 +209,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
   async function press(kind, row) {
     if (!key.unlocked) return say('Open your Tacit wallet first.');
     const pub = key.key.pubHex;
-    if (!row) return;
+    if (!row) return say('That bridge is not in this browser’s record any more. Reload the page.');
     if (row.pub && row.pub !== pub) return say('That bridge belongs to another Tacit key. Open that one to move it on.');
     if (pressing) return say('The last press is still running: press again when it is done.');
     pressing = true;

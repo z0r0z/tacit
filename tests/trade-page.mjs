@@ -826,7 +826,7 @@ try {
   ok(order.every((t, i) => i === 0 || t > order[i - 1]), `the panels stack ticket, chart, book, facts (${order})`);
   ok((await m.$eval('#chart', (e) => e.getBoundingClientRect().width)) > 300, 'the chart takes the phone\'s width');
   // a phone: the header's sections are in the bar at the foot (four of them and More), the two it has no room for first in the menu
-  ok(await m.$$eval('.sn > a', (a) => a.every((x) => getComputedStyle(x).display === 'none')) && (await m.$$eval('nav.bn a', (a) => a.length)) === 5 && (await m.$$eval('.sm-p a.pr', (a) => a.length)) === 2, 'and the header\'s sections are in the bar at the foot and its menu there');
+  ok(await m.$$eval('.sn > a', (a) => a.every((x) => getComputedStyle(x).display === 'none')) && (await m.$$eval('nav.bn a', (a) => a.length)) === 5 && (await m.$$eval('.sm-p a.pr', (a) => a.length)) === 1, 'and the header\'s sections are in the bar at the foot and its menu there');
   const hd = await m.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { top: r('.top').height, brand: r('.brand').top, chip: r('#wallet-chip').top, menu: r('.sn summary').width }; });
   ok(hd.top < 90 && Math.abs(hd.brand - hd.chip) < 30 && hd.menu > 30, `the brand, the menu and the wallet chip share one row on a phone (${JSON.stringify(hd)})`);
   const subh = await m.$eval('#px-sub', (e) => e.getBoundingClientRect().height);

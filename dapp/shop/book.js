@@ -117,11 +117,12 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
   }
 
   // what the offer being typed would be: where it stands among the others, how far under the price it is, and when it gets there if it climbs
+  const nth = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
   function preview({ offers, ask, cur, start, end, seconds, forCard = false }) {
     if (!(start > 0n) || !(end >= start)) return '';
     const now = nowSec(), S = sym(cur), same = offers.filter((o) => o.eth === (cur === 'eth')), you = { id: 'you', start: now, expiry: now + seconds, startEach: start, endEach: end };
     const at = placeOf(same, start, cur), gap = pctOver(start, ask), goal = forCard ? 'the asking price' : 'the floor', t = end > start ? meetsAt(you, ask, now) : null;
-    const bits = [at.best ? (at.of > 1 ? '<b>The best offer</b> standing' : '<b>The only offer</b> standing') : `<b>${['', '1st', '2nd', '3rd'][at.place] || `${at.place}th`} of ${at.of}</b> offers`, ask ? (start >= ask ? `at or over ${goal}: buying it now is quicker` : `${esc(gap.replace('-', ''))} under ${goal}`) : ''].filter(Boolean).join(', ');
+    const bits = [at.best ? (at.of > 1 ? '<b>The best offer</b> standing' : '<b>The only offer</b> standing') : `<b>${nth(at.place)} of ${at.of}</b> offers`, ask ? (start >= ask ? `at or over ${goal}: buying it now is quicker` : `${esc(gap.replace('-', ''))} under ${goal}`) : ''].filter(Boolean).join(', ');
     const climb = end > start && ask ? (t === null ? (end >= ask ? `It gets to ${goal} only as it ends.` : `It stops short of ${goal} (${esc(priceText(ask, cur))} ${S}).`) : t <= now ? '' : `It reaches ${goal} in <b>${esc(spanText(t - now))}</b>.`) : '';
     return `<p>${bits}.${climb ? ` ${climb}` : ''}</p>${timeHtml(same, ask, cur, { you, forCard })}`;
   }

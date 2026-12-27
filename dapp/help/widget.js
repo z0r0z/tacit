@@ -35,14 +35,14 @@ const CSS = `
   .hw-p { position: fixed; left: 0; right: 0; bottom: 0; width: auto; height: min(84vh, 680px); border-width: 1px 0 0; }
   @supports (height: 100dvh) { .hw-p { height: min(84dvh, 680px); } }
 }
-/* on a phone the round button would sit over whatever scrolls under it (a card's close button, a row's end): it steps aside while the page
-   scrolls down and comes back on a scroll up, at the top and at the end of the page. Where its place is over a button, a link or a field of the page it
-   comes back only half way, a tab at the window's edge that still opens the help desk (.hw-peek); and while a field is being typed in, when the
-   keyboard would lift it onto the form, it is aside */
+/* the round button would sit over whatever is under it (a card's close button, a row's end, a line of words). Where its place is over something of the
+   page's, it stands only half way, a tab at the window's edge that still opens the help desk (.hw-peek). On a phone it also steps aside while the page
+   scrolls down and comes back on a scroll up, at the top and at the end of the page; and while a field is being typed in, when the keyboard would lift it
+   onto the form, it is aside */
+.hw.hw-peek .hw-b { transform: translateX(42px); opacity: .82; transition: transform .25s ease, opacity .2s; }
+.hw.hw-peek .hw-b svg { transform: translateX(-9px) scale(.8); }
 @media (max-width: 560px) {
   .hw.hw-tuck .hw-b { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; transition: transform .25s ease, opacity .2s; }
-  .hw.hw-peek .hw-b { transform: translateX(42px); opacity: .82; transition: transform .25s ease, opacity .2s; }
-  .hw.hw-peek .hw-b svg { transform: translateX(-9px) scale(.8); }
 }
 @media print { .hw { display: none; } }
 `;
@@ -84,13 +84,13 @@ if (!doc.getElementById('hw')) {
       setTimeout(check, 8000);
       panel.append(frame);
     }
-    panel.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); soon();
     input()?.focus();   // already loaded when it was opened before; a first open focuses it on load
   }
   function close() {
     if (!isOpen()) return;
     const had = panel.contains(doc.activeElement);
-    panel.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); soon();
     if (had || doc.activeElement === doc.body) btn.focus();
   }
   btn.addEventListener('click', () => (isOpen() ? close() : open()));
@@ -98,30 +98,46 @@ if (!doc.getElementById('hw')) {
   doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) close(); });
   addEventListener('message', (e) => { if (e.origin === location.origin && e.source === frame?.contentWindow && e.data === 'tacit-help-close') close(); });
 
-  // phone: step aside on a scroll down (see .hw-tuck), back on a scroll up of a little, near the top, near the end, or while the panel is open;
-  // back only half way where its place is over something of the page's that can be pressed or typed in (.hw-peek), and aside while a field of the page has the focus
+  // where the button's place is over something of the page's, it stands half way (.hw-peek); on a phone it also steps aside on a scroll down
+  // (.hw-tuck) and comes back on a scroll up of a little, near the top, near the end, or while the panel is open, and aside while a field has the focus
   const phone = matchMedia('(max-width: 560px)');
   const PRESSED = 'a[href], button, input, select, textarea, summary, label, [role="button"], [role="tab"], [role="switch"], [contenteditable]';
   const FIELD = 'input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"]), textarea, select, [contenteditable]';
-  // (the launcher's own box is where it rests: a transform does not move it, so this reads the same whether the button is aside or not)
-  const covers = () => {
-    const r = root.getBoundingClientRect();
-    if (!r.width || !r.height) return false;
-    for (const [x, y] of [[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]) {
-      const under = doc.elementsFromPoint(x, y).find((e) => !root.contains(e));
-      if (under?.closest(PRESSED)) return true;
+  // does an element's own text reach into the box? (a paragraph's box is wider than its words, so the lines themselves are measured)
+  const worded = (el, r) => {
+    if (el.closest('[aria-hidden="true"]')) return false;      // drawn for looks
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+      const g = doc.createRange(); g.selectNodeContents(n);
+      for (const q of g.getClientRects()) if (q.right > r.left + 3 && q.left < r.right - 3 && q.bottom > r.top + 3 && q.top < r.bottom - 3) return true;
     }
     return false;
   };
-  // (nothing of the page is measured on a wide window, where the button always stands whole, nor while the page starts: the first look is in the frame after)
+  // (the launcher's own box is where it rests: a transform does not move it, so this reads the same whether the button is aside or not.
+  // Looked at in three columns, every 11 px down, closer than a line of words is tall)
+  const covers = () => {
+    const r = root.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const seen = new Set();
+    for (const x of [r.left + 4, (r.left + r.right) / 2, r.right - 4]) for (let y = r.top + 4; y < r.bottom; y += 11) {
+      const under = doc.elementsFromPoint(x, y).find((e) => !root.contains(e));
+      if (!under || seen.has(under)) continue;
+      seen.add(under);
+      if (under.closest(PRESSED) || under.matches('img[alt]:not([alt=""])') || worded(under, r)) return true;
+    }
+    return false;
+  };
+  // (nothing of the page is measured while the page starts: the first look is in the frame after)
   let lastY = null, upFrom = 0, ticking = false, typing = false;
+  // (by the keyboard only: a mouse's press also focuses the button, and sliding it out then would move it from under the pointer before the click)
+  const keyed = () => btn.matches(':focus-visible');
   const tuck = () => {
     ticking = false;
-    if (!phone.matches) { root.classList.remove('hw-tuck', 'hw-peek'); lastY = null; return; }
+    const free = isOpen() || keyed();      // (open, or reached by the keyboard: where it is, whole)
+    if (!phone.matches) { root.classList.remove('hw-tuck'); root.classList.toggle('hw-peek', !free && covers()); lastY = null; return; }
     const y = scrollY, end = doc.documentElement.scrollHeight - innerHeight - 80;
     if (lastY == null) lastY = upFrom = y;
     if (y > lastY) upFrom = y;
-    const free = isOpen() || doc.activeElement === btn;      // (open, or reached by the keyboard: where it is, whole)
     const away = !free && (typing || !(y < 160 || y >= end || upFrom - y > 40));
     root.classList.toggle('hw-tuck', away);
     root.classList.toggle('hw-peek', !free && !away && covers());
@@ -138,7 +154,7 @@ if (!doc.getElementById('hw')) {
   // looked at again a few times while a page settles, and when the tab comes back.
   for (const ms of [700, 1600, 3200, 6000, 11000]) setTimeout(soon, ms);
   doc.addEventListener('visibilitychange', () => { if (!doc.hidden) soon(); });
-  btn.addEventListener('focus', () => root.classList.remove('hw-tuck', 'hw-peek'));      // (reached by the keyboard, it is shown whole)
+  btn.addEventListener('focus', () => { if (keyed()) root.classList.remove('hw-tuck', 'hw-peek'); });      // (reached by the keyboard, it is shown whole)
   btn.addEventListener('blur', soon);
 
   (doc.body || doc.documentElement).append(root);

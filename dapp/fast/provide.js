@@ -184,13 +184,16 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
   async function load() {
     if (S.sess || S.loading || !keyS.unlocked) return;
     const pub = keyS.key.pubHex;
+    let failed = false;
     S.loading = true; paint();
     try {
       const sess = await open();
       if (!keyS.unlocked || keyS.key.pubHex !== pub) return;
       S.sess = sess; S.pub = pub;
-      S.inv = await sess.inventory(); S.invAt = Date.now();
-      if (market) { try { S.market = await market(); } catch { /* the hint is left out */ } }
+      const inv = await sess.inventory();
+      if (S.sess !== sess) return;                 // the key was locked or changed meanwhile
+      S.inv = inv; S.invAt = Date.now();
+      if (market) { try { S.market = await market(); } catch { /* the hint is left out */ } if (S.sess !== sess) return; }
       const kept = settings.get(pub) || {};
       $('pv-fee').value = ((kept.feeBps ?? 30) / 100).toFixed(2);
       $('pv-any').checked = kept.anyTac !== false;
@@ -200,17 +203,22 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       const held = S.inv.pool - (S.inv.pool % 10_000n), was = kept.maxAmount != null ? BigInt(kept.maxAmount) : null;
       const most = was != null && was <= S.inv.pool ? was : held < DEFAULT_MOST ? held : DEFAULT_MOST;
       $('pv-most').value = (most / ONE).toString() + (most % ONE ? '.' + (most % ONE).toString().padStart(DEC, '0').replace(/0+$/, '') : '');
-      S.st = await sess.status();
+      const st = await sess.status();
+      if (S.sess !== sess) return;
+      S.st = st;
       note('');
       // swaps left open by an earlier visit are tended as soon as the key is open, whether or not the key provides again
       if (!S.st.running && hasOpen(pub)) { await sess.start({ accept: false }); S.st = await sess.status(); note('Bridges you provided are still open. Keep this page open until they are done.'); }
     } catch (e) {
-      S.sess = null;
+      S.sess = null; failed = true;
       if (slowNet(e)) {
         note('Ethereum is slow to answer right now. This panel tries again on its own.');
         setTimeout(() => { if (keyS.unlocked && keyS.key.pubHex === pub && !S.sess && root.open) load(); }, retryMs);
       } else note(String((e && e.message) || e).slice(0, 160), true);
-    } finally { S.loading = false; paint(); poll(); }
+    } finally {
+      S.loading = false; paint(); poll();
+      if (keyS.unlocked && !S.sess && (!failed || keyS.key.pubHex !== pub) && (root.open || hasOpen(keyS.key.pubHex))) load();      // the key was changed, or locked and opened again, while it was read
+    }
   }
 
   // the private TAC is a scan of the pool's notes: it is read again when a bridge opened or ended since the last look, else twice a minute

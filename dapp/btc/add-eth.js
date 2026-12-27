@@ -162,7 +162,7 @@ export function makeAddEth({ getUx, pick = null }) {
         if (rc && rc.status !== '0x1') { drop(key.pubHex); throw new Error(`The deposit failed (${rec.hash.slice(0, 10)}…). Nothing was lost but its network fee.`); }
         if (rc) break;
         if (Date.now() - rec.at > 3600e3) {                       // an hour on and no node knows it: dropped, or replaced in the wallet
-          if (!(await rpc('eth_getTransactionByHash', [rec.hash]).catch(() => true))) { drop(key.pubHex); throw new Error('The deposit was never mined (cancelled or replaced in your wallet). Nothing left your wallet.'); }
+          if (!(await rpc('eth_getTransactionByHash', [rec.hash]).catch(() => true))) { drop(key.pubHex); throw new Error('No node knows this deposit any more: it was cancelled or replaced in your wallet. If you sped it up there, look at its new transaction in your wallet before you deposit again.'); }
         }
         await new Promise((r) => setTimeout(r, 6000));
       }
