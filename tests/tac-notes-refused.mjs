@@ -14,6 +14,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
+import { direct } from './direct-route.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || new URL('../node_modules/playwright-core', import.meta.url).pathname);
@@ -92,7 +93,7 @@ async function open(seed = {}) {
     if (/\/blocks\/tip\/height/.test(u)) return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/plain' }, body: String(PROOF + 30) });
     return r.abort();
   });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx);
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   await page.goto(BASE + '/tac/', { waitUntil: 'commit' });
   await page.waitForSelector('#wallet', { timeout: 30000 });

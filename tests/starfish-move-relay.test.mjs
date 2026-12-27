@@ -15,13 +15,13 @@ let relay;
 const call = ({ asset = 2, owner = '0x' + '22'.repeat(20), tip = 100n * TAC, tipTo = relay, validUntil = SECS + 1800, body = 7 } = {}) =>
   `0x${SEL_COMPLETE}${w(asset)}${w(owner)}${w(5)}${w(5)}${w(body)}${w('0x' + '33'.repeat(20))}${w(tip)}${w(tipTo)}${w(validUntil)}${w(320)}${w(65)}${'ab'.repeat(65)}${'00'.repeat(31)}`;
 
-function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
+function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n, ownSends = false } = {}) {
   const sent = [], asked = [], open = [];
   let t = NOW;
   const s = { revert: false };
   const rpc = async (method, params) => {
     asked.push(method);
-    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
+    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); if (!ownSends) assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
     if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
     if (method === 'eth_getTransactionCount') return '0x0';
@@ -41,7 +41,7 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
     await h(req, { writeHead: (s) => { status = s; }, end: (x) => { text = x || ''; } });
     return { status, body: text ? JSON.parse(text) : null };
   };
-  return Object.assign(s, { ask, sent, open, asked, post: (data, ip) => ask('POST', '/starfish-move/complete', { data }, ip), tick: (ms) => { t += ms; } });
+  return Object.assign(s, { ask, sent, open, asked, own: h.own, post: (data, ip) => ask('POST', '/starfish-move/complete', { data }, ip), tick: (ms) => { t += ms; } });
 }
 
 await check('off without a key', () => {
@@ -231,6 +231,72 @@ await check('a send whose nonce another transaction took ends as dropped, and fr
   for (let i = 0; i < 100; i++) { s = (await ask('GET', `/starfish-move/status/${r.body.id}`)).body.state; if (s !== 'sent') break; await new Promise((ok) => setTimeout(ok, 20)); }
   assert.equal(s, 'dropped');
   assert.equal((await ask('POST', '/starfish-move/complete', { data: call({ body: 2 }) })).status, 200);
+});
+await check('a send of the relay’s own marked sealed goes only to the endpoints that show its contents to no searcher', async () => {
+  const real = globalThis.fetch, got = [];
+  const answer = (result) => ({ json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
+  globalThis.fetch = async (u, o) => {
+    const b = JSON.parse(o.body);
+    if (b.method === 'eth_sendRawTransaction') { got.push(String(u)); return answer('0x' + '00'.repeat(32)); }
+    if (b.method === 'eth_estimateGas') return answer('0x' + (50_000).toString(16));
+    if (b.method === 'eth_getBlockByNumber') return answer({ baseFeePerGas: '0x' + (GWEI / 2n).toString(16) });
+    if (b.method === 'eth_maxPriorityFeePerGas') return answer('0x' + (GWEI / 10n).toString(16));
+    if (b.method === 'eth_getTransactionCount') return answer('0x0');
+    if (b.method === 'eth_getBalance') return answer('0x' + (10n ** 18n).toString(16));
+    if (b.method === 'eth_getTransactionReceipt') return answer(null);
+    throw new Error(b.method);
+  };
+  const OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 600);
+  const make = (env = {}) => makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY, ...env }, now: () => NOW, pollMs: 3600e3, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  try {
+    // (each relay here is its own: one of the relay's own sends goes at a time)
+    await make().own.send({ to: OTHER, data: '0x11', until, label: 'swap', quiet: true, aside: true, sealed: true });
+    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net?hint=hash', 'https://rpc.mevblocker.io/fullprivacy']);
+    await make().own.send({ to: OTHER, data: '0x22', until, label: 'own' });
+    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net', 'https://rpc.mevblocker.io/noreverts']);
+    await make({ STARFISH_MOVE_SEALED_SEND_URLS: 'https://a.example/x , https://b.example/y', STARFISH_MOVE_SEND_URLS: 'https://c.example/z' }).own.send({ to: OTHER, data: '0x33', until, label: 'swap', quiet: true, aside: true, sealed: true });
+    assert.deepEqual(got.splice(0).sort(), ['https://a.example/x', 'https://b.example/y']);
+  } finally { globalThis.fetch = real; }
+});
+await check('a sealed send of the relay’s own is never offered publicly, however long it stalls; a plain one is', async () => {
+  const wait = () => new Promise((ok) => setTimeout(ok, 120)), OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 3600);
+  // (marked sealed only: sealed is enough to keep it out of the public mempool)
+  const a = setup({ pollMs: 5, ownSends: true });
+  await a.own.send({ to: OTHER, data: '0x11', until, label: 'swap', aside: true, sealed: true });
+  assert.equal(a.sent.length, 1);
+  a.tick(200e3); await wait();
+  a.tick(400e3); await wait();
+  assert.equal(a.open.length, 0, 'never in the public mempool');
+  const b = setup({ pollMs: 5, ownSends: true });
+  await b.own.send({ to: OTHER, data: '0x22', until, label: 'own' });
+  b.tick(200e3); await wait();
+  assert.ok(b.open.length >= 1 && b.open.every((r) => r === b.sent[0]), 'a plain send of its own is offered publicly once it stalls');
+});
+await check('a sealed send is simulated only by the endpoints it is sent through', async () => {
+  const real = globalThis.fetch, sims = [];
+  const answer = (result) => ({ json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
+  globalThis.fetch = async (u, o) => {
+    const b = JSON.parse(o.body);
+    if (b.method === 'eth_estimateGas') { sims.push(String(u)); return answer('0x' + (50_000).toString(16)); }
+    if (b.method === 'eth_sendRawTransaction') return answer('0x' + '00'.repeat(32));
+    if (b.method === 'eth_getBlockByNumber') return answer({ baseFeePerGas: '0x' + (GWEI / 2n).toString(16) });
+    if (b.method === 'eth_maxPriorityFeePerGas') return answer('0x' + (GWEI / 10n).toString(16));
+    if (b.method === 'eth_getTransactionCount') return answer('0x0');
+    if (b.method === 'eth_getBalance') return answer('0x' + (10n ** 18n).toString(16));
+    if (b.method === 'eth_getTransactionReceipt') return answer(null);
+    throw new Error(b.method);
+  };
+  const OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 600);
+  const make = () => makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY }, now: () => NOW, pollMs: 3600e3, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  try {
+    const h = make();
+    await h.own.send({ to: OTHER, data: '0x11', until, label: 'swap', aside: true, sealed: true });
+    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash'], 'the first sealed endpoint that answers, and no ordinary node');
+    assert.equal(BigInt(await h.own.rpcSealed('eth_estimateGas', [{ from: h.relay, to: OTHER, data: '0x11' }])), 50_000n);
+    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash']);
+    await make().own.send({ to: OTHER, data: '0x22', until, label: 'own' });
+    assert.ok(sims.length === 1 && !/flashbots|mevblocker/.test(sims[0]), 'a plain send is simulated by an ordinary node');
+  } finally { globalThis.fetch = real; }
 });
 await check('nothing else is served', async () => {
   const s = setup();

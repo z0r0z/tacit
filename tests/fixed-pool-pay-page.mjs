@@ -39,6 +39,8 @@ const server = createServer((req, res) => {
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!file.startsWith(DAPP) || !existsSync(file)) { res.writeHead(404); res.end('no'); return; }
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
+  // (V1's 1 ETH cap is lifted here: these are about how an amount is split, whatever its size)
+  if (path === '/deposit-pause.js') { res.end(readFileSync(file, 'utf8').replace('DEPOSIT_CAP_WEI = 10n ** 18n', 'DEPOSIT_CAP_WEI = 10n ** 24n')); return; }
   res.end(readFileSync(file));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -231,7 +233,7 @@ export function attachWithdraw(env) {
 const POOL1 = FIXED_POOLS[1][1].address;
 let GAS_PRICE = '0x0';
 // route: the private route on, its forwarders answered by route.carry (sealedRoute below); tabKey: a Tacit key this tab holds already, opened with no sign-in
-async function open({ search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
+async function open({ askWords = false, search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
   REGISTRY_ENTRIES = registry; GAS_PRICE = gasPrice; WAITING.clear();
   const ctx = await browser.newContext({ viewport: { width: 560, height: 1100 } });
   const page = await ctx.newPage();
@@ -284,6 +286,8 @@ async function open({ search = '', flagged = null, chain = 1, names = null, keep
   });
   if (min != null) await page.addInitScript((m) => { try { localStorage.setItem('tacit-fixed-min:1', m); } catch {} }, min);   // the tests below were written for a 1 ETH smallest note; the ones for the default pass min: null
   await page.addInitScript(WALLET_SCRIPT, ADDR);
+  // the page offers a new key's 24 words once, over the form; asked already, here
+  if (!askWords) await page.addInitScript(() => { const get = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return String(k).startsWith('tacit-pay-pq-asked-v1:') ? '1' : get.call(this, k); }; });
   await page.addInitScript(([c, f]) => { try { localStorage.setItem('tacit-pay-chain-v1', JSON.stringify(c)); if (f != null) localStorage.setItem('tacit-fixed-pools', f); } catch {} }, [chain, flagged]);
   const carry = route?.carry;
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
@@ -334,6 +338,20 @@ await test('with ?fixed=0 the deposit form has no large-pool cards and the modul
   assert.equal(await page.locator('#lg-name').count(), 0, 'no deposit-address row with the cards off');
   assert.deepEqual(asked, []);
   assert.deepEqual(problems, []);
+  await ctx.close();
+});
+await test('V1 takes up to 1 ETH a deposit: the form says so above it, with the button off, and not at it', async () => {
+  const { ctx, page, problems, sent } = await open({ search: '?fixed=0' });
+  await page.route(/\/deposit-pause\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: readFileSync(join(DAPP, 'deposit-pause.js'), 'utf8') }));
+  await page.reload();
+  await unlock(page);
+  await page.fill('#f-damt', '1.5');
+  await page.waitForFunction(() => /V1 takes up to 1 ETH per deposit for now/.test(document.querySelector('#f-rcpt').textContent), null, { timeout: 15000 });
+  assert.equal(await page.isDisabled('#f-go'), true, 'the button is off');
+  await page.fill('#f-damt', '1');
+  await page.waitForFunction(() => /Into your private balance/.test(document.querySelector('#f-rcpt').textContent), null, { timeout: 15000 });
+  assert.equal(await page.isDisabled('#f-go'), false, '1 ETH itself goes');
+  assert.equal(sent.length, 0); assert.deepEqual(problems, []);
   await ctx.close();
 });
 await test('?fixed=1 on Ethereum: the cards load under the page\'s policy and the split shows for 2.5 ETH', async () => {

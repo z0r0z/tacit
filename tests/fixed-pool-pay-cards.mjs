@@ -167,6 +167,8 @@ const server = createServer((req, res) => {
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!file.startsWith(DAPP) || !existsSync(file)) { res.writeHead(404); res.end('no'); return; }
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
+  // (V1's 1 ETH cap is lifted here: these are about how an amount is split, whatever its size)
+  if (path === '/deposit-pause.js') { res.end(readFileSync(file, 'utf8').replace('DEPOSIT_CAP_WEI = 10n ** 18n', 'DEPOSIT_CAP_WEI = 10n ** 24n')); return; }
   res.end(readFileSync(file));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -213,7 +215,7 @@ const page = await ctx.newPage();
 await page.addInitScript(() => { try { localStorage.setItem('tacit-fixed-min:1', '1000000000000000000'); } catch {} });   // these were written for a 1 ETH smallest note
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error') problems.push('console ' + m.text() + ' ' + (m.location()?.url || '')); });
+page.on('console', (m) => { if (m.type() === 'error' && !/ERR_NAME_NOT_RESOLVED/.test(m.text())) problems.push('console ' + m.text() + ' ' + (m.location()?.url || '')); });
 await page.goto(base + '/__harness.html');
 await page.waitForFunction(() => window.__ready === true);
 const sent = [];

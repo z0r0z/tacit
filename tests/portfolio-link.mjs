@@ -103,7 +103,7 @@ try {
         await page.click(headLink);
         const there = await atPortfolio(page);
         s = await state(page);
-        ok(!left.view && left.hero && there && s.hash === '#portfolio' && (await page.getAttribute(headLink, 'aria-current')) === 'page', `signed in, ${word} (${i}; left to ${left.hash || '/'})`);
+        ok(!left.view && left.hero && there && s.hash === '#portfolio' && (await page.getAttribute(headLink, 'aria-current')) === 'page', `signed in, ${word} (${i}; left to ${left.hash || '/'}; ${JSON.stringify({ left: left.view || '', hero: left.hero, there, hash: s.hash })})`);
       }
 
       // the front page keeps the totals and the way in, not the rows

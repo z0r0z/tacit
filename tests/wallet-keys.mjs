@@ -20,6 +20,7 @@ import { secp } from '../dapp/vendor/tacit-deps.min.js';
 import { unifiedAddress } from '../dapp/tacit-unified.js';
 import { chainLane } from '../dapp/tacit-chain-lane.js';
 import { qrSvg } from '../dapp/qr.js';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -52,13 +53,12 @@ try {
     if (/\/address\/[^/]+\/utxo/.test(u)) { utxoReads++; lastRead = Date.now(); return r.fulfill({ status: 200, headers: CORS, body: JSON.stringify(UTXOS) }); }
     return r.abort();
   });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx);
   const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
   await page.goto(BASE + '/', { waitUntil: 'commit' });
   await page.waitForSelector('#wallet', { timeout: 30000 });
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');      // (with a key open the chip is the account's menu, and the wallet sheet its first entry)
   await page.waitForSelector('#ws-in', { timeout: 15000 });
-  await page.$eval('#ws-in .more-in', (d) => { d.open = true; });           // 'Paste a key' sits under 'Other ways to sign in'
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#ws-in [data-in="key"]');
@@ -108,7 +108,7 @@ try {
   ok(bal.indexOf('Bitcoin') < bal.indexOf('Ethereum'), 'Bitcoin and Ethereum are separate groups');
   ok((await page.$$('#wbal-box .wbal li')).length >= 2, 'each asset is a row of its own');
   ok((await page.$$eval('#wbal-box .wbal li', (es) => es.every((e) => e.querySelectorAll('button, a').length <= 1))), 'a row is one press: no button of its own beside it');
-  ok(await page.evaluate(() => { const b = document.querySelector('#wbal-box'), a = document.querySelector('#w-tacit'); return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the balances come before the Tacit address card');
+  ok(await page.evaluate(() => { const b = document.querySelector('#wbal-box'), a = document.querySelector('#w-tacit'); return !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the Tacit address card comes before the balances');
 
   // the key's backup sits right under the address card, ahead of the rest, and says what to do for a pasted key
   ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#pay-h'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) && /Back up your key/.test(k.textContent) && /pasted this key in/.test(k.nextElementSibling?.textContent || ''); }), 'Back up your key comes right under the address card and says a pasted key is its own backup');

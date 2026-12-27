@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=51f7445a'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=0cbbbe57'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1015,8 +1015,8 @@ function renderSwaps() {
   }));
 }
 function paintSwaps() { renderSwaps(); swapsFetch(); owedFetch(); }
-// A swap's details (its intent) are the one thing its refund needs. They are published on Ethereum when the withdrawal is sent (or kept only here, by choice),
-// so "Recover swaps" reads them back with the wallet alone; a backup file restores the ones that were kept here only.
+// A swap's details (its intent) are the one thing its refund needs. A copy sealed for this wallet is saved on Ethereum when the withdrawal is sent (or kept only
+// here, by choice), so "Recover swaps" reads them back with the wallet alone; a backup file restores the ones that were kept here only.
 function saveSwapsFile(text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -1038,11 +1038,11 @@ async function swapTool(act) {
     say('Looking for your swaps on Ethereum…');
     const to = String($('sfc-to')?.value || '').trim(), at = PAYS_NAME.test(to) ? await Promise.resolve(w.resolveName?.(to)).catch(() => null) : to;
     const found = await w.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(String(at)) ? [at] : [] });
-    say(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No published swaps for this account. To look for swaps paid to another address, type it as the recipient first.');
+    say(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No saved swaps for this account. To look for an older swap paid to another address, type it as the recipient first.');
     swapsAt = 0; paintSwaps();
   } catch (e) { say(plain(e), { bad: true }); }
 }
-const publishIntent = async ({ to }) => askYes(`Publish this swap's details on Ethereum?\n\nThey let you finish or refund the swap from any browser with your wallet alone. Publishing is one small transaction from your connected account, which links that account to ${to} on Ethereum.\n\nCancel keeps the details only in this browser and saves a backup file.`);
+const publishIntent = async () => askYes('Save this swap\u2019s details on Ethereum?\n\nA sealed copy that only your Starfish wallet opens: with it you can finish or refund the swap from any browser. It shows nothing of the swap, and it is one small transaction from your connected account.\n\nCancel keeps the details only in this browser and saves a backup file.');
 async function runSwap(escrow, act) {
   const w = S.root ? wallet() : null;
   if (!w || S.busy) return;
@@ -1296,7 +1296,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=2c18a0ef').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=77f19c56').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1390,7 +1390,8 @@ function psLine(n, v, a) {
   const slip = Number((q.quoted - q.floor) * 10_000n / q.quoted) / 100, share = Number((out + back * q.wei / q.quoted) * 1000n / n) / 10;
   return [
     get == null ? ['You get', `\u2248 ${about(q.quoted / PS_UNIT)} ${b.symbol}`, 'An estimate at the price now, before the fee to bring it in.'] : ['You get', `\u2248 ${about(get)} ${b.symbol} private`, 'An estimate at the price now, after the fees below. It lands in your private balance.'],
-    ['At least', `${about(least ?? q.floor / PS_UNIT)} ${b.symbol}`, `The swap runs only at this or better: ${slip}% under the price now. If the price stays past it for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
+    // (the swap's own minimum is held on Ethereum; the fee to bring the coin in is taken at the gas price when it arrives, so the figure after it is today's)
+    ['At least', least == null ? `${about(q.floor / PS_UNIT)} ${b.symbol}` : `${about(least)} ${b.symbol} at today\u2019s fees`, `The swap itself pays no less than ${about(q.floor / PS_UNIT)} ${b.symbol}, ${slip}% under the price now: room for the price to move while the swap waits for its block. It pays the price at the moment it runs, usually close to the estimate.${least == null ? '' : ` This figure takes off the fee to bring your ${b.symbol} in at today\u2019s gas price: if gas is dearer when it arrives, that fee is larger.`} If the price stays past the minimum for two hours, the swap does not run and your ${a.symbol} comes back to your private balance, less the fees.`],
     ['Fees', `\u2248 ${feeText(out)} ${a.symbol} + ${feeText(back)} ${b.symbol}`, `To send it out and run the swap, in ${a.symbol}; to bring your ${b.symbol} in, in ${b.symbol}. They follow Ethereum\u2019s gas price. The pool\u2019s 0.1% exit fee and Uniswap\u2019s own fee are already in what you get.`],
     psArrives(a, b),
     ...(share >= 5 ? [`The fees are about ${share < 10 ? share.toFixed(1) : Math.round(share)}% of this amount`] : []),
@@ -1419,7 +1420,7 @@ function psConfirm(info, v) {
   const b = psCoin(info.back.to), tip = S.psQ?.pair === `${info.back.from}>${info.back.to}` ? S.psQ.tip : 0n, c = (wei) => about(BigInt(wei) / PS_UNIT);
   const get = psLands(tip, info.swap.quoted, b.id), least = psLands(tip, info.swap.floor, b.id);
   return [`Swap ${v(info.amount)} to ${b.symbol}`,
-    get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol}.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
+    get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol} at today\u2019s fees. The swap itself pays no less than ${c(info.swap.floor)} ${b.symbol}; the fee to bring it in follows Ethereum\u2019s gas price.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
     `It arrives in ${PS_WAIT}, with nothing more to press.`,
     '',
     'Ethereum sees a swap of this amount between one-time addresses. No account of yours is in it.',
@@ -2058,7 +2059,7 @@ async function go(direct = false) {
       options.confirm = (info) => { if (/^\d+$/.test(String(info?.swap?.quoted ?? ''))) swap.quoted = BigInt(info.swap.quoted); return confirmSpend(info); };
       options.keeper = { relay: swap.keeper.relay, bounty: String(swap.keeper.bounty) };
       // the relay takes the swap before the spend is sent: if it refuses, nothing leaves
-      options.handOver = async ({ intent, escrow }) => { await swap.lib.swapHand(intent); swap.escrow = escrow; };
+      options.handOver = async ({ intent, escrow, seal }) => { await swap.lib.swapHand(intent, seal); swap.escrow = escrow; };
     }
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : swap ? await w.swapPrivate(id, amount, swap.to, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);
     if (r?.direct) {

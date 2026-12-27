@@ -5,11 +5,14 @@
 // intent, so a changed intent names an escrow nothing was paid to.
 //
 //   GET  /starfish-move/swap-quote-<from>-<to>  -> { relay, bounty, ready }   bounty: the least of coin <from> (base units) a swap should name now, with room
-//   POST /starfish-move/swap  { intent }        -> { escrow, state, why?, txHash? }   state: waiting, sending, ran, returning, returned
+//   POST /starfish-move/swap  { intent, seal }  -> { escrow, state, why?, txHash? }   state: waiting, sending, ran, returning, returned
 //   GET  /starfish-move/swap/<escrow>           -> the same
 //
 // Each swap it takes is also published on Ethereum (the router's `announce`, which moves nothing): an escrow cannot be opened without its intent, and the page that
-// made it may lose its copy, so the wallet's keys and Ethereum alone must be enough to find it again (`recoverIntents` in the wallet reads these events).
+// made it may lose its copy, so the wallet's keys and Ethereum alone must be enough to find it again (`recoverIntents` in the wallet reads these events). What is
+// published is the owner's sealed copy (`seal`, made by the wallet: `swapSeal`), never the intent: an intent in the open lets anyone run the swap inside trades
+// of their own and fill its owner at the floor. For the same reason a swap that can still run is shown to no ordinary node either: its escrow address is computed
+// here, and its run is simulated and sent only through endpoints that show a pending transaction's contents to no searcher.
 //
 // What the key does here: `execute` on the one router, for an exit of ETH, DAI or wstETH whose one call goes to Uniswap's SwapRouter02, only when the call runs
 // now and its bounty is worth the gas; and `refund` on the same router, which pays the intent's own refund address, for an exit it was handed that can no longer
@@ -42,7 +45,9 @@ const KEEP_FUNDED_SECS = 90n * 86400n; // how long the store keeps one whose esc
 const LATE_SECS = 30n * 60n;         // a swap first handed over with less than this to its deadline was not made by the page a moment ago: see `giveBack`
 const EMPTY_MS = 90_000;             // an escrow that held the exit and reads empty is taken as returned only when it still reads so this much later
 const RUN_SECS = 180n;               // how long a run may wait to be included before its nonce is taken back (completions queue behind it)
-export const ANNOUNCE_GAS = 60_000n;        // what publishing an intent takes: the quote is sized with it
+export const ANNOUNCE_GAS = 60_000n;        // what publishing a swap's sealed copy takes (about 50,000 measured for the wallet's copy, one size for every pair): the quote is sized with it
+export const SEAL_MAX = 640;                // bytes of a sealed copy this relay publishes (the wallet's is one size, under 500; at this size publishing still fits ANNOUNCE_GAS)
+const LATE_MARGIN_SECS = 120n;       // a swap is taken as past running only this long after its deadline: a block stamped at or before the deadline can still run it
 const MAX_ANNOUNCES = 120;           // intents published in a UTC day before their escrow holds anything (one that is funded is always published)
 const PATIENT_MS = 15 * 60e3;        // an exit that has waited this long for cheaper gas is run when its bounty covers half of it: a return would cost as much
 const MAX_HELD = 500;
@@ -64,7 +69,7 @@ const sel = (sig) => bytesToHex(keccak_256(enc.encode(sig))).slice(0, 8);
 const INTENT = '(bytes32,uint256,uint256,(address,uint256,address,uint256,bool,bytes)[],address[],uint256[],address,address,uint64,uint256,address)';
 export const SEL = Object.freeze({
   execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), announce: sel(`announce(${INTENT})`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
-  owed: sel('owed(bytes32,address)'), balanceOf: sel('balanceOf(address)'), exactInput: 'b858183f', multicall: 'ac9650d8',
+  owed: sel('owed(bytes32,address)'), balanceOf: sel('balanceOf(address)'), boxImpl: sel('BOX_IMPL()'), exactInput: 'b858183f', multicall: 'ac9650d8',
 });
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const addrWord = (a) => String(a).slice(2).toLowerCase().padStart(64, '0');
@@ -95,6 +100,29 @@ export function parseIntent(x) {
   i.calls = [call]; i.outTokens = []; i.minOuts = [];
   return i;
 }
+/// The escrow of an intent, computed here as the router computes it (`escrowOf`: a PUSH0 clone of its box code at the salt keccak256(abi.encode(INTENT_TAG, chain id,
+/// intent))), so no node is asked: whoever is shown an intent can run it. `encoded`: the intent's ABI bytes (`encodeIntent`), `impl`: the router's BOX_IMPL.
+const INTENT_TAG = bytesToHex(keccak_256(enc.encode('TacitV2Calls.Intent.v1')));
+const hexBytes = (h) => Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+export function escrowAddress(encoded, impl, router = CALLS, chainId = 1n) {
+  const salt = bytesToHex(keccak_256(hexBytes(INTENT_TAG + word(chainId) + word(96) + encoded)));
+  const init = bytesToHex(keccak_256(hexBytes(`602d5f8160095f39f35f5f365f5f37365f73${String(impl).slice(2).toLowerCase()}5af43d5f5f3e6029573d5ffd5b3d5ff3`)));
+  return `0x${bytesToHex(keccak_256(hexBytes(`ff${String(router).slice(2).toLowerCase()}${salt}${init}`))).slice(24)}`;
+}
+// an intent that is nobody's: the router is asked for its escrow once, to check the address computed here against the router's own
+const PROBE = Object.freeze({ asset: `0x${'0'.repeat(63)}1`, amount: 1n, bounty: 0n, calls: [], outTokens: [], minOuts: [], to: `0x${'0'.repeat(39)}1`, refund: `0x${'0'.repeat(39)}1`, deadline: 1n, nonce: 1n, canceller: ZERO });
+/// A swap's sealed copy, as its page hands it over (`seal`: { tag, data }): the swap's intent under a key only its owner's wallet makes, and the tag that wallet
+/// finds it by. The relay cannot read it and does not try: it is bounded, and published as it is. -> { tag, data }, or null when none was handed over.
+export function parseSeal(x) {
+  if (x == null) return null;
+  const tag = String(x?.tag || '').toLowerCase(), data = String(x?.data || '').toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(tag) || tag === ZERO || !/^0x([0-9a-f]{2})+$/.test(data) || data.length > 2 + 2 * SEAL_MAX || data.length < 2 + 2 * 30) throw new Refusal(400, 'the swap’s sealed copy is not one this relay publishes');
+  return { tag, data };
+}
+/// What goes on Ethereum for a sealed copy: a record in the router's `Announced` shape that names no swap (no asset, no amount, nothing to run), addressed to the
+/// tag, whose one call's data is the sealed copy. Publishing the swap itself would let anyone run it at the moment and the price they arrange.
+const carrierOf = (seal) => ({ asset: `0x${'0'.repeat(64)}`, amount: 0n, bounty: 0n, calls: [{ target: ZERO, value: 0n, token: ZERO, amount: 0n, push: false, data: seal.data }], outTokens: [], minOuts: [],
+  to: seal.tag, refund: seal.tag, deadline: 0n, nonce: 0n, canceller: ZERO });
 const intentOut = (i) => ({ asset: i.asset, amount: String(i.amount), bounty: String(i.bounty), calls: i.calls.map((c) => ({ target: c.target, value: String(c.value), token: c.token, amount: String(c.amount), push: c.push, data: c.data })),
   outTokens: [], minOuts: [], to: i.to, refund: i.refund, deadline: String(i.deadline), nonce: String(i.nonce), canceller: i.canceller });
 /// The tuple `Intent` as the ABI encodes it (no selector, no outer offset), as the wallet does (dapp/starfish/wallet/starfish-v2-wallet.js `encodeIntent`).
@@ -159,11 +187,23 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   const today = () => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; freeSent = 0; reverts = 0; announces = 0; } return day; };
   const running = () => { today(); return reverts < MAX_REVERTS; };
 
+  // A swap's escrow is computed here (`escrowAddress`), never asked of a node: the question would carry the intent, and whoever holds a live intent can run it.
+  // The router's box code is read once, and the address computed for an intent that is nobody's is held against the router's own answer before any is trusted.
+  let boxImpl = null;
   const escrowOf = async (i) => {
-    const a = '0x' + word(asWord(await own.call(CALLS, `0x${SEL.escrowOf}${word(32)}${encodeIntent(i)}`))).slice(24);
+    if (!boxImpl) {
+      const impl = '0x' + word(asWord(await own.call(CALLS, `0x${SEL.boxImpl}`))).slice(24), probe = encodeIntent(PROBE);
+      const says = '0x' + word(asWord(await own.call(CALLS, `0x${SEL.escrowOf}${word(32)}${probe}`))).slice(24);
+      if (impl === ZERO || escrowAddress(probe, impl) !== says) { log('the escrow address computed here is not the router’s: no swap is taken'); throw new Refusal(502, 'the relay cannot place this swap’s escrow just now'); }
+      boxImpl = impl;
+    }
+    const a = escrowAddress(encodeIntent(i), boxImpl);
     if (a === ZERO || a === CALLS || a === CORE) throw new Refusal(502, 'the router named no escrow for this swap');
     return a;
   };
+  // A call that carries a live intent (a run, a return made while the swap could still run) is simulated only where it is then sent: the endpoints that show a
+  // pending transaction's contents to no searcher (`own.rpcSealed`). Asked of an ordinary node, the simulation itself would show the swap to that node.
+  const simulate = (data, live) => (live && typeof own.rpcSealed === 'function' ? own.rpcSealed : own.rpc)('eth_estimateGas', [{ from: relay, to: CALLS, data }]);
   // what the escrow holds of the exit's coin and what the core has credited it: a run and a return both collect the credit first
   const funds = async (asset, escrow) => {
     const [held, owed] = await Promise.all([
@@ -202,7 +242,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   const shown = (j) => ({ escrow: j.escrow, state: j.state, ...(j.why ? { why: j.why } : {}), ...(j.txHash ? { txHash: j.txHash } : {}) });
 
   async function submit(body, client) {
-    const i = parseIntent(body?.intent), asset = Number(BigInt(i.asset));
+    const i = parseIntent(body?.intent), asset = Number(BigInt(i.asset)), seal = parseSeal(body?.seal);
     if (i.deadline + KEEP_AFTER_SECS < secs() || i.deadline > secs() + AHEAD_SECS) throw new Refusal(400, 'the swap’s deadline is not one this relay takes');
     await load();
     const escrow = await escrowOf(i);
@@ -210,6 +250,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (had) {
       // handed over again: one that was over is looked at again when its escrow holds the exit's coin (a payment that came after)
       if (FINAL.has(had.state) && (await funds(asset, escrow)) > 0n) { Object.assign(had, { state: 'waiting', why: '', funded: true }); delete had.txHash; await save(had); }
+      // (a sealed copy that came with a later hand-over is kept when none was held: what is published is that)
+      if (seal && !had.seal) { had.seal = seal; await save(had); }
       return had;
     }
     if (clients.full(client) || all.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
@@ -223,17 +265,21 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     }
     clients.add(client); all.add('all');
     const job = { escrow, intent: intentOut(i), deadline: String(i.deadline), at: now(), state: 'waiting', why: 'waiting for its block', sends: 0, returns: 0, funded: false,
-      ...(i.deadline < secs() + LATE_SECS ? { late: true } : {}) };
+      ...(seal ? { seal } : {}), ...(i.deadline < secs() + LATE_SECS ? { late: true } : {}) };
     jobs.set(escrow, job);
     try { await save(job); } catch (e) { jobs.delete(escrow); throw e; }
     publish(job).catch((e) => log(`${escrow}: ${String(e?.message || e).slice(0, 160)}`));   // (not waited for: the page sends its exit on this answer)
     return job;
   }
 
-  // The intent goes on Ethereum, so its owner's keys find it again with nothing kept: at once while the day's count lasts, and whatever the count once its escrow
-  // holds the exit. Sent like any call of the relay's own; one that did not land is sent again at a later pass. -> true when the relay's one send was asked for
+  // The swap's sealed copy goes on Ethereum, so its owner's keys find it again with nothing kept: at once while the day's count lasts, and whatever the count once
+  // its escrow holds the exit. The swap itself is never published while it can still run: whoever holds a swap's intent can run it, at the moment and the price they
+  // arrange, so in the open it would be filled at its floor. A swap handed over with no sealed copy (a page from before there was one) is published as it is only
+  // once its deadline has passed, when all that is left of it is the refund to its owner's address. Sent like any call of the relay's own; one that did not land is
+  // sent again at a later pass. -> true when the relay's one send was asked for
   async function publish(job) {
     if (job.announced || FINAL.has(job.state)) return false;
+    if (!job.seal && secs() <= BigInt(job.deadline) + LATE_MARGIN_SECS) return false;
     if (job.announceId) {
       const s = own.job(job.announceId);
       if (s && (s.state === 'queued' || s.state === 'sent')) return true;
@@ -242,7 +288,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     }
     today();
     if (!job.funded && announces >= MAX_ANNOUNCES) return false;
-    const data = `0x${SEL.announce}${word(32)}${encodeIntent(parseIntent(job.intent))}`;
+    const data = `0x${SEL.announce}${word(32)}${encodeIntent(job.seal ? carrierOf(job.seal) : parseIntent(job.intent))}`;
     try {
       const sent = await own.send({ to: CALLS, data, until: secs() + 600n, label: 'swap-announce', aside: true });
       announces++;
@@ -267,7 +313,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   };
 
   // what the escrow holds goes to the intent's own refund address: nothing pays the relay for it, so a day has its count
-  async function giveBack(job, i, asset) {
+  // (`live`: the swap could still be run, so the return, which carries its intent, is sent as a run is: shown to no searcher, never to the public mempool)
+  async function giveBack(job, i, asset, live = false) {
     // (tried again each day: an escrow that holds its coin is never left for good)
     if (job.returnDay !== today()) { job.returnDay = day; job.returns = 0; }
     if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one today: its owner can, from the page');
@@ -275,10 +322,10 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (freeSent >= (job.late ? MAX_FREE / 2 : MAX_FREE)) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
     const data = `0x${SEL.refund}${word(64)}${addrWord(SWAP_TOKENS[asset])}${encodeIntent(i)}`;
     let est;
-    try { est = BigInt(await own.rpc('eth_estimateGas', [{ from: relay, to: CALLS, data }])); }
+    try { est = BigInt(await simulate(data, live)); }
     catch (e) { if (!e?.revert) throw e; return stays(job, 'Ethereum would not return it just now'); }
     if (est * 5n / 4n > MAX_RETURN_GAS) return stays(job, 'returning it takes more gas than this relay sends');
-    return sendOr(job, { to: CALLS, data, until: secs() + 600n, label: 'swap-return', aside: true }, (sent) => {
+    return sendOr(job, { to: CALLS, data, until: secs() + 600n, label: 'swap-return', aside: true, ...(live ? { quiet: true, sealed: true } : {}) }, (sent) => {
       freeSent++;
       Object.assign(job, { state: 'returning', sendId: sent.id, txHash: sent.txHash, returns: job.returns + 1, why: '' });
       log(`returning ${job.escrow}: ${sent.txHash}`);
@@ -310,17 +357,18 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const whole = total * 2n >= i.amount;   // dust someone sent to the address is not the exit
     if (whole && !job.funded) { job.funded = true; job.fundedAt = now(); await save(job); }
     if (ran) return whole ? giveBack(job, i, asset) : done(job, 'ran');
-    if (late) return whole ? giveBack(job, i, asset) : stays(job, 'its exit has not landed');
+    // (just past the deadline a block stamped before it can still run the swap: until the margin is over, the return goes as one that carries a live intent)
+    if (late) return whole ? giveBack(job, i, asset, secs() <= i.deadline + LATE_MARGIN_SECS) : stays(job, 'its exit has not landed');
     if (total < i.amount) {
       if (!whole) return stays(job, 'waiting for its block');
       // the exit paid less than the swap needs, which no run can use: this relay may return it early only as the intent's canceller
-      return i.canceller === relay ? giveBack(job, i, asset) : stays(job, 'the exit paid less than the swap needs: it is returned after its deadline');
+      return i.canceller === relay ? giveBack(job, i, asset, true) : stays(job, 'the exit paid less than the swap needs: it is returned after its deadline');
     }
     if (!running()) return stays(job, 'the relay is not running swaps just now: its owner can, from the page');
     if (job.sends >= MAX_SENDS) return stays(job, 'the relay could not run this one: its owner can, from the page');
     const data = `0x${SEL.execute}${word(32)}${encodeIntent(i)}`;
     let est;
-    try { est = BigInt(await own.rpc('eth_estimateGas', [{ from: relay, to: CALLS, data }])); }
+    try { est = BigInt(await simulate(data, true)); }
     catch (e) {
       if (!e?.revert) throw e;
       return stays(job, /too little received/i.test(String(e.message)) ? 'the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline' : 'Ethereum would not run it just now');
@@ -332,7 +380,9 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (worth < (patient ? cost / 2n : cost)) return stays(job, 'waiting for cheaper gas');
     // (a private send that is not included holds the relay's nonce, and every completion behind it, until `until`: it is kept short, and the run is sent again)
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
-    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true }, (sent) => {
+    // (`sealed`: sent only through endpoints that show a pending transaction's contents to no searcher: a run that is seen before it lands can be copied and run
+    // by someone else, inside trades of their own)
+    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true, sealed: true }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       log(`running ${job.escrow}: ${sent.txHash}`);
     });

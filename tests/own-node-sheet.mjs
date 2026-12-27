@@ -73,7 +73,6 @@ try {
   await page.waitForSelector('#wallet', { timeout: 30000 });
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');      // (with a key open the chip is the account's menu, and the wallet sheet its first entry)
   await page.waitForSelector('#ws-in', { timeout: 15000 });
-  await page.click('#ws-in .more-in summary');
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#ws-in [data-in="key"]');

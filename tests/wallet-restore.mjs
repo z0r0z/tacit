@@ -76,7 +76,7 @@ async function open(ctx, path) {
 }
 // Each page: where it is, its header chip's label and dot, and how Disconnect is reached when no key is open.
 const PAGES = {
-  front: { path: '/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '[data-wc-off]', idle: /Sign in|Open wallet/ },
+  front: { path: '/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '[data-wc-off]', menu: '.wl-connection-menu summary', idle: /Sign in|Open wallet/ },
   hub: { path: '/pay/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
   eth: { path: '/pay/eth/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
   keeper: { path: '/prove/#tab=bitcoin', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wc', off: '[data-off]', idle: /Connect/, bare: true },
@@ -152,8 +152,8 @@ try {
         const grew = after.chip.w - before.chip.w, still = (a, b) => ['x', 'y', 'w', 'h'].every((m) => Math.abs(a[m] - b[m]) <= 0.5);
         const stays = still(after.header, before.header) && before.rest.length === after.rest.length && before.rest.every((r, i) => still(r, after.rest[i]))
           && Math.abs((after.group.x + after.group.w) - (before.group.x + before.group.w)) <= 0.5 && Math.abs(after.group.y - before.group.y) <= 0.5 && Math.abs(after.group.h - before.group.h) <= 0.5;
-        const moved = before.group.x - after.group.x;
-        ok(stays && grew >= -0.5 && Math.abs(moved - grew) <= 0.5, `${k} at ${w}px: the chip changing to the account grows ${grew.toFixed(1)}px leftward and moves nothing else in the header (the group's left edge moved ${moved.toFixed(1)}px; the header, the brand and the group's right edge held)`);
+        const moved = before.chip.x - after.chip.x;
+        ok(stays && grew >= -0.5 && Math.abs(moved - grew) <= 0.5, `${k} at ${w}px: the chip changing to the account grows ${grew.toFixed(1)}px leftward and moves nothing else in the header (its left edge moved ${moved.toFixed(1)}px; the header, the brand and the row's right edge held)`);
       }
     }
     await idle.ctx.close();
@@ -178,6 +178,7 @@ try {
     const { page } = await open(c.ctx, PAGES[k].path);
     await showing(page, k, SHORT_A);
     await page.click(PAGES[k].chip);
+    if (PAGES[k].menu) await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].menu}`);      // (it sits in the sheet's connection menu)
     await page.waitForSelector(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
     ok(true, `${k}: the wallet sheet offers Disconnect for a browser wallet`);
     await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
@@ -322,6 +323,7 @@ try {
     const { page } = await open(c.ctx, PAGES.front.path);
     await showing(page, 'front', SHORT_B);
     await page.click(PAGES.front.chip);
+    await page.click('#sheet-wallet[open] .wl-connection-menu summary');
     await page.waitForSelector('#sheet-wallet[open] [data-wc-off]');
     await page.click('#sheet-wallet[open] [data-wc-off]');
     await until(page, () => !document.querySelector('#wallet-label').textContent.includes('0x'), null, 10000).catch(() => {});

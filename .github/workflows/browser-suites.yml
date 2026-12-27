@@ -1,0 +1,65 @@
+name: Browser suites
+permissions:
+  contents: read
+
+# The page suites: each opens a page of dapp/ in a real browser and uses it. Until 2026-12-27 nothing ran them, and five had stopped passing unnoticed; behind one
+# of them a mark on the header had been out of sight for three days.
+#
+# OFFLINE (tools/noweb.cjs, tools/noweb-browser.cjs), as js-suites.yml is and for its reason. Every suite that drives a browser runs, unless tools/run-browser-suites.mjs
+# names it in SKIP with a reason.
+on:
+  push:
+    branches: [main]
+    paths: &pages
+      - 'dapp/**'
+      - 'tests/**'
+      - 'tools/run-browser-suites.mjs'
+      - 'tools/run-js-suites.mjs'
+      - 'tools/noweb.cjs'
+      - 'tools/noweb-browser.cjs'
+      - 'package-lock.json'
+      - '.github/workflows/browser-suites.yml'
+  pull_request:
+    branches: [main]
+    paths: *pages
+  workflow_dispatch:
+
+# As in js-suites.yml: on main every commit gets its own verdict, on a pull request a later push cancels the earlier run.
+concurrency:
+  group: browser-suites-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pages:
+    name: Browser suites (${{ matrix.part }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      # (a few suites start a bare anvil or call cast on this machine)
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        with:
+          version: v1.5.1 # the version contracts-ci.yml pins
+
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests
+          npm ci --ignore-scripts --no-audit --no-fund --prefix worker
+          npx playwright-core install --with-deps chromium
+
+      - name: Run the suites
+        run: node tools/run-browser-suites.mjs --shard ${{ matrix.part }}/6

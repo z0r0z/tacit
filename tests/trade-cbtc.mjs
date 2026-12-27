@@ -104,6 +104,7 @@ function rpcAnswer(req) {
     return err('stub: eth_call', 3);
   }
   if (method === 'eth_getBalance') return res('0x' + (5n * 10n ** 18n).toString(16));
+  if (method === 'eth_getTransactionCount') return res('0x5');
   if (method === 'eth_getTransactionReceipt') return res(params[0] === SENT ? { status: '0x1', transactionHash: SENT, blockNumber: '0x1', logs: [] } : null);
   // the head is just past the fixture's last event, and each span of the history is answered with the events inside it
   if (method === 'eth_blockNumber') return res('0x' + (Math.max(...engineLogs.map((l) => Number(BigInt(l.blockNumber)))) + 5).toString(16));

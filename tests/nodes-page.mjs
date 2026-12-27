@@ -37,7 +37,7 @@ async function open({ status, pinned, scheme = 'light', width = 1100 }) {
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(String(e)));
   // the build pins no key; a run that pins one serves a pin file with it
-  if (pinned) await page.route('**/nodes-pin.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `export const PROBER_PUBS = Object.freeze(['${pinned}']); export const NODES_API = 'https://api.tacit.finance/nodes';` }));
+  await page.route('**/nodes-pin.js*', (r) => r.fulfill({ contentType: 'text/javascript', body: `export const PROBER_PUBS = Object.freeze(${JSON.stringify(pinned ? [pinned] : [])}); export const NODES_API = 'https://api.tacit.finance/nodes';` }));
   await page.route('https://api.tacit.finance/nodes/status', (r) => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(status) }));
   await page.goto(`${base}/nodes/`);
   await page.waitForFunction(() => document.getElementById('sig').textContent !== 'Loading…', null, { timeout: 15000 });

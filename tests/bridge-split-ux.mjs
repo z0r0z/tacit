@@ -17,10 +17,11 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { openCard } from './open-card.mjs';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
-const PORT = 34000 + Math.floor(Math.random() * 900), BASE = `http://127.0.0.1:${PORT}`;
+const PORT = 20000 + Math.floor(Math.random() * 9000), BASE = `http://127.0.0.1:${PORT}`;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -86,7 +87,7 @@ await ctx.route('**/*', (r) => {
   if (/\/fee-estimates/.test(u)) return r.fulfill({ status: 200, headers: CORS, body: JSON.stringify({ 1: 4, 3: 3, 6: 2, 144: 1 }) });
   return r.abort();
 });
-const page = await ctx.newPage();
+const page = await ctx.newPage(); await direct(ctx);
 await openCard(page);
 const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
 const text = (sel) => page.$eval(sel, (e) => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');

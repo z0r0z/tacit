@@ -3,8 +3,10 @@
 //   node tests/csp-rpc-nodes.test.mjs
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { ETH_NODES, ETH_LOG_NODES, ETH_ARCHIVE_NODES, BASE_NODES, ROBINHOOD_NODES } from '../dapp/eth-nodes.js';
+import { ROUTE } from '../dapp/private-route.js';
+import { TACIT_CHAIN } from '../dapp/tacit-chain-config.js';
 
 // the pages whose script imports the lists (the front page and TAC's page, the pay page for Ethereum pools, the Bitcoin pool's Ethereum side, the tasks page, and the
 // Discord, face, governance and shop pages)
@@ -23,12 +25,27 @@ for (const page of PAGES) {
   assert.deepEqual(missing, [], `${page} leaves out ${missing.join(', ')}`);
   console.log(`  ok - ${page}: all ${nodes.length} node hosts`); n++;
 }
-// the Bitcoin page reads Ethereum only (the price and the pool): every node of the Ethereum list, which its market price is read from
-{
-  const html = readFileSync(new URL('../dapp/btc/index.html', import.meta.url), 'utf8');
+// the Bitcoin page reads Ethereum only (the price and the pool), and the classic page's script reads it through the same list: every node of the Ethereum list
+for (const page of ['btc/index.html', 'classic.html']) {
+  const html = readFileSync(new URL(`../dapp/${page}`, import.meta.url), 'utf8');
   const connect = (html.match(/Content-Security-Policy" content="[^"]*?connect-src([^;]*)/)?.[1] || '').split(/\s+/).filter(Boolean);
   const missing = [...new Set(ETH_NODES.map(origin))].filter((o) => !connect.includes(o));
-  assert.deepEqual(missing, [], `btc/index.html leaves out ${missing.join(', ')}`);
-  console.log('  ok - btc/index.html: every Ethereum node host'); n++;
+  assert.deepEqual(missing, [], `${page} leaves out ${missing.join(', ')}`);
+  console.log(`  ok - ${page}: every Ethereum node host`); n++;
+}
+// A page that lets the private route's forwarders through lets through the public relays it falls back to when no forwarder answers (docs/PRIVATE-ROUTE-NOSTR.md);
+// and the vote page reads TAC on the Tacit chain from its leader. Every page in dapp/ is looked at, so a new one is covered as it is added.
+{
+  const root = new URL('../dapp/', import.meta.url), csp = (html) => (html.match(/Content-Security-Policy"[^>]*?connect-src([^;]*)/)?.[1] || '').split(/\s+/).filter(Boolean);
+  let carry = 0;
+  for (const page of readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('.html'))) {
+    const connect = csp(readFileSync(new URL(page, root), 'utf8'));
+    if (!ROUTE.forwarders.some((h) => connect.includes(h)) || connect.includes('wss:')) continue;
+    const missing = [...ROUTE.forwarders, ...ROUTE.nostr].filter((h) => !connect.includes(h));
+    assert.deepEqual(missing, [], `${page} leaves out ${missing.join(', ')}`); carry++;
+  }
+  assert.ok(carry > 12, `the pages that carry the private route were found (${carry})`);
+  assert.ok(csp(readFileSync(new URL('govern/index.html', root), 'utf8')).includes(new URL(TACIT_CHAIN.leader).origin), 'govern/index.html allows the chain leader');
+  console.log(`  ok - ${carry} pages: every host of the private route; the vote page: the chain leader`); n++;
 }
 console.log(`csp-rpc-nodes: ${n} pages ok`);

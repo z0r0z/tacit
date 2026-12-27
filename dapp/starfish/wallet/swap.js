@@ -25,11 +25,12 @@ export async function swapQuote(from, to) {
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.bounty))) throw said('The swap relay is not taking swaps right now. Try again in a little while. Nothing was sent.');
   return { relay: lc(j.relay), bounty: BigInt(j.bounty) };
 }
-/// Hands a swap's intent to the relay. The wallet calls it once the exit is proven and before it is sent: a refusal throws, and the wallet then sends nothing.
-export async function swapHand(intent) {
+/// Hands a swap's intent to the relay, with its owner's sealed copy (`seal`: { tag, data }, the wallet's `swapSeal`): the relay runs the intent and publishes only the
+/// sealed copy, which the owner's keys alone open. The wallet calls it once the exit is proven and before it is sent: a refusal throws, and the wallet then sends nothing.
+export async function swapHand(intent, seal = null) {
   let r, j;
   try {
-    r = await relayFetch('/starfish-move/swap', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: json(intent) }) });
+    r = await relayFetch('/starfish-move/swap', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: json(intent), ...(seal ? { seal: { tag: String(seal.tag), data: String(seal.data) } } : {}) }) });
     j = await r.json().catch(() => null);
   } catch { throw said('The swap relay did not answer, so the swap was not started. Nothing was sent: try again in a minute.'); }
   if (!r.ok || !j?.state) throw said(r.status === 402 ? 'Gas moved while this was being prepared, so the swap was not started. Nothing was sent: press Swap again.' : `The swap relay did not take this swap${j?.error ? ` (${j.error})` : ''}. Nothing was sent.`);
@@ -79,11 +80,15 @@ export function makeSwapRunner(env) {
 
   // The relay is asked where the swap stands, and handed it again if it holds none (a restart that lost it, a hand-over that never arrived) or says it is over
   // while Ethereum holds its coin (`funded`). Only an answer about this swap counts as the relay being there for it.
-  async function relayLook(row, v, funded = false) {
+  async function relayLook(w, row, v, funded = false) {
     if (!row.swap.relay || now() - v.askAt < ASK_MS) return v.relay;
     v.askAt = now();
     let r = await ask(row.escrow);
-    if ((r === null || (funded && r && RELAY_OVER.has(r.state))) && now() - v.handAt > HAND_MS) { v.handAt = now(); try { r = await hand(row.intent); } catch { /* refused or unreachable: what it said stands */ } }
+    if ((r === null || (funded && r && RELAY_OVER.has(r.state))) && now() - v.handAt > HAND_MS) {
+      v.handAt = now();
+      // (with its sealed copy, made again from the keys: a relay that lost the swap publishes that, never the intent)
+      try { r = await hand(row.intent, typeof w.swapSeal === 'function' ? await w.swapSeal(row).catch(() => null) : null); } catch { /* refused or unreachable: what it said stands */ }
+    }
     if (r !== undefined) v.relay = r;
     if (r && r.state) v.relayAt = now();
     return v.relay;
@@ -197,17 +202,17 @@ export function makeSwapRunner(env) {
     const index = w.swapBase + m.n;
     if (st.stage === 'arrived') { v.phase = 'arriving'; v.got = st.got; if (await bring(w, row, v, { asset: m.to, box: m.toBox, held: st.got, index })) v.phase = 'landing'; return; }
     if (st.stage === 'returned') { v.phase = 'back-arriving'; if (await bring(w, row, v, { asset: m.from, box: m.fromBox, held: st.back, index, back: true })) v.phase = 'back-landing'; return; }
-    if (st.stage === 'leaving') { if (dead) return fail(w, row, v); v.phase = 'leaving'; await relayLook(row, v); return; }
+    if (st.stage === 'leaving') { if (dead) return fail(w, row, v); v.phase = 'leaving'; await relayLook(w, row, v); return; }
     if (st.stage === 'ready') {
       v.phase = 'swapping'; v.readyAt ||= now();
-      const r = await relayLook(row, v, true);
+      const r = await relayLook(w, row, v, true);
       v.why = r?.state === 'waiting' ? String(r.why || '') : '';
       if (forOwner(row, v, v.readyAt, 'run')) v.ask = 'run';
       return;
     }
     if (st.stage === 'refundable' || st.stage === 'short') {
       v.phase = 'returning'; v.lateAt ||= now();
-      const r = await relayLook(row, v, true);
+      const r = await relayLook(w, row, v, true);
       v.why = r?.state === 'waiting' ? String(r.why || '') : '';
       if (st.stage === 'refundable' && forOwner(row, v, v.lateAt, 'refund')) v.ask = 'refund';
       return;

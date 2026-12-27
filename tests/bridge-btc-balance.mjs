@@ -15,6 +15,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { openCard } from './open-card.mjs';
+import { direct } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -79,7 +80,7 @@ try {
     { asset: TAC, id: 'cc', amount: '638843749052500' },
     { asset: TETH, id: 'dd', amount: '150000000' },
   ]);
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await direct(ctx);
   const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
   const text = (sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
   const shot = async (name) => { if (process.env.SHOT) await page.locator('#hx').screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${name}.png`) }); };
@@ -154,7 +155,7 @@ try {
   // 2,000 TAC in two notes of 1,000 each, both under the cap: Balance leads to the notes and each note can be picked
   {
     const c2 = await contextWith([{ asset: TAC, id: 'cc', amount: '100000000000' }, { asset: TAC, id: 'dd', amount: '100000000000' }]);
-    const p2 = await c2.newPage();
+    const p2 = await c2.newPage(); await direct(c2);
     const errs2 = []; p2.on('pageerror', (e) => errs2.push(String(e.message || e)));
     const t2 = (sel) => p2.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
     await openCard(p2); await p2.goto(BASE + '/', { waitUntil: 'commit' });
@@ -193,7 +194,7 @@ try {
     ['only notes of 0 TAC', [{ asset: TAC, id: 'ee', amount: '0' }, { asset: TAC, id: 'ff', amount: '0' }], 0],
   ]) {
     const c3 = await contextWith(spec);
-    const p3 = await c3.newPage();
+    const p3 = await c3.newPage(); await direct(c3);
     const errs3 = []; p3.on('pageerror', (e) => errs3.push(String(e.message || e)));
     const t3 = (sel) => p3.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
     await openCard(p3); await p3.goto(BASE + '/', { waitUntil: 'commit' });

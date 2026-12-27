@@ -197,7 +197,7 @@ try {
 
   // ── the front page's wallet: front page, tacit pay's Ethereum page, the keeper page ───────────────────────────────
   const EVM = {
-    front: { path: '/', chip: '#wallet', sheet: '#sheet-wallet', change: '[data-wc-change]', off: '[data-wc-off]' },
+    front: { path: '/', chip: '#wallet', sheet: '#sheet-wallet', change: '[data-wc-change]', off: '[data-wc-off]', menu: '.wl-connection-menu summary' },
     eth: { path: '/pay/eth/', chip: '#wallet', sheet: '#sheet-wallet', change: '#w-wc-change', off: '#w-wc-off' },
     keeper: { path: '/prove/#tab=bitcoin', chip: '#wallet', sheet: '#sheet-wc', change: '[data-change]', off: '[data-off]' },
     hub: { path: '/pay/', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off' },
@@ -208,6 +208,7 @@ try {
     ({ page, errors, blocked } = await open(c.ctx, P.path));
     ok(await showing(page, SHORT_A), `${k}: arrives connected to the wallet connected last`);
     await page.click(P.chip);
+    if (P.menu) await page.click(`${P.sheet} ${P.menu}`);      // (both sit in the sheet's connection menu)
     await page.waitForSelector(`${P.sheet} ${P.off}`, { state: 'visible' });
     if (P.change) {
       ok(/Change account/.test(await page.textContent(P.sheet)), `${k}: the wallet sheet offers Change account`);
@@ -216,6 +217,7 @@ try {
       ok(await showing(page, SHORT_B), `${k}: Change account opens the wallet's chooser and the page follows the account it answers`);
       ok(c.asked('wallet_requestPermissions') === 1 && c.asked('eth_requestAccounts') === 0, `${k}: it asked the chooser, not a new connection (${c.calls.join(' ')})`);
       await page.click(P.chip).catch(() => {});
+      if (P.menu && !(await page.isVisible(`${P.sheet} ${P.off}`))) await page.click(`${P.sheet} ${P.menu}`).catch(() => {});
       await page.waitForSelector(`${P.sheet} ${P.off}`, { state: 'visible' }).catch(() => {});
     }
     c.clear();
@@ -235,6 +237,7 @@ try {
   const f = await open(c.ctx, '/'), kp = await open(c.ctx, '/prove/#tab=bitcoin');
   ok((await showing(f.page, SHORT_A)) && (await showing(kp.page, SHORT_A)), 'two tabs of the front page\'s wallet are connected');
   await f.page.click('#wallet');
+  await f.page.click('#sheet-wallet .wl-connection-menu summary');
   await f.page.waitForSelector('#sheet-wallet [data-wc-off]', { state: 'visible' });
   await f.page.click('#sheet-wallet [data-wc-off]');
   ok(await idle(kp.page, /Connect/), 'a Disconnect in one tab disconnects the other');

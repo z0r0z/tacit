@@ -173,6 +173,7 @@ const LEADER = {
     if (press.spends.length === 2) press.landAt = Date.now() + 6000;
     return [200, { id: 'e5'.repeat(16) }];
   },
+  'GET /nullifiers': (q) => { const from = Number(q.get('from')) || 0; return [200, { from, next: SPENT, total: SPENT, nullifiers: Array.from({ length: SPENT }, (_, i) => '0x' + (i + 1).toString(16).padStart(64, '0')).slice(from) }]; },
   'GET /notes': (q) => (Number(q.get('from')) === 0 ? [200, { leaves: [hx(Buffer.from(note.leaf.toString(16).padStart(64, '0'), 'hex'))], memos: [hx(note.memo)], next: 1, total: 1 }] : [200, { leaves: [], memos: [], next: 1, total: 1 }]),
 };
 function leaderAnswer(method, path, q, body) {
