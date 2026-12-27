@@ -1391,7 +1391,7 @@ function renderDevice(el) {
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);
   const syncFailed = (e) => { DEV.err = e; rerender('eth'); sayErr($('#d-status'), e); };
-  wireSub(el, 'chain', pickPool);
+  wireSub(el, 'chain', pickDevPool);
   wireSub(el, 'dev', (m) => { DEV.mode = m; keep($('#sheet-eth'), render.eth); });
   if ((!W || DEV.bal == null) && !DEV.err) deviceSync().then(() => rerender('eth')).catch(syncFailed);
   if (!DEV.self && c?.keeper) keeperRead(c.keeper).then(() => { if (!DEV.self && keeperDown(c.keeper) && !(DEV.mode === 'out' && c.chainId === 1 && DEV.dest !== 'addr' && DEV.dest !== 'v1')) { DEV.self = true; rerender('eth'); } });
@@ -1631,7 +1631,7 @@ function renderDevice(el) {
   }
 }
 const devPools = () => [...DEVICE_CHAINS.filter((x) => x.chainId === 1 || x.chainId === DEV.chain.chainId || (S.key && (devBal(x.chainId, S.key.pubHex) ?? 0n) > 0n)).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]), ...TOKEN_POOLS.map((p) => [p.slug, p.name])];
-function pickPool(id) {
+function pickDevPool(id) {
   const p = TOKEN_POOLS.find((x) => x.slug === id), was = DEV.tok;
   if (p) DEV.tok = p; else setDeviceChain(DEVICE_CHAINS.find((x) => String(x.chainId) === id));
   if ((was?.slug || '') !== (p?.slug || '')) for (const i of $$('#d-form input')) i.value = '';
@@ -1655,7 +1655,7 @@ function renderTokenPool(el) {
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);
   const syncFailed = (e) => { TK.err = e; rerender('eth'); sayErr($('#d-status'), e); };
-  wireSub(el, 'chain', pickPool);
+  wireSub(el, 'chain', pickDevPool);
   wireSub(el, 'dev', (m) => { DEV.mode = m; keep($('#sheet-eth'), render.eth); });
   if ((!W || TK.bal == null) && !TK.err) tokenSync().then(() => rerender('eth')).catch(syncFailed);
   if (!TK.self && t?.keeper) keeperRead(t.keeper).then(() => { if (!TK.self && keeperDown(t.keeper)) { TK.self = true; rerender('eth'); } });
