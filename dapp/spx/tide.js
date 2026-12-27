@@ -411,17 +411,24 @@ export async function moveReady() {
 }
 async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3 } = {}) {
   let job = null;
-  const r = await relayFetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => null);
-  const j = await r?.json().catch(() => null);
-  if (r?.ok && j?.state) job = j;
-  else if (r && [400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) throw said(`The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`);
+  // (asked again with the same data the relay answers with the job it has, so a lost answer is asked for again)
+  const post = async () => {
+    const r = await relayFetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => null);
+    const j = await r?.json().catch(() => null);
+    if (r?.ok && j?.state) job = j;
+    else if (r && [400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) return j.error;
+    return null;
+  };
+  const no = await post();
+  if (no) throw said(`The relay answered: ${no}. Your funds are in your box; press again in a minute.`);
   const until = Date.now() + waitMs;
-  for (let told = false; ; await pause(pollMs)) {
+  for (let told = false, lost = 0; ; await pause(pollMs)) {
     if (job?.txHash && !told) { told = true; onSent(job.txHash); }
     if (job?.state === 'mined') return job.txHash;
     if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     if (job?.id) { try { const s = await relayFetch(`/status/${job.id}`); if (s.ok) job = await s.json(); } catch { /* asked again */ } }
+    else if (!job && ++lost % 4 === 0) await post();   // a refusal now may be of the one that went through: only the wait's end says it did not
   }
 }
 
@@ -850,6 +857,10 @@ export function mountTide(root, host) {
   const pick = (id) => !S.off.has(id);
   async function look() {
     if (S.busy) return paint();
+    const who = m.host.pub() || '';
+    // what is drawn belongs to one sign-in
+    if (S.who != null && S.who !== who) { Object.assign(S, { done: null, doneWorth: null, marks: {}, boxes: null, refunds: [], boxesAt: 0, tip: null, holdings: null, plan: null, worth: null }); say(''); }
+    S.who = who;
     try {
       const h = m.host;
       S.job = h.pub() ? readJob(h.pub()) : null;

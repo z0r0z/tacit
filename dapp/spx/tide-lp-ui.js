@@ -170,6 +170,10 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       sSeq++; pSeq++; clearTimeout(sTimer);
     }
     S.who = who;
+    // a plan names the account it pays: another account connected means another plan
+    const acct = h().address() || '';
+    if (S.planFor != null && S.planFor !== acct) { S.plan = null; S.planning = false; pSeq++; }
+    S.planFor = acct;
   }
   // the least a payment to a receiving address should be: a sweep insists the relay's fee is under a tenth of it. In what a payer sends, with a tenth of room.
   const leastIn = async (tip) => {
@@ -224,6 +228,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     S.reading = false; S.tkRead = true;
     if ((h().pub() || '') !== who || (h().address() || '') !== acct) { switched(); return look(); }
     if (S.qErr && S.amount && S.pay !== 'lp') requote(true);   // a quote that could not be read is asked for again
+    // an exit asked for before the balance or the account was here is planned now
+    if (S.tab === 'leave' && !S.plan && !S.pErr && !S.planning && S.max > 0n && h().address() && (leaveTyped() ? leaveWant() > 0n : S.leaveShare)) replan();
     paint();
   }
   async function lookTotal(c) {
@@ -376,8 +382,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     S.quote = null; if (!again) S.qErr = '';
     clearTimeout(qTimer);
     const slot = main, dec = S.pay === 'eth' ? 18 : slot?.tokenDecimals, amt = slot && S.pay !== 'lp' ? parseUnits(S.amount, dec) : null;
-    if (!slot || !amt || amt <= 0n) { paint(); return; }
     const seq = ++qSeq;
+    if (!slot || !amt || amt <= 0n) { paint(); return; }
     qTimer = setTimeout(async () => {
       try {
         S.sel ||= await selectors();
@@ -408,6 +414,16 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   };
   // exits the relay settles: asked of it on each look (and handed to it again when it holds none), and marked paid once Ethereum shows the box emptied
   async function tendExits(same) {
+    // the ones settled from this page: paid once their box is empty
+    for (const rec of S.exits.filter((x) => x.settleTx && x.state !== 'paid')) {
+      const slot = slots[rec.slot], left = slot ? await creditOf(chainOf(), dep, slot, rec.box, S.sel).catch(() => null) : null;
+      const rc = left === 0n ? await Promise.resolve().then(() => chainOf().rpc('eth_getTransactionReceipt', [rec.settleTx])).catch(() => null) : null;
+      if (!same()) return;
+      if (left !== 0n || rc?.status !== '0x1') continue;
+      writeExits(h().pub(), readExits(h().pub()).map((x) => (x.box === rec.box ? { ...x, state: 'paid', paidTx: rec.settleTx } : x)));
+      S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
+      paint();
+    }
     for (const rec of S.exits.filter((x) => isRelayed(x) && x.state !== 'paid')) {
       const box = String(rec.box).toLowerCase(), last = S.relaySays[box];
       if (last && Date.now() - last.at < 20_000) continue;
@@ -662,8 +678,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const paysTo = exitTerms(rec).recipient;
     if (String(paysTo).toLowerCase() !== h().address().toLowerCase()
       && !(await askYes(`Settling this yourself is a public transaction from ${shortAddr(h().address())}: anyone can then see that account finished the payout to ${shortAddr(paysTo)}.${isRelayed(rec) ? ' The relay settles it on its own if you wait.' : ''}\n\nSettle it from this account?`, { ok: 'Settle it' }))) return;
-    await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel });
-    writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box));
+    const pub = h().pub(), hash = await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel });
+    // its terms stay here until the box is seen emptied (tendExits): a settle that reverts or is dropped is pressed again
+    writeExits(pub, readExits(pub).map((x) => (x.box === rec.box ? { ...x, settleTx: String(hash || ''), settleAt: Date.now() } : x)));
     say('Settle sent. Your payout arrives once Ethereum confirms it.');
   });
   const dropExit = async (rec) => { if (!(await askYes('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.', { ok: 'Forget it' }))) return; writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box)); look(); };
@@ -945,7 +962,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       const relayed = isRelayed(rec), paid = rec.state === 'paid', says = S.relaySays[box];
       // whose transaction a settle is matters only when it is not the payee's own
       const mine = String(t.recipient).toLowerCase() === String(h().address() || '').toLowerCase();
-      const status = paid ? 'Paid.' : !relayed ? null
+      const settling = !paid && rec.settleTx && Date.now() - Number(rec.settleAt || 0) < 10 * 60e3;
+      const status = paid ? 'Paid.' : settling ? 'Your settle is sent: it is paid once Ethereum confirms it. If it did not go through, settle it again.' : !relayed ? null
         : says?.state === 'sending' ? 'The relay is settling it now.'
           : says?.state === 'unheard' ? 'The relay is not answering just now: this page hands it the exit again.'
             : says?.why && says.why !== 'waiting for its block' ? `The relay is waiting: ${says.why}.`
