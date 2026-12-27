@@ -487,8 +487,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     let r;
     try { r = await api('POST', '/spend', { ...spent.submission, ...extra }, base); } catch { throw keptErr(new Error('the Tacit chain’s leader did not answer'), e); }
     if (!r.ok) {
-      if (r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408) mark(e.id, { refused: true });
-      throw keptErr(new Error(r.error || `the leader refused the spend (${r.status})`), e);
+      const refused = r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408;
+      if (refused) mark(e.id, { refused: true });
+      throw Object.assign(keptErr(new Error(r.error || `the leader refused the spend (${r.status})`), e), { refused });
     }
     mark(e.id, { queued: true, refused: false });
     onStatus?.({ id: r.id, status: 'queued', kept: e });
@@ -497,7 +498,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     for (;;) {
       const rc = await api('GET', `/receipt/${r.id}`, undefined, base).catch(() => null);
       if (rc?.ok && rc.status === 'landed') { height = Number.isSafeInteger(rc.height) ? rc.height : null; break; }
-      if (rc?.ok && rc.status === 'refused') { mark(e.id, { refused: true }); throw keptErr(new Error(rc.error || 'the leader refused the spend'), e); }
+      if (rc?.ok && rc.status === 'refused') { mark(e.id, { refused: true }); throw Object.assign(keptErr(new Error(rc.error || 'the leader refused the spend'), e), { refused: true }); }
       if (rc && !rc.ok && rc.status === 404) {
         if (await settled(e).catch(() => null)) break;
         throw keptErr(new Error('the leader no longer has this spend'), e);
