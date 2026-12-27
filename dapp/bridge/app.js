@@ -263,9 +263,10 @@ function wireTokenPicker() {
   async function choose(v) {
     const addr = norm(v), my = ++seq;
     say.textContent = 'Reading the token…';
-    let tk = null;
-    try { tk = await readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), addr }); } catch { }
+    let tk = null, down = false;
+    try { tk = await readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']).catch((e) => { down = true; throw e; }), addr }); } catch { down = true; }
     if (my !== seq) return;
+    if (!tk && down) return bad('That token could not be read just now. Try again in a moment.');
     if (!tk) return bad('That address is not an ERC-20 token on Ethereum. Check it and paste it again.');
     use(tk);
   }

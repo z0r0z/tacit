@@ -1740,10 +1740,10 @@ export function mountMainnet(root, ctx) {
 
   async function loadShielded() {
     const pw = poolWallet(); if (!pw) return;
-    const owner = who?.pubHex;
+    const owner = who?.pubHex, id = asset();
     shielded = { ...shielded, loading: true }; render();
-    try { const notes = await poolNotes(pw, asset()); if (who?.pubHex !== owner) return; shielded = { loading: false, notes }; }
-    catch (e) { if (who?.pubHex !== owner) return; shielded = { ...shielded, loading: false }; errs.receive = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e); }
+    try { const notes = await poolNotes(pw, id); if (who?.pubHex !== owner || asset() !== id) return; shielded = { loading: false, notes }; }
+    catch (e) { if (who?.pubHex !== owner || asset() !== id) return; shielded = { ...shielded, loading: false }; errs.receive = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e); }
     render();
   }
 
