@@ -1300,7 +1300,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=00000000').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=71e9c741').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1331,7 +1331,9 @@ async function psWake(need = false) {
 function psKick() { psOn()?.tick().catch(() => {}); }
 // The rows changed. When a swap moved on a leg (the deposit that brings it in went out, a block took it) the balances are read again: they moved with it.
 function psChanged() {
-  const sig = psRows().map((r) => `${r.escrow}:${r.phase}:${r.inId || ''}:${r.backId || ''}`).join();
+  const rows = psRows(), sig = rows.map((r) => `${r.escrow}:${r.phase}:${r.inId || ''}:${r.backId || ''}`).join();
+  // (the line under the button still says what the press said: once a swap is coming back instead, its row says what happened and that line goes)
+  if (!S.busy && /^Swap started/.test($('sfc-say').textContent) && rows.some((r) => /^back|^returning|^failed/.test(r.phase))) say('');
   if (sig !== psSig) { psSig = sig; balances(); } else paintSoon();
 }
 // What swaps on their way are expected to bring of a coin, in value units: counted until the deposit that brings it in is out (from then it is the wallet's own "arriving").
@@ -1373,7 +1375,8 @@ const psArrives = (a, b) => ['Arrives in', PS_WAIT, `Nothing more to press. Your
 function psIdle(a) {
   const b = psCoin(psTo()), one = dollarsOf(a.key), other = dollarsOf(b.key);
   return [['You get', `${b.symbol}, in your private balance`, 'It leaves and comes back through one-time addresses: no Ethereum account of yours is in the swap.'],
-    ...(one && other ? [['Price now', `1 ${a.symbol} \u2248 ${(one / other).toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${b.symbol}`]] : []),
+    // (said in the dearer coin: 1 ETH in DAI whichever way the swap goes)
+    ...(one && other ? [['Price now', one >= other ? `1 ${a.symbol} \u2248 ${(one / other).toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${b.symbol}` : `1 ${b.symbol} \u2248 ${(other / one).toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${a.symbol}`]] : []),
     ['Fees', 'set by gas'], psArrives(a, b)];
 }
 // the Swap tab's rows for the amount typed (`v`: the leader's fee for the spend that takes the coin out, on top of the amount)
@@ -1482,7 +1485,7 @@ function psParts(r) {
   if (r.note) notes.push(esc(r.note));
   else if (price) notes.push(`The price moved past your minimum. The swap runs as soon as it comes back. If it has not by ${psClock(r.deadline)}, your ${a.symbol} returns to your private balance.`);
   else if (gas) notes.push('Gas is high on Ethereum right now. The swap runs by itself when it comes down.');
-  else if (r.phase === 'returning') notes.push(`The swap did not run: the price stayed past your minimum, or Ethereum would not take it. Your ${a.symbol} is on its way back to your private balance.`);
+  else if (back) notes.push(`The swap did not run: the price stayed past your minimum, or Ethereum would not take it. Your ${a.symbol} is on its way back to your private balance.`);
   // the last resort, when the relay cannot: the person's own wallet, asked first (`psFinish`)
   if (r.ask) notes.push(`${r.ask === 'run' ? 'The relay has not run this swap.' : 'The relay has not sent this one back.'} Your connected wallet can: it pays the gas, and its address shows on Ethereum as the sender. <button type="button" class="sfc-mini" data-ps-ask="${id}" data-act="${r.ask}">${r.ask === 'run' ? 'Run it from my wallet' : 'Take it back with my wallet'}</button>`);
   return { head, steps, prog: { leg: { name: r.phase, at: psSince(r), say, held: price || gas || !!r.ask || !!r.note } }, more: notes.map((x) => `<p data-calm>${x}</p>`).join('') };
@@ -1912,8 +1915,9 @@ function letGo() {
   S.busy = false; S.lock = false; S.opening = false; S.taking = null;
   S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; S.owed = []; S.owedWatch = []; S.held = []; S.swaps = [];
   swapsAt = 0; owedAt = 0;
+  clearReadNote(); say('');
   ps = null; psFor = null; S.psQ = null; psSeen.clear();   // (a swap under way is the wallet's own record: it goes on when that wallet opens again)
-  clearReadNote(); say(''); paint();
+  paint();
 }
 async function go(direct = false) {
   if (S.busy || (S.opening && !S.root)) return;

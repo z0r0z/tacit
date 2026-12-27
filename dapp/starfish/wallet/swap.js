@@ -96,8 +96,8 @@ export function makeSwapRunner(env) {
       env.onChange();
       try {
         const q = await quote(TIP_PATH[asset]);
-        // gas so high that the relay would take a fifth of it: it waits where it is
-        if (q.tip * 5n > held) { v.note = `Gas is high right now, so your ${SWAP_SYM[asset]} waits at its one-time address until it comes down. Nothing is lost.`; return; }
+        // gas so high that the relay would take a fifth of it: it waits where it is (change is brought in by its own rule: worth twice its cost, see `tidy`)
+        if (!change && q.tip * 5n > held) { v.note = `Gas is high right now, so your ${SWAP_SYM[asset]} waits at its one-time address until it comes down. Nothing is lost.`; return; }
         let dep = null;
         // (the relay's terms are in hand, so this never falls to the connected wallet; the answer stands for the person's, who agreed to the swap)
         await complete({ w, index, address: box, held, asset, sym: SWAP_SYM[asset], quote: async () => q, submit, confirm: async () => true, onStage: (stage, info = {}) => { if (stage === 'accepted') dep = info; } });
