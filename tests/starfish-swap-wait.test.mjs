@@ -1,0 +1,55 @@
+// What the Swap tab says a swap takes follows the leader's own estimate of a block. A swap is two blocks (one takes the coin out, one takes the other in), so a
+// fixed "about 25 minutes" went wrong the day the leader began to hold a lone spend for company: its estimate became 20 minutes a block, and the row's bar
+// (which already followed it) said "~40 min" under a line that still said 25.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+const cut = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, `${from} … ${to}`); return src.slice(a, b); };
+const S = { fee: null };
+const card = runInNewContext(`${cut('const USUAL = ', 'function queueLine(')}
+${cut('const PS_LAND_MS = ', 'function psProgress(')}
+${cut('function psProgress(', 'const psSeen = ')}
+({ psWait, psWithin, psWaitMs, psProgress, PS_LEGS })`, { S, Date });
+const left = (leg) => card.psProgress(leg, Date.now()).left;
+
+test('with no estimate from the leader a swap is said as before: about 25 minutes, usually within 45', () => {
+  for (const fee of [null, {}, { estimateSeconds: 0 }, { estimateSeconds: 'soon' }]) {
+    S.fee = fee;
+    assert.equal(card.psWait(), 'about 25 minutes');
+    assert.equal(card.psWithin(), '45 minutes');
+  }
+});
+
+test('a block the leader puts at 20 minutes makes a swap about 45, usually within 75', () => {
+  S.fee = { estimateSeconds: 1200 };
+  assert.equal(card.psWait(), 'about 45 minutes');
+  assert.equal(card.psWithin(), '75 minutes');
+});
+
+test('the line before the press and the row after it are worked from the same legs', () => {
+  for (const secs of [0, 120, 330, 600, 1200, 1500, 2400]) {
+    S.fee = secs ? { estimateSeconds: secs } : null;
+    const minutes = Number(/^about (\d+) minutes$/.exec(card.psWait())[1]), row = Number(/^~(\d+) min$/.exec(left('leaving'))[1]);
+    assert.ok(minutes % 5 === 0 && minutes >= 5, `said to five minutes: ${minutes}`);
+    assert.ok(Math.abs(minutes - row) <= 3, `the line says ${minutes} minutes and the row starts at ${row} (a block of ${secs} s)`);
+    assert.ok(Number(/^(\d+) minutes$/.exec(card.psWithin())[1]) > minutes, 'the outer figure is the larger');
+  }
+});
+
+test('the row counts the block that takes the bought coin in at the leader’s estimate too', () => {
+  S.fee = { estimateSeconds: 1200 };
+  assert.equal(left('landing'), '~20 min');
+  assert.equal(left('back-landing'), '~20 min');
+  S.fee = null;
+  assert.equal(left('landing'), '~17 min');
+});
+
+test('no fixed wait is left in what the Swap tab says', () => {
+  assert.ok(!/PS_WAIT\b/.test(src));
+  const swapWords = src.slice(src.indexOf('const psArrives'), src.indexOf('function psProgress('));
+  assert.ok(!/about \d+ minutes|within \d+ minutes/.test(swapWords), 'no minutes written out by hand in the price line or the question');
+  assert.match(src, /arrives in \$\{psWait\(\)\}/);
+});

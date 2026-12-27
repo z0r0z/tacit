@@ -1293,7 +1293,6 @@ function feeStop() {
 // One press starts it and nothing else is pressed: the addresses, the completion and the relay are carried by the runner and never shown. What the card shows is
 // what a swap comes to before the press, and one row for each swap after it.
 const PS_COINS = [1, 3, 4];   // ETH, DAI, wstETH: the coins that trade against each other
-const PS_WAIT = 'about 25 minutes';
 const PS_UNIT = 10n ** 10n;
 const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 // the coin swapped into: the one picked, or ETH (DAI when ETH is the one that leaves)
@@ -1370,7 +1369,7 @@ function pricePs() {
 }
 // too little for the relay to bring in at this gas price, as the bought coin or (if the swap never runs) as the coin that left: it would wait at its one-time address
 const psSmall = (q) => q.quoted <= 5n * q.tip || q.wei <= 5n * q.tipBack;
-const psArrives = (a, b) => ['Arrives in', PS_WAIT, `Nothing more to press. Your ${a.symbol} leaves in the next block, the swap runs on Uniswap, and a block takes your ${b.symbol} in, usually within 45 minutes. It goes on by itself while Starfish is open here, and picks up where it was when you come back.`];
+const psArrives = (a, b) => ['Arrives in', psWait(), `Nothing more to press. Your ${a.symbol} leaves in the next block, the swap runs on Uniswap, and a block takes your ${b.symbol} in, usually within ${psWithin()}. It goes on by itself while Starfish is open here, and picks up where it was when you come back.`];
 // the Swap tab's rows with no amount typed, or no wallet open
 function psIdle(a) {
   const b = psCoin(psTo()), one = dollarsOf(a.key), other = dollarsOf(b.key);
@@ -1425,7 +1424,7 @@ function psConfirm(info, v) {
   const get = psLands(tip, info.swap.quoted, b.id), least = psLands(tip, info.swap.floor, b.id);
   return [`Swap ${v(info.amount)} to ${b.symbol}`,
     get && least ? `You get about ${about(get)} ${b.symbol} in your private balance, and at least ${about(least)} ${b.symbol} at today\u2019s fees. The swap itself pays no less than ${c(info.swap.floor)} ${b.symbol}; the fee to bring it in follows Ethereum\u2019s gas price.` : `The swap pays about ${c(info.swap.quoted)} ${b.symbol}, and at least ${c(info.swap.floor)} ${b.symbol}, before the fee to bring it into your private balance.`,
-    `It arrives in ${PS_WAIT}, with nothing more to press.`,
+    `It arrives in ${psWait()}, with nothing more to press.`,
     '',
     'Ethereum sees a swap of this amount between one-time addresses. No account of yours is in it.',
     `If the price stays past your minimum for two hours, the swap does not run and your ${info.asset} comes back to your private balance, less the fees.`,
@@ -1436,16 +1435,24 @@ function psConfirm(info, v) {
 // the coin out, the swap, the block that takes the other in) and never says a leg is done before the runner has seen it done.
 const PS_STEPS = ['Leaving', 'Swapping', 'Arriving'], PS_STEPS_BACK = ['Leaving', 'Not swapped', 'Coming back'];
 const PS_STEP = { leaving: 0, swapping: 1, arriving: 2, landing: 2, returning: 1, 'back-arriving': 2, 'back-landing': 2 };
-const PS_LAND_MS = 17 * 60e3;   // a deposit's usual wait for its block (see WAIT)
+// the block that takes the bought coin in: the leader's own estimate of a block when it has given one, or a deposit's usual wait (see WAIT)
+const PS_LAND_MS = 17 * 60e3;
+const psLandMs = () => (Number(S.fee?.estimateSeconds) > 0 ? usual() : PS_LAND_MS);
 const PS_LEGS = {
   leaving: { lo: 0.03, hi: 0.2, ms: () => usual() + 60e3, next: 'swapping' },
   swapping: { lo: 0.2, hi: 0.28, ms: () => 75e3, next: 'arriving' },
   arriving: { lo: 0.28, hi: 0.34, ms: () => 60e3, next: 'landing' },
-  landing: { lo: 0.34, hi: 0.97, ms: () => PS_LAND_MS, next: null },
+  landing: { lo: 0.34, hi: 0.97, ms: psLandMs, next: null },
   returning: { lo: 0.2, hi: 0.28, ms: () => 5 * 60e3, next: 'back-arriving' },
   'back-arriving': { lo: 0.28, hi: 0.34, ms: () => 60e3, next: 'back-landing' },
-  'back-landing': { lo: 0.34, hi: 0.97, ms: () => PS_LAND_MS, next: null },
+  'back-landing': { lo: 0.34, hi: 0.97, ms: psLandMs, next: null },
 };
+// How long the card says a swap takes, before the press and at it: the same legs the row's bar follows, added up and said to five minutes. It is two blocks
+// (one takes the coin out, one takes the other in), so it moves with the leader's estimate of a block: 25 minutes with none given, 45 when a block is 20.
+const psWaitMs = () => ['leaving', 'swapping', 'arriving', 'landing'].reduce((a, k) => a + PS_LEGS[k].ms(), 0);
+const psMinutes = (ms) => Math.max(5, Math.round(ms / 60e3 / 5) * 5);
+const psWait = () => `about ${psMinutes(psWaitMs())} minutes`;
+const psWithin = () => `${psMinutes(psWaitMs() * 1.75)} minutes`;
 function psProgress(name, at) {
   const leg = PS_LEGS[name] || PS_LEGS.leaving, ms = leg.ms(), x = Math.max(0, Date.now() - at) / ms;
   const f = x < 1 ? 0.9 * x : 0.9 + 0.08 * (1 - Math.exp(1 - x));
@@ -2032,7 +2039,7 @@ async function go(direct = false) {
         else stepTo('Wallet', permit ? `Sign the ${assetOf(S.asset.key).symbol} permit in your wallet` : 'Proved. Getting the transaction ready', permit ? 'Sign in your wallet\u2026' : 'Check your wallet\u2026');
       }
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${PS_WAIT}.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
+        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : swap ? `Swap started. Nothing more to press: your ${psCoin(swap.to).symbol} arrives in ${psWait()}.` : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
         if (stableOutPick()) setTimeout(paintSwaps, 800);
         // (a deposit's amount went, and its coins flew, when its transaction went out)
         if (!fl?.sent) { $('sfc-amt').value = ''; if (t === 'deposit') cheer(); }

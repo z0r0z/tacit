@@ -67,6 +67,12 @@ const txsOf = async (from, afterBlock) => {
 let relay = null, skew = 0;   // skew: how far the fork's clock was moved on (the section where a swap's time runs out); the relay and the page follow it
 const nodePosts = [], relayPosts = [], exits = [];
 let liveFee = null, liveState = null;
+// what the card should say a swap takes, worked out here from the fee the page is served: two blocks at the leader's estimate (or the usual 5.5 and 17 minutes with none), the swap and the hand-over
+const swapWait = () => {
+  const est = Number(liveFee?.estimateSeconds) > 0 ? Number(liveFee.estimateSeconds) / 60 : 0;
+  const minutes = (est || 5.5) + 1 + 1.25 + 1 + (est || 17);
+  return `about ${Math.max(5, Math.round(minutes / 5) * 5)} minutes`;
+};
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/starfish-move/')) { if (req.method === 'POST') relayPosts.push(req.url); return relay(req, res); }
@@ -207,7 +213,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   assert.match(line['You get'], new RegExp(`^\\u2248 [\\d,.]+ ${SYM[to]} private$`));
   assert.match(line['At least'], new RegExp(`^[\\d,.]+ ${SYM[to]} at today\u2019s fees$`), 'the figure after the fee to bring it in is said to be today\u2019s');
   assert.match(line.Fees, new RegExp(`^\\u2248 [\\d.]+ ${SYM[from]} \\+ [\\d.]+ ${SYM[to]}$`));
-  assert.equal(line['Arrives in'], 'about 25 minutes');
+  assert.equal(line['Arrives in'], swapWait(), 'the wait follows the leader’s estimate of a block');
   assert.ok(figure(line['At least']) < figure(line['You get']) && figure(line['At least']) > figure(line['You get']) * 0.96, `the floor is a few percent under the estimate, no more: ${line['At least']} vs ${line['You get']}`);
   assert.equal(await txt(page, '#sfc-go'), `Swap to ${SYM[to]}`);
   assert.equal(await page.locator('#sfc-to-row').isVisible(), false, 'no recipient is asked for');
@@ -226,7 +232,7 @@ async function swapThroughTheTab(page, { from, to, amount, name, back = false, l
   assert.equal(exits.length, exitsBefore + 1, 'one spend was made');
   const exit = exits.at(-1);
   assert.equal(exit.asset, from);
-  assert.match(await txt(page, '#sfc-say'), new RegExp(`your ${SYM[to]} arrives in about 25 minutes`));
+  assert.match(await txt(page, '#sfc-say'), new RegExp(`your ${SYM[to]} arrives in ${swapWait()}`));
   assert.equal(await page.inputValue('#sfc-amt'), '', 'the form is free again');
   // the relay holds the swap, handed over before the spend
   const job = [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow);
