@@ -18,7 +18,7 @@
 //   STARFISH_MOVE_SEND_URLS        comma-separated endpoints a completion is sent through, ones that keep it out of the public mempool and leave out a
 //                                  transaction that would revert (default Flashbots Protect and MEV Blocker's noreverts)
 //   STARFISH_MOVE_SEALED_SEND_URLS the endpoints a swap's run is sent through: ones that also show its contents to no searcher before it lands (default
-//                                  Flashbots Protect with only the hash shared, and MEV Blocker's full privacy)
+//                                  Flashbots Protect with only the hash shared and the large builders named, and MEV Blocker's full privacy)
 //   STARFISH_MOVE_DAILY_WEI        most gas (wei) reserved in a UTC day, default 0.02 ETH
 //   STARFISH_MOVE_ASIDE_DAILY_WEI  most gas (wei) reserved in a UTC day for the swap desk's own sends (server/starfish-swap.mjs), default 0.2 ETH
 //   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
@@ -67,7 +67,11 @@ const REOFFER_MS = 20e3;             // a send not mined yet is handed to its en
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
 // transaction with no searcher. Both leave out a transaction that would revert.
-const SEALED_SEND_URLS = 'https://rpc.flashbots.net?hint=hash,https://rpc.mevblocker.io/fullprivacy';
+// Flashbots hands a transaction to its own builder only unless others are named (`builder=`), and that one builds a fifth of the blocks: a run could wait
+// minutes for one of them. So the large builders are named, by the share of blocks each built (800 blocks to 2026-12-27: Titan 53%, BuilderNet, which is
+// Flashbots' own, 19%, Quasar 11%, no other above 5%). A builder named here is handed the run itself, as MEV Blocker's builders already are: it is trusted not
+// to act on it, so the list stays short. The hint still shares only the hash with searchers.
+const SEALED_SEND_URLS = 'https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar,https://rpc.mevblocker.io/fullprivacy';
 const ZERO = '0x' + '00'.repeat(20);
 
 export class Refusal extends Error {
