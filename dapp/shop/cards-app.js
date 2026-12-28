@@ -5,13 +5,15 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=b84494a0';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=f01bf679';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=aa38d7e0';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=bafc5aad';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
 import { olderOwn } from '/evm-limit-orders.js';
-import { mountMarket } from '/shop/market.js?cb=9c815008';
+import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=955004eb';
+import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
+import { mountMarket } from '/shop/market.js?cb=809dfa55';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -82,7 +84,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (push) history.replaceState(null, '', C.tab === 'cards' ? here() + hashOf(C) : '#addresses');
     if (C.tab !== 'cards' && C.view) { C.view = null; C.pick = null; renderModal(); }
     document.dispatchEvent(new CustomEvent('shop-tab', { detail: C.tab }));   // the Addresses tab's shelf is read only once it is shown (shop/app.js)
-    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readRanks(); readBids(); readColSales(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
+    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readEarn(); readRanks(); readBids(); readColSales(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
   }
   // what the address asks for, at the first look and when Back or Forward is pressed
   function route() {
@@ -104,7 +106,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // (`step`: how far a private purchase has come, shown over the note)
   const say = (text, bad = false, step = null) => { C.note = text; C.bad = bad; if (step !== null) { C.step = step; const el = $('#cstep'); if (el) el.outerHTML = stepsHtml(); } paintNote(!!text); };
   // a press elsewhere closes a buy panel open for another card, so what that press says has its place
-  const pressed = (id) => { if (C.pick && C.pick !== id) C.pick = null; if (C.noteAt !== id) { C.noteAt = id; C.note = ''; C.bad = false; render(true); renderMine(); } };
+  const pressed = (id) => { if (C.earn) warmChime(); if (C.pick && C.pick !== id) C.pick = null; if (C.noteAt !== id) { C.noteAt = id; C.note = ''; C.bad = false; render(true); renderMine(); } };
   function paintNote(scroll = false) {
     const el = $('#cnote');
     if (el) { el.innerHTML = C.note; el.classList.toggle('bad', C.bad); if (scroll && C.note) el.scrollIntoView?.({ block: 'nearest' }); }
@@ -135,6 +137,26 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       render(); renderMine();
     } catch { /* the shelf is as it was */ }
   }
+  // ── what buying and listing earn ──
+  // The API says whether the rewards are on, what each kind of card goes for and which cards sold too lately to earn again; the figures are worked out here by the same
+  // rules it pays by (shop/points-rules.js). With nothing read, nothing is said about earning.
+  let earnAt = 0;
+  async function readEarn() {
+    if (!SHOP || Date.now() - earnAt < 60e3) return;
+    earnAt = Date.now();
+    try {
+      const j = await (await fetch(EARN_API, { signal: AbortSignal.timeout(8000) })).json();
+      if (typeof j?.on !== 'boolean') return;
+      C.earn = j.on && j.fair && Array.isArray(j.recent) ? j : null;
+      render(); renderMine();
+    } catch { /* as it was */ }
+  }
+  const fairOf = (kind) => { const f = C.earn?.fair[kind]; return f && /^\d+$/.test(String(f.wei)) ? { wei: BigInt(f.wei), known: !!f.known } : null; };
+  const subName = (c, id) => isName(kindOf(c, id)) && cardName(c, id).split('.').length > 2;   // a name under another name: free to make, so it earns nothing
+  const buyEarns = (L, eth, to = null) => { const kind = kindOf(L.collection, L.tokenId); return !C.earn || C.earn.recent.includes(keyOf(L.collection, L.tokenId)) || sameAddress(to, L.seller) || subName(L.collection, L.tokenId) ? 0 : buyPoints({ kind, price: L.priceTac, eth, fair: fairOf(kind) }); };
+  const listEarns = (c, id, priceTac) => { const kind = kindOf(c, id); return !C.earn || subName(c, id) ? 0 : listPoints({ kind, price: priceTac, fair: fairOf(kind) }); };
+  // the coins and the chime, once what they are for is on the page
+  const cheer = (pts, sel, unit = 'TAC') => { if (pts > 0) setTimeout(() => rewardPop($(sel), { amount: asTac(pts), unit }), 80); };
   const goodSale = (x) => collectionOf(x.c) && /^\d{1,78}$/.test(String(x.id)) && /^\d+$/.test(String(x.price));
   // the last fifty sales of the collection chosen: the feed of every collection together may hold few of them. Read when its activity is looked at.
   async function readColSales() {
@@ -1156,9 +1178,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const bought = C.done ? `<p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : C.done.late ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. It is taking longer than usual to reach <code>${esc(C.done.to)}</code>: look there again in a while.`
-      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p>` : '';
+      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}${C.done.pts ? ` <b>+${asTac(C.done.pts)} TAC</b> back to that address once it has held the card ${HOLD_DAYS} days.` : ''}</p>` : '';
     const waiting = sfLines();
-    put(part('cdone'), bought || waiting ? `<div class="bought" id="bought" tabindex="-1">${bought}${waiting}</div>` : '');
+    put(part('cdone'), bought || waiting ? `<div class="bought" id="bought" tabindex="-1">${bought}${waiting}</div>` : C.earn ? `<p class="hint">Earn TAC here: ${BUY_PERCENT}% back when you pay in TAC, up to ${asTac(BUY_MAX)} TAC a card, and a little every day for cards you list for TAC at a fair price.</p>` : '');
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours';
@@ -1297,11 +1319,17 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
+      ${earnBack(L, way)}
       ${C.busy === x.id && (way === 'private' || way === 'starfish') ? stepsHtml() : ''}
       <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
       ${C.noteAt === x.id ? NOTE : ''}
     </form>`;
+  }
+  // what paying this way brings back, to whichever address the card goes to
+  function earnBack(L, way) {
+    const pts = buyEarns(L, way === 'eth' || way === 'private');
+    return pts ? `<p class="hint">Earn up to <b>${asTac(pts)} TAC back</b>, at the address the card goes to, once it has held the card ${HOLD_DAYS} days.</p>` : '';
   }
   // The address is looked at as it is typed, so a typo or an address already tied to this wallet is said before anything is pressed. Worked out here alone: no node is asked about it.
   let toT = null;
@@ -1646,7 +1674,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       // the last look at the listing goes through the private route with the rest of the buy (not from this IP to a node, just before the order)
       const r = await priv.buy({ x, shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
       // paid: the tab is free again while the relay hands the card over, and the banner says when it has
-      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true };
+      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true, pts: buyEarns(x.listing, true, r.recipient) };
+      cheer(done.pts, '#bought');
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       C.list = C.list.filter((y) => y.id !== id);
       r.arrived.then((ok) => { if (C.done === done) { done.pending = false; if (!ok) C.done = { ...done, late: true }; render(true); } });
@@ -1683,7 +1712,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     priv.watchStarfish(record, (state) => {
       o.state = state;
       if (state === 'arrived') {
-        C.done = { name: record.name, to: record.to, hash: null, private: true, via: 'Starfish TAC' };
+        const sold = C.list.find((y) => y.id === record.listingId), pts = sold ? buyEarns(sold.listing, false, record.to) : 0;
+        C.done = { name: record.name, to: record.to, hash: null, private: true, via: 'Starfish TAC', pts }; cheer(pts, '#bought');
         C.list = C.list.filter((y) => y.id !== record.listingId);
         sfDrop(record.box); renderMine();
       } else if (state === 'closed') sfDrop(record.box);
@@ -1715,7 +1745,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.busy = id; C.done = null; render(true); renderMine();
     try {
       const r = await priv.prepareChain({ x, shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
-      const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
+      const chain = C.chain = { id, pts: buyEarns(x.listing, false, r.recipient), name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') chainArrived(chain); else render(true); }, () => C.chain !== chain)
         .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
@@ -1726,7 +1756,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // the card is at the address the buyer named: the order is done, and the shelf says so
   function chainArrived(chain) {
     if (C.chain !== chain) return;
-    C.chain = null; C.done = { name: chain.name, to: chain.to, hash: null, private: true, via: 'Tacit chain TAC' };
+    const { pts = 0 } = chain;
+    C.chain = null; C.done = { name: chain.name, to: chain.to, hash: null, private: true, via: 'Tacit chain TAC', pts }; cheer(pts, '#bought');
     C.list = C.list.filter((y) => y.id !== chain.id);
     render(true); renderMine();
     setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
@@ -1761,7 +1792,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!x || C.busy) return;
     pressed(id);
     if (!W.account) { await connectHere(); return; }
-    const to = (C.to || W.account).trim(), L = x.listing, price = eth ? L.priceEth : L.priceTac;
+    const to = (C.to || W.account).trim(), L = x.listing, price = eth ? L.priceEth : L.priceTac, pts = buyEarns(L, eth, to);
     { const why = await badRecipientText(to, L); if (why) { say(why, true); return; } }
     C.busy = id; C.done = null; render(); renderMine(); say('Checking it is still for sale.');
     let hash = null;
@@ -1803,7 +1834,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       say('Sent. Waiting for it to be confirmed.');
       const r = await conn.wallet.receipt(hash);
       if (r.status !== '0x1') { say(`It did not go through, and nothing was taken.${txLink(hash)}`, true); return; }
-      C.done = { name: cardName(L.collection, L.tokenId), to, hash }; C.pick = null; C.noteAt = null; C.to = ''; say('');
+      C.done = { name: cardName(L.collection, L.tokenId), to, hash, pts }; C.pick = null; C.noteAt = null; C.to = ''; say(''); cheer(pts, '#bought');
       C.list = C.list.filter((y) => y.id !== id);
       if (sameAddress(to, who) && Array.isArray(C.mine)) C.mine = [{ collection: L.collection, tokenId: L.tokenId }, ...C.mine];
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
@@ -1821,7 +1852,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!x || C.busy || !quoteEthToTac) return;
     pressed(id);
     if (!W.account) { await connectHere(); return; }
-    const L = x.listing, price = L.priceTac, who = W.account, to = (C.to || who).trim();
+    const L = x.listing, price = L.priceTac, who = W.account, to = (C.to || who).trim(), pts = buyEarns(L, false, to);
     { const why = await badRecipientText(to, L); if (why) { say(why, true); return; } }
     C.busy = id; C.done = null; render(true); renderMine(); say('Checking it is still for sale.');
     let hash = null, swapped = false;
@@ -1892,7 +1923,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
           if (r.status !== '0x1') { say(`The purchase did not go through. The swap did: the TAC is in your wallet, and you can buy with it.${txLink(hash)}`, true); return; }
         }
       }
-      C.done = { name: cardName(L.collection, L.tokenId), to, hash }; C.pick = null; C.noteAt = null; C.to = ''; say('');
+      C.done = { name: cardName(L.collection, L.tokenId), to, hash, pts }; C.pick = null; C.noteAt = null; C.to = ''; say(''); cheer(pts, '#bought');
       C.list = C.list.filter((y) => y.id !== id);
       if (sameAddress(to, who) && Array.isArray(C.mine)) C.mine = [{ collection: L.collection, tokenId: L.tokenId }, ...C.mine];
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
@@ -2249,6 +2280,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const bits = [g.floor !== null ? `On sale in ${esc(label)} from <b>${esc(full(g.floor))} ${sym}</b>` : `No ${esc(label)} on sale right now`, g.last ? `last sold for <b>${esc(full(g.last.price))} ${sym}</b>, ${esc(agoText(g.last.at))}` : ''].filter(Boolean).join(' · ');
     return `<p class="hint guide">${bits}</p><div class="kcs guidefill" role="group" aria-label="Fill a price">${g.fills.map(([t, v]) => `<button class="kc" type="button" data-fill="${f}:${v}">${esc(t)} · ${esc(full(v))}</button>`).join('')}</div>`;
   }
+  // what a TAC price earns, and how dear it may be and still earn
+  function earnHint(m) {
+    const fair = fairOf(kindOf(m.collection, m.tokenId)), pts = fair ? listEarns(m.collection, m.tokenId, topPrice(fair)) : 0;
+    if (!pts) return '';
+    return `<p class="hint">List it for TAC at <b>${esc(amountText(topPrice(fair), 2))} TAC or less</b> and it earns up to <b>${asTac(pts)} TAC</b> for each full day it is on sale. ${LIST_PER_WALLET} of your cards can earn at once.</p>`;
+  }
   function sellForm() {
     if (!C.sell) return '';
     const m = C.mine?.find((y) => keyOf(y.collection, y.tokenId) === C.sell);
@@ -2267,6 +2304,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <p class="sf-label">${both ? 'Prices' : 'Sell for'}</p>
       ${fields}
       ${guideHtml(m, l, cur, both)}
+      ${earnHint(m)}
       <div class="sellrecv" id="sellrecv" aria-live="polite">${recvHtml(tac, eth)}</div>
       ${who ? `<p class="hint">${who}</p>` : ''}
       <button class="linkbtn" type="button" id="sellmore">${both ? 'One price only' : 'Price in both TAC and ETH'}</button>
@@ -2432,7 +2470,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
           if (c.old) calledBack = true;
         }
       }
-      say(`Listed. ${esc(cardName(m.collection, m.tokenId))} is on the shelf.${txLink(hash)}`);
+      const earns = listEarns(m.collection, m.tokenId, priceTac);
+      say(`Listed. ${esc(cardName(m.collection, m.tokenId))} is on the shelf.${earns ? ` It earns <b>+${asTac(earns)} TAC</b> for each full day it stays there.` : ''}${txLink(hash)}`); cheer(earns, '#cnote', 'TAC a day');
       // shown at once, before a node has the new listing (the shelf keeps it until one does)
       try {
         const id = '0x' + String(await call(SHOP, listingIdData(L))).replace(/^0x/, '').slice(0, 64).toLowerCase();
@@ -2459,7 +2498,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }
   });
-  setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy) { readShelf(); readSales(); readBids(); readColSales(); } }, 60e3);
+  setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy) { readShelf(); readSales(); readEarn(); readBids(); readColSales(); } }, 60e3);
   // an offer that rises pays more every second: what is said of it is worked out again while one is on the page
   setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy && (C.pane === 'book' || C.view) && (C.bids || []).some((b) => b.endPrice > b.startPrice && nowSec() < b.startTime + b.duration)) render(); }, 15e3);
   route();

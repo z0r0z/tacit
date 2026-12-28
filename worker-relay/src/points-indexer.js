@@ -2049,9 +2049,9 @@ function startHttp(store, evmState) {
       // Proof mining (lib/points-mine-service.js): its terms and pocket, with ?address= what that account has been credited; /mine/day/<n>
       // is a paid day's record (the terms and the API's tally) with its hash.
       // /ceremony and /ceremony/day/<n>: the same for the ceremony's points.
-      const feedRoute = url.pathname.match(/^\/(mine|ceremony)(?:\/day\/(\d{1,6}))?$/);
+      const feedRoute = url.pathname.match(/^\/(mine|ceremony|shop)(?:\/day\/(\d{1,6}))?$/);
       if (feedRoute) {
-        const camp = feedRoute[1] === 'mine' ? mine : ceremony;
+        const camp = { mine, ceremony, shop: shopCampaign }[feedRoute[1]];
         if (!feedRoute[2]) {
           res.setHeader('Cache-Control', 'public, max-age=30');
           res.end(JSON.stringify(camp ? camp.view({ address: /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null }) : { enabled: false }));
@@ -2275,10 +2275,10 @@ function setupTasks(store) {
 }
 
 // The liquidity campaign (lib/points-lp-service.js): off unless POINTS_LP_SCHEDULE, POINTS_LP_POOLS, POINTS_LP_POCKET_WEI and POINTS_LP_END_SEC are set.
-let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null, sfbucket = null;
+let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, shopCampaign = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null, sfbucket = null;
 // Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin, tETH
 // in the Bitcoin pool and the Starfish bucket.
-const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay, sfbucket].filter(Boolean);
+const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, shopCampaign, btcholdPay, btcholdBack, btcpoolPay, sfbucket].filter(Boolean);
 // What the campaigns have yet to credit (a pocket less what it has paid, while the campaign runs): the distributor holds it for them, so the
 // headroom that is the regular pot's is what is left after it.
 function lpFundingFields(funding) {
@@ -2371,6 +2371,7 @@ function setupTokPool(store) {
 const FEED_CAMPAIGNS = {
   mine: { env: 'MINE', feed: 'pointsMineFeed', schedule: 'pointsMineSchedule', pocket: 'pointsMinePocket', endSec: 'pointsMineEndSec', label: 'proof mining' },
   ceremony: { env: 'CEREMONY', feed: 'pointsCeremonyFeed', schedule: 'pointsCeremonySchedule', pocket: 'pointsCeremonyPocket', endSec: 'pointsCeremonyEndSec', label: 'ceremony points', campaign: { name: 'ceremony', prefix: 'pc:', table: 'pc' } },
+  shop: { env: 'SHOP', feed: 'pointsShopFeed', schedule: 'pointsShopSchedule', pocket: 'pointsShopPocket', endSec: 'pointsShopEndSec', label: 'NFT shop rewards', campaign: { name: 'shop', prefix: 'ps:', table: 'ps', label: 'NFT shop' } },
 };
 function setupMine(store, kind = 'mine') {
   const K = FEED_CAMPAIGNS[kind];
@@ -2509,6 +2510,7 @@ async function main() {
   try { tokpool = setupTokPool(store); } catch (err) { log("token pools' campaign not started:", err?.message || err); tokpool = null; }
   try { mine = setupMine(store); } catch (err) { log('proof mining not started:', err?.message || err); mine = null; }
   try { ceremony = setupMine(store, 'ceremony'); } catch (err) { log('ceremony points not started:', err?.message || err); ceremony = null; }
+  try { shopCampaign = setupMine(store, 'shop'); } catch (err) { log('NFT shop rewards not started:', err?.message || err); shopCampaign = null; }
   try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
   starfishPoints = startStarfishPoints({
@@ -2634,7 +2636,7 @@ async function main() {
     if (btcpool) { wd.stage('tethbtc-pool-verify'); try { await stage('tethbtc-pool-verify', () => btcpool.verifyPending()); } catch (err) { log('tETH in the Bitcoin pool: waiting deposits not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
-    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c === sfbucket ? 'sfbucket' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c === sfbucket ? 'sfbucket' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
+    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === shopCampaign ? 'shop' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c === sfbucket ? 'sfbucket' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c === sfbucket ? 'sfbucket' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
     wd.stage('holding');
     if (holding) { try { await stage('holding', () => holding.cycle()); } catch (err) { log('holding cycle failed:', err?.message || err); } }
     wd.stage('sleep');

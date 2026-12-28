@@ -637,6 +637,7 @@ export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the 
 export const SCAN_API = 'https://api.tacit.finance/shop/cards-scan';        // the shop's events folded by our node, the start of a first visit's scan (worker/src/shop-listings.js scan)
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
+export const EARN_API = 'https://api.tacit.finance/shop/points';   // what buying and listing earn (shop/points-rules.js)
 // how long ago, as a short phrase (`at` and `now` in seconds)
 // The wallet's signed listings (foldCards with all: true) for cards it no longer holds: they still sell if the card ever comes back to it while the shop is approved.
 // `held` is the wallet's cards ({ collection, tokenId }); nothing is returned until that list is known.

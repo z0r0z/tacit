@@ -161,19 +161,19 @@ const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { credentials: 'omit', si
 const sfNow2 = () => keep('sf2', () => readSfPoints().then((v) => (v?.bucket || v?.ledger ? v : null)));
 const lpNow2 = () => keep('lp2', () => readLpS2());
 // What the base pot (.wei names) has really paid a settled day: its budget is a most, and each point is paid no more than the rate cap, so it is read from the ledger,
-// as all the ledger holds less what the bonus pockets have credited, over the days settled. Null while it cannot be told.
-const weiPaid = (r, pockets) => {
+// as all the ledger holds less the bonus pockets' credits (its adjustments), over the days settled. Null while it cannot be told.
+const weiPaid = (r) => {
   const days = Number(r?.lastSettledDay) - Number(r?.programStartDay) + 1;
-  if (!(days > 0) || !r.totalLedgerWei || !pockets.every((x) => x?.pocket?.creditedWei != null)) return null;
-  const base = pockets.reduce((left, x) => left - big(x.pocket.creditedWei), big(r.totalLedgerWei));
+  if (!(days > 0) || !r.totalLedgerWei || !Array.isArray(r.adjustments)) return null;
+  const base = r.adjustments.reduce((left, a) => left - big(a.wei), big(r.totalLedgerWei));
   return base > 0n ? base / BigInt(days) : 0n;
 };
 // The day's pots as season 2's service has them now: Starfish, the TAC/ETH pool, proof mining and what .wei names are paid. Null until the first four have answered.
 const pot2 = () => keep('pot2', async () => {
-  const [v, lp, mine, lb, rewards, cer] = await Promise.all([sfNow2().catch(() => null), lpNow2().catch(() => null), getPot('mine'), getPot('leaderboard?day=today&limit=1'), getPot('rewards'), getPot('ceremony')]);
+  const [v, lp, mine, lb, rewards] = await Promise.all([sfNow2().catch(() => null), lpNow2().catch(() => null), getPot('mine'), getPot('leaderboard?day=today&limit=1'), getPot('rewards')]);
   const day = (x) => (x?.enabled && x.terms?.dailyWei ? big(x.terms.dailyWei) : 0n);
   if (!v?.bucket || !lp || !mine || !lb?.program) return null;
-  const parts = { starfish: day(v.bucket), lp: day(lp), mine: day(mine), wei: weiPaid(rewards, [v.bucket, lp, mine, cer]) };
+  const parts = { starfish: day(v.bucket), lp: day(lp), mine: day(mine), wei: weiPaid(rewards) };
   const most = big(lb.program.dayBudgetWei);
   if (parts.wei != null && parts.wei > most) parts.wei = most;
   return { total: parts.starfish + parts.lp + parts.mine + (parts.wei ?? 0n), parts, room: parts.wei == null ? 0n : most - parts.wei };
@@ -716,6 +716,7 @@ function readEarn() {
   notePots(null); pot2().then((p) => { if (p) notePots(p); }, () => {});
   Promise.all([sf, facts]).then(([v, f]) => noteStarfish(v, f));
   readTasks(json).then(noteTasks, () => noteTasks(null));
+  get('shop/points').then((j) => { $('#nft-row').hidden = j?.on !== true; }, () => {});   // the NFT shop's rewards, while they are on
   if (Date.now() < TETH_END) { readBtcHold(json).then(noteBtcHold, () => {}); readBtcPool(json).then(noteBtcPool, () => {}); }
 }
 // The private farms' program (their rewards ended on 19 Dec; positions are still harvested and unbonded here): read when the page is idle, and again by the panel

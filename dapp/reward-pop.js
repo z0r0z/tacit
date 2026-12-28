@@ -59,16 +59,17 @@ function ring() {
   } catch { }
 }
 
-export function rewardPop(anchor, { pts, sound = true } = {}) {
-  const n = Math.round(Number(pts) || 0);
-  if (n < 1 || !anchor?.isConnected || document.hidden) return;
+// `amount` and `unit`: a figure to show as it is ("0.75", "TAC") in place of a count of points
+export function rewardPop(anchor, { pts, amount = null, unit = 'TAC points', sound = true } = {}) {
+  const n = Math.round(Number(pts) || 0), figure = amount ?? (n < 1 ? null : n.toLocaleString('en-US'));
+  if (figure === null || !anchor?.isConnected || document.hidden) return;
   if (!styled) { styled = true; document.head.append(Object.assign(document.createElement('style'), { textContent: CSS })); }
   const r = anchor.getBoundingClientRect(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const box = document.createElement('div');
   box.className = 'rpop'; box.setAttribute('aria-hidden', 'true');
   box.style.left = `${r.left + r.width / 2}px`; box.style.top = `${r.top}px`;
   const coins = calm ? 0 : 7;
-  box.innerHTML = `<b>+${n.toLocaleString('en-US')}<small>TAC points</small></b>${'<svg aria-hidden="true"><use href="#tk-tac"/></svg>'.repeat(coins)}`;
+  box.innerHTML = `<b>+${figure}<small>${unit}</small></b>${'<svg aria-hidden="true"><use href="#tk-tac"/></svg>'.repeat(coins)}`;
   document.body.append(box);
   if (sound) chime();
   const label = box.firstElementChild, ease = 'cubic-bezier(.2,.8,.2,1)', easeIn = 'cubic-bezier(.5,0,.75,0)';

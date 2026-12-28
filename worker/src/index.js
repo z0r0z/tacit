@@ -163,6 +163,7 @@ import { cardMeta } from './nft-meta.js';
 import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
+import { makeShopPoints, parseDays as shopPointsDays } from './shop-points.js';
 import { makeShopMarket } from './shop-market.js';
 import { edgeServe } from './edge-cache.js';
 import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE, ZOMBI as SHOP_ZOMBI, kindOf as shopKindOf } from '../../dapp/shop/cards.js';
@@ -699,7 +700,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/pool-v2/relay/info', '/pool-v2/relay/quote', '/pool-v2/relay/submit', '/pool-v2/relay/status', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/shop/points', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/pool-v2/relay/info', '/pool-v2/relay/quote', '/pool-v2/relay/submit', '/pool-v2/relay/status', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -4985,6 +4986,25 @@ const shopListings = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ?
   log: (m) => console.log(m),
 })) : null);
 async function shopListingsTick(env) { await shopListings(env)?.tick(); }
+// GET /shop/points and /shop/points/credits?day=<UTC day>: the shop's TAC rewards (worker/src/shop-points.js), what the page shows and the tally the points service pays from.
+// SHOP_POINTS_DAYS ("20817-20898", UTC days) turns them on for those days; SHOP_POINTS_EXCLUDE (addresses, comma-separated) is paid nothing.
+let _shopPoints = null;
+const shopPoints = (env) => (shopPointsDays(env.SHOP_POINTS_DAYS) && shopSales(env) && shopListings(env) ? (_shopPoints ||= makeShopPoints({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), kindOf: shopKindOf, days: shopPointsDays(env.SHOP_POINTS_DAYS),
+  exclude: String(env.SHOP_POINTS_EXCLUDE || '').split(',').map((a) => a.trim()).filter((a) => /^0x[0-9a-fA-F]{40}$/.test(a)),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+})) : null);
+async function handleShopPoints(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const P = shopPoints(env);
+  try {
+    if (url.pathname === '/shop/points') return jsonResponse(P ? await P.view() : { on: false }, 200, { ...cors, 'Cache-Control': 'public, max-age=30' });
+    const tally = await P?.credits(Number(url.searchParams.get('day')));
+    return tally ? jsonResponse(tally, 200, nostore) : jsonResponse({ error: 'no tally for that day' }, 404, nostore);
+  } catch (e) { console.log(`shop points: ${String(e.message || e).slice(0, 160)}`); return jsonResponse({ error: 'not read yet' }, 503, nostore); }
+}
 // GET /shop/market and /shop/market/history (worker/src/shop-market.js): floor, volume and last sale per collection, and the hourly history; derived from the shelf and the sales index.
 let _market = null;
 const shopMarket = (env) => (shopSales(env) && shopListings(env) ? (_market ||= makeShopMarket({
@@ -30985,6 +31005,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/shop/cards-scan') return handleShopCardsScan(req, env, url, cors);
     if (url.pathname === '/shop/market') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarket(req, env, url, cors));
     if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
+    if (url.pathname === '/shop/points' || url.pathname === '/shop/points/credits') return handleShopPoints(req, env, url, cors);
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);

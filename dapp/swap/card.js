@@ -16,7 +16,7 @@ import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
 import { calmText } from '/relay-outcome.js?cb=ad7c898d';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { checkSnwapCall, SNWAP_EXECUTORS, SAFE_EXECUTOR } from '/zrouter-guard.js';
-import { rewardPop } from '/reward-pop.js?cb=a0245442';
+import { rewardPop } from '/reward-pop.js?cb=6b58b3f5';
 import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
 import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
 import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
