@@ -657,7 +657,8 @@ function notePots(p) {
   $('#pts-bar').style.width = `${Math.max(0, Math.min(100, d / DAYS2 * 100)).toFixed(1)}%`;
   if (p) for (const [id, k] of [['#sf-f', 'starfish'], ['#mine-f', 'mine'], ['#wei-f', 'wei']]) $(id).textContent = p.parts[k] > 0n ? tac(p.parts[k], 0) : '—';
 }
-const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
+// the tasks row shows only while the tasks are open and have TAC left
+const noteTasks = (t) => { const open = !!t && !(t.endSec && Date.now() / 1000 >= t.endSec) && t.left > 0n; $('#tk-row').hidden = !open; if (open) $('#tk-f').textContent = tac(t.left, 0); };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
 const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
 // Starfish deposits earn points, and season 2 pays TAC for each point that unlocks: the row says what a new deposit comes to at today's deposits and prices, and opens
