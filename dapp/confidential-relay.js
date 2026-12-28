@@ -194,7 +194,17 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
   async function verifyEmittedMemos(st, leaves, memos) {
     if (typeof checkEmittedMemos !== 'function' || !st || !leaves || !leaves.length) return st;
     if (!st.txHash) return { ...st, memoCheck: { ok: null, reason: 'no settle tx hash — emitted memos were never checked' } };
-    const memoCheck = await checkEmittedMemos({ txHash: st.txHash, leaves, memos: memos || [] });
+    let memoCheck;
+    try {
+      memoCheck = await checkEmittedMemos({ txHash: st.txHash, leaves, memos: memos || [] });
+    } catch {
+      // A decoding error after settlement must never look like a rejected payment.
+      memoCheck = { ok: null, reason: 'memo verification failed' };
+      try { await saveMismatchedMemos?.({ txHash: st.txHash, leaves, memos, memoCheck }); } catch { }
+      throw Object.assign(new Error("Payment settled but memos could not be verified. Keep the note's opening."), {
+        settleResult: st, memoCheck, sealedMemos: memos,
+      });
+    }
     if (memoCheck && memoCheck.ok === null && typeof saveMismatchedMemos === 'function') {
       try { await saveMismatchedMemos({ txHash: st.txHash, leaves, memos, memoCheck }); } catch { }
     }
@@ -232,7 +242,10 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
   // pages ask again at a higher fee, or offer to send it from the account, on that wording.
   function failedError(kind, st) {
     const said = String(st.error || 'unknown'), gate = /^feeGate:\s*/i.exec(said);
-    return new Error(gate ? `${kind} failed: relay fee below the current floor (${said.slice(gate[0].length)})` : `${kind} failed: ${said}`);
+    const error = new Error(gate ? `${kind} failed: relay fee below the current floor (${said.slice(gate[0].length)})` : `${kind} failed: ${said}`);
+    // A failed job can still land after broadcast.
+    if (kind === 'settle' && Array.isArray(st.broadcastHashes) && st.broadcastHashes.length) error.broadcastHashes = st.broadcastHashes;
+    return error;
   }
 
   function openError(st) {
