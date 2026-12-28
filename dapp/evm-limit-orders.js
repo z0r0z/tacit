@@ -201,7 +201,21 @@ export function classify(o) {
 
 // Every live TAC/ETH order on the board, newest first. `ethCall(to, data)` → hex. Reads the
 // newest `window` ids in chunks so a board with a long history stays a few calls.
-export async function readTacOrders({ ethCall, board = SWAPBOARD, window = 600, chunk = 150 }) {
+// A maker's money stays in a board until they close the order, however many orders came after it: the ids older than a read window are read for that
+// maker too. A stretch found to hold nothing of theirs is not read again by this page. `read(a, b)` -> the rows of ids [a, b); `own` picks theirs.
+const NONE_OF = new Set();
+export async function olderOwn({ key, lo, chunk, read, own }) {
+  const out = [];
+  for (let a = 0; a < lo; a += chunk) {
+    const b = Math.min(lo, a + chunk), k = `${key}:${a}:${b}`;
+    if (NONE_OF.has(k)) continue;
+    const rows = await read(a, b), mine = rows.filter(own);
+    if (mine.length) out.push(...mine); else if (rows.length) NONE_OF.add(k);
+  }
+  return out;
+}
+
+export async function readTacOrders({ ethCall, board = SWAPBOARD, window = 600, chunk = 150, maker = null }) {
   const total = Number(decUint(await ethCall(board, encNextId())));
   const lo = Math.max(0, total - window);
   const ranges = [];
@@ -211,7 +225,10 @@ export async function readTacOrders({ ethCall, board = SWAPBOARD, window = 600, 
     return decOrders(await ethCall(board, encGetOrders(ids)), ids);
   }));
   const rows = [];
-  for (const o of parts.flat()) { const c = classify(o); if (c) rows.push({ ...o, ...c }); }
+  const me = String(maker || '').toLowerCase();
+  const older = !me ? [] : await olderOwn({ key: `${board}:${me}`, lo, chunk, own: (o) => String(o.maker).toLowerCase() === me && !!classify(o),
+    read: async (a, b) => { const ids = []; for (let i = b - 1; i >= a; i--) ids.push(i); return decOrders(await ethCall(board, encGetOrders(ids)), ids); } });
+  for (const o of [...parts.flat(), ...older]) { const c = classify(o); if (c) rows.push({ ...o, ...c }); }
   return { rows, total, truncated: lo > 0 };
 }
 

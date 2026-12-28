@@ -17,7 +17,7 @@ import { tabKeyRead } from '/tab-key.js?cb=46b13a90';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=c18eff8c';
-import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
+import { mountLimit } from '/trade/limit.js?cb=d697599b';
 import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
 import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
 import { addrFlat } from '/address-view.js?cb=58dd4914';

@@ -182,10 +182,10 @@ try {
   await scenario('the bidder cancels an ETH offer', (t) => ({ account: BUYER, bids: t ? [mkBid({ id: 6n, quote: WETH, ids: [t.tokenId], startPrice: 4n * 10n ** 15n, endPrice: 4n * 10n ** 15n })] : [] }), async (page) => {
     await connectWallet(page);
     await openCard(page);
-    await page.waitForSelector('[data-cancelbid]', { timeout: 60000 });
+    await page.waitForSelector('dialog[open] [data-cancelbid]', { timeout: 60000 });
     ok(/\(you\)/.test(await page.locator('.cm-offers .ofcard').first().innerText()), 'the offer is marked as the wallet\'s own');
     // the shelf redraws as its other reads arrive: a press on a button being replaced does nothing, so press again until the wallet is asked
-    for (let i = 0; i < 5 && !(await page.evaluate(() => window.__sent.length)); i++) { await pressAt(page.locator('[data-cancelbid]').first()).catch(() => {}); await page.waitForTimeout(1500); }
+    for (let i = 0; i < 5 && !(await page.evaluate(() => window.__sent.length)); i++) { await pressAt(page.locator('dialog[open] [data-cancelbid]').first()).catch(() => {}); await page.waitForTimeout(1500); }
     const s = await sentN(page, 1);
     ok(s.length === 1 && lc(s[0].to) === lc(FLOOR) && s[0].data === cancelBidData(6n, true), 'cancelUnwrap, so the escrow comes back as ETH and not WETH');
   });
