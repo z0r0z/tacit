@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=ae4a44c6';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
+import { mountMarket } from '/shop/market.js?cb=9ef174eb';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=2a234470';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -365,16 +365,18 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const sp = parsePrice(O.price), ep = O.up ? parsePrice(O.climb) : sp, ref = offerRef();
     el.innerHTML = sp && ep ? BK.preview({ offers: O.tokenId === null ? floorOffersOf(O.collection) : offersOfCard(O.collection, O.tokenId), ask: ref?.price ?? null, cur: O.cur, start: sp, end: ep, seconds: Number(O.days) * 86400, forCard: !!ref?.card }) : '';
   }
-  // one confirmation where the wallet sends calls together, one after another otherwise: the calls are { to, data, value, what }
+  // one confirmation where the wallet sends calls together, one after another otherwise: the calls are { to, data, value, what }, and sent one by one also { check, done }: `check` is run
+  // before the wallet is asked for that call (it throws what to say instead), `done` once it is confirmed
   async function sendAll(calls, who) {
     let hash = null;
     if (calls.length > 1 && await conn.wallet.canBatch().catch(() => false)) {
       say(`Confirm in your wallet: one confirmation to ${calls.map((c) => c.what).join(', then ')}.`);
-      try { hash = await conn.wallet.sendCalls(calls.map(({ to, data }) => ({ to, data })), { from: who, sent: () => say('Sent. Waiting for it to be confirmed.') }); }
+      try { hash = await conn.wallet.sendCalls(calls.map(({ to, data, value = 0n }) => ({ to, data, value })), { from: who, sent: () => say('Sent. Waiting for it to be confirmed.') }); }
       catch (e) { if (!e?.noBatch) throw e; hash = null; }
     }
     if (!hash) {
       for (const [i, c] of calls.entries()) {
+        await c.check?.();
         say(`Confirm in your wallet${calls.length > 1 ? ` (${i + 1} of ${calls.length})` : ''}: ${c.what}.`);
         hash = await conn.wallet.sendTx({ to: c.to, data: c.data, value: c.value || 0n, from: who });
         say('Sent. Waiting for it to be confirmed.');
@@ -1021,7 +1023,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function drawNav(n) {
     const mine = W.account && Array.isArray(C.mine) ? C.mine.length : null;
     const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${c === null ? '' : ` <small>${Number(c).toLocaleString('en-US')}</small>`}</button>`;
-    put(part('cnav').querySelector('.panes'), tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + tab('yours', 'Your NFTs', mine));
+    put(part('cnav').querySelector('.panes'), tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + (VAULT_KINDS.includes(C.kind) ? tab('vault', 'Vault', null) : '') + tab('yours', 'Your NFTs', mine));
     const sw = $('#cpriv'); if (sw && sw.checked !== C.priv) sw.checked = C.priv;
     const tools = part('ctools'), k = picked(), b = $('#cfbtn');
     tools.hidden = C.pane !== 'items';
@@ -1162,7 +1164,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=d3d653b0').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=d72b1259').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1185,6 +1187,20 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const form = `${sellToHtml()}${own}`, notes = `${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}${C.noteAt === 'offer' && !own && !C.view ? NOTE : ''}`;
     const after = cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '';
     if (put(el, BK.html({ name: C.kind === 'zorgified' ? 'Zorgified Zombi' : col.name, list, offers, cur, near: C.bookNear, can, holds, solo, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
+  }
+
+  // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
+  let VM = null, vaultP = null;
+  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=2311e8eb').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  // the cheapest listing of a collection, whichever it is priced in: { price, eth }
+  const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
+  // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
+  const moved = (c, ids, here) => { if (!Array.isArray(C.mine)) return; const set = new Set(ids.map((id) => keyOf(c, id))); C.mine = C.mine.filter((m) => !set.has(keyOf(m.collection, m.tokenId))).concat(here ? ids.map((id) => ({ collection: c, tokenId: BigInt(id) })) : []); renderMine(); };
+  function drawVault(el, force) {
+    if (!VM) { vault(); put(el, '<p class="hint" role="status">Opening the vault…</p>'); return; }
+    const c = colOfKind(C.kind).address;
+    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, parsePrice, artSlot, rankOf, topShare, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render,
+      marks: { tac: TAC_MARK, eth: ETH_MARK }, usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), floor: () => cheapest(c) })).draw(el, force);
   }
 
   // ── what happened: the floor and the sales on it, what traded, and everything as one feed ──
@@ -1223,22 +1239,26 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const view = part('cview');
     if (!C.loaded) {
       drawNav(null);
-      if (C.failed) { view.innerHTML = '<p class="empty">The shelf could not be read. <button class="linkbtn" type="button" id="cagain">Try again</button></p>'; view._pane = null; }
+      // (the vault does not wait for the shelf: it is read from its own contracts)
+      if (C.pane === 'vault') { part('chead').hidden = true; if (view._pane !== 'vault') { view._pane = 'vault'; view._sig = null; } drawVault(view, force); }
+      else if (view._pane === 'vault' && !C.failed) { view._pane = null; put(view, '<p class="hint" role="status">Reading the shelf…</p>'); }
+      else if (C.failed) { view.innerHTML = '<p class="empty">The shelf could not be read. <button class="linkbtn" type="button" id="cagain">Try again</button></p>'; view._pane = null; }
       renderModal(force);
       return;                                              // (until then the page's own placeholders stand where the cards will be)
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = itemRows();
-    put(part('cdone'), purchaseBanner() || (C.earn ? `<p class="hint">Earn TAC here: ${BUY_PERCENT}% back when you pay in TAC, up to ${asTac(BUY_MAX)} TAC a card (up to ${asTac(BUY_HABIT)} for Bad Habits), and a little every day for cards you list for TAC at a fair price.</p>` : ''));
+    put(part('cdone'), purchaseBanner() || (C.earn && C.pane !== 'vault' ? `<p class="hint">Earn TAC here: ${BUY_PERCENT}% back when you pay in TAC, up to ${asTac(BUY_MAX)} TAC a card (up to ${asTac(BUY_HABIT)} for Bad Habits), and a little every day for cards you list for TAC at a fair price.</p>` : ''));
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
-    head.hidden = C.pane === 'yours';
+    head.hidden = C.pane === 'yours' || C.pane === 'vault';
     drawNav(rows.length); drawFilters();
     if (view._pane !== C.pane) { view._pane = C.pane; view._sig = null; view.replaceChildren(); view.hidden = C.pane === 'yours'; }
     if (C.pane === 'items') drawItems(view, rows);
     else if (C.pane === 'book') { if (force || C.busy || !typing('#offerform')) drawBook(view); }
     else if (C.pane === 'activity') drawActivity(view);
-    if (force || C.req.busy || !typing('#reqform')) put(part('cfoot'), C.pane === 'yours' ? '' : `<p class="note">${feeNote()} The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>${reqHtml()}`);
+    else if (C.pane === 'vault') drawVault(view, force);
+    if (force || C.req.busy || !typing('#reqform')) put(part('cfoot'), C.pane === 'yours' || C.pane === 'vault' ? '' : `<p class="note">${feeNote()} The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>${reqHtml()}`);
     MK.sync();
     paintNote();
     renderModal(force);
@@ -1250,12 +1270,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // which collection and which view (and, of a collection, whether every card of it), from a press or from the page's address
   function go({ kind = C.kind, pane = C.pane, whole = C.wantWhole } = {}, push = true) {
     const all = whole && canWhole(kind);
+    if (pane === 'vault' && !VAULT_KINDS.includes(kind)) pane = 'items';
     if (all !== C.whole) C.room = STEP;
     C.wantWhole = whole; C.whole = all;
     if (kind !== C.kind) { C.traits = {}; C.facets.clear(); C.sellTo = null; if (C.offer?.where === 'shelf' && !C.busy) C.offer = null; }
-    if (kind !== C.kind || pane !== C.pane) { C.room = STEP; C.feedRoom = 24; C.offerNote = ''; if (C.noteAt === 'offer' && !C.busy) C.noteAt = null; }
+    if (kind !== C.kind || pane !== C.pane) { C.room = STEP; C.feedRoom = 24; C.offerNote = ''; if (['offer', 'vault'].includes(C.noteAt) && !C.busy) C.noteAt = null; }
     C.kind = kind; C.pane = pane;
     if (pane === 'book' && kind !== 'all') book();
+    if (pane === 'vault') vault();
     if (push && !C.view) history.replaceState(null, '', here() + hashOf(C));
     wantRanks(); readTraits(); readColSales(); render(true); renderMine();
     if (pane === 'yours' && W.account && !C.mine && !C.scanning) scanMine();

@@ -1,0 +1,264 @@
+// A collection's vault (contracts/src/NFTVault.sol) and the Precision pool its shares trade in: the calls, and the arithmetic of the contracts done here to the last unit, so an amount being
+// typed is priced without asking a node. Nothing here reads the page or the network: shop/vault.js does. Every plan comes with floors, so a price that has moved since refuses instead of filling.
+export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', symbol: 'vHABIT', one: 'nun', many: 'nuns' } };
+export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81';
+export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
+export const E18 = 10n ** 18n, PIPS = 1000000n, EXIT_FEE = E18 / 20n, PROTOCOL_FEE = E18 / 100n;
+export const POOL_FEE = 10000n;                       // what a pool opened here charges: 1%
+export const MOST = 100;                              // NFTs in one transaction: a hundred is about 7M gas, under half of what one transaction may use
+export const SIDE = { both: 0, shares: 1, quote: 2 };
+
+// ── calls ──
+const w = (v) => BigInt(v).toString(16).padStart(64, '0'), a = (x) => String(x).slice(2).toLowerCase().padStart(64, '0');
+const list = (ids) => w(ids.length) + ids.map(w).join('');
+// the words of a call in order, an array where a list of NFTs goes: its place holds where the list starts, and the list itself follows the words
+function call(sel, words) {
+  let head = '', tail = '';
+  for (const x of words) { if (Array.isArray(x)) { head += w(32 * words.length + tail.length / 2); tail += list(x); } else head += x; }
+  return sel + head + tail;
+}
+export const depositData = (ids, to) => call('0xf2cac920', [ids, a(to)]);
+export const withdrawData = (ids, to) => call('0xb8f4bd7b', [ids, a(to)]);
+export const seedData = ({ nft, ids, quote = TAC, amount, fee = POOL_FEE, to, deadline }) => call('0xb7f2f660', [a(nft), w(0), ids, a(quote), w(amount), w(fee), a(to), w(deadline)]);
+export const addData = ({ nft, pool, via = ETH, minQuote = 0n, ids = [], shares = 0n, amount = 0n, minLP, to, deadline }) =>
+  call('0x68050ce8', [a(nft), a(pool), a(via), w(minQuote), ids, w(shares), w(amount), w(minLP), a(to), w(deadline)]);
+export const buyData = ({ nft, pool, via = ETH, minQuote = 0n, shares = 0n, amount = 0n, ids = [], minShares, to, deadline }) =>
+  call('0x2e4f375c', [a(nft), a(pool), a(via), w(minQuote), w(shares), w(amount), ids, w(minShares), a(to), w(deadline)]);
+export const removeData = ({ nft, pool, lp, side = SIDE.both, ids = [], minShares = 0n, minAmount = 0n, to, deadline }) =>
+  call('0xb1ad1038', [a(nft), a(pool), w(lp), w(side), ids, w(minShares), w(minAmount), a(to), w(deadline)]);
+export const swapData = (tokenIn, amountIn, minOut, to) => call('0xa6220b66', [a(tokenIn), w(amountIn), w(minOut), a(to)]);
+export const approveData = (spender, amount) => call('0x095ea7b3', [a(spender), w(amount)]);
+export const approveAllData = (operator) => call('0xa22cb465', [a(operator), w(1)]);
+const READ = { held: '0xa285aed7', supply: '0x18160ddd', r0: '0x443cb4bc', r1: '0x5a76f25e', fee: '0xddca3f43', lo: '0x5c5ac485', hi: '0x87e43840', hook: '0x7f5a7c7b', creator: '0x17773ebb' };
+export const balanceData = (who) => call('0x70a08231', [a(who)]), allowanceData = (who, to) => call('0xdd62ed3e', [a(who), a(to)]), allowedAllData = (who, to) => call('0xe985e9c5', [a(who), a(to)]);
+export const ethBalanceData = (who) => call('0x4d2301cc', [a(who)]), ownerData = (id) => call('0x6352211e', [w(id)]);
+export const routeData = (vault) => call('0x988c8dcb', [a(vault)]), pairData = (x, y, n = 32) => call('0x84cc5873', [a(x), a(y), w(0), w(n)]);
+
+// ── answers ──
+const word = (hex, i = 0) => { const s = String(hex || '').replace(/^0x/, '').slice(64 * i, 64 * (i + 1)); return s.length === 64 ? BigInt('0x' + s) : null; };
+export const num = (hex, i = 0) => word(hex, i);
+export const addressAt = (hex, i = 0) => { const v = word(hex, i); return v === null || v >> 160n ? null : '0x' + v.toString(16).padStart(40, '0'); };
+export const addressesIn = (hex) => { const n = word(hex, 1); return n === null || n > 1000n ? [] : Array.from({ length: Number(n) }, (_, i) => addressAt(hex, 2 + i)).filter(Boolean); };
+export const same = (x, y) => !!x && !!y && String(x).toLowerCase() === String(y).toLowerCase();
+// what a pool is asked, and the pool the answers make: { address, first (whether the shares are its token0), r0, r1, supply, fee, lo, hi }, or null for one that does not answer
+export const poolCalls = (pool) => ['r0', 'r1', 'supply', 'fee', 'lo', 'hi', 'hook', 'creator'].map((k) => ({ to: pool, data: READ[k] }));
+export function poolFrom(address, first, out) {
+  const [r0, r1, supply, fee, lo, hi, hook, creator] = out.map((x) => word(x));
+  if ([r0, r1, supply, fee, lo, hi].some((x) => x === null)) return null;
+  return { address, first, r0, r1, supply, fee, lo, hi, plain: hook === 0n && creator === 0n };
+}
+export const vaultCalls = (vault) => [{ to: vault, data: READ.supply }, { to: vault, data: READ.held }];
+// The pool the page trades in: the one the vault's own lister prices it by, once one is set. Until then the deepest of the pair's, leaving out a pool that charges more than 3%, pays part of its
+// fees elsewhere, or is small. Anyone may open a pool at any price: a small one at a silly price costs next to nothing to put there, and someone would sell into it. How deep a pool is does not
+// change with its price, so a trade never moves the page to another one. DEEP is about four NFTs and their TAC when each is worth a hundred.
+export const DEEP = 1600n * E18 * E18, depth = (p) => p.r0 * p.r1;
+const deepest = (pools) => pools.sort((x, y) => (depth(y) > depth(x) ? 1 : depth(y) < depth(x) ? -1 : 0))[0] || null;
+export function pickPool(pools, route = null) {
+  const open = pools.filter((p) => p && p.supply > 0n && p.r0 > 0n && p.r1 > 0n);
+  return open.find((p) => same(p.address, route)) || deepest(open.filter((p) => p.plain && p.fee <= 30000n && depth(p) >= DEEP));
+}
+// the pool besides that one in which this wallet has a share (`mine`), if any: whatever the page trades in, what someone put in can be taken out here
+export const otherPool = (pools, main) => deepest(pools.filter((p) => p && p.mine > 0n && !same(p.address, main?.address)));
+
+// ── the vault's shares ──
+const up = (x, y) => (x + y - 1n) / y, min = (x, y) => (x < y ? x : y);
+export function sqrt(n) { if (n < 2n) return n; let x = 1n << BigInt((n.toString(2).length + 1) >> 1); for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; } }
+// shares that `n` NFTs put in now would mint
+export const sharesFor = (v, n) => (v.supply === 0n ? BigInt(n) * E18 : (BigInt(n) * v.supply) / v.held);
+// shares it costs to take `n` out now, fee and all; null when the vault cannot give that many (one NFT always stays)
+export function costOf(v, n) {
+  let supply = v.supply, left = v.held, cost = 0n;
+  if (BigInt(n) >= left) return n === 0 ? 0n : null;
+  for (let i = 0; i < n; i++) {
+    const worth = up(supply, left--), one = worth + up(worth * EXIT_FEE, E18);
+    supply -= one - (worth * PROTOCOL_FEE) / E18; cost += one;
+  }
+  return cost;
+}
+// the most NFTs these shares take out
+export function coveredBy(v, shares) { let n = 0; while (n < MOST) { const c = costOf(v, n + 1); if (c === null || c > shares) break; n++; } return n; }
+
+// ── the pool ──
+// `sell`: the shares go in and TAC comes out; otherwise TAC (or, for the TAC/ETH pool, ETH) goes in. A pool's reserve and what its price band adds to it, both ways.
+function sides(p, zeroIn) {
+  const v0 = (p.supply * E18) / p.hi, v1 = (p.supply * p.lo) / E18;
+  return zeroIn ? { rIn: p.r0, rOut: p.r1, vIn: v0, vOut: v1 } : { rIn: p.r1, rOut: p.r0, vIn: v1, vOut: v0 };
+}
+const inBand = (p, x, y) => { if (x === 0n) return false; const r = (y * E18 * E18) / x; return r >= p.lo * p.lo && r < (p.hi + 1n) * (p.hi + 1n); };
+// what `amountIn` buys, and the pool after it: { out, next }; null for an amount the pool would refuse
+export function swap(p, zeroIn, amountIn) {
+  if (!p || !(amountIn > 0n)) return null;
+  const { rIn, rOut, vIn, vOut } = sides(p, zeroIn), priced = (amountIn * (PIPS - p.fee)) / PIPS, out = (priced * (rOut + vOut)) / (rIn + vIn + priced);
+  if (out === 0n || out > rOut) return null;
+  const x = rIn + vIn + amountIn, y = rOut + vOut - out;
+  if (!(zeroIn ? inBand(p, x, y) : inBand(p, y, x))) return null;
+  return { out, next: { ...p, r0: zeroIn ? p.r0 + amountIn : p.r0 - out, r1: zeroIn ? p.r1 - out : p.r1 + amountIn } };
+}
+// the least that has to go in for `want` to come out; null when the pool does not hold that much
+export function amountFor(p, zeroIn, want) {
+  if (!p || !(want > 0n)) return want === 0n ? 0n : null;
+  const { rIn, rOut, vIn, vOut } = sides(p, zeroIn);
+  if (want >= rOut) return null;
+  const priced = up(want * (rIn + vIn), rOut + vOut - want);
+  let x = up(priced * PIPS, PIPS - p.fee);
+  for (let i = 0; i < 4; i++) { const r = swap(p, zeroIn, x); if (!r) return null; if (r.out >= want) return x; x++; }
+  return null;
+}
+export const sellShares = (p, shares) => swap(p, p.first, shares), buyShares = (p, tac) => swap(p, !p.first, tac), tacFor = (p, shares) => amountFor(p, !p.first, shares);
+export const tacForEth = (te, wei) => swap(te, true, wei)?.out ?? null, ethForTac = (te, tac) => amountFor(te, true, tac), ethFromTac = (te, tac) => swap(te, false, tac)?.out ?? null;
+// TAC for one share, times 1e18, before any fee; ETH for one TAC the same way
+export const priceOf = (p) => { const { rIn, rOut, vIn, vOut } = sides(p, p.first); return ((rOut + vOut) * E18) / (rIn + vIn); };
+export const ethPerTac = (te) => { const { rIn, rOut, vIn, vOut } = sides(te, false); return ((rOut + vOut) * E18) / (rIn + vIn); };
+
+// The seeder's own split of what is added (NFTVaultSeeder._swapToRatio): part of the side over the pool's ratio is swapped, then both go in.
+function swapPart(a0, b0, rIn, rOut, cIn, cOut, fee) {
+  const d = rOut + b0;
+  if (d === 0n) return 0n;
+  const x = (a0 * rOut - b0 * rIn) / d;
+  if (x === 0n) return 0n;
+  const g = PIPS - fee, m = (cOut * (a0 + rIn)) / d, k = PIPS * cIn + g * (m - x);
+  return min((sqrt(k * k + 4n * PIPS * g * x * cIn) - k) / (2n * g), a0);
+}
+// adding `shares` and `tac`: { lp, back: what comes back of each, value: what is there after the swap inside, in TAC at the price before, move: how far the price goes }
+export function quoteAdd(p, shares, tac) {
+  if (!p || shares + tac === 0n) return null;
+  const v0 = (p.supply * E18) / p.hi, v1 = (p.supply * p.lo) / E18, S = p.first ? [p.r0, p.r0 + v0] : [p.r1, p.r1 + v1], Q = p.first ? [p.r1, p.r1 + v1] : [p.r0, p.r0 + v0];
+  let s = shares, q = tac, now = p;
+  if (s * Q[0] > q * S[0]) { const x = swapPart(s, q, S[0], Q[0], S[1], Q[1], p.fee), r = sellShares(p, x); if (r) { s -= x; q += r.out; now = r.next; } }
+  else { const x = swapPart(q, s, Q[0], S[0], Q[1], S[1], p.fee), r = buyShares(p, x); if (r) { q -= x; s += r.out; now = r.next; } }
+  const [rs, rq] = now.first ? [now.r0, now.r1] : [now.r1, now.r0], lp = min((s * now.supply) / rs, (q * now.supply) / rq);
+  if (lp === 0n) return null;
+  const at = priceOf(p), after = priceOf(now);
+  return { lp, back: { shares: s - up(lp * rs, now.supply), tac: q - up(lp * rq, now.supply) }, value: worth(p, s, q), move: Number(((after - at) * 1000000n) / at) / 1e6 };
+}
+// what `lp` takes out, on the side asked for: { shares, tac }
+export function quoteRemove(p, lp, side = SIDE.both) {
+  if (!p || !(lp > 0n) || lp > p.supply) return null;
+  const x0 = (lp * p.r0) / p.supply, x1 = (lp * p.r1) / p.supply, left = { ...p, r0: p.r0 - x0, r1: p.r1 - x1, supply: p.supply - lp };
+  let shares = p.first ? x0 : x1, tac = p.first ? x1 : x0;
+  if (side === SIDE.shares) { const r = buyShares(left, tac); if (r) { shares += r.out; tac = 0n; } }
+  else if (side === SIDE.quote) { const r = sellShares(left, shares); if (r) { tac += r.out; shares = 0n; } }
+  return { shares, tac };
+}
+
+// ── floors ──
+// `slip`: how much worse than the quote is still taken, in thousandths (10 is 1%)
+export const less = (x, slip) => (x * BigInt(1000 - slip)) / 1000n, more = (x, slip) => up(x * BigInt(1000 + slip), 1000n);
+// The part of what goes in that does not come out again, both counted in TAC at the prices before the trade: the pools' fees and how far the trade itself moves them. 0.03 is 3%.
+export const lost = (put, got) => (put > got && put > 0n ? Number(((put - got) * 1000000n) / put) / 1e6 : 0);
+const worth = (p, shares, tac) => (shares * priceOf(p)) / E18 + tac, inTac = (te, wei) => (wei * E18) / ethPerTac(te);
+
+// ── plans: what each button sends ──
+// `S`: { nft, vault: { address, supply, held }, pool, te (the TAC/ETH pool) }; `me`: { address, shares, tac, eth, lp, allow: { sharesSeeder, sharesPool, tacSeeder, lpSeeder }, nfts: { vault, seeder } }.
+// A plan is { calls: [{ to, data, value, what, step }], ... figures } or { error }. `step` marks a call that only allows the next one.
+const fail = (error) => ({ error });
+const allowNfts = (S, me, whom, word1) => (me.nfts?.[whom] ? [] : [{ to: S.nft, data: approveAllData(whom === 'vault' ? S.vault.address : SEEDER), what: `let the ${whom === 'vault' ? 'vault' : 'pool helper'} take the ${word1} you choose (once)`, step: true }]);
+const allow = (token, have, spender, amount, what) => (amount === 0n || (have ?? 0n) >= amount ? [] : [{ to: token, data: approveData(spender, amount), what, step: true }]);
+
+// Take NFTs out of the vault. The wallet's own shares go first (`own`: use them); what is missing is bought in the pool with ETH or TAC, and what is bought over comes back as shares.
+export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadline, name = VAULTS.habit }) {
+  const n = ids.length, cost = costOf(S.vault, n);
+  if (!n) return fail(`Pick a ${name.one}.`);
+  if (n > MOST) return fail(`Take up to ${MOST} at a time.`);
+  if (cost === null) return fail(`One ${name.one} always stays in the vault.`);
+  const use = own ? min(me.shares, cost) : 0n, need = cost - use;
+  if (need === 0n) return { calls: [{ to: S.vault.address, data: withdrawData(ids, me.address), value: 0n, what: `take ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} out` }], cost, use, need, over: 0n, tac: 0n, eth: 0n, lost: 0 };
+  if (!S.pool) return fail(`You need ${text(cost)} ${name.symbol} for that, and there is no pool to buy it in yet.`);
+  const exact = tacFor(S.pool, need);
+  if (exact === null) return fail('The pool does not hold that much.');
+  let tac = more(exact, slip), eth = 0n;
+  const calls = allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, use, `let the pool helper use ${text(use)} ${name.symbol}`), base = { nft: S.nft, pool: S.pool.address, shares: use, ids, minShares: need, to: me.address, deadline };
+  if (pay === 'eth') {
+    eth = ethForTac(S.te, tac);
+    if (!eth) return fail('The TAC/ETH pool does not hold that much.');
+    tac = tacForEth(S.te, eth);                          // (one wei of ETH buys more than one of TAC)
+    calls.push({ to: SEEDER, data: buyData({ ...base, via: TAC_ETH, minQuote: exact }), value: eth, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
+  } else {
+    calls.push(...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: buyData({ ...base, amount: tac }), value: 0n, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
+  }
+  const got = buyShares(S.pool, tac)?.out;
+  if (!got) return fail('The pool does not hold that much.');
+  return { calls, cost, use, need, over: got - need, tac: pay === 'eth' ? 0n : tac, eth, lost: lost(pay === 'eth' ? inTac(S.te, eth) : tac, worth(S.pool, got, 0n)) };
+}
+// Buy shares with an amount of ETH or TAC.
+export function planBuyShares(S, me, { amount, pay = 'eth', slip = 10, deadline, name = VAULTS.habit }) {
+  if (!S.pool) return fail('There is no pool yet.');
+  if (!(amount > 0n)) return fail('Name an amount.');
+  const tac = pay === 'eth' ? tacForEth(S.te, amount) : amount, got = tac && buyShares(S.pool, tac)?.out;
+  if (!got) return fail('That amount is too small, or more than the pool can fill.');
+  const base = { nft: S.nft, pool: S.pool.address, minShares: less(got, slip), to: me.address, deadline }, what = `buy ${text(got)} ${name.symbol}`;
+  const calls = pay === 'eth' ? [{ to: SEEDER, data: buyData({ ...base, via: TAC_ETH, minQuote: less(tac, slip) }), value: amount, what }]
+    : [...allow(TAC, me.allow?.tacSeeder, SEEDER, amount, `let the pool helper use ${text(amount)} TAC`), { to: SEEDER, data: buyData({ ...base, amount }), value: 0n, what }];
+  return { calls, got, least: less(got, slip), tac, lost: lost(pay === 'eth' ? inTac(S.te, amount) : tac, worth(S.pool, got, 0n)) };
+}
+// Put NFTs in for shares, and with `sell` trade those shares for TAC at once.
+export function planPut(S, me, { ids, sell = false, slip = 10, name = VAULTS.habit }) {
+  const n = ids.length;
+  if (!n) return fail(`Pick a ${name.one} of yours.`);
+  if (n > MOST) return fail(`Put in up to ${MOST} at a time.`);
+  const shares = sharesFor(S.vault, n), calls = [...allowNfts(S, me, 'vault', name.many), { to: S.vault.address, data: depositData(ids, me.address), value: 0n, what: `put ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} in the vault` }];
+  if (!sell) return { calls, shares, tac: 0n, lost: 0 };
+  const s = planSellShares(S, me, { amount: shares, slip, name, fresh: true });
+  return s.error ? s : { ...s, calls: [...calls, ...s.calls], shares };
+}
+export function planSellShares(S, me, { amount, slip = 10, name = VAULTS.habit, fresh = false }) {
+  if (!S.pool) return fail('There is no pool to sell in yet.');
+  if (!(amount > 0n)) return fail('Name an amount.');
+  if (!fresh && amount > me.shares) return fail(`You hold ${text(me.shares)} ${name.symbol}.`);
+  const got = sellShares(S.pool, amount)?.out;
+  if (!got) return fail('That is more than the pool can take.');
+  return { calls: [...allow(S.vault.address, me.allow?.sharesPool, S.pool.address, amount, `let the pool take ${text(amount)} ${name.symbol}`), { to: S.pool.address, data: swapData(S.vault.address, amount, less(got, slip), me.address), value: 0n, what: `sell ${text(amount)} ${name.symbol} for TAC` }],
+    shares: amount, tac: got, least: less(got, slip), lost: lost(worth(S.pool, amount, 0n), got) };
+}
+// Add liquidity from any mix of the wallet's NFTs, shares, TAC and ETH.
+export function planAdd(S, me, { ids = [], shares = 0n, tac = 0n, eth = 0n, slip = 10, deadline, name = VAULTS.habit }) {
+  if (!S.pool) return fail('There is no pool yet.');
+  if (ids.length > MOST) return fail(`Add up to ${MOST} ${name.many} at a time.`);
+  if (shares > me.shares) return fail(`You hold ${text(me.shares)} ${name.symbol}.`);
+  if (tac > me.tac) return fail(`You hold ${text(me.tac)} TAC.`);
+  const quoteBought = eth > 0n ? tacForEth(S.te, eth) : 0n;
+  if (quoteBought === null) return fail('That amount of ETH is too small, or more than the pool can fill.');
+  const s = shares + (ids.length ? sharesFor(S.vault, ids.length) : 0n), t = tac + quoteBought;
+  if (s + t === 0n) return fail(`Add ${name.many}, ${name.symbol}, TAC or ETH.`);
+  const q = quoteAdd(S.pool, s, t);
+  if (!q) return fail('That is too little to add.');
+  const calls = [...(ids.length ? allowNfts(S, me, 'seeder', name.many) : []), ...allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, shares, `let the pool helper use ${text(shares)} ${name.symbol}`), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`),
+    { to: SEEDER, data: addData({ nft: S.nft, pool: S.pool.address, ...(eth > 0n ? { via: TAC_ETH, minQuote: less(quoteBought, slip) } : {}), ids, shares, amount: tac, minLP: less(q.lp, slip), to: me.address, deadline }), value: eth, what: 'add the liquidity' }];
+  return { calls, ...q, shares: s, tac: t, lost: lost(worth(S.pool, s, tac + (eth > 0n ? inTac(S.te, eth) : 0n)), q.value) };
+}
+export function planRemove(S, me, { lp, side = SIDE.both, ids = [], slip = 10, deadline, name = VAULTS.habit }) {
+  if (!S.pool) return fail('There is no pool yet.');
+  if (!(lp > 0n) || lp > me.lp) return fail('Name how much to take out.');
+  const q = quoteRemove(S.pool, lp, side), half = quoteRemove(S.pool, lp);
+  if (!q || !half) return fail('That is too little to take out.');
+  const cost = ids.length ? costOf(S.vault, ids.length) : 0n;
+  if (cost === null) return fail(`One ${name.one} always stays in the vault.`);
+  // (NFTs are paid for from the shares that come out, and the least of those is what has to cover them)
+  const floor = side === SIDE.quote ? 0n : less(q.shares, slip);
+  if (cost > floor) return fail(`That takes out ${text(q.shares)} ${name.symbol}: enough for ${coveredBy(S.vault, floor)} ${name.many}.`);
+  return { calls: [...allow(S.pool.address, me.allow?.lpSeeder, SEEDER, lp, 'let the pool helper take the pool share'), { to: SEEDER, data: removeData({ nft: S.nft, pool: S.pool.address, lp, side, ids, minShares: floor, minAmount: side === SIDE.shares ? 0n : less(q.tac, slip), to: me.address, deadline }), value: 0n, what: 'take the liquidity out' }],
+    shares: q.shares - cost, tac: q.tac, cost, lost: lost(worth(S.pool, half.shares, half.tac), worth(S.pool, q.shares, q.tac)) };
+}
+// Open the pool: the wallet's NFTs against `price` TAC for each share they mint.
+export function planOpen(S, me, { ids, price, deadline, name = VAULTS.habit }) {
+  if (S.pool) return fail('There is a pool already: add to it.');
+  if (!ids.length) return fail(`Pick the ${name.many} to put in.`);
+  if (ids.length > MOST) return fail(`Open it with up to ${MOST} ${name.many}, and add the rest after.`);
+  if (!(price > 0n)) return fail(`Name the price of one ${name.one} in TAC.`);
+  const shares = sharesFor(S.vault, ids.length), tac = (shares * price) / E18, enough = (n) => { const x = sharesFor(S.vault, n); return x * ((x * price) / E18) >= DEEP; };
+  if (!enough(ids.length)) { let n = ids.length; while (n <= MOST && !enough(n)) n++; return fail(n > MOST ? 'At that price the pool would be too small to trade in.' : `At that price a pool needs ${n} ${name.many} to be worth trading in.`); }
+  if (tac > me.tac) return { ...fail(`That needs ${text(tac)} TAC, and you hold ${text(me.tac)}.`), shares, tac };
+  return { calls: [...allowNfts(S, me, 'seeder', name.many), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: seedData({ nft: S.nft, ids, amount: tac, to: me.address, deadline }), value: 0n, what: 'open the pool' }], shares, tac };
+}
+
+// ── words ──
+// an amount to read: four significant digits under one, two decimals over a hundred, cut rather than rounded up
+export function text(v, dp = null) {
+  const n = BigInt(v), s = n < 0n ? -n : n, whole = s / E18, f = (s % E18).toString().padStart(18, '0');
+  const places = dp ?? (whole >= 100n ? 2 : whole >= 1n ? 4 : Math.min(18, f.length - f.replace(/^0+/, '').length + 4)), frac = f.slice(0, places).replace(/0+$/, '');
+  return `${n < 0n ? '-' : ''}${whole.toString().replace(/\B(?=(\d{3})+$)/g, ',')}${frac ? `.${frac}` : ''}`;
+}
+export const percent = (x) => `${x >= 0.1 ? Math.round(x * 100) : (x * 100).toFixed(1).replace(/\.0$/, '')}%`;
+// what a refused call says, by the contracts' own names for it
+const SAID = { '0x7dd37f70': 'The price moved past what you allowed.', '0xbb2875c3': 'The price moved past what you allowed.', '0x203d82d8': 'It waited too long. Try again.', '0xbb55fd27': 'The price moved past what you allowed.', '0x37c8a83c': 'That is more than the pool can fill.', '0x1f2a2005': 'That amount is too small.' };
+export const refusal = (data) => SAID[String(data || '').slice(0, 10).toLowerCase()] || null;

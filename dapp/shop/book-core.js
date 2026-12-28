@@ -206,12 +206,13 @@ export function barsOf(points, key = 'volTac', max = 40) {
 }
 
 // ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page), `#zombi/all` (every card of the collection, not only those for sale) ──
-export const PANES = ['items', 'book', 'activity', 'yours'];
+export const PANES = ['items', 'book', 'activity', 'vault', 'yours'];
+export const VAULT_KINDS = ['habit'];                  // the collections with a vault (shop/vault-core.js VAULTS): only these have that view
 export function routeOf(hash, kinds) {
   const parts = String(hash || '').replace(/^#/, '').split('/').map((s) => { try { return decodeURIComponent(s); } catch { return ''; } }), out = { kind: 'all', pane: 'items', id: null, whole: false };
   if (parts[0] === 'yours') return { ...out, pane: 'yours' };
   if (kinds.includes(parts[0])) out.kind = parts[0]; else if (parts[0] && parts[0] !== 'cards') return out;
-  if (PANES.includes(parts[1])) out.pane = parts[1]; else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1]; else if (parts[1] === 'all' && out.kind !== 'all') out.whole = true;
+  if (PANES.includes(parts[1]) && (parts[1] !== 'vault' || VAULT_KINDS.includes(out.kind))) out.pane = parts[1]; else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1]; else if (parts[1] === 'all' && out.kind !== 'all') out.whole = true;
   return out;
 }
 export function hashOf({ kind = 'all', pane = 'items', id = null, whole = false } = {}) {
