@@ -109,16 +109,17 @@ export function makeHops(env) {
     const h = await load();
     const fees = await h.v2.readV2Fee().catch(() => null);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from) || {};
-    const lands = units - BigInt(entry.depositFee || 0);
+    // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
+    const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
     const terms = await h.swap.swapQuoteAny(from);
     if (terms.helper !== lc(h.v2.V2_CONTRACTS.liveRoute)) throw new Error('The relay names another swap contract than this page does. Reload the page.');
-    const spend = lands * UNIT - terms.bounty;
-    if (spend <= 0n) throw new Error(`That is too little: running the swap costs ${fig(terms.bounty / UNIT)} ${SYM[from]} right now.`);
+    const spend = (lands - sendFee) * UNIT - terms.bounty;
+    if (spend <= 0n) throw new Error(`That is too little: the fees come to ${fig(units - lands + sendFee + terms.bounty / UNIT)} ${SYM[from]} right now.`);
     const got = await h.wm.anyOutCheck(from, out.token, spend);
     if (got.floor <= 0n) throw new Error(`There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.`);
     if (got.thin) throw new Error(`The ${out.symbol} pools are too thin for this much. Try less.`);
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
-    return { lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, quoted: got.quoted };
+    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, quoted: got.quoted };
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.
@@ -170,8 +171,12 @@ export function makeHops(env) {
         const s = await open(asked);
         if (!s) return;
         const m = await s.w.sendable(r.from);
-        const value = m.send < BigInt(r.lands) ? m.send : BigInt(r.lands);
-        if (value * 100n < BigInt(r.lands) * 90n) throw new Error('The private balance cannot send this much in one go. Open Starfish to combine or withdraw it.');
+        // only what this deposit brought: the leader's fee for the send comes out of it too, not out of whatever else is held
+        const fees = await s.h.v2.readV2Fee().catch(() => null);
+        const own = BigInt(r.lands) - BigInt((fees?.assets || []).find((a) => Number(a.asset) === r.from)?.fee || 0);
+        if (own <= 0n) throw new Error('The fee to send is more than this deposit right now. Wait for gas to ease.');
+        const value = m.send < own ? m.send : own;
+        if (value * 100n < own * 95n) throw new Error('The private balance cannot send this much in one go. Open Starfish to combine or withdraw it.');
         // by itself, only while the balance still holds what it held plus this deposit: money moved or added since is the reader's to send
         if (!asked && BigInt((await s.w.view()).balances?.[r.from] ?? 0) * 100n < (BigInt(r.had) + BigInt(r.lands)) * 99n) throw new Error('Your private balance changed since the deposit. Check it and send it yourself.');
         patch(id, { stage: 'proving', why: '', refused: '' });

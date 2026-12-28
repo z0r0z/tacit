@@ -201,6 +201,7 @@ try {
   await shot(page, '0-off');
   await page.click('#hop-on');
   await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
+  assert.match(await txt(page, '#hop-line'), /Fees about [\d.]+ ETH: [\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   ok(`terms: ${await txt(page, '#hop-line')}`);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Hop privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
@@ -228,7 +229,7 @@ try {
   // a balance that happens to be there is not this deposit: nothing is called landed without the block's record
   await pause(35_000);
   assert.match(await txt(page, '#hop-rows'), /Waiting for the next Starfish block/);
-  await playLanding(page, { 1: hop.lands });
+  await playLanding(page, { 1: String(BigInt(hop.lands) + 100_000_000n) });   // (another coin is held too: the hop must not draw on it)
   await until('landed', async () => /Landed in your private balance/.test(await txt(page, '#hop-rows')), 240_000, page);
   ok('after a reload the row follows the deposit to landed');
   await shot(page, '3-landed');
@@ -238,6 +239,8 @@ try {
   await page.click('[data-hop-send]');
   const exit = await until('the spend', async () => exits[0], 240_000, page);
   assert.match(page.asks.slice(asked)[0], /received as USDC[\s\S]*At least [\d,.]+ USDC/, 'asked with the floor');
+  const sendFee = BigInt(liveFee.assets.find((a) => a.asset === 1).fee);
+  assert.equal(exit.value, BigInt(hop.lands) - sendFee, 'it sends its own deposit less the fee to send, and no more');
   const job = await until('the relay holds it', async () => [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow), 60_000, page);
   const intent = job.intent, floor = BigInt(intent.minOuts[0]);
   assert.equal(String(intent.outTokens[0]).toLowerCase(), USDC);
