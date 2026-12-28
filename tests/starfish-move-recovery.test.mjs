@@ -37,7 +37,7 @@ test('reload during the relay POST preserves the deposit proof even after a land
   const store = new Map();
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: k => store.get(k), setItem: (k, v) => store.set(k, v),
+    getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k),
   } });
   const old = globalThis.__tacitV2;
   t.after(() => {
