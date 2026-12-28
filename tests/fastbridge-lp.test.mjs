@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { realFetch } from './lib/real-fetch.mjs';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as rootSecp from '@noble/secp256k1';
@@ -1201,7 +1201,8 @@ test('the log store and the wallet storage keep what they are given across a res
   again.removeItem('a'); again.flush();
   assert.equal(makeFileStorage(file).getItem('a'), null);
   writeFileSync(file, 'not json');
-  assert.equal(makeFileStorage(file).length, 0, 'an unreadable cache is a cache that is empty');
+  assert.throws(() => makeFileStorage(file), /Invalid JSON.*left untouched/);
+  assert.equal(readFileSync(file, 'utf8'), 'not json', 'a failed load preserves the original file');
 });
 
 // ── the explorer adapter ──
