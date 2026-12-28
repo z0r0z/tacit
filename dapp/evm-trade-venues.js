@@ -545,8 +545,15 @@ export function makeEvmTradeVenues({ ethCall, keccak256 } = {}) {
     if (!r.best) return { r, single: null, split: null, pick: null };
     const prec = (r.ranked || []).find((x) => x.venue === VENUES.PRECISION);
     const single = preferPrecision && prec && BigInt(prec.amountOut) * 100n >= BigInt(r.best.amountOut) * 99n ? prec : r.best;
-    const worth = !!split && splitWorth({ dir, split, amountIn, gasPrice }) && (!preferPrecision || split.amountOut * 100n >= BigInt(single.amountOut) * 101n);
-    return { r, single, split, pick: worth ? 'split' : 'single' };
+    if (!split) return { r, single, split, pick: 'single' };
+    // Price the extra work against the best single pool. The buy preference uses the selected pool instead.
+    const clearsCost = splitWorth({ dir, split, amountIn, gasPrice });
+    const clearsPreference = !preferPrecision || split.amountOut * 100n >= BigInt(single.amountOut) * 101n;
+    const splitCheck = {
+      clearsCost, clearsPreference, hasGasPrice: gasPrice != null,
+      gainOverSingleBps: Number((split.amountOut - BigInt(single.amountOut)) * 10000n / BigInt(single.amountOut)),
+    };
+    return { r, single, split, splitCheck, pick: clearsCost && clearsPreference ? 'split' : 'single' };
   }
 
   async function plan({ dir, amountIn, account, slippageBps = 50, deadline, permit, estimateGas, gasPrice, minGainBps = 30, verify = false, block = 'latest' }) {

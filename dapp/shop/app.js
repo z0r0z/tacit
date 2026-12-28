@@ -214,7 +214,7 @@ function loadVenues() {
   return (venuesP ||= (async () => {
     const t = $('#warm');
     if (t) document.head.append(t.content.cloneNode(true));
-    const m = await import('/evm-trade-venues.js?cb=e517972e');
+    const m = await import('/evm-trade-venues.js?cb=59ea4223');
     return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
   })().catch((e) => { venuesP = null; throw e; }));
 }
