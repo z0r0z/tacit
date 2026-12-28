@@ -336,9 +336,17 @@ test('the Earn list\'s heading: the season and its day, what all of it pays a da
   assert.equal(line(null, '2026-12-21T23:59:59Z'), 'Season 2 starts December 22||0.0%|undefined,undefined,undefined', 'before its first day');
   assert.equal(line(null, '2026-12-22T00:00:00Z'), '[on]Season 2 · Day 1 of 90||1.1%|undefined,undefined,undefined', 'the first day, before the service answers: the page\'s own figure, and no row is touched');
   const pots = { total: 1000n * E18, parts: { starfish: 666n * E18, lp: 333n * E18, mine: 0n, wei: 1n * E18 } };
-  assert.equal(line(pots, '2026-12-24T20:00:00Z'), '[on]Season 2 · Day 3 of 90|1,000 TAC a day|3.3%|666,—,1', 'the service\'s pots, and a pot that pays nothing is a dash');
-  assert.equal(line(pots, '2027-03-21T23:59:59Z'), '[on]Season 2 · Day 90 of 90|1,000 TAC a day|100.0%|666,—,1', 'the last day');
+  assert.equal(line(pots, '2026-12-24T20:00:00Z'), '[on]Season 2 · Day 3 of 90|up to 1,000 TAC a day|3.3%|666,—,1', 'the service\'s pots, and a pot that pays nothing is a dash');
+  assert.equal(line(pots, '2027-03-21T23:59:59Z'), '[on]Season 2 · Day 90 of 90|up to 1,000 TAC a day|100.0%|666,—,1', 'the last day');
   assert.equal(line(pots, '2027-03-22T00:00:00Z'), '[off]Season 2 has ended||100.0%|666,—,1', 'after the last day');
+});
+
+test('the NFT shop\'s row is part of the list from the start: its first day until then, there while the rewards are on, gone once they are off, and left as it is by a read that fails', () => {
+  const el = { '#nft-row': {}, '#nft-d': {} }, day = 86400e3, start = Date.UTC(2026, 11, 22), at = Date.UTC(2026, 11, 30);
+  const note = new Function('$', 'START2', `${cut('const SHOP2 = ', '// Starfish deposits earn points, and season 2', 'noteShop')}\nreturn noteShop;`)((s) => el[s], start);
+  const see = (v, now) => { note(v, now); return [el['#nft-row'].hidden, /^From 30 Dec: /.test(el['#nft-d'].textContent)]; };
+  assert.deepEqual([see(null, at - 1), see({ on: false }, at - day), see({ on: true }, at + day), see(null, at + day), see({ on: false }, at + day), see(null, at + day)], [[undefined, true], [false, true], [false, false], [false, false], [true, false], [true, false]]);
+  assert.match(readFileSync(new URL('../dapp/rewards/index.html', import.meta.url), 'utf8'), /<a class="ern hi" id="nft-row" href="\/shop\/">/, 'it is on the page before anything is read, and leads to the shop');
 });
 
 test('a row drawn from what the browser saw last time carries no claim: its button only says it is checking', async () => {

@@ -1343,7 +1343,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
-      ${earnBack(L, way)}
+      <p class="hint" id="cearn"${earnBack(L, way) ? '' : ' hidden'}>${earnBack(L, way)}</p>
       ${C.busy === x.id && (way === 'private' || way === 'starfish') ? stepsHtml() + (way === 'private' ? receipts.proofButton() : '') : ''}
       <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
@@ -1353,7 +1353,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // what paying this way brings back, to whichever address the card goes to
   function earnBack(L, way) {
     const pts = buyEarns(L, way === 'eth' || way === 'private');
-    return pts ? `<p class="hint">Earn up to <b>${asTac(pts)} TAC back</b>, at the address the card goes to, once it has held the card ${HOLD_DAYS} days.</p>` : '';
+    return pts ? `Earn up to <b>${asTac(pts)} TAC back</b>, at the address the card goes to, once it has held the card ${HOLD_DAYS} days.` : '';
   }
   // The address is looked at as it is typed, so a typo or an address already tied to this wallet is said before anything is pressed. Worked out here alone: no node is asked about it.
   let toT = null;
@@ -1675,8 +1675,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.way = e.target.value; C.to = '';
     const x = C.list.find((y) => y.id === C.pick);
     if (!x) return;
-    const w = panelWords(x.listing, C.way, C.cmp[x.id]), to = $('#cto');
+    const w = panelWords(x.listing, C.way, C.cmp[x.id]), to = $('#cto'), back = $('#cearn');
     $('#paygo').textContent = w.go; $('#ctohint').textContent = `(${w.toHint})`;
+    if (back) { back.innerHTML = earnBack(x.listing, C.way); back.hidden = !back.innerHTML; }
     if (to) { to.value = ''; to.placeholder = w.ph; }
     checkTo();
   });
@@ -1868,7 +1869,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     priv.watchStarfish(record, (state) => {
       o.state = state;
       if (state === 'arrived') {
-        const sold = C.list.find((y) => y.id === record.listingId), pts = sold ? buyEarns(sold.listing, false, record.to) : 0;
+        const l = record.entry?.listing, pts = l ? buyEarns({ ...l, tokenId: BigInt(l.tokenId), priceTac: BigInt(l.priceTac) }, false, record.to) : 0;   // from the order itself: the shelf may have dropped the card by now
         C.done = { name: record.name, to: record.to, hash: null, private: true, via: 'Starfish TAC', pts }; cheer(pts, '#bought');
         C.list = C.list.filter((y) => y.id !== record.listingId);
         sfDrop(record.box); renderMine();

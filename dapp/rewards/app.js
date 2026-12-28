@@ -160,23 +160,13 @@ function readSeason2(address, signal) {
 const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { credentials: 'omit', signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const sfNow2 = () => keep('sf2', () => readSfPoints().then((v) => (v?.bucket || v?.ledger ? v : null)));
 const lpNow2 = () => keep('lp2', () => readLpS2());
-// What the base pot (.wei names) has really paid a settled day: its budget is a most, and each point is paid no more than the rate cap, so it is read from the ledger,
-// as all the ledger holds less the bonus pockets' credits (its adjustments), over the days settled. Null while it cannot be told.
-const weiPaid = (r) => {
-  const days = Number(r?.lastSettledDay) - Number(r?.programStartDay) + 1;
-  if (!(days > 0) || !r.totalLedgerWei || !Array.isArray(r.adjustments)) return null;
-  const base = r.adjustments.reduce((left, a) => left - big(a.wei), big(r.totalLedgerWei));
-  return base > 0n ? base / BigInt(days) : 0n;
-};
-// The day's pots as season 2's service has them now: Starfish, the TAC/ETH pool, proof mining and what .wei names are paid. Null until the first four have answered.
+// The day's pots as season 2's service has them now: Starfish, the TAC/ETH pool, proof mining and the base pot (.wei names). Null until all four have answered.
 const pot2 = () => keep('pot2', async () => {
-  const [v, lp, mine, lb, rewards] = await Promise.all([sfNow2().catch(() => null), lpNow2().catch(() => null), getPot('mine'), getPot('leaderboard?day=today&limit=1'), getPot('rewards')]);
+  const [v, lp, mine, lb] = await Promise.all([sfNow2().catch(() => null), lpNow2().catch(() => null), getPot('mine'), getPot('leaderboard?day=today&limit=1')]);
   const day = (x) => (x?.enabled && x.terms?.dailyWei ? big(x.terms.dailyWei) : 0n);
   if (!v?.bucket || !lp || !mine || !lb?.program) return null;
-  const parts = { starfish: day(v.bucket), lp: day(lp), mine: day(mine), wei: weiPaid(rewards) };
-  const most = big(lb.program.dayBudgetWei);
-  if (parts.wei != null && parts.wei > most) parts.wei = most;
-  return { total: parts.starfish + parts.lp + parts.mine + (parts.wei ?? 0n), parts, room: parts.wei == null ? 0n : most - parts.wei };
+  const parts = { starfish: day(v.bucket), lp: day(lp), mine: day(mine), wei: big(lb.program.dayBudgetWei) };
+  return { total: parts.starfish + parts.lp + parts.mine + parts.wei, parts };
 });
 const day2 = (now = Date.now()) => Math.floor((now - START2) / 86400e3) + 1;
 // Season 2's days settle 30 minutes after midnight UTC (the service's grace): when today's points become claimable.
@@ -370,7 +360,7 @@ function paintNext(nothing = $('#c-next')?.dataset.on === '1') {
   const el = $('#c-next');
   if (!el) return;
   el.dataset.on = nothing ? '1' : '';
-  const h = nothing ? '<div class="rw next"><h3>Start here</h3><p class="st mute">Season 2 pays TAC every day: for Starfish deposits, pool liquidity, proving and .wei names.</p><a class="act" href="#earn" data-earn>See what pays</a></div>' : '';
+  const h = nothing ? '<div class="rw next"><h3>Start here</h3><p class="st mute">Season 2 pays TAC every day: for Starfish deposits, pool liquidity, proving, .wei names and the NFT shop.</p><a class="act" href="#earn" data-earn>See what pays</a></div>' : '';
   if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
 }
 const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addrView(who.address, 4, 6)}</b>${who.name ? `<span>${addrView(who.address, 4, 6)}</span>` : ''}</p>
@@ -659,19 +649,25 @@ $('#farms').addEventListener('click', (e) => {
   row.open = true; row.scrollIntoView({ behavior: 'smooth', block: 'start' });
   openFarms().then((f) => f?.choose(pid));
 });
-// The list's heading says the season and its day, and what all of it pays a day; each row carries its own pot, as the service has them now.
+// The list's heading says the season and its day, and what all of it can pay a day; each row carries its own pot, as the service has them now.
 function notePots(p) {
   const d = day2();
   $('#pts-s').innerHTML = d >= 1 && d <= DAYS2 ? `${dot(true)}Season 2 · Day ${d} of ${DAYS2}` : d > DAYS2 ? `${dot(false)}Season 2 has ended` : SOON2;
-  $('#pts-f').textContent = p && d >= 1 && d <= DAYS2 ? `${tac(p.total, 0)} TAC a day` : '';
+  $('#pts-f').textContent = p && d >= 1 && d <= DAYS2 ? `up to ${tac(p.total, 0)} TAC a day` : '';
   $('#pts-bar').style.width = `${Math.max(0, Math.min(100, d / DAYS2 * 100)).toFixed(1)}%`;
   if (p) for (const [id, k] of [['#sf-f', 'starfish'], ['#mine-f', 'mine'], ['#wei-f', 'wei']]) $(id).textContent = p.parts[k] > 0n ? tac(p.parts[k], 0) : '—';
-  if (p?.room >= 10n ** 18n) $('#wei-d').textContent = `Register a name that points at your Tacit address · room for ${tac(p.room, 0)} more TAC a day`;
 }
 // the tasks row shows only while the tasks are open and have TAC left
 const noteTasks = (t) => { const open = !!t && !(t.endSec && Date.now() / 1000 >= t.endSec) && t.left > 0n; $('#tk-row').hidden = !open; if (open) $('#tk-f').textContent = tac(t.left, 0); };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
 const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
+// the NFT shop's rewards are part of season 2 from its ninth day (30 December): the row says when until then, and goes once the API says they are off
+const SHOP2 = START2 + 8 * 86400e3;
+function noteShop(v, now = Date.now()) {
+  const soon = now < SHOP2;
+  if (v) $('#nft-row').hidden = !soon && v.on === false;
+  $('#nft-d').textContent = soon ? 'From 30 Dec: buy with TAC for TAC back, or list a card to earn daily' : 'Buy with TAC for TAC back, or list a card to earn daily';
+}
 // Starfish deposits earn points, and season 2 pays TAC for each point that unlocks: the row says what a new deposit comes to at today's deposits and prices, and opens
 // onto this account's points (the one looked up, else the wallet's) and the board. The ledger lists every account, so an account is found here and no address is sent.
 let sfNow = null, sfRate = null;
@@ -716,7 +712,7 @@ function readEarn() {
   notePots(null); pot2().then((p) => { if (p) notePots(p); }, () => {});
   Promise.all([sf, facts]).then(([v, f]) => noteStarfish(v, f));
   readTasks(json).then(noteTasks, () => noteTasks(null));
-  get('shop/points').then((j) => { $('#nft-row').hidden = j?.on !== true; }, () => {});   // the NFT shop's rewards, while they are on
+  noteShop(null); get('shop/points').then(noteShop, () => {});
   if (Date.now() < TETH_END) { readBtcHold(json).then(noteBtcHold, () => {}); readBtcPool(json).then(noteBtcPool, () => {}); }
 }
 // The private farms' program (their rewards ended on 19 Dec; positions are still harvested and unbonded here): read when the page is idle, and again by the panel
