@@ -1140,7 +1140,7 @@ function button(q, r, kind, gate) {
     if (bal != null && need > bal) return [`Not enough ${pay.sym}`, false];
     if (!HOP.q || HOP.q.k !== `${S.pay}:${S.get}:${hopUnits()}`) return ['Reading the terms…', false];
     if (HOP.q.err) return ['Try another amount or coin', false];
-    return [S.to ? `Hop privately → ${who(S.to)}` : 'Hop privately to your wallet', true, 'priv'];
+    return [S.to ? `Swap privately → ${who(S.to)}` : 'Swap privately to your wallet', true, 'priv'];
   }
   if (S.toBad && !S.outP) return ['Check the address', false];
   if (q?.busy) return ['Finding the best price…', false];
@@ -1662,12 +1662,15 @@ function depositSoon(q) {
 }
 const ltLoad = () => (LTP ||= import('/swap/later.js?cb=88e9a727').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
-const laterPair = (kind, pay = S.pay, get = S.get) => laterPay(pay)
+// New private swaps go through Starfish (swap/hop.js). The older way, through the V1 pool, takes no new ones; a swap already started through it keeps
+// its row and its buttons. (A test of that older flow sets globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on' before the card is mounted.)
+const v1New = () => globalThis.__TACIT_V1_PRIVATE_SWAPS__ === 'on';
+const laterPair = (kind, pay = S.pay, get = S.get) => v1New() && laterPay(pay)
   && (isEth(pay) ? kind === 'agg' || (kind === 'tac' && get === lc(R.TAC)) : (kind === 'agg' && get !== lc(R.WETH)) || kind === 'any' || kind === 'out' || kind === 'tac');
 const laterFits = (kind) => !S.inP && !S.outP && laterPair(kind);
 const laterOn = (kind) => !hopActive() && LATER.on && laterFits(kind);
 // The private hop through Starfish (swap/hop.js): ETH, DAI or wstETH in from the wallet, out again from the private balance to the address typed, as the coin
-// picked. Off until turned on here; while it is on, "Swap privately" through the Pay pool stands aside.
+// picked. It is the page's "Swap privately", off until turned on here.
 const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, timer: 0 };
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && S.get !== lc(R.TAC) && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
@@ -1691,14 +1694,14 @@ function paintHop() {
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
   const q = on && HOP.q?.k === `${S.pay}:${S.get}:${hopUnits()}` ? HOP.q : null, f = (u) => tidy(amtFmt(u * 10n ** 10n, 18));
-  const line = !on ? 'Deposit privately first, send on later.'
+  const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
       : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. Fees about ${f(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}: ${f(q.depositFee)} to deposit, ${f(q.sendFee)} to send, ${f(q.bounty)} to swap.${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` They are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', on);
-    el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Hop through Starfish</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
+    el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
       + (on ? `<ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
@@ -1710,6 +1713,7 @@ function paintHopRows() {
 }
 function hopSetOn(on) {
   HOP.on = on; HOP.asked = '';
+  if (on) S.toOpen = true;   // where it goes is what the private hop is for: the address box is shown
   if (on && LATER.on) { LATER.on = false; LATER.auto = false; }
   changed(); paint();
   if (S.amt) requote(true);
@@ -3136,7 +3140,9 @@ function applyParams(p) {
   if (t) S.get = side(t, S.outP); else if (S.outP) S.get = S.pay === 'teth' ? lc(R.TAC) : 'teth';
   if (FLOW === 'shield' && S.outP && !S.inP && t && isEth(S.pay) && zapAble(S.get) && !H.moves?.zapTo?.()) ZAP = S.get;
   if (S.outP && t && !inPool(S.get) && !(FLOW === 'shield' && isEth(S.pay) && zapAble(S.get))) {
-    const r = outRoute(S.get); if (r) { S.outP = false; if (r === 'later') LATER.on = true; } }
+    const r = outRoute(S.get); if (r) { S.outP = false; if (r === 'later') LATER.on = true; }
+    // (a link that asked for a private swap of a coin the V1 pool does not hold: an ordinary swap, with "Swap privately" through Starfish to turn on)
+    else if (!v1New() && FLOW !== 'shield' && !S.inP) S.outP = false; }
   if (FLOW === 'shield' && f && !t && S.outP && !S.inP && ownForm(S.pay) && flowFit()) { } else if (!kindOf(S.pay, S.get)) fit(t ? 'get' : 'pay');
   const a = p.get('amt');
   if (noLane) { S.note = noLane; return; }

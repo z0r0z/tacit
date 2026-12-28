@@ -4,7 +4,7 @@
 import { makeConnect } from '/trade/connect.js?cb=80d09761';
 import { rpc, api, esc, fmtUnits, parseUnits, plain, usd, $ } from '/trade/util.js?cb=d4b2bf29';
 import { aprText } from '/trade/farm-read.js?cb=e6c499d7';
-import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=943d6f6e';
+import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=1f354287';
 
 const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
 const P = { tab: location.hash === '#earn' ? 'earn' : 'swap', farm: 'precision', farms: null, px: {} };
@@ -67,6 +67,8 @@ function farmIt(got) {
   });
 }
 
+// the suites on this page still walk the older private swap (its saved rows and buttons are live); ?v1=off shows the page as readers get it
+if (!/[?&]v1=off\b/.test(location.search)) globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on';
 card = mountSwapCard($('#p-swap'), {
   wallet, W, connect: () => connect.connect(),
   onChange: keepUrl, onPrices: paintPx, farmIt,

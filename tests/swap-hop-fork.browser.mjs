@@ -195,22 +195,24 @@ try {
   const page = await open(ctx, '/#/defi/swap');
   await page.waitForSelector('#hx-swap #amt', { timeout: 120_000 });
   await page.fill('#hx-swap #amt', '0.5');
+  // a link from before (and the stored default) asked for a private swap of a coin V1 does not hold: it must stay an ordinary swap, never a shield into V1
   await until('connected', async () => { if (/Connect/.test(await txt(page, '#hx-swap #go'))) { await page.click('#hx-swap #go').catch(() => {}); await pause(2500); return false; } return true; }, 120_000, page);
   await until('the hop is offered', () => page.locator('#hop-on').isVisible(), 90_000, page);
-  await page.fill('#hx-swap #to-in', TO);
   await shot(page, '0-off');
   await page.click('#hop-on');
+  await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
   await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
   assert.match(await txt(page, '#hop-line'), /Fees about [\d.]+ ETH: [\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', '0.01');
   await until('fees over a tenth of it are called out', async () => /They are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
+  assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
   await page.fill('#hx-swap #amt', amt);
   await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-line')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
   ok(`terms: ${await txt(page, '#hop-line')}`);
-  await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Hop privately/.test(b); }, 180_000, page);
+  await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
   await shot(page, '1-terms');
 
