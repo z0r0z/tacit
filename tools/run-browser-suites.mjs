@@ -55,6 +55,7 @@ const SKIP = new Map(Object.entries({
   'tests/starfish-move-fork.browser.mjs': FORK,
   'tests/starfish-swap-fork.browser.mjs': FORK,
   'tests/swap-card-fork.browser.mjs': FORK,
+  'tests/swap-hop-fork.browser.mjs': FORK,
   'tests/swap-demo-run.mjs': FORK,
   'tests/swap-page.mjs': FORK,
   'tests/swap-self-settle.mjs': LIVE,
