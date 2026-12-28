@@ -297,6 +297,7 @@ try {
   // list the Zombi for 50 TAC or 0.02 ETH: the collection's approval, then the post
   const sellFor = async (name, tac, eth, days = '7', submit = true) => {
     await pane(s, 'yours');
+    await until(s, (nm) => [...document.querySelectorAll('#mine .card .cname b')].some((x) => x.textContent.trim() === nm), name);
     const k = (await tiles(s, '#mine')).find((x) => x.name === name).id;
     await s.click(`#mine [data-sell="${k}"]`);
     await s.waitForSelector('#cmodal #sellform');
@@ -466,7 +467,7 @@ try {
     }
     await b.waitForSelector('#cmodal #buyform');
     // the ways are on two sides: from the wallet, and privately
-    const side = way === 'private' || way === 'chain' ? 'private' : 'wallet';
+    const side = way === 'private' || way === 'starfish' || way === 'chain' ? 'private' : 'wallet';
     if (!(await b.$(`#buyform [data-side="${side}"][aria-pressed="true"]`))) await b.click(`#buyform [data-side="${side}"]`);
     if (way) await b.check(`#buyform input[name=way][value=${way}]`);
     return id;
@@ -477,7 +478,7 @@ try {
   await until(b, () => document.activeElement?.matches?.('#buyform h3'), null, 10000).catch(() => {});
   ok(await b.evaluate(() => document.activeElement?.matches?.('#buyform h3')), 'the panel opened is where the keyboard goes');
   let sides = await bothSides();
-  ok(sides === 'eth*,tac / private*,chain', `a card with both prices offers ETH (chosen) and TAC from the wallet, private tETH (chosen) and the Tacit chain privately (${sides})`);
+  ok(sides === 'eth*,tac / private*,starfish,chain', `a card with both prices offers ETH (chosen) and TAC from the wallet; private tETH (chosen), Starfish and the Tacit chain privately (${sides})`);
   await b.click('#buycancel');
 
   // zOrg #1 for ETH, sent to a fresh address
@@ -499,7 +500,7 @@ try {
   await setTac(buyer.account, 10n * E18);
   const hyId = await pick('Zorgified #1410');
   sides = await bothSides();
-  ok(sides === 'tac*,ethswap / chain*', `a TAC-only card offers TAC (chosen) or ETH swapped to TAC from the wallet, and the Tacit chain privately (${sides})`);
+  ok(sides === 'tac*,ethswap / starfish*,chain', `a TAC-only card offers TAC (chosen) or ETH swapped to TAC from the wallet; Starfish (chosen) and the Tacit chain privately (${sides})`);
   await b.fill('#cto', '');
   await b.click('#paygo');
   void hyId;
@@ -511,7 +512,10 @@ try {
   await b.click('#buycancel');
   await pick(`Zombi #${zid}`, 'tac');
   const sellerTac0 = await tacBal(seller.account), reserve0 = await tacBal(RESERVE), buyerTac0 = await tacBal(buyer.account);
-  ok(/Earn up to 10 TAC back/.test(await text(b, '#buyform')), 'the panel says what paying 50 TAC brings back');
+  ok(/Earn up to 10 TAC back/.test(await text(b, '#cearn')), 'the panel says what paying 50 TAC brings back');
+  await b.check('#buyform input[name=way][value=eth]');
+  ok(/Earn up to 0\.5 TAC back/.test(await text(b, '#cearn')), 'and what paying ETH does, as the choice changes');
+  await b.check('#buyform input[name=way][value=tac]');
   await b.fill('#cto', '');
   await b.click('#paygo');
   await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
@@ -536,7 +540,7 @@ try {
   // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
   await pick('zOrg #5');
   sides = await bothSides();
-  ok(sides === 'eth*,tac / private*,chain', `a card priced in both, with no zap live, offers the same (${sides})`);
+  ok(sides === 'eth*,tac / private*,starfish,chain', `a card priced in both, with no zap live, offers the same (${sides})`);
   await b.click('#buyform [data-side="private"]');
   ok(await b.evaluate(() => !![...document.querySelectorAll('#buyform .way')].find((w) => w.querySelector('input').value === 'chain')?.querySelector('.wico-badge')), 'the Tacit chain way has its own icon, not the plain ETH or TAC mark');
   await b.click('#buyform [data-side="wallet"]');
@@ -615,7 +619,8 @@ try {
   stubs.on = false;
 
   // the seller calls the Zorgified one back
-  holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }];       // their one card left, from the index (the id scan is slow on a cold fork)
+  // what they have left, from the index (the id scan is slow on a cold fork, and an answer that misses a card is not trusted): zOrg #5 too, when the zap's scene did not sell it
+  holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }, ...(ZAP ? [] : [{ collection: ZORGZ, tokenId: '5' }])];
   await s.reload();                                     // (the page opens again on the view it was left on, their own cards: back to the shelf)
   await s.waitForSelector('.panes [data-pane="items"]', { timeout: 180000 }); await pane(s, 'items');
   // (zOrg #5 is for sale too when the zap's own scene, the one that buys it, did not run)
