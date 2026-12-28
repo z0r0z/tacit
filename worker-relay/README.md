@@ -21,9 +21,10 @@ Declared in `render.yaml`:
 
 | Service | Render type | File | Role |
 |---|---|---|---|
-| `tacit-reflection` | Cron (`*/5`) | `src/reflection-folder.js` | Incremental Bitcoin-state attest: fetch the next batch, prove it, `attestBitcoinStateProven`, ack. |
-| `tacit-header` | Cron (`*/3`) | `src/header-relay.js` | Feeds Bitcoin headers to `BitcoinLightRelay.advanceTip`, paced to stay about `HEADER_RELAY_LEAD` blocks ahead of reflection. No proving. |
-| `tacit-eth-state` | Background Worker + disk | `src/eth-state-sidecar.js` | Runs `eth_prove` and publishes the Ethereum-side candidate every Mode-B attest needs. See the file header for why the trigger is "is a candidate live", not "did `crossOutCount` change". |
+| `tacit-eth-state` | Background Worker + disk | `src/bitcoin-lane.js` | The Bitcoin lane in one always-on process: the three stages below, run in turn. A stage can be switched off (`LANE_ETH_STATE`, `LANE_REFLECTION`, `LANE_HEADERS` = 0) while its own file runs elsewhere. |
+| its eth-state stage | every `ETH_STATE_POLL_SECS` | `src/eth-state-sidecar.js` | Runs `eth_prove` and publishes the Ethereum-side candidate every Mode-B attest needs. See the file header for why the trigger is "is a candidate live", not "did `crossOutCount` change". |
+| its reflection stage | every `REFLECTION_POLL_SECS` | `src/reflection-folder.js` | Incremental Bitcoin-state attest: fetch the next batch, prove it, `attestBitcoinStateProven`, ack. |
+| its header stage | every `HEADER_EVERY_SECS` | `src/header-relay.js` | Feeds Bitcoin headers to `BitcoinLightRelay.advanceTip`, paced to stay about `HEADER_RELAY_LEAD` blocks ahead of reflection. No proving. Run on its own with `HEADER_PLAIN=1`, the same file is a plain feeder for a `BitcoinHeaderRelay`: every missing header up to Bitcoin's tip, none held back. |
 | `tacit-settle` | Background Worker | `src/settle-relay.js` | Settle relayer for user ops: `feeGate`, prove, `settle(pv, proof, memos)`, ack; batches queued transfers; activates relayed L2 exits; runs replenish in idle time. |
 | `tacit-monitor` | Cron (`*/5`) | `src/balance-monitor.js` | Alerts on gas runway, undeposited PROVE, reflection lag and stalls, snapshot size, queue age and farm health. A critical exits non-zero. |
 

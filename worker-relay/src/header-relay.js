@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Header feeder — keeps the on-chain BitcoinLightRelay current so reflection can attest.
 //
-// Render service type: Cron Job. NO proving — just: read the relay tip + BTC tip, fetch the raw 80-byte
+// Runs as the header stage of the always-on Bitcoin lane (bitcoin-lane.js), or on its own. NO proving — just: read the relay tip + BTC tip, fetch the raw 80-byte
 // headers for the gap, and submit advanceTip(bytes) on-chain (RELAY_KEY pays gas, ~cheap).
 //
 // PACING (the one subtlety): reflection's attest tip must sit at or below relayTip-CONFIRMATIONS, and
