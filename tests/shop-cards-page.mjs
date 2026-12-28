@@ -62,6 +62,8 @@ const salesFeed = [{ c: '0x00000000008835cef3e0d2333695f288ee6b63a6', id: '3', e
   { c: '0x000000000000765241e6295cd414deabd647a1a1', id: '266', eth: false, price: '12000000000000000000', fee: '120000000000000000', at: NOWS - 5 * 3600 },
   { c: '0x00000000008835cef3e0d2333695f288ee6b63a6', id: '12', eth: true, price: '30000000000000000', fee: '300000000000000', at: NOWS - 2 * 86400 }];
 const salesStats = { count: 7, tac: { count: 4, volume: '80000000000000000000' }, eth: { count: 3, volume: '90000000000000000' }, byCollection: {} };
+// what buying and listing earn, as the API says it (worker/src/shop-points.js): a Zombi usually goes for 40 TAC, a zOrg for 2, and nothing is known of the Zorgified yet
+const EARN = { on: true, lastDay: 20898, fair: { zombi: { wei: String(40n * 10n ** 18n), known: true }, zorgz: { wei: String(2n * 10n ** 18n), known: true } }, recent: [] };
 const pfpDb = {}, pfpPosts = [];     // the profile-picture service, stood in for: what was posted, and what it answers
 // rarity ranks as tacit-api serves them (a few ids ranked; the rest unranked)
 const RANKS = { zombi: { n: 9927, ranks: {} }, zorgified: { n: 73, ranks: { 1001410: 5 } }, zorgz: { n: 10000, ranks: { 1: 900, 3: 12, 4: 5000, 5: 7000 } } };
@@ -157,6 +159,8 @@ async function stubWallet(ctx, w) {
     }
     throw Object.assign(new Error(`the stub wallet does not do ${method}`), { code: 4200 });
   });
+  // the coins that say what was earned (reward-pop.js), kept as they come
+  await ctx.addInitScript(() => { window.__pops = []; new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((x) => { if (x.classList?.contains('rpop')) window.__pops.push(x.textContent.replace(/\s+/g, ' ').trim()); }))).observe(document, { childList: true, subtree: true }); });
   await ctx.addInitScript(() => { window.__h = {}; window.ethereum = { isStub: true, request: ({ method, params }) => window.__wallet(method, params), on(ev, fn) { window.__h[ev] = fn; }, removeListener() {} }; });
   return log;
 }
@@ -182,6 +186,7 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
       const rows = one ? salesFeed.filter((x) => x.c === q.get('c').toLowerCase() && x.id === q.get('id')) : salesFeed;
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, sales: rows, stats: salesStats, block: 1 }) });
     }
+    if (req.method() === 'GET' && req.url() === 'https://api.tacit.finance/shop/points') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(EARN) });
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/profile/pfps')) {
       const owners = (new URL(req.url()).searchParams.get('owners') || '').split(',');
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, pfps: Object.fromEntries(owners.filter((o) => pfpDb[o.toLowerCase()]).map((o) => [o.toLowerCase(), pfpDb[o.toLowerCase()]])) }) });
@@ -211,6 +216,7 @@ const tiles = (p, sel) => p.$$eval(`${sel} .card[data-id], ${sel} .card[data-k]`
 // the tab's views: Items, Order book, Activity, Your NFTs. A card's page that is open is closed first (the shop behind one takes no presses).
 const shut = async (p) => { if (await p.evaluate(() => document.querySelector('#cmodal')?.open)) { await p.keyboard.press('Escape'); await until(p, () => !document.querySelector('#cmodal')?.open, null, 10000); } };
 const pane = async (p, name) => { await shut(p); await p.click(`.panes [data-pane="${name}"]`); };
+const popped = (p, re) => until(p, (s) => window.__pops.some((x) => new RegExp(s).test(x)), re.source, 10000).then(() => true, () => false);
 const noteHas = (p, re, timeout = 180000) => until(p, (s) => new RegExp(s, 'i').test(document.querySelector('#cnote')?.textContent || ''), re.source, timeout);
 const shot = (p, name) => (SHOTS ? p.screenshot({ path: join(SHOTS, name + '.png'), fullPage: true }) : null);
 
@@ -321,9 +327,11 @@ try {
   const filled = await s.$eval('#sellform [name=eth]', (i) => i.value);
   ok(/^\d+(\.\d+)?$/.test(filled) && Number(filled) > 0 && /ETH/.test(await text(s, '#sellrecv')), `"use it for ETH" fills the ETH price with the TAC price's worth (${filled})`);
   await s.fill('#sellform [name=eth]', '0.02');
+  ok(/List it for TAC at 60 TAC or less and it earns up to 0\.4 TAC for each full day/.test(await text(s, '#sellform')), 'the form says the dearest TAC price that earns, and what');
   let before = SW.sends.length;
   await s.click('#sellform button[type=submit]');
   await noteHas(s, /^Listed\./, 300000);
+  ok(/It earns \+0\.4 TAC for each full day it stays there/.test(await text(s, '#cnote')) && await popped(s, /^\+0\.4\s*TAC a day$/), 'a listing at a fair TAC price says what it earns a day, with the coins');
   const posted1 = SW.sends.slice(before);
   ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && SW.typed[0].domain.version === SHOP_V && same(SW.typed[0].domain.verifyingContract, patch.shop), `the wallet is asked to sign one Listing, in the shop's own domain (version ${SHOP_V})`);
   ok(SW.typed[0].types.Listing.length === (SHOP_V === '2' ? 12 : 10) && (SHOP_V === '1' || SW.typed[0].message.royaltyBps !== undefined), `the listing signed carries ${SHOP_V === '2' ? 'its fee and royalty rates' : 'the first shop\'s ten fields'}`);
@@ -339,6 +347,7 @@ try {
   await sellFor('zOrg #1', '', '0.01', '30');
   await noteHas(s, /^Listed\./, 300000);
   ok(SW.sends.length - before === 2 && same(SW.sends[before].to, ZORGZ), 'zOrgz asks for its own approval');
+  ok(!/earns/.test(await text(s, '#cnote')), 'a listing with no TAC price is not said to earn');
   before = SW.sends.length;
   await sellFor('Zorgified #1410', '25', '', '1');
   await noteHas(s, /^Listed\./, 300000);
@@ -397,9 +406,9 @@ try {
   ok(['zombi', 'zorgified', 'zorgz'].every((k) => chipThumbs.find((x) => x.kind === k)?.hasThumb), 'every other filter shows a small preview of one of its cards, so a kind can be told apart by eye');
   await until(b, () => document.querySelector('#cards .kc[data-kind="zorgz"] .kcthumb img.art'), null, 20000);
   ok(await b.$eval('#cards .kc[data-kind="zorgz"] .kcthumb img.art', (img) => /^data:image\/svg\+xml/.test(img.getAttribute('src') || '')), 'the zOrgz filter draws its preview locally, with no network wait');
-  await until(b, () => /Top 0\.1%/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
+  await until(b, () => /Top 0\.2%/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
   const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => { const e = a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank'); return e ? `${e.textContent.trim()} | ${e.title.match(/rank ([\d,]+ of [\d,]*\d)/)?.[1]}` : ''; }, nm);
-  ok((await rankOfTile('zOrg #3')) === 'Top 0.1% | 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Top 7% | 5 of 73' && (await rankOfTile('zOrg #4')) === 'Rank 5,000 | 5,000 of 10,000' && (await rankOfTile(`Zombi #${zid}`)) === '', `each card shows its rarity in its group, the rarest tenth as a share, and an unranked one shows none (${await rankOfTile('zOrg #3')}; ${await rankOfTile('Zorgified #1410')})`);
+  ok((await rankOfTile('zOrg #3')) === 'Top 0.2% | 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Top 7% | 5 of 73' && (await rankOfTile('zOrg #4')) === 'Rank 5,000 | 5,000 of 10,000' && (await rankOfTile(`Zombi #${zid}`)) === '', `each card shows its rarity in its group, the rarest tenth as a share, and an unranked one shows none (${await rankOfTile('zOrg #3')}; ${await rankOfTile('Zorgified #1410')})`);
   await b.selectOption('#csort', 'rare');
   const rareOrder = await b.$$eval('#cards .card .cname b', (a) => a.map((x) => x.textContent.trim()));
   ok(rareOrder.slice(0, 3).join() === 'zOrg #3,Zorgified #1410,zOrg #1' && rareOrder[rareOrder.length - 1] === `Zombi #${zid}`, `Rarest first sorts by rank within each group, unranked last (${rareOrder.join(', ')})`);
@@ -482,6 +491,7 @@ try {
   void zorgId;
   await until(b, () => /Yours: zOrg #1/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZORGZ, 1n), fresh), 'zOrg #1 went to the fresh address named, not the buyer\'s wallet');
+  ok(/\+0\.5 TAC back to that address once it has held the card 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+0\.5\s*TAC$/), 'a card bought with ETH earns half a TAC, and the coins say so');
   ok((await ethBal(seller.account)) - sellerEth0 === 14850000000000000n && (await ethBal(BUYBACK)) - bbEth0 === 150000000000000n, 'the seller got 0.01485 ETH in public (no note named) and the buyback the 1% fee');
   ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith(SEL.buy) && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
 
@@ -501,10 +511,12 @@ try {
   await b.click('#buycancel');
   await pick(`Zombi #${zid}`, 'tac');
   const sellerTac0 = await tacBal(seller.account), reserve0 = await tacBal(RESERVE), buyerTac0 = await tacBal(buyer.account);
+  ok(/Earn up to 10 TAC back/.test(await text(b, '#buyform')), 'the panel says what paying 50 TAC brings back');
   await b.fill('#cto', '');
   await b.click('#paygo');
   await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZOMBI, zid), buyer.account), `Zombi #${zid} is the buyer's`);
+  ok(/\+10 TAC back to that address once it has held the card 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+10\s*TAC$/), 'a card bought with TAC says what comes back, with the coins');
   ok(buyerTac0 - (await tacBal(buyer.account)) === 50n * E18 && (await tacBal(seller.account)) - sellerTac0 === 495n * E18 / 10n && (await tacBal(RESERVE)) - reserve0 === E18 / 2n, 'the buyer paid 50 TAC: 49.5 to the seller, 0.5 to the reserve');
   ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith(SEL.buyWithTac), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
 
