@@ -189,6 +189,17 @@ try {
     const s = await sentN(page, 1);
     ok(s.length === 1 && lc(s[0].to) === lc(FLOOR) && s[0].data === cancelBidData(6n, true), 'cancelUnwrap, so the escrow comes back as ETH and not WETH');
   });
+  // 4b. an offer that ran out still holds its ETH: it stays under Your cards with a button that closes it and pays it back
+  await scenario('an ended offer is taken back', () => ({ account: BUYER, bids: [mkBid({ id: 16n, quote: WETH, startTime: Math.floor(Date.now() / 1000) - 90000, startPrice: 2n * 10n ** 16n, endPrice: 2n * 10n ** 16n })] }), async (page) => {
+    await connectWallet(page);
+    await pane(page, 'yours');
+    await page.waitForSelector('.yoffers [data-cancelbid]', { timeout: 90000 });
+    const text = (await page.locator('.yoffers').innerText()).replace(/\s+/g, ' ');
+    ok(/0\.02/.test(text) && /ended, still locked/.test(text) && /Get your ETH back/.test(text), `it is listed with what it holds (${text})`);
+    for (let i = 0; i < 5 && !(await page.evaluate(() => window.__sent.length)); i++) { await pressAt(page.locator('.yoffers [data-cancelbid]')).catch(() => {}); await page.waitForTimeout(1500); }
+    const s = await sentN(page, 1);
+    ok(s.length === 1 && lc(s[0].to) === lc(FLOOR) && s[0].data === cancelBidData(16n, true), 'cancelUnwrap, which pays it back as ETH');
+  });
   // 5. a buyer who does not hold the card is not offered Accept, and can make an offer
   await scenario('a buyer sees no Accept', (t) => ({ account: BUYER, bids: t ? [mkBid({ id: 7n, ids: [t.tokenId] })] : [] }), async (page) => {
     await openCard(page);

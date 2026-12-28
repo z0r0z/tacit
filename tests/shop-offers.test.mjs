@@ -98,10 +98,10 @@ test('the best floor bid of each collection, in each currency', () => {
   assert.equal(f['0x3333333333333333333333333333333333333333'], undefined, 'a collection the shop does not sell has no floor here');
 });
 
-test('what a wallet has open: its own live card bids, newest first', () => {
+test('what a wallet has open: its own card bids not yet closed, ended ones too, newest first', () => {
   const now = 2000, me = '0xAbCdEf0000000000000000000000000000000001';
   const list = [bid({ id: 1n, bidder: me }), bid({ id: 2n, bidder: me.toLowerCase() }), bid({ id: 3n }), bid({ id: 4n, bidder: me, duration: 10 }), bid({ id: 5n, bidder: me, isNFT: false }), bid({ id: 6n, bidder: me, remaining: 0n })];
-  assert.deepEqual(mineOpen(list, me, now).map((b) => b.id), [2n, 1n]);
+  assert.deepEqual(mineOpen(list, me, now).map((b) => b.id), [4n, 2n, 1n]);
 });
 
 test('making an offer: the terms the board takes, checked the way the board checks them', () => {

@@ -9,8 +9,8 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, private
 
 import { makePrivateBuy } from '/shop/cards-private.js?cb=ad262e03';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=3b3654d2';
+import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
+import { mountMarket } from '/shop/market.js?cb=9c815008';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -231,7 +231,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const act = mineBid ? `<button class="btn ghost" type="button" data-cancelbid="${o.id}" ${off ? 'disabled' : ''}>Cancel my offer</button>`
       : holds && tokenId !== null ? `<button class="btn" type="button" data-accept="${o.id}" data-ac="${esc(o.collection)}" data-at="${esc(String(tokenId))}" ${off ? 'disabled' : ''}>Sell this card for ${esc(amountSafe(o.pays, o.eth ? 5 : 4))} ${sym}</button>`
       : o.anyId && tokenId === null ? `<button class="btn" type="button" data-sellto="${o.id}" aria-expanded="${C.sellTo?.id === String(o.id)}" ${off ? 'disabled' : ''}>Sell a ${esc(name)} card to this offer</button>` : '';
-    const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel; what is not used comes back.</p>'
+    const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel. An ended offer is not paid back by itself: get it back under Your cards.</p>'
       : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
     return `<div class="ofcard${o.climbs ? ' rising' : ''}${mineBid ? ' mine' : ''}">
       <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
@@ -401,9 +401,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.noteAt = 'offer'; C.busy = 'offer'; renderOfferUi();
     let hash = null;
     try {
-      say('Confirm in your wallet. Cancelling gives back everything the offer still locks.');
+      say('Confirm in your wallet. This closes the offer and gives back everything it still locks.');
       hash = await sendAll([{ to: FLOOR, data: cancelBidData(b.id, String(b.quote).toLowerCase() === WETH.toLowerCase()), what: 'cancel the offer' }], W.account);
-      C.offerNote = `Offer cancelled: what it locked is back in your wallet.${txLink(hash)}`; say('');
+      C.offerNote = `Offer closed: what it locked is back in your wallet.${txLink(hash)}`; say('');
       await readBids(true);
     } catch (e) {
       if (e?.shown) say(e.message, true); else if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
@@ -492,14 +492,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     return false;
   }
-  // the offers this wallet has open, with Cancel: under Your cards
+  // the offers this wallet has open, with Cancel, and its ended ones that still hold its money: under Your cards
   function yourOffersHtml() {
     if (!W.account || !C.bids) return '';
     const mine = mineOpen(C.bids, W.account, nowSec());
     if (!mine.length && !C.offerNote) return '';
     const rows = mine.map((b) => {
-      const eth = String(b.quote).toLowerCase() === WETH.toLowerCase(), sym = eth ? 'ETH' : 'TAC', pays = priceAtNow(b);
-      return `<li><span class="of-p">${amt(pays, eth)}</span><span class="of-w">${b.ids.length ? `for ${b.ids.length === 1 ? esc(cardName(b.token, b.ids[0])) : `${b.ids.length} named cards`}` : `for any ${esc(colOf(b.token))} card`}${b.endPrice > b.startPrice ? `, climbing to ${esc(full(b.endPrice))} ${sym}` : ''} · ${esc(untilText(BigInt(b.startTime + b.duration)))}</span><button class="linkbtn" type="button" data-cancelbid="${b.id}" ${C.busy ? 'disabled' : ''}>Cancel</button></li>`;
+      const eth = String(b.quote).toLowerCase() === WETH.toLowerCase(), sym = eth ? 'ETH' : 'TAC', ended = nowSec() >= b.startTime + b.duration;
+      const pays = ended ? b.locked : priceAtNow(b);   // an ended offer: what is still locked, which is what comes back
+      return `<li><span class="of-p">${amt(pays, eth)}</span><span class="of-w">${b.ids.length ? `for ${b.ids.length === 1 ? esc(cardName(b.token, b.ids[0])) : `${b.ids.length} named cards`}` : `for any ${esc(colOf(b.token))} card`}${ended ? ' · ended, still locked' : `${b.endPrice > b.startPrice ? `, climbing to ${esc(full(b.endPrice))} ${sym}` : ''} · ${esc(untilText(BigInt(b.startTime + b.duration)))}`}</span><button class="linkbtn" type="button" data-cancelbid="${b.id}" ${C.busy ? 'disabled' : ''}>${ended ? `Get your ${sym} back` : 'Cancel'}</button></li>`;
     }).join('');
     return `<div class="yoffers"><h4>Your offers</h4>${C.offerNote ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}<ul>${rows}</ul></div>`;
   }
