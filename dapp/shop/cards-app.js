@@ -11,7 +11,7 @@ import { makePrivateBuy } from '/shop/cards-private.js?cb=66a55d37';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
 import { olderOwn } from '/evm-limit-orders.js';
-import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=955004eb';
+import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
 import { mountMarket } from '/shop/market.js?cb=b085ad1c';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
@@ -1204,7 +1204,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = itemRows();
-    put(part('cdone'), purchaseBanner() || (C.earn ? `<p class="hint">Earn TAC here: ${BUY_PERCENT}% back when you pay in TAC, up to ${asTac(BUY_MAX)} TAC a card, and a little every day for cards you list for TAC at a fair price.</p>` : ''));
+    put(part('cdone'), purchaseBanner() || (C.earn ? `<p class="hint">Earn TAC here: ${BUY_PERCENT}% back when you pay in TAC, up to ${asTac(BUY_MAX)} TAC a card (up to ${asTac(BUY_HABIT)} for Bad Habits), and a little every day for cards you list for TAC at a fair price.</p>` : ''));
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours';

@@ -666,7 +666,7 @@ const SHOP2 = START2 + 8 * 86400e3;
 function noteShop(v, now = Date.now()) {
   const soon = now < SHOP2;
   if (v) $('#nft-row').hidden = !soon && v.on === false;
-  $('#nft-d').textContent = soon ? 'From 30 Dec: buy with TAC for TAC back, or list a card to earn daily' : 'Buy with TAC for TAC back, or list a card to earn daily';
+  $('#nft-d').textContent = soon ? 'From 30 Dec: buy with TAC for TAC back, or list a card to earn daily · Bad Habits earn most' : 'Buy with TAC for TAC back, or list a card to earn daily · Bad Habits earn most';
 }
 // Starfish deposits earn points, and season 2 pays TAC for each point that unlocks: the row says what a new deposit comes to at today's deposits and prices, and opens
 // onto this account's points (the one looked up, else the wallet's) and the board. The ledger lists every account, so an account is found here and no address is sent.

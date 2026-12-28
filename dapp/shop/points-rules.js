@@ -13,6 +13,10 @@ export const LIST_MAX = tac(0.5);              // the most for one card, a day
 export const LIST_NAME = tac(0.02);            // a name, a day
 export const LIST_PER_WALLET = 10;             // cards a wallet, a day
 export const LIST_DAY = tac(15);               // every listing together, a day: the rest of the pot is the buyers'
+// Bad Habits pays more (the collection is the one most aligned with Tacit: its cards were airdropped to Tacit users): the full share of the price from its first sale, to a
+// higher limit, and twice the most for a listing.
+export const BUY_HABIT = tac(35);              // the most for one nun bought with TAC
+export const LIST_HABIT = tac(1);              // the most for one nun on sale, a day
 export const REPEAT_DAYS = 30;                 // one card earns its buyer something once in this many days
 export const HOLD_DAYS = 3;                    // a buy is paid once the buyer has kept the card this long
 const MIN_SALES = 3;
@@ -37,13 +41,13 @@ export function buyPoints({ kind, price, eth = false, fair = null }) {
   if (eth) return BUY_ETH;
   let p = BigInt(price);
   if (fair?.known && p > topPrice(fair)) p = topPrice(fair);
-  return Math.min(share(p, BUY_PERCENT), isName(kind) ? BUY_NAME : fair?.known ? BUY_MAX : BUY_NEW);
+  return Math.min(share(p, BUY_PERCENT), kind === 'habit' ? BUY_HABIT : isName(kind) ? BUY_NAME : fair?.known ? BUY_MAX : BUY_NEW);
 }
 // `price`: the listing's TAC price (0 when it has none)
 export function listPoints({ kind, price, fair = null }) {
   const p = BigInt(price);
   if (!KINDS_PAID.includes(kind) || !fair || p <= 0n || p > topPrice(fair)) return 0;
-  return isName(kind) ? LIST_NAME : Math.min(share(fair.wei, LIST_PERCENT), LIST_MAX);
+  return isName(kind) ? LIST_NAME : Math.min(share(fair.wei, LIST_PERCENT), kind === 'habit' ? LIST_HABIT : LIST_MAX);
 }
 // points as TAC to read: 750 -> "0.75", 37 -> "0.037", 10000 -> "10"
 export const asTac = (points) => String(+(points / 1000).toFixed(points < 100 ? 3 : 2));

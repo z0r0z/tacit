@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeShopPoints, parseDays } from '../worker/src/shop-points.js';
 import { readFileSync } from 'node:fs';
-import { buyPoints, listPoints, fairPrice, topPrice, asTac, BUY_PERCENT, BUY_MAX, BUY_NEW, BUY_NAME, BUY_ETH, LIST_MAX, LIST_NAME, LIST_DAY, LIST_PER_WALLET, HOLD_DAYS, REPEAT_DAYS } from '../dapp/shop/points-rules.js';
+import { buyPoints, listPoints, fairPrice, topPrice, asTac, BUY_PERCENT, BUY_MAX, BUY_NEW, BUY_NAME, BUY_ETH, LIST_MAX, LIST_NAME, BUY_HABIT, LIST_HABIT, LIST_DAY, LIST_PER_WALLET, HOLD_DAYS, REPEAT_DAYS } from '../dapp/shop/points-rules.js';
 import { kindOf, ZOMBI, ZORGZ, MILADY, WNS, VANITY_MARKET, HYBRID_OFFSET } from '../dapp/shop/cards.js';
 import { SOLD_TOPICS } from '../worker/src/shop-sales.js';
 import { readTally, allocateMineDay } from '../worker-relay/src/lib/points-mine-service.js';
@@ -29,6 +29,15 @@ test('listing: 1% of the usual price a day, up to half a TAC, the same at any pr
   assert.equal(listPoints({ kind: 'zombi', price: 0n, fair: known(4) }), 0, 'no TAC price');
   assert.equal(listPoints({ kind: 'wns', price: tac(25), fair: { wei: tac(25), known: false } }), LIST_NAME);
   assert.equal(listPoints({ kind: 'milady', price: tac(1300), fair: { wei: tac(1300), known: false } }), LIST_MAX, 'a collection with no sales yet goes by its cheapest listing');
+});
+test('Bad Habits pays more: the full 20% up to 35 TAC from its first sale, and up to 1 TAC a day listed', () => {
+  assert.equal(buyPoints({ kind: 'habit', price: tac(175), fair: { wei: tac(175), known: false } }), BUY_HABIT);
+  assert.equal(buyPoints({ kind: 'habit', price: tac(100), fair: null }), 20000, 'the full share with no sales yet');
+  assert.equal(buyPoints({ kind: 'habit', price: tac(2000), fair: known(100) }), 30000, 'a price still counts as at most one and a half times the usual one');
+  assert.equal(buyPoints({ kind: 'habit', price: 0n, eth: true, fair: known(175) }), BUY_ETH);
+  assert.equal(listPoints({ kind: 'habit', price: tac(175), fair: known(175) }), LIST_HABIT);
+  assert.equal(listPoints({ kind: 'habit', price: tac(66), fair: known(66) }), 660);
+  assert.equal(listPoints({ kind: 'habit', price: tac(263), fair: known(175) }), 0, 'listed too high earns nothing');
 });
 test('the rewards page names the same figures', () => {
   assert.ok(readFileSync(new URL('../dapp/rewards/index.html', import.meta.url), 'utf8').includes(`<b>${BUY_PERCENT}%</b><small>back, up to ${asTac(BUY_MAX)} TAC</small>`));
