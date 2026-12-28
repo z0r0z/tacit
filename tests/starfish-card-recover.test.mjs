@@ -193,3 +193,27 @@ test('Max on a deposit reads the wallet balance again, so it does not offer what
   click(max());
   await eventually(() => assert.ok(Number($('sfc-amt').value) > 0 && Number($('sfc-amt').value) < 2, $('sfc-amt').value));
 });
+
+test('a manual retry without a receipt never promises an automatic resend', async () => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.resend = 'local:abc';
+  $('sfc-form').append(button);
+  const ids = [];
+  stub.resend = async id => { ids.push(id); return { status: 'restarting' }; };
+  try {
+    click(button);
+    await eventually(() => assert.match($('sfc-say').textContent, /Resend now/), 1500);
+    assert.deepEqual(ids, ['local:abc']);
+    assert.doesNotMatch($('sfc-say').textContent, /automatically/);
+  } finally { button.remove(); delete stub.resend; }
+});
+
+test('a saved local row offers a retry without promising or requiring one', () => {
+  const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const line = new Function(src.slice(src.indexOf('const rowId ='), src.indexOf('async function take(')) + '\nreturn calmLine;')();
+  const html = line({ state: 'restarting', kind: 'send', id: 'local:abc' });
+  assert.match(html, /No receipt yet/);
+  assert.match(html, /data-resend="local:abc"/);
+  assert.doesNotMatch(html, /by itself|automatically|needed/);
+});
