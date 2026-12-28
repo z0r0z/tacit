@@ -42,7 +42,7 @@ function panel(send = async () => { throw Error('down'); }, priv = { forgetPayme
     'const receipts = receiptPanel(root); ({ receipts, buyPanel, chainPanel })';
   const ui = runInNewContext(script, {
     priv, render() {}, document, root, C, route, shopReceipt, openShopReceipt, checkShopReceipt, amountText, keccak: async () => hash,
-    renderModal() {}, esc: String, full: String, TAC_MARK: '', SHIELD_SM: '', SHIELD: '', PATH: '', cardName: () => 'card',
+    buyEarns: () => 0, renderModal() {}, esc: String, full: String, TAC_MARK: '', SHIELD_SM: '', SHIELD: '', PATH: '', cardName: () => 'card',
     sideNow: () => 'private', wayNow: () => 'private', waysHere: () => [['private', 'ETH', '']], panelWords: () => ({}),
   });
   return { ...ui, C, calls, root, check: root.querySelector('[data-check]'), result: root.querySelector('[data-result]'),
@@ -117,7 +117,7 @@ function checkout() {
     section('  function purchaseBanner()', '  async function buy(id, eth)') +
     section('  C.account = W.account', '  setInterval(() => { if (C.tab') +
     '({ buyOnChain, buyPrivately, buyFromStarfish, sfSwitch })', {
-      C, W, receipts, priv, readBids: noop, modal: { replaceChildren: noop }, conn: { wallet: { onChange(cb) { change = cb; } } },
+      C, W, receipts, priv, readBids: noop, buyEarns: () => 0, cheer: noop, modal: { replaceChildren: noop }, conn: { wallet: { onChange(cb) { change = cb; } } },
       render: noop, renderMine: noop, readShelf: noop, scanMine: noop, setTimeout: noop,
       shopFor: () => shop, cardName: () => 'card', isAddress: () => false, pressed: id => { C.noteAt = id; },
       esc: String, say: message => { C.note = message; }, TAC: '',

@@ -24,7 +24,7 @@ function fixture() {
   const noop = () => {};
   const app = runInNewContext(src.slice(start, end) + '\n({ purchaseBanner, chainPanel, buyPrivately, buyOnChain })', {
     C, priv, receipts: { capture: noop, endProof: noop, has: () => true }, esc: String, full: String, cardName: () => 'Card', txLink: () => '', TAC: '', TAC_MARK: '',
-    pressed: noop, isAddress: () => false, render: noop, renderMine: noop, readShelf: noop,
+    pressed: noop, isAddress: () => false, render: noop, renderMine: noop, readShelf: noop, buyEarns: () => 0, cheer: noop,
     shopFor: noop, setTimeout: noop, say(message) { assert.equal(message, ''); },
   });
   return { ...app, C, notify: state => notify(state), async finish(value) { finish(value); await result; } };
