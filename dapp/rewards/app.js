@@ -370,7 +370,7 @@ function paintNext(nothing = $('#c-next')?.dataset.on === '1') {
   const el = $('#c-next');
   if (!el) return;
   el.dataset.on = nothing ? '1' : '';
-  const h = nothing ? '<div class="rw next"><h3>Start here</h3><p class="st mute">Season 2 pays TAC every day: for Starfish deposits, pool liquidity, proving and .wei names.</p><a class="act" href="#earn" data-earn>See what pays</a></div>' : '';
+  const h = nothing ? '<div class="rw next"><h3>Start here</h3><p class="st mute">Season 2 pays TAC every day: for Starfish deposits, pool liquidity, proving, .wei names and the NFT shop.</p><a class="act" href="#earn" data-earn>See what pays</a></div>' : '';
   if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
 }
 const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addrView(who.address, 4, 6)}</b>${who.name ? `<span>${addrView(who.address, 4, 6)}</span>` : ''}</p>
@@ -672,6 +672,13 @@ function notePots(p) {
 const noteTasks = (t) => { const open = !!t && !(t.endSec && Date.now() / 1000 >= t.endSec) && t.left > 0n; $('#tk-row').hidden = !open; if (open) $('#tk-f').textContent = tac(t.left, 0); };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
 const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
+// the NFT shop's rewards are part of season 2 from its ninth day (30 December): the row says when until then, and goes once the API says they are off
+const SHOP2 = START2 + 8 * 86400e3;
+function noteShop(v, now = Date.now()) {
+  const soon = now < SHOP2;
+  if (v) $('#nft-row').hidden = !soon && v.on === false;
+  $('#nft-d').textContent = soon ? 'From 30 Dec: buy with TAC for TAC back, or list a card to earn daily' : 'Buy with TAC for TAC back, or list a card to earn daily';
+}
 // Starfish deposits earn points, and season 2 pays TAC for each point that unlocks: the row says what a new deposit comes to at today's deposits and prices, and opens
 // onto this account's points (the one looked up, else the wallet's) and the board. The ledger lists every account, so an account is found here and no address is sent.
 let sfNow = null, sfRate = null;
@@ -716,7 +723,7 @@ function readEarn() {
   notePots(null); pot2().then((p) => { if (p) notePots(p); }, () => {});
   Promise.all([sf, facts]).then(([v, f]) => noteStarfish(v, f));
   readTasks(json).then(noteTasks, () => noteTasks(null));
-  get('shop/points').then((j) => { $('#nft-row').hidden = j?.on !== true; }, () => {});   // the NFT shop's rewards, while they are on
+  noteShop(null); get('shop/points').then(noteShop, () => {});
   if (Date.now() < TETH_END) { readBtcHold(json).then(noteBtcHold, () => {}); readBtcPool(json).then(noteBtcPool, () => {}); }
 }
 // The private farms' program (their rewards ended on 19 Dec; positions are still harvested and unbonded here): read when the page is idle, and again by the panel
