@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress, recoverTypedDataAddress } from 'viem';
 import { readJson } from './http-json.js';
 import { makeTokenBucket, clientKey } from './token-bucket.js';
@@ -406,7 +406,47 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     return report;
   }
 
-  async function cycle(explorerKey = null) {
+  // ---- links: a person's bind or claim reaches only the service they posted it to. A second ledger over the same chain copies them from it.
+  const exportLinks = () => ({
+    binds: db.prepare('SELECT box, address, signature, time FROM sf_binds ORDER BY box').all(),
+    claims: db.prepare('SELECT tx_hash, box, payer, source, time, block FROM sf_claims WHERE block IS NOT NULL ORDER BY tx_hash').all(),
+  });
+  // Takes the other service's records (it checked them when they arrived; a bind's signature is checked again here), and moves any Box
+  // deposit they change. A bind here is never removed. Days a bucket has already paid are not recomputed.
+  async function importLinks({ binds, claims } = {}) {
+    if (!Array.isArray(binds) || !Array.isArray(claims)) throw new Error('links: binds and claims are needed');
+    const touched = new Set();
+    let skipped = 0;
+    const putBind = db.prepare(`INSERT INTO sf_binds VALUES (?, ?, ?, ?) ON CONFLICT (box) DO UPDATE SET address = excluded.address, signature = excluded.signature, time = excluded.time
+      WHERE sf_binds.address != excluded.address`);
+    const putClaim = db.prepare(`INSERT INTO sf_claims (tx_hash, box, payer, source, time, block) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (tx_hash) DO UPDATE SET block = excluded.block WHERE sf_claims.block IS NULL`);
+    for (const b of binds) {
+      let who = null;
+      if (ADDR.test(String(b?.box)) && ADDR.test(String(b?.address)) && SIG.test(String(b?.signature)) && Number.isInteger(b?.time)) {
+        try { who = (await recoverMessageAddress({ message: bindMessage(b.box.toLowerCase(), b.address.toLowerCase()), signature: b.signature })).toLowerCase(); } catch { who = null; }
+      }
+      if (!who || who !== b.address.toLowerCase()) { skipped++; continue; }
+      if (putBind.run(b.box.toLowerCase(), who, b.signature.toLowerCase(), b.time).changes) touched.add(b.box.toLowerCase());
+    }
+    for (const c of claims) {
+      if (!(HASH.test(String(c?.tx_hash)) && ADDR.test(String(c?.box)) && ADDR.test(String(c?.payer)) && ['claim', 'explorer'].includes(c?.source) && Number.isInteger(c?.time) && Number.isInteger(c?.block))) { skipped++; continue; }
+      if (putClaim.run(c.tx_hash.toLowerCase(), c.box.toLowerCase(), c.payer.toLowerCase(), c.source, c.time, c.block).changes) touched.add(c.box.toLowerCase());
+    }
+    const move = db.prepare('UPDATE sf_deposits SET payer = ?, why = ? WHERE block = ? AND log_index = ?');
+    let moved = 0;
+    for (const box of touched) {
+      const who = boxPayer(box), to = who && !excluded.has(who) ? who : null;
+      const why = to ? (db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(box) ? 'box-bind' : 'box-claim') : 'box';
+      for (const d of db.prepare(`SELECT block, log_index AS logIndex, payer FROM sf_deposits WHERE refund = ? AND why IN ('box-bind', 'box-claim')`).all(box)) {
+        if (d.payer !== to) { move.run(to, why, d.block, d.logIndex); moved++; }
+      }
+    }
+    if (moved) snapKey = '';
+    return { changed: touched.size, moved, skipped };
+  }
+
+  async function cycle(explorerKey = null, links = null) {
     const tip = Number(await client.getBlockNumber()) - p.confirmations;
     let from = cursor().block + 1;
     for (let i = 0; i < maxChunksPerCycle && from <= tip; i++) {
@@ -415,14 +455,30 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       from = to + 1;
     }
     await backfillCaps().catch((err) => log('Starfish caps backfill failed:', err?.shortMessage || err?.message || err));
+    // before the explorer, so a box the other service has a payer for is not looked up again
+    if (links) await links().then(importLinks).then((r) => { if (r.changed || r.skipped) log(`Starfish links: ${r.changed} boxes updated, ${r.moved} deposits moved, ${r.skipped} records refused`); })
+      .catch((err) => log('Starfish links not read:', err?.message || err));
     if (explorerKey) await fromExplorer(explorerKey).catch(() => {});
     await resolveBoxes();
     refresh();
   }
 
   // params and excluded: what the ledger scores with, for lib/points-sfbucket.js, which pays from the same dayRows rows under the same terms.
-  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, reviewBoxes, params: p, excluded };
+  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, reviewBoxes, exportLinks, importLinks, params: p, excluded };
 }
+
+// The links are which wallet stands behind a box, which the public pages do not say: they are served only to a caller with the shared token.
+const MIN_TOKEN = 32;
+export function linksSource({ url, token, fetchImpl = fetch }) {
+  if (!url || String(token || '').length < MIN_TOKEN) return null;
+  if (!/^https:\/\//.test(url)) return null;
+  return async () => {
+    const r = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`the links service answered ${r.status}`);
+    return r.json();
+  };
+}
+const sameToken = (header, token) => timingSafeEqual(createHash('sha256').update(String(header || '')).digest(), createHash('sha256').update(`Bearer ${token}`).digest());
 
 // The service's part: opens the ledger, runs the scan on its own timer and answers GET /starfish (totals and every account) and
 // GET /starfish/<address>. Returns null when off. A problem here is logged and never thrown into the points service.
@@ -445,9 +501,12 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
     log('Starfish deposit points not started:', err?.message || err);
     return null;
   }
+  const shareToken = String(env.POINTS_STARFISH_LINKS_TOKEN || '');
+  const links = linksSource({ url: env.POINTS_STARFISH_LINKS_URL, token: shareToken });
+  if (env.POINTS_STARFISH_LINKS_URL && !links) log('Starfish: POINTS_STARFISH_LINKS_URL needs https and a POINTS_STARFISH_LINKS_TOKEN of 32 characters or more; links are not read');
   let timer = null, stopped = false;
   const loop = async () => {
-    try { await sf.cycle(env.POINTS_STARFISH_ETHERSCAN_KEY || null); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
+    try { await sf.cycle(env.POINTS_STARFISH_ETHERSCAN_KEY || null, links); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
     if (!stopped) { timer = setTimeout(loop, 60_000); timer.unref?.(); }
   };
   if (run) {
@@ -467,6 +526,13 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
           res.statusCode = r.status; res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(r.body));
         } catch (err) { res.statusCode = 400; res.end(JSON.stringify({ error: String(err?.message || 'bad request').slice(0, 200) })); }
       })();
+      return true;
+    }
+    // served only by the service people post to (no POINTS_STARFISH_LINKS_URL of its own) with a token set
+    if (url.pathname === '/starfish/links' && shareToken.length >= MIN_TOKEN && !env.POINTS_STARFISH_LINKS_URL) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!sameToken(req?.headers?.authorization, shareToken)) { res.statusCode = 401; res.end(JSON.stringify({ error: 'not allowed' })); return true; }
+      res.end(JSON.stringify(sf.exportLinks()));
       return true;
     }
     const m = /^\/starfish(?:\/(0x[0-9a-fA-F]{40}))?$/.exec(url.pathname);
