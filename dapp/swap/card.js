@@ -102,7 +102,10 @@ const splitBar = (legs, from) => {
   const seg = (l, cls, name, pct) => `<span class="${cls}" style="flex:${Math.max(pct, 8)}" title="${esc(`${tidy(amtFmt(l.amountIn, 18))} ${a} → ${tidy(amtFmt(l.amountOut, 18))} ${b}`)}"><i><span>${name}</span> ${pct}%</i></span>`;
   return `<span class="splitbar" role="img" aria-label="${sh}% Precision pool, ${100 - sh}% Tacit pool">${seg(p, 'pp', 'Precision', sh)}${seg(t, 'tp', 'Tacit', 100 - sh)}</span>`;
 };
-const routeCell = (text, r) => (r?.legs && text.includes(BOTH) ? htmlVal(esc(text).replace(BOTH, splitBar(r.legs, r.legsFrom))) : text);
+// each outside venue's own mark, by the name its quote starts with; a venue with none here shows its name alone
+const VENUE_MARK = { '0x': '0x', '1inch': '1inch', ParaSwap: 'paraswap', KyberSwap: 'kyber', OKX: 'okx', Uniswap: 'uniswap', Sushi: 'sushi', Curve: 'curve', Lido: 'lido' };
+const venueMark = (name) => { const f = VENUE_MARK[String(name).split(' ')[0]]; return f ? `<img class="vm" src="/swap/logos/venues/${f}.png" alt="" width="16" height="16" decoding="async">` : ''; };
+const routeCell = (text, r) => (r?.legs && text.includes(BOTH) ? htmlVal(esc(text).replace(BOTH, splitBar(r.legs, r.legsFrom))) : venueMark(text) ? htmlVal(venueMark(text) + esc(text)) : text);
 const TAC_MARK = '<svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>';
 const ptsTag = (p, word = true) => (p ? `<span class="pt">${TAC_MARK}${ptsSaid(p, word)}</span>` : '');
 const reward = (p) => { if (p?.pts >= 1) rewardPop($('#go'), { pts: p.pts }); return true; };
@@ -1035,7 +1038,7 @@ function quotePaint() {
     let shown = list;
     if (list.length > 4 && S.routesAll !== `${S.pay}>${S.get}`) { shown = list.slice(0, 3); if (r && !shown.includes(r)) shown = [...shown.slice(0, 2), r]; }
     const more = list.length - shown.length;
-    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.out < top.out ? `<small>${(Number(top.out - x.out) * 100 / Number(top.out)).toFixed(2)}% less</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
+    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.out < top.out ? `<small>${(Number(top.out - x.out) * 100 / Number(top.out)).toFixed(2)}% less</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
   }
   const lines = first ? (kind === 'private' || kind === 'pout' ? ['Price', 'Price impact', 'Relay fee'] : ['Price', 'At least', 'Price impact', 'Network fee']).map((k) => [k, '…']) : [];
   if (r) {
