@@ -42,7 +42,8 @@ const addrWord = (a) => strip(a).toLowerCase().padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
 
 const NODES = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1.rpc.thirdweb.com', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
-const SCAN_NODES = ['https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
+// (zQuoter's whole-market scan: our own node refuses it and the keyed public one is over its quota, so the two that run it natively at any gas)
+const SCAN_NODES = ['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'];
 const memory = (() => { try { return localStorage; } catch { return null; } })();
 const health = nodeHealth({ store: memory }), scanHealth = nodeHealth({ store: memory, key: 'tacit-rpc-rest-scan-v1', strict: true });
 const WALLET_READS = new Set(['eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth_blockNumber', 'eth_getCode', 'eth_getTransactionReceipt']);
@@ -560,7 +561,10 @@ function syncMove() {
   return mk;
 }
 let qTimer = 0;
-function requote(now_ = false) {
+// what a node or a network failing looks like: said plainly, never passed on as it came
+const readFail = (e) => (e?.rpc && !e?.revert) || /answered \d|no result|no RPC|failed to fetch|load failed|network ?error|abort/i.test(String(e?.message || ''));
+const errWords = (e) => (readFail(e) ? 'Could not read the price just now. Trying again shortly.' : e?.message || String(e));
+function requote(now_ = false, quiet = false) {
   clearTimeout(qTimer);
   if (S.btc || S.atomic) return;
   if (hopDefault()) { changed(); paint(); }
@@ -579,13 +583,19 @@ function requote(now_ = false) {
     qTimer = setTimeout(() => quoteExit(my, wei).catch((e) => { if (my === S.seq) { S.q = { kind: 'exit', err: e?.message || String(e), at: now(), fails: (S.q?.fails || 0) + 1 }; paint(); } }), now_ ? 0 : 200);
     return;
   }
+  // the same swap read again on its own: what is on screen stays, and stays pressable (a press reads the price again before it sends)
+  const held = quiet && S.q && !S.q.err && !S.q.busy && S.q.wei === wei && S.q.rows?.length && (S.q.fails || 0) < 3 ? S.q : null;
+  if (held) { qTimer = setTimeout(() => quote(my, wei, held).catch(() => { if (my === S.seq) S.q = { ...held, at: now(), fails: (held.fails || 0) + 1 }; }), 0); return; }
   const was = S.q && !S.q.err && !S.q.busy && S.q.wei ? picked(S.q) : null;
   S.q = { ...(S.q || {}), busy: true, est: was?.out ? (was.out * wei) / S.q.wei : S.q?.est ?? null }; paintQuote();
-  qTimer = setTimeout(() => quote(my, wei).catch((e) => { if (my === S.seq) { S.q = { err: e?.message || String(e), at: now(), fails: (S.q?.fails || 0) + 1 }; paint(); } }), now_ ? 0 : 200);
+  qTimer = setTimeout(() => quote(my, wei).catch((e) => { if (my === S.seq) { S.q = { err: errWords(e), at: now(), fails: (S.q?.fails || 0) + 1 }; paint(); } }), now_ ? 0 : 200);
 }
-async function quote(my, wei) {
+async function quote(my, wei, held = null) {
   const kind = kindOf(S.pay, S.get), pay = tokenOf(S.pay), get = tokenOf(S.get);
-  const done = (q) => { if (my !== S.seq) return; S.q = { ...q, kind, wei, at: now() }; if (!S.hold || !S.q.rows?.some((r) => r.k === S.pick)) S.pick = S.q.rows?.find((r) => r.best)?.k || S.q.rows?.[0]?.k || null; const ak = `${S.pay}>${S.get}:${S.amt}:${S.pick}`; if (ak !== S.ackKey) { S.ack = false; S.ackKey = ak; } if (q.part) paintQuote(); else paint(); aheadSoon(); modsSoon(); };
+  const done = (q) => { if (my !== S.seq) return;
+    // (a quiet refresh waits for every quote, and an empty answer in place of a price is read twice more before it is believed)
+    if (held) { if (q.part) return; if (!q.rows?.length) { S.q = { ...held, at: now(), fails: (held.fails || 0) + 1 }; return; } }
+    S.q = { ...q, kind, wei, at: now() }; if (!S.hold || !S.q.rows?.some((r) => r.k === S.pick)) S.pick = S.q.rows?.find((r) => r.best)?.k || S.q.rows?.[0]?.k || null; const ak = `${S.pay}>${S.get}:${S.amt}:${S.pick}`; if (ak !== S.ackKey) { S.ack = false; S.ackKey = ak; } if (q.part) paintQuote(); else paint(); aheadSoon(); modsSoon(); };
   if (!kind) return done({ none: true });
   const account = W.account || undefined;
   if (laterOn(kind) && !isEth(S.pay) && viaToken()) {
@@ -762,7 +772,8 @@ async function quoteOut(units, pay, get) {
   const wei = net * E10, via = from === 'eth' ? '' : 'Tacit pool → ';
   const base = { fee, xfee, xmin, pools, tUnits };
   if (eth) return { ...base, rows: [{ k: 'pout', name: `${via}out of the pool`, out: wei, min: wei, wei, best: true, priv: true, pout: true }] };
-  const sale = await within(buyQuote({ to: S.to || '0x0000000000000000000000000000000000000001', tokenOut: S.get, amount: wei, slippageBps: S.slip, deadline: chainDeadline(1800) }), 20e3, 'zQuoter did not answer in time. Try again.');
+  // (a price needs no recipient, so the address being paid is not handed to a public node while it is only being quoted)
+  const sale = await within(buyQuote({ to: '0x0000000000000000000000000000000000000001', tokenOut: S.get, amount: wei, slippageBps: S.slip, deadline: chainDeadline(1800) }), 20e3, 'zQuoter did not answer in time. Try again.');
   if (!sale) return { rows: [], why: `No pool trades ETH for ${get.sym} deeply enough.` };
   const venue = `${sale.name}${sale.feeBps ? ` ${Number(sale.feeBps) / 100}%` : ''}`;
   return { ...base, rows: [{ k: 'pout', name: `${via}${venue}`, sale: venue, out: sale.amountOut, min: sale.amountLimit, wei, best: true, priv: true, pout: true }] };
@@ -771,7 +782,7 @@ const PK = new Proxy({ teth: 'eth', [lc(R.TAC)]: 'tac', [lc(R.CUSD)]: 'cusd', [l
 const POOL_TK = new Proxy({ eth: 'cETH', tac: 'cTAC', cbtc: 'cBTC', cusd: 'cUSD' }, { get: (o, k) => (k in o ? o[k] : ownPool(k)?.ticker) });
 let uxP = null;
 const getUx = () => (H.getUx ? H.getUx() : uxP ||= (async () => {
-  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=2854ff77'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
+  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=9eb10f2c'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp: d.secp, keccak256: d.keccak_256, sha256: d.sha256, network: 'mainnet' });
 })().catch((e) => { uxP = null; throw e; }));
@@ -919,7 +930,7 @@ function paintSides() {
   const side = $('#pay-side'), mk = !S.amt && !fixed ? moveOf() : null, sizes = mk ? H.moves?.sizes?.(mk) || null : !S.amt && !fixed ? keptChips() : null;
   if (payPriv && bal == null && !S.at.pay && !moveOf()) setHtml(side, PV?.unlocked ? `<span>Reading your private balance…${PV.readFailed ? ' <button type="button" id="pv-read">Read again</button>' : ''}</span>` : '<button type="button" id="pv-open">Sign in to see your private balance</button>');
   else if (moving() && isPrivAt(atOf('pay')) && bal == null && !fixed && !H.key?.session?.unlocked) setHtml(side, '<button type="button" id="pv-sign">Sign in to see your private balance</button>');
-  else if (bal != null) setHtml(side, fixed ? `<span>Balance ${esc(balFmt(bal, pay.dec))}</span>` : `<button type="button" id="max" class="${wei && wei > bal ? 'over' : ''}">Balance ${esc(balFmt(bal, pay.dec))}${goingSay(S.pay, atOf('pay'))}${bal > 0n ? ' <span class="mx">Max</span>' : ''}</button>`);
+  else if (bal != null && bal > 0n) setHtml(side, fixed ? `<span>Balance ${esc(balFmt(bal, pay.dec))}</span>` : `<button type="button" id="max" class="${wei && wei > bal ? 'over' : ''}">Balance ${esc(balFmt(bal, pay.dec))}${goingSay(S.pay, atOf('pay'))}${bal > 0n ? ' <span class="mx">Max</span>' : ''}</button>`);
   else if (!S.amt && !fixed && !sizes) setHtml(side, `<span class="quick">${((poolUnits() ? QUICK_PRIV : QUICK)[pay.sym] || []).map((v) => `<button type="button" data-quick="${v}">${v}</button>`).join('')}</span>`);
   else setHtml(side, '');
   if (moving() && atOf('pay') === 'pay' && Date.now() - PAYWARM > 30e3) { PAYWARM = Date.now(); H.moves.warm?.(); }
@@ -1052,7 +1063,7 @@ function quotePaint() {
       if (q.impact != null && !tacSide) lines.push(['Price impact', pctText(q.impact), q.impact >= IMPACT_WARN ? 'warn' : '', `How far this swap moves the pool's price, its fee included. ${q.pools.length > 1 ? 'The pools hold' : 'The pool holds'} what is shown under Pool, so a bigger swap moves ${q.pools.length > 1 ? 'them' : 'it'} more.`]);
       lines.push([q.pools.length > 1 ? 'Pools' : 'Pool', poolText(q.pools), '', 'What the pool holds now. A swap trades against it alone: the deeper it is, the less one swap moves its price.']);
     }
-    if (m != null && tacSide) lines.push(['Price impact', `${(Math.max(0, -m) * 100).toFixed(2)}%`, m <= GATE ? 'warn' : '']);
+    if (m != null && tacSide && m < -0.00005) lines.push(['Price impact', `${(Math.max(0, -m) * 100).toFixed(2)}%`, m <= GATE ? 'warn' : '']);
     else if (m != null && (!(r.agg || r.pin) || Math.abs(m) >= 0.01)) lines.push(['Against the market', m <= BAD ? `${(Math.abs(m) * 100).toFixed(1)}% below` : m >= 0.02 ? `${(m * 100).toFixed(1)}% above` : `${m >= 0 ? '+' : '−'}${(Math.abs(m) * 100).toFixed(2)}%`, m <= BAD ? 'warn' : m >= 0.02 ? 'ok' : '']);
     if (r.zap && FLOW === 'shield') { const pr = H.moves?.anonRow?.(S.get); if (pr) lines.push(pr); }
     if (r.zap && FLOW === 'shield' && H.moves?.noPool?.(S.get)) lines.push(['Pool', htmlVal(`none for tETH / ${esc(get.sym)} yet · <a href="#" data-hx="earn:ether:${esc(S.get)}">start one</a>`), '', `The Tacit pool trades no tETH / ${get.sym} pair yet, so a private swap of it has no route. Starting one takes ETH alone: half buys the ${get.sym}, both go in.`]);
@@ -1273,7 +1284,7 @@ async function go() {
     say(`Sent ${txLink(h)}. Waiting for it to land…`);
     live('Swap sent');
     const rc = await landed(h, from, `${tidy(amtFmt(P.wei, tokenOf(P.pay).dec))} ${tokenOf(P.pay).sym} → ${tidy(amtFmt(P.r.out, tokenOf(P.get).dec))} ${tokenOf(P.get).sym}${P.to ? ` · to ${who(P.to)}` : ''}`);
-    if (rc.status !== '0x1') throw Object.assign(new Error(`The transaction failed (${txLink(h)}). Nothing was swapped.`), { html: true });
+    if (rc.status !== '0x1') { remember(h, `${tidy(amtFmt(P.wei, tokenOf(P.pay).dec))} ${tokenOf(P.pay).sym} → ${tokenOf(P.get).sym} · failed`); paintRecent(); throw Object.assign(new Error(`The transaction failed (${txLink(h)}). Nothing was swapped.`), { html: true }); }
     reward(rowPts(P.r, P.q));
     const after = P.to ? null : await balanceNow(P.get, from).catch(() => null), got = before != null && after != null ? after - before : null;
     if (P.kind === 'zap') { await zapOn(P, got, h); live('Swap done'); readBalances().then(() => paintSides()); return; }
@@ -1304,7 +1315,7 @@ async function zapOne(P) {
     if (!S.chainT) return false;
     const dl = chainDeadline(1200);
     say('Reading the price again…');
-    const q = await within(buyQuote({ to: R.CONF_ROUTER, tokenOut: P.get, amount: P.wei, slippageBps: P.slip, deadline: dl }), 20e3, 'zQuoter did not answer in time.');
+    const q = await atMin((slippageBps) => within(buyQuote({ to: R.CONF_ROUTER, tokenOut: P.get, amount: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time.'), (x) => x.amountOut, (x) => x.amountLimit, P.r?.min, P.slip);
     if (!q) return false;
     if (q.amountOut < P.floor || q.amountLimit < (P.r?.min ?? P.floor)) { say('The price moved below the least you accept. Nothing was sent; the quote above is the new one.', '', true); S.busy = false; requote(true); return true; }
     plan = R.zapShieldPlan({ quote: q, tokenOut: P.get, wei: P.wei, scale: coin.scale, deadline: dl });
@@ -1448,7 +1459,7 @@ async function prepare(P, from) {
     const floor = floorFor(q.tacOut), access = await anyAccess(q, from);
     tx = R.buildAnyToTac({ quote: q, account: from, to: dest, minOut: floor, keccak256: keccak_256, access });
   } else if (P.kind === 'out') {
-    const q = await within(R.quoteTacitToToken({ ethCall, venues, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, account: from, to: dest, slippageBps: P.slip, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.');
+    const q = await atMin((slippageBps) => within(R.quoteTacitToToken({ ethCall, venues, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, account: from, to: dest, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, P.r.min, P.slip);
     if (!q || q.out < P.floor || q.min < (P.r.min ?? P.floor)) return moved();
     tx = R.buildTacitToToken({ quote: q, account: from, to: dest, venues, access: await tacitAccess(P.pay, q.amountIn, from, dl) });
   } else if (P.kind === 'in') {
@@ -1471,11 +1482,11 @@ async function prepare(P, from) {
   } else if (P.kind === 'agg') {
     const shown = P.r.agg;
     P.reused = !!shown && now() - (P.r.at || 0) <= 90 && lc(shown.to) === lc(dest) && lc(shown.refundTo) === lc(from) && shown.amountIn === P.wei && lc(shown.tokenIn) === lc(P.pay) && lc(shown.tokenOut) === lc(P.get) && shown.slippageBps === P.slip;
-    const q = P.reused ? shown : await within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps: P.slip, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.');
+    const q = P.reused ? shown : await atMin((slippageBps) => within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, P.r.min, P.slip);
     if (!q || q.out < P.floor || q.min < (P.r.min ?? P.floor)) return moved();
     tx = await aggTx(q, from);
   } else if (P.kind === 'zap') {
-    const q = await within(buyQuote({ to: from, tokenOut: P.get, amount: P.wei, slippageBps: P.slip, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.');
+    const q = await atMin((slippageBps) => within(buyQuote({ to: from, tokenOut: P.get, amount: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.amountOut, (x) => x.amountLimit, P.r.min, P.slip);
     if (!q || q.amountOut < P.floor || q.amountLimit < (P.r.min ?? P.floor)) return moved();
     tx = { to: R.ZROUTER, data: q.callData, value: q.msgValue };
   } else throw new Error('Nothing to do for this pair.');
@@ -1483,6 +1494,7 @@ async function prepare(P, from) {
   say('Checking it first…');
   const sim = await venues.simulate({ tx, from });
   if (!sim.ok) {
+    if (readFail(sim.error) || /timed out|did not answer/i.test(String(sim.error?.message || ''))) throw Object.assign(new Error(`${unsent('The swap could not be checked just now')} Try again in a moment.`), { html: true });
     if (P.r.sv) { AVOID.set(P.r.sv.id, Date.now() + 5 * 60e3); say(`${unsent(`${esc(tokenOf(P.get).sym)} through ${esc(P.r.name)} would fail`)} The next best route is shown.`, '', true); S.busy = false; S.hold = false; requote(true); return null; }
     if (P.reused) { say(`${unsent('The price moved')} It is read again: check it and press once more.`, '', true); S.busy = false; requote(true); return null; }
     throw Object.assign(new Error(`${unsent('This swap would fail')} Try a smaller amount or try again.`), { html: true });
@@ -1540,12 +1552,8 @@ async function anyAccess(q, from, { permit2 = true } = {}) {
   if (acc.balance < q.maxIn) throw new Error(`Not enough ${t.sym}: the swap may spend up to ${tidy(amtFmt(q.maxIn, t.dec))}.`);
   if (acc.allowed >= q.maxIn) return { kind: 'approved' };
   if (t.permit === undefined) t.permit = (await R.readToken({ ethCall, keccak256: keccak_256, address: q.token }).catch(() => null))?.permit ?? null;
-  if (t.permit === 'dai') {
-    say('Sign DAI’s permit in your wallet. The signature costs nothing.');
-    return signedOr(async () => ({ kind: 'dai', nonce: acc.nonce, expiry: q.deadline, ...R.splitSig(await signTyped(R.daiPermitTyped({ owner: from, nonce: acc.nonce, expiry: q.deadline }), from)) }),
-      async () => { await approve(q.token, R.ZROUTER, q.maxIn, from, acc.allowed); return { kind: 'approved' }; });
-  }
-  if (t.permit && acc.nonce != null) {
+  // (not DAI's permit: it can only grant an allowance without limit, and one that lasts)
+  if (t.permit && t.permit !== 'dai' && acc.nonce != null) {
     say(`Sign the permit for your ${esc(t.sym)} in your wallet. The signature costs nothing.`);
     const name = await tokenName(q.token);
     return signedOr(async () => ({ kind: 'permit', value: q.maxIn, deadline: q.deadline, ...R.splitSig(await signTyped(R.permitTyped({ token: q.token, name, version: t.permit, owner: from, spender: R.ZROUTER, value: q.maxIn, nonce: acc.nonce, deadline: q.deadline }), from)) }),
@@ -1565,6 +1573,14 @@ async function tokenName(token) {
   const t = await R.readToken({ ethCall, keccak256: keccak_256, address: token });
   NAMES.set(lc(token), t?.name || '');
   return t?.name || '';
+}
+// A quote read again at the press carries its own minimum, the chosen slippage under its own output, so any dip at all would fall under the minimum on screen.
+// While the fresh output still clears that minimum with room to spare, it is asked for again at the slippage that leaves the minimum where it was shown.
+async function atMin(ask, outOf, minOf, least, slip) {
+  const q = await ask(slip);
+  if (!q || least == null || minOf(q) >= least || outOf(q) <= least) return q;
+  const room = Number(((outOf(q) - least) * 10000n) / outOf(q));
+  return room >= Math.max(5, Math.ceil(slip / 4)) ? (await ask(room)) || q : q;
 }
 let approved = '', zeroed = '';
 const unsent = (lead = '') => (approved ? `${lead ? `${lead}. ` : ''}Your approval of ${esc(approved)} went through; the swap was not sent.`
@@ -1741,7 +1757,9 @@ function readFee() {
   LATER.err = null;
   return ltLoad().then((m) => m.mod.relayFee()).then((f) => { LATER.fee = f; LATER.feeAt = Date.now(); paintQuote(); }, (e) => { LATER.err = e?.message || String(e); paintQuote(); });
 }
-const amountWord = (amt, dec) => (/^\s*\d*[.,]\d+\s*$/.test(String(amt || '')) && String(amt).split(/[.,]/)[1].trim().length > dec ? `At most ${dec} decimals` : 'Enter an amount');
+const amountWord = (amt, dec) => { const s = String(amt || '').trim();
+  if (/^\d*[.,]\d+$/.test(s) && s.split(/[.,]/)[1].length > dec) return `At most ${dec} decimals`;
+  return /[1-9]/.test(s) && parseUnits(s, dec) == null ? 'Write a plain number, like 1000 or 0.5' : 'Enter an amount'; };
 const eth2 = (wei) => { const n = Number(wei) / 1e18; return tidy(n >= 1 || !(n > 0) ? n.toFixed(2) : n.toFixed(Math.min(18, 1 - Math.floor(Math.log10(n))))); };
 const LATER_TIP = 'Deposit now into a private pool and swap out later, so nothing onchain links your wallet to where the tokens go.';
 function paintLater(q, r, kind) {
@@ -2318,7 +2336,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=0a015beb').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=a5d1e46d').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2876,7 +2894,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
     const kb = e.target.closest('#pk-kind [data-kind]');
     if (kb) { applyKind(kb.dataset.kind); return; }
     const b = e.target.closest('[data-k]');
-    if (!b) return;
+    if (!b || b.getAttribute('aria-disabled') === 'true') return;
     const k = b.dataset.k;
     if (b.dataset.xw) { close(); return; }
     if (b.dataset.xb === '@native') { close(); enterAtomic({ dir: b.dataset.dir === 'e2b' ? 'e2b' : 'b2e', amt: '' }); return; }
@@ -2887,7 +2905,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
   };
   const qEl = $('#pk-q');
   if (qEl) {
-    qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); [...pk.querySelectorAll('.pk-r')].filter((b) => !b.hidden && !b.closest('[hidden]')).sort((a, b) => (Number(a.style.order) || 0) - (Number(b.style.order) || 0))[0]?.click(); } });
+    qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); [...pk.querySelectorAll('.pk-r')].filter((b) => !b.hidden && !b.classList.contains('off') && !b.closest('[hidden]')).sort((a, b) => (Number(a.style.order) || 0) - (Number(b.style.order) || 0))[0]?.click(); } });
     let seq = 0, words = null;
     qEl.oninput = async () => {
       const v = qEl.value.trim(), my = ++seq, l = $('#pk-l');
@@ -3277,7 +3295,9 @@ function wire() {
     if (!kindOf(S.get, S.pay)) return;
     const r = picked(), out = r && !S.q?.busy ? tidy(plain(r.out, tokenOf(S.get).dec)) : '', [p, g] = [S.pay, S.get], keep = sameMoney(p, g) && tokenOf(p)?.dec === tokenOf(g)?.dec;
     [S.pay, S.get] = [g, p]; S.note = '';
-    S.amt = out ? tidy(out.replace(/(\.\d{8})\d+$/, '$1')) : keep ? S.amt : ''; S.q = null; S.pick = null; S.hold = false; changed(); paint(); requote(true);
+    // while a price is being read the last estimate carries over; with none at all the typed figure is not read in the other coin
+    const est = !out && S.q?.est ? tidy(plain(S.q.est, tokenOf(g).dec)) : '';
+    S.amt = out || est ? tidy((out || est).replace(/(\.\d{8})\d+$/, '$1')) : keep ? S.amt : ''; S.q = null; S.pick = null; S.hold = false; changed(); paint(); requote(true);
   });
   $('#get-where').addEventListener('click', () => { S.toOpen = !S.toOpen; paintSides(); if (S.toOpen) $('#to-in').focus(); });
   let tacitT = 0;
@@ -3344,6 +3364,7 @@ function wire() {
       const tokLater = !isEth(S.pay) && !S.at.pay && !S.inP && laterOn(kindOf(S.pay, S.get));
       const tokMax = () => { const q0 = S.q, dep = q0?.wei ? laterIn(q0) : null, ratio = dep ? Number(dep) / Number(q0.wei) : (1 + LATER.pct / 100) * 1.002 * 1.03; return BigInt(Math.floor((Number(left) / ratio) * 0.985)); };
       const v = hop ? LT.mod.swapFor({ capWei: left, feeWei: LATER.fee, pct: LATER.pct, rand: () => LATER.rand, gasWei: laterGas() }) : tokLater ? tokMax() : left;
+      if (v <= 0n) { if (bal > 0n) say(`Your ${esc(t.sym)} only covers the network fee.`, '', true); return; }
       S.amt = tidy(fitAmt(plain(v, t.dec))); S.note = ''; changed(); paintSides(); requote(true); return;
     }
     if (e.target.closest('[data-watch]')) { const t = tokenOf(e.target.closest('[data-watch]').dataset.watch); if (t) wallet.watchAsset({ address: t.addr, symbol: t.sym, decimals: t.dec }); return; }
@@ -3408,7 +3429,7 @@ export function mountSwapCard(root, host = {}) {
     readPrices().catch(() => {});
     gasPrice().then(() => { rerank(); paintQuote(); }, () => {});
     if (now() - routeAt > 300) { routeAt = now(); checkAmmRoute(); }
-    if (S.q && !S.busy && !S.q.busy && now() - (S.q.at || 0) > (S.q.err ? Math.min(300, 25 * 2 ** ((S.q.fails || 1) - 1)) : ['any', 'out', 'in', 'pout', 'agg', 'pin', 'exit', 'private'].includes(S.q.kind) ? 55 : 25)) requote(true);
+    if (S.q && !S.busy && !S.q.busy && now() - (S.q.at || 0) > (S.q.err ? Math.min(300, 25 * 2 ** ((S.q.fails || 1) - 1)) : ['any', 'out', 'in', 'pout', 'agg', 'pin', 'exit', 'private'].includes(S.q.kind) ? 55 : 25)) requote(true, true);
     if (S.inP && PV?.unlocked && !PV.held && !S.busy) PV.read(true).then(paint, () => {});
   };
   setInterval(tick, 30e3);

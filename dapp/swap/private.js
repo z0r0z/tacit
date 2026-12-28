@@ -446,7 +446,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     return lc(a);
   }
   async function newNote(asset, leaf) {
-    for (let i = 0; leaf && i < 25; i++) {
+    if (!leaf) return null;
+    for (let i = 0; i < 25; i++) {
       await read(true).catch(() => null);
       const n = noteAt(asset, leaf);
       if (n) { mark(`the new note shows (read ${i + 1})`); return n; }
