@@ -67,7 +67,8 @@ await test('the span each node starts a log scan at, from what was measured', ()
 
 await test('the log list leaves out nodes that only refuse logs, and excludes the browser-403 PublicNode route', () => {
   assert.ok(!ETH_LOG_NODES.includes(DRPC) && !ETH_LOG_NODES.includes(THIRDWEB));
-  assert.ok(ETH_NODES.includes(DRPC) && ETH_NODES.includes(THIRDWEB));
+  assert.ok(ETH_NODES.includes(THIRDWEB) && ETH_ARCHIVE_NODES.includes(THIRDWEB), 'one that only refuses logs still serves plain reads and old state');
+  assert.ok(!ETH_NODES.includes(DRPC) && ETH_ARCHIVE_NODES.includes(DRPC), 'drpc is out of the plain reads since 2026-11-29 (a failed request in the browser\'s console), and is kept for old state');
   for (const u of [MEV, NODEREAL]) assert.ok(ETH_LOG_NODES.includes(u));
   assert.ok(!ETH_NODES.includes(PUBLIC) && !ETH_LOG_NODES.includes(PUBLIC));
 });

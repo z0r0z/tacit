@@ -5,11 +5,11 @@ import { makeConnect } from '/trade/connect.js?cb=80d09761';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=d4b2bf29';
 import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=dc5b8205';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
-import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=66fc3fbf';
+import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=2ac64ba4';
 import {
   DUTCHBOARD, TAC_ERC20, WETH, E18, DURATION_CHOICES, curveLegs, buildPlaceCurve, buildDutchCancel, buildDutchFill, encTakeFor, decTakeFor, readDutchListings,
   dutchRow, swapRow, unitAt, visibleTo, canTake, bestPlan, topOfBook, buildSwapFill,
-} from '/evm-dutch-orders.js?cb=0cededaa';
+} from '/evm-dutch-orders.js?cb=7c427657';
 
 const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH_USD_FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const BANDS = [-10, -5, -1, 0, 1, 5, 10];            // the nudges from the pool price, in percent
@@ -95,7 +95,7 @@ let bookStarted = 0, bookApplied = 0;
 async function readBook() {
   const mine = ++bookStarted;
   try {
-    const [d, s] = await Promise.all([readDutchListings({ ethCall }), readTacOrders({ ethCall, window: 600, chunk: 200 })]);
+    const [d, s] = await Promise.all([readDutchListings({ ethCall, maker: lc(me()) }), readTacOrders({ ethCall, window: 600, chunk: 200, maker: lc(me()) })]);
     const who = lc(me());
     if (who) {
       await Promise.all(s.rows.filter((o) => lc(o.maker) === who).slice(0, 12).map(async (o) => {

@@ -19,6 +19,7 @@ import { pairWorld, SATS, UNITS } from './lib/pair-world.mjs';
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 globalThis.document = dom.window.document;
 globalThis.localStorage = dom.window.localStorage;
+globalThis.__TACIT_PAIR_SWAPS__ = 'on';   // the live lane (swap/atomic.js PAUSED): new swaps are off on the site until V2, and this holds the lane to its promises for when they are back
 const { makeAtomicLane } = await import('../dapp/swap/atomic.js');
 
 const tests = [];

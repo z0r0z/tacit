@@ -158,8 +158,14 @@ test('integration: CXFER sender accepts stealthAddress recipient', () => {
   // The build-and-broadcast-CXfer single-recipient wrapper accepts
   // stealthAddress alongside recipientPubHex. Without this,
   // the send-form's stealth-detected path would have no plumbing.
-  assert(src.includes('async function buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress'),
-    'buildAndBroadcastCXfer wrapper missing stealthAddress parameter');
+  // The exported name hands its arguments whole to the _ function, which must take the address and pass it on as the recipient.
+  assert(src.includes('async function buildAndBroadcastCXfer(args) { return _buildAndBroadcastCXfer(args); }'),
+    'buildAndBroadcastCXfer does not hand its arguments whole to _buildAndBroadcastCXfer');
+  const from = src.indexOf('async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress');
+  assert(from > 0, 'buildAndBroadcastCXfer wrapper missing stealthAddress parameter');
+  const fn = src.slice(from, src.indexOf('\n}\n', from));
+  assert(/const recipient = stealthAddress\s*\? \{ stealthAddress, amount \}/.test(fn) && fn.includes('recipients: [recipient],'),
+    'buildAndBroadcastCXfer does not pass stealthAddress on to the CXFER sender');
 });
 
 test('integration: AXFER family guard refuses tcs1 input', () => {

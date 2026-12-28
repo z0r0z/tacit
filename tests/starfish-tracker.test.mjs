@@ -610,6 +610,39 @@ test('a first visit with the tracker far from the screen reads the two headline 
   assert.match(css, /\.sft-loading:not\(\.sft-near\) :is\(\.sft-skeleton, \.sft-loading-block, \.sft-loading-mark\) \{ animation-play-state: paused; \}/);
 });
 
+test('a returning visitor who stays above the tracker sees the chain as it is now, not as the last visit left it', async () => {
+  // the browser kept the picture of the last visit (height 5): it is drawn at once, and the whole read waits until the tracker is near. The two headline figures are
+  // read meanwhile, so the page's strip and "live" mark do not stand hours behind the chain; the note count, counted at the old height, is left out until the whole read
+  const { json, state } = await keptPicture();
+  const asked = [];
+  const { views, root } = await bootTracker(json, { views: 2, io: () => {}, rpc: (method, params) => {
+    asked.push(method);
+    assert.equal(method, 'eth_call');
+    assert.equal(params[1], 'latest');
+    return aggAnswer([w(9), w(state.lastLanded + 11_520)]);
+  } });
+  assert.equal(views[0].height, '5', 'the kept picture is drawn at once');
+  assert.ok(views[0].notes, 'with the notes it counted');
+  assert.deepEqual(views[1], { height: '9', landed: String(state.lastLanded + 11_520), notes: '' });
+  assert.deepEqual(asked, ['eth_call'], 'one small call, and no history');
+  assert.equal(root.classList.contains('sft-near'), false);
+  assert.match(root.textContent, /latest block/, 'the kept picture stays drawn in the tracker itself');
+});
+
+test('the headline figures never take the page back, and say nothing twice', () => {
+  const shown = { height: '464', landed: '1798378043', notes: '1726' };
+  assert.deepEqual(C.headlineOver(shown, { height: 470, landed: 1798389563 }), { height: '470', landed: '1798389563', notes: '' });
+  assert.equal(C.headlineOver(shown, { height: 464, landed: 1798378043 }), null, 'the same figures');
+  assert.equal(C.headlineOver(shown, { height: 463, landed: 1798370000 }), null, 'a node that is behind');
+  assert.equal(C.headlineOver(shown, { height: 0, landed: 0 }), null, 'no block yet');
+  assert.equal(C.headlineOver(shown, null), null);
+  // nothing shown yet (a first visit): what the chain says
+  assert.deepEqual(C.headlineOver({}, { height: 395, landed: 1798099511 }), { height: '395', landed: '1798099511' });
+  assert.deepEqual(C.headlineOver({ height: '', landed: '' }, { height: 1, landed: 0 }), { height: '1', landed: '' });
+  // the same height with a landing time the element lacked keeps the note count
+  assert.deepEqual(C.headlineOver({ height: '464', landed: '', notes: '1726' }, { height: 464, landed: 1798378043 }), { height: '464', landed: '1798378043' });
+});
+
 test('the whole read waits for the tracker itself to be near, and then needs no headline first', async () => {
   // only the tracker is watched, from 600px off: the live strip coming on the screen starts nothing (the history read landed in the middle of the story's scroll)
   const asked = [], watched = [];

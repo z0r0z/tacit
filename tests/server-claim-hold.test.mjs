@@ -248,7 +248,8 @@ await test('through the real server: an idle claim is held, the worker is asked 
   const s = await serve();
   const t = Date.now(), r = await s.claim('m1'), took = Date.now() - t;
   assert.equal(r.status, 200); assert.equal(await r.text(), '{}'); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal(r.headers.get('access-control-allow-origin'), '*');
-  assert.ok(took >= 700 && took < 6000, `held about a second, took ${took}`);
+  // (a hold is a second less up to a quarter, asked every 250 ms and up to a tenth more: claim-hold.mjs hold. At the least that is two turns, half a second)
+  assert.ok(took >= 450 && took < 6000, `held half a second to a second, took ${took}`);
   assert.ok(s.asks.length >= 3 && s.asks.length <= 6, `one ask and one every 250 ms: ${s.asks.length}`);
   assert.deepEqual([s.server.claimHold.state().held, s.server.claimHold.state().idle, s.server.claimHold.state().asks], [1, 1, s.asks.length - 1]);
   const one = s.asks[0];
@@ -314,11 +315,11 @@ await test('through the real server: held polls take no place among the polls in
   await s.close();
 });
 
-await test('through the real server: shutdown answers the held polls at once', async () => {
-  const s = await serve({ CLAIM_HOLD_MS: '5000' });
+await test('through the real server: shutdown answers the held polls within its spread, not at the end of their hold', async () => {
+  const s = await serve({ CLAIM_HOLD_MS: '8000', CLAIM_HOLD_SPREAD_MS: '1000' });
   const t = Date.now(); const p = s.claim('m5'); await until(() => s.server.claimHold.state().open === 1);
   s.server.claimHold.release();
-  const r = await p; assert.equal(await r.text(), '{}'); assert.ok(Date.now() - t < 4000, 'well before its five seconds');
+  const r = await p; assert.equal(await r.text(), '{}'); assert.ok(Date.now() - t < 4000, 'well before its hold is over (six seconds at the least)');
   assert.equal(await (await s.claim('m6')).text(), '{}'); assert.equal(s.server.claimHold.state().held, 1, 'and holds nothing after'); assert.equal(s.asks.length, 2);
   await s.close();
 });

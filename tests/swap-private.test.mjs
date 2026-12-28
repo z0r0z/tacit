@@ -54,10 +54,11 @@ function setup({ notes = [], deposit = null, quote = 900n, quotes = null, routeE
     quoteRoute: async ({ fee: f }) => ({ amountOut: qs ? qs.shift() : quote, f }),
     route: async (a) => {
       M.routes.push(a);
+      a.onBuilt?.('0xrouted');      // the coin the swap makes, known before it is sent
       const e = routeErr.shift(); if (e) throw new Error(e);
       // the route's output note: tETH, worth what the swap paid
       if (routeOut) { notes = [...notes.filter((n) => n.leaf !== a.inNote.leaf), note('0xrouted', routeOut, a.path?.length ? a.path[a.path.length - 1].assetNext : ETH)]; put(notes); }
-      return { txHash: '0xswap' };
+      return { txHash: '0xswap', outLeaf: '0xrouted' };
     },
     // the exit: a fee of the floor asked (or 1% if more), the rest paid to the recipient
     quoteUnwrapFee: (value, tk, { minFee }) => { const v = BigInt(value), pct = v / 100n, f = pct > minFee ? pct : minFee; return { fee: f, net: v - f }; },
@@ -585,9 +586,9 @@ test('a payout the relay refuses after the swap: the error says the tETH is kept
 
 // the new note can take longer than the wait to show (a node that has not seen the swap yet): the swap is done, the tETH is there, and the card is told so
 const quick = async (f) => { const st = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => st(fn, ms >= 1000 ? 0 : ms, ...a); try { return await f(); } finally { globalThis.setTimeout = st; } };
-test('a swap whose new note does not show: kept, with no note to name yet, and no payout sent', async () => {
+test('a swap whose new note does not show: kept under its own name as not yet seen, and no payout sent', async () => {
   const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')] });
-  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && /not lost/.test(e.message) && e.left.value === null && e.left.leaf === null && e.left.min === '400'));
+  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && /not lost/.test(e.message) && e.left.leaf === '0xrouted' && e.left.seen === false && e.left.min === '400'));
   assert.strictEqual(M.routes.length, 1); assert.strictEqual(M.submits.length, 0, 'no payout was sent');
 });
 
@@ -607,15 +608,32 @@ test('where a note stands: free, held back by a job that may still go through, o
   assert.strictEqual(pb.noteStand(ETH, '0xin'), 'busy', 'the note the route spent is held back for a while, even where a node still lists it');
 });
 
-test('the note a swap made, found again: not one that was there before, and holding at least the least', async () => {
+test('the note a swap made is found by its own name only: never another that is new or large enough', async () => {
   const { ux } = setup({ notes: [note('0xold', 900), note('0xnew', 500)] });
   const pv = await load(ux);
   await pv.open(); await pv.read(true);
-  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 400n).leaf, '0xnew');
-  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), '500').leaf, '0xnew', 'the least may be a string, as a kept record holds it');
-  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 600n), null, 'a note under the least is not it');
-  assert.strictEqual(pv.newer(ETH, new Set(['0xold', '0xnew']), 1n), null, 'nor one that was there before');
-  assert.strictEqual(pv.newer(ETH, new Set(), 1n).leaf, '0xold', 'with nothing before, the first that holds enough');
+  assert.strictEqual(pv.noteAt(ETH, '0xNEW').leaf, '0xnew', 'a leaf in any case');
+  assert.strictEqual(pv.noteAt(ETH, '0xrouted'), null, 'not there yet is not there, however many others would do');
+  assert.strictEqual(pv.noteAt(ETH, null), null);
+  assert.strictEqual(pv.newer, undefined);
+});
+
+test('a swap whose coin does not show pays no other coin to the address, even one that would cover it', async () => {
+  const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc'), note('0xmine', 100000)] });
+  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && e.left.leaf === '0xrouted'));
+  assert.strictEqual(M.submits.length, 0);
+});
+
+test('the recipe of a token payout is stored before the job is posted, and nothing is posted when it cannot be', async () => {
+  const order = [];
+  const { M, ux } = setup({ notes: [note('0xt', 1000)], submitErr: ['relay 400: no'] });
+  const sale = { amountOut: 10n ** 9n, amountLimit: 10n ** 18n, callData: '0x01' };
+  const out = { token: '0x' + '77'.repeat(20), min: 1n, wei: 1n, quote: async () => sale, minFee: 9n, keep: (x) => { order.push(['keep', M.submits.length, !!x.recipe, x.escrow.slice(0, 6)]); return true; }, drop: () => order.push(['drop']) };
+  await assert.rejects((await load(ux)).swapOut(outPlan({ asset: ETH, path: [] }, out)));
+  assert.deepStrictEqual(order, [['keep', 0, true, '0xe5c0']], 'kept before the post, and left in place when the post fails: it may have arrived');
+  const b = setup({ notes: [note('0xt', 1000)] });
+  await assert.rejects((await load(b.ux)).swapOut(outPlan({ asset: ETH, path: [] }, { ...out, keep: () => false })), /could not save the way back/);
+  assert.strictEqual(b.M.submits.length, 0);
 });
 
 test('the key that is open is told: its public key, or none when locked', async () => {
@@ -624,11 +642,6 @@ test('the key that is open is told: its public key, or none when locked', async 
   assert.strictEqual(pv.pub, null, 'locked');
   await pv.read(); await pv.open();
   assert.strictEqual(pv.pub, '02aa');
-});
-
-test('a swap whose payout does not start keeps the notes there were before it, so the page can find its note again', async () => {
-  const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc'), note('0xold', 77, ETH)] });
-  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && e.left.value === null && JSON.stringify(e.left.before) === JSON.stringify(['0xold'])));
 });
 
 test('the calls a wallet can send for a stuck exit: the swap, or the ETH on to the address', async () => {

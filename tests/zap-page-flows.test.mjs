@@ -178,7 +178,7 @@ test('the start card keeps a stopped start’s row, says what its press does, an
   assert.match(html, /const xtEarnRows = \(\) => .*const stopped = !!startPending\(r\); return \{ k: `\$\{r\.pool && !stopped \? 'xa' : 'xs'\}:\$\{r\.addr\}`/);
   assert.match(html, /if \(start && startPending\(r\)\) return \{ out: null, go: 'Make your share private', warn: false,/);
   const go = cut('async function xtEarnGo(', '\nconst xtPoolRec');
-  assert.match(go, /pend = start \? startPending\(r\) : null;[\s\S]*const resumed = pend \? await xtStartResume\(\{ run, r, st, rec: pend \}\) : null;\s+if \(resumed\) hash = resumed\.hash;\s+else if \(HX\.from === 'eth'\)/);
+  assert.match(go, /pend = start \? startPending\(r\) : null;[\s\S]*const resumed = pend \? await xtStartResume\(\{ run, r, st, rec: pend \}\) : null;\s+if \(resumed\) hash = resumed\.hash;\s+else if \(!wei\) throw xtSaid\('There was no public share left to make private\.[^']*'\);\s+else if \(HX\.from === 'eth'\)/, 'and with no amount and no share left it says so and starts nothing');
   assert.match(go, /\$\{hash \? txLink\(hash\) : ''\}/, 'a resumed start that needed no transaction has no link to show');
 });
 test('the start in two steps keeps its record before the add, and gives nothing back once the add is sent; the batch with a token to add is not run as a call first', () => {

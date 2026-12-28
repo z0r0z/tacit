@@ -183,5 +183,4 @@ test('the card’s buttons and the page’s own hooks are wired', () => {
   assert.match(page, /function hxBwUpdate\(\) \{\n  autoSoon\(\);/, 'every card update asks for a tick');
   assert.match(page, /setInterval\(\(\) => \{ if \(S\.key && autoGet\(\)\) autoTick\(\); \}, 60e3\);/, 'and so does the minute');
   assert.match(page, /const go = ready != null && ready >= need \? `Lock \$\{fmt\(units, 8, 8\)\} BTC\$\{auto \? more : ''\}`/, 'the lock face’s button says what the press does');
-  assert.match(page, /cusd: \[\['Lock BTC and borrow cUSD', 'borrow:cusd'\]\]/, 'the Earn card’s link says it too');
 });

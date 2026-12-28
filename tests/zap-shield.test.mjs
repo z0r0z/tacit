@@ -84,13 +84,14 @@ test('zapShieldPlan: the note is a whole number of the pool\'s units, and a swap
 const grab = (src, re, end = '\n}\n') => { const i = src.search(re); assert.ok(i >= 0, `${re} is in the source`); return src.slice(i, src.indexOf(end, i) + end.length); };
 const zapOneOfSrc = cardSrc.slice(cardSrc.indexOf('const zapOneOf = '), cardSrc.indexOf('async function zapOne('));
 const zapOneSrc = grab(cardSrc, /^async function zapOne\(/m);
+const atMinSrc = grab(cardSrc, /^async function atMin\(/m);
 function cardWith({ coin = { ticker: 'x:spx', id: '0xid', tdec: 8, scale: '1', sym: 'SPX' }, quote, host = {}, chainT = 1_800_000_000 } = {}) {
   const log = { said: [], quoted: [], hosted: [], requotes: 0 };
   const S = { busy: true, chainT, get: SPX.toLowerCase(), slip: 50 };
   const H = { moves: { poolCoin: () => coin, zapShield: async (...a) => { log.hosted.push(a); return host.result === undefined ? true : host.result; }, ...(host.moves || {}) } };
   if (host.throws) H.moves.zapShield = async () => { throw new Error(host.throws); };
   const Rx = { ...R, quoteEthToToken: async (o) => { log.quoted.push(o); return typeof quote === 'function' ? quote(o) : quote; } };
-  const mk = new Function('H', 'S', 'R', 'within', 'chainTime', 'chainDeadline', 'say', 'requote', 'ethCall', 'esc', 'buyQuote', `${zapOneOfSrc}\n${zapOneSrc}\nreturn { zapOne, zapOneOf };`);
+  const mk = new Function('H', 'S', 'R', 'within', 'chainTime', 'chainDeadline', 'say', 'requote', 'ethCall', 'esc', 'buyQuote', `${atMinSrc}\n${zapOneOfSrc}\n${zapOneSrc}\nreturn { zapOne, zapOneOf };`);
   // buyQuote is the card's quoter with its fallback to the aggregator's route: here the quoter alone, which is what answers (or does not) in these cases
   const api = mk(H, S, Rx, (p) => p, async () => {}, () => BigInt(f0.deadline), (...a) => log.said.push(a), () => { log.requotes++; }, async () => '0x', (x) => String(x), (o) => Rx.quoteEthToToken(o));
   return { ...api, S, log };
@@ -167,6 +168,20 @@ test('quoteEthToToken: an answer whose least is under the slippage asked of its 
   assert.ok(q && q.amountLimit === (out * 9950n) / 10000n, 'the least the quoter gives for that slippage is a quote');
 });
 
+test('atMin: a small dip is asked again with less slippage so the shown least holds; a real fall is not', async () => {
+  const atMin = new Function(`${atMinSrc}\nreturn atMin;`)();
+  const run = async (out, least, slip) => {
+    const asked = [];
+    const q = await atMin(async (s) => { asked.push(s); return { out, min: (out * BigInt(10000 - s)) / 10000n }; }, (x) => x.out, (x) => x.min, least, slip);
+    return { asked, q };
+  };
+  const dip = await run(1_000_000n, 996_000n, 50); // 40 bps of room under a 50 bps setting
+  assert.deepStrictEqual(dip.asked, [50, 40]);
+  assert.ok(dip.q.min >= 996_000n, 'the least shown still holds');
+  assert.deepStrictEqual((await run(1_000_000n, 999_900n, 50)).asked, [50], '1 bps of room: too tight to send, left to the caller to refuse');
+  assert.deepStrictEqual((await run(990_000n, 996_000n, 50)).asked, [50], 'the price is under the least: no retry');
+});
+
 test('zapOneOf: what the quote shows the person is the note and what comes back, and nothing where the buy would be in two steps', () => {
   const r = { zap: quoteOf(f0) };
   const c = cardWith({ quote: null });
@@ -183,7 +198,7 @@ test('the press: go() tries the one transaction before it reads a balance or ask
   assert.ok(at < go.indexOf('balanceNow(P.get, from)') && at < go.indexOf('await prepare(P, from)'), 'before the two steps begin');
   assert.ok(go.slice(at, at + 200).includes('S.busy = false; paintQuote(); return;'), 'and a taken press leaves the card as it was');
   assert.ok(!/S\.slip/.test(zapOneSrc), 'zapOne reads P.slip, not the card\'s slippage after the awaits');
-  assert.ok(/slippageBps: P\.slip/.test(zapOneSrc));
+  assert.ok(/atMin\([^\n]*, P\.r\?\.min, P\.slip\)/.test(zapOneSrc), 'the quote starts from the slippage of the press');
 });
 
 // ── the host: xtZapDeposit, xtWrapNow, xtZapShield ──

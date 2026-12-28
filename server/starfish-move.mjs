@@ -18,7 +18,7 @@
 //   STARFISH_MOVE_SEND_URLS        comma-separated endpoints a completion is sent through, ones that keep it out of the public mempool and leave out a
 //                                  transaction that would revert (default Flashbots Protect and MEV Blocker's noreverts)
 //   STARFISH_MOVE_SEALED_SEND_URLS the endpoints a swap's run is sent through: ones that also show its contents to no searcher before it lands (default
-//                                  Flashbots Protect with only the hash shared, and MEV Blocker's full privacy)
+//                                  Flashbots Protect with only the hash shared and the large builders named, and MEV Blocker's full privacy)
 //   STARFISH_MOVE_DAILY_WEI        most gas (wei) reserved in a UTC day, default 0.02 ETH
 //   STARFISH_MOVE_ASIDE_DAILY_WEI  most gas (wei) reserved in a UTC day for the swap desk's own sends (server/starfish-swap.mjs), default 0.2 ETH
 //   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
@@ -63,10 +63,17 @@ const KEEP_MS = 24 * 3600e3;
 const OPEN = new Set(['queued', 'sent']);
 const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
 const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
+const OWN_AHEAD_SECS = 4n * 3600n;   // the furthest end of a completion the swap desk holds for a swap: signed when the swap was made, sent after it ran
+const OWN_SEND_MS = 240e3;           // and how long a send of one is left unmined before its nonce is taken back: its signature lasts hours, and every send behind it waits
+const REOFFER_MS = 20e3;             // a send not mined yet is handed to its endpoints again this often: one that missed it the first time gets it the next
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
 // transaction with no searcher. Both leave out a transaction that would revert.
-const SEALED_SEND_URLS = 'https://rpc.flashbots.net?hint=hash,https://rpc.mevblocker.io/fullprivacy';
+// Flashbots hands a transaction to its own builder only unless others are named (`builder=`), and that one builds a fifth of the blocks: a run could wait
+// minutes for one of them. So the large builders are named, by the share of blocks each built (800 blocks to 2026-12-27: Titan 53%, BuilderNet, which is
+// Flashbots' own, 19%, Quasar 11%, no other above 5%). A builder named here is handed the run itself, as MEV Blocker's builders already are: it is trusted not
+// to act on it, so the list stays short. The hint still shares only the hash with searchers.
+const SEALED_SEND_URLS = 'https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar,https://rpc.mevblocker.io/fullprivacy';
 const ZERO = '0x' + '00'.repeat(20);
 
 export class Refusal extends Error {
@@ -158,10 +165,18 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw, o = {}) => {
     const asks = (o.sealed ? sealedUrls : sendUrls).map(async (u) => {
-      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
-      const j = await r.json();
-      if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
+      try {
+        const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
+        const j = await r.json();
+        if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
+      } catch (e) {
+        // said even when another endpoint took it: one that never got a send is why it can wait minutes for a block (the endpoint is named without its query)
+        if (!o.again) log(`send via ${u.replace(/^https?:\/\//, '').replace(/[?#].*$/, '')}: ${String(e?.message || e).slice(0, 160)}`);
+        throw e;
+      }
     });
+    // (offered again, every endpoint is waited for: the one that took it before answers at once and says nothing new)
+    if (o.again) { await Promise.allSettled(asks); return; }
     await Promise.any(asks).catch((e) => { throw e.errors?.[0] || e; });
   });
   const dailyWei = BigInt(E('DAILY_WEI') || 20_000_000_000_000_000n);
@@ -254,7 +269,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
           // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside) reverts++; }
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside && !job.desk) reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -268,7 +283,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
-        const spent = job.dead || now() / 1000 > Number(until(job)) + 30;
+        const spent = job.dead || now() / 1000 > Number(until(job)) + 30 || (!!job.stopAt && now() > job.stopAt);
         if (spent && job.hashes.length < 6 && now() - (job.cancelAt ?? (job.dead ? 0 : job.sentAt)) > 60e3) {
           job.cancelAt = now();
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
@@ -277,28 +292,39 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (job.aside) asideReserved += 21_000n * job.maxFee; else reserved += 21_000n * job.maxFee;   // a cancel's gas counts against the day's cap
           await broadcast(cancel.raw);
         }
+        // A send is taken as made once one endpoint has it, and the other may never have got it: it answered late, or had not yet seen the block the call
+        // needs and left the call out as one that reverts. So the same signed bytes are handed to every endpoint again while the send is unmined and still
+        // good. (2026-12-27: a swap's run that only one endpoint took waited 19 blocks, and landed in the next block once both had it.)
+        if (!spent && !job.dead && !job.gone && job.hashes.length === 1 && now() - (job.offeredAt || job.sentAt) >= REOFFER_MS) {
+          job.offeredAt = now();
+          await sendQuietly(job.raw, { sealed: !!job.sealed, again: true }).catch(() => {});
+        }
       } catch (e) { log(`watch ${job.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
     }
   }
 
-  async function complete(data, client) {
+  // (`own`: handed in by the relay's own swap desk, which holds a completion its swap's owner signed ahead of the swap: that one may be good for longer than an
+  // hour, and is not counted against a client. `before`: asked once everything else has passed and nothing is signed yet; a throw from it ends the completion
+  // unsent. The desk hands the deposit's spend to the node there, so the completion goes out only when the node has taken the spend a moment before)
+  async function complete(data, client, { own = false, before = null } = {}) {
     const c = decodeComplete(data);
     const id = idOf(data);
     const had = jobs.get(id);
-    if (had && had.state !== 'refused') return had;
+    // (one of the desk's that was taken back unmined may be sent again)
+    if (had && had.state !== 'refused' && !(own && had.state === 'dropped')) return had;
     if (!assets.includes(c.asset)) throw new Refusal(400, `this relay completes ${assetWords} boxes only`);
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
-    if (until(c) < secs + 180n || until(c) > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
+    if (until(c) < secs + 180n || until(c) > secs + (own ? OWN_AHEAD_SECS : 3600n)) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
     today();
     if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
-    if (clients.full(client) || fails.full(client) || checks.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
+    if (!own && (clients.full(client) || fails.full(client) || checks.full('all'))) throw new Refusal(429, 'too many requests: try again in a few minutes');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
     if (open.length >= MAX_OPEN) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
     if (open.some((j) => j.owner === c.owner)) throw new Refusal(409, 'a completion of this box is already being sent');
     checks.add('all');
-    const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [] };
+    const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [], ...(own ? { desk: true } : {}) };
     jobs.set(id, job);
     for (const [k, j] of jobs) if (!OPEN.has(j.state) && now() - j.at > KEEP_MS) jobs.delete(k);
     try {
@@ -306,18 +332,18 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         let est;
         try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to: boxes, data }])); }
         catch (e) {
-          if (e.revert) { fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
+          if (e.revert) { if (!own) fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
           throw new Refusal(503, 'Ethereum cannot be read just now');
         }
         const gasLimit = est * 5n / 4n;
-        if (gasLimit > maxGas) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
+        if (gasLimit > maxGas) { if (!own) fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
         const [g, v] = await Promise.all([gasTerms(), weiPer(c.asset)]);
         const worth = c.tip * v / 10n ** 18n;
         const afford = worth / gasLimit;
         // one this relay was tipped to complete before, whose deposit came back, goes once more with no tip (`free`)
         const gift = afford < g.least && free ? await Promise.resolve(free.owed({ asset: c.asset, owner: c.owner })).catch(() => false) : false;
         if (afford < g.least && !gift) {
-          fails.add(client);
+          if (!own) fails.add(client);
           throw new Refusal(402, 'the tip no longer covers the gas', { needTip: String(ceilDiv(ceilDiv(gasLimit * (g.base * 3n / 2n + g.prio) * 10n ** 18n, v), UNIT) * UNIT) });
         }
         const maxFee = gift || afford >= g.most ? g.most : afford;
@@ -329,9 +355,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         nonce = BigInt(nonce);
         for (const j of jobs.values()) if (j.state === 'sent' && j.nonce >= nonce) nonce = j.nonce + 1n;
         if (BigInt(bal) < cost) { log(`the relay ${relay} is out of ETH`); throw new Refusal(503, 'the relay is not sending just now'); }
-        clients.add(client);
+        if (before) await before();
+        if (!own) clients.add(client);
         reserved += cost;
-        Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase() });
+        Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase(), ...(own ? { stopAt: now() + OWN_SEND_MS } : {}) });
         const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: boxes, data: data.toLowerCase() });
         job.txHash = tx.txHash;
         job.raw = tx.raw;
@@ -429,6 +456,9 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   handler.own = {
     rpc: call,
     rpcSealed: sealedCall,
+    // a completion the desk holds for a swap it ran (server/starfish-swap.mjs `bringIn`): taken under the relay's own rules for one, the tip and the simulation among them
+    complete: (data, { before = null } = {}) => complete(data, 'own:swap', { own: true, before }),
+    boxes,
     send: sendOwn,
     open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
     job: (id) => jobs.get(id),

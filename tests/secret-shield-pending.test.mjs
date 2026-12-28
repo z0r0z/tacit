@@ -7,6 +7,7 @@
 // envelope is carried and read back by tacit.js itself.
 //   node tests/secret-shield-pending.test.mjs
 
+import './_no-route.mjs';   // the stand-in below is the public explorer: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 

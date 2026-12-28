@@ -7,10 +7,11 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, private
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=b84494a0';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=1b010f5c';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=9ceea2f4';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=3b3654d2';
+import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
+import { olderOwn } from '/evm-limit-orders.js';
+import { mountMarket } from '/shop/market.js?cb=9c815008';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -183,7 +184,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${older ? `<p class="cm-meta">${older}</p>` : ''}</div>`;
   }
   // ── offers: bids on zSwap's Floorboard for these collections (shop/offers.js) ──
-  // The board's last 300 bids, read from the chain (a few calls: it has had ten in all so far), kept 30 seconds. A bid shows only for a collection the shop sells, paid in TAC or
+  // The board's last 300 bids (and any older one of this wallet's), read from the chain (a few calls: it has had ten in all so far), kept 30 seconds. A bid shows only for a collection the shop sells, paid in TAC or
   // ETH, and only while it is live: what a card's page and the shelf say of offers is worked out again from this list each time it is drawn.
   async function readBids(force = false) {
     if (!SHOP || (!force && Date.now() - C.bidsAt < 30e3)) return;
@@ -192,6 +193,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const next = BigInt(await call(FLOOR, nextIdData())), from = next > 300n ? next - 300n : 0n;
       let rows = [];
       for (let s = from; s < next; s += 100n) rows = rows.concat(decodeBids(await call(FLOOR, getBidsData(s, s + 100n < next ? s + 100n : next))));
+      if (W.account && from > 0n) {                 // and this wallet's own older ones, whose money the board still holds
+        const me = W.account.toLowerCase();
+        rows = rows.concat(await olderOwn({ key: `${FLOOR}:${me}`, lo: Number(from), chunk: 100, own: (b) => b.bidder.toLowerCase() === me && b.remaining > 0n,
+          read: async (a, b) => decodeBids(await call(FLOOR, getBidsData(BigInt(a), BigInt(b)))) }));
+      }
       C.bids = rows;
       render(); renderMine(); if (C.view) renderModal();
     } catch { C.bidsAt = 0; /* no offers are shown until a read works */ }
@@ -231,7 +237,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const act = mineBid ? `<button class="btn ghost" type="button" data-cancelbid="${o.id}" ${off ? 'disabled' : ''}>Cancel my offer</button>`
       : holds && tokenId !== null ? `<button class="btn" type="button" data-accept="${o.id}" data-ac="${esc(o.collection)}" data-at="${esc(String(tokenId))}" ${off ? 'disabled' : ''}>Sell this card for ${esc(amountSafe(o.pays, o.eth ? 5 : 4))} ${sym}</button>`
       : o.anyId && tokenId === null ? `<button class="btn" type="button" data-sellto="${o.id}" aria-expanded="${C.sellTo?.id === String(o.id)}" ${off ? 'disabled' : ''}>Sell a ${esc(name)} card to this offer</button>` : '';
-    const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel; what is not used comes back.</p>'
+    const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel. An ended offer is not paid back by itself: get it back under Your cards.</p>'
       : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
     return `<div class="ofcard${o.climbs ? ' rising' : ''}${mineBid ? ' mine' : ''}">
       <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
@@ -401,9 +407,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.noteAt = 'offer'; C.busy = 'offer'; renderOfferUi();
     let hash = null;
     try {
-      say('Confirm in your wallet. Cancelling gives back everything the offer still locks.');
+      say('Confirm in your wallet. This closes the offer and gives back everything it still locks.');
       hash = await sendAll([{ to: FLOOR, data: cancelBidData(b.id, String(b.quote).toLowerCase() === WETH.toLowerCase()), what: 'cancel the offer' }], W.account);
-      C.offerNote = `Offer cancelled: what it locked is back in your wallet.${txLink(hash)}`; say('');
+      C.offerNote = `Offer closed: what it locked is back in your wallet.${txLink(hash)}`; say('');
       await readBids(true);
     } catch (e) {
       if (e?.shown) say(e.message, true); else if (hash && !e?.replaced) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
@@ -492,14 +498,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     return false;
   }
-  // the offers this wallet has open, with Cancel: under Your cards
+  // the offers this wallet has open, with Cancel, and its ended ones that still hold its money: under Your cards
   function yourOffersHtml() {
     if (!W.account || !C.bids) return '';
     const mine = mineOpen(C.bids, W.account, nowSec());
     if (!mine.length && !C.offerNote) return '';
     const rows = mine.map((b) => {
-      const eth = String(b.quote).toLowerCase() === WETH.toLowerCase(), sym = eth ? 'ETH' : 'TAC', pays = priceAtNow(b);
-      return `<li><span class="of-p">${amt(pays, eth)}</span><span class="of-w">${b.ids.length ? `for ${b.ids.length === 1 ? esc(cardName(b.token, b.ids[0])) : `${b.ids.length} named cards`}` : `for any ${esc(colOf(b.token))} card`}${b.endPrice > b.startPrice ? `, climbing to ${esc(full(b.endPrice))} ${sym}` : ''} · ${esc(untilText(BigInt(b.startTime + b.duration)))}</span><button class="linkbtn" type="button" data-cancelbid="${b.id}" ${C.busy ? 'disabled' : ''}>Cancel</button></li>`;
+      const eth = String(b.quote).toLowerCase() === WETH.toLowerCase(), sym = eth ? 'ETH' : 'TAC', ended = nowSec() >= b.startTime + b.duration;
+      const pays = ended ? b.locked : priceAtNow(b);   // an ended offer: what is still locked, which is what comes back
+      return `<li><span class="of-p">${amt(pays, eth)}</span><span class="of-w">${b.ids.length ? `for ${b.ids.length === 1 ? esc(cardName(b.token, b.ids[0])) : `${b.ids.length} named cards`}` : `for any ${esc(colOf(b.token))} card`}${ended ? ' · ended, still locked' : `${b.endPrice > b.startPrice ? `, climbing to ${esc(full(b.endPrice))} ${sym}` : ''} · ${esc(untilText(BigInt(b.startTime + b.duration)))}`}</span><button class="linkbtn" type="button" data-cancelbid="${b.id}" ${C.busy ? 'disabled' : ''}>${ended ? `Get your ${sym} back` : 'Cancel'}</button></li>`;
     }).join('');
     return `<div class="yoffers"><h4>Your offers</h4>${C.offerNote ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}<ul>${rows}</ul></div>`;
   }
@@ -1357,7 +1364,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (d.call) callBack(d.call);
     else if (d.sfdismiss) sfDrop(d.sfdismiss);
     else if (d.sfswitch !== undefined) sfSwitch();
-    else if (t.id === 'reqtoggle') { C.req.open = !C.req.open; if (!C.req.open) { C.req.note = ''; C.req.bad = false; } render(true); if (C.req.open) setTimeout(() => $('#reqaddr')?.focus?.(), 0); }
+    else if (t.id === 'reqtoggle') { C.req.open = !C.req.open; if (!C.req.open) { C.req.note = ''; C.req.bad = false; } render(true); if (C.req.open && !C.req.addr) { try { C.req.addr = localStorage.getItem(REQ_KEY) || ''; } catch { /* none */ } if (C.req.addr) checkReqAddr(); } render(true); if (C.req.open) setTimeout(() => $('#reqaddr')?.focus?.(), 0); }
     else if (t.id === 'reqreclaim') reclaimCollectionRequest();
   });
   cardsEl.addEventListener('toggle', (e) => { const f = e.target.dataset?.facet; if (f === undefined) return; if (e.target.open) C.facets.add(f); else C.facets.delete(f); }, true);
@@ -1915,6 +1922,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
 
   // ── asking for a collection to be added (contracts/src/CollectionRequests.sol) ──
+  const REQ_KEY = 'tacit-shop-request-v1';
   const reqSay = (text, bad = false) => { C.req.note = text; C.req.bad = bad; };
   let reqGen = 0, reqSeen = '';
   // Reads, never the wallet: whether the address is a contract, whether it already has an open request, whether a shop already sells it, and whether it says it is an
@@ -1982,6 +1990,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const r = await conn.wallet.receipt(hash);
       if (r.status !== '0x1') { reqSay(`It did not go through, and nothing was taken.${txLink(hash)}`, true); return; }
       C.req.status = { kind: 'open', state: 'pending', at: Math.floor(Date.now() / 1000), paid: fee, mine: true }; C.req.memo = '';
+      try { localStorage.setItem(REQ_KEY, addr); } catch { /* not kept */ }
       reqSay(`Asked. The shop's owner has 90 days to decide; if nothing happens by then, you can take the ${esc(amountText(fee))} TAC back yourself.${txLink(hash)}`);
     } catch (e) {
       reqSay(hash && !e?.replaced ? `Sent, not confirmed yet.${txLink(hash)} Check it there before asking again.` : esc(e?.message || 'It did not go through.'), true);
@@ -2191,8 +2200,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const title = '<h2 class="sr">Your NFTs</h2>', note = C.noteAt === 'sell' && !C.view ? NOTE : '';
       let html;
       if (!W.account) html = `${title}<div class="nothing"><p><b>Your cards, and what they would sell for.</b></p><p>Connect the wallet that holds them.</p><button class="btn" type="button" id="mconnect">Connect a wallet</button></div>${HOWTO}`;
-      else if (C.scanning || !C.mine) html = `${title}<p class="hint" role="status">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${note}${HOWTO}`;
-      else if (C.mine === 'failed') html = `${title}<p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>`;
+      else if (C.scanning || !C.mine) html = `${title}<p class="hint" role="status">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${note}${yourOffersHtml()}${HOWTO}`;
+      else if (C.mine === 'failed') html = `${title}<p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>${yourOffersHtml()}`;
       else {
         const rows = C.kind === 'all' ? C.mine : C.mine.filter((m) => kindOf(m.collection, m.tokenId) === C.kind), floors = floorsByKind();
         const none = !rows.length ? `<div class="nothing"><p><b>${C.mine.length ? `No ${esc(kindName(C.kind))} in this wallet.` : 'This wallet holds none of the cards sold here.'}</b></p>${C.mine.length ? '<button class="linkbtn" type="button" data-kind="all">Show all your cards</button>' : '<button class="btn ghost" type="button" data-pane="items">See what is for sale</button>'}</div>` : '';
@@ -2446,7 +2455,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (now === C.account) { if (C.tab === 'cards') { render(); renderMine(); } return; }
     // connecting for the first time keeps what was open (the buy panel the press came from); moving to another account, or away, starts over
     const first = !C.account && !!now;
-    C.account = now; C.mine = null; C.sell = null;
+    C.account = now; C.mine = null; C.sell = null; C.bidsAt = 0; if (C.tab === 'cards') readBids();
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }
   });

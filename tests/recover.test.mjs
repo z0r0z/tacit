@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-const C = await import('../dapp/recover/core.js');
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+// The page's module, with the site's absolute imports ('/prf-wallet.js') pointed at the files in dapp/
+const copy = join(mkdtempSync(join(tmpdir(), 'recover-')), 'core.mjs');
+writeFileSync(copy, readFileSync(new URL('../dapp/recover/core.js', import.meta.url), 'utf8').replace(/(from\s*|import\(\s*)'\/([\w./-]+\.js)(?:\?cb=[\w-]+)?'/g, (m, how, p) => `${how}'${new URL(`../dapp/${p}`, import.meta.url).href}'`));
+const C = await import(pathToFileURL(copy).href);
 const mem = (o = {}) => { const m = new Map(Object.entries(o)); return { get length(){return m.size}, key:i=>[...m.keys()][i], getItem:k=>m.get(k)??null, setItem:(k,v)=>m.set(k,v) }; };
 assert.deepEqual(C.inspectStorage(mem()), { slots: [], identities: [] });
 const priv = new Uint8Array(32); priv[31] = 1;

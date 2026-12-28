@@ -166,7 +166,7 @@ export function mountLimit(host, c) {
     const me = lc(c.account());
     L.job = (async () => {
       try {
-        const r = await readTacOrders({ ethCall: (to, data) => c.ethCall(to, data), window: WINDOW, chunk: 200 });
+        const r = await readTacOrders({ ethCall: (to, data) => c.ethCall(to, data), window: WINDOW, chunk: 200, maker: me });
         const mine = me ? r.rows.filter((o) => lc(o.maker) === me) : [];
         await Promise.all(mine.slice(0, 12).map(async (o) => { o.filled = filledBps(await readInitial({ ethCall: (to, data) => c.ethCall(to, data), id: o.id }), o.aB); }));
         if (lc(c.account()) !== me) return;

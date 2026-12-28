@@ -32,7 +32,7 @@ async function run(chain, start = (c) => signerOver(c).send({ to: ROUTER, data: 
   let t = 1_800_000_000_000;
   globalThis.fetch = async () => ({ json: async () => ({ ok: true }) });
   Date.now = () => t;
-  mock.timers.enable(['setTimeout']);
+  try { mock.timers.enable({ apis: ['setTimeout'] }); } catch { mock.timers.enable(['setTimeout']); }      // Node 22 takes options (given a list it mocks every timer, setImmediate too, and the loop below never turns); early Node 20 takes the list
   try {
     const p = start(chain);
     let over = false, out;

@@ -232,10 +232,12 @@ export function attachWithdraw(env) {
 }`;
 const POOL1 = FIXED_POOLS[1][1].address;
 let GAS_PRICE = '0x0';
+// at: the time the page starts at (its clock runs on from there)
 // route: the private route on, its forwarders answered by route.carry (sealedRoute below); tabKey: a Tacit key this tab holds already, opened with no sign-in
-async function open({ askWords = false, search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
+async function open({ at = null, askWords = false, search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
   REGISTRY_ENTRIES = registry; GAS_PRICE = gasPrice; WAITING.clear();
   const ctx = await browser.newContext({ viewport: { width: 560, height: 1100 } });
+  if (at != null) await ctx.clock.install({ time: at });
   const page = await ctx.newPage();
   const problems = [], sent = [], told = [], keeperCalls = [], landed = new Set();
   await page.exposeFunction('__send', async (tx) => { sent.push(tx); return '0x' + 'ab'.repeat(32); });
@@ -272,7 +274,10 @@ async function open({ askWords = false, search = '', flagged = null, chain = 1, 
   const ROUTE_ON = 'export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);', ROUTE_KEY = /^  gateway: '[0-9a-f]{66}',/m, ROUTE_NOSTR = /^  nostr: \[[^\]]*\],/m;
   const routeSrc = readFileSync(join(DAPP, 'private-route.js'), 'utf8');
   assert.ok(routeSrc.includes(ROUTE_ON) && ROUTE_KEY.test(routeSrc) && ROUTE_NOSTR.test(routeSrc), 'the route module still defines available(), its gateway key and its Nostr relays the way this stand-in expects');
-  const routeServed = route ? routeSrc.replace(ROUTE_KEY, `  gateway: '${route.gateway}',`).replace(ROUTE_NOSTR, '  nostr: [],') : routeSrc.replace(ROUTE_ON, 'export const available = () => false;');
+  // With the route off the stand-in is the road for the person's own reads too (a note's place in its pool), which the page never puts to a node in the open (private-route.js namesNote).
+  const ROUTE_OWN = 'const direct = () => (hold ? Promise.reject(ownDown()) : fetchImpl(url, init));';
+  assert.ok(routeSrc.includes(ROUTE_OWN), 'the route module still holds back a read of the person\'s own the way this stand-in expects');
+  const routeServed = route ? routeSrc.replace(ROUTE_KEY, `  gateway: '${route.gateway}',`).replace(ROUTE_NOSTR, '  nostr: [],') : routeSrc.replace(ROUTE_ON, 'export const available = () => false;').replace(ROUTE_OWN, 'const direct = () => fetchImpl(url, init);');
   await page.route(/\/private-route\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: routeServed }));
   page.on('pageerror', (e) => problems.push('pageerror ' + e.message));
   if (process.env.DEBUG_PAGE) page.on('console', (m) => console.log('   [page]', m.type(), m.text().slice(0, 300)));
@@ -354,8 +359,17 @@ await test('V1 takes up to 1 ETH a deposit: the form says so above it, with the 
   assert.equal(sent.length, 0); assert.deepEqual(problems, []);
   await ctx.close();
 });
+// ETH deposited here earns points outside season 2 only (90 days from 2026-12-22: the page's depEarns), so each side of its start has its own check
+await test('in season 2 a deposit here earns no points, and the receipt promises none', async () => {
+  const { ctx, page } = await open({ search: '?fixed=1', at: Date.UTC(2026, 11, 25) });
+  await unlock(page);
+  await page.fill('#f-damt', '0.5');
+  await page.waitForFunction(() => /Relay fee/.test(document.querySelector('#f-rcpt')?.textContent || ''), null, { timeout: 30000 });
+  assert.doesNotMatch(await page.locator('#f-rcpt').innerText(), /TAC points/);
+  await ctx.close();
+});
 await test('?fixed=1 on Ethereum: the cards load under the page\'s policy and the split shows for 2.5 ETH', async () => {
-  const { ctx, page, problems } = await open({ search: '?fixed=1' });
+  const { ctx, page, problems } = await open({ search: '?fixed=1', at: Date.UTC(2026, 11, 20) });
   await unlock(page);
   await page.waitForSelector('#lg-split', { state: 'attached' });
   await page.fill('#f-damt', '2.5');
@@ -1197,6 +1211,7 @@ await test('the Tornado Cash mark and the Kohaku mark and link show in the notes
   await unlock(page);
   await page.waitForSelector('#lg-notes', { state: 'attached' });
   const block = page.locator('#lg-notes');
+  await page.waitForFunction(() => /withdraw them too/.test(document.querySelector('#lg-notes')?.textContent || ''), null, { timeout: 30000 });      // (the block is in the page before its words are)
   assert.match(await block.innerText(), /Tornado Cash notes\. Kohaku can withdraw them too\./);
   assert.equal(await block.locator('p', { hasText: 'can withdraw them too' }).locator('svg').count(), 2, 'two marks in the line');
   assert.equal(await block.locator('a[href="https://ethereum.org/apps/kohaku/"][target="_blank"]').count(), 1, 'the Kohaku link');

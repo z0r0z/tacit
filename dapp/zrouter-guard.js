@@ -194,6 +194,7 @@ export const SNWAP_EXECUTORS = {
   '0x087735d470fd040661d8c48935e2d665ea682fc5': 'KyberSwap',
   '0xd290cc62fc6e37fa34227454c5df95f0345f7d7e': '1inch',
   '0x33da92fd1d5672b471cf0b1aea19e728c9fb74a7': 'OKX',
+  '0xd6d4d5ee3139bf51cbe06d7a2e116f4ab4d4ee96': 'Enso', // the same code as the OKX forwarder, pinned to Enso's router
 };
 // zRouter's SafeExecutor (zRouter.safeExecutor()): it calls whatever it is told, so anything it holds is anyone's
 export const SAFE_EXECUTOR = '0x25fc36455aa30d012bbfb86f283975440d7ee8db';

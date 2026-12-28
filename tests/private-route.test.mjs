@@ -19,7 +19,11 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
 assert.match(source, /import\('\/sealed-request\.js\?cb=[A-Za-z0-9_-]+'\)/, 'it loads the sealed fetch on demand, by the page\'s own URL');
 const dir = mkdtempSync(join(tmpdir(), 'private-route-'));
 const relaysUrl = pathToFileURL(new URL('../dapp/evm-pool-relays.js', import.meta.url).pathname).href;
-writeFileSync(join(dir, 'private-route.mjs'), source.replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl).replace("'./evm-pool-relays.js'", `'${relaysUrl}'`));
+const nostrUrl = pathToFileURL(new URL('../dapp/route-nostr.js', import.meta.url).pathname).href;
+writeFileSync(join(dir, 'private-route.mjs'), source.replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl).replace(/\/route-nostr\.js\?cb=[A-Za-z0-9_-]+/, nostrUrl).replace("'./evm-pool-relays.js'", `'${relaysUrl}'`));
+// The public relays behind the forwarders: each connection is noted and refused, so nothing here leaves the machine.
+const sockets = [];
+globalThis.WebSocket = class { constructor(url) { sockets.push(String(url)); setTimeout(() => this.onerror?.(), 0); } send() {} close() {} };
 const route = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 const { ROUTE, available, enabled, keeperFetch } = route;
 assert.equal(route.turn, undefined, 'there is no setting that turns the route off');
@@ -88,10 +92,11 @@ await check('a burst of reads made on the route shares envelopes, and each calle
 await check('when no forwarder answers a request fails, and is never sent to the relay instead', async () => {
   forwarderUp = false;
   calls.length = 0;
-  await assert.rejects(keeperFetch(`${KEEPER}/1/evm-pool/keeper/head`), /refused/);
-  await assert.rejects(keeperFetch(`${KEEPER}/1/evm-pool/keeper/relay`, { method: 'POST', body: '{}' }), /refused/);
+  await assert.rejects(keeperFetch(`${KEEPER}/1/evm-pool/keeper/head`), /no relay carried the request/);
+  await assert.rejects(keeperFetch(`${KEEPER}/1/evm-pool/keeper/relay`, { method: 'POST', body: '{}' }), /no relay carried the request/);
   assert.ok(calls.every((u) => /\/f\/k$/.test(u)), calls.join(' '));
   assert.ok(!calls.some((u) => u.startsWith(KEEPER)), 'not one request went to the relay');
+  assert.deepEqual([...new Set(sockets)].sort(), [...SHIPPED.nostr].sort(), 'the public relays were asked once no forwarder answered, and nobody else');
   forwarderUp = true;
   assert.equal((await get(`${KEEPER}/1/evm-pool/keeper/head`)).via, 'route', 'and it works again when a forwarder does');
 });

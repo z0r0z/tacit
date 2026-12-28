@@ -2,7 +2,7 @@
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
 import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=b84494a0';
-import { floorBest } from '/shop/offers.js?cb=ebd435cc';
+import { floorBest } from '/shop/offers.js?cb=d2487613';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
 import { barsOf, pctOver } from '/shop/book-core.js?cb=ad0114f0';
 const lc = (a) => String(a || '').toLowerCase();

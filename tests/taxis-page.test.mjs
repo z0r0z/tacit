@@ -790,13 +790,20 @@ test('content security policy: scripts, fonts, images and styles from the site o
   for (const h of dir['connect-src']) assert.ok(h === "'self'" || ROUTE_HOSTS.includes(h), `connect-src names ${h}`);
 });
 
-test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
+// the community guide's links (section #guide, and its credit at the foot): each page by its whole address, so another page of that site is not let in with them
+const GUIDE = ['https://dialethia.github.io/taxis-verification/explainer.html', 'https://dialethia.github.io/taxis-verification/simulator.html', 'https://dialethia.github.io/taxis-verification/verify.html', 'https://github.com/dialethia', 'https://dialethia.github.io/taxis-verification/'];
+test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address, the community guide and the site', () => {
   const OK = ['https://github.com/z0r0z/sp1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', 'https://ethereum-beacon-api.publicnode.com', ...ROUTE_HOSTS];
-  for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
+  for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(GUIDE.includes(m[0]) || OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
   for (const e of d.querySelectorAll('link[href]')) assert.ok(/^\/(?!\/)/.test(e.getAttribute('href')) || e.rel === 'canonical', `link ${e.getAttribute('href')}`);
   assert.equal(d.querySelectorAll('iframe, object, embed, form, input[type=password]').length, 0);
+  // the guide is someone else's: its links are in its own section or the credits, which both say so, and they open apart from this page
+  const guide = d.getElementById('guide'), credits = d.querySelector('.credits'), out = [...d.querySelectorAll('a[href*="dialethia"]')];
+  assert.deepEqual(out.map((a) => a.getAttribute('href')), GUIDE);
+  for (const a of out) { assert.ok(guide.contains(a) || credits.contains(a), `${a.href} is in the guide's section or the credits`); assert.equal(a.target, '_blank'); assert.match(a.rel, /\bnoopener\b/); }
+  assert.match(txt(guide.querySelector('.lead')), /community contributor, outside the Tacit team/); assert.match(txt(credits), /by dialethia, a community contributor/);
   assert.ok(!/@import|url\(\s*['"]?https?:/i.test(OWN), 'no stylesheet or font from elsewhere');
 });
 

@@ -251,7 +251,7 @@ await check('a send of the relay’s own marked sealed goes only to the endpoint
   try {
     // (each relay here is its own: one of the relay's own sends goes at a time)
     await make().own.send({ to: OTHER, data: '0x11', until, label: 'swap', quiet: true, aside: true, sealed: true });
-    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net?hint=hash', 'https://rpc.mevblocker.io/fullprivacy']);
+    assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar', 'https://rpc.mevblocker.io/fullprivacy']);
     await make().own.send({ to: OTHER, data: '0x22', until, label: 'own' });
     assert.deepEqual(got.splice(0).sort(), ['https://rpc.flashbots.net', 'https://rpc.mevblocker.io/noreverts']);
     await make({ STARFISH_MOVE_SEALED_SEND_URLS: 'https://a.example/x , https://b.example/y', STARFISH_MOVE_SEND_URLS: 'https://c.example/z' }).own.send({ to: OTHER, data: '0x33', until, label: 'swap', quiet: true, aside: true, sealed: true });
@@ -291,11 +291,58 @@ await check('a sealed send is simulated only by the endpoints it is sent through
   try {
     const h = make();
     await h.own.send({ to: OTHER, data: '0x11', until, label: 'swap', aside: true, sealed: true });
-    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash'], 'the first sealed endpoint that answers, and no ordinary node');
+    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar'], 'the first sealed endpoint that answers, and no ordinary node');
     assert.equal(BigInt(await h.own.rpcSealed('eth_estimateGas', [{ from: h.relay, to: OTHER, data: '0x11' }])), 50_000n);
-    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash']);
+    assert.deepEqual(sims.splice(0), ['https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar']);
     await make().own.send({ to: OTHER, data: '0x22', until, label: 'own' });
     assert.ok(sims.length === 1 && !/flashbots|mevblocker/.test(sims[0]), 'a plain send is simulated by an ordinary node');
+  } finally { globalThis.fetch = real; }
+});
+await check('a send one endpoint missed is handed to both again while it is unmined, and no more once its nonce is taken back', async () => {
+  const real = globalThis.fetch, sends = [], said = [];
+  let t = NOW, miss = true;
+  const answer = (result) => ({ json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
+  globalThis.fetch = async (u, o) => {
+    const b = JSON.parse(o.body);
+    if (b.method === 'eth_sendRawTransaction') {
+      sends.push([String(u), b.params[0]]);
+      // (the endpoint has not yet seen the block the call needs: it leaves the call out as one that reverts)
+      if (miss && /mevblocker/.test(String(u))) return { json: async () => ({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'execution reverted' } }) };
+      return answer('0x' + '00'.repeat(32));
+    }
+    if (b.method === 'eth_estimateGas') return answer('0x' + (50_000).toString(16));
+    if (b.method === 'eth_getBlockByNumber') return answer({ baseFeePerGas: '0x' + (GWEI / 2n).toString(16) });
+    if (b.method === 'eth_maxPriorityFeePerGas') return answer('0x' + (GWEI / 10n).toString(16));
+    if (b.method === 'eth_getTransactionCount') return answer('0x0');
+    if (b.method === 'eth_getBalance') return answer('0x' + (10n ** 18n).toString(16));
+    if (b.method === 'eth_getTransactionReceipt') return answer(null);
+    throw new Error(b.method);
+  };
+  const OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 180), wait = () => new Promise((ok) => setTimeout(ok, 120));
+  const BOTH = ['https://rpc.flashbots.net?hint=hash&builder=Titan&builder=Quasar', 'https://rpc.mevblocker.io/fullprivacy'];
+  try {
+    const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY }, now: () => t, pollMs: 5, log: (m) => said.push(m), price: async () => [10n ** 8n, 10n ** 13n] });
+    await h.own.send({ to: OTHER, data: '0x11', until, label: 'swap', aside: true, sealed: true });
+    const raw = sends[0][1];
+    assert.deepEqual(sends.map(([u]) => u).sort(), BOTH);
+    assert.ok(BOTH[0].split('?')[1].split('&').every((q) => q === 'hint=hash' || /^builder=\w+$/.test(q)), 'Flashbots shares the hash alone with searchers, and names builders');
+    assert.ok(said.includes('send via rpc.mevblocker.io/fullprivacy: execution reverted'), `the endpoint that did not take it is named, without its query: ${JSON.stringify(said)}`);
+    await wait();
+    assert.equal(sends.length, 2, 'not before twenty seconds');
+    miss = false; t += 21e3; await wait();
+    assert.equal(sends.length, 4, 'handed to both again, once');
+    assert.deepEqual(sends.slice(2).map(([u]) => u).sort(), BOTH);
+    assert.ok(sends.every(([, r]) => r === raw), 'the same signed bytes');
+    t += 21e3; await wait();
+    assert.equal(sends.length, 6, 'and again while it is unmined');
+    // past its time the nonce is taken back by a transfer of nothing, on an ordinary node: the run is offered to no one after that
+    t += 200e3; await wait();
+    const later = sends.slice(6);
+    assert.equal(later.length, 1, JSON.stringify(later.map(([u]) => u)));
+    assert.ok(!/flashbots|mevblocker/.test(later[0][0]) && later[0][1] !== raw, 'only the cancel went out');
+    t += 61e3; await wait();
+    assert.ok(sends.slice(6).every(([, r]) => r !== raw), 'the run is not offered again');
+    assert.equal(said.filter((m) => /^send via/.test(m)).length, 1, 'a refusal is said once, when the send is made');
   } finally { globalThis.fetch = real; }
 });
 await check('nothing else is served', async () => {

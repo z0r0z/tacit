@@ -37,11 +37,12 @@ const notes = [
   { asset: '0x' + ASSET, value: String(4n * T), nf: '0x04', txid: 'a3'.repeat(32), leafIndex: 3 },
 ];
 let log;
-function stub({ fee = 1000n, carrier = 'cc'.repeat(32) } = {}) {
+const RELAY = secret.poolWalletFor(new Uint8Array(32).fill(9), 'mainnet').addressString;   // the relay's own pool address: its info names it, and its quotes are paid to it
+function stub({ fee = 1000n, carrier = 'cc'.repeat(32), payTo = RELAY } = {}) {
   mem.clear();
   log = { built: [], posts: 0 };
-  client.relayInfo = async () => (fee == null ? null : { fees: { ['0x' + ASSET]: fee.toString() } });
-  client.quote = async () => ({ fee: fee.toString(), address: secret.poolWalletFor(new Uint8Array(32).fill(9), 'mainnet').addressString, bind: { txid: 'bb'.repeat(32), vout: 0 }, quoteId: 'q1' });
+  client.relayInfo = async () => (fee == null ? null : { address: RELAY, fees: { ['0x' + ASSET]: fee.toString() } });
+  client.quote = async () => ({ fee: fee.toString(), address: payTo, bind: { txid: 'bb'.repeat(32), vout: 0 }, quoteId: 'q1' });
   client.submit = async () => ({ id: 's1' });
   client.relayStatus = async () => ({ carrier });
   client.walletNotes = async () => notes;
@@ -62,7 +63,7 @@ const b = log.built[0];
 assert.deepEqual(b.inputs.map((n) => n.leafIndex), [1, 3], 'the two largest notes, the 5 and the 4');
 assert.equal(b.outputs.length, 2, 'one output to itself and the relay’s fee');
 assert.equal(b.outputs[0].address, pw.addressString); assert.equal(b.outputs[0].value, 9n * T - 1000n);
-assert.equal(b.outputs[1].value, 1000n);
+assert.equal(b.outputs[1].value, 1000n); assert.equal(b.outputs[1].address, RELAY, 'the fee goes to the address the relay’s info names');
 let v = secret.pendingView(notes, ASSET, pw);
 assert.deepEqual(v.live.map((n) => n.leafIndex), [0, 2], 'the joined notes are held as spent');
 assert.equal(v.settling, 9n * T - 1000n, 'the new note shows as settling');
@@ -73,6 +74,11 @@ stub();
 await assert.rejects(combine({}), /needs maxFee/);
 stub({ fee: 2000n });
 await assert.rejects(combine({ maxFee: 1000n }), (e) => e.feeMoved === 2000n);
+assert.equal(log.built.length, 0);
+
+// A quote that asks for the fee at another address than the relay's own is refused, before anything is proved.
+stub({ payTo: secret.poolWalletFor(new Uint8Array(32).fill(8), 'mainnet').addressString });
+await assert.rejects(combine({ maxFee: 1000n }), (e) => e.relayDeclined && /Nothing was sent/.test(e.message));
 assert.equal(log.built.length, 0);
 
 // From the Bitcoin address: the whole of both notes, no fee output.

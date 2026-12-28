@@ -1,7 +1,7 @@
 // The Pay pages' ETH, TAC and BTC tabs: a Tacit wallet opened on one of them is open on the next, with no second sign-in, for the length of the tab's session
 // (tab-key.js: the tab's own session storage, 30 minutes without use, never localStorage). ETH is /pay/eth/ and TAC and BTC are /pay/, so moving between them loads a page.
 //   a pasted key and a passkey open at once; an Ethereum wallet's key opens again with no signature while that wallet answers as the same account, and not when it has moved;
-//   Lock on a page lets the next one ask again; another tab never had it; thirty minutes without use lock the page and let the saved key go.
+//   Lock on a page lets the next one ask again, and locks the tab beside it; thirty minutes without use lock the page and let the saved key go.
 // Every request that leaves the machine is answered by a stand-in. The keys are made here and thrown away.
 //   PLAYWRIGHT=<path to playwright-core> node tests/pay-tab-session.mjs        (SHOTS=<dir> saves screenshots)
 
@@ -137,6 +137,12 @@ const asks = (page) => page.waitForSelector('#form #g-in', { timeout: 60000 });
 const gateSeen = (page) => page.evaluate(() => window.__gate);
 const stored = (page) => page.evaluate(() => sessionStorage.getItem('tacit-tab-key-v2') || sessionStorage.getItem('tacit-tab-key-v1'));
 
+// A key new to this browser is offered post-quantum notes once: the wallet sheet opens on its 24 words, over the tabs. It is put away here, as a person would.
+async function past24(page) {
+  await page.waitForSelector('#sheet-wallet[open] #w-pq-on', { timeout: 30000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#sheet-wallet')?.open, null, { timeout: 10000 });
+}
 // the three ways into a Tacit wallet that need no Ethereum wallet, on a page that shows its sign-in options
 async function pasteKey(page, key) {
   await asks(page);
@@ -144,18 +150,18 @@ async function pasteKey(page, key) {
   await page.locator('#form button[data-in="paste"]').click();
   await page.fill('#g-hex', key);
   await page.locator('#form button[data-in="key"]').click();
-  await opened(page);
+  await opened(page); await past24(page);
 }
 async function newPasskey(page) {
   await asks(page);
   await page.locator('#form summary', { hasText: 'Other ways to sign in' }).click();
   await page.locator('#form button[data-in="new"]').click();
-  await opened(page);
+  await opened(page); await past24(page);
 }
 async function ethWallet(page) {
   await asks(page);
   await page.locator('#form button[data-in="eth"]').click();
-  await opened(page);
+  await opened(page); await past24(page);
 }
 // a tab of the strip: ETH is /pay/eth/, TAC and BTC are /pay/ (BTC from TAC is the same page)
 async function tab(page, mode) {
@@ -245,19 +251,21 @@ await test('an Ethereum wallet that has moved to another account: the next page 
   assert.doesNotMatch(await chipText(page), /^tacit1/);
   await ctx.close();
 });
-await test('Lock on a page: the next page asks again; a tab of its own never had the key', async () => {
+await test('Lock on a page: the next page asks again, and so does the other tab that shared the wallet', async () => {
   const { ctx, page } = await open();
   await pasteKey(page, newKey());
   const other = await ctx.newPage();
   await other.goto(base + '/pay/#tac');
-  await asks(other);
-  assert.equal(await stored(other), null, 'a new tab has no session of this one');
-  await other.close();
+  await opened(other);
+  assert.equal(await chipText(other), await chipText(page), 'a tab opened beside it has the same wallet (tests/tab-share.mjs)');
   await tab(page, 'btc');
   await opened(page);
   await page.click('#wallet');
   await page.click('#w-lock');
   assert.equal(await stored(page), null, 'locking lets the saved key go');
+  await asks(other);
+  assert.equal(await stored(other), null, 'and the other tab is locked with it');
+  await other.close();
   await page.keyboard.press('Escape');
   await page.goto(base + '/pay/eth/');
   await asks(page);

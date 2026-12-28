@@ -6,8 +6,8 @@ import { TRACKER } from '/starfish/tracker-config.js?cb=bdc6b28d';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren, scanFrom,
-} from '/starfish/tracker-core.js?cb=e25034a1';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren, scanFrom, headlineOver,
+} from '/starfish/tracker-core.js?cb=bfbe0f35';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
 for (const u of ["/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -250,7 +250,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=6ef729ab'), import('/json-rpc.js?cb=e832415e')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=850bb93c'), import('/json-rpc.js?cb=e832415e')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
@@ -392,17 +392,29 @@ async function fromKept(state) {
   return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
 }
 
-// A first visit has nothing kept, and the reads wait until the tracker is near the screen: until then the page's "live" mark and its live strip (glyphs.js), which take
-// their figures from this element, said "soon" and "--" of a chain that is running. So the two figures they show first, the chain's height and when it last landed, are
-// read at once: one small eth_call through the same route, not the history. The first whole read replaces them.
+// The reads wait until the tracker is near the screen. Until then the page's "live" mark and its live strip (glyphs.js), which take their figures from this element,
+// would say "soon" and "--" of a chain that is running on a first visit, and on a later one the height and the last landing of the visit before (the kept picture),
+// hours old, for as long as the visitor stays above the tracker. So the two figures they show first, the chain's height and when it last landed, are read at once
+// and again every HEADLINE_MS while the page is shown: one small eth_call through the same route, not the history. Once the tracker is near, the whole read takes over.
+// A minute apart: blocks land many minutes apart, and each read seals a request on the main thread (about 50 to 100 ms measured), so it is kept off the page's
+// first moments where a kept picture already shows something (`whenIdle`), and is not sent more often than the figures can change by much.
+const HEADLINE_MS = 60000;
+const whenIdle = (f) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 600));
 async function headline() {
   const r = await reader();
   const res = await readAll(r, [SIG.height, SIG.lastLanded].map((sig) => ({ to: TRACKER.chain, data: callData(sig) })), 'latest');
-  if (drawn || !res[0].ok || !res[1].ok) return;
-  const height = asNumber(BigInt(res[0].data)), landed = asNumber(BigInt(res[1].data));
-  if (!height) return;
-  Object.assign(root.dataset, { height, landed: landed || '' });
+  if (armed || !res[0].ok || !res[1].ok) return;
+  const over = headlineOver(root.dataset, { height: asNumber(BigInt(res[0].data)), landed: asNumber(BigInt(res[1].data)) });
+  if (!over) return;
+  Object.assign(root.dataset, over);
   root.dispatchEvent(new Event('sf-view'));
+}
+let headlineTimer = null;
+function headlines(first) {      // (the first is read even in a tab opened behind another, as it always was; the later ones only while the page is shown)
+  clearTimeout(headlineTimer);
+  if (armed) return;
+  if (first === true || !document.hidden) headline().catch(() => {});
+  headlineTimer = setTimeout(headlines, HEADLINE_MS);
 }
 
 let timer = null, last = null, armed = false;
@@ -416,7 +428,7 @@ async function go() {
     schedule(TRACKER.pollMs * 2);
   }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && armed) schedule(500); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (armed) schedule(500); else if (headlineTimer) headlines(); });
 // ages ("12m ago") count on between reads: every element carrying the time it counts from (`data-since`, unix seconds) is redrawn each second
 function ages(scope) { const now = Math.floor(Date.now() / 1000); for (const e of scope.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago'; }
 function tick() { if (!document.hidden && root) ages(root); }
@@ -432,8 +444,8 @@ if (root) {
     // and the page's live strip shows the note count's place (glyphs.js)
     const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); })
       .then(() => root.classList.add('sft-near'));
-    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; with nothing kept, the headline figures are read (a moment later: a
-    // tracker that is already near reads everything, and needs no headline)
-    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } else if (!d) setTimeout(() => { if (!armed && !drawn) headline().catch(() => {}); }, 80); }, () => {}).then(() => near).finally(() => { armed = true; go(); });
+    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; kept or not, the headline figures are read (a moment later, and
+    // with a kept picture drawn once the page is idle: a tracker that is already near reads everything, and needs no headline) and read again while the tracker is out of sight
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => { if (drawn) whenIdle(() => headlines(true)); else setTimeout(() => headlines(true), 80); return near; }).finally(() => { armed = true; clearTimeout(headlineTimer); go(); });
   }
 }

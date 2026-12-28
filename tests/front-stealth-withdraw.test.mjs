@@ -3,7 +3,7 @@
 // is not proved ahead to the public address, and reaches chainClient().withdrawStealth with the text as typed.
 //
 // Before this branch the form did not refuse a st:eth: text (hxRcptKind gave '' and hxSendFit no warning) but showed nothing under the field,
-// quoted it as a payment on the chain, and had nothing that could pay it. The first test reads the code at the branch point to show that.
+// quoted it as a payment on the chain, and had nothing that could pay it. The first test runs a copy of the code at the branch point to show that.
 //
 // The functions are cut out of the page and run against stand-ins, as tests/front-tac-taproot-send.test.mjs does.
 //
@@ -11,7 +11,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { frontPage } from './lib/front-page.mjs';
 import { isMeta, parseMeta, moveMinimumWei, TAC_UNIT } from '../dapp/stealth-withdraw.js';
 
@@ -37,16 +37,61 @@ const ADDR = '0x' + 'ab'.repeat(20);
 const fitSrc = (src) => cut(src, 'const hxRcptKind = ', 'async function hxSendOutQuote(');
 const fitScope = (HX) => ({ HX, hxNamed: () => false, hxSendBtc: () => false, hxBtcX: () => false, hxSendOf: () => ['', 'TAC'], recipientOf: () => {}, SPXP: false });
 
+// The form's code at the branch point (7a50cb7 dapp/front/main.js), word for word: never run, only its text is read. It is kept here because a CI checkout holds the newest commit
+// alone, with no history to read it from; where the history is there, the first test checks this copy against it.
+const BEFORE = function () {
+const hxRcptKind = (r = HX.rcpt) => (/^0x[0-9a-fA-F]{40}$/.test(r) || hxNamed(r) ? 'eth' : /^(bc1[a-z0-9]{20,}|sp1[a-z0-9]{40,})$/i.test(r) || /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(r) ? 'btc' : '');
+function hxSendFit() {
+  const r = hxRcptKind();
+  if (r === 'btc' && HX.send === 'ctac') return 'TAC on the Tacit chain goes to a tacit1 or an 0x address. For a Bitcoin address, pay from the TAC page.';
+  if (r === 'eth' && hxSendBtc()) return `That is an Ethereum address. To pay it, choose ${SPXP ? 'private SPX or tETH' : 'tETH, TAC, cUSD or cBTC'}.`;
+  if (r === 'eth') { try { recipientOf(hxTo()); } catch (e) { return e.message; } }
+  if (r === 'btc' && (HX.send === 'tacb' || hxBtcX(HX.send))) return `${hxSendOf()[1]} on Bitcoin goes to a tacit1 address or a name. A Bitcoin address takes BTC.`;
+  if (r === 'btc' && HX.send !== 'btc') return 'That is a Bitcoin address. To pay it, choose BTC.';
+  return '';
+}
+function hxRcptChain(raw, full, show) {
+  if (/\.(eth|wei|gwei)$/i.test(raw)) {
+    hxRcT = setTimeout(async () => {
+      const my = hxRcSeq, r = await resolveToM(raw).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
+      if (my !== hxRcSeq) return;
+      if (lanes && await chainRecipient(lanes).then(() => true, () => false) && (HX.rcChain = { raw, to: r.address })) return my === hxRcSeq && show(false, html`${raw} → <span class="mono">${viewAddr(r.address, 10)}</span> · on the Tacit chain`);
+      const a = await nameAddrM(raw).catch(() => null);
+      if (my !== hxRcSeq) return;
+      if (!a) return show(true, html`${raw} has no Tacit address on the Tacit chain and no Ethereum address.`);
+      HX.rcName = { raw, name: a.name, address: a.address };
+      show(false, html`${a.name} → <span class="mono">${viewAddr(a.address, 8)}</span> · leaves the Tacit chain there as public TAC`);
+      hxRcptChanged(); hxQuote();
+    }, 450);
+    return;
+  }
+  if (!/^tacit1/i.test(raw)) { if (full) show(true, html`TAC on the Tacit chain goes to a tacit1 or an 0x address, or a name. Paste theirs.`); return; }
+  const lanes = tacitLanes(raw);
+  if (!lanes) { if (full) show(true, html`That Tacit address does not read. Copy it again, whole.`); return; }
+  if (tacitIsMine(lanes)) return show(true, html`That is your own Tacit address.`);
+  hxRcT = setTimeout(() => {
+    chainRecipient(lanes).then(() => show(false, html`<span class="mono">${viewAddr(raw, 10)}</span> · ID <b class="num">${addressId(raw)}</b> · on the Tacit chain`),
+      () => show(true, html`This Tacit address has not opened the Tacit chain yet. They open their Tacit wallet once, then it can be paid.`));
+  }, 450);
+}
+async function hxSendChainQuote(units) {
+  const out = hxRcptKind() === 'eth', held = chainHeld(), q = await chainQuote(out ? 'withdraw' : 'pay', units).catch(() => null), most = q?.most ?? held;
+}
+}.toString();
+
 await test('at the branch point a st:eth: text was not refused, but nothing under the field named it and it was quoted as a payment', async () => {
-  const old = execFileSync('git', ['show', '7a50cb7:dapp/front/main.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const fit = cut(BEFORE, 'const hxRcptKind = ', 'function hxRcptChain('), chain = cut(BEFORE, 'function hxRcptChain(', 'async function hxSendChainQuote('), out = "const out = hxRcptKind() === 'eth', held";
+  const git = spawnSync('git', ['show', '7a50cb7:dapp/front/main.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (git.status === 0) ok([fit, chain, out].every((x) => git.stdout.includes(x.trimEnd())) && !/withdrawStealth/.test(git.stdout), 'the copy kept here is not the code at 7a50cb7, or that code already knew withdrawStealth');
+  else console.log('  note: 7a50cb7 is not in this checkout, so the copy of its code kept here was not compared with it');
   const HX = { rcpt: META, send: 'ctac' };
-  const f = run(fitSrc(old), fitScope(HX), 'hxRcptKind, hxSendFit');
+  const f = run(fit, fitScope(HX), 'hxRcptKind, hxSendFit');
   ok(f.hxRcptKind() === '' && f.hxSendFit() === '', 'it was refused before');
   const shown = [];
-  const ch = run(cut(old, 'function hxRcptChain(', 'const HX_RECENT'), { HX, html, viewAddr: (a) => a, addressId: () => '', tacitLanes: () => null, tacitIsMine: () => false }, 'hxRcptChain');
+  const ch = run(chain, { HX, html, viewAddr: (a) => a, addressId: () => '', tacitLanes: () => null, tacitIsMine: () => false }, 'hxRcptChain');
   ch.hxRcptChain(META, false, (w, v) => shown.push([w, v.s]));
   ok(shown.length === 0, 'it showed a line before');
-  ok(/const out = hxRcptKind\(\) === 'eth', held/.test(old) && !/withdrawStealth/.test(old), 'the quote and the run already knew meta-addresses');
+  ok(BEFORE.includes(out) && /chainQuote\(out \? 'withdraw' : 'pay', units\)/.test(BEFORE), 'the quote already knew meta-addresses');
 });
 
 await test('a st:eth: meta-address is not refused, and the line under the field names a one-time address', async () => {

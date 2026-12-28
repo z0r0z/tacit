@@ -1029,7 +1029,7 @@ function createLane(host, opts0) {
     const WINDOW = 400;
     ordersJob = (async () => {
       try {
-        const r = await readTacOrders({ ethCall, window: WINDOW, chunk: 200 });
+        const r = await readTacOrders({ ethCall, window: WINDOW, chunk: 200, maker: me });
         if (S.destroyed) return;
         const me = (address() || '').toLowerCase();
         const mine = me ? r.rows.filter((o) => o.maker.toLowerCase() === me) : [];

@@ -36,6 +36,25 @@ export function peerBases(list) {
   return out;
 }
 
+/// Posts a spend to the node from this service itself (the Starfish relay bringing a swap's coin in for its owner, server/starfish-swap.mjs): as the proxy
+/// below forwards a page's, with `client` in the one header the node counts callers by, and handed on to the peers once the node has taken it.
+/// → (payload hex, client) => { status, body: the node's JSON answer or null }; null when no node is named.
+export function makeV2NodePoster({ url, env = {}, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 15_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
+  const base = String(url || '').trim().replace(/\/+$/, '');
+  if (!base) return null;
+  return async (payload, client) => {
+    const body = JSON.stringify({ payload });
+    const r = await fetchImpl(`${base}/spend`, {
+      method: 'POST', body, signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: 'application/json', 'content-type': 'application/json', [V2_CLIENT_HEADER]: client, ...(env.TACIT_NODE_PROXY_SECRET ? { 'x-tacit-proxy': env.TACIT_NODE_PROXY_SECRET } : {}) },
+    });
+    const answer = await r.json().catch(() => null);
+    // (what a peer says changes nothing, and the proxy's secret is never sent to one)
+    if (r.status >= 200 && r.status < 300) for (const peer of peers) fetchImpl(`${peer}/spend`, { method: 'POST', body, signal: AbortSignal.timeout(peerTimeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', [V2_CLIENT_HEADER]: client } }).then((x) => x.arrayBuffer(), () => {}).catch(() => {});
+    return { status: r.status, body: answer };
+  };
+}
+
 export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : prefix === '/tide' ? TIDE_NODE_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
   if (!base) return null;

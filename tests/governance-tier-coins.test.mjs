@@ -18,10 +18,14 @@ globalThis.confirm = () => false;
 if (!globalThis.crypto) globalThis.crypto = dom.window.crypto;
 globalThis.__TACIT_NO_INIT__ = true;
 localStorage.setItem('tacit-network-v1', 'mainnet');
-globalThis.fetch = async (input) => {
+const inOpen = [], routed = [];
+globalThis.fetch = async (input) => { const url = String(input?.url ?? input); inOpen.push(url); throw new Error('offline: ' + url); };
+// A weight proof is posted through the relay API's private-route fetch (dapp/private-route.js apiFetch), never the plain one: this stands in for it.
+globalThis.__tacitRelayFetch = async (input) => {
   const url = String(input?.url ?? input);
-  if (/\/governance\/proposal\/.*\/vote/.test(url)) return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-  throw new Error('offline: ' + url);
+  if (!/\/governance\/proposal\/.*\/vote/.test(url)) throw new Error('offline: ' + url);
+  routed.push(url);
+  return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 
 const { secp, sha256 } = await import('../dapp/vendor/tacit-deps.min.js');
@@ -82,6 +86,9 @@ const vote = async (g, tierTac) => { try { await g.votePrivate('ab'.repeat(32), 
   const r = await vote(g, 45341);
   ok(r.e && r.e.code === 'gov-short', `one TAC more than the coins hold is gov-short (${r.e?.code})`);
 }
+
+// four votes were reachable: each was posted once, through the private route, and none in the open
+ok(routed.length === 4 && !inOpen.some((u) => /\/governance\//.test(u)), `the ${routed.length} votes that went through were posted by the private route, none in the open`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

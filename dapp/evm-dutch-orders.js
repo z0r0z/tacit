@@ -9,7 +9,7 @@
 //
 // Placing goes through zRouter's `snwap` to the order adapter, exactly as a fixed order does (evm-limit-orders.js); the adapter checks the
 // listing it made against the terms it was given before it returns. Filling and cancelling are straight against the board.
-import { SWAPBOARD, ORDER_ADAPTER, ZROUTER, WETH, TAC_ERC20, ZERO_ADDR, PLACEMENT_WINDOW_SECS, classify, buildFill as buildSwapFill } from '/evm-limit-orders.js?cb=66fc3fbf';
+import { olderOwn, SWAPBOARD, ORDER_ADAPTER, ZROUTER, WETH, TAC_ERC20, ZERO_ADDR, PLACEMENT_WINDOW_SECS, classify, buildFill as buildSwapFill } from '/evm-limit-orders.js?cb=2ac64ba4';
 
 export const DUTCHBOARD = '0x000000a213b430D14Bae6062c176289B05e04489';
 export { TAC_ERC20, WETH, ZERO_ADDR, ZROUTER };
@@ -162,13 +162,16 @@ export function priceAt(l, t) {
 }
 
 // Every live TAC listing, newest first.
-export async function readDutchListings({ ethCall, board = DUTCHBOARD, window = 400, chunk = 100 }) {
+export async function readDutchListings({ ethCall, board = DUTCHBOARD, window = 400, chunk = 100, maker = null }) {
   const total = Number(BigInt(await ethCall(board, encNextId())));
   const lo = Math.max(0, total - window), ranges = [];
   for (let hi = total; hi > lo; hi -= chunk) ranges.push([Math.max(lo, hi - chunk), hi]);
   const parts = await Promise.all(ranges.map(async ([a, b]) => decListings(await ethCall(board, encGetListings(a, b)))));
   const rows = [];
-  for (const l of parts.flat()) { const kind = classifyDutch(l); if (kind) rows.push({ ...l, kind }); }
+  const me = String(maker || '').toLowerCase();
+  const older = !me ? [] : await olderOwn({ key: `${board}:${me}`, lo, chunk, own: (l) => String(l.seller).toLowerCase() === me && !!classifyDutch(l),
+    read: async (a, b) => decListings(await ethCall(board, encGetListings(a, b))) });
+  for (const l of [...parts.flat(), ...older]) { const kind = classifyDutch(l); if (kind) rows.push({ ...l, kind }); }
   rows.sort((x, y) => (x.id < y.id ? 1 : -1));
   return { rows, total, truncated: lo > 0 };
 }

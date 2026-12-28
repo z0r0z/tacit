@@ -136,13 +136,13 @@ export const FLOWS = {
     states: {
       open: 'open', sent: 'open', waiting: 'open', restarting: 'open', resending: 'open', stalled: 'open',
       held: 'held', reclaimable: 'held',
-      landed: 'end', refused: 'end', failed: 'end', superseded: 'end', notmade: 'end',
+      landed: 'end', refused: 'end', failed: 'end', superseded: 'end', notmade: 'end', returned: 'end', gone: 'end',
     },
     copies: [
       { kind: 'same', as: 'open', file: 'dapp/starfish/wallet/activity.js', name: 'OPEN' },      // (what counts as arriving or leaving)
       { kind: 'under', file: 'dapp/starfish/card.js', name: 'KEPT_ROWS' },
-      { kind: 'over', file: 'dapp/starfish/card.js', name: 'ENDED', not: { landed: 'its bar says Done', notmade: 'said calmly, in CALM' } },
-      { kind: 'words', file: 'dapp/starfish/card.js', name: 'CALM', not: { ...Object.fromEntries(['open', 'sent', 'waiting', 'landed'].map((s) => [s, 'its progress bar says it'])), ...Object.fromEntries(['refused', 'failed', 'superseded'].map((s) => [s, 'said in ENDED'])) } },
+      { kind: 'over', file: 'dapp/starfish/card.js', name: 'ENDED', not: { landed: 'its bar says Done', notmade: 'said calmly, in CALM', returned: 'said calmly, in CALM' } },
+      { kind: 'words', file: 'dapp/starfish/card.js', name: 'CALM', not: { ...Object.fromEntries(['open', 'sent', 'waiting', 'landed'].map((s) => [s, 'its progress bar says it'])), ...Object.fromEntries(['refused', 'failed', 'superseded', 'gone'].map((s) => [s, 'said in ENDED'])) } },
     ],
   },
   // ── the activity list ──

@@ -2171,11 +2171,13 @@ function lpRefusalText(e, message) {
   const hit = LP_ZAP_REFUSALS.find((x) => x.sel === sel || new RegExp(`\\b${x.name}\\b`).test(message));
   return hit ? hit.text : '';
 }
+const USER_REFUSED_LP = /\b(?:user (?:rejected|denied|declined|cancell?ed)|(?:rejected|denied|declined|cancell?ed) by (?:the )?user)\b/i;
+const WALLET_CANCELLED = /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i;
 // What a failed Ethereum send says, in plain words and never the wallet's own raw text (a JSON-RPC body, a node's URL, a storage slot).
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
 function sendFailureText(e, asset, kind = '') {
   const m = String(e?.shortMessage || e?.message || e || '');
-  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || WALLET_CANCELLED.test(m) || (kind === 'lp' && USER_REFUSED_LP.test(m))) return 'You cancelled the deposit in your wallet. No funds moved.';
   // a sentence the caller's own hook made for the reader (a wallet on the wrong network, no wallet connected) is theirs to say, not ours to replace
   if (e?.said && m.length <= 240 && /^[A-Z0-9][^{}<>[\]]*[.!?]$/.test(m) && !/0x[0-9a-f]{8,}|https?:/i.test(m)) return m;
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 && kind !== 'lp' ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
@@ -2188,17 +2190,29 @@ function sendFailureText(e, asset, kind = '') {
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
 }
 // After one of these the wallet may still send the deposit, or already has: the request timed out, the connection to the wallet dropped, or the node
-// had the transaction already. Anything else a wallet throws means it did not send.
+// had the transaction already. LP deposits also retain the proof on unknown provider failures.
 const MAY_HAVE_SENT = /timed? ?out|timeout|request expired|disconnect|connection (closed|lost|reset|interrupted|terminated)|socket|no response|failed to fetch|load failed|network ?(error|request failed)|failed to publish|publish payload|already known|not (yet )?(been )?mined|econn|offline/i;
-function mayHaveSent(e) {
+function mayHaveSent(e, kind) {
   if (e?.ambiguous) return true;
   if (e?.said || e?.lowFunds || [4001, 5000, 'ACTION_REJECTED'].includes(e?.code)) return false;
   const m = String(e?.shortMessage || e?.message || e || '');
+  if (kind === 'lp') {
+    // A generic provider error can follow a broadcast. Drop only on a specific refusal.
+    if (MAY_HAVE_SENT.test(m)) return true;
+    // Providers also cancel operations and reject requests. Only accept a bare
+    // cancellation phrase without a provider code, or an explicit user refusal.
+    if (USER_REFUSED_LP.test(m)) return false;
+    if (WALLET_CANCELLED.test(m)) {
+      const walletReply = /^(?:request (?:was )?rejected|transaction (?:was )?(?:cancell?ed|declined)|cancell?ed in your wallet)\.?$/i;
+      return e?.code != null || !walletReply.test(m.trim());
+    }
+    return !lpRefusalText(e, m) && !/insufficient funds|insufficient balance|execution reverted|intrinsic gas too low/i.test(m);
+  }
   return MAY_HAVE_SENT.test(m) && !/user (rejected|denied|cancel)|rejected the request|denied transaction|insufficient funds|revert|allowance|gas required|estimate ?gas/i.test(m);
 }
 // What a deposit's failed send leaves behind. Its saved spend goes only when nothing left the wallet: the copy is what takes a sent deposit back.
 function sendFailed(e, short, id, asset, kind = '') {
-  if (mayHaveSent(e)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
+  if (mayHaveSent(e, kind)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
   pendingDrop(short, id);
   throw said(sendFailureText(e, asset, kind), { dropped: true, droppedId: id, cause: e });
 }
@@ -3716,7 +3730,8 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
   // (`units`: what was typed, and `est`: what the page said would land, are for the page's own row. `tip`, `tipBack`: what the relay asked, when the swap was
   // made, to bring a coin in from its one-time address, the bought one and the one that left: what it asks later is held to these)
   const num = (k) => (/^\d+$/.test(String(options[k] ?? '')) ? { [k]: String(options[k]) } : {});
-  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack') };
+  // (`arrive`: the relay takes deposits prepared ahead for what the swap pays, and brings it in itself)
+  const meta = { v: 1, n, from, to, toBox, fromBox, bounty: String(bounty), relay: keeper ? String(keeper.relay).toLowerCase() : null, units: String(amount), ...num('est'), ...num('tip'), ...num('tipBack'), ...(keeper?.arrive ? { arrive: 1 } : {}) };
   const r = await exitAndCall(wallet, from, amount, {
     bounty, calls: [], outTokens: [], minOuts: [], to: toBox, refund: fromBox, canceller: keeper ? keeper.relay : undefined, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
     note: `${tokenName(from)} \u2192 ${tokenName(to)}`, room: 'tight', keep: { swap: meta },
@@ -3865,6 +3880,29 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash };
+}
+/// A deposit of box `index` of `asset` made ready and sent nowhere: the box's signed `complete` call and the proven spend that takes that deposit in, for whoever
+/// is to send it later (the swap relay, once a swap has paid the box: dapp/starfish/wallet/swap.js). It is completeBox up to the point where anything leaves:
+/// the box is not read, no node is told and no row is made. `options`: refund, tip (base units), tipTo, validUntil (unix seconds). → { data, payload, amount, lands }.
+async function prepareBox(wallet, index, asset, amount, options = {}) {
+  assertOpenForDeposits();
+  const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
+  if (value <= 0n || value >= 1n << 64n) throw new Error('Enter a positive amount.');
+  const refund = bytes(options.refund, 20), tip = BigInt(options.tip ?? 0), tipTo = bytes(options.tipTo, 20), validUntil = BigInt(options.validUntil);
+  const [feeQuote, chain] = await Promise.all([leaderRead(readV2Fee()), chainPool(id, 'deposit')]);
+  const terms = termsFor(id, chain.pool, chain.shares), f = feeEntry(feeQuote, id);
+  const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  const shares = terms.bought(value, depositRoomBps(id, chain));
+  if (shares <= fee) throw said(`The amount is too small for the ${assetValue(id, terms.paidOut(fee))} ${tokenName(id)} node fee.`);
+  checkFee(terms, id, fee, value, options);
+  const epoch = await boxEpoch(wallet, i, id, options.read);
+  let call = null;
+  const { spent } = await proveFitting(() => {
+    call = wallet.completeBox(i, terms, shares, value, fee, refund, tip, tipTo, validUntil, epoch);
+    return call.spent();
+  }, options);
+  saveCounters(wallet, wallet.shortAddress());
+  return { data: completeCall(id, call, spent, refund, tip, tipTo, validUntil), payload: hex(spent.payload()), amount: String(value), lands: String(terms.paidOut(shares - fee)) };
 }
 /// Sends box `index` of `asset`'s whole balance of `token` (default ETH) to `to`, which is named by the caller and signed by the box's owner.
 async function reclaimBox(wallet, index, asset, to, options = {}) {
@@ -4095,6 +4133,10 @@ function adapter(root) {
     swapScan: async (options = {}) => swapScan(await use(), options),
     swapRecover: async () => swapRecover(await use(), { tag: (n) => swapSealTag(rootBytes(root), sealChain(), lander, n), open: (n, data) => swapUnseal(rootBytes(root), sealChain(), lander, n, data) }),
     swapSlot: async (n) => swapSlotState(await use(), Number(n)),
+    // whether the pool still holds a deposit the relay made from a swap's one-time address (null when Ethereum cannot say)
+    swapDeposit: async ({ asset, shares, amount, body, refund }) => { await use(); return depositOnChain({ asset: word(asset), shares, amount, body, refund }); },
+    // sends one the pool will not take back to its one-time address, from the connected wallet (which pays the gas)
+    swapTakeBack: async ({ asset, shares, amount, body, refund }) => { await use(); return takeBackDeposit({ asset: word(asset), shares, amount, body, refund }); },
     swapMark: async (escrow, patch) => swapMark((await use()).shortAddress(), escrow, patch),
     swapBase: SWAP_BASE,
     reclaim: async (id) => reclaim(await use(), id),
@@ -4127,6 +4169,7 @@ function adapter(root) {
       return { asset: Number(asset), boxSignature: hex(call.signature()) };
     },
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
+    prepareBox: async (index, asset, amount, options = {}) => prepareBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },
     benchmark: async (asset = 1, amount = 1000000n) => {

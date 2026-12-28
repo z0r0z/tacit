@@ -1,0 +1,119 @@
+name: Dapp unit suites
+permissions:
+  contents: read
+
+# Every tests/*.test.mjs that no other workflow runs: the wallet, the swap, the pools, the bridges and the pages, read by Node without a browser. Until 2026-12-28
+# nothing ran them on a push, and about 25 had stopped passing unnoticed; behind one of them the pool's last resort for reading its events had been off for weeks.
+#
+# OFFLINE (tools/noweb.cjs), as js-suites.yml is and for its reason. A new suite is covered the moment it is added; one leaves only by being named in DAPP_SKIP in
+# tools/run-js-suites.mjs with a reason, and one that skips itself and checks nothing is not a pass.
+on:
+  push:
+    branches: [main]
+    paths: &read
+      - 'dapp/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'build/**'
+      - 'server/**'
+      - 'fastbridge-lp/**'
+      - 'fulfiller/**'
+      - 'tacit-leader/**'
+      - 'ceremony-phase1/**'
+      - 'ceremony-phase2/**'
+      - 'contracts/deployments/**'
+      - 'contracts/starfish/**'
+      - 'contracts/test/fixtures/**'
+      - 'contracts/sp1/confidential/fixtures/**'
+      - 'contracts/sp1/confidential/tacit-block/**'
+      - 'contracts/sp1/confidential/btc-pool-halo2/**'
+      - 'contracts/sp1/confidential/btc-pool-agg/common/**'
+      - 'contracts/sp1/confidential/btc-pool-zk-core/src/poseidon_constants.rs'
+      - 'package-lock.json'
+      - '.github/workflows/dapp-suites.yml'
+  pull_request:
+    branches: [main]
+    paths: *read
+  workflow_dispatch:
+
+# As in js-suites.yml: on main every commit gets its own verdict, on a pull request a later push cancels the earlier run.
+concurrency:
+  group: dapp-suites-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  suites:
+    name: Dapp unit suites (${{ matrix.part }}/8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      # (some suites start a bare anvil or call cast on this machine)
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        with:
+          version: v1.5.1 # the version contracts-ci.yml pins
+
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests
+          npm ci --ignore-scripts --no-audit --no-fund --prefix worker
+          npm ci --no-audit --no-fund --prefix worker-relay
+          npm ci --ignore-scripts --no-audit --no-fund --prefix fulfiller
+
+      # (two of the range proof suites take 21 minutes each here: the cap leaves them room)
+      - name: Run the suites
+        run: node tools/run-js-suites.mjs --dapp --offline --jobs 2 --timeout 2100 --shard ${{ matrix.part }}/8
+
+  # The suites that start the Tacit chain's node: the wallet, its sends and its withdrawals against the real program, with real proofs. The node is built as
+  # tacit-leader/Dockerfile builds it, and kept until its sources change.
+  chain:
+    name: Tacit chain suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: The built node, if its sources have not changed
+        id: node
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node
+          key: tacit-block-node-${{ runner.os }}-1.95-${{ hashFiles('contracts/sp1/confidential/tacit-block/**', 'contracts/sp1/confidential/btc-pool-halo2/**', 'contracts/sp1/confidential/btc-pool-agg/common/**', 'contracts/sp1/confidential/btc-pool-zk-core/src/poseidon_constants.rs') }}
+
+      - name: Build the node
+        if: steps.node.outputs.cache-hit != 'true'
+        working-directory: contracts/sp1/confidential/tacit-block/node
+        run: |
+          rustup toolchain install 1.95 --profile minimal
+          cargo +1.95 build --release --locked
+
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests
+          npm ci --ignore-scripts --no-audit --no-fund --prefix worker
+
+      # (one at a time: each picks its port from the same range)
+      - name: Run the suites
+        run: node tools/run-js-suites.mjs --chain --offline --jobs 1 --timeout 1500

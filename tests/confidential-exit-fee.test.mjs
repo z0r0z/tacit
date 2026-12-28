@@ -351,7 +351,12 @@ test('a node that does not answer is left out of the gas read; with two answers 
     const at = (g) => gasUx(g * GWEI).ux.quoteOpFee('cETH', 'unwrap');
     assert.equal(await run([15n, 16n, 50n, 15n, 15n], [2]), await at(15n), 'the wild node is down: four answer, the second highest of 16, 15, 15, 15 is 15');
     assert.equal(await run([15n, 16n, 50n, 15n, 15n], [2, 3, 4]), await at(16n), 'only two answer (15 and 16): the highest');
-    assert.equal(await run([15n, 16n, 50n, 15n, 15n], [0, 1, 2, 3, 4]), await at(20n), 'none of the five answers: the usual race over every node still finds a price (here 20 gwei, what the rest say)');
+    // The page's list is five nodes since 2026-11-29, so past them the race has the connected wallet's node, which it asks last.
+    const dark = (wallet) => { const u = gasUx(20n * GWEI); u.ref.down = new Set(u.ux.cfg.rpcs.map((x) => (typeof x === 'string' ? x : x.url))); if (wallet) u.ux.useWallet(() => wallet); return u.ux.quoteOpFee('cETH', 'unwrap'); };
+    const asked = [];
+    assert.equal(await dark({ request: async ({ method }) => { asked.push(method); return method === 'eth_gasPrice' ? '0x' + (20n * GWEI).toString(16) : '0x0'; } }), await at(20n), 'none of the nodes answers: the usual race still finds a price (here 20 gwei, what the wallet says)');
+    assert.ok(asked.includes('eth_gasPrice'), 'the wallet was asked for it');
+    assert.equal(await dark(null), 10000n, 'and with nothing at all to ask, the static floor (0.0001 ETH), never 0: the relay turns back a fee under its own floor before anything is spent');
   });
 });
 

@@ -9,7 +9,7 @@ const SCENARIO = process.env.FEE_SCENARIO;
 if (!SCENARIO) {
   let bad = 0;
   for (const s of ['backlog', 'one-block-above-one', 'blocks-unreadable', 'spike', 'sources-disagree', 'recommended-down']) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, FEE_SCENARIO: s }, encoding: 'utf8', timeout: 120000 });
+    const r = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, FEE_SCENARIO: s }, encoding: 'utf8', timeout: 120000 });
     process.stdout.write(r.stdout || '');
     if (r.status !== 0) { bad++; process.stdout.write(`  FAIL  scenario ${s} exited ${r.status}\n${r.stderr || ''}`); }
   }
@@ -23,7 +23,7 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.localStorage = dom.window.localStorage;
 globalThis.location = dom.window.location;
-globalThis.navigator = dom.window.navigator;
+Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true, writable: true });   // Node 21+ has a read-only navigator of its own
 globalThis.prompt = () => null;
 globalThis.alert = () => {};
 globalThis.confirm = () => false;

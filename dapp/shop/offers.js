@@ -99,8 +99,8 @@ export function floorBest(bids, { now, tac, sells }) {
 }
 // Every floor bid standing on one collection, best payment first within each currency: the buying side of its order book
 export const floorOffers = (bids, collection, { now, tac, sells }) => (bids || []).filter((b) => b.ids.length === 0 && lc(b.token) === lc(collection)).map((b) => shown(b, now, { tac, sells })).filter(Boolean).sort(byPays);
-// What a wallet has open: its own live bids (to cancel), newest first
-export const mineOpen = (bids, who, now) => (bids || []).filter((b) => b.isNFT && lc(b.bidder) === lc(who) && b.bidder !== ZERO && b.remaining > 0n && now < b.startTime + b.duration).sort((a, b) => (a.id < b.id ? 1 : -1));
+// What a wallet has open: its own bids not yet closed, newest first. An ended one stays here: the board keeps its escrow until the bidder cancels it (or someone sweeps it).
+export const mineOpen = (bids, who, now) => (bids || []).filter((b) => b.isNFT && lc(b.bidder) === lc(who) && b.bidder !== ZERO && b.remaining > 0n).sort((a, b) => (a.id < b.id ? 1 : -1));
 
 // ── making one ──
 // `tokenId` null: a floor bid (any card of the collection); otherwise that card. `eth`: paid in ETH (the board wraps it). Prices are in wei and whole units of 1e10, the ceiling

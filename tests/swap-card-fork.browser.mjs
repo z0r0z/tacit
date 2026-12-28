@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// The swap card, pressed in a browser, against an anvil fork of Ethereum mainnet. The page is the card's test harness (tests/swap-harness/);
+// every node the card asks is the fork, everything else off this machine is refused (so no solver is asked: the routes are the onchain ones),
+// and the wallet is a fresh account the fork signs for. Needs foundry's `anvil` and a mainnet RPC that serves state. Nothing leaves the fork.
+//
+//   node tests/swap-card-fork.browser.mjs          # FORK_RPC=<url>  PORT=8617  SHOTS=<dir>  PLAYWRIGHT=<path to playwright-core>
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { extname, join, normalize, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
+const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', 'dapp'), SH = join(HERE, 'swap-harness');
+const PORT = Number(process.env.PORT || 8617), NODE = `http://127.0.0.1:${PORT}`, SHOTS = process.env.SHOTS || '';
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const DAI = '0x6b175474e89094c44da98b954eedeac495271d0f', USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', ZROUTER = '0x000000000000fb114709235f1ccbffb925f600e4';
+
+const anvil = spawn('anvil', ['--fork-url', process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com', '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+const rpc = async (method, params = []) => {
+  const j = await (await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
+  if (j.error) throw new Error(`${method}: ${j.error.message}`);
+  return j.result;
+};
+for (let i = 0; ; i++) { try { await rpc('eth_blockNumber'); break; } catch (e) { if (i > 100) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 300)); } }
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const HARNESS = { '/swap/': join(SH, 'index.html'), '/swap/app.js': join(SH, 'app.js') };
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  let p = HARNESS[u.pathname] || normalize(join(ROOT, decodeURIComponent(u.pathname)));
+  if (!HARNESS[u.pathname] && !p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  if (existsSync(p) && statSync(p).isDirectory()) p = join(p, 'index.html');
+  if (!existsSync(p)) p = join(ROOT, 'index.html');
+  res.writeHead(200, { 'content-type': MIME[extname(p)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  res.end(readFileSync(p));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log('  ok -', m); } else { fail++; console.log('FAIL -', m); } };
+const word = (h) => h.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+const balanceOf = async (t, a) => BigInt(await rpc('eth_call', [{ to: t, data: '0x70a08231' + word(a) }, 'latest']));
+const allowance = async (t, a, s) => BigInt(await rpc('eth_call', [{ to: t, data: '0xdd62ed3e' + word(a) + word(s) }, 'latest']));
+
+const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+let nodeDown = false;
+async function account() {
+  const me = '0x' + randomBytes(20).toString('hex'), sent = [], signed = [];
+  await rpc('anvil_setBalance', [me, '0x' + (50n * 10n ** 18n).toString(16)]);
+  await rpc('anvil_impersonateAccount', [me]);
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 1100 } });
+  await ctx.route('**/*', async (r) => {
+    const q = r.request(), u = new URL(q.url());
+    if (u.origin === base) return r.continue();
+    const body = q.method() === 'POST' ? q.postData() || '' : '';
+    if (/"jsonrpc"/.test(body)) {
+      if (nodeDown) return r.fulfill({ status: 429, contentType: 'text/plain', body: 'slow down' });
+      // zQuoter's whole-market scan (an eth_call of 300M gas) reads far more slots than a fork can fetch one at a time in the card's 20 s:
+      // a public node that runs it natively answers it, at its own latest block. Everything else, and every execution, is the fork.
+      const req = [JSON.parse(body)].flat();
+      if (req.length === 1 && req[0].method === 'eth_call' && BigInt(req[0].params[0].gas || 0) >= 5n * 10n ** 7n) {
+        for (const url of [process.env.SCAN_RPC || 'https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com']) {
+          try {
+            const x = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...req[0], params: [req[0].params[0], 'latest'] }) })).text();
+            if (!/"error"/.test(x)) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: x });
+          } catch { }
+        }
+        return r.fulfill({ status: 502, body: 'no scan node answered' });
+      }
+      const t0 = Date.now();
+      const a = await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await a.text().then((x) => { if (process.env.DEBUG) { const j = JSON.parse(body), y = JSON.parse(x); console.log('rpc', Date.now() - t0, [j].flat().map((c) => c.method + ' ' + (c.params?.[0]?.to || '') + ' ' + String(c.params?.[0]?.data || '').slice(0, 10)).join(','), [y].flat().find((c) => c.error)?.error?.message?.slice(0, 90) || ''); } return x; }) });
+    }
+    return r.abort();
+  });
+  await ctx.exposeFunction('__wallet', async (method, params) => {
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [me];
+    if (method === 'eth_chainId') return '0x1';
+    if (/^wallet_/.test(method)) return null;
+    if (/sign/i.test(method)) { signed.push(method); throw new Error('this wallet does not support typed signatures'); }
+    if (method === 'eth_sendTransaction') { sent.push(params[0]); return rpc(method, [{ ...params[0], gas: '0x2dc6c0' }]); }
+    return rpc(method, params);
+  });
+  // these are the public swaps: the card's saved choice, as a press on its own switch leaves it
+  await ctx.addInitScript(() => localStorage.setItem('tacit-swap-hop', 'public'));
+  await ctx.addInitScript(() => { window.ethereum = { isMetaMask: true, request: ({ method, params }) => window.__wallet(method, params || []), on() {}, removeListener() {} }; });
+  const page = await ctx.newPage();
+  page.errs = [];
+  page.on('pageerror', (e) => page.errs.push(String(e.message || e).slice(0, 200)));
+  return { me, sent, signed, ctx, page };
+}
+
+const shot = async (page, name) => { if (SHOTS) await page.locator('#sw').screenshot({ path: join(SHOTS, `${name}.png`) }).catch(() => {}); };
+const card = (page) => page.$eval('#sw', (e) => e.innerText.replace(/\s+/g, ' '));
+const goText = (page) => page.$eval('#go', (e) => e.textContent.trim());
+async function open(page, url) {
+  await page.goto(base + url, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#sw #amt', { timeout: 60000 });
+}
+async function connectAndQuote(page) {
+  for (let i = 0; i < 240; i++) {
+    const t = await goText(page);
+    if (/^Connect/.test(t)) { await page.click('#go'); await page.waitForTimeout(800); const pick = page.getByText('MetaMask').first(); if (await pick.isVisible().catch(() => false)) await pick.click(); }
+    else if (t === 'Try again') await page.click('#go');      // (a cold fork reads slowly: the first quote can pass the card's own limit)
+    else if (/^(Swap|Buy|Sell)\b/.test(t) && !(await page.$eval('#go', (e) => e.disabled))) return t;
+    await page.waitForTimeout(1000);
+  }
+  throw new Error(`no quote: button "${await goText(page)}" · ${(await card(page)).slice(0, 300)}`);
+}
+// the least the card says it will accept, in the get coin's units
+async function shownMin(page, dec) {
+  const m = /At least ([\d,]+(?:\.\d+)?)/.exec(await card(page));
+  if (!m) return null;
+  const [i, f = ''] = m[1].replace(/,/g, '').split('.');
+  return BigInt(i) * 10n ** BigInt(dec) + BigInt((f + '0'.repeat(dec)).slice(0, dec));
+}
+async function press(page) {
+  await page.click('#go');
+  await page.waitForFunction(() => /Done|did not|Nothing (was|else)|nothing was|failed|moved|could not|not enough/.test(document.querySelector('#q')?.textContent || ''), null, { timeout: 120000 });
+  return page.$eval('#q', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+}
+
+try {
+  const a = await account(), { page, me } = a;
+
+  console.log('ETH to DAI');
+  await open(page, '/swap/?from=ETH&to=DAI&amt=1');
+  await connectAndQuote(page);
+  const min1 = await shownMin(page, 18);
+  const said1 = await press(page);
+  const dai = await balanceOf(DAI, me);
+  ok(/Done/.test(said1) && min1 > 0n && dai >= min1, `1 ETH paid ${Number(dai) / 1e18} DAI, at least the ${Number(min1) / 1e18} shown (${said1.slice(0, 80)})`);
+  await shot(page, 'eth-dai');
+
+  console.log('DAI to TAC: an exact approval, never DAI’s unlimited permit');
+  await open(page, '/swap/?from=DAI&to=TAC&amt=500');
+  await connectAndQuote(page);
+  const min2 = await shownMin(page, 18), sentBefore = a.sent.length;
+  const said2 = await press(page);
+  const tac = await balanceOf(TAC, me), left = await allowance(DAI, me, ZROUTER);
+  const approvals = a.sent.slice(sentBefore).filter((t) => t.data.startsWith('0x095ea7b3'));
+  ok(/Done/.test(said2) && tac >= min2, `500 DAI paid ${Number(tac) / 1e18} TAC (${said2.slice(0, 80)})`);
+  ok(a.signed.length === 0, 'no signature was asked for');
+  const E18 = 10n ** 18n, amount = approvals.length === 1 ? BigInt('0x' + approvals[0].data.slice(74)) : 0n;
+  // (this route buys an exact amount of WETH with at most `amount` of DAI: the approval is that limit, and what the hop did not need stays allowed)
+  ok(amount > 0n && amount <= 500n * E18, `the one approval is bounded by the 500 typed (${Number(amount) / 1e18} DAI)`);
+  ok(left < amount / 50n, `what stays allowed is the unused margin only (${Number(left) / 1e18} DAI)`);
+
+  console.log('a node that fails a background refresh');
+  await open(page, '/swap/?from=ETH&to=DAI&amt=1');
+  await connectAndQuote(page);
+  const out0 = await page.$eval('#out', (e) => e.textContent).catch(() => '');
+  nodeDown = true;
+  await page.waitForTimeout(75000);
+  const t = await card(page);
+  ok(!/429|answered|Try again/.test(t) && /^(Swap|Buy|Sell)\b/.test(await goText(page)) && !(await page.$eval('#go', (e) => e.disabled)), `after 75 s of refusals the quote and its button stand (${await goText(page)})`);
+  ok(out0 && (await page.$eval('#out', (e) => e.textContent)) === out0, 'and the figure is the one that was read');
+  nodeDown = false;
+
+  console.log('a long figure fits, a zero is not shown');
+  await open(page, '/swap/?from=ETH&to=TAC&amt=12');
+  await page.waitForFunction(() => /\d{4}/.test((document.querySelector('#out')?.textContent || '').replace(/,/g, '')), null, { timeout: 180000 });
+  const fit = await page.$eval('#out', (e) => ({ text: e.textContent, over: e.scrollWidth - e.clientWidth }));
+  ok(fit.over <= 1, `${fit.text} is shown whole (${fit.over}px over)`);
+  await page.fill('#amt', '');
+  await page.waitForTimeout(800);
+  ok(!/\$0\b|Balance 0\b/.test(await card(page)), 'an empty card shows no zero figure');
+  await page.fill('#amt', '1,000');
+  await page.waitForTimeout(800);
+  ok(/plain number/.test(await goText(page)), `"1,000" says how to write it (${await goText(page)})`);
+  await shot(page, 'empty');
+
+  console.log('a price that dips a little between the quote and the press');
+  await open(page, '/swap/?from=ETH&to=TAC&amt=1');
+  await connectAndQuote(page);
+  await press(page);
+  // the second account gets its TAC first, so that all it does after the quote is sell
+  const b = await account();
+  await open(b.page, '/swap/?from=ETH&to=TAC&amt=1');
+  await connectAndQuote(b.page);
+  await press(b.page);
+  await open(b.page, '/swap/?from=TAC&to=ETH&amt=110');
+  await connectAndQuote(b.page);
+  await open(page, '/swap/?from=TAC&to=USDC&amt=200');
+  await connectAndQuote(page);
+  const min3 = await shownMin(page, 6), had = await balanceOf(USDC, me);
+  const tacBefore = await balanceOf(TAC, b.me);
+  await press(b.page);
+  ok(await balanceOf(TAC, b.me) < tacBefore, 'the second account sold into the pool the quote reads');
+  const said3 = await press(page);
+  const got = (await balanceOf(USDC, me)) - had, shownOut = (min3 * 1000n) / 995n;
+  ok(got < shownOut, `the price did dip: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted`);
+  ok(/Done/.test(said3) && got >= min3, `it swapped for ${Number(got) / 1e6} USDC, at least the ${Number(min3) / 1e6} shown before the dip (${said3.slice(0, 120)})`);
+  await shot(page, 'dip');
+
+  ok(!page.errs.length && !b.page.errs.length, `no page errors ${[...page.errs, ...b.page.errs].join(' | ')}`);
+} catch (e) { fail++; console.log('FAIL -', e.message.slice(0, 600)); }
+finally { await browser.close(); server.close(); anvil.kill(); }
+console.log(`\n${pass} passed, ${fail} failed.`);
+process.exit(fail ? 1 : 0);

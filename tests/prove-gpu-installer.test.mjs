@@ -25,6 +25,8 @@ function smiShim(cards) {
   return `case "$*" in *index,memory.total*) printf '${list}\\n' ;; ${ccs} *memory.used*) echo 10 ;; *) echo ok ;; esac`;
 }
 
+// ldconfig on a machine with the CUDA runtime: one without it (GitHub's, for one) stops before the download
+const CUDA_THERE = 'echo "  libcudart.so.12 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libcudart.so.12"';
 function world({ mem, cc = '8.9', cards = null }) {
   const dir = mkdtempSync(join(tmpdir(), 'prove-gpu-'));
   const bin = join(dir, 'bin');
@@ -32,7 +34,7 @@ function world({ mem, cc = '8.9', cards = null }) {
   const shim = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   shim('uname', 'case "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac');
   shim('ldd', 'echo "ldd (Ubuntu GLIBC 2.35-0ubuntu3.8) 2.35"');
-  shim('ldconfig', 'exit 1');
+  shim('ldconfig', CUDA_THERE);
   shim('nvidia-smi', smiShim(cards || [{ mem, cc }]));
   // the node's installer comes from a file; anything else would be the network, which this test never reaches
   shim('curl', 'case "$*" in *file://*) exec /usr/bin/curl "$@" ;; *) echo "curl: no network here: $*" >&2; exit 22 ;; esac');
@@ -206,7 +208,7 @@ async function releaseWorld({ mem, cc = '8.6', cards = null, serverBytes = null 
   const shim = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   shim('uname', 'case "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac');
   shim('ldd', 'echo "ldd (Ubuntu GLIBC 2.35-0ubuntu3.8) 2.35"');
-  shim('ldconfig', 'exit 1');
+  shim('ldconfig', CUDA_THERE);
   shim('nvidia-smi', smiShim(cards || [{ mem, cc }]));
   shim('sha256sum', 'exec shasum -a 256 "$@"');
   shim('setsid', 'exec "$@"');

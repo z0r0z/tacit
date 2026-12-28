@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A small phone/desktop smoke check for the gated TacitBlocks v2 surface.
+// A small phone/desktop smoke check for the Starfish wallet's card (/starfish/wallet/).
 // Run with: PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/starfish-ui-browser.mjs
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -30,16 +30,16 @@ try {
     });
     const page = await ctx.newPage(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
-    await page.goto(`http://127.0.0.1:${PORT}/?v2=1`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#hx .v2-shell', { timeout: 30000 });
-    assert.equal(await page.$eval('#hx .v2-head h2', (e) => e.textContent), 'New ETH goes here.');
-    assert.equal(await page.$eval('#hx .v2-mode', (e) => e.textContent.replace(/\s+/g, ' ').trim()), 'ShieldSendMove in');
-    await page.click('#hx [data-v2-mode="send"]');
+    await page.goto(`http://127.0.0.1:${PORT}/starfish/wallet/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#card .v2-shell', { timeout: 30000 });
+    assert.equal(await page.$eval('#card .v2-head h2', (e) => e.textContent), 'Starfish beta');
+    assert.equal(await page.$eval('#card .v2-mode', (e) => e.textContent.replace(/\s+/g, ' ').trim()), 'DepositSend or withdraw');
+    await page.click('#card [data-v2-mode="send"]');
     await page.fill('#v2-recipient', `tacit2:${'ab'.repeat(32)}`);
-    assert.match(await page.$eval('#v2-recipient-note', (e) => e.textContent), /Fetch and check/);
+    assert.match(await page.$eval('#v2-recipient-note', (e) => e.textContent), /Sends privately, after checking the whole address/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
     // the main button, signed out: it opens the sign-in and throws nothing
-    await page.click('#hx [data-v2-go]');
+    await page.click('#card [data-v2-go]');
     await page.waitForTimeout(300);
     assert.equal(errors.length, 0, `${phone ? 'phone' : 'desktop'} page errors: ${errors.join(' | ')}`);
     await ctx.close();
