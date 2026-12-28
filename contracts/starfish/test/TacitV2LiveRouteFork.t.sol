@@ -298,7 +298,7 @@ contract TacitV2LiveRouteForkTest is Test {
 
     /// Every other shape of intent is refused before anything moves: a runner could otherwise take a swap with no floor.
     function test_onlyTheOneShapeRuns() public {
-        for (uint256 k; k < 8; ++k) {
+        for (uint256 k; k < 12; ++k) {
             Intent memory i = _intent(A_DAI, USDC, 1000e18, 1e18, 500e6, relay);
             if (k == 0) {
                 i.outTokens = new address[](0);
@@ -315,6 +315,10 @@ contract TacitV2LiveRouteForkTest is Test {
             }
             if (k == 6) i.calls[0].target = SWAP_ROUTER02;
             if (k == 7) i.calls[0].data = abi.encodeWithSignature("CALLS()"); // comes to the helper, swaps nothing
+            if (k == 8) i.calls[0].push = true;
+            if (k == 9) i.calls[0].amount -= 1;
+            if (k == 10) i.calls[0].token = USDC;
+            if (k == 11) i.calls[0].value = 1;
             address escrow = _landed(i);
             vm.prank(relay);
             vm.expectRevert();

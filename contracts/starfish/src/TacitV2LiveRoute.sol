@@ -5,7 +5,7 @@ import {LibClone} from "solady/utils/LibClone.sol";
 import {LibTransient} from "solady/utils/LibTransient.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
-import {Intent} from "./TacitV2Calls.sol";
+import {Intent, Call} from "./TacitV2Calls.sol";
 
 interface ILiveRouteCalls {
     function CORE() external view returns (address);
@@ -32,7 +32,8 @@ interface ILiveRouteCore {
 ///         take that margin (zero: anyone may). If the named runner does not run it, the intent's refund after its deadline is as ever.
 ///
 ///         A route runs from an executor of its own, a clone made for that escrow and never used again, holding only the coin being
-///         swapped: whatever allowance or right a route leaves behind is on an address nothing will ever pass through again. This contract
+///         swapped: whatever allowance or right a route leaves behind is on an address nothing will ever pass through again, and
+///         so is anything of a third coin that a route leaves there. This contract
 ///         itself approves no one. It has no owner and holds nothing between transactions; anything sent to it otherwise is anyone's to
 ///         take.
 contract TacitV2LiveRoute is ReentrancyGuardTransient {
@@ -92,6 +93,7 @@ contract TacitV2LiveRoute is ReentrancyGuardTransient {
                 || intent.minOuts.length != 1 || intent.minOuts[0] == 0 || intent.outTokens[0] == tokenIn
                 || intent.to == address(this) || intent.refund == address(this)
         ) revert BadIntent();
+        _checkCall(intent.calls[0], tokenIn, intent.amount - intent.bounty);
         LibTransient.tAddress(BOX).set(CALLS.escrowOf(intent));
         LibTransient.tAddress(RUNNER).set(msg.sender);
         LibTransient.tAddress(TOKEN_IN).set(tokenIn);
@@ -135,6 +137,14 @@ contract TacitV2LiveRoute is ReentrancyGuardTransient {
             LibTransient.tBytes(DATA).get(),
             msg.sender
         );
+    }
+
+    /// The one call brings exactly what is swapped, and nothing else: a second coin pushed with it would be left here for anyone to take.
+    function _checkCall(Call calldata c, address tokenIn, uint256 amountIn) private pure {
+        bool ok = tokenIn == address(0)
+            ? c.token == address(0) && c.amount == 0 && c.value == amountIn
+            : c.token == tokenIn && c.amount == amountIn && c.value == 0;
+        if (!ok || c.push) revert BadIntent();
     }
 
     function _send(address token, address to, uint256 amount) private {
