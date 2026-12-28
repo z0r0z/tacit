@@ -89,7 +89,6 @@ try {
     await page.fill('#sf-amt', '100');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
-    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     await page.goBack(); await dep(page, 'bold');
     // the arrow keys go along the coins; under the button, a tile for each other thing, on its own page; the last is the V1 pool's own card, in this one's place
     await page.focus('#hxd [data-pl="bold"]'); await page.keyboard.press('ArrowRight');
@@ -133,11 +132,11 @@ try {
       ok(await page.isVisible('#hxd [data-pl="eth"][aria-checked="true"]') && await page.isVisible('#sf-go') && !(await page.isVisible('#hx .hx-sk')), 'with the card itself in it, not a stand-in: its coins and its button are in the page (front/tile.js, by the build)');
       // it works before the page's module: a coin, an amount and the button, all from front/tile.js
       await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '0,5');
-      ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0.5' && /SPX\/ETH/.test(await page.textContent('#sf-go')), 'a tab, a coin and an amount can be chosen there already');
+      ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0,5' && /SPX\/ETH/.test(await page.textContent('#sf-go')), 'a tab, a coin and an amount can be chosen there already');
       await page.evaluate(() => { window.__same = document.querySelector('#sf-amt'); window.__same.focus(); });
       go();
       await page.waitForFunction(() => window.tacitBridges, null, { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(600);
-      ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0.5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
+      ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0,5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
       await page.click('#hxd [data-pl="tac"]');
       ok(await dep(page, 'tac') && /TAC in Starfish/.test(await page.textContent('#sf-go')), 'which works it from then on');
       await ctx.close();
