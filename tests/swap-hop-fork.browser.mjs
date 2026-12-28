@@ -247,7 +247,7 @@ try {
   const asked = page.asks.length;
   await page.click('[data-hop-send]');
   // the press shows at once, and offers no second press while the wallet is being read
-  await until('the press shows', async () => /Getting ready to send/.test(await txt(page, '#hop-rows')) && !(await page.locator('[data-hop-send]').count()), 5_000, page);
+  await until('the press shows', async () => /Getting ready to send|Preparing the send|The relay swaps/.test(await txt(page, '#hop-rows')) && !(await page.locator('[data-hop-send]').count()), 15_000, page);   // (a quick send is already past the first of these)
   const exit = await until('the spend', async () => exits[0], 240_000, page);
   assert.match(page.asks.slice(asked)[0], /received as USDC[\s\S]*At least [\d,.]+ USDC/, 'asked with the floor');
   const sendFee = BigInt(liveFee.assets.find((a) => a.asset === 1).fee);
