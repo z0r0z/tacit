@@ -198,6 +198,12 @@ try {
   // a link from before (and the stored default) asked for a private swap of a coin V1 does not hold: it must stay an ordinary swap, never a shield into V1
   await until('connected', async () => { if (/Connect/.test(await txt(page, '#hx-swap #go'))) { await page.click('#hx-swap #go').catch(() => {}); await pause(2500); return false; } return true; }, 120_000, page);
   await until('the hop is offered', () => page.locator('#hop-on').isVisible(), 90_000, page);
+  for (const side of ['pay', 'get']) {
+    await page.click(`#hx-swap #${side}-coin`);
+    await until(`the ${side} picker`, async () => (await page.locator('#pk .pk-r').count()) > 3, 30_000, page);
+    assert.equal(await page.locator('#pk [data-kind=private]').count(), 0, `the ${side} picker offers no private balance`);
+    await page.click('#pk .pk-x');
+  }
   await shot(page, '0-off');
   await page.click('#hop-on');
   await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
