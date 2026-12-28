@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -1128,6 +1128,12 @@ await check('the relay brings nothing in for one', async () => {
   const w = world(), d = w.desk({ env: liveEnv, routes: quoting([]) });
   const job = await d.submit({ intent: liveIntent(w) }, 'a');
   await refuses(d.arrive({ escrow: job.escrow, data: completion(w, { amount: 10n ** 18n }), payload: spendOf(10n ** 18n) }, 'a'), 409);
+});
+
+await check('the relay and the page name the same helper', async () => {
+  const cfg = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2.js', import.meta.url), 'utf8').toLowerCase();
+  assert.match(LIVE_ROUTE, /^0x[0-9a-f]{40}$/);
+  assert.ok(cfg.includes(`liveroute: '${LIVE_ROUTE}'`));
 });
 
 console.log(`${n} checks passed`);

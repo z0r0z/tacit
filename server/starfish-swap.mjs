@@ -62,7 +62,7 @@ export const SWAP_CARRIED = [
 const UNIT = 10n ** 10n;
 // a run along a route chosen then: the escrow, the helper and an aggregator's swap (0.4 to 1.2 million gas measured on a fork for the route alone)
 // the helper that runs a route chosen at run time (contracts/starfish/src/TacitV2LiveRoute.sol); STARFISH_LIVE_ROUTE overrides it
-export const LIVE_ROUTE = '';
+export const LIVE_ROUTE = '0xfd102df505c2fb0c2a4f3232dd434d5976ec0c58';
 export const LIVE_GAS = 1_300_000n;
 const MAX_LIVE_GAS = 2_500_000n;
 const LIVE_SLIP_BPS = 50;            // what a route's own minimum allows under its quote (the intent's floor holds besides)

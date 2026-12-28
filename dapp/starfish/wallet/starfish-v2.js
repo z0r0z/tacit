@@ -47,6 +47,8 @@ export const V2_DEPLOYMENTS = Object.freeze({
     quoter: '0x000000bd2DB80567c23E353ca95a251c573cBf9B',
     boxes: '0x0000000000004a589ba6e2eda4b4f4909bba600c',
     calls: '0x000000000001d6c63b3b5a3013ab50215c407afb',
+    // runs a route chosen when the swap runs (TacitV2LiveRoute, source verified): without it "Receive as" offers no other token
+    liveRoute: '0xfd102df505c2fb0c2a4f3232dd434d5976ec0c58',
     ziren: '0x0000000000005e0ddc8e5d477bcda62e21b5f1fc',
     sp1: '0x000000000000d3a9d3c6ca12d444d32e4e42681b',
     praxis: '0x000000000000fa120efbce808fb2e21a1fba21f6',

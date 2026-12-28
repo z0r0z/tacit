@@ -10,7 +10,7 @@
 // the swap starts: each is the box's signed `complete` call and its proven spend, for one amount around the quote, and one more for the coin that left. The
 // relay sends the one that fits once the swap has run. When the coin arrives the runner leaves it to the relay for a few minutes, and brings it in itself
 // when the relay has not.
-import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=39e6429c';
+import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=782064b4';
 import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
 
 export const SWAP_COINS = Object.freeze([1, 3, 4]);
@@ -29,6 +29,13 @@ export async function swapQuote(from, to) {
   try { r = await relayFetch(`/starfish-move/swap-quote-${Number(from)}-${Number(to)}`); j = await r.json(); } catch { throw said('The swap relay is not answering right now. Try again in a minute. Nothing was sent.'); }
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.bounty))) throw said('The swap relay is not taking swaps right now. Try again in a little while. Nothing was sent.');
   return { relay: lc(j.relay), bounty: BigInt(j.bounty), arrive: j.arrive === true };
+}
+/// The relay's terms for a swap out to another token: what it asks to run it, and the helper it runs it through.
+export async function swapQuoteAny(from) {
+  let r, j;
+  try { r = await relayFetch(`/starfish-move/swap-quote-any-${Number(from)}`); j = await r.json(); } catch { throw said('The swap relay is not answering right now. Try again in a minute. Nothing was sent.'); }
+  if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.bounty))) throw said('The swap relay is not taking swaps to other tokens right now. Try again in a little while. Nothing was sent.');
+  return { relay: lc(j.relay), bounty: BigInt(j.bounty), helper: lc(j.helper) };
 }
 /// Hands a swap's intent to the relay, with its owner's sealed copy (`seal`: { tag, data }, the wallet's `swapSeal`): the relay runs the intent and publishes only the
 /// sealed copy, which the owner's keys alone open. The wallet calls it once the exit is proven and before it is sent: a refusal throws, and the wallet then sends nothing.

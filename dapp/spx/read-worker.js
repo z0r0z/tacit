@@ -9,7 +9,7 @@
 //
 // In: { id, chain: 'starfish' | 'tide', root }. Out: { id, ok: true, rows } or { id, ok: false, error }. A row: { asset, units, coming } in the chain's value units (8 places)
 // as decimal strings; a Tide Pool slot that is liquidity has `eth` too, the ether side of its LP in wei (null: it could not be read).
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=850bb93c';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=47fd53a9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];   // as starfish/card.js

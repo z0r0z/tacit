@@ -16,7 +16,7 @@
 // a node, a stand-in that asks the live node to check each prepared spend (`POST /forced`: the proof is verified and the deposit it takes in is named, and nothing
 // is queued), so what the relay would post is what the node reads.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/starfish-swap-fork.browser.mjs
-//   ONLY=swap | phone | wsteth | back | lost | away   runs one section
+//   ONLY=swap | phone | wsteth | back | lost | away | any   runs one section (`any` needs `forge build` in contracts/starfish first)
 // Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -37,12 +37,13 @@ const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', SWAP_ROUTER02 = '0x68
 // anvil's published development keys
 const USER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', USER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+const USER2 = '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc';   // another published development account: it deploys the helper
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const ok = (m) => console.log(`ok - ${m}`);
 // the card's own import of the wallet (the same URL gives the same module, so its test hooks reach the wallet the card uses)
 const WALLET_URL = /['"](\/starfish\/wallet\/starfish-v2-wallet\.js\?cb=[0-9a-f]{8})['"]/.exec(readFileSync(join(DAPP, 'starfish/card.js'), 'utf8'))[1];
 
-const anvil = spawn('anvil', ['--fork-url', process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com', '--port', String(ANVIL), '--chain-id', '1', '--silent', '--no-storage-caching', '--auto-impersonate', '--retries', '10'], { stdio: 'ignore' });
+const anvil = spawn('anvil', ['--fork-url', process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com', '--port', String(ANVIL), '--chain-id', '1', '--silent', '--no-storage-caching', '--auto-impersonate', '--hardfork', 'osaka', '--retries', '10'], { stdio: 'ignore' });
 const RPC = `http://127.0.0.1:${ANVIL}`;
 async function rpc(method, params = []) {
   const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
@@ -68,6 +69,8 @@ const txsOf = async (from, afterBlock) => {
   return out;
 };
 
+// the helper that takes a route chosen at run time, deployed on the fork by section `any` and named to the page in the config it loads
+let helper = '';
 let relay = null, skew = 0;   // skew: how far the fork's clock was moved on (the section where a swap's time runs out); the relay and the page follow it
 const nodePosts = [], relayPosts = [], exits = [];
 let liveFee = null, liveState = null;
@@ -84,6 +87,7 @@ const server = http.createServer((req, res) => {
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!existsSync(file)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  if (helper && file.endsWith('/starfish/wallet/starfish-v2.js')) return res.end(readFileSync(file, 'utf8').replace(/liveRoute: '[^']*'/, `liveRoute: '${helper}'`));
   res.end(readFileSync(file));
 }).listen(PORT);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -313,6 +317,15 @@ try {
   const clock = () => Date.now() + skew;
   relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   assert.ok(relay.swaps, 'the relay runs swaps');
+  if (!ONLY || ONLY === 'any') {
+    const art = JSON.parse(readFileSync(new URL('../contracts/starfish/out/TacitV2LiveRoute.sol/TacitV2LiveRoute.json', import.meta.url), 'utf8'));
+    await rpc('anvil_setBalance', [USER2, '0xde0b6b3a7640000']);
+    const tx = await rpc('eth_sendTransaction', [{ from: USER2, data: art.bytecode.object + word(CALLS), gas: '0x2dc6c0' }]);
+    helper = (await until('the helper is deployed', () => rpc('eth_getTransactionReceipt', [tx]), 60_000)).contractAddress.toLowerCase();
+    env.STARFISH_LIVE_ROUTE = helper;
+    relay.swaps.stop();
+    relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
+  }
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
   await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
   const userNonce = BigInt(await rpc('eth_getTransactionCount', [USER, 'latest']));
@@ -615,6 +628,57 @@ try {
     assert.ok(ret.units * 10n ** 10n <= BigInt(two.job.intent.amount) && ret.units * 10n ** 10n > BigInt(two.job.intent.amount) * 97n / 100n, 'the DAI that left is deposited again, less the relay\'s tip');
     ok(`a swap whose time ran out with its page closed: the relay returned the DAI and brought ${Number(ret.units) / 1e8} of it back into the pool by itself`);
     assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    await ctx.close();
+  }
+  if (!ONLY || ONLY === 'any') {
+    // G. Withdraw as another token: the relay swaps along a route it asks the aggregators for when the coin is in the escrow, through the helper
+    ctx = await context();
+    page = await open(ctx, '/starfish/?tab=withdraw&asset=dai');
+    await playWallet(page, SHARES);
+    await signIn(page, /^Withdraw/);
+    const WBTC = '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599';
+    for (const [n, { from, amount, pick, token, symbol, paste }] of [
+      { from: 3, amount: '2000', pick: 'wbtc', token: WBTC, symbol: 'WBTC' },
+      { from: 1, amount: '1', pick: 'other', token: WBTC, symbol: 'WBTC', paste: WBTC },
+    ].entries()) {
+      // (CASE=pasted runs one of them: a public node keeps a fork's block only so long)
+      if (process.env.CASE && process.env.CASE !== (paste ? 'pasted' : 'listed')) continue;
+      const to = `0x${'7'.repeat(38)}0${n + 1}`;
+      await page.click('[data-tab="withdraw"]');
+      await page.click(`#sfc-coins [data-asset="${KEY[from]}"]`);
+      await page.click('#sfc-out-coin');
+      await page.click(`#sfc-out-menu [data-out="${pick}"]`);
+      if (paste) await page.fill('#sfc-any-in', paste);
+      await until('the token is named', async () => (await txt(page, '#sfc-out-name')) === symbol, 60_000, page);
+      await page.fill('#sfc-amt', amount);
+      await page.fill('#sfc-to', to);
+      await until('the price line', async () => new RegExp(symbol).test((await lineRows(page))['At least'] || ''), 90_000, page);
+      const line = await lineRows(page);
+      await shot(page, `any-${symbol}-1-price`);
+      await noOverflow(page, `any ${symbol}`);
+      const exitsBefore = exits.length, asksBefore = page.asks.length;
+      await page.click('#sfc-go');
+      await until('the spend is made', async () => exits.length > exitsBefore, 240_000, page);
+      const asked = page.asks.slice(asksBefore).join('\n');
+      assert.match(asked, new RegExp(`receive ${symbol}`));
+      assert.ok(asked.toLowerCase().includes(token) && asked.toLowerCase().includes(to), 'the question names the token contract and the address paid');
+      const exit = exits.at(-1);
+      const job = await until('the relay holds it', () => [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow), 30_000, page);
+      assert.equal(job.intent.to.toLowerCase(), to); assert.equal(job.intent.refund.toLowerCase(), to);
+      assert.equal(job.intent.calls[0].target.toLowerCase(), helper);
+      const floor = BigInt(job.intent.minOuts[0]);
+      assert.ok(floor > 0n, 'a floor');
+      await fund(from, exit.escrow, BigInt(job.intent.amount));
+      await until(`the relay swaps to ${symbol}`, async () => (await erc(token, to)) >= floor, 300_000, page);
+      const got = await erc(token, to);
+      assert.ok(Math.abs(Number(got) / Number(floor) - 1.03) < 0.03, `what arrives is at the market, a few percent over the floor: ${got} over ${floor}`);
+      assert.equal(await bal(from, exit.escrow), 0n, 'nothing of the exit is left in the escrow');
+      assert.equal(await erc(token, helper), 0n);
+      await until('the page says it is done', async () => !(await txt(page, '#sfc-swaps')).includes(`${SYM[from]} \u2192 ${symbol}`), 90_000, page);
+      ok(`${SYM[from]} \u2192 ${symbol}: ${got} paid to the address named (floor ${floor}); line "${line['You get']}" / at least "${line['At least']}"`);
+    }
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce, 'the connected account sent no transaction');
+    assert.deepEqual(page.errors, []);
     await ctx.close();
   }
 } finally {
