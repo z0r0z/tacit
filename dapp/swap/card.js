@@ -10,7 +10,7 @@ import { nodeHealth, hedgeDelay } from '/trade/rpc.js';
 import * as R from '/swap/route.js?cb=34f9fb59';
 import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=b2233769';
 import * as A from '/swap/aggregate.js?cb=48803ed7';
-import * as SV from '/swap/solvers.js?cb=669b2617';
+import * as SV from '/swap/solvers.js?cb=d1abd3a7';
 import { linkName, linkSides } from '/swap/link.js?cb=00bf0557';
 import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
 import { calmText } from '/relay-outcome.js?cb=ad7c898d';
@@ -103,7 +103,7 @@ const splitBar = (legs, from) => {
   return `<span class="splitbar" role="img" aria-label="${sh}% Precision pool, ${100 - sh}% Tacit pool">${seg(p, 'pp', 'Precision', sh)}${seg(t, 'tp', 'Tacit', 100 - sh)}</span>`;
 };
 // each outside venue's own mark, by the name its quote starts with; a venue with none here shows its name alone
-const VENUE_MARK = { '0x': '0x', '1inch': '1inch', ParaSwap: 'paraswap', KyberSwap: 'kyber', OKX: 'okx', Uniswap: 'uniswap', Sushi: 'sushi', Curve: 'curve', Lido: 'lido' };
+const VENUE_MARK = { '0x': '0x', '1inch': '1inch', ParaSwap: 'paraswap', KyberSwap: 'kyber', OKX: 'okx', Enso: 'enso', Uniswap: 'uniswap', Sushi: 'sushi', Curve: 'curve', Lido: 'lido' };
 const venueMark = (name) => { const f = VENUE_MARK[String(name).split(' ')[0]]; return f ? `<img class="vm" src="/swap/logos/venues/${f}.png" alt="" width="16" height="16" decoding="async">` : ''; };
 const routeCell = (text, r) => (r?.legs && text.includes(BOTH) ? htmlVal(esc(text).replace(BOTH, splitBar(r.legs, r.legsFrom))) : venueMark(text) ? htmlVal(venueMark(text) + esc(text)) : text);
 const TAC_MARK = '<svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>';

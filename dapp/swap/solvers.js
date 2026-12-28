@@ -12,6 +12,8 @@ const fwdOf = (name) => Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS
 const json = async (url, signal, init) => { const r = await fetch(url, { signal, ...init }); return r.ok ? r.json() : null; };
 const post = (url, body, signal) => json(url, signal, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
+const ensoRoute = (q, from, s) => json(`${ZFI}/enso/api/v1/shortcuts/route?${new URLSearchParams({ chainId: '1', fromAddress: from, receiver: from, tokenIn: tok(q.tokenIn), tokenOut: tok(q.tokenOut), amountIn: String(q.amountIn), slippage: String(q.slippageBps ?? 50), routingStrategy: 'router' })}`, s);
+
 export const SOLVERS = [
   { id: '0x', name: '0x', fwd: fwdOf('0x'),
     price: (q, s) => json(`${ZFI}/0x/swap/allowance-holder/price?${new URLSearchParams({ chainId: '1', sellToken: tok(q.tokenIn), buyToken: tok(q.tokenOut), taker: fwdOf('0x'), sellAmount: String(q.amountIn) })}`, s)
@@ -42,6 +44,10 @@ export const SOLVERS = [
       .then((j) => ({ out: j?.code === '0' ? big(j.data?.[0]?.toTokenAmount) : null })),
     firm: (q, _c, s) => json(`${ZFI}/okx/dex/aggregator/swap?${new URLSearchParams({ chainIndex: '1', fromTokenAddress: tok(q.tokenIn), toTokenAddress: tok(q.tokenOut), amount: String(q.amountIn), slippagePercent: String(Number(q.slippageBps) / 100), userWalletAddress: fwdOf('OKX'), swapMode: 'exactIn' })}`, s)
       .then((j) => { const d = j?.code === '0' ? j.data?.[0] : null; return d?.tx?.to && { router: d.tx.to, data: d.tx.data, out: big(d.routerResult?.toTokenAmount) }; }) },
+  // Enso answers its quote and its calldata in one call, both made out to the forwarder that will carry it
+  { id: 'enso', name: 'Enso', fwd: fwdOf('Enso'),
+    price: (q, s) => ensoRoute(q, fwdOf('Enso'), s).then((j) => ({ out: big(j?.amountOut) })),
+    firm: (q, _c, s) => ensoRoute(q, fwdOf('Enso'), s).then((j) => j?.tx?.to && { router: j.tx.to, data: j.tx.data, out: big(j.amountOut) }) },
 ];
 export const solverOf = (id) => SOLVERS.find((v) => v.id === id) || null;
 
