@@ -2424,6 +2424,9 @@ const EXITS_KEY = 'tacit-swap-exits-v1';
 const readExits = () => { try { return (JSON.parse(localStorage.getItem(EXITS_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')); } catch { return []; } };
 const keepExits = (xs) => { try { localStorage.setItem(EXITS_KEY, JSON.stringify(xs)); } catch { } };
 const saveExit = (x) => keepExits([x, ...readExits().filter((y) => y.escrow !== x.escrow)]);
+// A swap's payout stores its recipe here before its job is posted (swap/private.js exitNote), and drops it once it has paid. `keepExit` answers whether it is really stored.
+const keepExit = (what, sym) => (x) => { saveExit({ ...x, what, sym, at: now() }); return readExits().some((y) => y.escrow === x.escrow); };
+const dropExit = (escrow) => keepExits(readExits().filter((y) => y.escrow !== escrow));
 // A Keep ready stage's recipe, kept by confidential-stage.js (its STAGES_KEY) from before it was sent until its activation was seen. Stages are
 // listed from there, never copied into the exits; a record is let go only once its escrow is read empty a day after it was made.
 const STAGES_KEY = 'tacit-stage-recipes-v1', STAGE_WAIT = 900, STAGE_DROP = 86400;
@@ -2440,8 +2443,7 @@ const payoutOf = (x) => {
   if (![x.value, x.min, x.minFee, x.outMin, x.outWei].every(okNum) || (x.slip != null && !Number.isInteger(x.slip))) return null;
   const pub = typeof x.pub === 'string' && /^(0x)?[0-9a-f]{64,66}$/i.test(x.pub) ? lc(x.pub).replace(/^0x/, '') : null;
   const leaf = typeof x.leaf === 'string' && /^0x[0-9a-f]+$/i.test(x.leaf) ? x.leaf : null;
-  const before = Array.isArray(x.before) ? x.before.filter((l) => typeof l === 'string' && /^0x[0-9a-f]+$/i.test(l)).slice(0, 24) : [];
-  return { ...x, pub, leaf, before, tries: Number.isInteger(x.tries) && x.tries > 0 ? Math.min(x.tries, 9) : 0, run: Number.isFinite(x.run) && x.run > 0 ? x.run : 0, why: typeof x.why === 'string' ? x.why.slice(0, 160) : '' };
+  return { ...x, pub, leaf, tries: Number.isInteger(x.tries) && x.tries > 0 ? Math.min(x.tries, 9) : 0, run: Number.isFinite(x.run) && x.run > 0 ? x.run : 0, why: typeof x.why === 'string' ? x.why.slice(0, 160) : '' };
 };
 const readPayouts = () => { try { return (JSON.parse(localStorage.getItem(PAYOUTS_KEY) || '[]') || []).map(payoutOf).filter(Boolean).slice(0, 4); } catch { return []; } };
 const keepPayouts = (xs) => { try { localStorage.setItem(PAYOUTS_KEY, JSON.stringify(xs.slice(0, 4))); } catch { } };
@@ -2450,7 +2452,7 @@ const putPayout = (id, patch) => keepPayouts(readPayouts().map((y) => (y.id === 
 const dropPayout = (id) => keepPayouts(readPayouts().filter((y) => y.id !== id));
 const dropPayoutsTo = (to, get) => keepPayouts(readPayouts().filter((y) => !(y.to === lc(to) && y.get === get)));
 const payoutAmt = (x) => (x.value ? tidy(plain(BigInt(x.value), 8)) : '');
-const payoutAuto = (x) => !!x.pub && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
+const payoutAuto = (x) => !!x.pub && !!x.leaf && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
 function payoutLine(x) {
   const what = x.value ? `${esc(payoutAmt(x))} tETH from your swap` : 'The tETH from your swap';
   return `${what} is in your private balance, not lost, but it was not sent to ${esc(shortAddr(x.to))} yet`
@@ -2488,24 +2490,20 @@ async function payoutTick() {
     const pv = await pvLoad(), t = await getUx(), m = pv.mod;
     idsOf(t);
     if (!(await pv.read(true))) return;
-    let { leaf, value } = x;
-    if (leaf) {
-      const st = pv.noteStand(IDS.eth, leaf);
-      if (st === 'gone') { dropPayout(x.id); return; }
-      if (st === 'busy') { again = 60e3; return; }
-    } else {
-      const n = pv.newer(IDS.eth, new Set(x.before), x.min ?? '0');
-      if (!n) { putPayout(x.id, { tries: x.tries + 1 }); again = PAYOUT_WAIT[Math.min(x.tries + 1, PAYOUT_WAIT.length - 1)]; return; }
-      leaf = n.leaf; value = String(n.value);
-    }
+    const leaf = x.leaf, st = pv.noteStand(IDS.eth, leaf);
+    // a coin not seen yet may simply not be in the pool yet (or its swap never ran): it is waited for, and only one seen before reads as spent when it is gone
+    if (st === 'gone') { if (x.seen === false) again = PAYOUT_WAIT[2]; else dropPayout(x.id); return; }
+    if (x.seen === false) putPayout(x.id, { seen: true });
+    if (st === 'busy') { again = 60e3; return; }
+    const value = String(pv.noteAt(IDS.eth, leaf)?.value ?? x.value);
     if (!eth) await chainTime();
     const minFee = x.minFee != null ? BigInt(x.minFee) : await opFee(t, 'cETH', 'unwrap'), units = BigInt(value), whoTo = x.name || shortAddr(x.to);
     const plan = { asset: IDS.eth, units, ticker: 'cETH', fee: 0n, eth: IDS.eth, path: [], minOut: units, label: `Swap ${tidy(plain(units, 8))} tETH for ${get.sym} to ${whoTo}`,
       exitLabel: (wei) => (eth ? `Send ${tidy(amtFmt(wei, 18))} ETH to ${whoTo}` : `Swap ${tidy(amtFmt(wei, 18))} ETH for ${get.sym} to ${whoTo}`),
-      out: { token: eth ? null : x.get, to: x.to, minFee, min: eth ? 0n : BigInt(x.outMin), wei: eth ? 0n : BigInt(x.outWei),
+      out: { token: eth ? null : x.get, to: x.to, minFee, min: eth ? 0n : BigInt(x.outMin), wei: eth ? 0n : BigInt(x.outWei), keep: keepExit(`About ${tidy(plain(units, 8))} ETH`, get.sym), drop: dropExit,
         quote: (wei) => buyQuote({ to: x.to, tokenOut: x.get, amount: wei, slippageBps: x.slip, deadline: chainDeadline(1800) }) } };
     if (S.busy || !readPayouts().some((y) => y.id === x.id)) return;      // finished by hand, or a press began, while this read
-    putPayout(x.id, { leaf, value, tries: x.tries + 1, run: now() });
+    putPayout(x.id, { value, tries: x.tries + 1, run: now() });
     S.busy = true; mine = true; paintQuote();
     say(`Finishing your swap: sending ${esc(tidy(plain(units, 8)))} tETH on to ${esc(shortAddr(x.to))}…`);
     let res;
@@ -2587,7 +2585,7 @@ async function checkExits() {
   for (const x of xs) {
     const bal = await escrowWei(x.escrow);
     if (bal == null || bal > 0n || now() - (x.at || 0) < STAGE_DROP) left.push(x);   // (empty may only mean its settle has not landed yet)
-    if (bal !== 0n && now() - (x.at || 0) >= 120) full.add(x.escrow);
+    if (bal != null && bal > 0n && now() - (x.at || 0) >= 120) full.add(x.escrow);
   }
   keepExits(readExits().filter((y) => left.some((x) => x.escrow === y.escrow) || !xs.some((x) => x.escrow === y.escrow)));
   const w = left.find((x) => full.has(x.escrow)) || keep.map(stageExit).find((x) => full.has(x.escrow));
@@ -2595,7 +2593,7 @@ async function checkExits() {
   if (w && !S.busy && !S.note) say(exitLine(w), 'err', true);
 }
 function payoutSay() {
-  const p = readPayouts()[0];
+  const p = readPayouts().find((x) => x.seen !== false);      // (one whose coin has not shown is not yet known to be waiting)
   if (p && !S.busy && !S.note) say(payoutLine(p), 'err', true);
 }
 const HERE_SAY = {
@@ -2643,18 +2641,21 @@ async function privateGo(r, kind = 'private', here = false) {
         minOut: poolFloor(q.tUnits, slip, poolNet(q)), label: `Swap ${what} for ${get.sym} to ${whoTo}`,
         routeLabel: `Swap ${what} for tETH privately`,
         exitLabel: (wei) => (eth ? `Send ${tidy(amtFmt(wei, 18))} ETH to ${whoTo}` : `Swap ${tidy(amtFmt(wei, 18))} ETH for ${get.sym} to ${whoTo}`),
-        out: { token: eth ? null : tokenOut, to, minFee: q.xmin, min: r.min, wei: r.wei,
+        out: { token: eth ? null : tokenOut, to, minFee: q.xmin, min: r.min, wei: r.wei, keep: keepExit(`About ${tidy(amtFmt(r.wei, 18))} ETH`, get.sym), drop: dropExit,
           quote: (wei) => buyQuote({ to, tokenOut, amount: wei, slippageBps: slip, deadline: chainDeadline(1800) }) } };
+      // The payout is noted as soon as the swap names its coin and before it is sent, so a page closed between the two jobs still knows where the money was going.
+      const num = (v) => (v == null ? null : String(v));
+      const rec = (leaf, x) => ({ id: leaf, to: lc(to), get: tokenOut, sym: get.sym, name: whoTo, leaf, minFee: num(q.xmin), slip, outMin: eth ? null : num(r.min), outWei: eth ? null : num(r.wei), pub: pv.pub, tries: 0, run: 0, at: now(), ...x });
+      let noted = null;
+      plan.onLeaf = (leaf) => { if (noted && noted !== leaf) dropPayout(noted); noted = leaf; savePayout(rec(leaf, { value: null, seen: false })); };
       let res;
       try { res = await pv.swapOut(plan, { say: step }); }
       catch (e) {
         if (e?.stuck) { e.stuck = { ...e.stuck, what: `About ${tidy(amtFmt(r.wei, 18))} ETH`, sym: get.sym, at: now() }; saveExit(e.stuck); }
-        if (e?.left) {
-          const num = (v) => (v == null || v === undefined ? null : String(v));
-          savePayout({ id: e.left.leaf || e.left.routeTx || String(now()), to: lc(to), get: tokenOut, sym: get.sym, name: whoTo, value: e.left.value, leaf: e.left.leaf, before: e.left.before, min: e.left.min,
-            minFee: num(q.xmin), slip, outMin: eth ? null : num(r.min), outWei: eth ? null : num(r.wei), pub: pv.pub, tries: 0, run: 0, at: now() });
+        if (e?.left?.leaf) {
+          savePayout(rec(e.left.leaf, { value: e.left.value, seen: e.left.seen, min: e.left.min }));
           payoutSoon(PAYOUT_WAIT[0]);
-        }
+        } else if (noted && !e?.pending) dropPayout(noted);      // nothing was swapped, or its ETH is at the escrow the exits list holds
         throw e;
       }
       const got = `${tidy(amtFmt(res.out, get.dec))} ${get.sym}`;

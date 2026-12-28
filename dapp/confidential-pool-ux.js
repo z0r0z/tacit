@@ -3489,11 +3489,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const wrapLp = (args = {}) => _againOnMove(args.waitOpts, () => _wrapLpOnce(args));
   const _priceMoved = () => Object.assign(new Error('The price moved past what was quoted, so the swap was not sent.'), { moved: true, said: true });
   const _poolKeptMoving = (cause, tail, what = 'swap') => Object.assign(new Error(`The pool kept moving while your ${what} was proved, so it did not go through.${tail}`), { moved: true, said: true, poolMoving: true, cause });
-  async function route({ walletPriv, inNote, amountIn, path, minOut, fee = 0n, split = null, selfRelay = false, selfSettle = null, waitOpts } = {}) {
+  async function route({ walletPriv, inNote, amountIn, path, minOut, fee = 0n, split = null, selfRelay = false, selfSettle = null, waitOpts, onBuilt = null } = {}) {
     const again = swapRetry(waitOpts);
     for (let first = true; ; first = false) {
       const { q, spec, sealedMemos } = await _routeBuild({ walletPriv, inNote, amountIn, path, minOut, fee, split });
       if (!first && q.amountOut < BigInt(minOut)) throw _priceMoved();
+      onBuilt?.(spec.leaves[0]);      // the coin this swap makes, known before it is sent
       let r;
       try { r = await _dispatch({ type: 'route', spec, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts: _watchQueued(waitOpts, () => _hopsMoved({ asset0: inNote.asset, amountIn, path, fee, hops: q.hops })) }); }
       catch (e) {
@@ -3501,7 +3502,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         if (!(await again(e))) throw _poolKeptMoving(e, ' Nothing was spent; press again for a fresh quote.');
         continue;
       }
-      return r && typeof r === 'object' ? { ...r, amountOut: q.amountOut } : r;
+      return r && typeof r === 'object' ? { ...r, amountOut: q.amountOut, outLeaf: spec.leaves[0] } : r;
     }
   }
   async function routeAhead({ walletPriv, inNote, amountIn, path, minOut, fee = 0n, split = null, waitOpts } = {}) {

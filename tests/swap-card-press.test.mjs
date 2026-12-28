@@ -164,7 +164,7 @@ function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
   return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ }) };
 }
 const ADDR1 = '0x' + 'a1'.repeat(20), ADDR2 = '0x' + 'b2'.repeat(20), USDC_ = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', ETH_ = '0x0000000000000000000000000000000000000000';
-const rec = (o = {}) => ({ id: '0xleaf1', to: ADDR1, get: ETH_, sym: 'ETH', value: '6220000', at: 1800000000, ...o });
+const rec = (o = {}) => ({ id: '0xleaf1', to: ADDR1, get: ETH_, sym: 'ETH', value: '6220000', leaf: '0xaa01', at: 1800000000, ...o });
 
 test('a payout that did not start is kept, newest first, one to a note, and read back', () => {
   const p = payouts();
@@ -212,9 +212,12 @@ test('the swap to an address names each job: the swap for tETH with no address, 
 
 test('a payout that did not start is kept when the swap says its tETH is waiting, and dropped when one goes through', () => {
   const go = fn('privateGo');
-  assert.match(go, /if \(e\?\.left\) \{\s*const num = [^\n]*\n\s*savePayout\(\{ id: e\.left\.leaf \|\| e\.left\.routeTx \|\| String\(now\(\)\), to: lc\(to\), get: tokenOut,/);
+  assert.match(go, /const rec = \(leaf, x\) => \(\{ id: leaf, to: lc\(to\), get: tokenOut,/);
+  assert.match(go, /plan\.onLeaf = \(leaf\) => \{[^\n]*savePayout\(rec\(leaf, \{ value: null, seen: false \}\)\); \};\s*let res;\s*try \{ res = await pv\.swapOut\(plan/, 'noted before anything is sent');
+  assert.match(go, /if \(e\?\.left\?\.leaf\) \{\s*savePayout\(rec\(e\.left\.leaf, \{ value: e\.left\.value, seen: e\.left\.seen, min: e\.left\.min \}\)\);/);
+  assert.match(go, /else if \(noted && !e\?\.pending\) dropPayout\(noted\);/, 'a job that may still go through keeps what was noted');
   assert.match(go, /dropPayoutsTo\(to, tokenOut\);/);
-  assert.match(card, /function payoutSay\(\) \{\s*const p = readPayouts\(\)\[0\];\s*if \(p && !S\.busy && !S\.note\) say\(payoutLine\(p\), 'err', true\);/, 'said when the card is idle and holds no other note');
+  assert.match(card, /function payoutSay\(\) \{\s*const p = readPayouts\(\)\.find\(\(x\) => x\.seen !== false\);[^\n]*\n\s*if \(p && !S\.busy && !S\.note\) say\(payoutLine\(p\), 'err', true\);/, 'said when the card is idle and holds no other note');
   assert.ok(!/async function checkExits[\s\S]*?\n\}\n/.exec(card)[0].includes('payoutLine'), 'and not from checkExits, which runs while the card is still being mounted: its first paints would clear the line');
   assert.match(card, /const pr = e\.target\.closest\('\[data-payout-run\]'\);\s*if \(pr\) payoutRun\(pr\.dataset\.payoutRun\);/, 'and its button sets the card up');
 });
@@ -234,9 +237,9 @@ test('a send on that stopped after the swap clears the amount, in both flows: an
 const PUB = '02' + 'ab'.repeat(32);
 test('a kept payout holds the key that made it and how it has gone on; a field that is not what it should be drops the record', () => {
   const p = payouts();
-  p.savePayout(rec({ id: 'a', pub: '0x' + PUB.toUpperCase(), leaf: '0xAB12', before: ['0x01', 'nope', 5, '0x02'], tries: 2, run: 1799999000, why: 'x'.repeat(400), minFee: '9', min: '400', slip: 50 }));
+  p.savePayout(rec({ id: 'a', pub: '0x' + PUB.toUpperCase(), leaf: '0xAB12', tries: 2, run: 1799999000, why: 'x'.repeat(400), minFee: '9', min: '400', slip: 50 }));
   const [x] = p.readPayouts();
-  assert.strictEqual(x.pub, PUB, 'the key, in lower case and without 0x'); assert.deepStrictEqual(x.before, ['0x01', '0x02'], 'only leaves');
+  assert.strictEqual(x.pub, PUB, 'the key, in lower case and without 0x'); assert.strictEqual(x.leaf, '0xAB12');
   assert.strictEqual(x.tries, 2); assert.strictEqual(x.run, 1799999000); assert.strictEqual(x.why.length, 160, 'a reason is kept short');
   const d = p.readPayouts.call(null);
   p.store['tacit-swap-payouts-v1'] = JSON.stringify([rec({ id: 'n1', minFee: '1e9' }), rec({ id: 'n2', outMin: '-5' }), rec({ id: 'n3', slip: 0.5 }), rec({ id: 'n4', pub: 'zz' }), rec({ id: 'n5', tries: 99 }), rec({ id: 'n6', tries: -1 })]);
@@ -252,6 +255,7 @@ test('a payout goes on by itself when it can: an ETH one with its key, a token o
   const auto = (o) => p.payoutAuto(JSON.parse(JSON.stringify(Object.assign(rec(), o))));
   const read = (o) => { p.store['tacit-swap-payouts-v1'] = JSON.stringify([Object.assign(rec({ id: 'k' }), o)]); return p.readPayouts()[0]; };
   assert.strictEqual(p.payoutAuto(read({ pub: PUB })), true, 'ETH needs only the key');
+  assert.strictEqual(p.payoutAuto(read({ pub: PUB, leaf: null })), false, 'a payout that cannot name its coin is never sent unasked');
   assert.strictEqual(p.payoutAuto(read({})), false, 'a record with no key is the holder’s to set up');
   assert.strictEqual(p.payoutAuto(read({ pub: PUB, tries: 3 })), false, 'three tries are all it gets');
   assert.strictEqual(p.payoutAuto(read({ pub: PUB, get: USDC_ })), false, 'a token without its accepted price is not run unasked');
@@ -277,22 +281,22 @@ export const tickOf = (o = {}) => {
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const S = { busy: false, pay: ETH_, amt: '', q: null, to: null, toBad: '' }, input = { value: '' };
   const H = { key: { session: { unlocked: true, key: { pubHex: PUB } } } };
-  const env = { standOf: () => 'free', newer: () => null, readOk: true, swapOut: async () => ({ out: 6190000n * 10n ** 10n, txHash: '0xactivated' }), tokens: true, ...o };
+  const env = { standOf: () => 'free', noteAt: () => null, readOk: true, swapOut: async () => ({ out: 6190000n * 10n ** 10n, txHash: '0xactivated' }), tokens: true, ...o };
   const pv = {
     mod: { relayWords: (e) => 'relay: ' + (e?.message || e) }, pub: PUB,
     read: async () => (env.readOk ? { ok: true } : null),
-    noteStand: (a, leaf) => env.standOf(a, leaf), newer: (a, before, min) => env.newer(a, before, min),
+    noteStand: (a, leaf) => env.standOf(a, leaf), noteAt: (a, leaf) => env.noteAt(a, leaf),
     swapOut: async (plan, ctx) => { swaps.push({ plan, busy: S.busy, stored: JSON.parse(store['tacit-swap-payouts-v1'] || '[]')[0] }); ctx.say('exit'); return env.swapOut(plan, ctx); },
   };
   const names = ['localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', 'H', 'S', 'ROOT', 'pvLoad', 'getUx', 'idsOf', 'IDS', 'tokenOf', 'isEth', 'chainTime', 'opFee', 'buyQuote', 'chainDeadline',
-    'say', 'remember', 'paint', 'paintQuote', 'changed', 'txLink', 'whoH', 'saveExit', 'exitLine', 'readExits', 'amtFmt', 'PV', '$', 'setTimeout', 'clearTimeout'];
+    'say', 'remember', 'paint', 'paintQuote', 'changed', 'txLink', 'whoH', 'saveExit', 'exitLine', 'readExits', 'amtFmt', 'PV', '$', 'setTimeout', 'clearTimeout', 'keepExit', 'dropExit'];
   const vals = [ls, () => clock.t, (x) => String(x).toLowerCase(), (v) => v.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), (v) => String(v), (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ },
     H, S, { isConnected: true }, async () => pv, async () => ({}), () => {}, { eth: '0xeth' }, (k) => (env.tokens ? { sym: k === ETH_ ? 'ETH' : 'USDC', dec: k === ETH_ ? 18 : 6 } : null), (k) => k === ETH_, async () => {}, async () => 7n,
     async (q) => ({ quoted: q }), () => 99n, (h, c, st) => said.push([h, c, st]), (h, t) => remembered.push([h, t]), () => {}, () => {}, () => {}, (h) => h, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, (x) => exits.unshift(x), (x) => `exit ${x.escrow}`, () => exits,
-    (v, d) => String(Number(v) / 10 ** d), { read: () => Promise.resolve() }, () => input, (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}];
+    (v, d) => String(Number(v) / 10 ** d), { read: () => Promise.resolve() }, () => input, (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}, () => () => true, () => {}];
   const make = new Function(...names, `${storeSrc}\n${tickSrc}\nreturn { payoutTick, payoutSoon, savePayout, readPayouts };`);
   const api = make(...vals);
-  const mk = (x = {}) => ({ id: 'p1', to: ADDR1, get: ETH_, sym: 'ETH', name: 'alice.eth', value: '6220000', leaf: '0xaa01', before: [], min: '400', minFee: '9', slip: 50, pub: PUB, tries: 0, run: 0, at: clock.t, ...x });
+  const mk = (x = {}) => ({ id: 'p1', to: ADDR1, get: ETH_, sym: 'ETH', name: 'alice.eth', value: '6220000', leaf: '0xaa01', min: '400', minFee: '9', slip: 50, pub: PUB, tries: 0, run: 0, at: clock.t, ...x });
   return { ...api, store, clock, said, remembered, timers, exits, swaps, S, input, env, H, mk, put: (...xs) => { api.savePayout(xs[0]); for (const y of xs.slice(1)) api.savePayout(y); } };
 };
 
@@ -374,14 +378,17 @@ test('a token payout is sent at the price and slippage the holder accepted, and 
   await l.payoutTick(); assert.strictEqual(l.swaps.length, 0, 'a token the page has not listed yet is waited for'); assert.strictEqual(l.readPayouts()[0].tries, 0);
 });
 
-test('a note not yet seen when the swap stopped is found by what is new, and named in the record; if none shows it is a try', async () => {
-  const found = tickOf({ newer: () => ({ leaf: '0xf2e5', value: 6500000n }) }); found.put(found.mk({ leaf: null, value: null, before: ['0x01'] }));
-  await found.payoutTick();
-  assert.strictEqual(found.swaps[0].plan.units, 6500000n); const x = found.readPayouts()[0];
-  assert.strictEqual(x, undefined, 'sent, so dropped');
-  assert.strictEqual(found.swaps[0].stored.leaf, '0xf2e5', 'the note is named in the record before it is sent');
-  const none = tickOf(); none.put(none.mk({ leaf: null, value: null }));
-  await none.payoutTick(); assert.strictEqual(none.swaps.length, 0); assert.strictEqual(none.readPayouts()[0].tries, 1); assert.strictEqual(none.timers.at(-1).ms, 120e3);
+test('a coin not yet seen is waited for by name: never dropped, never swapped for another, and sent once it shows', async () => {
+  let there = false;
+  const t = tickOf({ standOf: () => (there ? 'free' : 'gone'), noteAt: () => ({ leaf: '0xaa01', value: 6500000n }) }); t.put(t.mk({ value: null, seen: false }));
+  await t.payoutTick();
+  assert.strictEqual(t.swaps.length, 0); assert.strictEqual(t.readPayouts().length, 1, 'not yet in the pool is not spent');
+  assert.strictEqual(t.readPayouts()[0].tries, 0); assert.strictEqual(t.timers.at(-1).ms, 300e3);
+  there = true;
+  await t.payoutTick();
+  assert.strictEqual(t.swaps[0].plan.units, 6500000n, 'the coin of that name, whole'); assert.deepStrictEqual(t.readPayouts(), []);
+  const old = tickOf(); old.put(old.mk({ leaf: null, value: null }));
+  await old.payoutTick(); assert.strictEqual(old.swaps.length, 0, 'a record from before, naming no coin, is left to the holder'); assert.strictEqual(old.readPayouts().length, 1);
 });
 
 test('a token exit the relay could not run is a stuck exit, with its own line and buttons, and no longer a payout', async () => {
@@ -400,6 +407,6 @@ test('a card still showing the payout is cleared once it is sent, and one showin
 
 test('the card starts it when it holds a payout, and a swap that stops starts it too', () => {
   assert.match(card, /checkExits\(\)\.catch\(\(\) => \{\}\);\s*(?:if \(H\.atomicFirst[^\n]*\n\s*)?if \(readPayouts\(\)\.length\) \{ setTimeout\(payoutSay, 1500\); payoutSoon\(PAYOUT_POLL\); \}/, 'on load, the line a moment after the card is drawn');
-  assert.match(card, /pub: pv\.pub, tries: 0, run: 0, at: now\(\) \}\);\s*payoutSoon\(PAYOUT_WAIT\[0\]\);/, 'after the swap, once the new note has had a little time');
+  assert.match(card, /seen: e\.left\.seen, min: e\.left\.min \}\)\);\s*payoutSoon\(PAYOUT_WAIT\[0\]\);/, 'after the swap, once the new note has had a little time');
   assert.match(card, /It goes on to the address by itself in a minute while this page stays open and your key is open; or press Swap privately to send it now\./, 'and the card says so');
 });

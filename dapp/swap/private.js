@@ -71,8 +71,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   const of = (id) => { const g = held?.byAsset?.[lc(id)]; const notes = (g?.notes || []).filter(free); return { value: notes.reduce((a, n) => a + BigInt(n.value), 0n), notes }; };
   // Where a note stands in the balance last read: 'free' (it can be spent), 'busy' (a job on it may still go through: it is held back) or 'gone' (not in the balance: it was spent).
   const noteStand = (id, leaf) => { const n = (held?.byAsset?.[lc(id)]?.notes || []).find((x) => lc(x.leaf) === lc(leaf)); return !n ? 'gone' : free(n) ? 'free' : 'busy'; };
-  // The note a swap made, found again later: the first spendable note of the asset that was not there before (`before`, its leaves) and holds at least the least the swap pays.
-  const newer = (id, before, min) => of(id).notes.find((x) => !before.has(lc(x.leaf)) && BigInt(x.value) >= BigInt(min)) || null;
+  // A spendable note found again by its own leaf, which the swap that made it fixed before it was sent: a note is never picked for being new or large enough.
+  const noteAt = (id, leaf) => (leaf ? of(id).notes.find((x) => lc(x.leaf) === lc(leaf)) || null : null);
   const byValue = (a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0);
 
   const AHEAD_MAX = 12, SLOTS_KEY = 'tacit-swap-slots-v1:', PROOFS_KEY = 'tacit-swap-proofs-v1:';
@@ -377,7 +377,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (!q || q.amountOut < minOut) throw Object.assign(new Error('The price moved past what was quoted, so the swap was not sent.'), { moved: true });
     return q;
   };
-  async function route({ note, units, path, fee, minOut, ticker, label, say }) {
+  async function route({ note, units, path, fee, minOut, ticker, label, say, onLeaf = null }) {
     const t = await getUx();
     mark('route: begins');
     if (FREE()) fee = 0n;
@@ -391,7 +391,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     const send0 = (f) => {
       const w = marked(run().wait(label, 15 * 60e3), 'route');
       return t.route({ walletPriv: key.priv(), inNote: note, amountIn: units, path, minOut, fee: f, selfSettle: selfFor(t, label),
-        waitOpts: { ...w, intervalMs: 4000, ...relayOnly(), onAgain: () => { w?.onAgain?.(); say('again'); } } });
+        onBuilt: onLeaf, waitOpts: { ...w, intervalMs: 4000, ...relayOnly(), onAgain: () => { w?.onAgain?.(); say('again'); } } });
     };
     const send = async (f) => {
       for (let left = HERE ? 2 : 0; ; left--) {
@@ -403,7 +403,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (!SELF) try { ahead = await routeAheadFor({ note, units, path, fee, minOut, ticker }, say); } catch { ahead = null; }
     if (ahead) {
       say('posted');
-      try { r = await t.routeAheadSend(ahead, { waitOpts: { ...run().wait(label, 15 * 60e3), intervalMs: 4000, viaRelay: true } }); RAH.delete(ahead.slot.k); q = { amountOut: ahead.out }; }
+      onLeaf?.(ahead.leaves[0]);
+      try { r = await t.routeAheadSend(ahead, { waitOpts: { ...run().wait(label, 15 * 60e3), intervalMs: 4000, viaRelay: true } }); RAH.delete(ahead.slot.k); q = { amountOut: ahead.out }; r = { ...r, outLeaf: ahead.leaves[0] }; }
       catch (e) {
         // a proof made ahead is for the reserves it was made on: when the pool has moved since and the job was refused for good, it is built again on the reserves now, below
         const moved = !e?.notPosted && !!t.routeMoved && await t.routeMoved(e, { asset0: note.asset, amountIn: units, path, fee, hops: ahead.hops });
@@ -431,7 +432,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     } catch (e) { if (pending(e)) busy.set(lc(note.leaf), Date.now()); throw e; }
     busy.set(lc(note.leaf), Date.now());
     held = null;
-    return { txHash: r?.txHash || null, out: r?.amountOut ?? q.amountOut };
+    return { txHash: r?.txHash || null, out: r?.amountOut ?? q.amountOut, leaf: r?.outLeaf || null };
   }
 
   async function escrowOf(t, recipe) {
@@ -444,10 +445,10 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (lc(t.router.exitRecipeEscrow(impl, recipe, t.cfg.router)) !== lc(a)) throw new Error('The exit’s escrow does not match its recipe, so nothing was sent.');
     return lc(a);
   }
-  async function newNote(asset, before, min) {
-    for (let i = 0; i < 25; i++) {
+  async function newNote(asset, leaf) {
+    for (let i = 0; leaf && i < 25; i++) {
       await read(true).catch(() => null);
-      const n = of(asset).notes.find((x) => !before.has(lc(x.leaf)) && BigInt(x.value) >= min);
+      const n = noteAt(asset, leaf);
       if (n) { mark(`the new note shows (read ${i + 1})`); return n; }
       await sleep(1500);
     }
@@ -475,12 +476,15 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       say(eth ? 'exit' : 'exitswap');
       const waitOpts = { ...run().wait(typeof label === 'function' ? label(wei) : label, 15 * 60e3), intervalMs: 4000, viaRelay: true };
       let st, jobId = null;
+      // The recipe is the only way back to what the escrow will hold, so it is stored before the job is posted: a page closed or a lost answer keeps it.
+      if (recipe && out.keep && !out.keep({ recipe, escrow: to, jobId: null })) throw new Error('This browser could not save the way back for this payment, so nothing was sent. Free some storage and try again.');
       try {
         const sub = await t.relay.submitOp({ type: 'unwrap', op: built.op, memos: [], ...(recipe ? { exit: recipe } : {}) }, waitOpts);
         jobId = sub.jobId;
+        if (recipe) out.keep?.({ recipe, escrow: to, jobId });
         st = await t.relay.waitForSettle(jobId, waitOpts);
       } catch (e) {
-        if (floorMiss(e) && attempt === 0 && !jobId) { minFee = t.ladderFee(minFee * 2n); continue; }
+        if (floorMiss(e) && attempt === 0 && !jobId) { if (recipe) out.drop?.(to); minFee = t.ladderFee(minFee * 2n); continue; }
         if (jobId || pending(e)) busy.set(lc(note.leaf), Date.now());
         if (recipe && jobId) e.stuck = { recipe, escrow: to, jobId };
         throw e;
@@ -490,6 +494,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       say('activate', st.txHash);
       for (let i = 0; i < 36; i++) {
         const s = await t.relay.status(jobId).catch(() => null);
+        if (s?.activation === 'done' && s.activateTx) out.drop?.(to);
         if (s?.activation === 'done' && s.activateTx) return { txHash: s.activateTx, settleTx: st.txHash || null, out: sale.amountOut, to: lc(out.to), recipe };
         if (s?.activation === 'failed') throw Object.assign(new Error('The relay did not run the swap.'), { stuck: { recipe, escrow: to, jobId, why: s.activateError || null } });
         await sleep(5000);
@@ -508,17 +513,18 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     }
     await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
     const n = await coveringNote({ asset: plan.asset, units: plan.units, ticker: plan.ticker, say });
-    const before = new Set((held?.byAsset?.[lc(plan.eth)]?.notes || []).map((x) => lc(x.leaf)));
     // the swap and the payout are two relay jobs: each is its own row in Activity, the first named for the swap it is (its output is tETH, in the sender's own private balance)
-    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say });
+    // (a job that may still go through is marked so, for the card to keep what it noted about where the money goes)
+    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say }).catch((e) => { if (pending(e)) e.pending = true; throw e; });
     say('note');
     // what the card keeps if the payout does not start: the swap is done and its tETH is in the private balance, to be sent on (the note, when it is known)
-    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : null, leaf: x ? x.leaf : null, min: String(plan.minOut), before: [...before].slice(0, 24), routeTx: r.txHash || null } });
-    const tNote = await newNote(plan.eth, before, plan.minOut);
+    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : String(r.out), leaf: r.leaf, seen: !!x, min: String(plan.minOut), routeTx: r.txHash || null } });
+    const tNote = await newNote(plan.eth, r.leaf);
     if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost.', null, left(null));
     try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.exitLabel || plan.label, say })), routeTx: r.txHash }; }
     catch (e) {
-      if (e.stuck || pending(e)) throw e;
+      if (pending(e)) e.pending = true;
+      if (e.stuck || e.pending) throw e;
       throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)} The tETH is in your private balance, not lost.`, e, left(tNote));
     }
   }
@@ -536,13 +542,12 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (HERE && plan.sendTo) throw new Error('On this computer a swap stays in your private balance: leave the address empty, then send it after.');
     await relayOpen().catch((e) => { if (!own || !plan.wallet || plan.path?.length !== 1) throw e; relayDown = true; });
     if (plan.sendTo && lc(plan.sendTo.pubHex) === lc(key.key.pubHex)) throw new Error('That is your own address. Leave it empty to keep the swap in your private balance.');
-    let note = null, before = new Set();
+    let note = null;
     if (plan.wallet) {
       if (plan.path?.length) await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
       const tq = await wrapQuote(plan.wei), t = await getUx(), outAsset = plan.path?.length ? plan.path[plan.path.length - 1].assetNext : plan.asset;
       if (plan.path?.length === 1) {
         await read(true).catch(() => null);
-        before = new Set((held?.byAsset?.[lc(outAsset)]?.notes || []).map((n) => lc(n.leaf)));
         let r = null, mine = false, one = null;
         for (let i = 0; i < (HERE ? 3 : 1); i++) {
           if (i) say('again');
@@ -560,8 +565,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
         if (one) {
           if (r.slot) spent(r.slot);
           held = null;
-          const made = { txHash: one.hash, out: r.built.amountOut, one: true };
-          return plan.sendTo ? sendOn({ plan, made, before, say }) : made;
+          const made = { txHash: one.hash, out: r.built.amountOut, leaf: r.built.leaf, one: true };
+          return plan.sendTo ? sendOn({ plan, made, say }) : made;
         }
       }
       const vs = await vouchers(), kept1 = key.key ? vs.pick(key.key.pubHex, 'cETH', plan.wei) : null;
@@ -586,7 +591,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
         if (!note) await sleep(5000);
       }
       if (!note) throw kept('Your ETH is private now as tETH, but its note is not showing yet. Press again in a minute to swap it.');
-      if (!plan.path?.length) return sendOn({ plan, made: { made: plan.units, txHash: hash }, before, say, direct: note });
+      if (!plan.path?.length) return sendOn({ plan, made: { made: plan.units, txHash: hash }, say, direct: note });
     } else {
       await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
       const fast = !plan.sendTo && !FREE() && await stagedSwap(plan, say).catch((e) => { if (e?.pending) throw e; return null; });
@@ -595,7 +600,6 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       mark('a note to spend is in hand');
     }
     const outAsset = plan.path?.length ? plan.path[plan.path.length - 1].assetNext : plan.asset;
-    before = new Set((held?.byAsset?.[lc(outAsset)]?.notes || []).map((n) => lc(n.leaf)));
     let made;
     try { made = await route({ note, ...plan, say }); }
     catch (e) {
@@ -603,7 +607,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       if (plan.wallet) throw kept(`Your ETH is private now as tETH, but the swap stopped: ${e.moved ? movedWords(e) : relayWords(e)}`, e);
       throw e;
     }
-    return plan.sendTo ? sendOn({ plan, made, before, say }) : made;
+    return plan.sendTo ? sendOn({ plan, made, say }) : made;
   }
 
   // From the private balance, settled from the person's own account: the relay proves (free) and charges no fee, the page sends the settle, the network fee is theirs.
@@ -658,10 +662,10 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     }
   }
 
-  async function sendOn({ plan, made, before, say, direct = null }) {
+  async function sendOn({ plan, made, say, direct = null }) {
     const outAsset = plan.path?.length ? plan.path[plan.path.length - 1].assetNext : plan.asset;
     say('note');
-    const note = direct || await newNote(outAsset, before, plan.minOut);
+    const note = direct || await newNote(outAsset, made.leaf);
     const stay = (why) => Object.assign(new Error(`Swapped, and it is in your private balance, but it was not sent on: ${why}`), { stayed: true, made });
     // the swap is done: pressing it again would swap once more, so the way on is Your Tacit
     if (!note) throw stay('its note is not showing yet. Do not swap again: once your private balance shows it, send it from Your Tacit.');
@@ -701,11 +705,11 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   async function sendPrivate({ asset, units, ticker, sendTo, label, say = () => {} }) {
     await open();
     const note = await exactNote({ asset, units: BigInt(units), ticker, say });
-    return sendOn({ plan: { path: [], asset, minOut: BigInt(units), sendTo, label, outTicker: ticker }, made: { made: BigInt(units) }, before: null, say, direct: note });
+    return sendOn({ plan: { path: [], asset, minOut: BigInt(units), sendTo, label, outTicker: ticker }, made: { made: BigInt(units) }, say, direct: note });
   }
 
   return {
-    open, lock, reset, read, timeline, swap, swapOut, exitCalls, of, noteStand, newer, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
+    open, lock, reset, read, timeline, swap, swapOut, exitCalls, of, noteStand, noteAt, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
     swapHere, get canHere() { return !!here && !!selfSettle; },
     swapSelf, get canSelf() { return !!selfSettle; },
     relayOpen, priceOk: (asset, units, path, fee, minOut) => (path?.length ? price(asset, units, path, fee, minOut) : Promise.resolve(null)),
