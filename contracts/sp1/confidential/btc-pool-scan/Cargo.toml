@@ -1,0 +1,25 @@
+[package]
+name = "btc-pool-scan"
+version = "0.1.0"
+edition = "2021"
+
+# Track A2 research (docs/STUCK-TAC-VOA.md, Appendix A): the pool fold driven by complete authenticated blocks.
+# Every pool envelope of every block is derived by the scan itself, decided with the canonical replay's rules,
+# and each decision is forced by authenticated data. Its own crate: no guest links it, nothing deployed changes.
+# Every dependency is already in this repository, at the versions the repository already locks.
+[workspace]
+
+[dependencies]
+btc-pool-fold = { path = "../btc-pool-fold" }
+btc-pool-zk-core = { path = "../btc-pool-zk-core" }
+provenance-voa = { path = "../provenance-voa" }
+cxfer-core = { path = "../cxfer-core" }
+num-bigint = "0.4"
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
+
+[profile.test]
+opt-level = 3

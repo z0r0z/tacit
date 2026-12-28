@@ -1,0 +1,78 @@
+{
+  "format": "tacit-v2-pinned-exec-manifest-2",
+  "chainBinding": "0x0707070707070707070707070707070707070707070707070707070707070707",
+  "blocks": [
+    {
+      "height": 900262,
+      "input": "input-900262.json",
+      "inputSha256": "97ec2528d90ec51dbb4a228b311a4b54a3a4ebe9a055b69d30548dff4f804a38",
+      "priorDigest": "0x922c701cc5080871abb128a5017000440da1c268455c8d3b8a837950ecb24ad0",
+      "newDigest": "0x7dabeb7deffa2c9cfb733281948668432bc63bbefa88a3b907c5a8769f328383",
+      "prevHash": "0x1d14752d68870ea0ef89d2c09b886d78172dda22097beeb3678f2c6074054d00",
+      "tipHash": "0x43039bb38c9954967b3fd60d14f9e625231c2e9cc144db808b6676ba4def1500",
+      "a2InsertedBefore": 0,
+      "spentCount": [
+        2,
+        2
+      ],
+      "liveCount": [
+        1,
+        1
+      ]
+    },
+    {
+      "height": 900263,
+      "input": "input-900263.json",
+      "inputSha256": "ca7fcf6f6f015dc1371feb6608041c868008437096b170cb90d4c258884e6cec",
+      "priorDigest": "0x7dabeb7deffa2c9cfb733281948668432bc63bbefa88a3b907c5a8769f328383",
+      "newDigest": "0x19b098bca53e51bc44784e66a41af18361c441e3a859d4611d8a8f163aecae56",
+      "prevHash": "0x43039bb38c9954967b3fd60d14f9e625231c2e9cc144db808b6676ba4def1500",
+      "tipHash": "0x3dddcfcf5a3ea14ea9de8e84fa71283f9490480ca37e1320d86aba2916bd3600",
+      "a2InsertedBefore": 0,
+      "spentCount": [
+        2,
+        2
+      ],
+      "liveCount": [
+        1,
+        1
+      ]
+    },
+    {
+      "height": 900264,
+      "input": "input-900264.json",
+      "inputSha256": "638587784841b08d6a1017c6063cc8962c726514ea5bf574c9dcf7ac5a72b765",
+      "priorDigest": "0x19b098bca53e51bc44784e66a41af18361c441e3a859d4611d8a8f163aecae56",
+      "newDigest": "0xe97eefc245e91eeae93d5be600a7fc3bcbe6cc352224ab0c3a2d89cd96f5770e",
+      "prevHash": "0x3dddcfcf5a3ea14ea9de8e84fa71283f9490480ca37e1320d86aba2916bd3600",
+      "tipHash": "0xbe239da9f763b231794d1c482f3c21799e88f173b33e31fe0db6ba9ec5a91600",
+      "a2InsertedBefore": 0,
+      "spentCount": [
+        2,
+        2
+      ],
+      "liveCount": [
+        1,
+        1
+      ]
+    },
+    {
+      "height": 900265,
+      "input": "input-900265.json",
+      "inputSha256": "0428b18ae8c363eaa69b147b0bf41abff085a8dbdbf12e96949ec0c4aa0315a8",
+      "priorDigest": "0x60fd0745143363e968e33433ff5006083cc9eb162a970a9127e9bd4f752b0bfd",
+      "newDigest": "0x69fde8e7be059d772e366452be6d7dbd0652080476dc5936ce67bf6d71f77384",
+      "prevHash": "0xbe239da9f763b231794d1c482f3c21799e88f173b33e31fe0db6ba9ec5a91600",
+      "tipHash": "0xc5fed70ffdd2201e796aaec7ca3b3e19b6441bb1788069ec5b90159341316d00",
+      "a2InsertedBefore": 1,
+      "spentCount": [
+        2,
+        3
+      ],
+      "liveCount": [
+        1,
+        0
+      ]
+    }
+  ]
+}

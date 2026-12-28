@@ -1,0 +1,46 @@
+{"notes":1238,"distinctTransfers":3738,"sumHops":88676}
+{"vm":1,"S":"S1","order":"oldest","eagerFirst":191,"eagerSustained":191,"lazyFirst":12,"lazySustained":12,"lazySignChanges":1,"todayB":222.8,"eagerB":22.1,"lazyB":22.9}
+{"vm":1,"S":"S1","order":"newest","eagerFirst":94,"eagerSustained":94,"lazyFirst":14,"lazySustained":14,"lazySignChanges":1,"todayB":222.8,"eagerB":22.1,"lazyB":22.6}
+{"vm":1,"S":"S1","order":"shallowest","eagerFirst":320,"eagerSustained":320,"lazyFirst":4,"lazySustained":4,"lazySignChanges":1,"todayB":222.8,"eagerB":22.1,"lazyB":23}
+{"vm":1,"S":"S1","order":"deepest","eagerFirst":34,"eagerSustained":34,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":222.8,"eagerB":22.1,"lazyB":22.5}
+{"vm":1,"S":"S1","order":"random x25 (min/median/max)","eagerFirst":[94,105,127],"eagerSustained":[94,105,127],"lazyFirst":[9,18,22],"lazySustained":[9,19,23],"lazySignChanges":[1,1,5],"eagerB":[22.1,22.1,22.1],"lazyB":[22.6,22.7,22.7]}
+{"vm":1,"S":"S2","order":"oldest","eagerFirst":192,"eagerSustained":192,"lazyFirst":17,"lazySustained":17,"lazySignChanges":1,"todayB":222.8,"eagerB":22.2,"lazyB":40.2}
+{"vm":1,"S":"S2","order":"newest","eagerFirst":95,"eagerSustained":95,"lazyFirst":15,"lazySustained":15,"lazySignChanges":1,"todayB":222.8,"eagerB":22.2,"lazyB":34.2}
+{"vm":1,"S":"S2","order":"shallowest","eagerFirst":322,"eagerSustained":322,"lazyFirst":26,"lazySustained":35,"lazySignChanges":3,"todayB":222.8,"eagerB":22.2,"lazyB":41.8}
+{"vm":1,"S":"S2","order":"deepest","eagerFirst":34,"eagerSustained":34,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":222.8,"eagerB":22.2,"lazyB":34.2}
+{"vm":1,"S":"S2","order":"random x25 (min/median/max)","eagerFirst":[95,106,127],"eagerSustained":[95,106,127],"lazyFirst":[11,22,30],"lazySustained":[12,22,30],"lazySignChanges":[1,1,5],"eagerB":[22.2,22.2,22.2],"lazyB":[36,36.2,36.6]}
+{"vm":1,"S":"S3","order":"oldest","eagerFirst":191,"eagerSustained":191,"lazyFirst":12,"lazySustained":12,"lazySignChanges":1,"todayB":241.4,"eagerB":40.7,"lazyB":41.5}
+{"vm":1,"S":"S3","order":"newest","eagerFirst":94,"eagerSustained":94,"lazyFirst":14,"lazySustained":14,"lazySignChanges":1,"todayB":241.4,"eagerB":40.7,"lazyB":41.2}
+{"vm":1,"S":"S3","order":"shallowest","eagerFirst":320,"eagerSustained":320,"lazyFirst":4,"lazySustained":4,"lazySignChanges":1,"todayB":241.4,"eagerB":40.7,"lazyB":41.6}
+{"vm":1,"S":"S3","order":"deepest","eagerFirst":34,"eagerSustained":34,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":241.4,"eagerB":40.7,"lazyB":41.2}
+{"vm":1,"S":"S3","order":"random x25 (min/median/max)","eagerFirst":[94,105,127],"eagerSustained":[94,105,127],"lazyFirst":[9,18,22],"lazySustained":[9,19,23],"lazySignChanges":[1,1,5],"eagerB":[40.7,40.7,40.7],"lazyB":[41.3,41.3,41.3]}
+{"vm":1.5,"S":"S1","order":"oldest","eagerFirst":176,"eagerSustained":176,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":332.5,"eagerB":28.2,"lazyB":29.1}
+{"vm":1.5,"S":"S1","order":"newest","eagerFirst":82,"eagerSustained":82,"lazyFirst":10,"lazySustained":10,"lazySignChanges":1,"todayB":332.5,"eagerB":28.2,"lazyB":28.7}
+{"vm":1.5,"S":"S1","order":"shallowest","eagerFirst":279,"eagerSustained":279,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":332.5,"eagerB":28.2,"lazyB":29.1}
+{"vm":1.5,"S":"S1","order":"deepest","eagerFirst":28,"eagerSustained":28,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":332.5,"eagerB":28.2,"lazyB":28.7}
+{"vm":1.5,"S":"S1","order":"random x25 (min/median/max)","eagerFirst":[77,86,106],"eagerSustained":[77,86,106],"lazyFirst":[5,11,17],"lazySustained":[5,12,17],"lazySignChanges":[1,1,3],"eagerB":[28.2,28.2,28.2],"lazyB":[28.8,28.8,28.9]}
+{"vm":1.5,"S":"S2","order":"oldest","eagerFirst":176,"eagerSustained":176,"lazyFirst":9,"lazySustained":11,"lazySignChanges":3,"todayB":332.5,"eagerB":28.4,"lazyB":46.3}
+{"vm":1.5,"S":"S2","order":"newest","eagerFirst":82,"eagerSustained":82,"lazyFirst":12,"lazySustained":12,"lazySignChanges":1,"todayB":332.5,"eagerB":28.4,"lazyB":40.4}
+{"vm":1.5,"S":"S2","order":"shallowest","eagerFirst":280,"eagerSustained":280,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":332.5,"eagerB":28.4,"lazyB":47.9}
+{"vm":1.5,"S":"S2","order":"deepest","eagerFirst":28,"eagerSustained":28,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":332.5,"eagerB":28.4,"lazyB":40.3}
+{"vm":1.5,"S":"S2","order":"random x25 (min/median/max)","eagerFirst":[78,87,106],"eagerSustained":[78,87,106],"lazyFirst":[6,14,18],"lazySustained":[7,14,18],"lazySignChanges":[1,1,3],"eagerB":[28.4,28.4,28.4],"lazyB":[42.1,42.4,42.8]}
+{"vm":1.5,"S":"S3","order":"oldest","eagerFirst":176,"eagerSustained":176,"lazyFirst":5,"lazySustained":5,"lazySignChanges":1,"todayB":351.2,"eagerB":46.9,"lazyB":47.7}
+{"vm":1.5,"S":"S3","order":"newest","eagerFirst":82,"eagerSustained":82,"lazyFirst":10,"lazySustained":10,"lazySignChanges":1,"todayB":351.2,"eagerB":46.9,"lazyB":47.4}
+{"vm":1.5,"S":"S3","order":"shallowest","eagerFirst":279,"eagerSustained":279,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":351.2,"eagerB":46.9,"lazyB":47.8}
+{"vm":1.5,"S":"S3","order":"deepest","eagerFirst":28,"eagerSustained":28,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":351.2,"eagerB":46.9,"lazyB":47.3}
+{"vm":1.5,"S":"S3","order":"random x25 (min/median/max)","eagerFirst":[77,86,106],"eagerSustained":[77,86,106],"lazyFirst":[5,11,17],"lazySustained":[5,12,17],"lazySignChanges":[1,1,3],"eagerB":[46.9,46.9,46.9],"lazyB":[47.4,47.5,47.5]}
+{"vm":2,"S":"S1","order":"oldest","eagerFirst":166,"eagerSustained":166,"lazyFirst":3,"lazySustained":5,"lazySignChanges":3,"todayB":442.3,"eagerB":34.4,"lazyB":35.2}
+{"vm":2,"S":"S1","order":"newest","eagerFirst":68,"eagerSustained":68,"lazyFirst":9,"lazySustained":9,"lazySignChanges":1,"todayB":442.3,"eagerB":34.4,"lazyB":34.9}
+{"vm":2,"S":"S1","order":"shallowest","eagerFirst":258,"eagerSustained":258,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":442.3,"eagerB":34.4,"lazyB":35.3}
+{"vm":2,"S":"S1","order":"deepest","eagerFirst":25,"eagerSustained":25,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":442.3,"eagerB":34.4,"lazyB":34.9}
+{"vm":2,"S":"S1","order":"random x25 (min/median/max)","eagerFirst":[68,78,92],"eagerSustained":[68,78,92],"lazyFirst":[4,8,12],"lazySustained":[4,8,12],"lazySignChanges":[1,1,5],"eagerB":[34.4,34.4,34.4],"lazyB":[35,35,35]}
+{"vm":2,"S":"S2","order":"oldest","eagerFirst":166,"eagerSustained":166,"lazyFirst":3,"lazySustained":5,"lazySignChanges":3,"todayB":442.3,"eagerB":34.5,"lazyB":52.5}
+{"vm":2,"S":"S2","order":"newest","eagerFirst":69,"eagerSustained":69,"lazyFirst":9,"lazySustained":9,"lazySignChanges":1,"todayB":442.3,"eagerB":34.5,"lazyB":46.5}
+{"vm":2,"S":"S2","order":"shallowest","eagerFirst":259,"eagerSustained":259,"lazyFirst":4,"lazySustained":4,"lazySignChanges":1,"todayB":442.3,"eagerB":34.5,"lazyB":54.1}
+{"vm":2,"S":"S2","order":"deepest","eagerFirst":25,"eagerSustained":25,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":442.3,"eagerB":34.5,"lazyB":46.5}
+{"vm":2,"S":"S2","order":"random x25 (min/median/max)","eagerFirst":[68,79,92],"eagerSustained":[68,79,92],"lazyFirst":[4,9,14],"lazySustained":[4,10,14],"lazySignChanges":[1,1,5],"eagerB":[34.5,34.5,34.5],"lazyB":[48.3,48.5,49]}
+{"vm":2,"S":"S3","order":"oldest","eagerFirst":166,"eagerSustained":166,"lazyFirst":3,"lazySustained":5,"lazySignChanges":3,"todayB":460.9,"eagerB":53,"lazyB":53.9}
+{"vm":2,"S":"S3","order":"newest","eagerFirst":68,"eagerSustained":68,"lazyFirst":9,"lazySustained":9,"lazySignChanges":1,"todayB":460.9,"eagerB":53,"lazyB":53.5}
+{"vm":2,"S":"S3","order":"shallowest","eagerFirst":258,"eagerSustained":258,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":460.9,"eagerB":53,"lazyB":53.9}
+{"vm":2,"S":"S3","order":"deepest","eagerFirst":25,"eagerSustained":25,"lazyFirst":3,"lazySustained":3,"lazySignChanges":1,"todayB":460.9,"eagerB":53,"lazyB":53.5}
+{"vm":2,"S":"S3","order":"random x25 (min/median/max)","eagerFirst":[68,78,92],"eagerSustained":[68,78,92],"lazyFirst":[4,8,12],"lazySustained":[4,8,12],"lazySignChanges":[1,1,5],"eagerB":[53,53,53],"lazyB":[53.6,53.6,53.7]}

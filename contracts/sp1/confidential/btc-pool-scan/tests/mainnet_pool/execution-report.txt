@@ -1,0 +1,8 @@
+ALL_157_FRAMED_BLOCKS_OK
+running 2 tests
+test authentic_mainnet_backing_and_credited_exit ... ok
+test omitted_block_and_corrupted_backing_proof_or_nullifier_are_refused ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.43s
+834fc86042d69cc9b0ff37dcfe787a71cc414189591e07c40b50956bb4875cdc  contracts/sp1/confidential/btc-pool-scan/tests/mainnet_pool.rs
+e437bc81b95fb6c30e8371be57ecb73d986edca8a1c41e1fb3fc4518718b2402  contracts/sp1/confidential/btc-pool-scan/tests/mainnet_pool/README.md
+=== MILESTONE 14.11C FINISH: PASS ===
