@@ -653,6 +653,17 @@ services:
         value: "59940000000000000000000"
       - key: POINTS_SFBUCKET_END_SEC
         value: "1805673600"
+      # The NFT shop's pocket: at most 4,000 TAC for the season, beside the others, for buying and listing cards with TAC. The rules are dapp/shop/points-rules.js (a point is 0.001 TAC); each
+      # day's tally is worker/src/shop-points.js on tacit-api, which has one once its SHOP_POINTS_DAYS names the day (until then the credits wait). Up to 150 TAC a day, from day 20817
+      # (2026-12-30) to the program's last day, 20898; a buy is paid three days after it, so the pocket pays through day 20901 and ends with it (2027-03-25T00:00:00Z).
+      - key: POINTS_SHOP_FEED
+        value: "https://api.tacit.finance/shop/points/credits"
+      - key: POINTS_SHOP_SCHEDULE
+        value: "20817:daily=150,cap=0.001;20902:off"
+      - key: POINTS_SHOP_POCKET_WEI
+        value: "4000000000000000000000"
+      - key: POINTS_SHOP_END_SEC
+        value: "1805932800"
       # >>> generated settings (written by tools/points-s2-env-from-settings.mjs: run it again, do not edit between these lines)
       # Endpoints and keys: secrets, set in the dashboard
       # mainnet read endpoint. May be the same provider as tacit-points; one of its own keeps the two services' reads from sharing a quota

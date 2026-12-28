@@ -15,6 +15,7 @@ import { openStore } from '../src/lib/points-store.js';
 import { parseLpSchedule, parseLpPools, dayId, WAD } from '../src/lib/points-lp.js';
 import { createLp } from '../src/lib/points-lp-service.js';
 import { createMine } from '../src/lib/points-mine-service.js';
+import { asTac, BUY_MAX, LIST_DAY, HOLD_DAYS } from '../../dapp/shop/points-rules.js';
 
 const text = readBlueprint();
 const S2 = blueprintEnv(text, 'tacit-points-s2'), S1 = blueprintEnv(text, 'tacit-points');
@@ -74,7 +75,7 @@ test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pock
   // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: six hours later
   assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
   assert.equal(Number(LP_END), Number(END) + 6 * 3600);
-  assert.deepEqual(Object.entries(S2.env).filter(([k]) => /^POINTS_.*_END_SEC$/.test(k) && !/TASKS/.test(k)).filter(([, v]) => v !== END).map(([k]) => k), ['POINTS_LP_END_SEC'], 'the liquidity campaign is the only pocket whose end is not the program\'s');
+  assert.deepEqual(Object.entries(S2.env).filter(([k]) => /^POINTS_.*_END_SEC$/.test(k) && !/TASKS/.test(k)).filter(([, v]) => v !== END).map(([k]) => k), ['POINTS_SHOP_END_SEC', 'POINTS_LP_END_SEC'], 'the liquidity campaign is the only pocket whose end is not the program\'s');
   assert.ok(!('POINTS_TETHBTC_BACK' in S2.env) && !S2.dashboard.includes('POINTS_TETHBTC_BACK'), 'the back payment is not carried');
   // tacit-points' own schedules keyed before the program are not here, and the pool and scan settings tacit-points keeps in its dashboard are asked for
   assert.ok(!/20751:|20781:|20789:|20754:|20782:daily|20799:daily/.test(Object.values(DECIDED).join(';')));
@@ -103,6 +104,18 @@ test('Starfish: this service runs its own ledger with the rule tacit-points has 
   // value to give the same rows: a change to one is a change to both, and this test is where that is said.
   assert.deepEqual(JSON.parse(S2.env.POINTS_STARFISH_PARAMS), { minEth: 0.001, bonusScale: 4, bonusHalfEth: 50, rounds: { day: 20807, ladder: [2, 1.75, 1.6, 1.5] } });
   assert.ok(!S2.dashboard.includes('POINTS_STARFISH_PARAMS'), 'it is written in the blueprint, not left to the dashboard');
+});
+
+test('the NFT shop\'s pocket: up to 150 TAC a day and 4,000 TAC in all, a point worth what the shop\'s page says, open until the last day\'s buys are paid', () => {
+  const [on, off, ...rest] = parseLpSchedule(S2.env.POINTS_SHOP_SCHEDULE), last = FIRST_DAY + 89, end = Number(S2.env.POINTS_SHOP_END_SEC);
+  assert.deepEqual([on.fromDay, on.dailyWei, off.fromDay, off.off, rest.length], [20817, 150n * WAD, last + HOLD_DAYS + 1, true, 0]);
+  assert.equal(on.capWeiPerUsdDay * BigInt(BUY_MAX), BigInt(asTac(BUY_MAX)) * WAD, 'the most a point is paid is what the page counts it as');
+  assert.ok(BigInt(LIST_DAY) * on.capWeiPerUsdDay * 10n === on.dailyWei, 'listings take a tenth of a full day, buyers the rest');
+  assert.equal(BigInt(S2.env.POINTS_SHOP_POCKET_WEI), 4000n * WAD);
+  assert.equal(end, off.fromDay * 86400);
+  assert.ok(end < Date.UTC(2027, 3, 5) / 1000, 'before the distributor stops taking roots');
+  assert.equal(S2.env.POINTS_SHOP_FEED, 'https://api.tacit.finance/shop/points/credits');
+  for (const k of Object.keys(S2.env).filter((n) => n.startsWith('POINTS_SHOP_'))) assert.ok(!S1.keys.includes(k), `${k} is not set on tacit-points`);
 });
 
 test('the Starfish bucket: 59,940 TAC over the 90 days, 666 TAC a day, ends with the program, read by the service\'s own parser', () => {
