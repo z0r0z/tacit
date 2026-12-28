@@ -282,6 +282,34 @@ await check('only the listed Bitcoin reads are the route\'s: a neighbour, a quer
   assert.equal(direct.length, 2); assert.equal(worker.length, 0);
 });
 
+await check('Tide checks fee waivers privately for the four pool slots only', async () => {
+  reset();
+  const previousIp = callerIp;
+  callerIp = '192.0.2.25'; // separate sender bucket from earlier reads
+  try {
+    // Like Tide's relayFetch, refuse a direct request rather than expose the box.
+    const read = f({ fetchImpl: async () => { throw new Error('direct request refused'); }, ask: () => false });
+    const box = '0x' + 'ab'.repeat(20);
+    const url = 'https://api.test/tide-move/owed-';
+    for (const slot of [1, 2, 3, 4]) {
+      const r = await read(url + slot + '/' + box);
+      assert.equal(r.status, 200);
+      assert.deepEqual(worker.filter(w => w.path.startsWith('/tide-move/')).map(w => [w.method, w.path]),
+        [['GET', `/tide-move/owed-${slot}/${box}`]]);
+      reset();
+    }
+    for (const path of [`0/${box}`, `5/${box}`, `01/${box}`, `1/${box.slice(1)}`, `1/${box.slice(0, -1)}`,
+      `1/${box}0`, `1/0x${box.slice(2).toUpperCase()}`, `1/${box}/extra`]) {
+      await assert.rejects(read(url + path), /direct request refused/);
+    }
+    await assert.rejects(read(url + '1/' + box, { method: 'POST' }), /direct request refused/);
+    forwarderUp = false;
+    await assert.rejects(read(url + '1/' + box), /direct request refused/);
+    assert.ok(!worker.some(w => w.path.startsWith('/tide-move/')));
+    assert.equal(direct.length, 0);
+  } finally { callerIp = previousIp; forwarderUp = true; }
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
