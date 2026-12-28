@@ -82,7 +82,67 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const keys = poolKeys(root, { chainId, pool });
   const fresh = (gap) => new Scanner(keys, { fromBlock: BigInt(deployBlock), gap, logStep });
   let scanner = fresh();
-  const pending = new Set(); // nullifiers of notes in a spend that was sent and is not yet seen on chain
+  // Session only. All inputs of one spend share a hold. Keep job metadata out of the scan cache.
+  const pending = new Map();
+  let sequence = 0;
+  function release(job) {
+    for (const [nf, owner] of pending) if (owner === job) pending.delete(nf);
+  }
+  function reserve(inputs, kind, direct) {
+    if (inputs.some(n => pending.has(n.nf))) throw new Error('A pending payment already uses these funds.');
+    const job = { number: ++sequence, kind, direct };
+    for (const n of inputs) pending.set(n.nf, job);
+    return job;
+  }
+  // Query only the submitting wallet. A missing or unreadable receipt leaves the inputs reserved.
+  async function checkDirect(job) {
+    const receipt = await job.readReceipt();
+    if (!receipt) return null;
+    if (receipt.transactionHash?.toLowerCase() !== job.hash.toLowerCase() || !['0x0', '0x1'].includes(receipt.status))
+      throw new Error('Could not verify the wallet receipt.');
+    if (receipt.status === '0x0') release(job);
+    else job.landed = true;
+    return receipt;
+  }
+  function observe(job, st) {
+    if (job.landed || job.reverted) return st;
+    job.misses = 0;
+    // The relay refuses these inputs for a week after an on-chain revert.
+    if (st.state === 'failed' && (st.reverted || /reverted on chain/.test(st.error || ''))) job.reverted = true;
+    else if (st.state === 'failed' || st.state === 'refused') release(job);
+    // A receipt can arrive before the scanner sees the spend. Keep excluding the inputs until then.
+    if (st.state === 'landed') job.landed = true;
+    return st;
+  }
+  // Count only the relay's own missing-job reply, never a generic proxy error.
+  async function check(job) {
+    try { return observe(job, await relay.status(job.id)); }
+    catch (e) {
+      if (!e?.missingJob) { job.misses = 0; throw e; }
+      job.misses = (job.misses ?? 0) + 1;
+      return null;
+    }
+  }
+  const canRelease = job => !job.landed && !job.reverted && (job.unknown || job.misses >= 2);
+  async function releaseHold(job) {
+    if (![...pending.values()].includes(job)) return false;
+    if (!canRelease(job)) throw new Error('Check the payment again before releasing its hold.');
+    if (job.id) {
+      const st = await check(job);
+      if (st) {
+        if (job.reverted) throw new Error('The relayer will not send these notes for a week after a revert.');
+        if (st.state === 'failed' || st.state === 'refused') return false;
+        throw new Error('The relayer has a record of this payment again. Its funds remain held.');
+      }
+    }
+    // A lagging log provider can return a partial scan without throwing.
+    const head = BigInt(await rpc('eth_blockNumber'));
+    await synced({ to: head });
+    if (![...pending.values()].includes(job)) return false;
+    if (scanner.block !== head || !canRelease(job)) throw new Error('Could not confirm the current pool state. Hold kept.');
+    release(job);
+    return true;
+  }
   const key = `pool-v2:${chainId}:${String(pool).toLowerCase()}:${keys.short}:deposit`;
   const stored = () => Number(store?.get(key) ?? 0) || 0;
 
@@ -98,18 +158,18 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   }
 
   // the pool's root at the block the scan reached is the scan's: true, false, or null when the node cannot say
-  async function rootMatches() {
-    if (scanner.block < BigInt(deployBlock)) return true;
+  async function rootMatches(scan) {
+    if (scan.block < BigInt(deployBlock)) return true;
     let r;
-    try { r = await rpc('eth_call', [{ to: pool, data: '0x' + SEL.root }, '0x' + scanner.block.toString(16)]); } catch { return null; }
+    try { r = await rpc('eth_call', [{ to: pool, data: '0x' + SEL.root }, '0x' + scan.block.toString(16)]); } catch { return null; }
     if (typeof r !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(r)) return null;
-    return BigInt(r) === scanner.tree.root();
+    return BigInt(r) === scan.tree.root();
   }
   // the scan kept between visits
   const kept = scanStore && keys.cache ? {
     name: 'pool-v2-scan:' + bytesToHex(prf(keys.cache, 'tacit-pool-v2-scan-name')).slice(0, 32),
     key: crypto.subtle.importKey('raw', prf(keys.cache, 'tacit-pool-v2-scan-seal'), 'AES-GCM', false, ['encrypt', 'decrypt']),
-    opened: false, at: null, // the block and tree size last kept
+    opened: false, at: null, // the block, tree size and gap last kept
   } : null;
   async function openKept() {
     kept.opened = true;
@@ -118,11 +178,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       if (!(b instanceof Uint8Array) || b.length < 29) return;
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, await kept.key, b.subarray(12));
       const s = Scanner.restore(keys, JSON.parse(new TextDecoder().decode(plain)), { fromBlock: BigInt(deployBlock), logStep });
-      if (s.block >= scanner.block) { scanner = s; kept.at = `${s.block}:${s.tree.next}`; kept.unconfirmed = true; }
+      if (s.block >= scanner.block) { scanner = s; kept.at = `${s.block}:${s.tree.next}:${s.gap}`; kept.unconfirmed = true; }
     } catch { /* a copy that does not open is dropped: the next kept scan replaces it */ }
   }
   async function keep() {
-    const at = `${scanner.block}:${scanner.tree.next}`;
+    const at = `${scanner.block}:${scanner.tree.next}:${scanner.gap}`;
     if (at === kept.at) return;
     try {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -132,33 +192,40 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       kept.at = at;
     } catch { /* not kept: the next visit scans further */ }
   }
-  async function synced() {
-    if (kept && !kept.opened) await openKept();
+  async function synced({ rescan = false, gap, to = null } = {}) {
+    if (!rescan && kept && !kept.opened) await openKept();
+    // A failed wide scan must leave the previous scan and its reservations intact.
+    let next = rescan ? fresh(gap) : scanner;
     let confirmed = false;
     for (let attempt = 0; ; attempt++) {
       let ok;
       try {
-        await scanner.sync(rpc, pool);
-        const m = await rootMatches();
+        await next.sync(rpc, pool, to);
+        const m = await rootMatches(next);
         // a kept scan stands only once the pool confirms its root (a node that cannot say, or a chain begun again, gets a fresh scan)
-        ok = kept?.unconfirmed ? m === true : m !== false; confirmed = m === true;
-        if (kept) kept.unconfirmed = false;
+        if (to != null && m == null) throw new Error('Could not confirm the current pool state. Hold kept.');
+        ok = kept?.unconfirmed && next === scanner ? m === true : m !== false;
+        confirmed = m === true;
       } catch (e) {
         if (!e?.diverged) throw e;
         ok = false;
       }
       if (ok) break;
       if (attempt) throw new Error('This node\'s logs do not match the pool: nothing was spent. Try again in a minute.');
-      scanner = fresh(scanner.gap);
+      next = fresh(next.gap);
     }
-    for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
+    if ((rescan || to != null) && next.block < scanner.block) throw new Error('The pool scan is behind. Try again shortly.');
+    scanner = next;
+    if (kept) { kept.opened = true; kept.unconfirmed = false; }
+    for (const nf of pending.keys()) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
     if (kept && confirmed) await keep();
   }
 
   /**
    * `self: { from }` proves for a spend the person sends from their own Ethereum wallet: no relayer, fee 0, `relayer` = their own account.
-   * It returns `{ self: true, call: { to, data }, release }` and sends nothing: the caller hands `call` to the wallet and calls `release()`
-   * if it is refused or fails (the notes stay held until then). Costs the person gas, and the chain sees their account send the spend,
+   * The caller sends the returned call, then uses submitted(hash, readReceipt) to follow it through Refresh.
+   * Use release() for a definite refusal and unknown() for a lost acknowledgement.
+   * Costs the person gas, and the chain sees their account send the spend,
    * which a relayer would otherwise hide. The pool lets anyone submit (`caller` 0), so this needs no contract change.
    */
   async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null, self = null }) {
@@ -168,8 +235,19 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       const { tx, inputs } = await buildSpend({
         keys, scanner, chainId, pool, asset, pay, exit, recipient, fee: 0n, relayer: self.from, caller, exitData, exclude: pending, prove,
       });
-      for (const n of inputs) pending.add(n.nf);
-      return { self: true, fee: 0n, tx, call: { to, data: txCall(fn, tx) }, release() { for (const n of inputs) pending.delete(n.nf); } };
+      const call = { to, data: txCall(fn, tx) };
+      const job = reserve(inputs, pay.length ? 'send' : 'withdrawal', true);
+      return {
+        self: true, fee: 0n, tx, call,
+        release() { if (!job.hash) release(job); },
+        unknown() { if (!job.hash) job.unknown = true; },
+        submitted(hash, readReceipt) {
+          job.hash = hash;
+          job.readReceipt = readReceipt;
+          job.unknown = false;
+          return () => checkDirect(job);
+        },
+      };
     }
     const q = await relay.quote({ to, asset });
     const { fee: shaped } = shapeOf({ scanner, asset: BigInt(asset), pay, exit, fees: quoteFees(q), exclude: pending });
@@ -179,20 +257,18 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const { tx, inputs } = await buildSpend({
       keys, scanner, chainId, pool, asset, pay, exit, recipient, fee, relayer: q.relayer, caller, exitData, exclude: pending, prove,
     });
-    for (const n of inputs) pending.add(n.nf);
+    const data = txCall(fn, tx);
+    const job = reserve(inputs, pay.length ? 'send' : 'withdrawal', false);
     try {
-      const sent = await relay.submit({ to, data: txCall(fn, tx) });
-      // the relayer keeps it and sends it on its next round: `settled()` follows it until it is mined, fails or is refused (those free its
-      // notes, a refusal meaning prove again with a new quote; a spend the chain reverted keeps them out: the relayer will not send them again)
-      const settled = async (opts) => {
-        const st = await relay.wait(sent.id, opts);
-        if ((st.state === 'failed' && !/reverted on chain/.test(st.error || '')) || st.state === 'refused') for (const n of inputs) pending.delete(n.nf);
-        return st;
-      };
+      const sent = await relay.submit({ to, data });
+      if (!sent?.id) throw new Error('The relayer did not return a receipt ID.');
+      job.id = sent.id;
+      const settled = async (opts) => observe(job, await relay.wait(sent.id, opts));
       return { ...sent, fee, tx, settled };
     } catch (e) {
       // a submission that surely failed frees its notes; one whose fate is unknown keeps them held until a scan shows them
-      if (e?.rejected) for (const n of inputs) pending.delete(n.nf);
+      if (e?.rejected) release(job);
+      else job.unknown = true;
       throw e;
     }
   }
@@ -202,11 +278,49 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     short: keys.short,
     get block() { return scanner.block; },
     async sync() { await synced(); return this; },
+    async checkPending() {
+      const messages = [];
+      for (const job of new Set(pending.values())) {
+        if (job.landed || job.reverted) continue;
+        if (job.direct) {
+          if (!job.readReceipt) continue;
+          try {
+            const receipt = await checkDirect(job);
+            if (receipt?.status === '0x0') messages.push('Wallet transaction #' + job.number + ' reverted. Its hold was released.');
+          } catch { messages.push('Could not check wallet transaction #' + job.number + '. Its funds remain held.'); }
+          continue;
+        }
+        if (!job.id) continue;
+        try {
+          const st = await check(job);
+          if (job.reverted) {
+            messages.push('Payment #' + job.number + ' reverted. The relayer will not send these notes again for a week.');
+          } else if (!st) {
+            messages.push(`The relayer cannot find ${job.kind} #${job.number}. It may still land.`);
+          } else if (st.state === 'failed' || st.state === 'refused') {
+            messages.push(`The relayer reported ${job.kind} #${job.number} as ${st.state}. Its hold was released.`);
+          }
+        } catch { messages.push(`Could not check ${job.kind} #${job.number}. Its funds remain held.`); }
+      }
+      return messages.join(' ');
+    },
+    holds(asset) {
+      const sums = new Map();
+      for (const n of scanner.unspent(asset)) {
+        const job = pending.get(n.nf);
+        if (job) sums.set(job, (sums.get(job) ?? 0n) + n.v);
+      }
+      return Array.from(sums, ([job, units]) => ({
+        units, number: job.number, kind: job.kind, landed: job.landed,
+        direct: job.direct, reverted: job.reverted, missing: job.misses > 0,
+        release: canRelease(job) ? () => releaseHold(job) : null,
+      }));
+    },
     /**
      * Starts over from the pool's deploy block: what a recovery from keys alone does. `gap` tries that many deposit numbers past the highest
      * one found (scan.js GAP; WIDE_GAP for "Look further for deposits"); a wider scan stays wide until the next rescan.
      */
-    async rescan({ gap } = {}) { scanner = fresh(gap); pending.clear(); if (kept) kept.opened = true; return this.sync(); },
+    async rescan({ gap } = {}) { await synced({ rescan: true, gap }); return this; },
     balance: (asset) => scanner.unspent(asset).filter((n) => !pending.has(n.nf)).reduce((a, n) => a + n.v, 0n),
     notes: (asset) => scanner.unspent(asset).map(({ asset: a, v, index, how, nf }) => ({ asset: a, v, index, how, pending: pending.has(nf) })),
     /** The deposit number the next shield takes: past every one a scan found and every one this browser handed out. */

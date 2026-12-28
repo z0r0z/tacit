@@ -171,7 +171,8 @@ export function mountPoolV2Card(el, host = {}) {
     ...(config.logStep ? { logStep: BigInt(config.logStep) } : {}) });
 
   card.innerHTML = `<h2 id="pv2-h">Private pool v2</h2>${config.verifier === 'dev' ? `<p>A ${esc(chainName(config.chainId))} preview: its proofs use a test key, so hold nothing of value here.</p>` : ''}
-<div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH in pool v2</div></div>
+<div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH available in pool v2</div></div>
+<div class="pv2-st" data-pv2="holds" role="status" hidden></div>
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
@@ -181,21 +182,66 @@ export function mountPoolV2Card(el, host = {}) {
   const $ = (k) => card.querySelector(`[data-pv2="${k}"]`);
   let busy = false;
   const status = (text, err = false) => { const s = $('status'); s.textContent = text; s.classList.toggle('err', err); };
-  const paint = () => { $('balance').textContent = formatUnits(w.balance(ETH)); };
-  const refresh = async () => { await w.sync(); paint(); };
-  const run = (label, f) => async (ev) => {
+  let loaded = false;
+  const paint = () => {
+    if (!loaded) return;
+    $('balance').textContent = formatUnits(w.balance(ETH));
+    const holds = w.holds(ETH), panel = $('holds');
+    panel.replaceChildren();
+    panel.hidden = holds.length === 0;
+    for (const h of holds) {
+      const line = document.createElement('div');
+      const amount = formatUnits(h.units) + ' ETH';
+      const label = h.kind + ' #' + h.number;
+      line.textContent = `${amount} is held for ${label}. ` + (h.landed
+        ? 'Landed. Waiting for the pool scan.'
+        : h.reverted ? 'This payment reverted. The relayer will not send these notes again for a week.'
+        : h.direct && !h.release ? 'Waiting for your wallet transaction. Refresh to check its receipt.'
+        : h.missing ? 'The relayer cannot find this payment. It may still land.'
+        : h.release ? 'No acknowledgement received. It may still land.' : 'Waiting for settlement.');
+      if (h.release) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = busy;
+        button.textContent = 'Release hold';
+        button.setAttribute('aria-label', 'Release hold for ' + label);
+        button.addEventListener('click', run('Checking pool v2…', async () => {
+          if (!globalThis.confirm(`Release the ${amount} hold for ${label}? This cannot cancel the payment. It may still land. Check with the recipient before paying again.`)) return 'Hold kept.';
+          return await h.release() ? 'Hold released in this session. The payment may still land.' : 'The hold has already cleared.';
+        }, false));
+        line.append(' ', button);
+      }
+      panel.append(line);
+    }
+    if (holds.length) panel.append('Holds last only in this session. Reloading clears them without cancelling payments.');
+  };
+  const refresh = async () => {
+    await w.sync();
+    loaded = true;
+    const message = await w.checkPending();
+    paint();
+    return message;
+  };
+  const run = (label, f, syncAfter = true) => async (ev) => {
     ev?.preventDefault?.();
     if (busy) return;
     busy = true;
     card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-    try { status(label); const done = await f(ev?.target); await refresh(); status(done); } catch (e) { status(e?.message || String(e), true); } finally {
+    try {
+      status(label);
+      const done = await f(ev?.target);
+      if (syncAfter) await w.sync();
+      loaded = true;
+      status(done);
+    } catch (e) { status(e?.message || String(e), true); } finally {
+      paint();
       busy = false; card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
     }
   };
 
-  async function waitOwnReceipt(eth, hash) {
+  async function waitOwnReceipt(read) {
     for (let i = 0; i < 600; i++) {
-      const r = await eth.request({ method: 'eth_getTransactionReceipt', params: [hash] });
+      const r = await read();
       if (r) { if (r.status !== '0x1') throw new Error('The transaction failed'); return r; }
       await new Promise((ok) => setTimeout(ok, 1000));
     }
@@ -203,13 +249,14 @@ export function mountPoolV2Card(el, host = {}) {
   }
 
   $('copy').addEventListener('click', () => { navigator.clipboard?.writeText(w.address).then(() => status('Address copied'), () => status('Select the address and copy it', true)); });
-  $('refresh').addEventListener('click', run('Reading pool v2…', async () => ''));
+  $('refresh').addEventListener('click', run('Reading pool v2…', refresh, false));
   $('further').addEventListener('click', run('Reading pool v2 from its first block…', async () => {
-    const had = w.balance(ETH);
+    // Compare deposit identities, including held notes. A release or a change output is not a discovery.
+    const known = new Set(w.notes(ETH).map(n => n.index));
     await w.rescan({ gap: WIDE_GAP });
-    const more = w.balance(ETH) - had;
+    const more = w.notes(ETH).filter(n => n.how === 'deposit' && !known.has(n.index)).reduce((sum, n) => sum + n.v, 0n);
     return more > 0n ? `Found ${formatUnits(more)} ETH more` : 'Nothing more found';
-  }));
+  }, false));
   $('shield').addEventListener('submit', run('Waiting for your Ethereum wallet…', async (f) => {
     const units = parseUnits(f.amount.value);
     const eth = host.getProvider?.();
@@ -225,18 +272,19 @@ export function mountPoolV2Card(el, host = {}) {
       throw e;
     }
     status('Shielding…');
-    await waitOwnReceipt(eth, hash);
+    await waitOwnReceipt(() => eth.request({ method: 'eth_getTransactionReceipt', params: [hash] }));
     f.reset();
     return `Shielded ${formatUnits(units)} ETH`;
   }));
   // the relayer keeps a spend and sends it on its next round: follow it until it is mined
   async function landed(r, f) {
     f.reset();
+    paint();
     status('Proven. The relayer is sending it…');
     const st = await r.settled();
     if (st.state === 'landed') return st.txHash;
     if (st.state === 'refused') throw new Error(`The relayer did not send it (${st.error || 'refused'}). Nothing was spent; try again.`);
-    if (st.state === 'failed' && /reverted on chain/.test(st.error || '')) throw new Error('It did not go through on chain. Nothing was spent, but this relayer will not send those notes again for a week.');
+    if (st.state === 'failed' && (st.reverted || /reverted on chain/.test(st.error || ''))) throw new Error('It did not go through on chain. Nothing was spent, but this relayer will not send those notes again for a week.');
     if (st.state === 'failed') throw new Error(`It did not go through (${st.error || 'failed'}). Nothing was spent; try again.`);
     throw new Error('The relayer has it but it has not landed yet. Refresh in a minute.');
   }
@@ -251,11 +299,15 @@ export function mountPoolV2Card(el, host = {}) {
     const chainId = '0x' + BigInt(config.chainId).toString(16);
     let hash;
     try { hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: r.call.to, data: r.call.data, chainId }] }); } catch (e) {
-      r.release(); // refused before it was sent: the notes are free again
+      if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') r.release();
+      else r.unknown(); // A lost acknowledgement does not establish refusal.
       throw e;
     }
+    if (!hash) { r.unknown(); throw new Error('No transaction hash received. The payment may still land.'); }
+    const read = r.submitted(hash, () => eth.request({ method: 'eth_getTransactionReceipt', params: [hash] }));
+    paint();
     status('Sent from your wallet…');
-    try { await waitOwnReceipt(eth, hash); } catch (e) { r.release(); throw new Error(`${e.message}. Refresh to see whether it landed.`); } // if it did land, the scan shows the notes spent
+    try { await waitOwnReceipt(read); } catch (e) { throw new Error(e.message + '. Refresh to check the payment.'); }
     f.reset();
     return hash;
   }

@@ -14,20 +14,23 @@ const routeFetch = (fetchImpl) => {
   return f;
 };
 // A 4xx answer means the relayer surely did not keep the spend (`rejected`: the wallet frees its notes); a 402 carries the fee it needs now.
-const asJson = async (r) => {
+const asJson = async (r, jobStatus = false) => {
   const j = await r.json().catch(() => null);
   if (!r.ok || !j) { // a 200 may carry `error`: a job's status says why it failed or was refused
+    if (jobStatus && r.status === 404 && j?.error === 'no such job') {
+      throw Object.assign(new Error(j.error), { status: 404, rejected: true, missingJob: true });
+    }
     throw Object.assign(new Error(j?.error || `The relayer answered ${r.status}`), { status: r.status, rejected: r.status >= 400 && r.status < 500 && r.status !== 429, ...(j?.needFee ? { needFee: j.needFee } : {}) });
   }
   return j;
 };
 const post = (fetchImpl, url, body) => routeFetch(fetchImpl)(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(asJson);
-const get = (fetchImpl, url) => routeFetch(fetchImpl)(url, { cache: 'no-store' }).then(asJson);
+const get = (fetchImpl, url, jobStatus = false) => routeFetch(fetchImpl)(url, { cache: 'no-store' }).then(r => asJson(r, jobStatus));
 
 const DONE = new Set(['landed', 'failed', 'refused']);
 export function makeRelay({ api, chainId, fetchImpl = null, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const base = `${String(api).replace(/\/+$/, '')}/pool-v2/relay`;
-  const status = (id) => get(fetchImpl, `${base}/status?chain=${chainId}&id=${encodeURIComponent(id)}`);
+  const status = (id) => get(fetchImpl, `${base}/status?chain=${chainId}&id=${encodeURIComponent(id)}`, true);
   return {
     info: () => get(fetchImpl, `${base}/info?chain=${chainId}`),
     quote: ({ to, asset }) => post(fetchImpl, `${base}/quote`, { chainId: String(chainId), to, asset: String(asset) }),
