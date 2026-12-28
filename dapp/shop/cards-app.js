@@ -1713,7 +1713,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     priv.watchStarfish(record, (state) => {
       o.state = state;
       if (state === 'arrived') {
-        const sold = C.list.find((y) => y.id === record.listingId), pts = sold ? buyEarns(sold.listing, false, record.to) : 0;
+        const l = record.entry?.listing, pts = l ? buyEarns({ ...l, tokenId: BigInt(l.tokenId), priceTac: BigInt(l.priceTac) }, false, record.to) : 0;   // from the order itself: the shelf may have dropped the card by now
         C.done = { name: record.name, to: record.to, hash: null, private: true, via: 'Starfish TAC', pts }; cheer(pts, '#bought');
         C.list = C.list.filter((y) => y.id !== record.listingId);
         sfDrop(record.box); renderMine();

@@ -145,6 +145,7 @@ try {
   const sess = await K.openSession(browser, { settings: {}, payer: buyer, pageUrl: `${base}/shop/` }); S = sess.S; page = sess.page; const ctx = sess.ctx;
   await ctx.exposeFunction('__typed', async (json) => buyerAcct.signTypedData(JSON.parse(json)));
   await ctx.addInitScript(() => {
+    window.__pops = []; new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((x) => { if (x.classList?.contains('rpop')) window.__pops.push(x.textContent.replace(/\s+/g, ' ').trim()); }))).observe(document, { childList: true, subtree: true });
     if (location.pathname.startsWith('/starfish/')) (globalThis.__tacitV2 ||= {}).routeFetch = (u, i) => fetch(u, i);
     if (navigator.serviceWorker) navigator.serviceWorker.register = () => new Promise(() => {});
     const w = window.ethereum;
@@ -170,6 +171,8 @@ try {
       return reply(res.ok ? 200 : 400, res);
     }
     if (u.pathname === '/shop/listings') return reply(200, { ok: true, listings: Number(u.searchParams.get('cursor') || 0) ? [] : rows, next: null });
+    // what buying earns, as the API says it: a Zombi usually goes for 40 TAC, so one at 100 brings back the most a card can, 10 TAC
+    if (u.pathname === '/shop/points') return reply(200, { on: true, lastDay: 20898, fair: { zombi: { wei: String(40n * E18), known: true } }, recent: [] });
     return reply(404, { ok: false, error: 'not served in this test' });
   };
   await ctx.route((u) => u.host === 'api.tacit.finance' && !u.pathname.startsWith('/v2-beta'), shopApi);
@@ -209,6 +212,7 @@ try {
     await page.click('#buyform label.way:has(input[value="starfish"])');
     await page.fill('#cto', to); await page.waitForTimeout(800);
     check('the button names the price', (await txt('#paygo')) === 'Pay 100 TAC from Starfish', await txt('#paygo'));
+    check('the panel says what it brings back', /Earn up to 10 TAC back/.test(await txt('#cearn')), await txt('#cearn'));
     await page.screenshot({ path: `${SHOTS}/${shot}-1-panel.png` });
     S.dialogs.length = 0;
     await page.click('#paygo');
@@ -240,6 +244,7 @@ try {
   check('the sheet named the price, the address and the fee', /Pay 100 TAC from Starfish\./.test(S.dialogs.join(' ')) && S.dialogs.join(' ').includes(to1) && /Starfish fee: about [\d.]+ TAC/.test(S.dialogs.join(' ')));
   check('the address holds the card', !!(await until('the card', async () => same(await ownerOf(cards[0].tokenId), to1), 240000, 2000, async () => `banner: ${await txt('#bought')}`)), await ownerOf(cards[0].tokenId));
   check('the page says it is theirs', !!(await until('the page to see it', async () => /Yours:/.test(await txt('#bought')), 90000)), await txt('#bought'));
+  check('and what comes back, with the coins', /\+10 TAC back to that address once it has held the card 3 days/.test(await txt('#bought')) && !!(await until('the coins', async () => page.evaluate(() => window.__pops.some((x) => /^\+10\s*TAC$/.test(x))), 10000, 500)), await txt('#bought'));
   await page.screenshot({ path: `${SHOTS}/sf-buy1-4-arrived.png` });
   const box1 = await boxOf(posted[0].order), in1 = await paidIn(box1);
   check('the box was paid once, exactly the price', in1.length === 1 && in1[0] === PRICE, in1.map((v) => Number(v) / 1e18).join(', ') + ' TAC');
@@ -269,7 +274,7 @@ try {
   check('after a reload the order is still watched', !!(await until('the banner after a reload', async () => (await txt('#bought')) || null, 60000)), await txt('#bought'));
   check('the address got the price back', !!(await paidBack(to2)), `${Number(await tacOf(to2)) / 1e18} TAC`);
   check('the order had been dropped with its box empty, and the page posted it again', dropped.some((d) => same(d.recipient, to2) && d.held === 0n) && posts.filter((r) => same(r, to2)).length >= 2, `${posts.filter((r) => same(r, to2)).length} posts`);
-  check('the relay paid it back', refunded(to2));
+  check('the relay paid it back', !!(await until('the relay\'s own word', async () => refunded(to2), 15000, 300)));      // it says so once it has its receipt, a moment after the money is there
   check('the page says it was paid back', !!(await until('the page to see it', async () => /Your TAC was paid back/.test(await txt('#bought')), 90000)), await txt('#bought'));
   check('the open card view says so too', !!(await until('the card view', async () => /Your TAC was paid back/.test(await txt('.cm-sale')), 30000)), await txt('.cm-sale'));
   await page.screenshot({ path: `${SHOTS}/sf-buy2-4-returned.png` });

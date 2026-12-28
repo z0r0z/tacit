@@ -135,6 +135,7 @@ async function sendAs(from, to, data, value = 0n) {
 }
 async function fundedWallet(eth, tac = 0n) {
   const j = JSON.parse(cast('wallet', 'new', '--json'))[0], who = j.address;
+  people.push(who.slice(2).toLowerCase());
   await rpcA('anvil_setBalance', [who, '0x' + eth.toString(16)]);
   if (tac) await setTac(who, tac);
   await rpcA('anvil_impersonateAccount', [who]);
@@ -165,7 +166,7 @@ async function stubWallet(ctx, w) {
   return log;
 }
 
-const stray = [];
+const stray = [], people = [];     // what was asked of anyone else; and every wallet of this run, by address
 async function openPage(viewport, wallet = null, hash = '#zombis') {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});   // CHROME: a Chrome on this machine, when playwright's own is not installed
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
@@ -196,6 +197,8 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
     if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/shop/order') { posted.push(JSON.parse(body)); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, id: '0x' + '22'.repeat(32) }) }); }
     // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page): its own host, nothing of the order in it
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '' });
+    // the site's own API for what is the same for everyone (the shelf, its prices, a card's history): down here, so the page reads the chain. One that names a wallet is not let through
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/(shop\/(shelf|cards-scan|listings|market)|nft\/history)(\?|$)/.test(req.url()) && !people.some((a) => req.url().toLowerCase().includes(a))) return route.fulfill({ status: 404, headers: cors, body: '' });
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
       const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -744,7 +747,7 @@ try {
   ok(/Already transmuted into a Zorgified Zombi/.test(await text(tp, '#cmodal .cm-transmuted')), 'its own page says it can never be used for one again');
   await r3.browser.close(); r3 = null;
 
-  ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);
+  ok(stray.length === 0, `the page asked no host but its own and the node (${[...new Set(stray)].slice(0, 12).join(', ')})`);
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
   if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));
