@@ -105,6 +105,25 @@ test('a reclaimed deposit stops counting, and of two alike it makes no differenc
   assert.ok(agrees(m));
 });
 
+test('two alike deposits are each followed to where they went', () => {
+  const box = { from: RECEIVE };
+  for (const first of [box, {}]) {
+    const second = first === box ? {} : box, mine = (m, a, b) => (first === box ? b : a);
+    const theirs = (m, a, b) => (first === box ? a : b);
+    let m = tideModel(T), a = m.deposit(10, A, 400_000n, first), b = m.deposit(11, A, 400_000n, second);
+    m.reclaim(8 * DAY, mine(m, a, b));
+    assert.equal(counts(m)[A], undefined, 'the counted one went back');
+    m.land(8 * DAY + 50, { take: [theirs(m, a, b)] });
+    assert.equal(counts(m)[A], undefined);
+    assert.ok(agrees(m));
+    m = tideModel(T); a = m.deposit(10, A, 400_000n, first); b = m.deposit(11, A, 400_000n, second);
+    m.reclaim(8 * DAY, theirs(m, a, b));
+    m.land(8 * DAY + 50, { take: [mine(m, a, b)] });
+    assert.equal(counts(m)[A], 400_000n, 'the counted one was taken in');
+    assert.ok(agrees(m));
+  }
+});
+
 test('a deposit made by a receiving box counts for nobody, and what leaves unseen comes out of that first', () => {
   const m = tideModel(T);
   m.land(100, { take: [m.deposit(10, A, 1_000_000n), m.deposit(20, at(0x98), 300_000n, { from: RECEIVE })] });

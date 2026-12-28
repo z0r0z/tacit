@@ -101,21 +101,37 @@ export function replayTide(rows, t, since = 0) {
     if (units === 0n || address === null) return;
     if (ts < since) opening.set(address, (opening.get(address) ?? 0n) + units); else moves.push({ ts, address, units });
   };
+  // A reclaim names a refund address and an amount, not a deposit. It is taken off a counted one first; a later block or deposit that shows which
+  // one it was puts that right.
+  const alike = (d, gone) => [...pending.values()].filter((x) => x !== d && x.gone === gone && x.to === d.to && x.amount === d.amount);
+  const pick = (list) => list.find((x) => x.who !== null) ?? list[0];
+  const mark = (ts, d, gone) => { d.gone = gone; move(ts, d.who, gone ? -d.amount : d.amount); };
   rows.forEach((r, i) => {
     if (r.kind === 'deposit') {
       const amount = BigInt(r.amount), who = t.uncounted.includes(r.from) ? null : r.to;
-      pending.set(r.key, { amount, shares: BigInt(r.shares), to: r.to, who });
+      const was = pending.get(r.key);
+      if (was && !was.gone) {                                                   // made again, so it had gone back
+        const other = pick(alike(was, true));
+        if (!other) throw new Error(`a deposit of ${r.to} was made again that was never seen leaving`);
+        mark(r.ts, other, false); mark(r.ts, was, true);
+      }
+      pending.set(r.key, { amount, shares: BigInt(r.shares), to: r.to, who, gone: false });
       waiting += amount; move(r.ts, who, amount);
     } else if (r.kind === 'reclaim') {
-      const amount = BigInt(r.amount), d = [...pending.values()].find((x) => x.to === r.to && x.amount === amount);
+      const amount = BigInt(r.amount), d = pick([...pending.values()].filter((x) => !x.gone && x.to === r.to && x.amount === amount));
       if (!d) throw new Error(`a deposit of ${r.to} was reclaimed that was never seen being made`);
-      waiting -= amount; move(r.ts, d.who, -amount);                              // which of two alike went back makes no difference: neither key is dropped until a block takes one in
+      waiting -= amount; mark(r.ts, d, true);
     } else if (r.kind === 'block') {
       const exits = r.exits.filter((x) => x.to !== r.tipTo), tip = sum(r.exits.filter((x) => x.to === r.tipTo).map((x) => BigInt(x.units)));
       const payers = BigInt(r.keys.length + exits.length), part = payers ? tip / payers : 0n;
       for (const key of r.keys) {
         const d = pending.get(key);
         if (!d) throw new Error(`a block took in a deposit (${key}) that was never seen being made`);
+        if (d.gone) {                                                           // it had not gone back: one like it had
+          const other = pick(alike(d, false));
+          if (!other) throw new Error(`a block took in a deposit (${key}) that had gone back`);
+          mark(r.ts, other, true); mark(r.ts, d, false);
+        }
         const taken = takenUnits(d.shares, d.amount, pool, shares, t.asset), kept = taken > part ? taken - part : 0n;
         pending.delete(key); waiting -= d.amount;
         if (d.who !== null) { counts.set(d.who, (counts.get(d.who) ?? 0n) + kept); move(r.ts, d.who, kept - d.amount); }
