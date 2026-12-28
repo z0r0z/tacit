@@ -4,9 +4,9 @@ import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=850bb93c';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=692ad306';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=2dfc19c8';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=47fd53a9';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=5bd273be';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=4be43635';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
