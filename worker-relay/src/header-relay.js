@@ -10,12 +10,18 @@
 // walk costs one parent read per block of that lag. So the lead is a COST cap, not a correctness one:
 // we target relay tip = min(btcTip-2, reflectionAttested + headerLead) to keep the two loops roughly in
 // step and each attest's walk short, then hold at the tip.
+//
+// PLAIN MODE (HEADER_PLAIN=1): a second copy of this file that feeds one relay to Bitcoin's tip and does nothing else, for a relay
+// that counts its own feeding (BitcoinHeaderRelay: fedUntil, quarantineEnd; the rules are in lib/header-plain.js). It paces against
+// nothing, reads no reflection, pool or note state, holds no header for a batch or for cheaper gas, keeps no reserve for attests and
+// leaves the snapshot record and the tacit chain's headers alone. With HEADER_PLAIN unset this file runs as it always did.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CFG, ADDR } from './lib/config.js';
 import { withNonceRetry } from './lib/nonce-retry.js';
 import { publicClient, relayWallet, HEADER_RELAY, RELAY_ABI, baseFeeHistory } from './lib/chain.js';
 import { planHeaderAdvance } from './lib/header-plan.js';
+import { planPlainAdvance, fedHealth, plainTips } from './lib/header-plain.js';
 import { cbtcLockDemand } from './lib/reflection-demand.js';
 import { noteLockDemand } from './lib/attest-demand.js';
 import { makeNoteWaitsReader, noteWaitNeed } from './lib/note-waits.js';
@@ -38,6 +44,7 @@ const say = makeQuietLog(log);
 const sayNotes = makeQuietLog(log);
 const readNoteWaits = makeNoteWaitsReader({ workerBase: () => CFG.workerBase, network: () => CFG.network, boxToken: () => CFG.boxToken });
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
+const PLAIN = process.env.HEADER_PLAIN === '1';
 const ESPLORAS = CFG.btcEsplora.split(',').map((s) => s.trim()).filter(Boolean);
 
 // One pass over the explorers that are not resting, the last good one first; one that rate-limits is left alone for what it asks (lib/esplora-reader.js).
@@ -124,14 +131,14 @@ async function alert(msg, extra = {}) {
   } catch (e) { log('webhook post failed:', e.message); }
 }
 
-async function resumeHeight(rtip, btip) {
+async function resumeHeight(rtip, btip, maxHeight = btip - 2) {
   const r = await findResumeHeight({
     tipHeight: rtip,
     tipHash: await relayTipHash(),
     parentOf: relayParent,
     explorerHashAt: (h) => chain.hashAt(h),
     isKnown: relayKnows,
-    maxHeight: btip - 2,
+    maxHeight,
     alertDepth: CFG.headerReorgDepth,
     onDeepFork: ({ depth: d, height: h }) => alert(`header relay tip was on a ${d}-block branch the explorer chain abandoned; resubmitting the canonical chain from ${h}`, { depth: d, height: h, relayTip: rtip }),
   });
@@ -168,8 +175,9 @@ const SETTLE_RESERVE_GAS = CFG.settleFundsGas;   // settle-relay's fee cap: 3x b
 const ATTEST_RESERVE_GAS = CFG.attestGasBudget;  // what an attest needs held (lib/attest-fees.js)
 // The fee cap of the first offer, as a multiple of the base fee: a node asks the wallet to hold gas x cap, so a lower cap lets a thin wallet
 // send a bigger batch. A base fee that rises past it before the batch is taken is met by the raise below, which refreshes the cap to twice
-// the base fee after TIP_WAIT_MS. (It was twice the base fee from the first send.)
-const FEE_CAP_PCT = BigInt(Math.round(Number(process.env.HEADER_FEE_CAP_MULT || 1.5) * 100));
+// the base fee after TIP_WAIT_MS. (It was twice the base fee from the first send.) A plain feeder's cap is four times the base fee: its
+// header must land, the cap costs nothing unless the base fee gets there, and it leaves an offer good while the base fee rises that far.
+const FEE_CAP_PCT = BigInt(Math.round(Number(process.env.HEADER_FEE_CAP_MULT || (PLAIN ? 4 : 1.5)) * 100));
 const eth = (wei) => (Number(wei) / 1e18).toFixed(4);
 // One percentile's column of an eth_feeHistory reward table (each row holds the requested percentiles, in order).
 const rewardColumn = (hist, k) => (hist && Array.isArray(hist.reward) ? hist.reward.map((r) => (Array.isArray(r) ? r[k] : null)) : null);
@@ -199,21 +207,25 @@ async function submitAdvance(from, to, { notes = [], ctx = '' } = {}) {
   const cheap = tipFor({ rewards: col(0), gas: gas0, minTotalWei: MIN_TIP_TOTAL_WEI, capWei: TIP_CAP_WEI, fallbackWei: market });
   // The cheap offer is never over the market and never under the floor rate; with no reading at all both are the old fixed rate.
   const patient = cheap > market ? market : cheap;
-  const tips = tipLadder({ patient: patient < TIP_FLOOR_RATE_WEI ? TIP_FLOOR_RATE_WEI : patient, market, capWei: TIP_CAP_WEI });
+  // Plain mode does not start under the market: it offers what an ordinary transaction pays and doubles it until the batch lands (lib/header-plain.js).
+  const tips = PLAIN ? plainTips({ market: market < TIP_FLOOR_RATE_WEI ? TIP_FLOOR_RATE_WEI : market, capWei: TIP_CAP_WEI })
+    : tipLadder({ patient: patient < TIP_FLOOR_RATE_WEI ? TIP_FLOOR_RATE_WEI : patient, market, capWei: TIP_CAP_WEI });
   const maxPriorityFeePerGas = tips[0];
   const maxFeePerGas = ((blk.baseFeePerGas ?? 0n) * FEE_CAP_PCT) / 100n + maxPriorityFeePerGas;
   const base = blk.baseFeePerGas ?? 0n;
   const settlesHere = !CFG.settleAddress || CFG.settleAddress.toLowerCase() === relayWallet.account.address.toLowerCase();
-  const reserve = (settlesHere ? SETTLE_RESERVE_GAS * (base * 3n + maxPriorityFeePerGas) : 0n) + attestFundsNeed({ gas: ATTEST_RESERVE_GAS, base, tip: maxPriorityFeePerGas });
+  // A plain feeder's wallet pays for headers only, so nothing is kept back.
+  const reserve = PLAIN ? 0n : (settlesHere ? SETTLE_RESERVE_GAS * (base * 3n + maxPriorityFeePerGas) : 0n) + attestFundsNeed({ gas: ATTEST_RESERVE_GAS, base, tip: maxPriorityFeePerGas });
   const budget = have > reserve ? have - reserve : 0n;
   const kept = settlesHere ? 'settles and attests' : 'attests';
-  const short = () => new FundsShort(`relay wallet holds ${eth(have)} ETH and keeps ${eth(reserve)} for ${kept}; one header costs about ${eth(headerBatchNeed(1, maxFeePerGas))} ETH at today's gas — waiting for a top-up`);
+  const keeps = PLAIN ? '' : ` and keeps ${eth(reserve)} for ${kept}`, keptNote = PLAIN ? '' : ` (${eth(reserve)} kept for ${kept})`;
+  const short = () => new FundsShort(`relay wallet holds ${eth(have)} ETH${keeps}; one header costs about ${eth(headerBatchNeed(1, maxFeePerGas))} ETH at today's gas — waiting for a top-up`);
   // How many headers the wallet pays for is read from the model first, before any header is fetched or any gas estimated: a node will not estimate a
   // batch the sender cannot pay for ('gas required exceeds allowance'), so cutting the batch after the estimate failed every attempt of a thin wallet,
   // with all the batch's headers fetched first (lib/header-fits.js).
   const fits0 = affordableHeaders({ budget, maxFeePerGas, max: to - from + 1 });
   if (fits0 < 1) throw short();
-  if (fits0 < to - from + 1) { log(`relay wallet holds ${eth(have)} ETH (${eth(reserve)} kept for ${kept}), enough for ${fits0} of ${to - from + 1} headers at today's gas`); to = from + fits0 - 1; }
+  if (fits0 < to - from + 1) { log(`relay wallet holds ${eth(have)} ETH${keptNote}, enough for ${fits0} of ${to - from + 1} headers at today's gas`); to = from + fits0 - 1; }
   for (const n of notes) log(n);
   log(`advancing relay ${from}..${to}${ctx ? ` (${ctx})` : ''}`);
   const headers = await chain.headers(from, to);
@@ -244,7 +256,7 @@ async function submitAdvance(from, to, { notes = [], ctx = '' } = {}) {
       const n = to - from + 1;
       const fits = Math.floor((n * Number(budget)) / Number(need)) - 1;
       if (fits < 1) throw short();
-      log(`relay wallet holds ${eth(have)} ETH (${eth(reserve)} kept for ${kept}), enough for ${fits} of ${n} headers at today's gas — advancing to ${from + fits - 1}`);
+      log(`relay wallet holds ${eth(have)} ETH${keptNote}, enough for ${fits} of ${n} headers at today's gas — advancing to ${from + fits - 1}`);
       to = from + fits - 1;
       continue;
     }
@@ -292,7 +304,7 @@ async function reflectionAttested() {
 // the same limit had already let a batch through unheld before the dip gate stopped reading explorer timestamps.
 const isExplorerError = (e) => /^esplora /.test(String(e?.message || e));
 async function cycle() {
-  try { return await cycleOnce(); }
+  try { return await (PLAIN ? plainCycle() : cycleOnce()); }
   catch (e) {
     if (!isExplorerError(e)) throw e;
     say('explorer', `the Bitcoin explorers did not answer (${String(e.message).slice(0, 90)}) — trying again in a few minutes`);
@@ -392,6 +404,53 @@ async function cycleOnce() {
   return true;
 }
 
+// ── Plain mode ──
+// The relay's own count of its feeding, against the latest Ethereum block (lib/header-plain.js). A relay without these two reads is
+// not one this mode feeds: the cycle stops here, before anything is sent.
+const FED_ABI = [
+  { type: 'function', name: 'fedUntil', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+  { type: 'function', name: 'quarantineEnd', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+];
+async function relayFed() {
+  const read = (functionName) => publicClient.readContract({ address: HEADER_RELAY, abi: FED_ABI, functionName })
+    .catch((e) => { throw new Error(`${functionName}() could not be read on ${HEADER_RELAY} (${String(e.shortMessage || e.message).replace(/\s+/g, ' ').slice(0, 120)}) — HEADER_PLAIN feeds only a relay that has it; nothing sent`); });
+  const [fedUntil, quarantineEnd, blk] = await Promise.all([read('fedUntil'), read('quarantineEnd'), publicClient.getBlock({ blockTag: 'latest' })]);
+  return fedHealth({ fedUntil, quarantineEnd, blockTime: blk.timestamp, blockNumber: blk.number });
+}
+// An alert that stays true is raised when it starts and every half hour after, not every cycle: a quarantine lasts a day.
+const alertEvery = () => makeQuietLog(() => {}, { everyMs: 30 * 60_000 });
+const fedAlertDue = alertEvery(), fundsAlertDue = alertEvery();
+// The webhook gets ten seconds: one that hangs must not hold a header back (the post carries on behind the cycle).
+const plainAlert = (msg, extra) => Promise.race([alert(`header relay ${HEADER_RELAY}: ${msg}`, { relay: HEADER_RELAY, ...extra }), new Promise((r) => setTimeout(r, 10_000).unref())]);
+
+// One plain cycle: every header the relay lacks, up to Bitcoin's tip, HEADER_RELAY_MAX_BATCH to a transaction. True when a batch landed
+// (the caller goes again at once, so a backlog goes out batch after batch).
+async function plainCycle() {
+  // Fed time first, and from Ethereum alone: explorers that do not answer must not hide a relay that is running out.
+  const fed = await relayFed();
+  if (!fed.alert) fedAlertDue.reset();
+  else if (fedAlertDue(fed.alert.key)) await plainAlert(fed.alert.text, { fedMinutes: fed.minutes, quarantineBlocks: fed.quarantine });
+  const [rtip, btip] = await Promise.all([relayTip(), btcTip()]);
+  const where = `tip=${rtip} btc=${btip}; ${fed.note}`;
+  // Someone else fed a block the explorers have not shown yet (anyone may call advanceTip): nothing to send until they do.
+  if (rtip > btip) { say(`ahead:${rtip}`, `relay is ahead of the explorers (${where}) — waiting for them`); return false; }
+  const { height: base } = await resumeHeight(rtip, btip, btip);
+  const plan = planPlainAdvance({ base, btcTip: btip, maxBatch: CFG.headerMaxBatch });
+  if (plan.action !== 'advance') { say(`current:${rtip}`, `relay current (${where})`); return false; }
+  let sent;
+  try { sent = await submitAdvance(plan.from, plan.to, { ctx: where }); }
+  catch (e) {
+    // a wallet that cannot pay for one header waits for a top-up and says so, here and through the alert
+    if (e?.name !== 'FundsShort') throw e;
+    say('funds', `${e.message} (${where})`);
+    if (fundsAlertDue('funds')) await plainAlert(e.message, { wallet: relayWallet.account.address });
+    return false;
+  }
+  say.reset(); fundsAlertDue.reset();
+  log(`relay advanced to ${sent.to} tx=${sent.txHash}`);
+  return true;
+}
+
 // The tacit chain's next header on Ethereum (contracts/src/TacitHeaders.sol), from the same wallet, every TACIT_HEADERS_EVERY_SECS while
 // gas is cheap. Simulated first, so a header with nothing new (Unchanged) or one already in this block (SameBlock) costs nothing.
 const HEADERS_ABI = [{ type: 'function', name: 'append', stateMutability: 'nonpayable', inputs: [], outputs: [{ type: 'bytes32' }] }];
@@ -439,8 +498,11 @@ async function pointerStep() {
   } catch (e) { log('snapshot record step:', String(e.message || e).slice(0, 160)); }
 }
 
+// How often a plain feeder looks when it has nothing to send (HEADER_EVERY_SECS, the name the lane uses for the feeder's interval).
+const PLAIN_EVERY_SECS = Math.max(5, Number(process.env.HEADER_EVERY_SECS) || 60);
 async function main() {
-  log(`starting — relay=${HEADER_RELAY} lead=${CFG.headerLead} maxBatch=${CFG.headerMaxBatch} minBatch=${CFG.headerMinBatch} maxStale=${CFG.headerMaxStaleBlocks || 'off'} esploras=${ESPLORAS.length}`);
+  if (PLAIN) log(`starting — plain mode: relay=${HEADER_RELAY} fed to Bitcoin's tip, nothing paced or held; maxBatch=${CFG.headerMaxBatch} every=${PLAIN_EVERY_SECS}s esploras=${ESPLORAS.length}`);
+  else log(`starting — relay=${HEADER_RELAY} lead=${CFG.headerLead} maxBatch=${CFG.headerMaxBatch} minBatch=${CFG.headerMinBatch} maxStale=${CFG.headerMaxStaleBlocks || 'off'} esploras=${ESPLORAS.length}`);
   if (CFG.runMode === 'cron') {
     const t0 = Date.now();
     for (let i = 0; i < CFG.cronMaxCycles; i++) {
@@ -450,12 +512,16 @@ async function main() {
       catch (e) { log('cycle error — exiting cron run:', e.message); break; }
       if (!worked) { log('relay caught up to pace — cron run done'); break; }
     }
+    if (PLAIN) return;
     await pointerStep();
     await tacitHeaderStep();
     return;
   }
   for (;;) {
-    try { await cycle(); } catch (e) { log('cycle error (continuing):', e.message); }
+    let worked = false;
+    try { worked = await cycle(); } catch (e) { log('cycle error (continuing):', e.message); }
+    // plain: a batch that landed is followed at once by the next; an idle or failed cycle waits
+    if (PLAIN) { if (!worked) await sleep(PLAIN_EVERY_SECS); continue; }
     await pointerStep();
     await tacitHeaderStep();
     await sleep(CFG.reflectionPollSecs);
