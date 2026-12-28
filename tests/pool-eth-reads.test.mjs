@@ -174,11 +174,20 @@ test('the connected wallet serves a log read of the pool\'s own events when ever
   const head = 30_000_000, bad = Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x' + head.toString(16) : 'reset')]));
   // the pool's events by kind: nothing in the filter says whose key is reading
   const w = world(bad), ux = w.ux(), seen = [];
-  ux.useWallet(() => ({ request: async ({ method, params }) => { seen.push([method, JSON.stringify(params[0].topics || [])]); return []; } }));
+  const publicReads = () => new Set(w.asked.filter(([, m]) => m === 'eth_getLogs').map(([u]) => u));
+  ux.useWallet(() => ({ request: async ({ method, params }) => {
+    seen.push({ method, filter: params[0], tried: publicReads() });
+    return [];
+  } }));
   const events = await ux.fetchEvents({ fromBlock: head - 8_000, toBlock: head });
   assert.ok(Array.isArray(events));
-  assert.ok(seen.length > 0 && seen.every(([m]) => m === 'eth_getLogs'), 'the wallet was asked, for logs only: ' + JSON.stringify(seen));
-  assert.ok(w.asked.filter(([, m]) => m === 'eth_getLogs').length >= ETH_LOG_NODES.length - 1, 'every public node was tried first');
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].tried, new Set(ETH_LOG_NODES), 'public nodes tried before the wallet');
+  const hex = (n) => '0x' + n.toString(16);
+  assert.deepEqual(seen.map(({ method, filter }) => [method, filter.fromBlock, filter.toBlock]), [
+    ['eth_getLogs', hex(head - 8_000), hex(head - 3_001)],
+    ['eth_getLogs', hex(head - 3_000), hex(head)],
+  ]);
   // a filter on an address (an account derived from the Tacit key) is never sent to the wallet's provider, which would learn whose account it is:
   // cbtcBonds reads the engine's postings for the key's own accounts
   const nodes3 = { ...bad };
@@ -187,6 +196,168 @@ test('the connected wallet serves a log read of the pool\'s own events when ever
   await assert.rejects(() => ux2.cbtcBonds('0x' + '07'.repeat(32), { btcHistory: { lockOutputs: [] } }), /./, 'with every public node down the read fails rather than going to the wallet');
   assert.deepEqual(seen2.filter(([m]) => m === 'eth_getLogs'), [], 'the wallet was never asked for logs that name an account');
   assert.ok(w2.asked.some(([, m]) => m === 'eth_getLogs'), 'the public nodes were tried');
+});
+
+function outage(up = () => false) {
+  return world(Object.fromEntries(ETH_LOG_NODES.map(url => [url, method =>
+    method === 'eth_blockNumber' ? '0x1c9c380' : up() ? [] : 'reset'])));
+}
+
+test('a silent wallet cannot pin a scan after public logs recover', { timeout: 5000 }, async t => {
+  mem.clear();
+  let online = false, calls = 0, late;
+  const w = outage(() => online), ux = w.ux();
+  const range = { fromBlock: 29_997_000, toBlock: 30_000_000 };
+  // Shorten only the log deadline. Leave the provider's concurrency hold intact.
+  const timer = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  ux.useWallet(() => ({ request: () => { calls++; return new Promise(resolve => { late = resolve; }); } }));
+  try {
+    await assert.rejects(ux.fetchEvents(range), /Failed to fetch|wallet log read timed out/i);
+    assert.equal(calls, 1, 'do not pile retries onto a silent wallet');
+    online = true;
+    const before = w.asked.length;
+    assert.deepEqual(await ux.fetchEvents(range), []);
+    assert.ok(w.asked.slice(before).some(([, method]) => method === 'eth_getLogs'));
+    assert.equal(calls, 1);
+  } finally { late?.([]); }
+});
+
+test('queued scans skip a silent wallet temporarily and retry it after the pause', { timeout: 8000 }, async t => {
+  mem.clear();
+  const ux = outage().ux();
+  const range = { fromBlock: 29_999_900, toBlock: 30_000_000 };
+  const timer = globalThis.setTimeout, now = Date.now;
+  let offset = 0, calls = 0, late;
+  t.mock.method(Date, 'now', () => now() + offset);
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  const wallet = { request: () => ++calls === 1 ? new Promise(resolve => { late = resolve; }) : Promise.resolve([]) };
+  ux.useWallet(() => wallet);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => ux.fetchEvents(range)));
+    assert.equal(calls, 1, 'queued callers must not each wait on the wallet');
+    for (const result of results) {
+      assert.equal(result.status, 'rejected');
+      assert.match(result.reason.message, /Failed to fetch|wallet log read timed out/i);
+    }
+    offset = 30_001;
+    assert.deepEqual(await ux.fetchEvents(range), []);
+    assert.equal(calls, 2);
+  } finally { late?.([]); }
+});
+
+test('slow public passes cannot make already queued scans retry a silent wallet', { timeout: 8000 }, async t => {
+  mem.clear();
+  const timer = globalThis.setTimeout, now = Date.now;
+  let elapsed = 0, calls = 0, late, recovered = false;
+  t.mock.method(Date, 'now', () => now() + elapsed);
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  const ux = outage(() => { elapsed += 4000; return false; }).ux();
+  const range = { fromBlock: 29_999_900, toBlock: 30_000_000 };
+  const wallet = { request: async () => {
+    calls++;
+    if (recovered) return [];
+    if (calls > 1) throw Error('unexpected wallet retry');
+    return new Promise(resolve => { late = resolve; });
+  } };
+  ux.useWallet(() => wallet);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => ux.fetchEvents(range)));
+    assert.ok(elapsed > 60_000, 'public retries outlasted the pause');
+    assert.equal(calls, 1);
+    assert.ok(results.every(r => r.status === 'rejected'));
+    recovered = true;
+    assert.deepEqual(await ux.fetchEvents(range), [], 'a fresh scan can retry after expiry');
+    assert.equal(calls, 2);
+  } finally { late?.([]); }
+});
+
+test('a timeout follows the silent provider across wallet changes', { timeout: 5000 }, async t => {
+  mem.clear();
+  const timer = globalThis.setTimeout, ux = outage().ux();
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  let late, calls = 0, replacements = 0;
+  const silent = { request: () => { calls++; return new Promise(resolve => { late = resolve; }); } };
+  const working = { request: async () => { replacements++; return []; } };
+  let current = silent;
+  ux.useWallet(() => current);
+  const scan = fromBlock => ux.fetchEvents({ fromBlock, toBlock: 30_000_000 });
+  try {
+    await assert.rejects(scan(29_999_900), /Failed to fetch|wallet log read timed out/i);
+    current = working;
+    assert.deepEqual(await scan(29_999_900), []);
+    assert.equal(replacements, 1);
+    ux.useWallet(() => silent);
+    await assert.rejects(scan(29_999_901), /Failed to fetch/);
+    assert.equal(calls, 1, 'switching back does not reset the silent provider');
+  } finally { late?.([]); }
+});
+
+test('a wallet losing eligibility at dispatch preserves the public log error', async () => {
+  mem.clear();
+  const ux = outage().ux();
+  let checks = 0, calls = 0;
+  const wallet = { request: () => { calls++; return []; } };
+  ux.useWallet(() => ++checks % 2 ? wallet : null);
+  await assert.rejects(ux.fetchEvents({ fromBlock: 29_999_900, toBlock: 30_000_000 }), /Failed to fetch/);
+  assert.equal(checks, 4, 'both passes recheck at dispatch');
+  assert.equal(calls, 0);
+});
+
+test('concurrent fallback scans share the two wallet read slots', async () => {
+  mem.clear();
+  let active = 0, peak = 0;
+  const wallet = { request: async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(setImmediate);
+    active--;
+    return [];
+  } };
+  const scans = Array.from({ length: 5 }, (_, i) => {
+    const ux = outage().ux();
+    ux.useWallet(() => wallet);
+    return ux.fetchEvents({ fromBlock: 29_999_900 + i, toBlock: 30_000_000 });
+  });
+  const results = await Promise.allSettled(scans);
+  assert.equal(peak, 2);
+  assert.ok(results.some(r => r.status === 'fulfilled'));
+  for (const r of results) if (r.status === 'rejected') assert.match(r.reason.message, /Failed to fetch/);
+});
+
+test('an eligible wallet can retry with a smaller range without gaps', async () => {
+  mem.clear();
+  const ux = outage().ux(), seen = [];
+  ux.useWallet(() => ({ request: async ({ params: [f] }) => {
+    seen.push([Number(f.fromBlock), Number(f.toBlock)]);
+    if (seen.length === 1) throw Error('maximum block range: 1000');
+    return [];
+  } }));
+  await ux.fetchEvents({ fromBlock: 29_998_000, toBlock: 30_000_000 });
+  assert.deepEqual(seen, [
+    [29_998_000, 30_000_000], [29_998_000, 29_998_999],
+    [29_999_000, 29_999_999], [30_000_000, 30_000_000],
+  ]);
+});
+
+test('a narrower wallet retry checks eligibility again', async () => {
+  mem.clear();
+  const ux = outage().ux(), seen = [];
+  ux.useWallet(() => ({ isWalletConnect: seen.length > 0, request: async ({ params }) => {
+    seen.push(params[0]);
+    throw Error('maximum block range: 1000');
+  } }));
+  await assert.rejects(ux.fetchEvents({ fromBlock: 29_997_000, toBlock: 30_000_000 }));
+  assert.equal(seen.length, 1);
+  assert.equal(Number(seen[0].toBlock) - Number(seen[0].fromBlock) + 1, 3001);
+});
+
+test('a wallet that becomes WalletConnect after one log chunk is not asked for the next', async () => {
+  mem.clear();
+  const head = 30_000_000, calls = [];
+  const ux = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (m) => m === 'eth_blockNumber' ? '0x' + head.toString(16) : 'reset']))).ux();
+  ux.useWallet(() => ({ isWalletConnect: calls.length > 0, request: async ({ method }) => { calls.push(method); return []; } }));
+  await assert.rejects(() => ux.fetchEvents({ fromBlock: head - 5_000, toBlock: head }));
+  assert.deepEqual(calls, ['eth_getLogs']);
 });
 
 test('a node\'s widest range of logs is learned from its refusal and kept for the next page', async () => {
