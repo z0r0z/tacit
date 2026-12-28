@@ -140,6 +140,28 @@ ok('and when Discord answers again the same message is counted and answered', s5
 await brakes(); reset(); const s6id = await fresh(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 500, json: {} } : null); const s6 = await stray({ author: { id: s6id, username: 'unknown', roles: [] } });
 ok('nor is a member look-up that fails taken for a pass', s6.status === 502 && (await ledger(s6id)).length === 0 && of('POST', '/users/@me/channels').length === 0);
 
+for (const [reason, response] of [
+  ['deleted', { status: 404, json: { code: 10008 } }],
+  ['by another author', { status: 200, json: { author: { id: MEMBER } } }],
+  ['temporarily unreadable', { status: 500, json: {} }],
+]) {
+  reset();
+  const author = { id: await fresh(), username: 'reader', roles: [] }, message = sid();
+  const path = `/channels/${CHAN}/messages/${message}`;
+  answer = (m, p) => m === 'GET' && p === path ? response : null;
+  const result = await stray({ message, author });
+  const retry = response.status === 500;
+  ok(`a message that is ${reason} causes no strike or Discord write`,
+    calls.some(c => c.path === path) && calls.every(c => c.method === 'GET') && (await ledger(author.id)).length === 0 &&
+    (retry ? result.status === 502 : result.status === 200 && result.json.handled === 'gone'), result.json);
+  if (retry) {
+    reset();
+    const again = await stray({ message, author });
+    ok('the same report can be retried after the message lookup recovers',
+      again.json.handled === 'warned' && (await ledger(author.id)).length === 1 && dmTexts(author.id).length === 1);
+  }
+}
+
 // ---- the same rules as before still hold in the live mode
 await brakes(); reset(); const old = await stray({ message: sid(2 * hrs), author: { id: MEMBER, username: 'old', roles: [] } });
 ok('forward-looking still: a message from two hours ago is ignored, nothing is sent', old.json.handled === 'old' && calls.length === 0);
