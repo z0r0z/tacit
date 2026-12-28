@@ -129,12 +129,22 @@ export const namesNote = (body) => callsOf(body).some((c) => {
 // the same, and a transaction's receipt or body (the person's own deposit or withdrawal, named by its hash)
 export const namesNoteOrTx = (body) => namesNote(body) || callsOf(body).some((c) => c.method === 'eth_getTransactionReceipt' || c.method === 'eth_getTransactionByHash');
 
+// The person's own deposit boxes: whoever derives or loads a box's address (or its owner key) notes it here (the wallet: starfish-v2-wallet.js `markBox`), and any read that carries
+// one is held like a `sensitive` one, by every reader, whatever it was made with. On globalThis, so copies of this module and of the wallet share one set.
+export const namesBox = (body) => {
+  const boxes = globalThis.__tacitBoxes;
+  if (!boxes?.size || body == null) return false;
+  const text = (typeof body === 'string' ? body : new TextDecoder().decode(body)).toLowerCase();
+  for (const a of boxes) if (text.includes(a)) return true;
+  return false;
+};
+
 export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
   let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
     // a read that names the person's own (see `namesNote`) is not given to a node when the road fails: it fails, and nothing is sent in the open
-    const hold = !!sensitive && post && !local && !!sensitive(init.body);
+    const hold = post && !local && (namesBox(init.body) || !!sensitive?.(init.body));
     const direct = () => (hold ? Promise.reject(ownDown()) : fetchImpl(url, init));
     if (!keeperBase || !enabled() || !ready() || !post || local) return direct();
     if (now() < rpcSkipUntil) return direct();

@@ -6,7 +6,7 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch, walletRpcFetch } from '/private-route.js?cb=47fd53a9';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=b065b381';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=5bd273be';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';

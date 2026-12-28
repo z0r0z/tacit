@@ -30,7 +30,7 @@ const GONE = 'That one is gone: sold, taken off sale, or no longer in the seller
 export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the states a Starfish order stays in
 
 export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=a719d4d2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=47fd53a9'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+  loadRoute = () => import('/private-route.js?cb=b065b381'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
   loadStarfish = () => import('/shop/cards-starfish.js?cb=cd4ecf23').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
@@ -93,7 +93,11 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   }
 
   // a public fact about a card or a box: through the private route, bounded to 8 s, and if that does not answer, the page's own node
-  const look = (method, params) => route().then((R) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))])).catch(() => rpc(method, params));
+  // A read that names an order's box goes through the private route or not at all.
+  const look = (method, params) => route().then((R) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))]))
+    .catch((e) => { if (namesBox(JSON.stringify(params))) throw e; return rpc(method, params); });
+  const namesBox = (text) => [...(globalThis.__tacitBoxes || [])].some((a) => text.toLowerCase().includes(a));
+  const markBox = (box) => (globalThis.__tacitBoxes ||= new Set()).add(String(box).toLowerCase().replace(/^0x/, ''));
   const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);
 
   // The box, worked out here; once a session for each shop the page's arithmetic is checked against it with an order that means nothing.
@@ -317,6 +321,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const { box, to, tac, shop, entry } = record, L = entry.listing, price = BigInt(L.priceTac), until = Number(entry.order.deadline);
     const call = (target, data) => look('eth_call', [{ to: target, data }, 'latest']);
     let last = '', paidAt = 0, postedAt = 0;
+    markBox(box);
     while (!stop()) {
       let state = last || 'waiting';
       try {
@@ -337,7 +342,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
             }
           }
         }
-      } catch { /* a read that failed is asked again */ }
+      } catch { if (!last) state = ''; /* a read that failed is asked again, and says nothing before the first that did not */ }
       if (state !== last) { last = state; try { onState(state); } catch (e) { console.warn('starfish order watcher:', e?.message || e); } }
       if (ENDED.includes(state)) return state;
       await sleep(15000);

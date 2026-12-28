@@ -92,6 +92,28 @@ function rootBytes(root) {
   return bytes(root, 32);
 }
 function keyOf(root) { return [...rootBytes(root)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+// A box's address, or its owner key, is noted as the person's own as soon as it is derived or loaded: a read that carries one then goes through the private route or not at all
+// (private-route.js `namesBox`, which reads this set).
+function markBox(value) {
+  const a = (typeof value === 'string' ? value : hex(value)).toLowerCase().replace(/^0x/, '');
+  if (/^[0-9a-f]{40}$/.test(a)) (globalThis.__tacitBoxes ||= new Set()).add(a);
+  return value;
+}
+const namesBox = (data) => [...(globalThis.__tacitBoxes || [])].some((a) => String(data).toLowerCase().includes(a));
+function markingBoxes(w) {
+  for (const name of ['boxAt', 'newBox', 'boxOwner']) {
+    if (typeof w[name] !== 'function') continue;
+    const derive = w[name].bind(w);
+    w[name] = (...args) => markBox(derive(...args));
+  }
+  return w;
+}
+// A deposit whose refund address is not the connected account may pay back to a box: its reads are held too.
+function markRefund(refund) {
+  let mine = null;
+  try { mine = owner(); } catch { /* no account connected: held */ }
+  if (String(refund).toLowerCase() !== mine) markBox(String(refund));
+}
 function configuredContracts() { return { ...V2_CONTRACTS, ...(globalThis.__tacitV2?.contracts || {}), ...(cfg.contracts || {}) }; }
 function owner() {
   const value = typeof cfg.owner === 'function' ? cfg.owner() : cfg.owner;
@@ -128,6 +150,8 @@ async function readWordQuorum(to, selector) {
     // the word most endpoints gave, when at least quorumNeeded() gave it and more than gave any other: one endpoint that answers otherwise does not stop the wallet
     const ranked = [...seen.entries()].sort((x, y) => y[1] - x[1]);
     const [best, n] = ranked[0] || [null, 0];
+    // a read that names a box and got no answer was held back from the open nodes: not checked, and said so
+    if (!ranked.length && namesBox(selector)) throw Object.assign(new Error('The private route is not answering, so this was not checked. Try again in a minute.'), { routeDown: true });
     if (n < quorumNeeded() || (ranked[1] && ranked[1][1] >= n)) throw new Error('Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.');
     if (ranked.length > 1) console.warn(`Starfish: ${ranked.slice(1).reduce((t, r) => t + r[1], 0)} Ethereum endpoint(s) gave another value for a contract setting; ${n} agreed and were taken.`);
     return best;
@@ -1128,6 +1152,7 @@ async function heldDeposits(address) {
 }
 /// Takes back a deposit `heldDeposits` found (`reclaim`), from the connected wallet. Asked of Ethereum first: one the contract would refuse now is not sent.
 async function takeBackDeposit(r) {
+  markRefund(r.refund);
   const c = configuredContracts();
   const data = `0x${SEL.reclaim}${strip(r.asset)}${word(BigInt(r.shares))}${word(BigInt(r.amount))}${strip(r.body)}${addr(r.refund)}`;
   try { await read(c.chain, data); }
@@ -1282,6 +1307,7 @@ async function waitReceipt(recordOrId, options = {}) {
 const RECLAIM_AFTER_SECONDS = 7 * 24 * 3600;
 const depositReads = new Map();
 async function depositOnChain(r) {
+  markRefund(r.refund);
   const c = configuredContracts(), id = `${strip(r.asset)}:${r.shares}:${r.amount}:${strip(r.body)}:${String(r.refund).toLowerCase()}`;
   const kept = depositReads.get(id);
   if (kept && Date.now() - kept.at < 60_000) return kept.value;
@@ -3719,6 +3745,7 @@ async function swapPrivate(wallet, from, amount, to, options = {}) {
 async function swapStatus(row) {
   const m = row.swap;
   if (!m) throw new Error('That is not a swap of this page.');
+  markBox(m.toBox); markBox(m.fromBox);
   const [st, got, back] = await Promise.all([intentStatus(row), publicHeld(m.to, null, null, m.toBox), publicHeld(m.from, null, null, m.fromBox)]);
   const floor = BigInt(m.floor || 0), asked = BigInt(row.intent.amount), has = BigInt(got.have), kept = BigInt(back.have);
   const stage = floor > 0n && has * 2n >= floor ? 'arrived' : kept * 2n >= asked ? 'returned'
@@ -3762,6 +3789,7 @@ const ALPHA = Object.freeze({ chainId: 1, chain: '0x0000000000000c9e1d42cbd694a1
 const BOX_SEL = Object.freeze({ epoch: '4397f764', complete: '6cb392d2', reclaim: '4c66168c' });
 const onAlpha = (what) => Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1) === ALPHA.chainId && String(configuredContracts()[what] || '').toLowerCase() === ALPHA[what];
 async function boxEpoch(wallet, index, asset, road = null) {
+  wallet.boxAt?.(index, asset); wallet.boxOwner?.(index, asset);   // (both are noted before anything is read for this box)
   if (onAlpha('boxes')) return 0n;
   if (typeof wallet.boxOwner !== 'function') throw new Error('This build of the Starfish wallet cannot sign for a deposit box on this deployment. Nothing was signed.');
   const at = `${BOX_SEL.epoch}${addr(hex(wallet.boxOwner(index, asset)))}${assetWord(asset)}`;
@@ -3968,7 +3996,7 @@ function adapter(root) {
   let wallet = null;
   const ready = initWallet().then(async (info) => {
     lander = info.chain;
-    wallet = new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash);
+    wallet = markingBoxes(new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash));
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
     scanOf(wallet).cache = await makeScanCache({ root: rootBytes(root), chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), core: info.chain, short }).catch(() => null);
@@ -4008,7 +4036,7 @@ function adapter(root) {
         const kept = cached.get(id);
         if (kept && !fresh) {
           // Preserve old cached addresses; never silently replace an address a user may already have funded.
-          if (/^0x[0-9a-f]{40}$/i.test(kept)) return kept;
+          if (/^0x[0-9a-f]{40}$/i.test(kept)) return markBox(kept);
           const record = JSON.parse(kept);
           if (record?.v !== 1 || record.asset !== id || !Number.isSafeInteger(record.index) || record.index < 0
             || record.index >= 0xffffffff || record.address !== hex(w.boxAt(record.index, id))) throw unavailable();
@@ -4032,7 +4060,7 @@ function adapter(root) {
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
     // what a deposit box (or any address) holds of an asset: { symbol, decimals, have }
-    boxHeld: (asset, address) => publicHeld(Number(asset), null, null, address),
+    boxHeld: (asset, address) => publicHeld(Number(asset), null, null, markBox(address)),
     sendable: async (asset) => sendable(await use(), asset),
     // the fee limit a card checks before its button (`checkFee` above): the cap for an amount, and the smallest amount a fee passes on
     resolveName: (name) => resolveNameAddress(name),
