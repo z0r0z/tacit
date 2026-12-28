@@ -4182,6 +4182,8 @@ function adapter(root) {
     exitTrim: async (asset, value, mod, r) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return trimExit(terms, BigInt(value), BigInt(mod), BigInt(r)); } finally { terms.free?.(); } },
     exitSalt: async (k) => { await use(); return exitSaltOf(rootBytes(root), Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), lander, k); },
     view: async () => view(await use()),
+    // whether a block this wallet has scanned took in the deposit with this body (the swap page's hop: it sends only once its own deposit has landed)
+    depositSeen: async (body) => { const w = await use(); await scanWallet(w); const want = strip(body).toLowerCase(); return [...(scannedInputs.get(w) || [])].some((x) => x.startsWith('deposit:') && strip(x.slice(8)).toLowerCase() === want); },
     dismiss: async (id) => dropRow(activityStore(), (await use()).shortAddress(), id),
     // the Tide Pool's zap-in: ETH or the pair's token buys LP and deposits it, in one transaction (zapDeposit above)
     zapDeposit: async (asset, units, o = {}) => { const w = await use(); const r = await zapDeposit(w, Number(asset), BigInt(units), o); saveCounters(w, w.shortAddress()); return r; },

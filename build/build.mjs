@@ -186,7 +186,7 @@ const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'b
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
 // The page's glyph pictures follow the same order: the stage, what the clips share, the clips, their player, its worker, the page's script.
-const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.js', 'starfish/tracker-store.js', 'starfish/tracker.js',
+const STARFISH_CB_FILES = ['starfish/token-pick.js', 'starfish/tracker-config.js', 'starfish/tracker-core.js', 'starfish/tracker-store.js', 'starfish/tracker.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'starfish/glyph/water.js',
   'starfish/glyph/feed.js', 'starfish/glyph/curve.js', 'starfish/glyph/locks.js', 'starfish/glyph/chapters.js', 'starfish/glyph/story.js',
   'starfish/glyph/player.js', 'starfish/glyph/worker.js', 'starfish/glyphs.js',
@@ -255,7 +255,7 @@ const LARGE_POOL_CB_FILES = ['fixed-pool-notes.js', 'fixed-pool-flow.js', 'fixed
 const BRIDGE_CB_FILES = ['bridge/track.js', 'bridge/mover.js', 'bridge/app.js', 'bridge/index.html'];
 // dapp/swap/ is the swap card the front page's Swap tab draws (its own address only forwards there): its routes first (and the aggregated route
 // over them), the private swaps (later.js reads the aggregated route), then the card.
-const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/link.js', 'swap/route-name.js', 'swap/card.js'];
+const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/hop.js', 'swap/link.js', 'swap/route-name.js', 'swap/card.js'];
 // dapp/btc/ is the BTC and ETH page: the swap card's lane (swapped above, so its tokens are final), then app.js, then the page.
 const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html', 'providers/app.js', 'providers/index.html'];
 // tests/swap-harness/ is the swap card's test page. It names the card's modules by their tokens, which must be the ones the card's own imports carry or the page

@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ea395632'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7563257c'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -906,6 +906,26 @@ async function anyRead(address) {
     say.textContent = `It calls itself ${symbol}. Check the address is the one you mean.`;
   } catch { if (seq !== anySeq) return; say.textContent = 'No token was read at that address.'; }
   paint();
+}
+// What was typed in the token field: an address is read from the token itself; anything else is looked for in the swap page's token list.
+async function anyType(text) {
+  const box = $('sfc-any-hits'), say = $('sfc-any-say');
+  if (/^0x/i.test(text)) { box.hidden = true; return anyRead(text); }
+  const seq = ++anySeq;
+  S.anyToken = null; S.anyQ = null; say.textContent = ''; paint();
+  try {
+    const m = await import('/starfish/token-pick.js?cb=aa441e21');
+    const hits = m.search(await m.tokens(), text, [...(S.asset.id === 3 ? ['0x6b175474e89094c44da98b954eedeac495271d0f'] : []), ...(S.asset.id === 4 ? ['0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0'] : [])]);
+    if (seq !== anySeq) return;
+    box.innerHTML = m.rowsHtml(hits);
+    box.hidden = !hits.length;
+    if (!hits.length) say.textContent = 'No listed token by that name. Paste its address instead.';
+  } catch { if (seq === anySeq) say.textContent = 'The token list could not be loaded. Paste the address instead.'; }
+}
+function anyChoose(address) {
+  $('sfc-any-in').value = address;
+  $('sfc-any-hits').hidden = true;
+  anyRead(address);
 }
 function priceAny() {
   clearTimeout(anyTimer);
@@ -2302,7 +2322,10 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   // an address typed as the recipient is looked up for a withdrawal the contract holds for it (owedFetch), once the typing stops
   let owedTimer = null;
-  $('sfc-any-in')?.addEventListener('input', (e) => anyRead(e.target.value.trim()));
+  $('sfc-any-in')?.addEventListener('input', (e) => anyType(e.target.value.trim()));
+  $('sfc-any-in')?.addEventListener('focus', (e) => { if (!e.target.value.trim()) anyType(''); });
+  $('sfc-any-in')?.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || $('sfc-any-hits').hidden) return; e.preventDefault(); const first = $('sfc-any-hits').querySelector('[data-token]'); if (first) anyChoose(first.dataset.token); });
+  $('sfc-any-hits')?.addEventListener('click', (e) => { const b = e.target.closest('[data-token]'); if (b) anyChoose(b.dataset.token); });
   $('sfc-to')?.addEventListener('input', () => { clearTimeout(owedTimer); owedTimer = setTimeout(owedFetch, 400); });
   let t = null;
   $('sfc-amt').addEventListener('input', (e) => {

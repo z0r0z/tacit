@@ -1103,6 +1103,7 @@ function quotePaint() {
   rc.hidden = !lines.length;
   rc.innerHTML = lines.map(([k, v, c, t, href, act]) => `<div${t ? ` title="${esc(t)}"` : ''}><dt>${k === 'TAC points' ? TAC_MARK : ''}${esc(k)}</dt><dd class="${c || ''}">${href ? `<a href="${esc(href)}">${esc(v)}</a>` : act ? `<button type="button" class="flip-px" data-${act} aria-label="${esc(v)}. Turn it around">${esc(v)}</button>` : cell(v)}</dd></div>`).join('');
   paintLater(q, r, kind);
+  paintHop();
   const imp = r && !q.busy && r.priv && q.pools?.length && !(S.pay === lc(R.TAC) || S.get === lc(R.TAC)) ? q.impact : null, moves = imp != null && imp >= -GATE && imp >= -(m ?? 0);
   const gate = r && !q.busy && ((m != null && m <= GATE) || (imp != null && imp >= -GATE));
   const gapShown = moves ? imp : Math.abs(m ?? 0);
@@ -1131,6 +1132,16 @@ function button(q, r, kind, gate) {
   if (S.busy) return ['Working…', false];
   if (!kind) return ['Choose another pair', false];
   if (!S.amt || !parseUnits(S.amt, pay.dec)) return [amountWord(S.amt, pay.dec), false];
+  if (hopActive()) {
+    if (S.toBad) return ['Check the address', false];
+    if (S.toBusy) return ['Finding the address…', false];
+    if (!W.account) return ['Connect wallet', true];
+    const bal = S.bal[lc(S.pay)], need = hopUnits() * 10n ** 10n + (isEth(S.pay) ? 2n * gasKeep() : 0n);
+    if (bal != null && need > bal) return [`Not enough ${pay.sym}`, false];
+    if (!HOP.q || HOP.q.k !== `${S.pay}:${S.get}:${hopUnits()}`) return ['Reading the terms…', false];
+    if (HOP.q.err) return ['Try another amount or coin', false];
+    return [S.to ? `Hop privately → ${who(S.to)}` : 'Hop privately to your wallet', true, 'priv'];
+  }
   if (S.toBad && !S.outP) return ['Check the address', false];
   if (q?.busy) return ['Finding the best price…', false];
   if (!q) return ['Finding the best price…', false];
@@ -1258,6 +1269,10 @@ async function go() {
   if (!picked() && S.q?.start && !S.q.busy && isEth(S.pay) && !S.inP && !S.busy) { if (!W.account) { await H.connect(); return; } H.moves?.startPool?.(S.q.start, parseUnits(S.amt, 18)); return; }
   const kind = kindOf(S.pay, S.get), r = picked();
   if (S.busy) return;
+  if (hopActive()) {
+    if (!W.account) { await H.connect(); return; }
+    await hopGo(); return;
+  }
   if (!r) { if (S.q?.err) requote(true); return; }
   if (!S.ack && mintAlt() && S.q && !S.q.busy && (vsMarket(S.q, r) ?? 0) <= GATE) { location.href = mintAlt()[1]; return; }
   S.note = '';
@@ -1650,11 +1665,83 @@ const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey
 const laterPair = (kind, pay = S.pay, get = S.get) => laterPay(pay)
   && (isEth(pay) ? kind === 'agg' || (kind === 'tac' && get === lc(R.TAC)) : (kind === 'agg' && get !== lc(R.WETH)) || kind === 'any' || kind === 'out' || kind === 'tac');
 const laterFits = (kind) => !S.inP && !S.outP && laterPair(kind);
-const laterOn = (kind) => LATER.on && laterFits(kind);
+const laterOn = (kind) => !hopActive() && LATER.on && laterFits(kind);
+// The private hop through Starfish (swap/hop.js): ETH, DAI or wstETH in from the wallet, out again from the private balance to the address typed, as the coin
+// picked. Off until turned on here; while it is on, "Swap privately" through the Pay pool stands aside.
+const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, timer: 0 };
+const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && S.get !== lc(R.TAC) && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
+const hopActive = () => HOP.on && hopAble();
+const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=d95a66c4').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
+const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
+function hopPrice() {
+  const units = hopUnits(), k = `${S.pay}:${S.get}:${units}`;
+  if (!units || (HOP.asked === k && Date.now() - HOP.at < 60_000)) return;
+  if (HOP.asked !== k) HOP.q = null;   // (the same figures asked again keep the old answer on screen until the new one is in)
+  HOP.asked = k; HOP.at = Date.now();
+  clearTimeout(HOP.timer);
+  HOP.timer = setTimeout(() => hopLoad().then((h) => h.quote(HOP_COINS[lc(S.pay)], units, hopOut())).then((q) => ({ k, ...q }), (e) => ({ k, err: e?.message || String(e) })).then((q) => { if (HOP.asked === k) { HOP.q = q; paintQuote(); } }), 400);
+}
+function paintHop() {
+  const el = $('#hop'), able = hopAble();
+  el.hidden = !able;
+  ROOT.classList.toggle('hopping', hopActive());
+  if (!able) return;
+  const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
+  if (on) hopPrice();
+  const q = on && HOP.q?.k === `${S.pay}:${S.get}:${hopUnits()}` ? HOP.q : null, f = (u) => tidy(amtFmt(u * 10n ** 10n, 18));
+  const line = !on ? 'Deposit privately first, send on later.'
+    : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
+      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. ${f(q.lands)} ${esc(pay)} lands privately; running the swap costs ${f(q.bounty)} ${esc(pay)}.${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+  const k = `${on}:${pay}:${get}`;
+  if (el.dataset.k !== k) {
+    el.dataset.k = k;
+    el.classList.toggle('on', on);
+    el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Hop through Starfish</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
+      + (on ? `<ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 40 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
+        + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
+  }
+  setHtml($('#hop-line'), line);
+}
+function paintHopRows() {
+  const el = $('#hop-rows');
+  hopLoad().then((h) => { const html = W.account ? h.html() : ''; el.hidden = !html; setHtml(el, html); });
+}
+function hopSetOn(on) {
+  HOP.on = on; HOP.asked = '';
+  if (on && LATER.on) { LATER.on = false; LATER.auto = false; }
+  changed(); paint();
+  if (S.amt) requote(true);
+}
+const hopKept = () => { try { return !!localStorage.getItem('tacit-swap-hops'); } catch { return false; } };
+function hopTick(sign = false) {
+  if (!W.account || !(HOP.lib || hopKept())) return;
+  hopLoad().then((h) => h.tick(sign)).then(paintHopRows).catch((e) => say(`<span class="err">${esc(e?.message || String(e)).slice(0, 300)}</span>`, '', true));
+}
+async function hopGo() {
+  const units = hopUnits(), q = HOP.q;
+  if (S.toBusy || S.toBad) return;
+  if (!units || !q || q.err || q.k !== `${S.pay}:${S.get}:${units}`) { HOP.asked = ''; paint(); return; }
+  const pay = S.pay, to = recipient() || W.account, out = hopOut();
+  S.busy = true; paintQuote();
+  try {
+    await wallet.ensureMainnet();
+    const h = await hopLoad();
+    say('Sign the Starfish message if your wallet asks, then confirm the deposit.');
+    await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor });
+    S.amt = ''; S.q = null; S.seq++; S.busy = false; HOP.asked = ''; changed(); paint();
+    say('<span class="ok">Deposit sent.</span> Its progress is below; you can leave and come back.', '', true);
+    paintHopRows();
+  } catch (e) {
+    say(`<span class="err">${esc(/reject|denied|cancel/i.test(e?.message || '') ? 'Cancelled. Nothing was sent.' : e?.message || String(e)).slice(0, 300)}</span>`, '', true);
+  } finally { S.busy = false; paintQuote(); }
+}
 const HOP_KEY = 'tacit-swap-hop';
 const hopPref = () => { try { return localStorage.getItem(HOP_KEY); } catch { return null; } };
 const hopSave = (v) => { S.hopPublic = v === 'public'; LATER.auto = false; try { localStorage.setItem(HOP_KEY, v); } catch { } };
 function hopDefault() {
+  if (hopActive()) { LATER.on = false; return false; }
   if (LATER.on && LATER.auto && !S.busy && !isEth(S.pay)) { LATER.on = false; LATER.auto = false; return true; }
   if (LATER.on || S.hopPublic || hopPref() === 'public' || S.busy || !isEth(S.pay) || S.inP || S.outP || placed() || inPool(S.get) || outRoute(S.get) !== 'later') return false;
   LATER.on = true; LATER.auto = true; laterUp();
@@ -1767,7 +1854,7 @@ const eth2 = (wei) => { const n = Number(wei) / 1e18; return tidy(n >= 1 || !(n 
 const LATER_TIP = 'Deposit now into a private pool and swap out later, so nothing onchain links your wallet to where the tokens go.';
 function paintLater(q, r, kind) {
   const pre = laterFits(kind) && !(Number(S.amt) > 0) && !q;
-  const el = $('#later'), fits = laterFits(kind) && (!!r || !!q?.busy || (LATER.on && !!q?.lt) || pre);
+  const el = $('#later'), fits = !hopActive() && laterFits(kind) && (!!r || !!q?.busy || (LATER.on && !!q?.lt) || pre);
   el.hidden = !fits;
   if (fits && LATER.on && Number(S.amt) > 0) proverSoon();
   if (!fits) return;
@@ -3247,6 +3334,8 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
   <dl class="rcpt" id="rcpt" hidden></dl>
   ${o.moves ? '<div class="hx-pts" id="hx-pts" hidden></div><div class="hx-have" id="hx-have" hidden></div>' : ''}
   <div class="later" id="later" hidden></div>
+  <div class="later" id="hop" hidden></div>
+  <div id="hop-rows" hidden></div>
   <div class="act">
     <div id="unlbox"></div>
     <div id="ackbox"></div>
@@ -3261,6 +3350,14 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
   <div class="pk" id="pk" hidden></div>`;
 
 function wire() {
+  $('#hop').addEventListener('click', (e) => { if (e.target.closest('#hop-on')) hopSetOn(!HOP.on); });
+  $('#hop').addEventListener('change', (e) => { if (e.target.id === 'hop-auto') HOP.auto = e.target.checked; });
+  $('#hop-rows').addEventListener('click', (e) => {
+    const send = e.target.closest('[data-hop-send]'), rm = e.target.closest('[data-hop-drop]');
+    if (rm) hopLoad().then((h) => h.remove(rm.dataset.hopDrop)).then(paintHopRows);
+    else if (send) hopLoad().then((h) => h.send(send.dataset.hopSend, true)).then(paintHopRows);
+    else if (e.target.closest('[data-hop-sign]')) hopTick(true);
+  });
   $('#later').addEventListener('click', (e) => {
     const via = e.target.closest('[data-via]');
     if (via && !via.disabled) { LATER.via = via.dataset.via; paint(); return; }
@@ -3436,6 +3533,9 @@ export function mountSwapCard(root, host = {}) {
     if (S.inP && PV?.unlocked && !PV.held && !S.busy) PV.read(true).then(paint, () => {});
   };
   setInterval(tick, 30e3);
+  hopTick();
+  if (hopKept()) paintHopRows();
+  setInterval(() => { if (!document.hidden && ROOT.isConnected) hopTick(); }, 30e3);
   setInterval(() => { if (!document.hidden && ROOT.isConnected) readBlend(); }, 30e3);
   document.addEventListener('visibilitychange', tick);
   return {

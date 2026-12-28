@@ -637,18 +637,27 @@ try {
     await playWallet(page, SHARES);
     await signIn(page, /^Withdraw/);
     const WBTC = '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599';
-    for (const [n, { from, amount, pick, token, symbol, paste }] of [
+    for (const [n, { from, amount, pick, token, symbol, paste, find }] of [
       { from: 3, amount: '2000', pick: 'wbtc', token: WBTC, symbol: 'WBTC' },
       { from: 1, amount: '1', pick: 'other', token: WBTC, symbol: 'WBTC', paste: WBTC },
+      { from: 1, amount: '1', pick: 'other', token: WBTC, symbol: 'WBTC', find: 'wbtc' },
     ].entries()) {
       // (CASE=pasted runs one of them: a public node keeps a fork's block only so long)
-      if (process.env.CASE && process.env.CASE !== (paste ? 'pasted' : 'listed')) continue;
+      if (process.env.CASE && process.env.CASE !== (find ? 'searched' : paste ? 'pasted' : 'listed')) continue;
       const to = `0x${'7'.repeat(38)}0${n + 1}`;
       await page.click('[data-tab="withdraw"]');
       await page.click(`#sfc-coins [data-asset="${KEY[from]}"]`);
       await page.click('#sfc-out-coin');
       await page.click(`#sfc-out-menu [data-out="${pick}"]`);
       if (paste) await page.fill('#sfc-any-in', paste);
+      if (find) {
+        await page.fill('#sfc-any-in', find);
+        await until('the name is found', () => page.locator('#sfc-any-hits [data-token]').first().isVisible(), 60_000, page);
+        assert.equal(await page.locator('#sfc-any-hits [data-token]').first().getAttribute('data-token'), token, 'the symbol typed is first');
+        await shot(page, `any-${symbol}-0-search`);
+        await page.locator('#sfc-any-hits [data-token]').first().click();
+        assert.equal(await page.inputValue('#sfc-any-in'), token, 'the address picked is shown');
+      }
       await until('the token is named', async () => (await txt(page, '#sfc-out-name')) === symbol, 60_000, page);
       await page.fill('#sfc-amt', amount);
       await page.fill('#sfc-to', to);
