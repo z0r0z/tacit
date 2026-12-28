@@ -202,6 +202,13 @@ try {
   await page.click('#hop-on');
   await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
   assert.match(await txt(page, '#hop-line'), /Fees about [\d.]+ ETH: [\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
+  assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
+  const amt = await page.inputValue('#hx-swap #amt');
+  await page.fill('#hx-swap #amt', '0.01');
+  await until('fees over a tenth of it are called out', async () => /They are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
+  ok(`small: ${await txt(page, '#hop-line')}`);
+  await page.fill('#hx-swap #amt', amt);
+  await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-line')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
   ok(`terms: ${await txt(page, '#hop-line')}`);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Hop privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
@@ -237,6 +244,8 @@ try {
 
   const asked = page.asks.length;
   await page.click('[data-hop-send]');
+  // the press shows at once, and offers no second press while the wallet is being read
+  await until('the press shows', async () => /Getting ready to send/.test(await txt(page, '#hop-rows')) && !(await page.locator('[data-hop-send]').count()), 5_000, page);
   const exit = await until('the spend', async () => exits[0], 240_000, page);
   assert.match(page.asks.slice(asked)[0], /received as USDC[\s\S]*At least [\d,.]+ USDC/, 'asked with the floor');
   const sendFee = BigInt(liveFee.assets.find((a) => a.asset === 1).fee);
@@ -247,7 +256,7 @@ try {
   assert.equal(String(intent.to).toLowerCase(), TO, 'it pays the address typed');
   const had = await erc(USDC, intent.to);
   await rpc('anvil_setBalance', [exit.escrow, '0x' + BigInt(intent.amount).toString(16)]);   // the block that lands the exit, played
-  await until('done', async () => /Done\. It went to/.test(await txt(page, '#hop-rows')), 420_000, page);
+  await until('done', async () => /Done\. [\d.]+ USDC went to/.test(await txt(page, '#hop-rows')), 420_000, page);
   const got = await erc(USDC, intent.to) - had;
   assert.ok(got >= floor, `at least the floor: ${got} vs ${floor}`);
   ok(`sent on: ${Number(got) / 1e6} USDC to ${intent.to} (floor ${Number(floor) / 1e6})`);

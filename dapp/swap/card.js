@@ -1672,7 +1672,7 @@ const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod:
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && S.get !== lc(R.TAC) && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=159ca8a8').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=0ca2dfeb').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 function hopPrice() {
@@ -1693,13 +1693,13 @@ function paintHop() {
   const q = on && HOP.q?.k === `${S.pay}:${S.get}:${hopUnits()}` ? HOP.q : null, f = (u) => tidy(amtFmt(u * 10n ** 10n, 18));
   const line = !on ? 'Deposit privately first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
-      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. Fees about ${f(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}: ${f(q.depositFee)} to deposit, ${f(q.sendFee)} to send, ${f(q.bounty)} to swap.${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. Fees about ${f(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}: ${f(q.depositFee)} to deposit, ${f(q.sendFee)} to send, ${f(q.bounty)} to swap.${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` They are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', on);
     el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Hop through Starfish</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
-      + (on ? `<ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 40 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
+      + (on ? `<ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
   setHtml($('#hop-line'), line);

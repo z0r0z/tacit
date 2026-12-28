@@ -12,6 +12,7 @@ export const HOP_COINS = Object.freeze({ '0x000000000000000000000000000000000000
 const SYM = { 1: 'ETH', 3: 'DAI', 4: 'wstETH' };
 const BAD_ROW = ['failed', 'refused', 'reclaimable', 'held', 'notmade', 'returned', 'superseded', 'gone'];
 const FINAL = ['done', 'returned', 'failed'];
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const lc = (a) => String(a || '').toLowerCase();
 const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,7 +31,7 @@ export function makeHops(env) {
   const patch = (id, p, from = null) => { const rows = read(), r = rows.find((x) => x.id === id); if (!r || (from && r.stage !== from)) return null; Object.assign(r, p); write(rows); env.onChange(); return r; };
   const drop = (id) => { write(read().filter((r) => r.id !== id)); env.onChange(); };
   // rows to send by themselves, and rows this page is depositing: kept in memory only, so neither outlives the page
-  const auto = new Set(), inflight = new Set(), roots = new Map();
+  const auto = new Set(), inflight = new Set(), getting = new Set(), roots = new Map();
   let lib = null, busy = false, ticking = false, locked = false;
   const lockName = (id) => `tacit-hop-${id}`;
   const withLock = (id, fn) => (globalThis.navigator?.locks ? navigator.locks.request(lockName(id), { ifAvailable: true }, (l) => (l ? fn() : null)) : fn());
@@ -166,6 +167,8 @@ export function makeHops(env) {
       if (!r || r.stage !== 'ready' || r.owner !== lc(env.account()) || busy) return;
       busy = true;
       auto.delete(id);
+      getting.add(id);
+      patch(id, { why: '', refused: '' });
       let handed = false, gone = false, held = '';
       try {
         const s = await open(asked);
@@ -207,8 +210,16 @@ export function makeHops(env) {
         const why = held || (/cancelled/i.test(e?.message || '') ? '' : String(e?.message || e).slice(0, 240));
         // a refusal after the relay took it (the node did not take the spend): the wallet may still send it, so the row stays with the relay's account of it
         patch(id, handed || gone ? { refused: why } : { stage: 'ready', why });
-      } finally { busy = false; env.onChange(); }
+      } finally { getting.delete(id); busy = false; env.onChange(); }
     });
+  }
+
+  // What the swap's own transaction paid to the address, for the finished row. Left out when it cannot be read.
+  async function arrived(h, r, hash) {
+    const rc = await h.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    const to = '0x' + lc(r.to).slice(2).padStart(64, '0');
+    const sum = (rc?.logs || []).reduce((n, l) => (lc(l.address) === lc(r.out.token) && l.topics?.[0] === TRANSFER && lc(l.topics[2]) === to ? n + BigInt(l.data) : n), 0n);
+    return sum > 0n ? String(sum) : '';
   }
 
   /// Moves each row on as far as what can be read allows. `sign`: the reader asked, so the wallet may be opened with a signature.
@@ -233,7 +244,7 @@ export function makeHops(env) {
           await withLock(r.id, () => patch(r.id, { stage: 'ready' }, 'proving'));
         } else if (r.stage === 'sending' && r.escrow) {
           const got = await s.h.swap.swapAsk(r.escrow);
-          if (got?.state === 'ran') patch(r.id, { stage: 'done', runTx: got.txHash, why: '' }, 'sending');
+          if (got?.state === 'ran') patch(r.id, { stage: 'done', runTx: got.txHash, got: await arrived(s.h, r, got.txHash), why: '' }, 'sending');
           else if (got?.state === 'returned') patch(r.id, { stage: 'returned', runTx: got.txHash, why: '' }, 'sending');
           else if (got === null) patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
           else if (got) patch(r.id, { why: Date.now() - r.sentAt > 150 * 60_000 ? 'It has not run. Open Starfish to see where it stands.' : '' }, 'sending');
@@ -258,14 +269,14 @@ export function makeHops(env) {
       const li = (n, label, more = '') => `<li class="${r.stage === 'failed' && n === 1 ? 'fail' : n < step || r.stage === 'done' ? 'done' : n === step ? 'now' : 'todo'}"><i class="mk" aria-hidden="true">${n + 1}</i><span>${label}${more ? `<small>${more}</small>` : ''}</span></li>`;
       const tx = (h) => (h ? ` <a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener">transaction</a>` : '');
       const lost = r.stage === 'depositing' && !inflight.has(r.id);
-      const act = r.stage === 'ready' && !auto.has(r.id) ? `<button type="button" class="btn" data-hop-send="${r.id}">Send it to ${short(r.to)}</button>`
+      const act = r.stage === 'ready' && !auto.has(r.id) && !getting.has(r.id) ? `<button type="button" class="btn" data-hop-send="${r.id}">Send it to ${short(r.to)}</button>`
         : locked && !FINAL.includes(r.stage) ? '<button type="button" class="btn" data-hop-sign>Sign in to carry on</button>' : '';
-      const end = r.stage === 'done' ? `Done. It went to ${short(r.to)}.${tx(r.runTx)}`
+      const end = r.stage === 'done' ? `Done. ${r.got ? `${amount(r.got, r.out.decimals)} ${esc(r.out.symbol)}` : 'It'} went to ${short(r.to)}.${tx(r.runTx)}`
         : r.stage === 'returned' ? `The swap did not run in time, so the ${SYM[r.from]} went to ${short(r.to)} instead.${tx(r.runTx)}`
-        : r.stage === 'waiting' ? 'Waiting for the next Starfish block, usually 20 to 40 minutes. You can leave and come back.'
+        : r.stage === 'waiting' ? 'Waiting for the next Starfish block, usually 20 to 60 minutes. You can leave and come back.'
         : r.stage === 'proving' ? 'Preparing the send. Keep this page open.'
         : r.stage === 'sending' ? 'The relay swaps once the next block lands. You can close the page.'
-        : r.stage === 'ready' ? (auto.has(r.id) ? 'Landed. Sending it on…' : 'Landed in your private balance. Send it on when you like: the longer it waits, the harder it is to link.')
+        : r.stage === 'ready' ? (getting.has(r.id) ? 'Getting ready to send. This can take a minute; keep this page open.' : auto.has(r.id) ? 'Landed. Sending it on…' : 'Landed in your private balance. Send it on when you like: the longer it waits, the harder it is to link.')
         : r.stage === 'depositing' ? (lost ? 'The page closed before your wallet answered. If it sent the deposit, it shows as landed here after its block.' : 'Confirm in your wallet.') : '';
       const x = r.stage === 'proving' || (r.stage === 'depositing' && !lost) ? '' : `<button type="button" class="link" data-hop-drop="${r.id}" title="Remove this row">Remove</button>`;
       return `<section class="plan" aria-label="Private hop ${head}"><header><b>${head}</b><span>to ${short(r.to)}</span>${x}</header>`
