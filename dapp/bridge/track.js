@@ -165,6 +165,7 @@ export function rowNote(row) {
   else if (row.err) parts.push(`${String(row.err).replace(/^(crossout-ux|burndep-ux):\s*/, '')}${row.tries > 1 ? ` (${row.tries} tries)` : ''}`);
   const acts = (row.acts || []).map((a) => a.kind);
   if (row.coinWait) parts.push('Its burn goes on its own once another burn’s change comes back, or sooner with a little bitcoin added to this key’s Bitcoin address.');
+  if (row.dir === 'in' && row.stage === 'burn-submitted' && acts.includes('reclaim')) parts.push('Over 12 hours without confirmation. You can wait or try to move it back. If the burn confirms first, the bridge continues.');
   if (row.dir === 'in' && row.stage === 'reclaim-sent' && acts.includes('reclaim')) parts.push('Your TAC has not moved. Move it back again signs a fresh move at today’s fee; it is only offered while Bitcoin has neither of the move’s transactions.');
   if (row.dir === 'in' && row.stage === 'stopped') parts.push('This bridge paused before its burn, and your TAC is untouched. Move it back to your wallet, then bridge it again: it goes in one step.');
   if (row.dir === 'in' && row.stage === 'not-recorded' && acts.includes('recover')) parts.push('This bridge did not complete. Recover returns your TAC to your Bitcoin address so you can try again.');
@@ -293,8 +294,8 @@ export function liveLine(row, live) {
   if (row.done || row.back) return '';
   if (row.checking) return `Its history is being checked before its burn${row.checkNote ? `: ${row.checkNote}` : ''}`;
   if (row.coinWait) return 'Waiting for a free coin: this key’s bitcoin is held for its other burns';
-  if (row.stage === 'burn-submitted') return 'The burn is with the miner, waiting for a block';
-  if (row.stage === 'burn-signed') return 'The burn is signed and is sent to the miner on its own';
+  if (row.stage === 'burn-submitted') return 'Burn sent via MARA Slipstream. Waiting for Bitcoin confirmation.';
+  if (row.stage === 'burn-signed') return 'Burn signed. Submission to MARA Slipstream has not been confirmed.';
   if (!live) return '';
   if (row.dir === 'in') {
     const tx = row.btcTx && live.txs?.get(row.btcTx);
