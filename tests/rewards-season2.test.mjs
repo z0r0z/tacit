@@ -336,8 +336,8 @@ test('the Earn list\'s heading: the season and its day, what all of it pays a da
   assert.equal(line(null, '2026-12-21T23:59:59Z'), 'Season 2 starts December 22||0.0%|undefined,undefined,undefined', 'before its first day');
   assert.equal(line(null, '2026-12-22T00:00:00Z'), '[on]Season 2 · Day 1 of 90||1.1%|undefined,undefined,undefined', 'the first day, before the service answers: the page\'s own figure, and no row is touched');
   const pots = { total: 1000n * E18, parts: { starfish: 666n * E18, lp: 333n * E18, mine: 0n, wei: 1n * E18 } };
-  assert.equal(line(pots, '2026-12-24T20:00:00Z'), '[on]Season 2 · Day 3 of 90|1,000 TAC a day|3.3%|666,—,1', 'the service\'s pots, and a pot that pays nothing is a dash');
-  assert.equal(line(pots, '2027-03-21T23:59:59Z'), '[on]Season 2 · Day 90 of 90|1,000 TAC a day|100.0%|666,—,1', 'the last day');
+  assert.equal(line(pots, '2026-12-24T20:00:00Z'), '[on]Season 2 · Day 3 of 90|up to 1,000 TAC a day|3.3%|666,—,1', 'the service\'s pots, and a pot that pays nothing is a dash');
+  assert.equal(line(pots, '2027-03-21T23:59:59Z'), '[on]Season 2 · Day 90 of 90|up to 1,000 TAC a day|100.0%|666,—,1', 'the last day');
   assert.equal(line(pots, '2027-03-22T00:00:00Z'), '[off]Season 2 has ended||100.0%|666,—,1', 'after the last day');
 });
 
