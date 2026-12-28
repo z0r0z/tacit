@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -22,6 +22,7 @@ const bytesOf = (hex) => Uint8Array.from(String(hex).replace(/^0x/, '').match(/.
 const addressOf = (key) => '0x' + bytesToHex(keccak_256(secp.getPublicKey(bytesOf(key), false).slice(1))).slice(24);
 const KEYS = new Map(['71', 'f1', '33'].map((b) => [addressOf(b.repeat(32)), b.repeat(32)]));
 const [TO_KEY, FROM_KEY, WRONG_KEY] = [...KEYS.keys()];
+const HELPER = '0x' + '4e'.repeat(20), EXEC_IMPL = '0x' + 'e1'.repeat(20), WBTC = '0x' + '2b'.repeat(20), DEST = '0x' + 'de'.repeat(20);
 const DAI = SWAP_TOKENS[3], IMPL = '0x' + 'c1'.repeat(20), BOXES = '0x' + 'b0'.repeat(20), UNIT = 10n ** 10n;
 const hexOf = (h) => Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16));
 
@@ -36,7 +37,12 @@ function world() {
   // the router's own rule for an escrow (a clone of its box code at the intent's salt), which the relay computes for itself
   w.escrowOf = (i) => escrowAddress(encodeIntent(parseIntent(i)), IMPL);
   const estimate = (p) => {
-    assert.equal(p[0].from, RELAY); assert.equal(p[0].to, CALLS);
+    assert.equal(p[0].from, RELAY);
+    if (p[0].to === HELPER) {
+      if (w.liveReverts.has(p[0].data.slice(10 + 64, 10 + 128).slice(24))) throw Object.assign(new Error('execution reverted'), { revert: true });
+      return '0x' + w.est.toString(16);
+    }
+    assert.equal(p[0].to, CALLS);
     const run = p[0].data.slice(2, 10) === SEL.execute;
     if (run && w.reverts) throw Object.assign(new Error(w.reverts), { revert: true });
     return '0x' + (run ? w.est : w.estReturn).toString(16);
@@ -47,6 +53,9 @@ function world() {
       // the boxes contract's digest of a completion, and whether the pool still holds a deposit
       if (to === BOXES && s === SEL.epoch) return '0x' + word(0);
       if (to === CORE && s === SEL.pending) return '0x' + word(w.pending.has('0x' + data.slice(10, 74)) ? 1 : 0);
+      if (to === HELPER && s === SEL.executorImpl) return '0x' + word(EXEC_IMPL);
+      if (to === HELPER && s === SEL.executorOf) return '0x' + word(cloneAddress(EXEC_IMPL, word('0x' + data.slice(-40)), HELPER));
+      if (to === WBTC && s === SEL.decimals) return '0x' + word(8);
       if (to === CALLS && s === SEL.boxImpl) return '0x' + word(w.impl);
       if (to === CALLS && s === SEL.escrowOf) { assert.equal(data.slice(10, 74), word(32)); w.escrowAsks.push(data); return '0x' + word(escrowAddress(data.slice(74), IMPL)); }
       if (to === CALLS && s === SEL.ran) return '0x' + word(w.ran.has(last) ? 1 : 0);
@@ -89,6 +98,7 @@ function world() {
       w.completes.push({ data, c, job }); w.jobs.set(id, job); return job;
     },
   };
+  w.liveReverts = new Set();
   // the boxes contract's `boxOf`, the completions the relay sent, and the Starfish node: what it was handed and what it says of each spend
   w.pending = new Set(); w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
   w.nodePosts = []; w.nodeSays = null;
@@ -1038,6 +1048,92 @@ await check('the private route carries it, on the server and on the page, and th
   assert.equal(status, 200); assert.equal(seen.length, 1);
   assert.equal(withStarfishSwaps(null, {}), null);
   assert.equal(withStarfishSwaps(move, { env: { STARFISH_MOVE_SWAPS: '0' } }), move);
+});
+
+// ── to another token, by a route chosen when it runs ──
+const liveIntent = (w, over = {}) => intent(w, {
+  calls: [{ target: HELPER, value: '0', token: DAI, amount: String(AMOUNT - BOUNTY), push: false, data: `0x${SEL.liveSwap}${word(RELAY)}` }],
+  outTokens: [WBTC], minOuts: ['3000000'], to: DEST, refund: DEST, ...over,
+});
+const liveEnv = { STARFISH_LIVE_ROUTE: HELPER };
+const fundLive = (w, i) => { const e = escrowAddress(encodeIntent(parseIntent(i, { helper: HELPER, relay: RELAY })), IMPL); w.held.set(`${DAI}:${e}`, BigInt(i.amount)); return e; };
+// route k's target is 0x..0k, so a test says which simulate and which do not
+const lane = (k, out) => ({ id: `lane${k}`, out, firm: async () => ({ target: '0x' + word(k).slice(24), spender: '0x' + word(k).slice(24), data: '0xabcd', out }) });
+const asked = [];
+const quoting = (list) => async (q) => { asked.push(q); return list; };
+
+await check('a swap to another token is one shape, and only with a helper set', async () => {
+  const w = world(), live = { helper: HELPER, relay: RELAY };
+  const i = parseIntent(liveIntent(w), live);
+  assert.deepEqual(i.live, { tokenIn: DAI, tokenOut: WBTC, amountIn: AMOUNT - BOUNTY, floor: 3_000_000n });
+  const eth = { asset: '0x' + word(1), amount: String(10n ** 18n), bounty: String(10n ** 15n), calls: [{ target: HELPER, value: String(10n ** 18n - 10n ** 15n), token: ZERO, amount: '0', push: false, data: `0x${SEL.liveSwap}${word(RELAY)}` }] };
+  assert.equal(parseIntent(liveIntent(w, eth), live).live.tokenIn, ZERO);
+  assert.throws(() => parseIntent(liveIntent(w)), Refusal);
+  const call = liveIntent(w).calls[0];
+  for (const [name, bad] of [
+    ['no floor', { minOuts: ['0'] }], ['no output', { outTokens: [], minOuts: [] }], ['two outputs', { outTokens: [WBTC, ZERO], minOuts: ['1', '1'] }], ['the coin that left, out again', { outTokens: [DAI] }],
+    ['paid to the helper', { to: HELPER, refund: HELPER }], ['refunded elsewhere', { refund: FROM_BOX }], ['another runner', { calls: [{ ...call, data: `0x${SEL.liveSwap}${word(OTHER)}` }] }],
+    ['any runner', { calls: [{ ...call, data: `0x${SEL.liveSwap}${word(0)}` }] }], ['more data', { calls: [{ ...call, data: call.data + word(1) }] }], ['pushed', { calls: [{ ...call, push: true }] }],
+    ['less than the exit', { calls: [{ ...call, amount: '1' }] }], ['ETH with it', { calls: [{ ...call, value: '1' }] }], ['another token', { calls: [{ ...call, token: SWAP_TOKENS[4] }] }],
+  ]) assert.throws(() => parseIntent(liveIntent(w, bad), live), (e) => e instanceof Refusal && e.status === 400, name);
+});
+
+await check('its quote names the helper, and switched off it is not ready and takes no new one', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([]) });
+  const q = await d.quote(3, 'any');
+  assert.equal(q.helper, HELPER); assert.equal(q.ready, true); assert.ok(BigInt(q.bounty) > 0n);
+  await refuses(w.desk().quote(3, 'any'), 400);
+  const off = w.desk({ env: { ...liveEnv, STARFISH_LIVE_SWAPS: '0' }, routes: quoting([]) });
+  assert.equal((await off.quote(3, 'any')).ready, false);
+  await refuses(off.submit({ intent: liveIntent(w) }, 'a'), 503);
+});
+
+await check('the call it sends is execute(intent, target, spender, data)', async () => {
+  const w = world(), i = parseIntent(liveIntent(w), { helper: HELPER, relay: RELAY });
+  const data = liveExecuteData(i, { target: OTHER, spender: TO_BOX, data: '0x' + 'ab'.repeat(33) });
+  const at = (k) => data.slice(10 + 64 * k, 74 + 64 * k), intentHex = encodeIntent(i);
+  assert.equal(data.slice(2, 10), SEL.liveExecute);
+  assert.equal(BigInt('0x' + at(0)), 128n); assert.equal(at(1).slice(24), OTHER.slice(2)); assert.equal(at(2).slice(24), TO_BOX.slice(2));
+  assert.equal(data.slice(74 + 64 * 3, 74 + 64 * 3 + intentHex.length), intentHex);
+  const tail = data.slice(10 + 2 * Number(BigInt('0x' + at(3))));
+  assert.equal(BigInt('0x' + tail.slice(0, 64)), 33n); assert.equal(tail.length, 64 + 128); assert.equal(tail.slice(64, 130), 'ab'.repeat(33));
+});
+
+await check('it runs the best route that simulates, asked for the escrow’s own executor, and only on the sealed endpoints', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([lane(1, 4_000_000n), lane(2, 3_500_000n)]) });
+  w.liveReverts.add(word(1).slice(24));
+  const i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
+  assert.equal(job.escrow, fundLive(w, i));
+  asked.length = 0; await d.pass();
+  assert.equal(asked[0].taker, cloneAddress(EXEC_IMPL, word(job.escrow), HELPER)); assert.equal(asked[0].decOut, 8); assert.equal(asked[0].amountIn, AMOUNT - BOUNTY);
+  assert.equal(w.sends.length, 1);
+  const s = w.sends[0];
+  assert.equal(s.to, HELPER); assert.equal(s.sealed, true); assert.equal(s.data.slice(10 + 64 + 24, 10 + 128), word(2).slice(24));
+  assert.deepEqual(w.plainSims, []);
+  mine(w); await d.pass();
+  assert.equal(d.jobs.get(job.escrow).state, 'ran');
+});
+
+await check('a price under the floor sends nothing, is not asked again at once, and comes back after the deadline', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([lane(1, 2_999_999n)]) });
+  const i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
+  fundLive(w, i);
+  asked.length = 0; await d.pass(); await d.pass();
+  assert.equal(asked.length, 1); assert.equal(w.sends.length, 0); assert.match(d.jobs.get(job.escrow).why, /past the swap’s limit/);
+  w.t += 7_300_000; await d.pass();
+  assert.equal(w.sends.length, 1); assert.equal(w.sends[0].to, CALLS); assert.equal(w.sends[0].data.slice(2, 10), SEL.refund);
+});
+
+await check('the relay brings nothing in for one', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([]) });
+  const job = await d.submit({ intent: liveIntent(w) }, 'a');
+  await refuses(d.arrive({ escrow: job.escrow, data: completion(w, { amount: 10n ** 18n }), payload: spendOf(10n ** 18n) }, 'a'), 409);
+});
+
+await check('the relay and the page name the same helper', async () => {
+  const cfg = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2.js', import.meta.url), 'utf8').toLowerCase();
+  assert.match(LIVE_ROUTE, /^0x[0-9a-f]{40}$/);
+  assert.ok(cfg.includes(`liveroute: '${LIVE_ROUTE}'`));
 });
 
 console.log(`${n} checks passed`);

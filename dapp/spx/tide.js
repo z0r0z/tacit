@@ -9,7 +9,7 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=850bb93c';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=47fd53a9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=699770c1';
 
@@ -436,7 +436,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a9802d26')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=21dfae91')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true, voice: i + 1 })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;

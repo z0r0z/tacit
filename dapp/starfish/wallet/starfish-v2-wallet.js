@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=e276786c';
+} from '/starfish/wallet/starfish-v2.js?cb=da91d9ff';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -3255,7 +3255,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   await confirmSpend(options, {
     kind: 'exit-and-call', asset: tokenName(asset), amount: String(value), exitProceeds: String(proceeds), intentAmount: String(asked), escrow, bounty: String(intent.bounty), deadline: String(intent.deadline),
     calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), ...(options.name ? { name: options.name } : {}), to: intent.to, refund: intent.refund, canceller: intent.canceller,
-    swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
+    swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor), ...(fields.swap.key === 'any' ? { symbol: fields.swap.symbol, decimals: fields.swap.decimals, token: fields.swap.token } : {}) } : undefined,
     ...(fields.keep?.swap ? { back: { from: fields.keep.swap.from, to: fields.keep.swap.to, keeper: !!fields.keep.swap.relay } } : {}),
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
@@ -3467,6 +3467,69 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
   const e = ETH_OUT[key];
   if (e) return exitAndCall(wallet, e.asset, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: e.note, plan: (wei) => ethExitPlan(key, to, wei) }, options);
   return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
+}
+// ───────────── Withdraw as any token ─────────────
+// The exit lands in an escrow whose one call is `swap(relay)` on the helper TacitV2LiveRoute: the relay alone chooses the route, from whatever aggregator quotes
+// best at the moment the swap runs, and the router holds the run to this intent's floor and address. The floor is set HERE, from Uniswap's quoter through the
+// wallet's own endpoints, so it does not rest on the relay's word; a token those pools do not price is refused.
+const ANY_SLIP_BPS = 300n;
+const ANY_FEES = Object.freeze([100n, 500n, 3000n, 10000n]);
+const ANY_TO_WETH = Object.freeze({ 1: [WETH_TOKEN], 3: [DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN], 4: [WSTETH_TOKEN, 100n, WETH_TOKEN] });
+const ANY_LIVE_SEL = '0x03438dd0';   // swap(address)
+const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const anyRoute = () => { const a = String(configuredContracts().liveRoute || '').toLowerCase(); return /^0x[0-9a-f]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? a : ''; };
+/// What `wei` of the withdrawn coin buys of `token` on Uniswap v3: the best of the routes through each fee tier. → bigint (the token's base units)
+async function anyOutQuote(asset, token, wei) {
+  const head = ANY_TO_WETH[Number(asset)], paths = [];
+  for (const f of ANY_FEES) paths.push(uniPath(...head, f, token));
+  if (Number(asset) === 3) for (const f of [100n, 500n]) paths.push(uniPath(DAI_TOKEN, f, token), uniPath(DAI_TOKEN, 100n, USDC_TOKEN, f, token));
+  const got = await Promise.allSettled(paths.map((path) => ethOutQuote({ path }, wei)));
+  return got.reduce((best, r) => (r.status === 'fulfilled' && r.value > best ? r.value : best), 0n);
+}
+/// → { quoted, floor, thin }: `thin` when the full amount gets a rate more than 2% under that of a tenth of it.
+export async function anyOutCheck(asset, token, wei) {
+  const dx = BigInt(wei);
+  if (!ANY_TO_WETH[Number(asset)] || !/^0x[0-9a-f]{40}$/i.test(String(token))) throw new Error('That swap cannot be made here. Nothing was sent.');
+  if (dx <= 0n) return { quoted: 0n, floor: 0n, thin: false };
+  const [quoted, small] = await Promise.all([anyOutQuote(asset, token, dx), dx / 10n > 0n ? anyOutQuote(asset, token, dx / 10n) : 0n]);
+  return { quoted, floor: quoted * (10000n - ANY_SLIP_BPS) / 10000n, thin: small > 0n && quoted * (dx / 10n) * 100n < small * dx * 98n };
+}
+async function exitToAny(wallet, asset, amount, out, to, options = {}) {
+  asset = Number(asset);
+  const helper = anyRoute(), relay = String(options.keeper?.relay || '').toLowerCase(), bounty = BigInt(options.keeper?.bounty ?? 0), token = String(out?.token || '').toLowerCase();
+  const source = { 1: null, 3: DAI_TOKEN, 4: WSTETH_TOKEN }[asset];
+  if (!helper || source === undefined) throw new Error('That swap cannot be made here yet. Nothing was sent.');
+  if (!/^0x[0-9a-f]{40}$/.test(token) || /^0x0{40}$/.test(token) || (source && sameAddr(token, source)) || sameAddr(token, helper)) throw new Error('That token cannot be received here. Nothing was sent.');
+  if (!/^0x[0-9a-f]{40}$/.test(relay) || bounty <= 0n) throw new Error('The relay\'s terms for the swap could not be read. Nothing was sent.');
+  if (bounty / UNIT > feeCap(asset, BigInt(amount))) throw said(`Running this swap costs ${assetValue(asset, bounty / UNIT, 6)} ${tokenName(asset)} at this gas price, more than this wallet pays for a swap of this size. Try a larger amount, or wait for gas to come down. Nothing was sent.`);
+  to = String(to || '').trim();
+  const named = WEI_NAME.test(to.toLowerCase()) ? to.toLowerCase() : null;
+  if (named) { to = await resolveNameAddress(named); options = { ...options, name: named }; }
+  if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
+  if (/^0x0{40}$/i.test(to) || sameAddr(to, helper)) throw new Error('Nothing sent to that address can be taken out. Nothing was sent.');
+  checkTypedAddress(to);
+  await assertPayable(to);
+  const symbol = String(out.symbol || 'token').slice(0, 12), decimals = Number(out.decimals);
+  const meta = { token, symbol, decimals, relay };
+  return exitAndCall(wallet, asset, amount, {
+    bounty, calls: [], outTokens: [], minOuts: [], to, refund: to, canceller: relay, deadline: BigInt(now() + SWAP_DEADLINE_SECONDS),
+    note: `${tokenName(asset)} \u2192 ${symbol}`, keep: { live: meta },
+    plan: async (wei) => {
+      const spend = BigInt(wei) - bounty;
+      if (spend <= 0n) throw said(`That is too little to swap: running the swap costs ${assetValue(asset, bounty / UNIT, 6)} ${tokenName(asset)} right now. Nothing was sent.`);
+      const { quoted, floor, thin } = await anyOutCheck(asset, token, spend);
+      if (floor <= 0n) throw new Error(`There is no price for ${symbol} to hold this swap to. Nothing was sent.`);
+      if (thin) throw new Error(`The ${symbol} pools are too thin for this much right now. Try less. Nothing was sent.`);
+      Object.assign(meta, { quoted: String(quoted), floor: String(floor) });
+      return {
+        calls: [{ target: helper, value: source ? 0n : spend, token: source || '0x' + '00'.repeat(20), amount: source ? spend : 0n, push: false, data: `${ANY_LIVE_SEL}${addr(relay)}` }],
+        outTokens: [token], minOuts: [floor], swap: { key: 'any', quoted, floor, symbol, decimals, token },
+      };
+    },
+  }, {
+    ...options, announce: false,
+    handOver: async ({ intent }) => options.handOver?.({ intent }),
+  });
 }
 // ───────────── Swap in private: one coin out, another back in through a deposit box ─────────────
 // A swap between two of the pool's coins with no Ethereum account in it. The coin held exits to the escrow of an intent whose one call is a Uniswap route (SwapRouter02) into the other coin, paid
@@ -4109,6 +4172,7 @@ function adapter(root) {
     refundIntent: async (intent, token, onSent) => refundIntent(intent, token, onSent),
     intents: async () => intentsRead((await use()).shortAddress()),
     exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, { sealOut, ...options }),
+    exitToAny: async (asset, amount, out, to, options = {}) => exitToAny(await use(), asset, BigInt(amount), out, to, options),
     intentStatus: async (row) => intentStatus(row),
     recoverIntents: async (options = {}) => {
       const w = await use();

@@ -69,16 +69,16 @@ const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(ne
 const settle = async () => { for (let was = null, k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 300)); const now = $('sfc-line').textContent; if (k > 1 && now === was && !/Getting the/.test(now)) return; was = now; } };
 
 
-// "Receive as" is one row, for DAI and for wstETH: its menu holds what the chosen coin can go out as
+// "Receive as" is one row, for ETH, DAI and wstETH: its menu holds what the chosen coin can go out as
 const offered = () => [...document.querySelectorAll('#sfc-out-menu [data-out]')].filter((o) => !o.hidden).map((o) => o.dataset.out);
 const chosen = () => document.querySelector('#sfc-out-menu [aria-selected="true"]').dataset.out;
 
-t('the "Receive as" row shows only on Withdraw of DAI and wstETH, and picking a coin shows what it comes to and the public-swap note', async () => {
+t('the "Receive as" row shows on Withdraw, not on Deposit, and picking a coin shows what it comes to and the public-swap note', async () => {
   assert.equal($('sfc-out').hidden, true, 'hidden on Deposit');
   click(document.querySelector('[data-tab="withdraw"]'));
   click(document.querySelector('[data-asset="dai"]'));
   assert.equal($('sfc-out').hidden, false, 'shown on Withdraw of DAI');
-  assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'usds', 'usde', 'bold', 'eth']);
+  assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wbtc', 'other']);
   assert.equal(chosen(), '', 'DAI as it is, by default');
   assert.equal($('sfc-out-name').textContent, 'DAI');
   click(document.querySelector('[data-out="usdc"]'));
@@ -94,7 +94,7 @@ t('the "Receive as" row shows only on Withdraw of DAI and wstETH, and picking a 
   assert.ok(quotes.length > 0, 'Curve\'s own view was asked');
 });
 
-t('USDS is priced by the Uniswap quoter, and ETH hides the row again', async () => {
+t('USDS is priced by the Uniswap quoter; ETH offers only what the relay can swap it to, and TAC has no row', async () => {
   quotes.length = 0;
   click(document.querySelector('[data-out="usds"]'));
   type('50');
@@ -102,7 +102,25 @@ t('USDS is priced by the Uniswap quoter, and ETH hides the row again', async () 
   assert.match(document.body.textContent, /You get ≈ 4\d\.\d+ USDS/);
   assert.ok(quotes.length > 0, 'the quoter was asked');
   click(document.querySelector('[data-asset="eth"]'));
+  assert.equal($('sfc-out').hidden, false);
+  assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'wbtc', 'other']);
+  assert.equal(chosen(), '', 'a coin ETH cannot go out as is let go');
+  click(document.querySelector('[data-asset="tac"]'));
   assert.equal($('sfc-out').hidden, true);
+});
+
+t('"Another token" asks for an address, and says so until one reads as a token', async () => {
+  click(document.querySelector('[data-asset="dai"]'));
+  click(document.querySelector('[data-out="other"]'));
+  type('100');
+  assert.equal($('sfc-any').hidden, false);
+  assert.equal($('sfc-out-name').textContent, 'Another token');
+  assert.match($('sfc-line').textContent, /Paste the address of the token to receive/);
+  const field = $('sfc-any-in');
+  field.value = '0x1234'; field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.match($('sfc-any-say').textContent, /not a token address/);
+  click(document.querySelector('[data-out=""]'));
+  assert.equal($('sfc-any').hidden, true);
 });
 
 t('a pool too thin for the amount is refused with the way out, in the card and in the wallet', async () => {
@@ -142,7 +160,7 @@ t('wstETH goes out as itself or as ETH: priced by the Uniswap quoter, public, an
   quotes.length = 0;
   click(document.querySelector('[data-asset="wsteth"]'));
   assert.equal($('sfc-out').hidden, false, 'shown on Withdraw of wstETH');
-  assert.deepEqual(offered(), ['', 'eth'], 'the stablecoins are for DAI only');
+  assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'eth', 'wbtc', 'other'], 'DAI’s own stablecoin routes are for DAI only');
   assert.equal(chosen(), '', 'wstETH as it is, by default');
   assert.equal($('sfc-out-name').textContent, 'wstETH');
   click($('sfc-out').querySelector('[data-out="eth"]'));
@@ -155,7 +173,7 @@ t('wstETH goes out as itself or as ETH: priced by the Uniswap quoter, public, an
   assert.match(text, /The swap is public/);
   assert.ok(quotes.length > 0, 'the quoter was asked');
   click(document.querySelector('[data-asset="dai"]'));
-  assert.equal(offered().length, 7);
+  assert.equal(offered().length, 9);
   assert.equal(chosen(), '', 'switching coin clears the choice');
 });
 
