@@ -3,17 +3,17 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
+import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, listedAgain, noDearer, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=8131e044';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=ee9ed34e';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=b4c55445';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=4790ee26';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=b085ad1c';
+import { mountMarket } from '/shop/market.js?cb=ae4a44c6';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -609,8 +609,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // read (below) still runs, to confirm them and to know every live listing of each seller; it only redraws the page when it finds something different.
   const SHELF_KEY = 'tacit-shop-cards-v1';
   function showFast(list) {
-    const now = BigInt(Math.floor(Date.now() / 1000));
-    C.list = list.filter((x) => x.listing.expiry >= now); C.loaded = true; C.failed = false;
+    const now = BigInt(Math.floor(Date.now() / 1000)), next = list.filter((x) => x.listing.expiry >= now);
+    follow(next);
+    C.list = next; C.loaded = true; C.failed = false;
     wantRanks();                                            // the shelf is here: now we know which groups of ranks are worth reading
     render(); renderMine();
   }
@@ -630,6 +631,29 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     finally { C.fastBusy = false; }
   }
   const shelfSig = (list) => list.map((x) => `${x.id}:${x.listing.priceTac}:${x.listing.priceEth}`).sort().join();
+  // The card open here was listed again at another price, which is a new listing: a price that falls is posted anew each time, and a seller can name another. The card moves to the new
+  // listing. The buy panel moves with it only if that asks no more, so nobody pays more than the price they pressed Buy on.
+  function follow(next) {
+    const was = C.list.find((x) => x.id === (C.view?.id || C.pick)), to = was ? listedAgain(was, next) : null;
+    if (!to || C.chain?.id === was.id || C.sf.some((o) => o.record.listingId === was.id && o.record.sent)) return;
+    // the old listing is being paid, or a payment for it may still settle: the card stays on it until that is known
+    if (C.busy || priv.paymentWarning(was.id)) { next[next.indexOf(to)] = was; return; }
+    const fine = noDearer(to, was), same = to.listing.priceTac === was.listing.priceTac && to.listing.priceEth === was.listing.priceEth;
+    if (C.view?.id === was.id) C.view = { ...C.view, id: to.id };
+    if (C.offer?.cardId === was.id) C.offer.cardId = to.id;  // an offer is for the card, whatever it asks
+    if (C.pick === was.id) {
+      C.pick = fine ? to.id : null;
+      if (!same) { C.noteAt = to.id; C.note = fine ? 'The price just went down.' : 'The seller just changed the price.'; C.bad = !fine; }
+      if (fine) compare(to.id);
+    }
+    // drawn even under someone typing the address the card goes to: what they typed, and where they were in it, stay (an offer being typed names its own price, and is left alone)
+    setTimeout(() => {
+      if (C.view?.id !== to.id || typing('#offerform')) return;
+      const el = document.activeElement, at = el?.id === 'cto' ? [el.selectionStart, el.selectionEnd] : null;
+      renderModal(true);
+      if (at) $('#cto')?.setSelectionRange(...at);
+    }, 0);
+  }
   async function readShelf() {
     fastShelf();
     if (!SHOP) { C.loaded = true; render(); return; }
@@ -649,6 +673,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       // listings this page just posted stay shown until a node has them
       const local = C.list.filter((x) => x.local && !good.some((y) => y.id === x.id) && x.listing.expiry >= BigInt(Math.floor(Date.now() / 1000)));
       const next = [...good, ...local], same = C.loaded && shelfSig(C.list) === shelfSig(next);
+      follow(next);
       C.list = next; C.chainDone = true; C.sameShelf = same; wantRanks();
       C.loaded = true; C.failed = false;
       try { localStorage.setItem(SHELF_KEY, JSON.stringify({ at: Date.now(), rows: listingRows(good) })); } catch { /* no room */ }

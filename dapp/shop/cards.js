@@ -291,8 +291,22 @@ export function decodeListed(log) {
   return { id, listing: l, sig: '0x' + sig, version: v, shop: shopAddr(log) || shopOf(v) };
 }
 
+// An NFT vault's sale (contracts/src/NFTVaultSale.sol) asks less by the second. Each lower price is posted as a listing of its own, signed by the sale with bytes that begin with that
+// price, which no wallet's signature does. All of them still sell, and anyone can post an older, dearer one again: of two of these the cheaper stands, whichever was posted last.
+const falls = (x) => x.listing.priceEth > 0n && BigInt('0x' + strip(x.sig).slice(0, 64)) === x.listing.priceEth;
+const replaces = (x, had) => (falls(x) && falls(had) ? x.listing.priceEth < had.listing.priceEth : x.block > had.block);
+
+// The listing on the shelf `next` that took the place of `was`: the same card, from the same seller, at another price. Null when there is none, or `was` is still there.
+export function listedAgain(was, next) {
+  const a = was.listing;
+  if (next.some((y) => y.id === was.id)) return null;
+  return next.find(({ listing: b }) => b.tokenId === a.tokenId && sameAddress(b.collection, a.collection) && sameAddress(b.seller, a.seller)) || null;
+}
+// whether `to` can be paid in every currency `was` could, for no more
+export const noDearer = (to, was) => ['priceTac', 'priceEth'].every((p) => was.listing[p] === 0n || (to.listing[p] > 0n && to.listing[p] <= was.listing[p]));
+
 // The shelf from the shop's logs (its four topics, any order): a listing posted and not sold, called back or under its seller's raised nonce, and not past its
-// expiry at `now` (unix seconds). Each id once; for one card the newest listing of its seller stands. -> [{ id, listing, sig, block }]
+// expiry at `now` (unix seconds). Each id once; for one card the newest listing of its seller stands (of a falling price, the lowest). -> [{ id, listing, sig, block }]
 // `all`: every live listing (a seller's older listings of a card included), for calling them back when it is listed again. Only the collections the shop
 // sells here (Zombi, zOrgz) are kept: a listing of anything else is not shown.
 export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = false } = {}) {
@@ -323,7 +337,7 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
     if (L.expiry < BigInt(now) || L.nonce < (floor.get(`${x.shop}|${L.seller.toLowerCase()}`) ?? 0n)) continue;
     every.push(x);
     const card = `${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, had = newest.get(card);
-    if (!had || x.block > had.block) newest.set(card, x);
+    if (!had || replaces(x, had)) newest.set(card, x);
   }
   return all ? every : [...newest.values()];
 }

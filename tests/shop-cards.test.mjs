@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, HABIT, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, listedAgain, noDearer, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, HABIT, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn, NORMIES, WNS, GNS, sameAddress,
   CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, CARDS_V2_FROM_BLOCK, CARDS_SCAN_VERSION, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
   royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, CARD_ZAP, CARD_ZAP_V2, compactCards, cardsScan, validCardsScan,
@@ -451,6 +451,51 @@ test('the shelf holds both shops at once, each listing read in its own shop\'s l
   // and each is encoded back for the shop it came from
   assert.equal(cancelData(two.listing).slice(0, 10), G.cancel2.slice(0, 10));
   assert.equal(cancelData(one.listing).slice(0, 10), G.cancel.slice(0, 10));
+});
+
+// An NFT vault's sale posts each lower price as a listing of its own, signed with bytes that begin with that price. All of them stay good, and anyone can post an old one again.
+const falling = (id, priceEth, block, idx = 0, l = L2) => {
+  const x = listedLog2(id, { ...l, priceTac: 0n, priceEth }, block, idx);
+  return { ...x, data: x.data.replace(SIG.slice(2), w32(priceEth) + '00'.repeat(33)) };
+};
+test('a price that falls: the lowest one posted stands, whichever was posted last', () => {
+  const now = 1700000000, E16 = 10n ** 16n, ids = (logs) => foldCards(logs, now).map((x) => x.id);
+  const first = falling(idOf(1), 5n * E16, 10), lower = falling(idOf(2), 4n * E16, 20);
+  assert.equal(decodeListed(first).sig, '0x' + w32(5n * E16) + '00'.repeat(33));
+  assert.deepEqual(ids([first, lower]), [idOf(2)], 'the lower one takes the place of the first');
+  const again = falling(idOf(1), 5n * E16, 30);
+  assert.deepEqual(ids([first, lower, again]), [idOf(2)], 'posting the dearer one again changes nothing');
+  assert.deepEqual(ids([again, lower, first]), [idOf(2)], 'in any order');
+  assert.deepEqual(ids([falling(idOf(1), 5n * E16, 20, 1), falling(idOf(2), 4n * E16, 20, 0)]), [idOf(2)], 'and within one block');
+  assert.deepEqual(ids(compactCards([first, lower, again], now)), [idOf(2)], 'from a kept scan too');
+  assert.deepEqual(foldCards([first, lower, again], now, { all: true }).map((x) => x.id).sort(), [idOf(1), idOf(2)], 'both can still be bought');
+  const sold = { address: CARDS_SHOP_V2, topics: [CARD_TOPICS_V2.sold, idOf(2), topicAddr(ZOMBI), '0x' + w32(L2.tokenId)], data: '0x', ...at(40) };
+  assert.deepEqual(ids([first, lower, sold]), [idOf(1)], 'one that was sold is out of the count');
+});
+
+test('only a sale that signs its own price counts as falling: a wallet\'s newer listing stands, dearer or not', () => {
+  const now = 1700000000, E16 = 10n ** 16n, ids = (logs) => foldCards(logs, now).map((x) => x.id);
+  const plain = (id, priceEth, block) => listedLog2(id, { ...L2, priceTac: 0n, priceEth }, block);
+  assert.deepEqual(ids([plain(idOf(1), 4n * E16, 10), plain(idOf(2), 5n * E16, 20)]), [idOf(2)], 'a seller who raised the price');
+  assert.deepEqual(ids([falling(idOf(1), 4n * E16, 10), plain(idOf(2), 5n * E16, 20)]), [idOf(2)], 'signed by a wallet after');
+  assert.deepEqual(ids([plain(idOf(1), 4n * E16, 10), falling(idOf(2), 5n * E16, 20)]), [idOf(2)], 'signed by a wallet before');
+  // and another card or seller is another line of the shelf
+  assert.deepEqual(ids([falling(idOf(1), 4n * E16, 10), falling(idOf(2), 5n * E16, 20, 0, { ...L2, tokenId: 9n })]).sort(), [idOf(1), idOf(2)]);
+});
+
+test('an open card finds the listing that took its place, and moves a buy only to a price no higher', () => {
+  const x = (id, o = {}) => ({ id: idOf(id), listing: { ...L2, ...o } }), was = x(1);
+  assert.equal(listedAgain(was, [x(2), x(1)]), null, 'still on the shelf');
+  assert.equal(listedAgain(was, []), null, 'sold or taken off sale');
+  assert.equal(listedAgain(was, [x(2, { tokenId: 9n }), x(3, { seller: ZOMBI }), x(4, { collection: ZORGZ })]), null, 'another card, seller or collection');
+  assert.equal(listedAgain(was, [x(5, { tokenId: 9n }), x(2, { seller: L2.seller.toUpperCase().replace('0X', '0x'), collection: L2.collection.toLowerCase() })]).id, idOf(2));
+  const to = (priceTac, priceEth) => noDearer(x(2, { priceTac, priceEth }), x(1, { priceTac: 50n, priceEth: 20n }));
+  assert.equal(to(50n, 20n), true, 'the same price');
+  assert.equal(to(49n, 19n), true);
+  assert.equal(to(51n, 10n), false, 'dearer in TAC');
+  assert.equal(to(10n, 21n), false, 'dearer in ETH');
+  assert.equal(to(0n, 20n), false, 'no longer sold for TAC');
+  assert.equal(noDearer(x(2, { priceTac: 9n, priceEth: 4n }), x(1, { priceTac: 0n, priceEth: 5n })), true, 'a TAC price that was not there takes nothing away');
 });
 
 test('a nonce called back at one shop does not reach the other shop\'s listings', () => {
