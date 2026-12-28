@@ -15,6 +15,8 @@ import { openStore } from '../src/lib/points-store.js';
 import { parseLpSchedule, parseLpPools, dayId, WAD } from '../src/lib/points-lp.js';
 import { createLp } from '../src/lib/points-lp-service.js';
 import { createMine } from '../src/lib/points-mine-service.js';
+import { parseRateCapSchedule, rateCapForDay } from '../src/lib/points-rate-cap.js';
+import { parseCategoryWeights, categoryWeightsForDay, parseEngagementSchedule, engagementFactor } from '../src/lib/points-engagement.js';
 import { asTac, BUY_MAX, LIST_DAY, HOLD_DAYS } from '../../dapp/shop/points-rules.js';
 
 const text = readBlueprint();
@@ -146,9 +148,22 @@ test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot
   assert.equal(S2.env.POINTS_START_BLOCK, S1.env.POINTS_START_BLOCK);
 });
 
+test('.wei names: the limit a point is paid rises on 30 December, for the names alone, and nobody is paid more than a name costs', () => {
+  const limits = parseRateCapSchedule(S2.env.POINTS_RATE_CAP_SCHEDULE, (m) => assert.fail(m)), on = (d) => rateCapForDay(limits, d);
+  assert.deepEqual([on(FIRST_DAY), on(20816), on(20817), on(FIRST_DAY + 89)], [30n, 30n, 150n, 150n].map((m) => (m * WAD) / 1000n));
+  const day = 20817, weights = categoryWeightsForDay(parseCategoryWeights(S2.env.POINTS_CATEGORY_WEIGHTS), day), names = 1000;   // points an ETH of fee, before the bonuses
+  for (const other of ['wrap', 'evmpooldeposit', 'btcpool', 'holding', 'zswapeth', 'cbtcmint', 'cbtchold', 'cusdmint', 'pmbet', 'pmcreate']) assert.equal(weights[other], 0, `${other} takes nothing from the names' pot`);
+  assert.ok(!('weiname' in weights), 'the names count in full');
+  // the most a name can bring back: the early bonus where it stood when this was set (124 registrations), the top holder boost and a second active day, at 0.000609 ETH a TAC
+  const spec = parseEngagementSchedule(S2.env.POINTS_ENGAGEMENT).at(-1).spec, boost = Math.max(...S2.env.TAC_BOOST_TIERS.split(',').map((t) => Number(t.split(':')[1])));
+  const back = (h, days) => (Number(on(day)) / 1e18) * names * (1 + 4 / (1 + 124 / 200)) * h * engagementFactor(spec, { kinds: 1, activeDays: days }) * 0.000609;
+  assert.ok(back(1, 1) > 0.3 && back(1, 1) < 0.35, `a name brings back about a third of its fee (${back(1, 1)})`);
+  assert.ok(back(boost, 2) < 0.8, `and well under its fee with every bonus (${back(boost, 2)})`);
+});
+
 test('what the blueprint gives tacit-points is given here unless it must differ, and what tacit-points leaves to the dashboard is left to it here too', () => {
-  // 2026-12-22: season 2 pays only Starfish, proving and TAC/ETH liquidity: the base pot is a token 90 TAC and every base activity is weighted 0 from day 20809
-  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR', 'POINTS_PROGRAM_TOTAL_WEI', 'POINTS_CATEGORY_WEIGHTS', 'POINTS_MINE_SCHEDULE', 'POINTS_MINE_POCKET_WEI', 'POINTS_LP_SCHEDULE', 'POINTS_LP_POCKET_WEI']);
+  // season 2 pays Starfish, proving, TAC/ETH liquidity and .wei names: the base pot is the names' alone (every other base activity is weighted 0 from day 20809), with a per-point limit of its own
+  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR', 'POINTS_PROGRAM_TOTAL_WEI', 'POINTS_CATEGORY_WEIGHTS', 'POINTS_RATE_CAP_SCHEDULE', 'POINTS_MINE_SCHEDULE', 'POINTS_MINE_POCKET_WEI', 'POINTS_LP_SCHEDULE', 'POINTS_LP_POCKET_WEI']);
   for (const [k, v] of Object.entries(S1.env)) {
     if (mustDiffer.has(k)) { assert.notEqual(S2.env[k], v, `${k} must differ`); continue; }
     assert.equal(S2.env[k], v, `${k} is the same as tacit-points'`);
@@ -227,7 +242,7 @@ test('generator: a second list with the whole value completes a cut-off one, and
 });
 
 // ── the day-keyed rules, on the program's first day ──
-test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what is in force on day 20809 is what was in force on 20808, and none is keyed from 20809 except the weights that cut the V1 activities', async () => {
+test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what is in force on day 20809 is what was in force on 20808, and none is keyed from 20809 on except the weights that cut the V1 activities and the .wei names\' limit', async () => {
   const { CFG } = await loadConfig({ ...S2.env });
   const warnings = [];
   const rows = resolveAll(await schedulesOf(CFG, (m) => warnings.push(m)), [20808, 20809, 20810]).filter((r) => r.set);
@@ -236,7 +251,7 @@ test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what
   for (const r of rows) {
     if (r.name === 'POINTS_CATEGORY_WEIGHTS') { assert.deepEqual(r.keyedFromFirstDay, [20809], 'the weights that cut the V1 activities start on the first day, on purpose'); continue; }
     assert.equal(r.at[20809].value, r.at[20808].value, `${r.name}: the same on 20809 as on 20808`);
-    assert.deepEqual(r.keyedFromFirstDay, [], `${r.name}: no entry keyed from 20809`);
+    assert.deepEqual(r.keyedFromFirstDay, r.name === 'POINTS_RATE_CAP_SCHEDULE' ? [20817] : [], `${r.name}: no entry keyed from 20809 on but the names' limit, from 30 December`);
   }
 });
 test('the same on a full list of tacit-points\' rules (budgets and exclusions included): a rule keyed from 20809 or later is found', async () => {
