@@ -501,7 +501,8 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-foot > div { display: grid; gap: 10px; padding-bottom: 6px; } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 6px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
 @container shop (max-width: 339px) { .vt .fld2 { grid-template-columns: minmax(0, 1fr); } .vt-steps button { padding: 10px 7px; font-size: 11.5px; } .vt-steps b { font-size: 12.5px; } }
 @container shop (max-width: 859px) { .vt-cards { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; } }
-@container shop (min-width: 620px) { .vt-steps button { grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; align-content: center; padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 15px; } .vt-steps .wide { display: inline; } .vt-p i { width: 34px; height: 34px; border-radius: 9px; } .vt-p .tk { width: 36px; height: 36px; } }
+@container shop (min-width: 800px) { .vt-steps button { grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; align-content: center; } }
+@container shop (min-width: 620px) { .vt-steps button { padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 15px; } .vt-steps .wide { display: inline; } .vt-p i { width: 34px; height: 34px; border-radius: 9px; } .vt-p .tk { width: 36px; height: 36px; } }
 @container shop (min-width: 860px) {
   .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-shelf, .vt-in, .vt-foot { grid-column: 1; }
   .vt-px { order: 2; } .vt-foot { align-self: start; }

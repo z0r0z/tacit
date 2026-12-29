@@ -196,7 +196,7 @@ const checks = {
     await p.press('mode-pool'); await p.page.waitForTimeout(300); await pressed(p, 'mode-pool'); await p.page.waitForTimeout(3500); await pressed(p, 'mode-pool'); await p.close();
   },
   async 'at any width nothing runs off the page, or out of its own box in the strip'() {
-    const c = makeChain(), p = await open(c, { connected: false }); for (const width of [320, 340, 360, 390, 640, 760, 860, 900, 1100, 1280]) { await p.page.setViewportSize({ width, height: 900 }); await p.page.waitForTimeout(80); for (const m of ['buy', 'sell', 'pool']) { await p.press('mode-' + m);
+    const c = makeChain({ count: 5n, supply: (5n * 928256n * E) / 1000000n }), p = await open(c, { connected: false }); await p.is('0.9282 vHABIT', '.vt-steps'); for (const width of [320, 340, 360, 390, 640, 700, 760, 850, 880, 900, 940, 1100, 1280]) { await p.page.setViewportSize({ width, height: 900 }); await p.page.waitForTimeout(80); for (const m of ['buy', 'sell', 'pool']) { await p.press('mode-' + m);
       const over = await p.page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth, ...[...document.querySelectorAll('.vt-steps button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector('.vt-w')); return Math.ceil(r.getBoundingClientRect().right - b.getBoundingClientRect().right + 4); })]); assert.ok(over.every((x) => x <= 0), `${width} ${m}: ${over}`); } } await p.close();
   },
   async 'a link opens the pool form filled in: nuns with their TAC once the wallet is read, or one amount alone; it sends nothing itself, and a press is not overruled'() {
