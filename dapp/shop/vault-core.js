@@ -2,7 +2,7 @@
 // typed is priced without asking a node. Nothing here reads the page or the network: shop/vault.js does. Every plan comes with floors, so a price that has moved since refuses instead of filling.
 // `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
 export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' },
-  zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
+  zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', pool: '0x5fd60070d894f87e753bcf6b906f04c0f90d1fd9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
   milady: { vault: '0x000000004F59A6066bfbbC262Bb0beDD2a0a58C8', symbol: 'vMIL', one: 'Milady', many: 'Miladys' },
   aeon: { vault: '0x0000000071374BD6709d80C6c9ad1F7F6Fae2C5f', symbol: 'vAEON', one: 'AEON', many: 'AEONs', a: 'an' },
   zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
