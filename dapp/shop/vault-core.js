@@ -1,6 +1,7 @@
 // A collection's vault (contracts/src/NFTVault.sol) and the Precision pool its shares trade in: the calls, and the arithmetic of the contracts done here to the last unit, so an amount being
 // typed is priced without asking a node. Nothing here reads the page or the network: shop/vault.js does. Every plan comes with floors, so a price that has moved since refuses instead of filling.
-export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', symbol: 'vHABIT', one: 'nun', many: 'nuns' } };
+// `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
+export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' } };
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
 export const E18 = 10n ** 18n, PIPS = 1000000n, EXIT_FEE = E18 / 20n, PROTOCOL_FEE = E18 / 100n;
@@ -48,14 +49,14 @@ export function poolFrom(address, first, out) {
   return { address, first, r0, r1, supply, fee, lo, hi, plain: hook === 0n && creator === 0n };
 }
 export const vaultCalls = (vault) => [{ to: vault, data: READ.supply }, { to: vault, data: READ.held }];
-// The pool the page trades in: the one the vault's own lister prices it by, once one is set. Until then the deepest of the pair's, leaving out a pool that charges more than 3%, pays part of its
-// fees elsewhere, or is small. Anyone may open a pool at any price: a small one at a silly price costs next to nothing to put there, and someone would sell into it. How deep a pool is does not
-// change with its price, so a trade never moves the page to another one. DEEP is about four NFTs and their TAC when each is worth a hundred.
+// The pool the page trades in: the first of `named` that is open (the one the vault's own lister prices it by, once one is set, then ours). With none, the deepest of the pair's, leaving out a pool
+// that charges more than 3%, pays part of its fees elsewhere, or is small. Anyone may open a pool at any price: a small one at a silly price costs next to nothing to put there, and someone would
+// sell into it. How deep a pool is does not change with its price, so a trade never moves the page to another one. DEEP is about four NFTs and their TAC when each is worth a hundred.
 export const DEEP = 1600n * E18 * E18, depth = (p) => p.r0 * p.r1;
 const deepest = (pools) => pools.sort((x, y) => (depth(y) > depth(x) ? 1 : depth(y) < depth(x) ? -1 : 0))[0] || null;
-export function pickPool(pools, route = null) {
+export function pickPool(pools, named = []) {
   const open = pools.filter((p) => p && p.supply > 0n && p.r0 > 0n && p.r1 > 0n);
-  return open.find((p) => same(p.address, route)) || deepest(open.filter((p) => p.plain && p.fee <= 30000n && depth(p) >= DEEP));
+  return named.map((a) => open.find((p) => same(p.address, a))).find(Boolean) || deepest(open.filter((p) => p.plain && p.fee <= 30000n && depth(p) >= DEEP));
 }
 // the pool besides that one in which this wallet has a share (`mine`), if any: whatever the page trades in, what someone put in can be taken out here
 export const otherPool = (pools, main) => deepest(pools.filter((p) => p && p.mine > 0n && !same(p.address, main?.address)));

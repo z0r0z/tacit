@@ -111,7 +111,8 @@ test('opening the pool: the price asked is the price it opens at, and one too sm
 
 test('the page trades in the pool the lister names, else in the deepest plain one; a small or costly one is not there', () => {
   const p = (address, k, more = {}) => ({ ...start.pool, address, r0: start.pool.r0 * k, r1: start.pool.r1 * k, plain: true, mine: 0n, ...more }), a = p(ME, 1n), b = p(X, 2n), id = (x) => x?.address;
-  assert.equal(id(V.pickPool([a, b])), X); assert.equal(id(V.pickPool([b, a])), X); assert.equal(id(V.pickPool([a, b], ME)), ME, 'the lister’s own choice'); assert.equal(id(V.pickPool([a, b], V.ETH)), X, 'none chosen');
+  assert.equal(id(V.pickPool([a, b])), X); assert.equal(id(V.pickPool([b, a])), X); assert.equal(id(V.pickPool([a, b], [ME])), ME, 'the lister’s own choice'); assert.equal(id(V.pickPool([a, b], [V.ETH])), X, 'none chosen');
+  assert.equal(id(V.pickPool([a, b], [ME, X])), ME, 'the first named is the one'); assert.equal(id(V.pickPool([a, b], [V.ETH, ME])), ME, 'one named that is not there is passed over'); assert.equal(id(V.pickPool([{ ...a, r0: 1n, r1: 1n }, b], [ME])), ME, 'however small'); assert.equal(id(V.pickPool([{ ...a, supply: 0n }, b], [ME])), X, 'but not once it is empty');
   assert.equal(id(V.pickPool([a, { ...b, plain: false }])), ME); assert.equal(id(V.pickPool([a, { ...b, fee: 30001n }])), ME); assert.equal(id(V.pickPool([a, { ...b, supply: 0n }])), ME); assert.equal(V.pickPool([null, { ...a, r1: 0n }]), null); assert.equal(V.pickPool([]), null);
   // a pool of dust at a silly price, one of the shares alone in all but name, and the smallest that counts
   assert.equal(V.pickPool([{ ...a, r0: E / 1000n, r1: 10n ** 6n }]), null); assert.equal(V.pickPool([{ ...a, r0: 40n * E, r1: 39n * E }]), null); assert.equal(id(V.pickPool([{ ...a, r0: 4n * E, r1: 400n * E }])), ME);

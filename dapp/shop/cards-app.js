@@ -929,6 +929,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return true;
   }
   const typing = (sel) => $(sel)?.contains(document.activeElement);
+  // the buy panel's heading takes the focus when the panel is new, never from a field someone is in already
+  const toBuyForm = () => { if (!typing('#buyform')) $('#buyform h3')?.focus?.({ preventScroll: true }); };
   const kindName = (k) => (KINDS.find(([x]) => x === k) || [0, ''])[1];
   // the collection a filter stands for (a Zorgified Zombi is a Project Zombi token)
   const colOfKind = (k) => { const key = FLOOR_OF[k] || k; return COLLECTIONS.find((c) => c.key === key) || WIDE.find((c) => c.key === key) || null; };
@@ -1191,7 +1193,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=f4a08087').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=823f79c6').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1502,7 +1504,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (card && how !== 'keep') { const to = here() + hashOf({ kind: kindOf(card.c, card.t), id: String(card.t) }); if (how === 'push' && first) history.pushState({ card: true }, '', to); else history.replaceState(history.state, '', to); }
     render(true); renderMine();
     if (!first) modal.scrollTop = 0;
-    setTimeout(() => (buying ? $('#buyform h3') : $('#cmclose'))?.focus?.({ preventScroll: true }), 0);
+    setTimeout(() => (buying ? toBuyForm() : $('#cmclose')?.focus?.({ preventScroll: true })), 0);
     if (buying && view.id) compare(view.id);
     C.histOf = card ? keyOf(card.c, card.t) : null;                                                        // (whose history a slow read is still asked for)
     if (card) { wantArt(card.c, card.t, { first: true }); readLast(card.c, card.t); readHistory(card.c, card.t); readBids(); }      // the card's own last sale and transfers, for its page
@@ -1520,7 +1522,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const saves = q && both ? swapSaving(x.listing.priceEth, q.amountIn) : null;
       C.cmp[id] = { at: Date.now(), saves, amountIn: q ? q.amountIn : 0n };
       // redrawn only while nothing has been chosen or typed, and the keyboard stays on the panel's heading
-      if ((saves || (!both && q)) && C.pick === id && !C.busy && C.way === null && !C.to && C.view?.id === id) { render(true); $('#buyform h3')?.focus?.({ preventScroll: true }); }
+      if ((saves || (!both && q)) && C.pick === id && !C.busy && C.way === null && !C.to && C.view?.id === id) { render(true); toBuyForm(); }
     } catch { /* the ETH price stands */ }
   }
   let modalHtml = '';
@@ -1698,7 +1700,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (d.trait) { const c = C.view?.card, k = c && kindOf(c.c, c.t); if (!k || C.busy) return; closeModal(false); C.traits = {}; C.q = ''; C.pay = 'any'; C.filt = true; C.kind = k; C.traits = { [d.trait]: [d.tv] }; C.facets.add(d.trait); C.room = STEP; go({ pane: 'items' }); }
     else if (d.side) { if (C.busy) return; C.side = d.side; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; renderModal(true); $(`#buyform [data-side="${d.side}"]`)?.focus?.({ preventScroll: true }); }
     else if (d.pick) {
-      if (!C.busy) { C.pick = d.pick; C.side = d.with || null; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; render(true); setTimeout(() => { $('#buyform')?.scrollIntoView?.({ block: 'nearest' }); $('#buyform h3')?.focus?.({ preventScroll: true }); }, 0); compare(d.pick); }
+      if (!C.busy) { C.pick = d.pick; C.side = d.with || null; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; render(true); setTimeout(() => { $('#buyform')?.scrollIntoView?.({ block: 'nearest' }); toBuyForm(); }, 0); compare(d.pick); }
     }
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.side = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (d.call) callBack(d.call);
