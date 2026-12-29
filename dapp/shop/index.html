@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=aecfe6e1">
+<link rel="modulepreload" href="/shop/app.js?cb=19212df6">
 <link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,7 +45,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=2d18d138">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=16050741">
 <link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=4790ee26">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -459,15 +459,18 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 
 /* the vault (shop/vault.js): how it works, the pool's price and chart, what to do, the NFTs to pick from, what it comes to, what is inside. A phone picks in a box that scrolls, so the button
    stays near; a wide screen keeps what it comes to in sight. */
-.vt { display: grid; grid-template-columns: minmax(0, 1fr); } .vt > * { min-width: 0; margin-top: 18px; } .vt > :empty, .vt > [hidden] { display: none; }
+.vt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 4px; } .vt > *, .vt-act > * { min-width: 0; } .vt > :empty, .vt-act > :empty, .vt > [hidden], .vt.solo > :not(.vt-act) { display: none; }
+/* (on a phone the pictures come between the form and what it comes to; on a wide screen those two are one card) */
+.vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-goal { order: 7; } .vt-foot { order: 8; }
 .vt h3 { margin: 0; font: 600 16px/1.3 var(--sans); } .vt h3 small { font-size: 13px; font-weight: 400; color: var(--mute); } .vt .sf-label { margin: 0 0 6px; } .vt .hint, .vt .btn { margin: 0; } .vt .warn, .vt .far { color: var(--warn); }
-.vt-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; } .vt-steps > li, .vt-steps button { min-width: 0; }
-.vt-steps button, .vt-steps .goal { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 1px 14px; width: 100%; padding: 9px 12px; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); color: var(--mute); font: 400 13px/1.45 var(--sans); text-align: left; }
-.vt-steps button { height: 100%; cursor: pointer; transition: border-color .15s; } @media (hover: hover) { .vt-steps button:hover { border-color: var(--hair-2); } }
-.vt-steps b { font-weight: 600; font-size: 14.5px; line-height: 1.35; color: var(--ink); } .vt-steps b small { font-size: 13px; font-weight: 500; color: var(--mute); }
-.vt-p { grid-row: 1 / span 2; display: flex; align-items: center; gap: 7px; } .vt-p i { flex: none; display: block; width: 32px; height: 32px; overflow: hidden; border-radius: 8px; } .vt-p .tok { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--tile), 0 0 0 3px var(--ink); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
-.vt-p .tk { width: 34px; height: 34px; } .vt-p .ar { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.vt-bar { flex: 1; min-width: 0; height: 9px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 11%, transparent); } .vt-bar i { width: 0; min-width: 5px; height: 100%; border-radius: inherit; background: var(--orange); transition: width .5s ease; }
+.vt-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); } .vt-steps > li { min-width: 0; } .vt-steps > li + li { border-left: 1px solid var(--hair); }
+.vt-steps button { display: grid; gap: 8px; align-content: start; width: 100%; height: 100%; padding: 12px 10px; border: 0; background: none; color: var(--mute); font: 400 12.5px/1.4 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s; } .vt-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 13px; }
+@media (hover: hover) { .vt-steps button:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } }
+.vt-w { display: grid; gap: 1px; min-width: 0; } .vt-steps b { font-weight: 600; font-size: 13.5px; line-height: 1.3; color: var(--ink); }
+.vt-p { display: flex; align-items: center; gap: 6px; min-height: 32px; } .vt-p i { flex: none; display: block; width: 26px; height: 26px; overflow: hidden; border-radius: 7px; } .vt-p .tok { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--tile), 0 0 0 2.5px var(--ink); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
+.vt-p .tk { width: 28px; height: 28px; } .vt-p .ar { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.vt-goal { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); font-size: 13px; line-height: 1.4; color: var(--mute); } .vt-goal > .tk { flex: none; width: 32px; height: 32px; margin: 0; } .vt-goal > div { flex: 1; display: grid; gap: 6px; min-width: 0; } .vt-goal p { display: flex; justify-content: space-between; gap: 12px; margin: 0; } .vt-goal b { font-weight: 600; font-size: 14px; color: var(--ink); }
+.vt-bar { display: block; min-width: 0; height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 11%, transparent); } .vt-bar i { display: block; width: 0; min-width: 5px; height: 100%; border-radius: inherit; background: var(--orange); transition: width .5s ease; }
 .vt-tick { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 14px; } .vt-tick .sf-label { margin: 0; }
 .vt-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; font-size: 13.5px; } .vt-now b { font: 600 25px/1.25 var(--sans); white-space: nowrap; } .vt-now .tk { width: 20px; height: 20px; margin-right: 7px; } .vt-now .up { color: var(--ok); } .vt-now .down { color: var(--err); }
 .vt-at { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin: 0; font-size: 13px; color: var(--mute); } .vt-at span { display: inline-flex; align-items: center; gap: 0 4px; min-height: 30px; white-space: nowrap; } .vt-at a { color: var(--ink); text-underline-offset: 3px; }
@@ -486,19 +489,20 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-n { display: grid; grid-template-columns: 40px 50px 40px; border: 1px solid var(--hair-2); border-radius: 11px; overflow: hidden; } .vt-n button, .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
 .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
 .cards.vt-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); margin-top: 12px; } .vt-cards .card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .vt-cards .card.on .ctag { background: var(--ink); color: var(--card); }
-.vt-end { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-end .btn { min-height: 48px; }
+.vt-end { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-end .btn { min-height: 50px; } .vt-end > .vt-kv:first-child > div:first-child { align-items: baseline; } .vt-end > .vt-kv:first-child > div:first-child dd { font-weight: 600; font-size: 17px; } .vt-end > .vt-kv:first-child > div:first-child em { font-weight: 400; font-size: 13.5px; }
 .vt-kv { display: grid; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; } .vt-kv > div { display: flex; justify-content: space-between; gap: 16px; } .vt-kv dt { flex: none; color: var(--mute); } .vt-kv dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; } .vt em { color: var(--mute); font-style: normal; } .vt-kv .tk { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .vt-chk { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; cursor: pointer; } .vt-chk input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
 .vt-slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; color: var(--mute); } .vt-slip .sel::after { right: 13px; } .vt-slip select { width: auto; min-height: 38px; padding: 4px 30px 4px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--field); color: var(--ink); font: 400 14px/1.3 var(--sans); -webkit-appearance: none; appearance: none; cursor: pointer; } .vt-slip select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } @media (pointer: coarse) { .vt-slip select { font-size: 16px; } }
-.vt .nothing { padding: 26px 16px; } .vt-foot { display: grid; gap: 8px; align-content: start; padding: 16px 0 0; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 5px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
+.vt .nothing { padding: 26px 16px; } .vt-foot { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; font-size: 14px; color: var(--ink); list-style: none; cursor: pointer; } .vt-foot summary::-webkit-details-marker { display: none; } .vt-foot summary::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--mute); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .15s; } .vt-foot[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.vt-foot > div { display: grid; gap: 10px; padding-bottom: 6px; } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 6px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
 @container shop (max-width: 859px) { .vt-cards { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; } }
-@container shop (min-width: 620px) { .vt-steps { grid-template-columns: 1fr 1fr; } }
+@container shop (min-width: 620px) { .vt-steps button { grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; align-content: center; padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 14.5px; } .vt-p i { width: 30px; height: 30px; } .vt-p .tk { width: 32px; height: 32px; } }
 @container shop (min-width: 860px) {
-  .vt { grid-template-columns: minmax(0, 1fr) 372px; grid-template-rows: repeat(4, auto) 1fr; column-gap: 32px; } .vt-how { grid-column: 1 / -1; }
-  .vt-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; } .vt-steps button, .vt-steps .goal { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; height: 100%; padding: 12px 14px; } .vt-p { grid-row: auto; margin-bottom: 7px; }
-  .vt-px { grid-column: 1; grid-row: 2; } .vt-top { grid-column: 2; grid-row: 2 / span 4; align-self: start; } .vt-end { grid-column: 2; grid-row: 2 / span 4; align-self: start; margin-top: calc(var(--vt-top, 150px) + 36px); position: sticky; top: 84px; }
-  .vt-shelf { grid-column: 1; grid-row: 3; } .vt-in { grid-column: 1; grid-row: 4; } .vt-foot { grid-column: 1; grid-row: 5; }
-  .vt.solo .vt-end { grid-column: 1 / -1; grid-row: 2; margin-top: 18px; position: static; }
+  .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-goal, .vt-shelf, .vt-in, .vt-foot { grid-column: 1; }
+  .vt-px { order: 2; } .vt-foot { align-self: start; }
+  .vt-act { display: grid; gap: 16px; grid-column: 2; grid-row: 2 / span 5; align-self: start; position: sticky; top: 84px; padding: 16px; border: 1px solid var(--hair-2); border-radius: 18px; background: var(--tile); } .vt-end { padding: 16px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
+  .vt-cards.few { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vt .chart { height: 200px; }
+  .vt.solo .vt-act { grid-column: 1 / -1; position: static; } .vt.solo .vt-end { padding: 0; border: 0; }
 }
 
 /* paying */
@@ -1096,13 +1100,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=aecfe6e1"></script>
+<script type="module" src="/shop/app.js?cb=19212df6"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=d72b1259">
-<link rel="modulepreload" href="/shop/vault.js?cb=b0e0a360">
+<link rel="modulepreload" href="/shop/vault.js?cb=e318ec03">
 <link rel="modulepreload" href="/shop/vault-core.js?cb=eed87654">
 </template>
 <!-- warm:end -->
