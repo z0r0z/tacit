@@ -546,22 +546,24 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const found = await routes({ tokenIn, tokenOut, amountIn, decIn: 18, decOut: await decimalsOf(tokenOut), slippageBps: LIVE_SLIP_BPS, taker: await executorOf(job.escrow) });
     if (!found.length) return later('no route was quoted just now');
     if (found[0].out < floor) return later('the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline');
-    let pick = null;
+    let pick = null, heavy = false;
     for (const r of found.slice(0, LIVE_TRIES)) {
       if (r.out < floor) break;
       const f = await r.firm();
       if (!f) continue;
       const data = liveExecuteData(i, f);
-      try { pick = { data, est: BigInt(await simulate(data, true, helper)), lane: r.id }; break; }
-      catch (e) { if (!e?.revert) throw e; }
+      let est;
+      try { est = BigInt(await simulate(data, true, helper)); }
+      catch (e) { if (!e?.revert) throw e; continue; }
+      if (est * 5n / 4n > MAX_LIVE_GAS) { heavy = true; continue; }   // (the next route may take less)
+      pick = { data, est, lane: r.id }; break;
     }
-    if (!pick) return later('no route would run just now');
-    if (pick.est * 5n / 4n > MAX_LIVE_GAS) return later('it takes more gas than this relay sends');
+    if (!pick) return later(heavy ? 'it takes more gas than this relay sends' : 'no route would run just now');
     const [g, v] = await Promise.all([own.gas(), own.weiPer(BigInt(asset))]);
     const worth = i.bounty * v / 10n ** 18n, cost = pick.est * (g.base + g.prio);
     if (worth < (now() - (job.fundedAt || now()) > PATIENT_MS ? cost / 2n : cost)) return later('waiting for cheaper gas');
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
-    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, sealed: true }, (sent) => {
+    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, sealed: true, gasCap: MAX_LIVE_GAS }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       delete job.nextAt;
       log(`running ${job.escrow} (${pick.lane}): ${sent.txHash}`);

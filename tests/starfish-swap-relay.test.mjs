@@ -40,7 +40,7 @@ function world() {
     assert.equal(p[0].from, RELAY);
     if (p[0].to === HELPER) {
       if (w.liveReverts.has(p[0].data.slice(10 + 64, 10 + 128).slice(24))) throw Object.assign(new Error('execution reverted'), { revert: true });
-      return '0x' + w.est.toString(16);
+      return '0x' + (w.liveGas.get(p[0].data.slice(10 + 64, 10 + 128).slice(24)) ?? w.est).toString(16);
     }
     assert.equal(p[0].to, CALLS);
     const run = p[0].data.slice(2, 10) === SEL.execute;
@@ -98,7 +98,7 @@ function world() {
       w.completes.push({ data, c, job }); w.jobs.set(id, job); return job;
     },
   };
-  w.liveReverts = new Set();
+  w.liveReverts = new Set(); w.liveGas = new Map();
   // the boxes contract's `boxOf`, the completions the relay sent, and the Starfish node: what it was handed and what it says of each spend
   w.pending = new Set(); w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
   w.nodePosts = []; w.nodeSays = null;
@@ -1112,6 +1112,18 @@ await check('it runs the best route that simulates, asked for the escrow’s own
   assert.deepEqual(w.plainSims, []);
   mine(w); await d.pass();
   assert.equal(d.jobs.get(job.escrow).state, 'ran');
+});
+
+await check('a route that takes more gas than the relay sends is passed over for the next, and the run is allowed its gas', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([lane(1, 4_000_000n), lane(2, 3_500_000n)]) });
+  w.liveGas.set(word(1).slice(24), 3_000_000n); w.liveGas.set(word(2).slice(24), 1_500_000n);
+  const i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
+  fundLive(w, i);
+  w.base = 10n ** 6n; w.prio = 10n ** 6n;
+  await d.pass();
+  assert.equal(w.sends.length, 1, d.jobs.get(job.escrow).why);
+  assert.equal(w.sends[0].data.slice(10 + 64 + 24, 10 + 128), word(2).slice(24));
+  assert.equal(w.sends[0].gasCap, 2_500_000n);
 });
 
 await check('a price under the floor sends nothing, is not asked again at once, and comes back after the deadline', async () => {
