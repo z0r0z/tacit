@@ -127,7 +127,10 @@ export const PROVER_BOARD = Object.freeze({
   // is already racing the job, Tacit's own workers leave the job for this long after it was posted, then take it as before (a press keeps a
   // bound on its wait: Tacit's GPU still proves it if no community proof has come by then). Private work is never held.
   communityFirstMs: Object.freeze({ confidential: 20_000, 'tacit-block': 120_000 }), // PROVER_BOARD_FIRST_MS, PROVER_BOARD_BLOCK_FIRST_MS (0: no wait)
-  communityKept: 200,                                  // community records kept on the summary (the most recently seen)
+  // Both of these must stay well above the number of machines asking. With 200 for each and about 600 asking (2026-12-29), a machine asking every few
+  // seconds often read as not seen for over turnSeenMs, so turns were picked from part of the fleet, and machines that had proved batches lost their records.
+  communityKept: 1000,                                 // community records kept in storage (those with a turn or a batch first, then any with a standing, then the most recently seen)
+  communitySeen: 5000,                                 // community machines whose latest sighting is held in memory
   // A community machine's ask is answered without the board's lock when a look at the open jobs, at most communityViewMs old and made before any
   // job changed, shows none it could race; its sighting is kept in memory and written to storage every communityFlushMs. PROVER_BOARD_COMMUNITY_FAST=0
   // sends every ask through the lock.
@@ -352,13 +355,13 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     }
     return ws;
   }
-  // A community machine asked: kept in memory (the most recently seen communityKept of them), written out by the next bump.
+  // A community machine asked: kept in memory (the most recently seen communitySeen of them), written out by the next bump.
   function sighted(worker, programs) {
     const t = clock(), p = mem.presence.get(worker.name);
     const offered = { ...(p ? p.offered : {}) };
     for (const pr of programs) offered[pr] = t;
     mem.presence.set(worker.name, { at: t, programs, offered, client: worker.client || (p && p.client) || null, first: p ? p.first : t });
-    if (mem.presence.size > PROVER_BOARD.communityKept) {
+    if (mem.presence.size > PROVER_BOARD.communitySeen) {
       let oldest = null;
       for (const [name, x] of mem.presence) if (oldest === null || x.at < mem.presence.get(oldest).at) oldest = name;
       mem.presence.delete(oldest);
@@ -474,7 +477,10 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
       j.race = j.race.filter((x) => x !== c);
       // the drawn machine's answer, kept by its public values when it was neither taken nor refused (the check could not say): see noteMissed below
       if (ok !== true && ok !== false && c.worker === j.drawPick) j.drawPickAnswer = { publicValues: c.publicValues, at: c.at };
-      if (ok === true && ['queued', 'claimed'].includes(j.status)) {
+      // A candidate the relay took is paid even if Tacit's own worker finished the job while the relay was still checking it: the relay used this
+      // proof, not that one. One community machine per job: once it is one's, a second verdict pays nothing.
+      const taken = j.status === 'proved' && !String(j.worker || '').startsWith('c-');
+      if (ok === true && (taken || ['queued', 'claimed'].includes(j.status))) {
         const drawnSaid = j.race.find((x) => x.worker === j.drawPick) || j.drawPickAnswer;
         j.status = 'proved'; j.worker = c.worker; j.publicValues = c.publicValues; j.proof = c.proof; j.race = []; j.racers = []; await end(j);
         if (!j.claimedAt) j.claimedAt = c.at;
@@ -622,10 +628,10 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     if (client) w.client = client;
     w.lastSeen = clock();
     if (community) {
-      // The machines with a standing (a proof taken, a turn, a mark) are kept before those that have only asked, and then the most recently seen. By when a machine was last
+      // The machines with a turn or a batch are kept before the rest (what turns are picked by), then those with any other standing (a proof taken, a mark) before those that have only asked, and then the most recently seen. By when a machine was last
       // seen alone, a machine proving a batch (it asks for nothing for tens of minutes) was the first dropped once more than communityKept machines were asking, and with it
       // its record, so no machine kept a record, and a batch went to the first address in order every time.
-      const standing = (x) => ((x.proved || 0) + (x.failed || 0) + (x.bad || 0) + (x.lapsed || 0) + (x.turns || 0) + (x.batches || 0) + (x.blocks || 0) + (x.draws || 0) + (x.drawMissed || 0) > 0 ? 1 : 0);
+      const standing = (x) => (x.turns || x.batches ? 2 : (x.proved || 0) + (x.failed || 0) + (x.bad || 0) + (x.lapsed || 0) + (x.turns || 0) + (x.batches || 0) + (x.blocks || 0) + (x.draws || 0) + (x.drawMissed || 0) > 0 ? 1 : 0);
       const crowd = Object.entries(ws).filter(([, x]) => x.community).sort((a, b) => standing(b[1]) - standing(a[1]) || b[1].lastSeen - a[1].lastSeen);
       for (const [n] of crowd.slice(PROVER_BOARD.communityKept)) delete ws[n];
     }
