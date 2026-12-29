@@ -1675,7 +1675,7 @@ const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod:
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && S.get !== lc(R.TAC) && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=48fe0cec').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=4ddfdaab').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 function hopPrice() {
@@ -1684,7 +1684,7 @@ function hopPrice() {
   if (HOP.asked !== k) HOP.q = null;   // (the same figures asked again keep the old answer on screen until the new one is in)
   HOP.asked = k; HOP.at = Date.now();
   clearTimeout(HOP.timer);
-  HOP.timer = setTimeout(() => hopLoad().then((h) => h.quote(HOP_COINS[lc(S.pay)], units, hopOut())).then((q) => ({ k, ...q }), (e) => ({ k, err: e?.message || String(e) })).then((q) => { if (HOP.asked === k) { HOP.q = q; paintQuote(); } }), 400);
+  HOP.timer = setTimeout(() => hopLoad().then((h) => h.quote(HOP_COINS[lc(S.pay)], units, hopOut(), { recent: true })).then((q) => ({ k, ...q }), (e) => ({ k, err: e?.message || String(e) })).then((q) => { if (HOP.asked === k) { HOP.q = q; paintQuote(); } }), 400);
 }
 function paintHop() {
   const el = $('#hop'), able = hopAble();
@@ -1695,8 +1695,11 @@ function paintHop() {
   if (on) hopPrice();
   const q = on && HOP.q?.k === `${S.pay}:${S.get}:${hopUnits()}` ? HOP.q : null, f = (u) => tidy(amtFmt(u * 10n ** 10n, 18));
   if (on) {
-    const out = $('#out'), at = q && !q.err ? HOP.mod.amount(q.floor, tokenOf(S.get).dec) : '';
-    out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.remove('busy', 'word');
+    // the last figure for this pair stays, dimmed, while another amount is priced
+    const pair = `${S.pay}:${S.get}`, out = $('#out');
+    if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.floor, tokenOf(S.get).dec) };
+    const at = q?.err || !hopUnits() || HOP.last?.pair !== pair ? '' : HOP.last.at;
+    out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.toggle('busy', !q && !!at); out.classList.remove('word');
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
@@ -1714,6 +1717,14 @@ function paintHop() {
 function paintHopRows() {
   const el = $('#hop-rows');
   hopLoad().then((h) => { const html = W.account ? h.html() : ''; el.hidden = !html; setHtml(el, html); });
+}
+// The wallet's code and the coin's terms are fetched as the switch is reached for, so the figures are there when it is pressed.
+let hopWarmedAt = 0;
+function hopWarm() {
+  if (!hopAble() || Date.now() - hopWarmedAt < 30_000) return;
+  hopWarmedAt = Date.now();
+  const from = HOP_COINS[lc(S.pay)];
+  hopLoad().then((h) => h.warm(from)).catch(() => {});
 }
 function hopSetOn(on) {
   HOP.on = on; HOP.asked = '';
@@ -3365,6 +3376,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
 function wire() {
   $('#hop').addEventListener('click', (e) => { if (e.target.closest('#hop-on')) hopSetOn(!HOP.on); });
   $('#hop').addEventListener('change', (e) => { if (e.target.id === 'hop-auto') HOP.auto = e.target.checked; });
+  for (const near of ['pointerover', 'focusin']) $('#hop').addEventListener(near, hopWarm);
   $('#hop-rows').addEventListener('click', (e) => {
     const send = e.target.closest('[data-hop-send]'), rm = e.target.closest('[data-hop-drop]');
     if (rm) hopLoad().then((h) => h.remove(rm.dataset.hopDrop)).then(paintHopRows);

@@ -71,4 +71,17 @@ await check('an unfinished hop is shown however many finished ones follow it', a
   assert.match(hops.html(), /data-hop-send="a"/);
   assert.equal((hops.html().match(/<section/g) || []).length, 4);
 });
+await check('figures shown while typing reuse the terms for half a minute; a send reads them again', async () => {
+  const reads = { fee: 0, terms: 0 };
+  const hops = makeHops({
+    storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, askYes: async () => true,
+    load: async () => ({ v2: { readV2Fee: async () => { reads.fee++; return { assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }; }, V2_CONTRACTS: { liveRoute: '0xhelper' } },
+      swap: { swapQuoteAny: async () => { reads.terms++; return { helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }; } }, wm: { anyOutCheck: async () => ({ floor: 1000n, quoted: 1100n, thin: false }) } }),
+  });
+  await hops.warm(1);
+  for (const units of [10n ** 8n, 2n * 10n ** 8n]) await hops.quote(1, units, base.out, { recent: true });
+  assert.deepEqual(reads, { fee: 1, terms: 1 });
+  await hops.quote(1, 10n ** 8n, base.out);
+  assert.deepEqual(reads, { fee: 2, terms: 2 });
+});
 console.log(`${n} checks passed`);

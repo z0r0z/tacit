@@ -927,6 +927,16 @@ function anyChoose(address) {
   $('sfc-any-hits').hidden = true;
   anyRead(address);
 }
+// The relay's terms for a swap of coin `id`, kept half a minute for the figures shown while an amount is typed. The press reads them again.
+const anyKept = new Map();
+function anyTerms(lib, id) {
+  const had = anyKept.get(id);
+  if (had && Date.now() - had.at < 30_000) return had.terms;
+  const terms = lib.swapQuoteAny(id);
+  anyKept.set(id, { at: Date.now(), terms });
+  terms.catch(() => anyKept.delete(id));
+  return terms;
+}
 function priceAny() {
   clearTimeout(anyTimer);
   const p = anyPick(), n = typed(), key = anyKey(), id = S.asset.id;
@@ -935,7 +945,7 @@ function priceAny() {
     const q = { key, at: Date.now() };
     try {
       const [{ anyCheck }, lib] = await Promise.all([load(), psLib()]);
-      const terms = await lib.swapQuoteAny(id);
+      const terms = await anyTerms(lib, id);
       const spend = (n - n / 1000n) * 10n ** 10n - terms.bounty;
       if (spend <= 0n) q.small = terms.bounty;
       else Object.assign(q, await anyCheck(id, p.token, spend), { bounty: terms.bounty });

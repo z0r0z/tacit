@@ -107,16 +107,36 @@ export function makeHops(env) {
     return { w, h, who };
   }
 
+  // The leader's fees and the relay's terms, kept half a minute for the figures shown while an amount is typed. Whatever sends money reads them again.
+  const held = new Map();
+  const soon = (key, read) => {
+    const had = held.get(key);
+    if (had && Date.now() - had.at < 30_000) return had.value;
+    const value = read();
+    held.set(key, { at: Date.now(), value });
+    value.catch(() => held.delete(key));
+    return value;
+  };
+  const fresh = (_key, read) => read();
+  const feeRead = (h) => () => h.v2.readV2Fee();
+  const termsRead = (h, from) => () => h.swap.swapQuoteAny(from);
+  // Loads the wallet's code, and (with a coin) reads its terms, before they are needed. Nothing is signed or sent.
+  async function warm(from = 0) {
+    try {
+      const h = await load();
+      if (from) await Promise.all([soon('fee', feeRead(h)), soon(`terms:${from}`, termsRead(h, from))]);
+    } catch { /* read again when it is needed */ }
+  }
+
   // What a hop of `units` of the coin `from` would pay out as `out`, and what it costs on the way. Asked before anything is sent: a coin that cannot
   // be priced, or a relay that is not taking swaps, is found here and not after the deposit.
-  async function quote(from, units, out) {
-    const h = await load();
-    const fees = await h.v2.readV2Fee().catch(() => null);
+  async function quote(from, units, out, { recent = false } = {}) {
+    const h = await load(), ask = recent ? soon : fresh;
+    const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from))]);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
-    if (!entry) throw new Error('The Starfish fees could not be read just now. Try again in a minute.');
+    if (!entry) { held.delete('fee'); throw new Error('The Starfish fees could not be read just now. Try again in a minute.'); }
     // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
     const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
-    const terms = await h.swap.swapQuoteAny(from);
     if (terms.helper !== lc(h.v2.V2_CONTRACTS.liveRoute)) throw new Error('The relay names another swap contract than this page does. Reload the page.');
     const spend = (lands - sendFee) * UNIT - terms.bounty;
     if (spend <= 0n) throw new Error(`That is too little: the fees come to ${fig(units - lands + sendFee + terms.bounty / UNIT)} ${SYM[from]} right now.`);
@@ -312,7 +332,7 @@ export function makeHops(env) {
     }).join('');
   }
 
-  return { quote, start, send, tick, remove, html, rows: mine, busy: () => busy };
+  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy };
 }
 
 /// A raw token figure in its own decimals.
