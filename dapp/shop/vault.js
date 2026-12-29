@@ -195,10 +195,11 @@ export function makeVault(kind, K, D) {
     const beside = b ? `${V.lib.fmtLocalStamp(b.t)}${b.n ? `, ${b.n} trade${b.n === 1 ? '' : 's'}` : ''}` : Math.abs(by) >= 0.0005 ? `<span class="${by > 0 ? 'up' : 'down'}">${by > 0 ? '▲' : '▼'} ${percent(Math.abs(by))}</span> past day` : '';
     return `<div><p class="sf-label">1 ${name.symbol}</p><p class="vt-now"><b>${D.marks.tac}${text(nearest(at, 2), 2)} TAC</b>${worth(at, 'tac')}${beside ? ` <em>${beside}</em>` : ''}</p></div>${l.length > 1 ? `<div class="seg" role="group" aria-label="Range">${l.map(([t, d]) => `<button type="button" id="vt-range-${d}" data-vt="range" data-v="${d}" aria-pressed="${d === on}">${t}</button>`).join('')}</div>` : ''}`;
   }
+  // (a young pool, whose every trade is in the finer record, is drawn from that one over any range)
   // The trades as a line: the last price is held through a quiet stretch, and the line ends at the price now.
   function drawChart() {
     if (!V.chart || !V.tape) return;
-    const days = range(), now = Date.now() / 1000, old = now - (V.tape.fine[0]?.t ?? 0) > DAY / 4, tf = days > 1 ? 14400 : old ? 900 : 300, sig = [V.tapeSig, days, tf, Math.floor(now / tf)].join();
+    const days = range(), now = Date.now() / 1000, old = now - (V.tape.fine[0]?.t ?? 0) > DAY / 4, whole = V.tape.fine.length > 0 && V.tape.fine[0].t < (V.tape.coarse[0]?.t ?? Infinity) + 14400, tf = days > 1 && !whole ? 14400 : old ? 900 : 300, sig = [V.tapeSig, days, tf, Math.floor(now / tf)].join();
     if (sig === V.chartSig) return; V.chartSig = sig;
     const bars = V.lib.chartBars(V.tape, tf), start = now - days * DAY, before = priceAt(start), spot = Number(priceOf(V.S.pool)) / 1e18, out = [], fmt = (v) => v.toFixed(v >= 1000 ? 0 : v >= 100 ? 1 : 2);
     let last = before, i = 0;
@@ -366,7 +367,7 @@ export function makeVault(kind, K, D) {
   }
   function draw(view, force = false) {
     if (!root) {
-      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><section class="vt-goal" aria-label="Next TAC buyback"></section><details class="vt-foot"><summary>How it works</summary><div></div></details>' });
+      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><section class="vt-goal" aria-label="Next TAC buyback"></section><details class="vt-foot"><summary>How it works</summary><div></div></details><svg class="vt-defs" width="0" height="0" aria-hidden="true"><linearGradient id="vt-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7931a" stop-opacity=".34"/><stop offset="1" stop-color="#f7931a" stop-opacity="0"/></linearGradient></svg>' });
       wire();
     }
     if (root.parentElement !== view) view.replaceChildren(root);
