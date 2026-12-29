@@ -210,6 +210,16 @@ try {
   await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
   assert.match(await txt(page, '#hop-line'), /Fees about [\d.]+ ETH: [\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
+  // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
+  assert.ok((await txt(page, '#hop-line')).includes(`At least ${await txt(page, '#hx-swap #out')} USDC`), 'To shows the private minimum');
+  assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
+  // another token to receive keeps the address typed: dropped, the swap would pay the depositing wallet
+  for (const sym of ['WBTC', 'USDC']) {
+    await page.click('#hx-swap #get-coin');
+    await page.locator('#pk .pk-r', { hasText: sym }).first().click();
+    await until(`the terms in ${sym}`, async () => new RegExp(`At least [\\d,.]+ ${sym}`).test(await txt(page, '#hop-line')), 120_000, page);
+    assert.equal((await page.inputValue('#hx-swap #to-in')).toLowerCase(), TO.toLowerCase(), `the address is kept on ${sym}`);
+  }
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', '0.01');
   await until('fees over a tenth of it are called out', async () => /They are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);

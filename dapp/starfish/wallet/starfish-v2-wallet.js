@@ -2239,7 +2239,7 @@ function mayHaveSent(e, kind) {
 }
 // What a deposit's failed send leaves behind. Its saved spend goes only when nothing left the wallet: the copy is what takes a sent deposit back.
 function sendFailed(e, short, id, asset, kind = '') {
-  if (mayHaveSent(e, kind)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
+  if (mayHaveSent(e, kind)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e, unsure: true });
   pendingDrop(short, id);
   throw said(sendFailureText(e, asset, kind), { dropped: true, droppedId: id, cause: e });
 }

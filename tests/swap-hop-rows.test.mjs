@@ -49,4 +49,26 @@ await check('a swap the relay has let go is read from Ethereum', async () => {
   await t.hops.tick();
   assert.equal(t.row().stage, 'sending'); assert.match(t.row().why, /no longer holds/);
 });
+await check('a deposit the wallet may have sent keeps its row; one it refused does not', async () => {
+  for (const [unsure, rows] of [[true, 1], [false, 0]]) {
+    const kept = new Map(), token = base.out.token;
+    const wallet = { ready: Promise.resolve(), view: async () => ({ rows: [], balances: {} }),
+      deposit: async (from, units, { onStage }) => { onStage('wallet', { reclaim: { body: '0xb0' }, lands: '99000000' }); throw Object.assign(new Error('Your wallet did not answer'), unsure ? { unsure: true } : { dropped: true }); } };
+    const hops = makeHops({
+      storage: { getItem: (k) => kept.get(k), setItem: (k, v) => kept.set(k, v) }, account: () => '0xabc', onChange: () => {}, provider: () => null, askYes: async () => true,
+      load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, v2: { readV2Fee: async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), V2_CONTRACTS: { liveRoute: '0xhelper' } },
+        swap: { swapQuoteAny: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }) }, wm: { anyOutCheck: async () => ({ floor: 1000n, quoted: 1100n, thin: false }) } }),
+    });
+    await assert.rejects(hops.start({ pay: '0x' + '00'.repeat(20), units: 10n ** 8n, out: { token, symbol: 'WBTC', decimals: 8 }, to: base.to, auto: false }), /did not answer/);
+    assert.equal(hops.rows().length, rows, `unsure ${unsure}`);
+    if (rows) { assert.equal(hops.rows()[0].stage, 'depositing'); assert.equal(hops.rows()[0].body, '0xb0'); }
+  }
+});
+await check('an unfinished hop is shown however many finished ones follow it', async () => {
+  const done = Array.from({ length: 6 }, (_, k) => ({ ...base, id: `d${k}`, stage: 'done' }));
+  const kept = new Map([['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', stage: 'ready' }, ...done])]]);
+  const hops = makeHops({ storage: { getItem: (k) => kept.get(k), setItem: () => {} }, account: () => '0xabc', onChange: () => {}, askYes: async () => true, load: async () => ({}) });
+  assert.match(hops.html(), /data-hop-send="a"/);
+  assert.equal((hops.html().match(/<section/g) || []).length, 4);
+});
 console.log(`${n} checks passed`);

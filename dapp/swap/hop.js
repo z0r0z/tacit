@@ -42,7 +42,7 @@ export function makeHops(env) {
   function load() {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
-      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=3959b7bf'),
+      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a26872ea'),
       import('/starfish/wallet/starfish-v2.js?cb=da91d9ff'), import('/starfish/wallet/swap.js?cb=4898f363'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
@@ -112,7 +112,8 @@ export function makeHops(env) {
   async function quote(from, units, out) {
     const h = await load();
     const fees = await h.v2.readV2Fee().catch(() => null);
-    const entry = (fees?.assets || []).find((a) => Number(a.asset) === from) || {};
+    const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
+    if (!entry) throw new Error('The Starfish fees could not be read just now. Try again in a minute.');
     // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
     const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
     const terms = await h.swap.swapQuoteAny(from);
@@ -155,7 +156,11 @@ export function makeHops(env) {
             ok();
           },
         }).then(() => ok(), (e) => {
-          if (!sent) { drop(id); no(e); return; }
+          if (!sent) {
+            if (e?.unsure) patch(id, { why: String(e.message).slice(0, 240) });
+            else drop(id);
+            no(e); return;
+          }
           if (e?.dropped || e?.reverted) patch(id, { stage: 'failed', why: 'Ethereum refused the deposit, so nothing moved.' });
         });
       });
@@ -179,7 +184,9 @@ export function makeHops(env) {
         const m = await s.w.sendable(r.from);
         // only what this deposit brought: the leader's fee for the send comes out of it too, not out of whatever else is held
         const fees = await s.h.v2.readV2Fee().catch(() => null);
-        const own = BigInt(r.lands) - BigInt((fees?.assets || []).find((a) => Number(a.asset) === r.from)?.fee || 0);
+        const entry = (fees?.assets || []).find((a) => Number(a.asset) === r.from);
+        if (!entry) throw new Error('The fee to send could not be read just now. Nothing was sent: try again in a minute.');
+        const own = BigInt(r.lands) - BigInt(entry.fee || 0);
         if (own <= 0n) throw new Error('The fee to send is more than this deposit right now. Wait for gas to ease.');
         const value = m.send < own ? m.send : own;
         if (value * 100n < own * 95n) throw new Error('The private balance cannot send this much in one go. Open Starfish to combine or withdraw it.');
@@ -281,7 +288,8 @@ export function makeHops(env) {
   }
 
   function html() {
-    return mine().slice(-4).reverse().map((r) => {
+    const all = mine(), over = all.filter((r) => FINAL.includes(r.stage)).slice(-3);
+    return all.filter((r) => !FINAL.includes(r.stage) || over.includes(r)).reverse().map((r) => {
       const head = `${fig(r.units)} ${SYM[r.from]} → ${esc(r.out.symbol)}`;
       const step = { depositing: 0, waiting: 1, ready: 2, proving: 2, sending: 2, done: 3, returned: 3, failed: 1, unsent: 2 }[r.stage];
       const li = (n, label, more = '') => `<li class="${(r.stage === 'failed' && n === 1) || (r.stage === 'unsent' && n === 2) ? 'fail' : n < step || r.stage === 'done' ? 'done' : n === step ? 'now' : 'todo'}"><i class="mk" aria-hidden="true">${n + 1}</i><span>${label}${more ? `<small>${more}</small>` : ''}</span></li>`;
