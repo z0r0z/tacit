@@ -10,8 +10,11 @@ const KEY = 'tacit-swap-hops';
 const UNIT = 10n ** 10n;                                  // one value unit (1e-8 of a coin) in wei
 export const HOP_COINS = Object.freeze({ '0x0000000000000000000000000000000000000000': 1, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 });
 const SYM = { 1: 'ETH', 3: 'DAI', 4: 'wstETH' };
-const BAD_ROW = ['failed', 'refused', 'reclaimable', 'held', 'notmade', 'returned', 'superseded', 'gone'];
-const FINAL = ['done', 'returned', 'failed'];
+const BAD_ROW = ['failed', 'notmade', 'returned', 'superseded', 'gone'];   // a deposit no block will take
+const HELD_UP = ['held', 'reclaimable', 'refused'];                        // Ethereum may hold it and a block may still take it: the row keeps watching
+const HELD_WHY = 'No block has taken the deposit yet. One still may; Starfish shows it and can take it back.';
+const FINAL = ['done', 'returned', 'failed', 'unsent'];
+const RAN = 'abbdf9af';                                                    // ran(address) on the Starfish swap router
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const lc = (a) => String(a || '').toLowerCase();
 const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
@@ -214,6 +217,11 @@ export function makeHops(env) {
     });
   }
 
+  async function ranOnChain(h, escrow) {
+    const data = `0x${RAN}${lc(escrow).slice(2).padStart(64, '0')}`;
+    return h.rpc('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => false);
+  }
+
   // What the swap's own transaction paid to the address, for the finished row. Left out when it cannot be read.
   async function arrived(h, r, hash) {
     const rc = await h.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
@@ -227,18 +235,22 @@ export function makeHops(env) {
     if (busy || ticking) return;
     ticking = true;
     try {
-      const rows = mine().filter((r) => !FINAL.includes(r.stage) && !inflight.has(r.id));
+      // (a deposit once given up on is still looked for: the block's own record of it is what counts)
+      const rows = mine().filter((r) => (!FINAL.includes(r.stage) || (r.stage === 'failed' && r.body)) && !inflight.has(r.id));
       if (!rows.length) return;
       const s = await open(sign).catch(() => null);
       locked = !s;
       if (!s) { env.onChange(); return; }
       const view = await s.w.view().catch(() => null);
       for (const r of rows) {
-        if ((r.stage === 'waiting' || r.stage === 'depositing') && r.body) {
+        if ((r.stage === 'waiting' || r.stage === 'depositing' || r.stage === 'failed') && r.body) {
           // landed only on the block's own record of this deposit: a row or a balance that happens to be there says nothing about it
           const row = view?.rows?.find((x) => String(x.id) === String(r.depositId));
-          if (await s.w.depositSeen(r.body).catch(() => false)) patch(r.id, { stage: 'ready' }, r.stage);
+          if (await s.w.depositSeen(r.body).catch(() => false)) patch(r.id, { stage: 'ready', why: '' }, r.stage);
+          else if (r.stage === 'failed') continue;
           else if (row && BAD_ROW.includes(row.state)) patch(r.id, { stage: 'failed', why: 'The deposit did not get into a block. Open Starfish to take it back.' }, r.stage);
+          else if (row && HELD_UP.includes(row.state)) patch(r.id, { why: HELD_WHY }, r.stage);
+          else if (r.why === HELD_WHY) patch(r.id, { why: '' }, r.stage);
         } else if (r.stage === 'proving') {
           // a send that stopped before it was handed to the relay (the page was closed): nothing left, so it can be pressed again
           await withLock(r.id, () => patch(r.id, { stage: 'ready' }, 'proving'));
@@ -246,7 +258,13 @@ export function makeHops(env) {
           const got = await s.h.swap.swapAsk(r.escrow);
           if (got?.state === 'ran') patch(r.id, { stage: 'done', runTx: got.txHash, got: await arrived(s.h, r, got.txHash), why: '' }, 'sending');
           else if (got?.state === 'returned') patch(r.id, { stage: 'returned', runTx: got.txHash, why: '' }, 'sending');
-          else if (got === null) patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
+          // past its deadline and nothing ever reached the swap's address: the send stopped at the Starfish node, and the coin never left
+          else if (got?.state === 'waiting' && got.why === 'its exit has not landed') patch(r.id, { stage: 'unsent', why: '', refused: '' }, 'sending');
+          else if (got === null) {
+            // the relay lets a swap go two days after its deadline: whether it ran is read from Ethereum
+            if (await ranOnChain(s.h, r.escrow)) patch(r.id, { stage: 'done', why: '' }, 'sending');
+            else patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
+          }
           else if (got) patch(r.id, { why: Date.now() - r.sentAt > 150 * 60_000 ? 'It has not run. Open Starfish to see where it stands.' : '' }, 'sending');
         }
       }
@@ -265,8 +283,8 @@ export function makeHops(env) {
   function html() {
     return mine().slice(-4).reverse().map((r) => {
       const head = `${fig(r.units)} ${SYM[r.from]} → ${esc(r.out.symbol)}`;
-      const step = { depositing: 0, waiting: 1, ready: 2, proving: 2, sending: 2, done: 3, returned: 3, failed: 1 }[r.stage];
-      const li = (n, label, more = '') => `<li class="${r.stage === 'failed' && n === 1 ? 'fail' : n < step || r.stage === 'done' ? 'done' : n === step ? 'now' : 'todo'}"><i class="mk" aria-hidden="true">${n + 1}</i><span>${label}${more ? `<small>${more}</small>` : ''}</span></li>`;
+      const step = { depositing: 0, waiting: 1, ready: 2, proving: 2, sending: 2, done: 3, returned: 3, failed: 1, unsent: 2 }[r.stage];
+      const li = (n, label, more = '') => `<li class="${(r.stage === 'failed' && n === 1) || (r.stage === 'unsent' && n === 2) ? 'fail' : n < step || r.stage === 'done' ? 'done' : n === step ? 'now' : 'todo'}"><i class="mk" aria-hidden="true">${n + 1}</i><span>${label}${more ? `<small>${more}</small>` : ''}</span></li>`;
       const tx = (h) => (h ? ` <a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener">transaction</a>` : '');
       const lost = r.stage === 'depositing' && !inflight.has(r.id);
       const act = r.stage === 'ready' && !auto.has(r.id) && !getting.has(r.id) ? `<button type="button" class="btn" data-hop-send="${r.id}">Send it to ${short(r.to)}</button>`
@@ -274,6 +292,7 @@ export function makeHops(env) {
       const end = r.stage === 'done' ? `Done. ${r.got ? `${amount(r.got, r.out.decimals)} ${esc(r.out.symbol)}` : 'It'} went to ${short(r.to)}.${tx(r.runTx)}`
         : r.stage === 'returned' ? `The swap did not run in time, so the ${SYM[r.from]} went to ${short(r.to)} instead.${tx(r.runTx)}`
         : r.stage === 'waiting' ? 'Waiting for the next Starfish block, usually 20 to 60 minutes. You can leave and come back.'
+        : r.stage === 'unsent' ? `The send never left your private balance, so nothing was swapped. Send it again from Starfish. If it does land late, the ${SYM[r.from]} goes to ${short(r.to)}.`
         : r.stage === 'proving' ? 'Preparing the send. Keep this page open.'
         : r.stage === 'sending' ? 'The relay swaps once the next block lands. You can close the page.'
         : r.stage === 'ready' ? (getting.has(r.id) ? 'Getting ready to send. This can take a minute; keep this page open.' : auto.has(r.id) ? 'Landed. Sending it on…' : 'Landed in your private balance. Send it on when you like: the longer it waits, the harder it is to link.')
@@ -281,7 +300,7 @@ export function makeHops(env) {
       const x = r.stage === 'proving' || (r.stage === 'depositing' && !lost) ? '' : `<button type="button" class="link" data-hop-drop="${r.id}" title="Remove this row">Remove</button>`;
       return `<section class="plan" aria-label="Private hop ${head}"><header><b>${head}</b><span>to ${short(r.to)}</span>${x}</header>`
         + `<ol class="st" aria-label="Progress">${li(0, 'Deposit', tx(r.depositTx))}${li(1, 'In your private balance')}${li(2, 'Swap and send')}</ol>`
-        + `<p>${end}${r.why || r.refused ? ` <span class="err">${esc(r.refused && r.stage === 'sending' ? `The send may not have gone out: ${r.refused}` : r.why)}</span>` : ''}${r.stage === 'failed' || r.why || r.refused || lost ? ' <a href="/starfish/">Open Starfish →</a>' : ''}</p>${act}</section>`;
+        + `<p>${end}${r.why || r.refused ? ` <span class="err">${esc(r.refused && r.stage === 'sending' ? `The send may not have gone out: ${r.refused}` : r.why)}</span>` : ''}${r.stage === 'failed' || r.stage === 'unsent' || r.why || r.refused || lost ? ' <a href="/starfish/">Open Starfish →</a>' : ''}</p>${act}</section>`;
     }).join('');
   }
 
