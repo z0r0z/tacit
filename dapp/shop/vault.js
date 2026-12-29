@@ -149,7 +149,7 @@ export function makeVault(kind, K, D) {
     } else if (V.mode === 'sell') {
       if (S.pool) out.push(`<div class="fld2">${part('What', seg('what', 'What to sell', both))}${V.what === 'nft' ? part('For', seg('get', 'What you get', [['tac', `${T}TAC`], ['token', name.symbol]])) : ''}</div>`);
       if (V.what === 'token') out.push(field('amount', 'Amount', '', name.symbol, have(m.shares, name.symbol)));
-      else if (V.get === 'token') out.push(`<p class="hint">One ${name.one} in gives you ${tok(sharesFor(S.vault, 1))}: a token you can ${S.pool ? 'trade, add to the pool' : 'pair with TAC'} or hand back for any ${name.one} in the vault.</p>`);
+      else if (V.get === 'token') out.push(`<p class="hint">One ${name.one} in gives you ${tok(sharesFor(S.vault, 1))}: a token you can ${S.pool ? 'trade, add to the pool' : 'pair with TAC'} or put towards any ${name.one} in the vault.</p>`);
     } else {
       const ways = [['add', S.pool ? 'Add' : 'Open'], S.pool && m.lp > 0n && ['out', 'Take out'], S.left && ['left', 'Other pool']].filter(Boolean);
       if (ways.length > 1) out.push(seg('pool', 'Add or take out', ways));
@@ -160,7 +160,7 @@ export function makeVault(kind, K, D) {
       else {
         const n = picked().length, beside = tidy((((n ? sharesFor(S.vault, n) : 0n) + amount('shares')) * priceOf(S.pool)) / E18);
         out.push(field('tac', 'TAC', T, 'TAC', have(m.tac, 'TAC')), beside > 0n && amount('tac') !== beside && !V.eth ? `<p class="hint">${text(beside)} TAC beside ${n ? `${n} ${one(n)}` : 'that'} leaves the price where it is. <button class="linkbtn" type="button" id="vt-beside" data-vt-fill="tac" data-v="${plain(beside)}">Use it</button></p>` : '',
-          field('eth', 'ETH, bought into TAC', E, 'ETH', have(m.eth, 'ETH', GAS)), m.shares > 0n ? field('shares', name.symbol, '', name.symbol, have(m.shares, name.symbol)) : '');
+          field('eth', 'ETH, swapped for TAC', E, 'ETH', have(m.eth, 'ETH', GAS)), m.shares > 0n ? field('shares', name.symbol, '', name.symbol, have(m.shares, name.symbol)) : '');
       }
     }
     return `${seg('mode', 'What to do', tabs())}<div class="vt-form">${out.filter(Boolean).join('')}</div>`;
@@ -177,10 +177,10 @@ export function makeVault(kind, K, D) {
     // (the last one never leaves: with one or none inside, taking one out is priced as if there were two)
     const two = v.held > 1n ? v : { supply: v.held ? 2n * v.supply : 2n * E18, held: 2n }, part = saved === null ? null : Number((saved * 10000n) / toSell(two)) / 1e4;
     const step = (key, pic, title, words) => `<li><button type="button" id="vt-do-${key}" data-vt-do="${key}"><span class="vt-p" aria-hidden="true">${pic}</span><b>${title}</b><span>${words}</span></button></li>`;
-    return `<ol class="vt-steps">${step('in', nft + to + token, `Put a ${name.one} in`, `You get ${tok(sharesFor(v, 1))}, no fee. It stands for any one ${name.one} in the vault.`)}
-      ${step('trade', token + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tac, 'Trade it, or earn', pool ? `Buy or sell ${name.symbol} for TAC, or add to the pool and earn from each trade.` : `Nobody has opened a pool yet. Once one is open, ${name.symbol} trades against TAC.`)}
+    return `<ol class="vt-steps">${step('in', nft + to + token, `Put a ${name.one} in`, `You get ${tok(sharesFor(v, 1))}, worth any one ${name.one} in the vault. No fee.`)}
+      ${step('trade', token + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tac, 'Trade it, or earn', pool ? `Buy ${name.symbol} with ETH or TAC, sell it for TAC, or add to the pool and earn from each trade.` : `Nobody has opened a pool yet. Once one is open, ${name.symbol} trades against TAC.`)}
       ${step('out', token + to + nft, `Take any ${name.one} out`, `It costs ${tok(costOf(two, 1))}, 5% over its worth. 4% goes to everyone who holds ${name.symbol}, 1% to the buyback.`)}
-      ${part === null ? '' : `<li class="goal"><span class="vt-p"><span class="vt-bar" role="progressbar" aria-label="Saved for the next TAC buyback" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.floor(part * 100))}">${part > 0 ? `<i style="width:${Math.min(100, part * 100)}%"></i>` : ''}</span>${tac}</span><b>Next TAC buyback${part > 0 ? ` <small>${percent(Math.min(1, part))}</small>` : ''}</b><span>${part >= 1 ? `Enough is saved for a whole ${name.one}. It goes on sale, and what it sells for buys TAC.` : `When the 1% adds up to a whole ${name.one}, that one is sold and the money buys TAC.`}</span></li>`}</ol>`;
+      ${part === null ? '' : `<li class="goal"><span class="vt-p"><span class="vt-bar" role="progressbar" aria-label="Saved for the next TAC buyback" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.floor(part * 100))}">${part > 0 ? `<i style="width:${Math.min(100, part * 100)}%"></i>` : ''}</span>${tac}</span><b>Next TAC buyback${part > 0 ? ` <small>${percent(Math.min(1, part))} full</small>` : ''}</b><span>${part >= 1 ? `A ${name.one} goes on sale next, and the ETH buys TAC.` : `Every ${name.one} taken out fills this a little. Once full, one ${name.one} is sold and the ETH buys TAC.`}</span></li>`}</ol>`;
   }
   // ── the pool's price and its chart ──
   const priceAt = (t) => { const { fine, coarse } = V.tape || {}; return !V.tape ? null : fine.length && t >= fine[0].t ? V.lib.closeAt(fine, t) : V.lib.closeAt(coarse, t); };
@@ -236,7 +236,7 @@ export function makeVault(kind, K, D) {
       <li>Each one taken out leaves 4% behind, so ${name.symbol} stands for more over time${now > E18 ? `: 1 ${name.symbol} is ${text(nearest(now, 3), 3)} ${name.many} now` : ''}.</li>
       ${pool ? `<li>The pool charges ${percent(Number(pool.fee) / 1e6)} a trade, shared by whoever is in it. They end up with more of whichever falls, ${name.symbol} or TAC.</li>` : ''}
       <li>The vault has no owner, and nobody can change or stop it.</li></ul>
-    <p>${scan(name.vault, 'Vault')} · ${pool ? `${scan(pool.address, 'Pool')} · ` : ''}${scan(SEEDER, 'Pool helper')} · ${scan(LISTER, 'Fees')} · ${scan(BUYBACK, 'TAC buyback')}</p>`;
+    <p>${scan(name.vault, 'Vault')} · ${pool ? `${scan(pool.address, 'Pool')} · ` : ''}${scan(SEEDER, 'Pool helper')} · ${scan(LISTER, 'Lister')} · ${scan(BUYBACK, 'TAC buyback')}</p>`;
   }
   // `force`: a redraw the person asked for. Any other leaves a field alone while someone types in it.
   function paint(force = false) {
