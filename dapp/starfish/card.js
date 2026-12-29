@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=aa47f681'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2e8a8f34'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -998,7 +998,10 @@ function outLine(n, v, a) {
 
 // Swaps to finish: a Withdraw as a stablecoin leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
-const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F', WSTETH_ADDR = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
+const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F', WSTETH_ADDR = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', TAC_ADDR = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
+// the coin a kept swap's escrow holds: its name, and its token (ETH has none)
+const KEPT_COIN = Object.freeze({ 1: ['ETH', '0x' + '00'.repeat(20)], 2: ['TAC', TAC_ADDR], 3: ['DAI', DAI_ADDR], 4: ['wstETH', WSTETH_ADDR] });
+const keptCoin = (asset) => KEPT_COIN[Number(BigInt(asset))] || KEPT_COIN[3];
 let swapsAt = 0, swapsBusy = false;
 function swapsFetch() {
   const w = S.root ? wallet() : null;
@@ -1022,7 +1025,7 @@ function swapsFetch() {
           else why = got?.why || '';
         } catch { /* the relay is not answering: the row says what Ethereum says */ }
       }
-      out.push({ escrow: r.escrow, note: r.note || 'Swap', live, why, sym: BigInt(r.intent.asset) === 4n ? 'wstETH' : BigInt(r.intent.asset) === 1n ? 'ETH' : 'DAI', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
+      out.push({ escrow: r.escrow, note: r.note || 'Swap', live, why, sym: keptCoin(r.intent.asset)[0], dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
     }
     if (w !== wallet()) return;
     const rank = (x) => (x.state === 'refundable' ? 0 : x.state === 'ready' ? 1 : 2);
@@ -1160,10 +1163,10 @@ async function runSwap(escrow, act) {
     if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
     say(act === 'refund' ? 'Confirm the refund in your wallet.' : 'Confirm the swap in your wallet.');
     const sent = () => say(act === 'refund' ? 'Refund sent. Waiting for Ethereum to confirm it…' : 'Swap sent. Waiting for Ethereum to confirm it…');
-    const r = act === 'refund' ? await w.refundIntent(row.intent, BigInt(row.intent.asset) === 4n ? WSTETH_ADDR : BigInt(row.intent.asset) === 1n ? '0x' + '00'.repeat(20) : DAI_ADDR, sent) : await w.executeIntent(row.intent, sent);
+    const r = act === 'refund' ? await w.refundIntent(row.intent, keptCoin(row.intent.asset)[1], sent) : await w.executeIntent(row.intent, sent);
     // done only once Ethereum has run it: a swap still out is read again from its escrow's balance
     if (r?.outcome === 'mined') await w.intentMark(escrow, 'done');
-    say(r?.outcome === 'mined' ? (act === 'refund' ? `Refunded. The ${BigInt(row.intent.asset) === 4n ? 'wstETH' : BigInt(row.intent.asset) === 1n ? 'ETH' : 'DAI'} went back to the address you named.` : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? `Refund sent. The ${BigInt(row.intent.asset) === 4n ? 'wstETH' : 'DAI'} goes back to the address you named once it confirms.` : 'Swap sent. Your coin arrives once it confirms.'));
+    say(r?.outcome === 'mined' ? (act === 'refund' ? `Refunded. The ${keptCoin(row.intent.asset)[0]} went back to the address you named.` : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? `Refund sent. The ${keptCoin(row.intent.asset)[0]} goes back to the address you named once it confirms.` : 'Swap sent. Your coin arrives once it confirms.'));
     swapsAt = 0;
   } catch (e) { say(plain(e), { bad: true }); }
   finally { if (w === wallet()) S.busy = false; paint(); }
@@ -1976,7 +1979,7 @@ function confirmText(info) {
   if (info.kind === 'exit-and-call' && info.back && info.swap) return askYes(psConfirm(info, v), { ok: 'Swap' });
   if (info.kind === 'exit-and-call' && info.swap?.key === 'any') {
     const c = (raw) => tokenAmount(raw, info.swap.decimals), s = info.swap.symbol;
-    return askYes([`Withdraw ${v(info.amount)} and receive ${s}`, `Token contract: ${info.swap.token}`, `Paid to ${info.payTo}.`, `At least ${c(info.swap.floor)} ${s}; Uniswap quotes ${c(info.swap.quoted)} now.`, '',
+    return askYes([`Withdraw ${v(info.amount)} and receive ${s}`, `Token contract: ${info.swap.token}`, `Paid to ${info.payTo}.`, `At least ${c(info.swap.floor)} ${s}; ${info.asset === 'TAC' ? 'the TAC pool and Uniswap quote' : 'Uniswap quotes'} ${c(info.swap.quoted)} now.`, '',
       'The relay runs the swap once the block has landed: you can close the page. If it has not run in 2 hours, your coin goes to that address instead.', 'This swap is public on Ethereum.', ...(info.codeNote ? ['', info.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Swap' });
   }
   if (info.kind === 'exit-and-call' && info.swap) {

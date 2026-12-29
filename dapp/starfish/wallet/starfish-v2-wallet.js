@@ -3479,7 +3479,7 @@ async function ethExitPlan(key, to, wei) {
   return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: r.token, amount: dx, push: false, data: `0xac9650d8${bytesArrayArg([swap, unwrap])}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
 /// The token an intent's exit pays its escrow: none for ETH (asset 1, a private swap out of ETH), wstETH for asset 4, else DAI (every other swap here leaves DAI).
-const intentToken = (intent) => (BigInt(intent.asset) === 1n ? null : BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
+const intentToken = (intent) => (BigInt(intent.asset) === 1n ? null : BigInt(intent.asset) === 2n ? ANY_TAC : BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
 /// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde, bold, or eth for plain ETH), or of wstETH as ETH (`key` 'wsteth-eth'), to the Ethereum address `to`. The exit lands in
 /// the escrow; the swap runs when `executeIntent` is sent for it (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to
 /// `to` (`refund`) in the coin that was withdrawn.
