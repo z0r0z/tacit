@@ -157,7 +157,7 @@ test('the vault has an address of its own on the shop, for the collections that 
   assert.equal(hashOf(v), '#habit/vault'); assert.deepEqual(routeOf('#habit/vault', kinds), { ...routeOf('#habit', kinds), pane: 'vault' }); assert.equal(routeOf('#face/vault', kinds).pane, 'items'); assert.equal(routeOf('#all/vault', kinds).pane, 'items');
   const ask = (h) => routeOf(`#habit/vault/${h}`, kinds).ask;
   for (const [h, x] of Object.entries({ add: ['eth', ''], 'add/eth/0.1': ['eth', '0.1'], 'add/tac': ['tac', ''], 'add/tac/500': ['tac', '500'], 'add/vhabit/2': ['token', '2'], 'add/nuns/10': ['nft', '10'], 'add/nfts': ['nft', ''], 'add/nuns/1.5': ['nft', ''], 'add/nuns/0': ['nft', ''], 'add/eth/-1': ['eth', ''], 'add/eth/0.0': ['eth', ''], 'add/tac/1e9': ['tac', ''], 'add/constructor/5': ['eth', ''], 'add/%3Cb%3E': ['eth', ''] })) assert.deepEqual(ask(h), { add: x[0], n: x[1] }, h);
-  for (const h of ['', 'nonsense', '10', 'sell/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#face/vault/add/nuns/3', kinds).ask, undefined);
+  for (const h of ['', 'nonsense', '10', 'bid/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#face/vault/add/nuns/3', kinds).ask, undefined);
   for (const { vault } of Object.values(V.VAULTS)) assert.match(vault, /^0x[0-9a-fA-F]{40}$/);
 });
 
@@ -219,4 +219,15 @@ test('a signature stands in for a token approval: the call that takes it asks fo
     assert.equal(permit.spender, selector === '0xac9650d8' ? V.ZROUTER : V.SEEDER);
     assert.equal(act.to, permit.spender);
   }
+});
+
+test('the shelf quotes one out and one in only where the pool makes a fair price of it, as the vault page would', () => {
+  const S = { ...start, nft: start.nft }, p = S.pool, grow = (k) => ({ ...p, r0: p.r0 * k, r1: p.r1 * k, supply: p.supply * k }), o = { ids: [1n], slip: 0, deadline: 0n }, nobody = { shares: 0n, tac: 10n ** 30n, eth: 0n, lp: 0n, allow: {}, nfts: {} };
+  const deep = { ...S, pool: grow(1000n) }, q = V.oneFor(deep);
+  assert.equal(q.buy, V.planTake(deep, nobody, { ...o, pay: 'tac' }).tac); assert.equal(q.sell, V.planPut(deep, nobody, { ...o, sell: true }).tac);
+  assert.ok(q.buy > q.sell, 'taking one out costs more than putting one in brings');
+  assert.deepEqual(V.oneFor({ ...S, pool: null }), { buy: null, sell: null });
+  const thin = { ...S, pool: { ...p, r0: V.E18, r1: V.E18, supply: V.E18 } };
+  assert.equal(V.oneFor(thin).buy, null);
+  assert.deepEqual([routeOf('#habit/vault/sell/12', ['habit']).ask, routeOf('#habit/vault/buy', ['habit']).ask], [{ mode: 'sell', n: '12' }, { mode: 'buy', n: '' }]);
 });

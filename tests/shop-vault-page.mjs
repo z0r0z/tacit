@@ -98,7 +98,7 @@ async function open(chain, { connected = true, batch = false, index = true, widt
   await page.goto(`http://localhost/shop/#habit/vault${at}`, { waitUntil: 'domcontentloaded' });
   const txt = async (s) => (await page.evaluate((x) => [...document.querySelectorAll(x)].map((e) => e.innerText).join(' | '), s)).replace(/\s+/g, ' ').trim(), is = (words, s = '.vt') => page.waitForFunction(([t, x]) => (document.querySelector(x)?.innerText || '').replace(/\s+/g, ' ').includes(t), [words, s], { timeout: 15000, polling: 60 }).catch(async () => { throw new Error(`never said "${words}" in ${s}: ${(await txt(s)).slice(0, 700)}`); });
   const go = () => page.click('#vt-go'), press = (id) => page.click(`#vt-${id}`), pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
-  const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
+  const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking|Sign in your wallet)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
   const connect = async () => { await go(); const b = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([b.waitFor({ timeout: 12000 }).then(() => b.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 })]).catch(() => {}); await page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 }); };
   if (early) await early(page);
   await page.waitForSelector('.vt .seg, .vt [data-vt-again]', { timeout: 30000 });
@@ -162,6 +162,12 @@ const checks = {
   async 'buying one with ETH is one transaction, priced as shown, and it is yours after'() {
     const c = makeChain(), p = await open(c); await p.pick(22); await p.is('Buy 1 nun'); const plan = V.planTake(c.S(), c.me(), { ids: [22n], pay: 'eth', slip: 10, deadline: 0n }), said = await p.txt('.vt-end'); assert.ok(said.includes(V.text(plan.eth, 5)), said); assert.match(said, /Fees, included 5% vault, [\d.]+% trading/);
     await p.go(); assert.match(await p.note(), /^#22 is yours\./); sentIs(p.sent, plan, 9); assert.equal(c.asked.length, 1, 'tried first'); await p.close();
+  },
+  async 'the shelf offers the vault beside its listings, a price only from a pool deep enough, and a link that picks the holder’s NFT for it'() {
+    const c = makeChain(), p = await open(c, { at: '/sell/102' }); await p.page.waitForSelector('#vt-drop102', { timeout: 25000 });
+    await p.page.evaluate(() => { location.hash = '#habit'; }); await p.is('inside', '.vl-bar'); const bar = await p.txt('.vl-bar'); assert.ok(bar.includes('Buy one for about') && bar.includes('Sell one for about'), bar);
+    await p.page.evaluate(() => { location.hash = '#habit/103'; }); await p.page.waitForSelector('#cmodal .vl-now a', { timeout: 15000 }); assert.match(await p.txt('#cmodal .vl-now'), /Sell to the vault now for about [\d.,]+ TAC/);
+    await p.page.click('#cmodal .vl-now a'); await p.page.waitForSelector('#vt-drop103', { timeout: 25000 }); assert.equal(await p.page.isVisible('#cmodal'), false); await p.close();
   },
   async 'a wallet that cannot batch signs for the pool to take vHABIT instead of approving it, and one refusal sends nothing'() {
     const c = makeChain(); c.bal[lower(VAULT)] = 2n * E; const p = await open(c, { signs: 'yes' }); await p.press('mode-sell'); await p.press('what-token'); await p.type('amount', '0.5'); await p.is('You get'); await p.go(); await p.page.waitForTimeout(800);
