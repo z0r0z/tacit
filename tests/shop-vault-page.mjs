@@ -49,8 +49,10 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
     if (method === 'eth_getCode') return '0x';
     if (method === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: p, blockNumber: hex(CARDS_V2_FROM_BLOCK + 1000), logs: [] };
     if (method === 'eth_getLogs') return [];
-    if (method === 'eth_call' && p.from && [V.SEEDER, VAULT, ...chain.pools.map((x) => x.address)].some((x) => lower(x) === lower(p.to)) && p.data.length > 200) { chain.asked.push(p); if (chain.refuse) throw Object.assign(new Error('execution reverted'), { code: 3, data: chain.refuse }); return '0x'; }     // what is about to be sent, tried first
+    if (method === 'eth_call' && p.from && [V.SEEDER, V.ZROUTER, VAULT, ...chain.pools.map((x) => x.address)].some((x) => lower(x) === lower(p.to)) && p.data.length > 200) { chain.asked.push(p); if (chain.refuse) throw Object.assign(new Error('execution reverted'), { code: 3, data: chain.refuse }); return '0x'; }     // what is about to be sent, tried first
     if (method === 'eth_call' && lower(p.to) === lower(MULTICALL3) && !is(p.data, V.ethBalanceData(V.ETH))) return batch(p.data);
+    if (method === 'eth_call' && is(p.data || '0x', V.noncesData(V.ETH))) return '0x' + w32(0);
+    if (method === 'eth_call' && p.data === V.NAME) return '0x' + w32(32) + w32(5) + Buffer.from('Token').toString('hex').padEnd(64, '0');
     const r = method === 'eth_call' && read(p.to, p.data || '0x'); if (!r) throw Object.assign(new Error('execution reverted'), { code: 3, data: '0x' }); return '0x' + r;
   };
   // the part of a sent call the page reads back: a permission given, a nun moved
@@ -64,8 +66,8 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
 }
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
-async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true, at = '', lag = 0, early = null } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = (await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost' }), await ctx.newPage()), errors = [], sent = [], batches = [], W = { refuse: null };
+async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true, signs = null, at = '', lag = 0, early = null } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = (await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost' }), await ctx.newPage()), errors = [], sent = [], batches = [], asked = [], W = { refuse: null };
   page.on('pageerror', (e) => errors.push(String(e)));
   page.setDefaultTimeout(10000);
   const no = (m, code) => Object.assign(new Error(m), { code }), one = (t) => { if (W.refuse?.(t)) throw no('User rejected the request.', 4001); sent.push(t); chain.take(t); return '0x' + w32(0xabc000 + sent.length); };
@@ -76,6 +78,7 @@ async function open(chain, { connected = true, batch = false, index = true, widt
       if (method === 'wallet_sendCalls' && batch) { if (W.refuse?.(params[0])) throw no('User rejected the request.', 4001); batches.push(params[0]); for (const c of params[0].calls) chain.take(c); return { ok: { id: '0xba7c4' } }; }
       if (method === 'wallet_getCallsStatus' && batch) return { ok: { status: 200, receipts: [{ status: '0x1', transactionHash: '0x' + w32(0xbad), blockNumber: '0x1', logs: [] }] } };
       if (method === 'eth_sendTransaction') { if (W.hold) await W.hold; return { ok: one(params[0]) }; }
+      if (method === 'eth_signTypedData_v4' && signs) { if (signs === 'no') throw no('User rejected the request.', 4001); asked.push(JSON.parse(params[1])); return { ok: '0x' + '11'.repeat(32) + '22'.repeat(32) + '1b' }; }
       if (/^(wallet_|personal_|eth_sign)/.test(method)) throw no('unsupported', 4200);
       return { ok: chain.answer(method, params) };
     } catch (e) { return { no: e.message, code: e.code || -32000 }; }
@@ -100,7 +103,7 @@ async function open(chain, { connected = true, batch = false, index = true, widt
   if (early) await early(page);
   await page.waitForSelector('.vt .seg, .vt [data-vt-again]', { timeout: 30000 });
   if (connected) await connect();
-  return { page, ctx, errors, sent, batches, W, txt, is, go, press, pick, type, off, note, connect, close: async () => { await ctx.close(); assert.deepEqual(errors, []); } };
+  return { page, ctx, errors, sent, batches, asked, W, txt, is, go, press, pick, type, off, note, connect, close: async () => { await ctx.close(); assert.deepEqual(errors, []); } };
 }
 // what was sent is the plan's own calls, but for the deadline, which is about half an hour from now
 function sentIs(got, plan, last) {
@@ -159,6 +162,12 @@ const checks = {
   async 'buying one with ETH is one transaction, priced as shown, and it is yours after'() {
     const c = makeChain(), p = await open(c); await p.pick(22); await p.is('Buy 1 nun'); const plan = V.planTake(c.S(), c.me(), { ids: [22n], pay: 'eth', slip: 10, deadline: 0n }), said = await p.txt('.vt-end'); assert.ok(said.includes(V.text(plan.eth, 5)), said); assert.match(said, /Fees, included 5% vault, [\d.]+% trading/);
     await p.go(); assert.match(await p.note(), /^#22 is yours\./); sentIs(p.sent, plan, 9); assert.equal(c.asked.length, 1, 'tried first'); await p.close();
+  },
+  async 'a wallet that cannot batch signs for the pool to take vHABIT instead of approving it, and one refusal sends nothing'() {
+    const c = makeChain(); c.bal[lower(VAULT)] = 2n * E; const p = await open(c, { signs: 'yes' }); await p.press('mode-sell'); await p.press('what-token'); await p.type('amount', '0.5'); await p.is('You get'); await p.go(); await p.page.waitForTimeout(800);
+    assert.equal(p.asked.length, 1); assert.equal(p.asked[0].primaryType, 'Permit'); assert.equal(lower(p.asked[0].message.spender), lower(V.ZROUTER)); assert.equal(lower(p.asked[0].domain.verifyingContract), lower(VAULT));
+    assert.equal(p.sent.length, 1, 'one transaction'); assert.equal(lower(p.sent[0].to), lower(V.ZROUTER)); assert.ok(p.sent[0].data.startsWith('0xac9650d8')); await p.close();
+    const d = makeChain(); d.bal[lower(VAULT)] = 2n * E; const q = await open(d, { signs: 'no' }); await q.press('mode-sell'); await q.press('what-token'); await q.type('amount', '0.5'); await q.is('You get'); await q.go(); await q.is('Nothing was sent.'); assert.equal(q.sent.length, 0); await q.close();
   },
   async 'selling one for TAC asks four things in order; when the last is declined it says what is held, and that sells next'() {
     const c = makeChain(), p = await open(c, { width: 390 }); await p.press('mode-sell'); await p.page.click('[data-vt-step="1"]'); await p.is('Sell 1 nun'); const plan = V.planPut(c.S(), c.me(), { ids: [101n], sell: true, slip: 10 }); assert.equal(plan.calls.length, 4);

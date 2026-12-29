@@ -192,3 +192,31 @@ test('every vault is read at once: its NFTs and the price of one at its pool, or
   assert.equal(got.habit.held, 12); assert.equal(got.habit.price / E, 100n, '1,000 TAC against 10 shares: a hundred a nun');
   assert.equal(got.milady.price, null);
 });
+
+test('the chart fills its width: each point is the last trade by then, and the last is the price now', () => {
+  const bars = [{ t: 1000, open: 3.5, close: 3.4, vol: 2, n: 1 }, { t: 1300, open: 3.4, close: 3.7, vol: 3, n: 2 }];
+  const p = V.linePoints(bars, 1000, 1600, null, 3.6, 7);
+  assert.deepEqual(p.map((b) => b.t), [1000, 1100, 1200, 1300, 1400, 1500, 1600]);
+  assert.deepEqual(p.map((b) => b.close), [3.5, 3.4, 3.4, 3.7, 3.7, 3.7, 3.6]);
+  assert.equal(p.reduce((s, b) => s + b.vol, 0), 5); assert.equal(p.reduce((s, b) => s + b.n, 0), 3);
+  assert.equal(V.linePoints(bars, 1200, 1600, 3.0, 3.6, 5)[0].close, 3.4, 'a trade before the window sets where it starts');
+  assert.deepEqual(V.linePoints([], 1000, 1600, null, 3.6), []);
+});
+
+test('a signature stands in for a token approval: the call that takes it asks for exactly what the approval would have', () => {
+  const sig = { v: 27, r: '0x' + '11'.repeat(32), s: '0x' + '22'.repeat(32) }, o = { slip: 10, deadline: 7n };
+  const S = live.done.find((x) => x.plan === 'planRemove').S, me = { ...rich, lp: S.pool.supply / 3n, allow: {} };
+  const signs = (plan) => { const c = plan.calls.filter((x) => x.permit); assert.equal(c.length, 1); return [c[0].permit, plan.calls.at(-1)]; };
+  for (const [plan, token, selector] of [
+    [V.planSellShares(start, { ...rich, allow: {} }, { amount: E, ...o }), start.vault.address, '0xac9650d8'],
+    [V.planBuyShares(start, { ...rich, allow: {} }, { amount: E, pay: 'tac', ...o }), V.TAC, '0xac9650d8'],
+    [V.planRemove(S, me, { lp: me.lp, side: 0, ...o }), S.pool.address, '0xc6e77512'],
+  ]) {
+    const [permit, last] = signs(plan), act = permit.use(last, sig, 7n);
+    assert.equal(permit.token.toLowerCase(), token.toLowerCase());
+    assert.equal(act.data.slice(0, 10), selector);
+    assert.ok(act.data.includes(sig.r.slice(2)) && act.data.includes(sig.s.slice(2)));
+    assert.equal(permit.spender, selector === '0xac9650d8' ? V.ZROUTER : V.SEEDER);
+    assert.equal(act.to, permit.spender);
+  }
+});

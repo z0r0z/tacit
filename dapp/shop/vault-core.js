@@ -8,6 +8,7 @@ export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98
   zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
+export const ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4';   // an approval given by signature goes through it
 export const E18 = 10n ** 18n, PIPS = 1000000n, EXIT_FEE = E18 / 20n, PROTOCOL_FEE = E18 / 100n;
 export const POOL_FEE = 10000n;                       // what a pool opened here charges: 1%
 export const MOST = 100;                              // NFTs in one transaction: a hundred is about 7M gas, under half of what one transaction may use
@@ -25,16 +26,38 @@ function call(sel, words) {
 export const depositData = (ids, to) => call('0xf2cac920', [ids, a(to)]);
 export const withdrawData = (ids, to) => call('0xb8f4bd7b', [ids, a(to)]);
 export const seedData = ({ nft, ids, quote = TAC, amount, fee = POOL_FEE, to, deadline }) => call('0xb7f2f660', [a(nft), w(0), ids, a(quote), w(amount), w(fee), a(to), w(deadline)]);
-export const addData = ({ nft, pool, via = ETH, minQuote = 0n, ids = [], shares = 0n, amount = 0n, minLP, to, deadline }) =>
-  call('0x68050ce8', [a(nft), a(pool), a(via), w(minQuote), ids, w(shares), w(amount), w(minLP), a(to), w(deadline)]);
-export const buyData = ({ nft, pool, via = ETH, minQuote = 0n, shares = 0n, amount = 0n, ids = [], minShares, to, deadline }) =>
-  call('0x2e4f375c', [a(nft), a(pool), a(via), w(minQuote), w(shares), w(amount), ids, w(minShares), a(to), w(deadline)]);
-export const removeData = ({ nft, pool, lp, side = SIDE.both, ids = [], minShares = 0n, minAmount = 0n, to, deadline }) =>
-  call('0xb1ad1038', [a(nft), a(pool), w(lp), w(side), ids, w(minShares), w(minAmount), a(to), w(deadline)]);
+// (with `sig`, the seeder's `…WithPermit`: the signature stands in for the approval, and is for the same deadline)
+const signedCall = (plain, signed, words, sig) => call(sig ? signed : plain, sig ? [...words, w(sig.v), sig.r.slice(2), sig.s.slice(2)] : words);
+export const addData = ({ nft, pool, via = ETH, minQuote = 0n, ids = [], shares = 0n, amount = 0n, minLP, to, deadline, sig }) =>
+  signedCall('0x68050ce8', '0xe502372a', [a(nft), a(pool), a(via), w(minQuote), ids, w(shares), w(amount), w(minLP), a(to), w(deadline)], sig);
+export const buyData = ({ nft, pool, via = ETH, minQuote = 0n, shares = 0n, amount = 0n, ids = [], minShares, to, deadline, sig }) =>
+  signedCall('0x2e4f375c', '0xc9e1061e', [a(nft), a(pool), a(via), w(minQuote), w(shares), w(amount), ids, w(minShares), a(to), w(deadline)], sig);
+export const removeData = ({ nft, pool, lp, side = SIDE.both, ids = [], minShares = 0n, minAmount = 0n, to, deadline, sig }) =>
+  signedCall('0xb1ad1038', '0xc6e77512', [a(nft), a(pool), w(lp), w(side), ids, w(minShares), w(minAmount), a(to), w(deadline)], sig);
+// A swap in one transaction with no approval before it: zRouter takes the signature, then pays the pool through the pools' own factory, which trusts its executor.
+const bytesArg = (hex) => { const h = hex.slice(2); return w(h.length / 2) + h + '0'.repeat((64 - (h.length % 64)) % 64); };
+const snwap = (tokenIn, amountIn, to, tokenOut, least, data) => '0x5f3bd1c8' + [a(tokenIn), w(amountIn), a(to), a(tokenOut), w(least), a(POOLS), w(224)].join('') + bytesArg(data);
+function multicall(datas) {
+  const items = datas.map(bytesArg);
+  let at = 32 * items.length;
+  const heads = items.map((x) => { const h = w(at); at += x.length / 2; return h; });
+  return '0xac9650d8' + w(32) + w(items.length) + heads.join('') + items.join('');
+}
+export function signedSwapData({ pool, tokenIn, tokenOut, amount, least, who, sig, deadline }) {
+  const route = [a(pool), a(who), a(tokenIn), w(amount), w(least), a(who), a(who)].join('');
+  return multicall(['0x7ac2ff7b' + a(tokenIn) + w(amount) + w(deadline) + w(sig.v) + sig.r.slice(2) + sig.s.slice(2),
+    snwap(ETH, 0n, who, tokenOut, 0n, '0xaa7e39b3' + route), snwap(tokenIn, amount, who, tokenOut, least, '0xcd45b154' + route)]);
+}
+// an approval a signature can stand in for: who it lets in, and what the action becomes once signed
+const bySwap = (step, pool, tokenIn, tokenOut, amount, least, who) => step.map((c) => ({ ...c, permit: { token: tokenIn, spender: ZROUTER, value: amount,
+  use: (act, sig, deadline) => ({ ...act, to: ZROUTER, data: signedSwapData({ pool, tokenIn, tokenOut, amount, least, who, sig, deadline }) }) } }));
+const bySeeder = (step, token, value, build, args) => step.map((c) => ({ ...c, permit: { token, spender: SEEDER, value, deadline: args.deadline, use: (act, sig) => ({ ...act, data: build({ ...args, sig }) }) } }));
 export const swapData = (tokenIn, amountIn, minOut, to) => call('0xa6220b66', [a(tokenIn), w(amountIn), w(minOut), a(to)]);
 export const approveData = (spender, amount) => call('0x095ea7b3', [a(spender), w(amount)]);
 export const approveAllData = (operator) => call('0xa22cb465', [a(operator), w(1)]);
 const READ = { held: '0xa285aed7', supply: '0x18160ddd', r0: '0x443cb4bc', r1: '0x5a76f25e', fee: '0xddca3f43', lo: '0x5c5ac485', hi: '0x87e43840', hook: '0x7f5a7c7b', creator: '0x17773ebb' };
+export const NAME = '0x06fdde03', noncesData = (who) => call('0x7ecebe00', [a(who)]);
+export const textAt = (hex) => { const h = String(hex || '').slice(2), n = Number('0x' + (h.slice(64, 128) || '0')); return new TextDecoder().decode(new Uint8Array((h.slice(128, 128 + 2 * n).match(/../g) || []).map((x) => parseInt(x, 16)))); };
 export const balanceData = (who) => call('0x70a08231', [a(who)]), allowanceData = (who, to) => call('0xdd62ed3e', [a(who), a(to)]), allowedAllData = (who, to) => call('0xe985e9c5', [a(who), a(to)]);
 export const ethBalanceData = (who) => call('0x4d2301cc', [a(who)]), ownerData = (id) => call('0x6352211e', [w(id)]);
 export const routeData = (vault) => call('0x988c8dcb', [a(vault)]), pairData = (x, y, n = 100) => call('0x84cc5873', [a(x), a(y), w(0), w(n)]);
@@ -201,18 +224,23 @@ export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadl
   const exact = tacFor(S.pool, need);
   if (exact === null) return fail(few(S.pool, need, name));
   let tac = capOf(more(exact, slip), pay === 'eth' ? undefined : seen?.tac), eth = 0n;
-  const calls = allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, use, `let the pool helper use ${text(use)} ${name.symbol}`), base = { nft: S.nft, pool: S.pool.address, shares: use, ids, minShares: need, to: me.address, deadline };
+  const approve = allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, use, `let the pool helper use ${text(use)} ${name.symbol}`), base = { nft: S.nft, pool: S.pool.address, shares: use, ids, minShares: need, to: me.address, deadline };
+  const calls = [];
+  let args = null;
   if (pay === 'eth') {
     eth = ethForTac(S.te, tac);
     if (!eth) return fail('The TAC/ETH pool does not hold that much.');
     eth = capOf(eth, seen?.eth); tac = tacForEth(S.te, eth) ?? 0n;       // (one wei of ETH buys more than one of TAC)
-    calls.push({ to: SEEDER, data: buyData({ ...base, via: TAC_ETH, minQuote: exact }), value: eth, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
+    args = { ...base, via: TAC_ETH, minQuote: exact };
+    calls.push({ to: SEEDER, data: buyData(args), value: eth, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
   } else {
-    calls.push(...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: buyData({ ...base, amount: tac }), value: 0n, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
+    args = { ...base, amount: tac };
+    calls.push(...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: buyData(args), value: 0n, what: `buy ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`}` });
   }
   if (tac < exact) return fail(MOVED);
   const got = buyShares(S.pool, tac)?.out;
   if (!got) return fail(few(S.pool, need, name));
+  calls.unshift(...bySeeder(approve, S.vault.address, use, buyData, args));
   return { calls, cost, use, need, over: got - need, tac: pay === 'eth' ? 0n : tac, eth, lost: lost(pay === 'eth' ? inTac(S.te, eth) : tac, worth(S.pool, got, 0n)) };
 }
 // Buy shares with an amount of ETH or TAC.
@@ -224,7 +252,7 @@ export function planBuyShares(S, me, { amount, pay = 'eth', slip = 10, deadline,
   const least = floorOf(got, slip, seen?.least), base = { nft: S.nft, pool: S.pool.address, minShares: least, to: me.address, deadline }, what = `buy ${text(got)} ${name.symbol}`;
   if (got < least) return fail(MOVED);
   const calls = pay === 'eth' ? [{ to: SEEDER, data: buyData({ ...base, via: TAC_ETH, minQuote: less(tac, slip) }), value: amount, what }]
-    : [...allow(TAC, me.allow?.tacSeeder, SEEDER, amount, `let the pool helper use ${text(amount)} TAC`), { to: SEEDER, data: buyData({ ...base, amount }), value: 0n, what }];
+    : [...bySwap(allow(TAC, me.allow?.tacSeeder, SEEDER, amount, `let the pool helper use ${text(amount)} TAC`), S.pool.address, TAC, S.vault.address, amount, least, me.address), { to: SEEDER, data: buyData({ ...base, amount }), value: 0n, what }];
   return { calls, got, least, tac, lost: lost(pay === 'eth' ? inTac(S.te, amount) : tac, worth(S.pool, got, 0n)) };
 }
 // Put NFTs in for shares, and with `sell` trade those shares for TAC at once.
@@ -245,7 +273,7 @@ export function planSellShares(S, me, { amount, slip = 10, seen, name = VAULTS.h
   if (!got) return fail('That is more than the pool can take.');
   const least = floorOf(got, slip, seen?.least);
   if (got < least) return fail(MOVED);
-  return { calls: [...allow(S.vault.address, me.allow?.sharesPool, S.pool.address, amount, `let the pool take ${text(amount)} ${name.symbol}`), { to: S.pool.address, data: swapData(S.vault.address, amount, least, me.address), value: 0n, what: `sell ${text(amount)} ${name.symbol} for TAC` }],
+  return { calls: [...bySwap(allow(S.vault.address, me.allow?.sharesPool, S.pool.address, amount, `let the pool take ${text(amount)} ${name.symbol}`), S.pool.address, S.vault.address, TAC, amount, least, me.address), { to: S.pool.address, data: swapData(S.vault.address, amount, least, me.address), value: 0n, what: `sell ${text(amount)} ${name.symbol} for TAC` }],
     shares: amount, tac: got, least, lost: lost(worth(S.pool, amount, 0n), got) };
 }
 // Add liquidity from any mix of the wallet's NFTs, shares, TAC and ETH.
@@ -262,8 +290,9 @@ export function planAdd(S, me, { ids = [], shares = 0n, tac = 0n, eth = 0n, slip
   if (!q) return fail('That is too little to add.');
   const least = floorOf(q.lp, slip, seen?.least);
   if (q.lp < least) return fail(MOVED);
-  const calls = [...(ids.length ? allowNfts(S, me, 'seeder', name.many) : []), ...allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, shares, `let the pool helper use ${text(shares)} ${name.symbol}`), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`),
-    { to: SEEDER, data: addData({ nft: S.nft, pool: S.pool.address, ...(eth > 0n ? { via: TAC_ETH, minQuote: less(quoteBought, slip) } : {}), ids, shares, amount: tac, minLP: least, to: me.address, deadline }), value: eth, what: 'add the liquidity' }];
+  const args = { nft: S.nft, pool: S.pool.address, ...(eth > 0n ? { via: TAC_ETH, minQuote: less(quoteBought, slip) } : {}), ids, shares, amount: tac, minLP: least, to: me.address, deadline };
+  const calls = [...(ids.length ? allowNfts(S, me, 'seeder', name.many) : []), ...bySeeder(allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, shares, `let the pool helper use ${text(shares)} ${name.symbol}`), S.vault.address, shares, addData, args), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`),
+    { to: SEEDER, data: addData(args), value: eth, what: 'add the liquidity' }];
   return { calls, ...q, least, shares: s, tac: t, lost: lost(worth(S.pool, s, tac + (eth > 0n ? inTac(S.te, eth) : 0n)), q.value) };
 }
 export function planRemove(S, me, { lp, side = SIDE.both, ids = [], slip = 10, deadline, seen, name = VAULTS.habit }) {
@@ -277,7 +306,8 @@ export function planRemove(S, me, { lp, side = SIDE.both, ids = [], slip = 10, d
   const least = { shares: side === SIDE.quote ? 0n : floorOf(q.shares, slip, seen?.least?.shares), tac: side === SIDE.shares ? 0n : floorOf(q.tac, slip, seen?.least?.tac) };
   if (q.shares < least.shares || q.tac < least.tac) return fail(MOVED);
   if (cost > least.shares) return fail(`That takes out ${text(q.shares)} ${name.symbol}: enough for ${coveredBy(S.vault, least.shares)} ${name.many}.`);
-  return { calls: [...allow(S.pool.address, me.allow?.lpSeeder, SEEDER, lp, 'let the pool helper take the pool share'), { to: SEEDER, data: removeData({ nft: S.nft, pool: S.pool.address, lp, side, ids, minShares: least.shares, minAmount: least.tac, to: me.address, deadline }), value: 0n, what: 'take the liquidity out' }],
+  const args = { nft: S.nft, pool: S.pool.address, lp, side, ids, minShares: least.shares, minAmount: least.tac, to: me.address, deadline };
+  return { calls: [...bySeeder(allow(S.pool.address, me.allow?.lpSeeder, SEEDER, lp, 'let the pool helper take the pool share'), S.pool.address, lp, removeData, args), { to: SEEDER, data: removeData(args), value: 0n, what: 'take the liquidity out' }],
     shares: q.shares - cost, tac: q.tac, cost, least, lost: lost(worth(S.pool, half.shares, half.tac), worth(S.pool, q.shares, q.tac)) };
 }
 // Open the pool: the wallet's NFTs against `price` TAC for each share they mint.
@@ -290,6 +320,23 @@ export function planOpen(S, me, { ids, price, deadline, name = VAULTS.habit }) {
   if (!enough(ids.length)) { let n = ids.length; while (n <= MOST && !enough(n)) n++; return fail(n > MOST ? 'At that price the pool would be too small to trade in.' : `At that price a pool needs ${n} ${name.many} to be worth trading in.`); }
   if (tac > me.tac) return { ...fail(`That needs ${text(tac)} TAC, and you hold ${text(me.tac)}.`), shares, tac };
   return { calls: [...allowNfts(S, me, 'seeder', name.many), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: seedData({ nft: S.nft, ids, amount: tac, to: me.address, deadline }), value: 0n, what: 'open the pool' }], shares, tac };
+}
+
+// ── the chart ──
+// The price from `from` to `now` as `n` evenly spaced points, each the last trade's price by then: a pool with a few trades draws across the whole width, not as two dots in the middle.
+// With no price before `from` (`before` null) the line starts at the first trade's opening price. A trade's volume and count sit on the point that first shows it; the last point is the price now.
+export function linePoints(bars, from, now, before, spot, n = 120) {
+  if (!(now > from) || (before === null && !bars.length)) return [];
+  const step = (now - from) / (n - 1), out = [];
+  let last = before ?? bars[0].open ?? bars[0].close, i = 0;
+  while (before !== null && i < bars.length && bars[i].t < from) last = bars[i++].close;
+  for (let k = 0; k < n; k++) {
+    const t = from + k * step;
+    let vol = 0, count = 0;
+    while ((k || before !== null) && i < bars.length && (bars[i].t <= t || k === n - 1)) { last = bars[i].close; vol += bars[i].vol; count += bars[i].n; i++; }
+    out.push({ t, close: k === n - 1 ? spot : last, vol, n: count });
+  }
+  return out;
 }
 
 // ── words ──

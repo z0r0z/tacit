@@ -2,8 +2,8 @@
 // or leave the pool it trades in, beside that pool's price and chart, what is inside, and how far the fees are from the next TAC buyback. The arithmetic and the calls are shop/vault-core.js's;
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken.
-import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData,
-  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal } from '/shop/vault-core.js?cb=d581cff7';
+import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
+  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints } from '/shop/vault-core.js?cb=8cb1ad37';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -222,15 +222,10 @@ export function makeVault(kind, K, D) {
     const days = range(), now = Date.now() / 1000, old = now - (V.tape.fine[0]?.t ?? 0) > DAY / 4, whole = V.tape.fine.length > 0 && V.tape.fine[0].t < (V.tape.coarse[0]?.t ?? Infinity) + 14400, tf = days > 1 && !whole ? 14400 : old ? 900 : 300, sig = [V.tapeSig, days, tf, Math.floor(now / tf)].join();
     if (sig === V.chartSig) return; V.chartSig = sig;
     const bars = V.lib.chartBars(V.tape, tf), start = now - days * DAY, before = priceAt(start), spot = Number(priceOf(V.S.pool)) / 1e18, out = [], fmt = (v) => v.toFixed(v >= 1000 ? 0 : v >= 100 ? 1 : 2);
-    let last = before, i = 0;
-    for (let t = before === null ? bars[0]?.t ?? now + 1 : Math.floor(start / tf) * tf; t <= now; t += tf) {
-      while (bars[i]?.t < t) i++;
-      const b = bars[i]?.t === t ? bars[i] : null; if (b) last = b.close;
-      out.push(b || { t, close: last, vol: 0, n: 0 });
-    }
-    if (out.length) out.push({ ...out.pop(), close: spot });
+    const from = before === null ? Math.max(start, bars[0]?.t ?? now) : start, step = Math.max(1, (Math.max(now, from + 600) - from) / 119);
+    out.push(...linePoints(bars, from, Math.max(now, from + 600), before, spot));
     const seen = out.map((b) => b.close), box = q('.vt-chart'); box.classList.toggle('at-hi', Math.max(...seen) <= spot * 1.001); box.classList.toggle('at-lo', Math.min(...seen) >= spot * 0.999); box.style.setProperty('--tag', `${fmt(spot).length * 6 + 11}px`);      // (the highest or lowest that is also the price now is said once)
-    V.chart.update({ series: [{ id: 'price', name: name.symbol, color: ORANGE, kind: 'line', area: true, bars: out, fmt, tickFmt: (step) => { const d = (String(+step.toPrecision(2)).split('.')[1] || '').length; return (v) => v.toFixed(d); } }], tags: [{ y: spot, label: fmt(spot), color: ORANGE }], period: tf, minSpan: 0.04, readout: true, label: `The price of 1 ${name.symbol} in TAC`, empty: 'No trades yet.' });
+    V.chart.update({ series: [{ id: 'price', name: name.symbol, color: ORANGE, kind: 'line', area: true, bars: out, fmt, tickFmt: (step) => { const d = (String(+step.toPrecision(2)).split('.')[1] || '').length; return (v) => v.toFixed(d); } }], tags: [{ y: spot, label: fmt(spot), color: ORANGE }], period: step, minSpan: 0.04, readout: true, label: `The price of 1 ${name.symbol} in TAC`, empty: 'No trades yet.' });
   }
   const address = (label, key, a) => { const did = V.copied === key; return `<span>${label} <a href="https://etherscan.io/address/${a}" target="_blank" rel="noopener noreferrer" title="${a}">${a.slice(0, 6)}…${a.slice(-4)}</a><button type="button" class="vt-cp" id="vt-copy-${key}" data-vt-copy="${a}" data-v="${key}" aria-label="${did ? 'Copied' : `Copy the ${key}’s address`}" title="${did ? 'Copied' : 'Copy the address'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${did ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 9h11v11H9zM5 15V4h11'}"/></svg></button></span>`; };
   function where() {
@@ -355,7 +350,7 @@ export function makeVault(kind, K, D) {
       const few = short(p, m); if (few) throw stop(few);
       const calls = p.calls.map((c, i) => ({ ...c, check: c.step ? null : () => tryFirst(c, who, i ? 4 : 1) })), put1 = at.mode === 'sell' && at.what === 'nft' && at.get === 'tac' && calls.find((c) => !c.step);
       if (put1) put1.done = () => { went = p.shares; D.moved(K.address, ids, false); };      // (in, and not sold yet: said if the sale then does not go through)
-      hash = await D.sendAll(calls, who);
+      hash = await D.sendAll(await signed(calls, who), who);
       if (ids.length) D.moved(K.address, ids, side === 'in');
       const is = ids.length === 1 ? 'is' : 'are';
       D.say(`<b>${at.leaving ? 'Taken out.' : at.mode === 'pool' ? (at.open ? 'The pool is open.' : 'Added. Your part of the fees starts now.') : at.mode === 'buy' ? (at.what === 'nft' ? `${names(ids)} ${is} yours.` : `Bought about ${tok(p.got)}.`) : at.what === 'nft' && at.get === 'token' ? `${names(ids)} ${is} in the vault, and you hold ${tok(p.shares)} for ${ids.length === 1 ? 'it' : 'them'}.` : `Sold for about ${text(p.tac)} TAC.`}</b>${D.txLink(hash)}`);
@@ -366,6 +361,26 @@ export function makeVault(kind, K, D) {
       if (went) { V.picks.my.clear(); V.what = 'token'; V.amount = plain(went); }
     }
     C.busy = null; D.redraw(true); await read(true);      // (the page is free at once: every send reads the chain again before anything else)
+  }
+
+  // A wallet that cannot send several calls in one confirmation is asked to sign, in place of an approval sent on its own. One that cannot sign that way (a contract
+  // wallet, or one that does not offer it) approves as before.
+  async function signed(calls, who) {
+    const i = calls.findIndex((c) => c.permit);
+    if (i < 0 || (await conn.wallet.canBatch().catch(() => false))) return calls;
+    const P = calls[i].permit, act = calls.at(-1), deadline = P.deadline ?? BigInt(Math.floor(Date.now() / 1000) + WAIT);
+    let sig;
+    try {
+      const [code, nonce, named] = await Promise.all([rpc('eth_getCode', [who, 'latest']), rpc('eth_call', [{ to: P.token, data: noncesData(who) }, 'latest']), rpc('eth_call', [{ to: P.token, data: NAME }, 'latest'])]);
+      if (code !== '0x' && !code.startsWith('0xef0100')) return calls;      // (an account that only delegates still signs with its own key)
+      D.say(`Sign in your wallet: ${calls[i].what}. Signing costs nothing.`);
+      sig = await conn.wallet.signPermit({ token: P.token, name: textAt(named), spender: P.spender, value: P.value, deadline, nonce: BigInt(nonce), owner: who });
+    } catch (e) {
+      if (e?.userStopped || e?.code === 4001 || /reject|denied|cancel/i.test(e?.message || '')) throw stop(e?.quick ? esc(e.message) : 'You didn’t sign. Nothing was sent.');      // (a refusal stops here: it is not turned into an approval)
+      return calls;
+    }
+    const swapped = P.use(act, sig, deadline);
+    return [...calls.slice(0, i), ...calls.slice(i + 1, -1), { ...swapped, check: () => tryFirst(swapped, who, i ? 4 : 1) }];
   }
 
   // ── presses ──
