@@ -39,6 +39,7 @@ function world({ from = 3, to = 1, amount = 1500n * E18, floor = 9n * E18 / 10n,
   const env = {
     now: () => t.now,
     wallet: () => w,
+    activityRows: () => [...rows.values()],
     rowOf: (id) => rows.get(String(id)) || null,
     depositNear: () => null,
     feeWei: () => 4n * 10n ** 14n,
@@ -65,6 +66,31 @@ function world({ from = 3, to = 1, amount = 1500n * E18, floor = 9n * E18 / 10n,
   const tick = async (ms = 0) => { t.now += ms; await runner.tick(); return row(); };
   return { t, kept, chain, rows, calls, relay, slot, w, env, runner, row, tick, escrow, toBox, fromBox, setIdle: (v) => { idle = v; }, failComplete: (e) => { completeFails = e; } };
 }
+
+await check('the card groups only the matching swap exit after a missing or changed receipt', async () => {
+  const card = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const shown = new Function('S', 'psRows', 'psOn', card.slice(card.indexOf('const flightRow ='), card.indexOf('function settleFlights(')) + '\nreturn shownRows();');
+  for (const exitId of [null, 'old', 'exit-1']) {
+    const x = world();
+    x.kept[0].swap.exitId = exitId;
+    const exit = x.rows.get('exit-1');
+    Object.assign(exit, { kind: 'swap', swapEscrow: x.escrow.toUpperCase() });
+    x.rows.set('other', { ...exit, id: 'other', swapEscrow: x.toBox });
+    x.rows.set('legacy', { ...exit, id: 'legacy', swapEscrow: undefined });
+    const ids = () => shown({ root: true, view: { rows: [...x.rows.values()] } }, () => x.runner.rows(), () => x.runner).map(r => r.id);
+    const expected = ['other', 'legacy', 'ps:' + x.escrow];
+    assert.equal((await x.tick()).phase, 'leaving');
+    assert.deepEqual(ids(), expected);
+    x.chain.stage = 'ready';
+    assert.equal((await x.tick(46000)).phase, 'swapping');
+    assert.deepEqual(ids(), expected);
+    exit.state = 'stalled';
+    assert.deepEqual(ids(), ['exit-1', ...expected]);
+    exit.state = 'waiting';
+    delete exit.swapEscrow;
+    assert.deepEqual(ids(), exitId === 'exit-1' ? expected : ['exit-1', ...expected]);
+  }
+});
 
 await check('a swap goes leaving, swapping, arriving, landing, done, and is brought in once, on the relay\'s terms', async () => {
   const x = world();
@@ -121,6 +147,36 @@ await check('the relay is handed a swap it holds none of, once a minute at most'
   assert.equal(x.calls.hand, 1);
   await x.tick(50_000);
   assert.equal(x.calls.hand, 2);
+});
+
+await check('a renamed or unrecorded exit reports failure only when Ethereum agrees', async () => {
+  for (const exitId of [null, 'old']) for (const state of ['refused', 'failed', 'superseded']) {
+    const x = world();
+    x.kept[0].swap.exitId = exitId;
+    const exit = x.rows.get('exit-1');
+    Object.assign(exit, { kind: 'swap', swapEscrow: x.escrow.toUpperCase(), state });
+    x.rows.set('other', { ...exit, id: 'other', swapEscrow: x.toBox });
+    assert.equal((await x.tick()).phase, 'failed');
+    assert.equal(x.kept[0].swap.exitId, exitId);
+    const y = world();
+    y.kept[0].swap.exitId = exitId;
+    y.rows.set('exit-1', exit);
+    y.chain.stage = 'ready';
+    assert.equal((await y.tick()).phase, 'swapping');
+  }
+});
+
+await check('ambiguous escrow activity cannot fail a swap or hide either row', async () => {
+  const x = world();
+  x.kept[0].swap.exitId = null;
+  const exit = x.rows.get('exit-1');
+  Object.assign(exit, { kind: 'swap', swapEscrow: x.escrow, state: 'refused' });
+  x.rows.set('second', { ...exit, id: 'second', state: 'waiting' });
+  assert.equal((await x.tick()).phase, 'leaving');
+  assert.equal(x.runner.covered().size, 0);
+  x.kept[0].swap.exitId = 'second';
+  assert.equal((await x.tick(46000)).phase, 'leaving');
+  assert.deepEqual([...x.runner.covered()], ['second']);
 });
 
 await check('a spend the node refused ends the swap as not started, once Ethereum says it holds nothing of it', async () => {
