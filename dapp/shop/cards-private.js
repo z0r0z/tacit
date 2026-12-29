@@ -30,9 +30,9 @@ const GONE = 'That one is gone: sold, taken off sale, or no longer in the seller
 export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the states a Starfish order stays in
 
 export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=a719d4d2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=0dbdf1ad'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+  loadRoute = () => import('/private-route.js?cb=015c5669'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
-  loadStarfish = () => import('/shop/cards-starfish.js?cb=01c553d0').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
+  loadStarfish = () => import('/shop/cards-starfish.js?cb=a68113cf').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session

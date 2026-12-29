@@ -233,6 +233,18 @@ const checks = {
     await p.go(); assert.match(await p.note(), /^The price has moved\. Look at it again\./); assert.equal(p.sent.length, 0); c.pools = [was]; c.refuse = '0x7dd37f70'; await p.go(); assert.match(await p.note(), /^The price moved past what you allowed\. It was not sent\./); assert.equal(p.sent.length, 0);
     c.refuse = null; c.holder.set(44, GONE); await p.go(); assert.match(await p.note(), /^#44 is no longer in the vault\. Pick again\./); assert.equal(p.sent.length, 0); await p.page.waitForFunction(() => !document.querySelector('[data-vt-id="44"]')?.matches('[aria-pressed="true"]')); await p.close();
   },
+  async 'the token alone can be added, and the choice is there for a wallet that holds none'() {
+    const c = makeChain(); c.bal[lower(VAULT)] = 0n; const p = await open(c); await p.press('mode-pool'); await pressed(p, 'add-eth'); await p.press('add-token'); await p.is('This wallet holds no vHABIT.'); await p.press('getsome'); await p.is('Buy vHABIT', '#vt-go'); assert.equal(p.sent.length, 0); await p.close();
+    const d = makeChain(); d.bal[lower(VAULT)] = 2n * E; const q = await open(d); await q.press('mode-pool'); await pressed(q, 'add-eth'); await q.press('add-token'); await q.press('all-shares'); await q.is('Goes in 2 vHABIT'); await q.is('Part of it is traded for TAC'); await q.close();
+  },
+  async 'paying from Starfish is offered only when the relay takes such a buy, and asks for no wallet, only where it goes'() {
+    const c = makeChain(), p = await open(c, { connected: false, early: async (page) => page.evaluate(() => { window.__tacitV2 = { moveFetch: async (url) => ({ ok: true, status: 200, json: async () => (/swap-quote-buy-[12]$/.test(url) ? { relay: '0x' + '5e'.repeat(20), bounty: String(10n ** 15n), ready: true } : {}) }) }; }) });
+    await p.page.waitForSelector('#vt-star'); await p.page.check('#vt-star'); await p.pick(11); await p.is('From Starfish'); await p.is('Buy from Starfish', '#vt-go');
+    assert.equal(await p.off(), true, 'no address yet'); await p.type('to', '0x' + 'b7'.repeat(20)); assert.equal(await p.off(), false);
+    assert.match(await p.txt('.vt-end'), /You get #11/); assert.match(await p.txt('.vt-end'), /goes to the address above/);
+    await p.press('pay-tac'); await p.is('TAC', '.vt-end'); assert.equal(await p.page.locator('#vt-all-amount').count(), 0); assert.equal(p.sent.length, 0); await p.close();
+    const q = await open(makeChain()); await q.page.waitForTimeout(400); assert.equal(await q.page.locator('#vt-star').count(), 0, 'no relay, no offer'); await q.close();
+  },
   async 'short of ETH or TAC it says so before the wallet opens, and a declined request is no loss'() {
     const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;
     await p.press('pay-tac'); c.bal[lower(V.TAC)] = E; await p.go(); assert.match(await p.note(), /^You hold 1 TAC, and this takes .* Buy TAC$/); assert.equal(p.sent.length, 0); await p.close();

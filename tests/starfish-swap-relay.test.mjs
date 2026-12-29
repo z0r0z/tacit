@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, SEEDER, TAC_ETH, BUY_NFTS, BUY_GAS, BUY_MOST, buyData, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -1159,6 +1159,71 @@ await check('the relay and the page name the same helper', async () => {
   const cfg = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2.js', import.meta.url), 'utf8').toLowerCase();
   assert.match(LIVE_ROUTE, /^0x[0-9a-f]{40}$/);
   assert.ok(cfg.includes(`liveroute: '${LIVE_ROUTE}'`));
+});
+
+// a buy from an NFT vault: ETH or TAC out, one call to the vault helper, everything to one address
+const NFT = [...BUY_NFTS][0], POOL = '0x' + '9a'.repeat(20), TAC = LIVE_TOKENS[2], BUYER = '0x' + 'b7'.repeat(20);
+const buyIntent = (w, { asset = 1, ids = [7n], data = {}, call = {}, ...over } = {}) => {
+  const amount = 10n ** 18n, bounty = 10n ** 15n, spend = amount - bounty, deadline = w.secs() + 7200n;
+  const d = buyData({ nft: NFT, pool: POOL, via: asset === 1 ? TAC_ETH : ZERO, minQuote: asset === 1 ? 5n : 0n, amount: asset === 1 ? 0n : spend, ids, minShares: 10n ** 18n, to: BUYER, deadline, ...data });
+  return { asset: '0x' + word(asset), amount: String(amount), bounty: String(bounty),
+    calls: [{ target: SEEDER, value: asset === 1 ? String(spend) : '0', token: asset === 1 ? ZERO : TAC, amount: asset === 1 ? '0' : String(spend), push: false, data: d, ...call }],
+    outTokens: [], minOuts: [], to: BUYER, refund: BUYER, deadline: String(deadline), nonce: '7', canceller: RELAY, ...over };
+};
+
+await check('it takes a vault buy in ETH or TAC, and nothing shaped otherwise', async () => {
+  const w = world(), take = (x) => parseIntent(x, { buys: true });
+  for (const asset of [1, 2]) assert.equal(take(buyIntent(w, { asset })).buy, true);
+  assert.equal(take(buyIntent(w, { ids: [] })).buy, true, 'vault shares alone');
+  assert.throws(() => parseIntent(buyIntent(w)), Refusal, 'switched off, it is not a swap');
+  const good = buyIntent(w);
+  for (const [name, bad] of [
+    ['DAI', { asset: 3 }], ['another collection', { data: { nft: OTHER } }], ['shares of the runner', { data: { shares: 1n } }], ['no floor in shares', { data: { minShares: 0n } }],
+    ['bought for another', { data: { to: OTHER } }], ['ends before the intent', { data: { deadline: w.secs() } }], ['too many', { ids: Array.from({ length: BUY_MOST + 1 }, (_, n) => BigInt(n)) }],
+    ['paid through another pool', { data: { via: OTHER } }], ['no floor on the first leg', { data: { minQuote: 0n } }], ['TAC named beside ETH', { data: { amount: 1n } }],
+    ['more than the exit', { call: { value: String(10n ** 18n) } }], ['a push', { call: { push: true } }], ['another target', { call: { target: OTHER } }],
+    ['bytes after the list', { call: { data: good.calls[0].data + word(1) } }], ['another function', { call: { data: '0xdeadbeef' + good.calls[0].data.slice(10) } }],
+    ['the rest to another', { refund: OTHER }], ['an output swept', { outTokens: [TAC], minOuts: ['1'] }],
+  ]) assert.throws(() => take(buyIntent(w, bad)), Refusal, name);
+  assert.throws(() => take(buyIntent(w, { asset: 2, data: { amount: 5n } })), Refusal, 'approves other than it spends');
+  assert.throws(() => take(buyIntent(w, { asset: 2, call: { token: DAI } })), Refusal, 'another token');
+});
+
+await check('the buy list is the shop\'s vaults, and the helper and pool are the shop\'s', async () => {
+  const core = readFileSync(new URL('../dapp/shop/vault-core.js', import.meta.url), 'utf8').toLowerCase();
+  assert.ok(core.includes(SEEDER) && core.includes(TAC_ETH));
+  const table = core.slice(core.indexOf('export const vaults'), core.indexOf('export const seeder'));
+  assert.equal([...table.matchAll(/vault: '0x/g)].length, BUY_NFTS.size, 'a vault added to the shop needs its collection here');
+});
+
+await check('it quotes a buy, runs it once its exit has landed, and returns one that cannot run', async () => {
+  const w = world(), d = w.desk();
+  w.weiPer[2] = 6n * 10n ** 14n;
+  const q = await d.quote(1, 'buy');
+  assert.equal(BigInt(q.bounty), (BUY_GAS + ANNOUNCE_GAS) * (2n * w.base + w.prio));
+  assert.equal(q.arrive, undefined);
+  await refuses(d.quote(3, 'buy'), 400);
+  await refuses(d.submit({ intent: buyIntent(w, { bounty: '1000' }) }, 'c'), 402);
+  const i = buyIntent(w), job = await d.submit({ intent: i }, 'c');
+  w.eth.set(job.escrow, BigInt(i.amount));
+  await d.pass();
+  assert.equal(w.sends.length, 1, d.jobs.get(job.escrow).why);
+  assert.equal(w.sends[0].to, CALLS); assert.equal(w.sends[0].data.slice(2, 10), SEL.execute); assert.equal(w.sends[0].sealed, true);
+  assert.equal(w.sends[0].gasCap, 1_300_000n);
+  const w2 = world(), d2 = w2.desk();
+  w2.reverts = 'execution reverted';
+  const j = buyIntent(w2), job2 = await d2.submit({ intent: j }, 'c');
+  w2.eth.set(job2.escrow, BigInt(j.amount));
+  await d2.pass();
+  assert.equal(w2.sends.length, 0);
+  w2.t += 7_400_000; await d2.pass();
+  assert.equal(w2.sends.length, 1); assert.equal(w2.sends[0].data.slice(2, 10), SEL.refund);
+});
+
+await check('STARFISH_MOVE_BUYS=0 takes no buy', async () => {
+  const w = world(), d = w.desk({ env: { STARFISH_MOVE_BUYS: '0' } });
+  await refuses(d.submit({ intent: buyIntent(w) }, 'c'), 400);
+  await refuses(d.quote(1, 'buy'), 400);
 });
 
 console.log(`${n} checks passed`);

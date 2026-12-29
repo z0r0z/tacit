@@ -5,7 +5,7 @@ export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98
   zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', pool: '0x5fd60070d894f87e753bcf6b906f04c0f90d1fd9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
   milady: { vault: '0x000000004F59A6066bfbbC262Bb0beDD2a0a58C8', symbol: 'vMIL', one: 'Milady', many: 'Miladys', deep: 100n * 10n ** 36n },
   aeon: { vault: '0x0000000071374BD6709d80C6c9ad1F7F6Fae2C5f', symbol: 'vAEON', one: 'AEON', many: 'AEONs', a: 'an', deep: 100n * 10n ** 36n },
-  zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
+  zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', pool: '0x1FAe4B61568243e2512C73F6018f784F10208442', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
 export const ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4';   // an approval given by signature goes through it
@@ -263,6 +263,34 @@ export function planBuyShares(S, me, { amount, pay = 'eth', slip = 10, deadline,
   const calls = pay === 'eth' ? [{ to: SEEDER, data: buyData({ ...base, via: TAC_ETH, minQuote: less(tac, slip) }), value: amount, what }]
     : [...bySwap(allow(TAC, me.allow?.tacSeeder, SEEDER, amount, `let the pool helper use ${text(amount)} TAC`), S.pool.address, TAC, S.vault.address, amount, least, me.address), { to: SEEDER, data: buyData({ ...base, amount }), value: 0n, what }];
   return { calls, got, least, tac, lost: lost(pay === 'eth' ? inTac(S.te, amount) : tac, worth(S.pool, got, 0n)) };
+}
+// The same buys paid from coin held in Starfish (vault-starfish.js): it leaves as one exit of ETH or TAC, and the relay runs the buy once that has landed, tens of
+// minutes on. So the price may have moved: the buy asks for what it must get and spends everything it is sent, and what it buys over that comes back as shares.
+export const STAR_MOST = 3;                         // NFTs in one such buy (server/starfish-swap.mjs `BUY_MOST`)
+export function planStar(S, { what = 'nft', pay = 'eth', ids = [], amount = 0n, slip = 50, name = VAULTS.habit }) {
+  if (!S.pool) return fail('There is no pool yet.');
+  if (what === 'token') {
+    if (!(amount > 0n)) return fail('Name an amount.');
+    const tac = pay === 'eth' ? tacForEth(S.te, amount) : amount, got = tac && buyShares(S.pool, tac)?.out;
+    if (!got) return fail('That amount is too small, or more than the pool can fill.');
+    return { what, pay, ids: [], spend: amount, got, least: less(got, slip), minQuote: pay === 'eth' ? less(tac, slip) : 0n, tac, lost: lost(pay === 'eth' ? inTac(S.te, amount) : tac, worth(S.pool, got, 0n)) };
+  }
+  const n = ids.length, cost = costOf(S.vault, n);
+  if (!n) return fail(`Pick ${name.a || 'a'} ${name.one}.`);
+  if (n > STAR_MOST) return fail(`From Starfish, take up to ${STAR_MOST} at a time.`);
+  if (cost === null) return fail(`One ${name.one} always stays in the vault.`);
+  const exact = tacFor(S.pool, cost);
+  if (exact === null) return fail(few(S.pool, cost, name));
+  let tac = more(exact, slip), spend = tac;
+  if (pay === 'eth') { spend = ethForTac(S.te, tac); if (!spend) return fail('The TAC/ETH pool does not hold that much.'); tac = tacForEth(S.te, spend) ?? 0n; }
+  const got = buyShares(S.pool, tac)?.out ?? 0n, paid = pay === 'eth' ? inTac(S.te, spend) : tac;
+  return { what, pay, ids, spend, got, least: cost, cost, over: got > cost ? got - cost : 0n, minQuote: pay === 'eth' ? exact : 0n, tac, lost: lost(paid, worth(S.pool, got, 0n)) };
+}
+/// The one call of the intent that runs `p` with `wei` of the coin (the exit less the relay's fee), paid to `to`.
+export function starCalls(S, p, { wei, to, deadline }) {
+  const eth = p.pay === 'eth';
+  const data = buyData({ nft: S.nft, pool: S.pool.address, via: eth ? TAC_ETH : ETH, minQuote: p.minQuote, amount: eth ? 0n : wei, ids: p.ids, minShares: p.least, to, deadline });
+  return [{ target: SEEDER, value: eth ? wei : 0n, token: eth ? ETH : TAC, amount: eth ? 0n : wei, push: false, data }];
 }
 // Put NFTs in for shares, and with `sell` trade those shares for TAC at once.
 export function planPut(S, me, { ids, sell = false, slip = 10, seen, name = VAULTS.habit }) {

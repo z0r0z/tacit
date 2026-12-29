@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=5484065f">
+<link rel="modulepreload" href="/shop/app.js?cb=fc52dfa7">
 <link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,9 +45,9 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=79723f2d">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=9f7ed497">
 <link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=9a3e53be">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=9f22807c">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=d2487613">
@@ -519,6 +519,8 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-end { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-end .btn { min-height: 50px; } .vt-end > .vt-kv:first-child > div:first-child { align-items: baseline; } .vt-end > .vt-kv:first-child > div:first-child dd { font-weight: 600; font-size: 17px; } .vt-end > .vt-kv:first-child > div:first-child em { font-weight: 400; font-size: 13.5px; }
 .vt-kv { display: grid; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; } .vt-kv > div { display: flex; justify-content: space-between; gap: 16px; } .vt-kv dt { flex: none; color: var(--mute); } .vt-kv dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; } .vt em { color: var(--mute); font-style: normal; } .vt-kv .tk { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .vt-chk { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; cursor: pointer; } .vt-chk input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
+  .vt-sent{list-style:none;margin:10px 0 0;padding:0;font-size:12.5px;opacity:.8}
+  .vt-sent li{padding:2px 0}
 .vt-slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; color: var(--mute); } .vt-slip .sel::after { right: 13px; } .vt-slip select { width: auto; min-height: 38px; padding: 4px 30px 4px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--field); color: var(--ink); font: 400 14px/1.3 var(--sans); -webkit-appearance: none; appearance: none; cursor: pointer; } .vt-slip select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } @media (pointer: coarse) { .vt-slip select { font-size: 16px; } }
 .vt .nothing { gap: 6px; padding: 26px 16px; border: 1px dashed var(--hair-2); border-radius: 14px; } .vt .nothing .btn { margin-top: 8px; } .vt-end:not(:has(.vt-kv, .hint, .cnote, .vt-chk)) { padding: 0; border: 0; } .vt-foot { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; font-size: 14px; color: var(--ink); list-style: none; cursor: pointer; } .vt-foot summary::-webkit-details-marker { display: none; } .vt-foot summary::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--mute); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .15s; } .vt-foot[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
 .vt-foot > div { display: grid; gap: 10px; padding-bottom: 6px; } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 6px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
@@ -1132,14 +1134,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=5484065f"></script>
+<script type="module" src="/shop/app.js?cb=fc52dfa7"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=56f1712d">
-<link rel="modulepreload" href="/shop/vault.js?cb=77bb4075">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=999a6c54">
+<link rel="modulepreload" href="/shop/vault.js?cb=6e18252e">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=007d3e98">
 </template>
 <!-- warm:end -->
 </body>

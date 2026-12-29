@@ -231,3 +231,21 @@ test('the shelf quotes one out and one in only where the pool makes a fair price
   assert.equal(V.oneFor(thin).buy, null);
   assert.deepEqual([routeOf('#habit/vault/sell/12', ['habit']).ask, routeOf('#habit/vault/buy', ['habit']).ask], [{ mode: 'sell', n: '12' }, { mode: 'buy', n: '' }]);
 });
+
+test('a buy from Starfish asks for what it must get, spends all it is sent, and is the call the relay takes', async () => {
+  const { parseIntent } = await import('../server/starfish-swap.mjs');
+  const S = { ...start, nft: V.VAULTS.habit.vault && '0xcbd7eee922ae52f536ac0589e0f8d768975e5649' };
+  const deadline = 1_900_000_000n, to = '0x' + 'b7'.repeat(20), bounty = 10n ** 15n;
+  for (const pay of ['eth', 'tac']) for (const what of ['nft', 'token']) {
+    const p = V.planStar(S, { what, pay, ids: what === 'nft' ? [5n] : [], amount: pay === 'eth' ? 10n ** 16n : 50n * E, slip: 50 });
+    assert.equal(p.error, undefined, `${pay} ${what}: ${p.error}`);
+    assert.ok(p.got >= p.least && p.least > 0n);
+    if (what === 'nft') assert.equal(p.least, V.costOf(S.vault, 1));
+    const wei = p.spend + 12n, calls = V.starCalls(S, p, { wei, to, deadline });
+    const intent = { asset: '0x' + (pay === 'eth' ? '1' : '2').padStart(64, '0'), amount: String(wei + bounty), bounty: String(bounty), outTokens: [], minOuts: [], to, refund: to, deadline: String(deadline), nonce: '1', canceller: V.ETH,
+      calls: calls.map((c) => ({ ...c, value: String(c.value), amount: String(c.amount) })) };
+    assert.equal(parseIntent(intent, { buys: true }).buy, true, `${pay} ${what}`);
+  }
+  assert.match(V.planStar(S, { ids: [1n, 2n, 3n, 4n] }).error, /up to 3/);
+  assert.match(V.planStar(S, { ids: [] }).error, /Pick/);
+});
