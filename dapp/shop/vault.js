@@ -17,7 +17,7 @@ const VISITOR = { shares: 0n, tac: 10n ** 30n, eth: 10n ** 30n, lp: 0n, allow: {
 export function makeVault(kind, K, D) {
   const { conn, rpc, esc, put, state: C } = D, W = conn.W, name = VAULTS[kind];
   const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'nft', pay: 'eth', get: 'tac', pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
-    amount: '', price: '', tac: '', eth: '', shares: '', ok: false, picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null };
+    amount: '', price: '', tac: '', eth: '', shares: '', ok: false, picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null, want: null };
   let root = null, reading = null;
   const q = (s) => root.querySelector(s), one = (n) => (n === 1 ? name.one : name.many), Many = name.many[0].toUpperCase() + name.many.slice(1);
   const many = async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []);
@@ -142,6 +142,8 @@ export function makeVault(kind, K, D) {
   const tick = (key, words, cls = '') => `<label class="vt-chk ${cls}"><input type="checkbox" id="vt-${key}" data-vt-chk="${key}" ${V[key] ? 'checked' : ''}><span>${words}</span></label>`;
   const tidy = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n;       // up to four decimals: what is over comes back
   const plain = (v) => text(v, 18).replace(/,/g, ''), have = (v, sym, spare = 0n) => (V.me && v > spare ? [plain(v - spare), `You have ${text(v)} ${sym}`] : null);
+  // the TAC that goes in beside the picked ones, or the token, without moving the price
+  const matching = () => { const n = picked().length; return tidy((((n ? sharesFor(V.S.vault, n) : 0n) + given('shares')) * priceOf(V.S.pool)) / E18); };
   function form() {
     const S = V.S, m = me(), out = [], T = D.marks.tac, E = D.marks.eth, both = [['nft', Many], ['token', name.symbol]];
     if (V.mode === 'buy') {
@@ -160,7 +162,7 @@ export function makeVault(kind, K, D) {
       if (leaving()) out.push(part('How much', seg('pc', 'How much', [25, 50, 75, 100].map((x) => [x, `${x}%`]))), part('As', seg('side', 'What you get', [['both', 'Both'], ['tac', `${T}TAC`], ['token', name.symbol]])), V.side === 'tac' ? '' : tick('nfts', `Turn the ${name.symbol} into ${name.many}`));
       else if (!S.pool) out.push(`<p class="hint">There is no pool yet. Whoever opens it sets the price, and pays for it if that is off: the first to trade takes the difference.</p>`, field('price', `Price of one ${name.one}`, T, 'TAC'));
       else {
-        const n = picked().length, beside = tidy((((n ? sharesFor(S.vault, n) : 0n) + given('shares')) * priceOf(S.pool)) / E18), has = (key) => adding().includes(key);
+        const beside = matching(), has = (key) => adding().includes(key);
         out.push(part('Add with', seg('add', 'What to add', [['eth', `${E}ETH`], ['tac', `${T}TAC`], m.shares > 0n && ['token', name.symbol], ['nft', Many]])));
         out.push(has('shares') ? field('shares', name.symbol, '', name.symbol, have(m.shares, name.symbol)) : '', has('tac') ? field('tac', V.add === 'tac' ? 'Amount' : 'TAC beside it', T, 'TAC', have(m.tac, 'TAC')) : '', beside > 0n && given('tac') !== beside && !given('eth') ? `<p class="hint">${text(beside)} TAC keeps the price where it is. <button class="linkbtn" type="button" id="vt-beside" data-vt-fill="tac" data-v="${plain(beside)}">Match it</button></p>` : '',
           has('eth') ? field('eth', V.add === 'eth' ? 'Amount' : 'Or ETH, which buys the TAC', E, 'ETH', have(m.eth, 'ETH', GAS)) : '', `<p class="hint">${V.add === 'eth' || V.add === 'tac' ? `Part of it buys ${name.symbol}, and both go in. ` : ''}You earn from every trade, and can take it out any time.</p>`);
@@ -256,10 +258,26 @@ export function makeVault(kind, K, D) {
       <li>The vault has no owner, and nobody can change or stop it.</li></ul>
     <p>${scan(name.vault, 'Vault')} · ${pool ? `${scan(pool.address, 'Pool')} · ` : ''}${scan(SEEDER, 'Pool helper')} · ${scan(LISTER, 'Lister')} · ${scan(BUYBACK, 'TAC buyback')}</p>`;
   }
+  // What the page's address asked for (book-core.js askOf): the form at once, and what needs the wallet once it has been read. A press or a key before that is the person's own choice, and ends it.
+  function fill() {
+    const w = V.want, S = V.S; if (!w || C.busy) return false;
+    if (!w.begun) {
+      w.begun = true; V.picks.in.clear(); V.picks.my.clear(); V.tac = V.eth = V.shares = V.price = ''; V.ok = false;
+      start({ mode: 'pool', pool: 'add', add: w.add === 'token' ? 'eth' : w.add });
+      if (w.add === 'eth' || w.add === 'tac') { V[w.add] = w.n; V.want = null; }
+      return true;
+    }
+    if (!W.account || !V.me) return false;
+    if (w.add === 'token') { V.want = null; if (S.pool && V.me.shares > 0n) { V.add = 'token'; V.shares = w.n; } return true; }
+    if (!myIds()) return false;
+    V.want = null; count('my', Number(w.n)); if (S.pool && picked().length) V.tac = plain(matching());
+    return true;
+  }
   // `force`: a redraw the person asked for. Any other leaves a field alone while someone types in it.
   function paint(force = false) {
     if (!root?.isConnected) return;
     if (!V.S) { root.classList.add('solo'); put(q('.vt-end'), V.bad ? '<p class="hint">The vault could not be read. <button class="linkbtn" type="button" data-vt-again="vault">Try again</button></p>' : '<p class="hint" role="status">Reading the vault…</p>'); return; }
+    if (fill()) force = true;
     if (V.add === 'token' && !(me().shares > 0n)) V.add = 'eth';
     if (V.mode === 'pool' && ((V.pool === 'out' && !(me().lp > 0n)) || (V.pool === 'left' && !V.S.left))) V.pool = 'add';
     if (!V.S.pool) V.what = 'nft';
@@ -357,6 +375,7 @@ export function makeVault(kind, K, D) {
       if (d.vt === 'range') { V.range = Number(d.v); V.hover = null; paint(); return; }
       if (d.vtRoom === 'few') { V.few += ROOM; paint(); return; }
       if (C.busy) return;
+      V.want = null;
       if (d.vtDo || d.vtTake) {
         V.picks.in.clear(); V.picks.my.clear();
         start(d.vtDo === 'in' ? { mode: 'sell', what: 'nft', get: 'token' } : d.vtDo === 'trade' ? (V.S.pool ? { mode: 'buy', what: 'token' } : { mode: 'pool', pool: 'add' }) : { mode: 'buy', what: 'nft' });
@@ -374,13 +393,13 @@ export function makeVault(kind, K, D) {
       else return;
       V.ok = false; paint(true);
     });
-    root.addEventListener('input', (e) => { const k = e.target.dataset.vtIn; if (k) { V[k] = e.target.value; V.ok = false; paintSum(); } });
+    root.addEventListener('input', (e) => { const k = e.target.dataset.vtIn; if (k) { V.want = null; V[k] = e.target.value; V.ok = false; paintSum(); } });
     // (leaving a field redraws the words beside the others, once the press that left it has ended and the next field has the focus: neither a button nor a field is taken away in between)
     const after = () => setTimeout(() => D.redraw());
     root.addEventListener('change', (e) => {
       const d = e.target.dataset;
       if (d.vtIn) { after(); return; }
-      if (d.vtCount) { count(shelf(), Number(e.target.value.replace(/\D/g, '').slice(0, 4))); V.ok = false; q('.vt-shelf')._sig = null; after(); return; }
+      if (d.vtCount) { V.want = null; count(shelf(), Number(e.target.value.replace(/\D/g, '').slice(0, 4))); V.ok = false; q('.vt-shelf')._sig = null; after(); return; }
       if (d.vtChk) V[d.vtChk] = e.target.checked; else if (e.target.id === 'vt-slip') V.slip = Number(e.target.value);
       paint(true);
     });
@@ -392,6 +411,7 @@ export function makeVault(kind, K, D) {
       wire();
     }
     if (root.parentElement !== view) view.replaceChildren(root);
+    if (C.ask && !C.busy) { V.want = C.ask; C.ask = null; }
     const who = W.account || null;
     if (who !== V.who) { if (V.who) V.amount = V.tac = V.eth = V.shares = V.price = ''; V.who = who; V.me = null; V.at = 0; V.picks.my.clear(); }
     paint(force); read();

@@ -64,7 +64,7 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
 }
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
-async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true } = {}) {
+async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true, at = '' } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = (await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost' }), await ctx.newPage()), errors = [], sent = [], batches = [], W = { refuse: null };
   page.on('pageerror', (e) => errors.push(String(e)));
   page.setDefaultTimeout(10000);
@@ -92,7 +92,7 @@ async function open(chain, { connected = true, batch = false, index = true, widt
     const file = resolve('dapp', '.' + (url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname));
     return file.startsWith(resolve('dapp') + '/') && existsSync(file) ? route.fulfill({ path: file }) : route.abort();
   });
-  await page.goto('http://localhost/shop/#habit/vault', { waitUntil: 'domcontentloaded' });
+  await page.goto(`http://localhost/shop/#habit/vault${at}`, { waitUntil: 'domcontentloaded' });
   const txt = async (s) => (await page.evaluate((x) => [...document.querySelectorAll(x)].map((e) => e.innerText).join(' | '), s)).replace(/\s+/g, ' ').trim(), is = (words, s = '.vt') => page.waitForFunction(([t, x]) => (document.querySelector(x)?.innerText || '').replace(/\s+/g, ' ').includes(t), [words, s], { timeout: 15000, polling: 60 }).catch(async () => { throw new Error(`never said "${words}" in ${s}: ${(await txt(s)).slice(0, 700)}`); });
   const go = () => page.click('#vt-go'), press = (id) => page.click(`#vt-${id}`), pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
   const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
@@ -185,6 +185,19 @@ const checks = {
     const thin = { ...deep(base.pool), r0: base.pool.r0 / 10n, r1: base.pool.r1 / 10n, supply: base.pool.supply / 10n }, d = makeChain({ pools: [thin] }), q = await open(d); await q.press('mode-pool'); await q.press('add-nft'); await q.page.fill('#vt-count', '8'); await q.page.press('#vt-count', 'Enter'); let seen = null;
     for (const n of [8, 7, 6, 5, 4, 3, 2, 1]) { const x = V.planAdd(d.S(), d.me(), { ids: ids.slice(0, n), slip: 10, deadline: 0n }).lost; await q.page.fill('#vt-count', String(n)); await q.page.press('#vt-count', 'Enter'); await q.is(`${n} `, '.vt-shelf'); await q.page.waitForTimeout(60); const t = await q.txt('.vt-end'), o = await q.off(), box = await q.page.locator('#vt-ok').count(); if (x >= 0.25) assert.ok(o && !box && /Add both sides, or less/.test(t), t); else if (x >= 0.15) { assert.ok(o && box, t); await q.page.check('#vt-ok'); assert.ok(!(await q.off())); seen = n; } else assert.ok(!o && !box, t); }
     assert.ok(seen, 'one of them was asked about'); assert.equal(q.sent.length, 0); await q.close();
+  },
+  async 'a link opens the pool form filled in: nuns with their TAC once the wallet is read, or one amount alone; it sends nothing itself, and a press is not overruled'() {
+    const val = (p, k) => p.page.inputValue(`#vt-${k}`), c = makeChain(), p = await open(c, { at: '/add/nuns/3', connected: false }); await pressed(p, 'mode-pool'); await pressed(p, 'add-nft'); assert.equal(await val(p, 'tac'), ''); await p.connect();
+    await p.is('#101, #102, #103', '.vt-end'); const S = c.S(), ids = [101n, 102n, 103n], tac = up4((V.sharesFor(S.vault, 3) * V.priceOf(S.pool)) / E); assert.equal(V.text(tac, 18).replace(/,/g, ''), await val(p, 'tac')); assert.equal(await val(p, 'count'), '3'); assert.doesNotMatch(await p.txt('.vt'), /Match it/); assert.equal(p.sent.length, 0);
+    const plan = V.planAdd(S, c.me(), { ids, tac, slip: 10, deadline: 0n }); await p.go(); assert.match(await p.note(), /^Added\./); sentIs(p.sent, plan, 9);
+    // another link while the page is open, and one asking for more than there are
+    const to = (h) => p.page.evaluate((x) => { location.hash = x; }, h), k = p.sent.length; await to('#habit/vault/add/eth/0.25'); await p.is('Goes in 0.25 ETH'); await pressed(p, 'add-eth'); assert.equal(await val(p, 'eth'), '0.25');
+    await to('#habit/vault/add/tac/200'); await p.is('Goes in 200 TAC'); await pressed(p, 'add-tac'); await to('#habit/vault/add/nuns/900'); await p.is('#104, #105, #106, #107, #108', '.vt-end'); assert.equal(await val(p, 'count'), '5'); assert.equal(p.sent.length, k);
+    await p.press('mode-sell'); await p.page.waitForTimeout(300); await pressed(p, 'mode-sell'); await p.close();
+    { const f = makeChain(); f.bal[lower(VAULT)] = 3n * E; const r = await open(f, { at: '/add/vhabit/2' }); await r.is('Goes in 2 vHABIT'); await pressed(r, 'add-token'); assert.equal(r.sent.length, 0); await r.close(); }
+    { const f = makeChain(), r = await open(f, { at: '/add/vhabit/2' }); await pressed(r, 'add-eth'); assert.equal(await val(r, 'eth'), ''); await r.close(); }
+    { const f = makeChain(), r = await open(f, { at: '/add/nuns/3', connected: false }); await r.press('add-eth'); await r.connect(); await r.page.waitForTimeout(500); await pressed(r, 'add-eth'); assert.equal(await r.page.locator('.vt-got').count(), 0); await r.close(); }
+    { const f = makeChain(), r = await open(f, { at: '/nonsense/10', connected: false }); await pressed(r, 'mode-buy'); await r.close(); }
   },
   async 'a price that has run since is looked at again, a call the chain would refuse is not sent, and a nun that has gone is said'() {
     const c = makeChain(), p = await open(c); await p.pick(44); await p.is('Buy 1 nun'); const was = c.pools[0]; c.pools = [V.buyShares(was, 9000n * E).next];

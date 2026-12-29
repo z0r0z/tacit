@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=9ef174eb';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=2a234470';
+import { mountMarket } from '/shop/market.js?cb=e023b215';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=9ef5578c';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -92,7 +92,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (tab !== 'cards') { show(tab, false); return; }
     const r = routeOf(location.hash, KIND_KEYS), col = r.id !== null ? colOfKind(r.kind) : null;
     if (r.id === null && C.view && !C.busy) { C.view = null; C.pick = null; }
-    if (!C.view || col) { if (r.id === null) C.wantWhole = r.whole; const whole = C.wantWhole && canWhole(r.kind); if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); } if (r.kind !== C.kind || r.pane !== C.pane || whole !== C.whole) C.room = STEP; C.kind = r.kind; C.pane = r.pane; C.whole = whole; }
+    if (!C.view || col) { if (r.id === null) C.wantWhole = r.whole; const whole = C.wantWhole && canWhole(r.kind); if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); } if (r.kind !== C.kind || r.pane !== C.pane || whole !== C.whole) C.room = STEP; C.kind = r.kind; C.pane = r.pane; C.whole = whole; C.ask = r.ask || null; }
     show('cards', false);
     if (C.pane === 'book' && C.kind !== 'all') book();
     if (col) openAny(col.address, r.id, 'keep');
@@ -1166,7 +1166,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=d72b1259').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=f76d958f').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1193,7 +1193,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=ee4486da').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=f4f1afe8').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1277,7 +1277,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.wantWhole = whole; C.whole = all;
     if (kind !== C.kind) { C.traits = {}; C.facets.clear(); C.sellTo = null; if (C.offer?.where === 'shelf' && !C.busy) C.offer = null; }
     if (kind !== C.kind || pane !== C.pane) { C.room = STEP; C.feedRoom = 24; C.offerNote = ''; if (['offer', 'vault'].includes(C.noteAt) && !C.busy) C.noteAt = null; }
-    C.kind = kind; C.pane = pane;
+    C.kind = kind; C.pane = pane; C.ask = null;
     if (pane === 'book' && kind !== 'all') book();
     if (pane === 'vault') vault();
     if (push && !C.view) history.replaceState(null, '', here() + hashOf(C));
@@ -1527,7 +1527,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   let modalHtml = '';
   modal.addEventListener('animationend', (e) => { if (e.animationName === 'cmin') modal.classList.remove('opening'); });
-  const unCard = () => { if (/\/\d+$/.test(location.hash)) history.replaceState(null, '', here() + hashOf(C)); };      // the address no longer names a card that is not open
+  const unCard = () => { if (/^#[^/]+\/\d+$/.test(location.hash)) history.replaceState(null, '', here() + hashOf(C)); };      // the address no longer names a card that is not open
   // Drawn again only when what it shows has changed, and never under someone typing in one of its forms (its traits, which come with the picture, still arrive). A card sold or gone
   // from the wallet closes it.
   function renderModal(force = false) {
