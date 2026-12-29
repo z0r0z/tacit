@@ -1660,6 +1660,12 @@ async function psFind() {
   finally { psFinding = false; balances(); }
 }
 
+// the page's headline, for someone who followed a link about their Tornado Cash note
+function tornadoHead() {
+  const tag = document.querySelector('p.tag'), lede = document.querySelector('p.root');
+  if (tag) tag.replaceChildren(...['Your Tornado ETH, private.', 'And earning.'].flatMap((t, i) => { const e = document.createElement('span'); e.textContent = t; return i ? [' ', e] : [e]; }));
+  if (lede) lede.textContent = 'Move a Tornado Cash note into Starfish with no ETH for gas. Every block is proved with hash-based STARKs, and your private ETH earns from every spend on the chain.';
+}
 // TAC from Tacit V1 and a Tornado Cash note, two ways of paying: drawn by /starfish/wallet/move.js and tornado.js in the amount's place.
 let moveLoad = null, tornadoLoad = null;
 const moving = () => S.move && S.tab === 'deposit';
@@ -2389,7 +2395,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     S.move = true; S.asset = assetOf('tac');
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
-  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
+  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); tornadoHead(); }
   // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
   const want = V2_ASSETS.find((a) => a.key === String(asked.get('asset') || '').toLowerCase());
   if (want && !S.move) S.asset = want;
