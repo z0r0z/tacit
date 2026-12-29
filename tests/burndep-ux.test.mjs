@@ -267,6 +267,35 @@ function makeUx(world, storage, extra = {}) {
   });
 }
 
+// Once neither automatic route matches, the status read decides whether to ask for an amount.
+{
+  const world = makeWorld();
+  const note = { txid: NOTE_TXID, vout: 0 };
+  const burn = { status: 'folded', note, assetId: ASSET };
+  for (const [reply, expected] of [
+    [{ status: 'not-a-burn-deposit' }, { code: 'NOT_BURN_DEPOSIT' }],
+    [{ status: 'not-found' }, /not found|no transaction/],
+    [{ status: 'unconfirmed' }, /not confirmed/],
+    [{ ...burn, assetId: 'ab'.repeat(32) }, /different asset/],
+    [{ ...burn, status: 'unknown' }, /status.*unavailable/],
+    [{ ...burn, note: null }, /incomplete/],
+    [{ ...burn, note: { ...note, vout: 1 } }, /incomplete/],
+    [null, /service answered 503/],
+    ...['folded', 'pending', 'awaiting-scan', 'not-recorded'].map(status =>
+      [{ ...burn, status }, { code: 'BURN_AMOUNT_REQUIRED' }]),
+  ]) {
+    let reads = 0;
+    const fetchImpl = async (url, opts) => {
+      if (new URL(url).pathname !== '/reflection/burndep/status') return world.fetchImpl(url, opts);
+      reads++;
+      return { ok: !!reply, status: reply ? 200 : 503, json: async () => reply || {} };
+    };
+    const ux = makeUx({ ...world, fetchImpl }, makeMemStorage());
+    await assert.rejects(ux.recoverFromTxid('ab'.repeat(32), WALLET_PRIV), expected);
+    ok(reads === 1 && ux.list(WALLET_PUB).length === 0, 'one status read, no saved bridge: ' + (reply?.status ?? 'offline'));
+  }
+}
+
 // ==== eligibility ====
 {
   const world = makeWorld();
@@ -760,7 +789,7 @@ let rec;
   ok((await typed.recoverFromTxid(id, WALLET_PRIV)).id === made.id && typed.list(viaId.walletPub).length === 1, 'and typed again it gives the bridge it already has');
   let strangerErr = null;
   try { await makeUx({ ...world, fetchImpl: byId }, makeMemStorage()).recoverFromTxid(id, new Uint8Array(32).fill(0x55)); } catch (e) { strangerErr = String(e.message); }
-  ok(/needs \{ amount \}|does not classify/.test(String(strangerErr)), 'another key does not take the move for its own: it is asked for what a burn needs');
+  ok(/does not classify/.test(String(strangerErr)), 'another key does not take the move for its own or ask for an amount');
   next = { spent: true, txid: 'ab'.repeat(32), status: { confirmed: true } };
   let backErr = null;
   try { await makeUx({ ...world, fetchImpl: byId }, makeMemStorage()).recoverFromTxid(id, WALLET_PRIV); } catch (e) { backErr = String(e.message); }

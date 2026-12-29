@@ -1376,13 +1376,24 @@ export function makeBurnDepositUx(deps) {
     if (reflectedBridge) return reflectedBridge;
     const moved = await recoverMoveFromTxid(burnTxidDisplay, walletPriv);
     if (moved) return moved;
-    if (amount == null) throw new Error('burndep-ux: recoverFromTxid needs { amount } — the confidential value the original note carried (not recoverable from chain data alone)');
-    const walletPub = secp.getPublicKey(walletPriv, true);
+    // A purchase or incoming transfer can reach this fallback too. Only ask for
+    // a confidential amount once the worker identifies a recoverable TAC burn.
     const status = await checkTxidStatus(burnTxidDisplay);
-    if (status.status === 'not-found') throw new Error('burndep-ux: Bitcoin has no transaction with that id, or has not seen it yet');
-    if (status.status === 'unconfirmed') throw new Error('burndep-ux: that burn has not confirmed on Bitcoin yet; try again once it has');
-    if (!status.note || !status.assetId) throw new Error('burndep-ux: this txid does not classify as a burn-deposit');
+    if (status?.status === 'not-found') throw new Error('burndep-ux: Bitcoin has no transaction with that id, or has not seen it yet');
+    if (status?.status === 'unconfirmed') throw new Error('burndep-ux: that transaction has not confirmed on Bitcoin yet; try again once it has');
+    if (status?.status === 'not-a-burn-deposit') {
+      throw Object.assign(new Error('burndep-ux: this txid does not classify as a burn-deposit'), { code: 'NOT_BURN_DEPOSIT' });
+    }
+    const pending = status?.registered ? 'registered' : 'burn-mined';
+    const stageByStatus = { 'awaiting-scan': pending, pending, folded: 'folded', 'not-recorded': 'not-recorded' };
+    if (typeof status?.status !== 'string' || !Object.hasOwn(stageByStatus, status.status)) throw new Error('burndep-ux: bridge status unavailable; try again later');
+    const stage = stageByStatus[status.status];
+    if (typeof status.note?.txid !== 'string' || !/^(0x)?[0-9a-f]{64}$/i.test(status.note.txid) || status.note.vout !== 0 || typeof status.assetId !== 'string' || !status.assetId) {
+      throw new Error('burndep-ux: incomplete bridge status; try again later');
+    }
     if (lc(stripHex(status.assetId)) !== lc(stripHex(tacAssetId))) throw new Error('burndep-ux: this burn is for a different asset');
+    if (amount == null) throw Object.assign(new Error('burndep-ux: this bridge needs its exact TAC amount'), { code: 'BURN_AMOUNT_REQUIRED' });
+    const walletPub = secp.getPublicKey(walletPriv, true);
     const burnHomeTxid = stripHex(status.note.txid);
 
     const traced = await traceNote({ txid: burnHomeTxid, vout: 0, assetId: tacAssetId });
@@ -1400,10 +1411,6 @@ export function makeBurnDepositUx(deps) {
     const homePt = secp.ProjectivePoint.fromHex(stripHex(homeEnv.commitments[homeAt])).toAffine();
     if (BigInt(burnHome.cx) !== homePt.x || BigInt(burnHome.cy) !== homePt.y) throw new Error('burndep-ux: that amount does not match this bridge; check it and try again');
     const bundle = { ...traced.bundle, burned: { cx: burnHome.cx, cy: burnHome.cy } };
-
-    const stageByStatus = { unconfirmed: 'burn-submitted', 'awaiting-scan': status.registered ? 'registered' : 'burn-mined', pending: status.registered ? 'registered' : 'burn-mined', folded: 'folded', 'not-recorded': 'not-recorded' };
-    const stage = stageByStatus[status.status];
-    if (!stage) throw new Error(`burndep-ux: cannot recover from status '${status.status}'`);
 
     const rec = {
       id: recordId(source.txid, source.vout), network, walletPub: bytesToHexLocal(walletPub), stage, createdAt: now(), recoveredAt: now(),

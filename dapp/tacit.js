@@ -19361,10 +19361,11 @@ function _renderHoldingsBurndepBridges(listEl) {
   });
   const resumeBtn = section.querySelector('[data-burndep-resume-btn]');
   if (resumeBtn) {
+    const txidInput = section.querySelector('[data-burndep-resume-txid]');
+    const amountInput = section.querySelector('[data-burndep-resume-amount]');
+    const statusEl = section.querySelector('[data-burndep-resume-status]');
+    txidInput?.addEventListener('input', () => { if (statusEl) statusEl.textContent = ''; });
     resumeBtn.addEventListener('click', async () => {
-      const txidInput = section.querySelector('[data-burndep-resume-txid]');
-      const amountInput = section.querySelector('[data-burndep-resume-amount]');
-      const statusEl = section.querySelector('[data-burndep-resume-status]');
       const txid = (txidInput?.value || '').trim().toLowerCase();
       const amountStr = (amountInput?.value || '').trim();
       if (txid && !/^[0-9a-f]{64}$/.test(txid)) {
@@ -19407,8 +19408,8 @@ function _renderHoldingsBurndepBridges(listEl) {
         renderHoldings();
       } catch (e) {
         const m = String(e?.message || e);
-        if (statusEl) statusEl.textContent = /needs \{ amount \}/.test(m) ? 'This bridge needs its TAC amount as well: add it in the box beside the transaction id, then press Recover again.'
-          : /does not classify as a burn-deposit/.test(m) ? 'That transaction is not a bridge burn. If it funded a walk-away bid, recover that bid wallet in Holdings → Recover bid wallets.'
+        if (statusEl && txid === txidInput.value.trim().toLowerCase()) statusEl.textContent = e?.code === 'BURN_AMOUNT_REQUIRED' ? 'Enter the exact TAC amount you bridged, then press Recover again.'
+          : e?.code === 'NOT_BURN_DEPOSIT' ? 'This transaction is not a bridge burn. If you received TAC on Bitcoin, check Holdings and confirm the receiving address. For a walk-away bid, use Holdings → Recover bid wallets.'
           : `Could not recover: ${m.replace(/^burndep-ux:\s*/, '')}`;
         resumeBtn.disabled = false;
       }

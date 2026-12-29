@@ -336,6 +336,12 @@ function renderBridgeIn(el) {
     } catch (e) { run.fail(status, brFail(e)); }
   });
   const find = $('#br-find'), txid = $('#br-txid'), amtRow = $('#br-amtrow'), ramt = $('#br-ramt'), fst = $('#br-fstatus');
+  const resetAmount = () => { amtRow.hidden = true; clearField(ramt); };
+  txid.oninput = (event) => {
+    if (event?.detail?.restored) return;
+    resetAmount();
+    say(fst, '');
+  };
   find.onclick = () => busy(find, async (run) => {
     const id = txid.value.trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(id)) { say(fst, html`<span class="err">A transaction id is 64 characters, 0-9 and a-f.</span>`); return; }
@@ -351,7 +357,17 @@ function renderBridgeIn(el) {
       if (found?.stage === 'minted') scanPrivate(true).catch(() => {});
       BR.at = 0; rerender('tac');
     } catch (e) {
-      if (/needs \{ amount \}/.test(String(e?.message))) { amtRow.hidden = false; say(fst, 'This bridge needs its TAC amount as well. Add it above, then press Find it again.'); return; }
+      if (id !== txid.value.trim().toLowerCase()) return;
+      if (e?.code === 'BURN_AMOUNT_REQUIRED') {
+        amtRow.hidden = false;
+        say(fst, 'Enter the exact TAC amount you bridged, then press Find it again.');
+        return;
+      }
+      if (e?.code === 'NOT_BURN_DEPOSIT') {
+        resetAmount();
+        say(fst, 'This transaction is not a bridge burn. If you received TAC on Bitcoin, check Bitcoin → Notes and confirm the receiving address under Receive.');
+        return;
+      }
       run.fail(fst, brFail(e));
     }
   });
