@@ -22,7 +22,7 @@ test('each call starts with the selector of the function it is for', () => {
     ['remove(address,address,uint256,uint8,uint256[],uint256,uint256,address,uint256)', V.removeData({ nft: z, pool: z, lp: 1n, to: z, deadline: 1n })],
     ['swapExactIn(address,uint256,uint256,address)', V.swapData(z, 1n, 1n, z)], ['approve(address,uint256)', V.approveData(z, 1n)], ['setApprovalForAll(address,bool)', V.approveAllData(z)],
     ['balanceOf(address)', V.balanceData(z)], ['allowance(address,address)', V.allowanceData(z, z)], ['isApprovedForAll(address,address)', V.allowedAllData(z, z)], ['getEthBalance(address)', V.ethBalanceData(z)],
-    ['ownerOf(uint256)', V.ownerData(1n)], ['routeOf(address)', V.routeData(z)], ['poolsForPairSlice(address,address,uint256,uint256)', V.pairData(z, z)],
+    ['ownerOf(uint256)', V.ownerData(1n)], ['routeOf(address)', V.routeData(z)], ['tape(uint256,uint256)', V.tapeData(300)], ['poolsForPairSlice(address,address,uint256,uint256)', V.pairData(z, z)],
     ...['reserve0()', 'reserve1()', 'totalSupply()', 'fee()', 'sqrtPLow()', 'sqrtPHigh()', 'hook()', 'creatorFeeBps()'].map((s, i) => [s, V.poolCalls(z)[i].data]), ...['totalSupply()', 'held()'].map((s, i) => [s, V.vaultCalls(z)[i].data]),
   ]) assert.equal(data.slice(0, 10), sel(sig), sig);
   assert.equal(V.refusal(sel('Slippage()')), 'The price moved past what you allowed.'); assert.equal(V.refusal(sel('InsufficientOutput()') + '0'.repeat(64)), 'The price moved past what you allowed.');
@@ -37,6 +37,17 @@ test('what the pools and the vault answer, to the last unit', () => {
     const least = V.amountFor(pool, zeroIn, out); assert.ok(least <= amount && V.swap(pool, zeroIn, least).out >= out && (V.swap(pool, zeroIn, least - 1n)?.out ?? 0n) < out, 'the least that buys it');
   }
   for (const { vault, n, out, in: put } of live.costs) { assert.equal(V.costOf(vault, Number(n)), out); assert.equal(V.sharesFor(vault, Number(n)), put); }
+});
+
+// (what the live vault answered at block 26732723, with two inside: previewWithdraw(1) = 1.008 to take one out, 0.0096 of it the protocol's)
+test('the TAC buyback is due once its part of the fees pays for a whole one', () => {
+  const v = { supply: 1920000000000000000n, held: 2n }; assert.equal(V.costOf(v, 1), 1008000000000000000n); assert.equal(V.toSell(v), 1008000000000000000n - 9600000000000000n);
+  assert.equal(V.toSell({ supply: 100n * E, held: 100n }), (104n * E) / 100n); assert.equal(V.toSell({ supply: E, held: 1n }), null, 'the last one never leaves');
+});
+
+test('a list of words is read as it is, and one that is cut short or is no list gives nothing that was not there', () => {
+  const w = (x) => BigInt(x).toString(16).padStart(64, '0'); assert.deepEqual(V.wordsIn('0x' + w(32) + w(3) + w(7) + w(0) + w(9)), [7n, 0n, 9n]); assert.deepEqual(V.wordsIn('0x' + w(32) + w(3) + w(7)), [7n]);
+  assert.deepEqual(V.wordsIn('0x' + w(32) + w(0)), []); assert.deepEqual(V.wordsIn('0x'), []); assert.deepEqual(V.wordsIn(null), []); assert.deepEqual(V.wordsIn('0x' + w(32) + w(1001) + w(1)), []); assert.deepEqual(words(V.tapeData(14400)), [14400n, 256n]);
 });
 
 // done: one of each thing the page does. `S` and `me`: what was read before; `args`: what was asked; `sent`: the calls the contracts took; `got`: how the wallet and the vault changed.
@@ -93,7 +104,7 @@ test('what cannot be done is said, and nothing is sent for it', () => {
   assert.equal(err(V.planTake(start, rich, { ids: [], ...o })), 'Pick a nun.'); assert.equal(err(V.planPut(start, rich, { ids: [], ...o })), 'Pick a nun of yours.');
   assert.equal(err(V.planTake({ ...start, vault: { ...start.vault, supply: 2n * E, held: 2n } }, rich, { ids: [1n, 2n], ...o })), 'One nun always stays in the vault.'); assert.match(err(V.planTake(start, rich, { ids: Array(101).fill(1n), ...o })), /^Take up to 100/);
   assert.equal(err(V.planTake(none, { ...rich, shares: E }, { ids: [1n], ...o })), 'You need 1.05 vHABIT for that, and there is no pool to buy it in yet.'); assert.equal(V.planTake(none, { ...rich, shares: 2n * E }, { ids: [1n], ...o }).calls.length, 1, 'with enough of its own it needs no pool');
-  assert.equal(err(V.planTake({ ...start, pool: { ...start.pool, r0: E } }, { ...rich, shares: 0n }, { ids: [1n], pay: 'tac', ...o })), 'The pool does not hold that much.'); assert.match(err(V.planSellShares(start, { ...rich, shares: E }, { amount: 2n * E, ...o })), /^You hold 1 vHABIT/);
+  assert.equal(err(V.planTake({ ...start, pool: { ...start.pool, r0: E } }, { ...rich, shares: 0n }, { ids: [1n], pay: 'tac', ...o })), 'The pool holds 1 vHABIT, and this takes 1.05.'); assert.match(err(V.planSellShares(start, { ...rich, shares: E }, { amount: 2n * E, ...o })), /^You hold 1 vHABIT/);
   assert.match(err(V.planBuyShares(start, rich, { amount: 1n, pay: 'eth', ...o })), /too small/); assert.equal(err(V.planBuyShares(start, rich, { amount: 0n, ...o })), 'Name an amount.'); assert.equal(err(V.planSellShares(none, rich, { amount: E, ...o })), 'There is no pool to sell in yet.');
   assert.match(err(V.planAdd(start, rich, { tac: 10n ** 24n, ...o })), /^You hold 90,000 TAC/); assert.match(err(V.planAdd(start, rich, o)), /^Add nuns, vHABIT, TAC or ETH/); assert.equal(err(V.planAdd(none, rich, { tac: E, ...o })), 'There is no pool yet.');
   const S = live.done.find((x) => x.plan === 'planRemove').S, lp = S.pool.supply / 20n, q = V.quoteRemove(S.pool, lp, 1); assert.equal(err(V.planRemove(S, { ...rich, lp: lp - 1n }, { lp, ...o })), 'Name how much to take out.');

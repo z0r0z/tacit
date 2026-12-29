@@ -1193,7 +1193,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=823f79c6').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=de88662e').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1201,7 +1201,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function drawVault(el, force) {
     if (!VM) { vault(); put(el, '<p class="hint" role="status">Opening the vault…</p>'); return; }
     const c = colOfKind(C.kind).address;
-    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render,
+    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render, face: chipThumb(C.kind),
       marks: { tac: TAC_MARK, eth: ETH_MARK }, usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), floor: () => cheapest(c) })).draw(el, force);
   }
 

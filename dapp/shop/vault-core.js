@@ -2,7 +2,7 @@
 // typed is priced without asking a node. Nothing here reads the page or the network: shop/vault.js does. Every plan comes with floors, so a price that has moved since refuses instead of filling.
 // `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
 export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' } };
-export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81';
+export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
 export const E18 = 10n ** 18n, PIPS = 1000000n, EXIT_FEE = E18 / 20n, PROTOCOL_FEE = E18 / 100n;
 export const POOL_FEE = 10000n;                       // what a pool opened here charges: 1%
@@ -34,12 +34,15 @@ const READ = { held: '0xa285aed7', supply: '0x18160ddd', r0: '0x443cb4bc', r1: '
 export const balanceData = (who) => call('0x70a08231', [a(who)]), allowanceData = (who, to) => call('0xdd62ed3e', [a(who), a(to)]), allowedAllData = (who, to) => call('0xe985e9c5', [a(who), a(to)]);
 export const ethBalanceData = (who) => call('0x4d2301cc', [a(who)]), ownerData = (id) => call('0x6352211e', [w(id)]);
 export const routeData = (vault) => call('0x988c8dcb', [a(vault)]), pairData = (x, y, n = 100) => call('0x84cc5873', [a(x), a(y), w(0), w(n)]);
+// a pool's own record of its trades: the last `n` bars of `period` seconds (it keeps 256 of 300 and 256 of 14400), as words that trade/tape.js reads
+export const tapeData = (period, n = 256) => call('0x29a65241', [w(period), w(n)]);
 
 // ── answers ──
 const word = (hex, i = 0) => { const s = String(hex || '').replace(/^0x/, '').slice(64 * i, 64 * (i + 1)); return s.length === 64 ? BigInt('0x' + s) : null; };
 export const num = (hex, i = 0) => word(hex, i);
 export const addressAt = (hex, i = 0) => { const v = word(hex, i); return v === null || v >> 160n ? null : '0x' + v.toString(16).padStart(40, '0'); };
-export const addressesIn = (hex) => { const n = word(hex, 1); return n === null || n > 1000n ? [] : Array.from({ length: Number(n) }, (_, i) => addressAt(hex, 2 + i)).filter(Boolean); };
+const listed = (hex, at) => { const n = word(hex, 1); return n === null || n > 1000n ? [] : Array.from({ length: Number(n) }, (_, i) => at(hex, 2 + i)); };
+export const addressesIn = (hex) => listed(hex, addressAt).filter(Boolean), wordsIn = (hex) => listed(hex, word).filter((x) => x !== null);
 export const same = (x, y) => !!x && !!y && String(x).toLowerCase() === String(y).toLowerCase();
 // what a pool is asked, and the pool the answers make: { address, first (whether the shares are its token0), r0, r1, supply, fee, lo, hi }, or null for one that does not answer
 export const poolCalls = (pool) => ['r0', 'r1', 'supply', 'fee', 'lo', 'hi', 'hook', 'creator'].map((k) => ({ to: pool, data: READ[k] }));
@@ -76,6 +79,8 @@ export function costOf(v, n) {
   }
   return cost;
 }
+// what the vault's lister has to hold before an NFT can be taken out for the TAC buyback (NFTVaultLister.mark): the cost of one, less the protocol's own part of the fee, which comes straight back
+export const toSell = (v) => { const c = costOf(v, 1); return c === null ? null : c - (up(v.supply, v.held) * PROTOCOL_FEE) / E18; };
 // the most NFTs these shares take out
 export function coveredBy(v, shares) { let n = 0; while (n < MOST) { const c = costOf(v, n + 1); if (c === null || c > shares) break; n++; } return n; }
 
@@ -160,6 +165,7 @@ const fail = (error) => ({ error });
 const allowNfts = (S, me, whom, word1) => (me.nfts?.[whom] ? [] : [{ to: S.nft, data: approveAllData(whom === 'vault' ? S.vault.address : SEEDER), what: `let the ${whom === 'vault' ? 'vault' : 'pool helper'} take the ${word1} you choose (once)`, step: true }]);
 const allow = (token, have, spender, amount, what) => (amount === 0n || (have ?? 0n) >= amount ? [] : [{ to: token, data: approveData(spender, amount), what, step: true }]);
 
+const few = (p, need, name) => `The pool holds ${text(p.first ? p.r0 : p.r1)} ${name.symbol}, and this takes ${text(need)}.`;
 // Take NFTs out of the vault. The wallet's own shares go first (`own`: use them); what is missing is bought in the pool with ETH or TAC, and what is bought over comes back as shares.
 export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadline, seen, name = VAULTS.habit }) {
   const n = ids.length, cost = costOf(S.vault, n);
@@ -170,7 +176,7 @@ export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadl
   if (need === 0n) return { calls: [{ to: S.vault.address, data: withdrawData(ids, me.address), value: 0n, what: `take ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} out` }], cost, use, need, over: 0n, tac: 0n, eth: 0n, lost: 0 };
   if (!S.pool) return fail(`You need ${text(cost)} ${name.symbol} for that, and there is no pool to buy it in yet.`);
   const exact = tacFor(S.pool, need);
-  if (exact === null) return fail('The pool does not hold that much.');
+  if (exact === null) return fail(few(S.pool, need, name));
   let tac = capOf(more(exact, slip), pay === 'eth' ? undefined : seen?.tac), eth = 0n;
   const calls = allow(S.vault.address, me.allow?.sharesSeeder, SEEDER, use, `let the pool helper use ${text(use)} ${name.symbol}`), base = { nft: S.nft, pool: S.pool.address, shares: use, ids, minShares: need, to: me.address, deadline };
   if (pay === 'eth') {
@@ -183,7 +189,7 @@ export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadl
   }
   if (tac < exact) return fail(MOVED);
   const got = buyShares(S.pool, tac)?.out;
-  if (!got) return fail('The pool does not hold that much.');
+  if (!got) return fail(few(S.pool, need, name));
   return { calls, cost, use, need, over: got - need, tac: pay === 'eth' ? 0n : tac, eth, lost: lost(pay === 'eth' ? inTac(S.te, eth) : tac, worth(S.pool, got, 0n)) };
 }
 // Buy shares with an amount of ETH or TAC.
