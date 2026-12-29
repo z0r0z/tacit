@@ -5,6 +5,7 @@
 // giving the wallet the note it would bring and letting its waiting row go, and the block that takes the coin out by stubbing the spend and paying
 // the escrow. The Starfish node is answered with the live node's fee and state; nothing is queued on it.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/swap-hop-fork.browser.mjs
+// PAY=TAC pays with TAC instead of ETH (sold on the fork only: TAC is never sold on mainnet by a test).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -26,6 +27,11 @@ const USER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2
 const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
 const USER2 = '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc';   // another published development account: it deploys the helper
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', small: '30', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', small: '0.01', wei: 5n * 10n ** 17n };
+// TAC keeps a balance at solady's slot: keccak256(owner . bytes8(0) . 0x87a211a2)
+const tacSlot = (who) => cast('keccak', `0x${who.slice(2)}000000000000000087a211a2`);
+const setTac = (who, wei) => rpc('anvil_setStorageAt', [TAC, tacSlot(who), '0x' + BigInt(wei).toString(16).padStart(64, '0')]);
 const ok = (m) => console.log(`ok - ${m}`);
 // the card's own import of the wallet (the same URL gives the same module, so its test hooks reach the wallet the card uses)
 const WALLET_URL = /['"](\/starfish\/wallet\/starfish-v2-wallet\.js\?cb=[0-9a-f]{8})['"]/.exec(readFileSync(join(DAPP, 'swap/hop.js'), 'utf8'))[1];
@@ -190,11 +196,12 @@ try {
   relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
   await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
+  if (PAY.id === 2) { await setTac(USER, 2n * PAY.wei); assert.equal(await erc(TAC, USER), 2n * PAY.wei, 'TAC balance slot'); }
   browser = await chromium.launch({ channel: 'chrome' });
   const ctx = await context({ phone: process.env.PHONE === '1' });
   const page = await open(ctx, '/#/defi/swap');
   await page.waitForSelector('#hx-swap #amt', { timeout: 120_000 });
-  await page.fill('#hx-swap #amt', '0.5');
+  await page.fill('#hx-swap #amt', PAY.amt);
   // a link from before (and the stored default) asked for a private swap of a coin V1 does not hold: it must stay an ordinary swap, never a shield into V1
   await until('connected', async () => { if (/Connect/.test(await txt(page, '#hx-swap #go'))) { await page.click('#hx-swap #go').catch(() => {}); await pause(2500); return false; } return true; }, 120_000, page);
   await until('the hop is offered', () => page.locator('#hop-on').isVisible(), 90_000, page);
@@ -205,10 +212,19 @@ try {
     await page.click('#pk .pk-x');
   }
   await shot(page, '0-off');
+  if (PAY.id === 2) {
+    // pay with TAC, receive USDC
+    await page.click('#hx-swap #get-coin');
+    await page.locator('#pk .pk-r', { hasText: 'USDC' }).first().click();
+    await page.click('#hx-swap #pay-coin');
+    await page.locator('#pk .pk-r', { hasText: 'TAC' }).first().click();
+    await page.fill('#hx-swap #amt', PAY.amt);
+    await until('the hop is offered for TAC', () => page.locator('#hop-on').isVisible(), 90_000, page);
+  }
   await page.click('#hop-on');
   await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
   await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
-  assert.match(await txt(page, '#hop-line'), /Fees about [\d.]+ ETH: [\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
+  assert.match(await txt(page, '#hop-line'), new RegExp(`Fees about [\\d.]+ ${PAY.sym}: [\\d.]+ to deposit, [\\d.]+ to send, [\\d.]+ to swap\\.`));
   assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
   // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
   assert.ok((await txt(page, '#hop-line')).includes(`At least ${await txt(page, '#hx-swap #out')} USDC`), 'To shows the private minimum');
@@ -221,7 +237,7 @@ try {
     assert.equal((await page.inputValue('#hx-swap #to-in')).toLowerCase(), TO.toLowerCase(), `the address is kept on ${sym}`);
   }
   const amt = await page.inputValue('#hx-swap #amt');
-  await page.fill('#hx-swap #amt', '0.01');
+  await page.fill('#hx-swap #amt', PAY.small);
   await until('fees over a tenth of it are called out', async () => /They are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
@@ -240,8 +256,9 @@ try {
   const dep = await rpc('eth_getTransactionByHash', [hop.depositTx]);
   console.log('  deposit', JSON.stringify({ from: dep.from, to: dep.to, value: dep.value, status: receipt.status, lands: hop.lands, type: dep.type }));
   assert.equal(dep.from.toLowerCase(), USER);
-  assert.equal(dep.to.toLowerCase(), CHAIN);
-  assert.equal(BigInt(dep.value), 5n * 10n ** 17n, 'exactly what was typed');
+  assert.equal(dep.to.toLowerCase(), PAY.id === 1 ? CHAIN : '0x0000000000005d6d505cda49ff6c6b2fa23c3632');   // (a token is pulled in by the deposit helper)
+  if (PAY.id === 1) assert.equal(BigInt(dep.value), PAY.wei, 'exactly what was typed');
+  else assert.equal(await erc(TAC, USER), 2n * PAY.wei - PAY.wei, 'exactly the TAC typed left the wallet');
   assert.equal((await rpc('eth_getTransactionReceipt', [dep.hash])).status, '0x1', 'and the core took it');
   await until('its row', async () => /Waiting for the next Starfish block/.test(await txt(page, '#hop-rows')), 30_000, page);
   ok('deposit sent; the row is waiting for a block');
@@ -254,7 +271,7 @@ try {
   // a balance that happens to be there is not this deposit: nothing is called landed without the block's record
   await pause(35_000);
   assert.match(await txt(page, '#hop-rows'), /Waiting for the next Starfish block/);
-  await playLanding(page, { 1: String(BigInt(hop.lands) + 100_000_000n) });   // (another coin is held too: the hop must not draw on it)
+  await playLanding(page, { [PAY.id]: String(BigInt(hop.lands) + 100_000_000n) });   // (another coin is held too: the hop must not draw on it)
   await until('landed', async () => /Landed in your private balance/.test(await txt(page, '#hop-rows')), 240_000, page);
   ok('after a reload the row follows the deposit to landed');
   await shot(page, '3-landed');
@@ -266,14 +283,16 @@ try {
   await until('the press shows', async () => /Getting ready to send|Preparing the send|The relay swaps/.test(await txt(page, '#hop-rows')) && !(await page.locator('[data-hop-send]').count()), 15_000, page);   // (a quick send is already past the first of these)
   const exit = await until('the spend', async () => exits[0], 240_000, page);
   assert.match(page.asks.slice(asked)[0], /received as USDC[\s\S]*At least [\d,.]+ USDC/, 'asked with the floor');
-  const sendFee = BigInt(liveFee.assets.find((a) => a.asset === 1).fee);
+  const sendFee = BigInt(liveFee.assets.find((a) => a.asset === PAY.id).fee);
   assert.equal(exit.value, BigInt(hop.lands) - sendFee, 'it sends its own deposit less the fee to send, and no more');
   const job = await until('the relay holds it', async () => [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow), 60_000, page);
   const intent = job.intent, floor = BigInt(intent.minOuts[0]);
   assert.equal(String(intent.outTokens[0]).toLowerCase(), USDC);
   assert.equal(String(intent.to).toLowerCase(), TO, 'it pays the address typed');
   const had = await erc(USDC, intent.to);
-  await rpc('anvil_setBalance', [exit.escrow, '0x' + BigInt(intent.amount).toString(16)]);   // the block that lands the exit, played
+  assert.equal(exit.asset, PAY.id);
+  if (PAY.id === 2) await setTac(exit.escrow, intent.amount);
+  else await rpc('anvil_setBalance', [exit.escrow, '0x' + BigInt(intent.amount).toString(16)]);   // the block that lands the exit, played
   await until('done', async () => /Done\. [\d.]+ USDC went to/.test(await txt(page, '#hop-rows')), 420_000, page);
   const got = await erc(USDC, intent.to) - had;
   assert.ok(got >= floor, `at least the floor: ${got} vs ${floor}`);

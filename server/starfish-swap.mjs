@@ -53,10 +53,12 @@ export const SWAP_ROUTER02 = '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45';
 const ZERO = '0x' + '00'.repeat(20);
 // the coins a private swap moves, by the core's asset number, and the token each is on Ethereum (ETH: none)
 export const SWAP_TOKENS = Object.freeze({ 1: ZERO, 3: '0x6b175474e89094c44da98b954eedeac495271d0f', 4: '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' });
+// The coins that may leave for another token along a live route: TAC too, which is not swapped against the others here (it has no route of the relay's own).
+export const LIVE_TOKENS = Object.freeze({ ...SWAP_TOKENS, 2: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' });
 // Gas a run takes, by pair, measured on a fork with the wallet's own calldata (tests/starfish-swap-back-fork.mjs) and a fifth on top: the quote is sized by it.
 export const SWAP_GAS = Object.freeze({ '3>1': 480_000n, '4>1': 380_000n, '1>3': 440_000n, '1>4': 340_000n, '3>4': 520_000n, '4>3': 520_000n });
 export const SWAP_CARRIED = [
-  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[134]|swap\/0x[0-9a-f]{40})$/],
+  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[1-4]|swap\/0x[0-9a-f]{40})$/],
   ['POST', /^\/starfish-move\/swap(-arrive)?$/],
 ];
 const UNIT = 10n ** 10n;
@@ -168,7 +170,8 @@ export function parseIntent(x, live = {}) {
   const assetHex = String(x.asset || '').toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(assetHex)) throw bad();
   const asset = Number(BigInt(assetHex));
-  if (!Object.hasOwn(SWAP_TOKENS, asset)) throw bad('this relay runs swaps of ETH, DAI and wstETH only');
+  const liveCall = !!live.helper && String(x.calls?.[0]?.target || '').toLowerCase() === live.helper;
+  if (!Object.hasOwn(liveCall ? LIVE_TOKENS : SWAP_TOKENS, asset)) throw bad('this relay runs swaps of ETH, DAI and wstETH only');
   const i = { asset: assetHex, amount: num(x.amount), bounty: num(x.bounty), to: addr(x.to), refund: addr(x.refund), deadline: num(x.deadline, 64), nonce: num(x.nonce), canceller: addr(x.canceller ?? ZERO) };
   if (i.amount === 0n || i.bounty === 0n || i.bounty >= i.amount) throw bad();
   if (i.refund === ZERO || i.to === ZERO) throw bad();
@@ -188,7 +191,7 @@ export function parseIntent(x, live = {}) {
 /// goes back to if it never runs.
 function parseLive(x, i, asset, c, data, { addr, num, bad, live }) {
   if (x.outTokens.length !== 1 || x.minOuts.length !== 1 || i.to !== i.refund || i.to === live.helper) throw bad();
-  const out = addr(x.outTokens[0]), floor = num(x.minOuts[0]), token = SWAP_TOKENS[asset], amountIn = i.amount - i.bounty;
+  const out = addr(x.outTokens[0]), floor = num(x.minOuts[0]), token = LIVE_TOKENS[asset], amountIn = i.amount - i.bounty;
   if (floor === 0n || out === token) throw bad();
   // the helper's one call: `swap(runner)`, carrying all of the exit but the bounty (a token is approved to it, never pushed)
   if (data !== `0x${SEL.liveSwap}${addrWord(live.relay)}`) throw bad('the swap’s call is not one this relay chooses the route of');
@@ -328,7 +331,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   // what the escrow holds of the exit's coin and what the core has credited it: a run and a return both collect the credit first
   const funds = async (asset, escrow) => {
     const [held, owed] = await Promise.all([
-      asset === 1 ? own.rpc('eth_getBalance', [escrow, 'latest']).then((x) => BigInt(x)) : own.call(SWAP_TOKENS[asset], `0x${SEL.balanceOf}${addrWord(escrow)}`).then(asWord),
+      asset === 1 ? own.rpc('eth_getBalance', [escrow, 'latest']).then((x) => BigInt(x)) : own.call(LIVE_TOKENS[asset], `0x${SEL.balanceOf}${addrWord(escrow)}`).then(asWord),
       own.call(CORE, `0x${SEL.owed}${word(asset)}${addrWord(escrow)}`).then(asWord),
     ]);
     return held + owed;
@@ -338,7 +341,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   const quotes = new Map();
   async function quote(from, to) {
     const any = to === 'any', key = `${from}>${to}`;
-    if (any ? !helper || !Object.hasOwn(SWAP_TOKENS, from) : !Object.hasOwn(SWAP_GAS, key)) throw new Refusal(400, 'this relay does not run that swap');
+    if (any ? !helper || !Object.hasOwn(LIVE_TOKENS, from) : !Object.hasOwn(SWAP_GAS, key)) throw new Refusal(400, 'this relay does not run that swap');
     let q = quotes.get(key);
     if (!q || now() - q.at > QUOTE_MS) {
       q = { at: now(), p: (async () => {
@@ -450,7 +453,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one today: its owner can, from the page');
     // one first handed over at or after its deadline (never by the page, which hands a swap over as it makes it) takes no more than half the day's returns
     if (freeSent >= (job.late ? MAX_FREE / 2 : MAX_FREE)) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
-    const data = `0x${SEL.refund}${word(64)}${addrWord(SWAP_TOKENS[asset])}${encodeIntent(i)}`;
+    const data = `0x${SEL.refund}${word(64)}${addrWord(LIVE_TOKENS[asset])}${encodeIntent(i)}`;
     let est;
     try { est = BigInt(await simulate(data, live)); }
     catch (e) { if (!e?.revert) throw e; return stays(job, 'Ethereum would not return it just now'); }
@@ -835,7 +838,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       if (method === 'GET') {
         const q = /^\/starfish-move\/swap-quote-([134])-([134])$/.exec(path);
         if (q) return json(nodeRes, 200, await quote(Number(q[1]), Number(q[2])));
-        const any = /^\/starfish-move\/swap-quote-any-([134])$/.exec(path);
+        const any = /^\/starfish-move\/swap-quote-any-([1-4])$/.exec(path);
         if (any) return json(nodeRes, 200, await quote(Number(any[1]), 'any'));
         await load();
         const j = jobs.get(path.slice('/starfish-move/swap/'.length));

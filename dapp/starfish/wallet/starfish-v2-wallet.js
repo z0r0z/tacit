@@ -3503,12 +3503,32 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
 // wallet's own endpoints, so it does not rest on the relay's word; a token those pools do not price is refused.
 const ANY_SLIP_BPS = 300n;
 const ANY_FEES = Object.freeze([100n, 500n, 3000n, 10000n]);
-const ANY_TO_WETH = Object.freeze({ 1: [WETH_TOKEN], 3: [DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN], 4: [WSTETH_TOKEN, 100n, WETH_TOKEN] });
+const ANY_TO_WETH = Object.freeze({ 1: [WETH_TOKEN], 2: [WETH_TOKEN], 3: [DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN], 4: [WSTETH_TOKEN, 100n, WETH_TOKEN] });
+// TAC has no Uniswap v3 market: what it buys of ETH is read from the one TAC/ETH band of the Precision pool the app pins (two endpoints agreeing), and the ETH is
+// priced on to the token from there. The route the relay runs may be any that pays at least the floor.
+const ANY_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+const PRECISION_LENS = '0x000000bad3a2fa57ed74fa06000573ccddf6b7fb', PRECISION_TAC_POOL = '0x0155358241411db868ba714ae7c83a27087e3d6e';
+const QUOTE_BEST_SEL = '2adaa389', TOKEN_OF_SEL = 'bae667bc';
+async function tacEthQuote(wei) {
+  // quoteBest(ETH, TAC, sender, tokenIn = TAC, amount, 0, scan): → (pool, amountOut, …)
+  const none = '0x' + '00'.repeat(20), data = `0x${QUOTE_BEST_SEL}${addr(none)}${addr(ANY_TAC)}${addr(none)}${addr(ANY_TAC)}${word(wei)}${word(0)}${word(128)}`;
+  const out = (x) => (typeof x === 'string' && x.length >= 130 && sameAddr(`0x${strip(x).slice(24, 64)}`, PRECISION_TAC_POOL) ? BigInt(`0x${strip(x).slice(64, 128)}`) : 0n);
+  if (typeof cfg.readEach !== 'function') return out(await read(PRECISION_LENS, data).catch(() => null));
+  const all = (await cfg.readEach(PRECISION_LENS, data)).map(out).filter((x) => x > 0n).sort((x, y) => (x < y ? -1 : 1));
+  if (quorumNeeded() === 1) return all[0] ?? 0n;
+  for (let i = 0; i + 1 < all.length; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) return all[i];   // (the lower of the two: the floor errs low)
+  return 0n;
+}
 const ANY_LIVE_SEL = '0x03438dd0';   // swap(address)
 const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const anyRoute = () => { const a = String(configuredContracts().liveRoute || '').toLowerCase(); return /^0x[0-9a-f]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? a : ''; };
 /// What `wei` of the withdrawn coin buys of `token` on Uniswap v3: the best of the routes through each fee tier. → bigint (the token's base units)
 async function anyOutQuote(asset, token, wei) {
+  if (Number(asset) === 2) {
+    const eth = await tacEthQuote(wei);
+    if (eth <= 0n || sameAddr(token, WETH_TOKEN)) return eth;
+    wei = eth;
+  }
   const head = ANY_TO_WETH[Number(asset)], paths = [];
   for (const f of ANY_FEES) paths.push(uniPath(...head, f, token));
   if (Number(asset) === 3) for (const f of [100n, 500n]) paths.push(uniPath(DAI_TOKEN, f, token), uniPath(DAI_TOKEN, 100n, USDC_TOKEN, f, token));
@@ -3526,7 +3546,7 @@ export async function anyOutCheck(asset, token, wei) {
 async function exitToAny(wallet, asset, amount, out, to, options = {}) {
   asset = Number(asset);
   const helper = anyRoute(), relay = String(options.keeper?.relay || '').toLowerCase(), bounty = BigInt(options.keeper?.bounty ?? 0), token = String(out?.token || '').toLowerCase();
-  const source = { 1: null, 3: DAI_TOKEN, 4: WSTETH_TOKEN }[asset];
+  const source = { 1: null, 2: ANY_TAC, 3: DAI_TOKEN, 4: WSTETH_TOKEN }[asset];
   if (!helper || source === undefined) throw new Error('That swap cannot be made here yet. Nothing was sent.');
   if (!/^0x[0-9a-f]{40}$/.test(token) || /^0x0{40}$/.test(token) || (source && sameAddr(token, source)) || sameAddr(token, helper)) throw new Error('That token cannot be received here. Nothing was sent.');
   if (!/^0x[0-9a-f]{40}$/.test(relay) || bounty <= 0n) throw new Error('The relay\'s terms for the swap could not be read. Nothing was sent.');
@@ -3538,6 +3558,8 @@ async function exitToAny(wallet, asset, amount, out, to, options = {}) {
   if (/^0x0{40}$/i.test(to) || sameAddr(to, helper)) throw new Error('Nothing sent to that address can be taken out. Nothing was sent.');
   checkTypedAddress(to);
   await assertPayable(to);
+  // (the chain may one day pay TAC as another token: the pool priced above is the old one's, so no swap is made of it then)
+  if (asset === 2 && !sameAddr(`0x${(await readWordQuorum(V2_CONTRACTS.chain, `${TOKEN_OF_SEL}${assetWord(2n)}`)).slice(24)}`, ANY_TAC)) throw new Error('TAC cannot be swapped to another token here any more. Nothing was sent.');
   const symbol = String(out.symbol || 'token').slice(0, 12), decimals = Number(out.decimals);
   const meta = { token, symbol, decimals, relay };
   return exitAndCall(wallet, asset, amount, {

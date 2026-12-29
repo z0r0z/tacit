@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -1086,6 +1086,19 @@ await check('its quote names the helper, and switched off it is not ready and ta
   const off = w.desk({ env: { ...liveEnv, STARFISH_LIVE_SWAPS: '0' }, routes: quoting([]) });
   assert.equal((await off.quote(3, 'any')).ready, false);
   await refuses(off.submit({ intent: liveIntent(w) }, 'a'), 503);
+});
+
+await check('TAC leaves along a live route, and in no other shape', async () => {
+  const live = { helper: HELPER, relay: RELAY }, TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', two = '0x' + word(2);
+  assert.equal(LIVE_TOKENS[2], TAC);
+  assert.equal(SWAP_TOKENS[2], undefined);
+  const call = { target: HELPER, value: '0', token: TAC, amount: String(AMOUNT - BOUNTY), push: false, data: `0x${SEL.liveSwap}${word(RELAY)}` };
+  const i = parseIntent(liveIntent(world(), { asset: two, calls: [call] }), live);
+  assert.equal(i.live.tokenIn, TAC);
+  assert.throws(() => parseIntent(intent(world(), { asset: two }), live), (e) => e instanceof Refusal && e.status === 400, 'not as a swap between coins');
+  assert.throws(() => parseIntent(liveIntent(world(), { asset: two }), live), (e) => e instanceof Refusal && e.status === 400, 'not carrying another coin');
+  const d = world().desk({ env: liveEnv, routes: quoting([]) });
+  await refuses(d.quote(2, 1), 400);
 });
 
 await check('the call it sends is execute(intent, target, spender, data)', async () => {
