@@ -880,7 +880,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // a fixed, known-good card from each collection the page draws itself, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned
   // from the shelf (which may have none of a kind for sale right now) and never fetched
-  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n] };
+  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 69n] };
   const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
   // Every other chip's picture is small flat SVG written into the page: nothing is fetched and nothing is read from the chain for a 20 px circle. Each is a crop of one
   // of the collection's own cards, traced to one path per colour (habit #5, FACE #1, Normie #1, Milady #1, AEON #380). The name services and the vanity addresses draw only
