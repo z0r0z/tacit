@@ -119,7 +119,7 @@ function swapPart(a0, b0, rIn, rOut, cIn, cOut, fee) {
   const g = PIPS - fee, m = (cOut * (a0 + rIn)) / d, k = PIPS * cIn + g * (m - x);
   return min((sqrt(k * k + 4n * PIPS * g * x * cIn) - k) / (2n * g), a0);
 }
-// adding `shares` and `tac`: { lp, back: what comes back of each, value: what is there after the swap inside, in TAC at the price before, move: how far the price goes }
+// adding `shares` and `tac`: { lp, back: what comes back of each, value: in TAC at the price before, what it is worth once the price is back there, move: how far the price goes }
 export function quoteAdd(p, shares, tac) {
   if (!p || shares + tac === 0n) return null;
   const v0 = (p.supply * E18) / p.hi, v1 = (p.supply * p.lo) / E18, S = p.first ? [p.r0, p.r0 + v0] : [p.r1, p.r1 + v1], Q = p.first ? [p.r1, p.r1 + v1] : [p.r0, p.r0 + v0];
@@ -128,8 +128,10 @@ export function quoteAdd(p, shares, tac) {
   else { const x = swapPart(q, s, Q[0], S[0], Q[1], S[1], p.fee), r = buyShares(p, x); if (r) { q -= x; s += r.out; now = r.next; } }
   const [rs, rq] = now.first ? [now.r0, now.r1] : [now.r1, now.r0], lp = min((s * now.supply) / rs, (q * now.supply) / rq);
   if (lp === 0n) return null;
-  const at = priceOf(p), after = priceOf(now);
-  return { lp, back: { shares: s - up(lp * rs, now.supply), tac: q - up(lp * rq, now.supply) }, value: worth(p, s, q), move: Number(((after - at) * 1000000n) / at) / 1e6 };
+  const at = priceOf(p), usedS = up(lp * rs, now.supply), usedQ = up(lp * rq, now.supply), back = { shares: s - usedS, tac: q - usedQ };
+  // (trading brings the price back to where it was, and what the pool then holds is 2 * sqrt(reserves multiplied * price): what that takes is a cost of adding one side alone, like the fee)
+  const value = (2n * sqrt((((rs + usedS) * at) / E18) * (rq + usedQ)) * lp) / (now.supply + lp) + worth(p, back.shares, back.tac);
+  return { lp, back, value, move: Number(((priceOf(now) - at) * 1000000n) / at) / 1e6 };
 }
 // what `lp` takes out, on the side asked for: { shares, tac }
 export function quoteRemove(p, lp, side = SIDE.both) {
