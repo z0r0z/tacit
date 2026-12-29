@@ -1225,7 +1225,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function drawVaults(el) {
     readPrices();
-    put(el, `<p class="hint">Put an NFT in and get a token for it, trade that token in a pool, or take any NFT out.</p><ul class="vl-grid">${VAULT_KINDS.map((k) => { const v = C.vaults?.[k], usd = vaultUsd(v); return `<li><button type="button" class="vl-card" data-kind="${k}" data-to="vault">${chipThumb(k)}<b>${esc(vaultName(k))}</b><span class="vl-price">${vaultPrice(v)}</span><small>${v ? `${usd ? `${esc(usd)} · ` : ''}${v.held.toLocaleString('en-US')} in the vault` : 'Reading…'}</small></button></li>`; }).join('')}</ul>`);
+    put(el, `<p class="hint">Put an NFT in and get a token for it, trade that token in a pool, or take any NFT out.</p><ul class="vl-grid">${VAULT_KINDS.map((k) => { const v = C.vaults?.[k], usd = vaultUsd(v); return `<li><button type="button" class="vl-card" data-kind="${k}" data-to="vault">${chipThumb(k)}<b>${esc(vaultName(k))}</b><span class="vl-price">${vaultPrice(v)}</span><small>${v ? `${usd ? `${esc(usd)} · ` : ''}${v.held.toLocaleString('en-US')} in the vault` : 'Reading…'}</small></button></li>`; }).join('')}<li><div class="vl-card off">${chipThumb('normies')}<b>${esc(vaultName('normies'))}</b><span class="vl-price">Not open yet</span><small>Waiting on the Normies owner to allow it</small></div></li></ul>`);
   }
   function drawVault(el, force) {
     if (!VM) { vault(); put(el, '<p class="hint" role="status">Opening the vault…</p>'); return; }
