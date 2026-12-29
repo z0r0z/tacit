@@ -68,6 +68,25 @@ export function pickPool(pools, named = [], deep = DEEP) {      // (a collection
 // the pool besides that one in which this wallet has a share (`mine`), if any: whatever the page trades in, what someone put in can be taken out here
 export const otherPool = (pools, main) => deepest(pools.filter((p) => p && p.mine > 0n && !same(p.address, main?.address)));
 
+// Every vault at once, for the shelf: what each holds and what one of its NFTs costs in TAC at the pool its own page trades in (null while it has none).
+export async function readVaults(many) {
+  const kinds = Object.keys(VAULTS), first = (v) => BigInt(v) < BigInt(TAC);
+  const got = await many(kinds.flatMap((k) => { const v = VAULTS[k].vault; return [...vaultCalls(v), { to: POOLS, data: first(v) ? pairData(v, TAC) : pairData(TAC, v) }, { to: LISTER, data: routeData(v) }]; }));
+  const found = kinds.map((k, i) => {
+    const [supply, held, list, route] = got.slice(4 * i, 4 * i + 4), named = [same(addressAt(route, 1), TAC_ETH) ? addressAt(route) : null, VAULTS[k].pool].filter(Boolean), at = addressesIn(list);
+    for (const x of named) if (!at.some((p) => same(p, x))) at.push(x);
+    return { k, named, at, vault: { supply: num(supply), held: num(held) }, ok: list !== null };
+  });
+  const out = await many(found.flatMap((f) => f.at.flatMap(poolCalls)));
+  let i = 0;
+  return Object.fromEntries(found.map((f) => {
+    const pools = f.at.map((p) => poolFrom(p, first(VAULTS[f.k].vault), out.slice(i, (i += 8))));
+    if (!f.ok || f.vault.supply === null || f.vault.held === null) return [f.k, null];
+    const pool = pickPool(pools, f.named, VAULTS[f.k].deep), { supply, held } = f.vault;
+    return [f.k, { held: Number(held), price: pool ? (priceOf(pool) * (supply && held ? sharesFor(f.vault, 1) : E18)) / E18 : null }];
+  }));
+}
+
 // ── the vault's shares ──
 const up = (x, y) => (x + y - 1n) / y, min = (x, y) => (x < y ? x : y);
 export function sqrt(n) { if (n < 2n) return n; let x = 1n << BigInt((n.toString(2).length + 1) >> 1); for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; } }

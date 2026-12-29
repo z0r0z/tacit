@@ -206,7 +206,7 @@ export function barsOf(points, key = 'volTac', max = 40) {
 }
 
 // ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page), `#zombi/all` (every card of the collection, not only those for sale) ──
-export const PANES = ['items', 'book', 'activity', 'vault', 'yours'];
+export const PANES = ['items', 'book', 'activity', 'vault', 'yours'];                      // (and `#vaults`, the page of every vault)
 export const VAULT_KINDS = ['habit', 'zombi', 'milady', 'aeon', 'zorgz'];                  // the collections with a vault (shop/vault-core.js VAULTS): only these have that view
 // `#habit/vault/add/nuns/10`: the vault on its way into the pool, with what goes in and how much of it filled in. Only a form is filled: nothing in an address can send anything.
 const ADDED = { eth: 'eth', tac: 'tac', vhabit: 'token', token: 'token', nuns: 'nft', nfts: 'nft' };
@@ -217,14 +217,14 @@ function askOf([what, add, n]) {
 }
 export function routeOf(hash, kinds) {
   const parts = String(hash || '').replace(/^#/, '').split('/').map((s) => { try { return decodeURIComponent(s); } catch { return ''; } }), out = { kind: 'all', pane: 'items', id: null, whole: false };
-  if (parts[0] === 'yours') return { ...out, pane: 'yours' };
+  if (parts[0] === 'yours' || parts[0] === 'vaults') return { ...out, pane: parts[0] };
   if (kinds.includes(parts[0])) out.kind = parts[0]; else if (parts[0] && parts[0] !== 'cards') return out;
   if (PANES.includes(parts[1]) && (parts[1] !== 'vault' || VAULT_KINDS.includes(out.kind))) { out.pane = parts[1]; const ask = out.pane === 'vault' && askOf(parts.slice(2)); if (ask) out.ask = ask; } else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1]; else if (parts[1] === 'all' && out.kind !== 'all') out.whole = true;
   return out;
 }
 export function hashOf({ kind = 'all', pane = 'items', id = null, whole = false } = {}) {
   if (id !== null && kind !== 'all') return `#${kind}/${id}`;
-  if (pane === 'yours') return '#yours';
+  if (pane === 'yours' || pane === 'vaults') return `#${pane}`;
   if (kind === 'all') return pane === 'items' ? '' : `#all/${pane}`;
   if (whole && pane === 'items') return `#${kind}/all`;
   return pane === 'items' && kind !== 'vanity' ? `#${kind}` : `#${kind}/${pane}`;            // (#vanity alone is the shop's other tab, from before there were these)

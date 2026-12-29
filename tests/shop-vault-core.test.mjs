@@ -168,3 +168,27 @@ test('one Milady or one AEON is enough to open its pool; a cheap collection stil
   const thin = { address: '0x' + '4'.repeat(40), supply: 1n, r0: E, r1: 200n * E, plain: true, fee: 10000n };
   assert.equal(V.pickPool([thin]), null); assert.equal(V.pickPool([thin], [], V.VAULTS.milady.deep), thin);
 });
+
+test('the page of every vault has its own address, and the collection rail stays All', () => {
+  const kinds = ['all', ...VAULT_KINDS];
+  assert.equal(hashOf({ kind: 'all', pane: 'vaults' }), '#vaults');
+  assert.deepEqual(routeOf('#vaults', kinds), { kind: 'all', pane: 'vaults', id: null, whole: false });
+  assert.equal(routeOf('#zombi/vaults', kinds).pane, 'items');
+});
+
+test('every vault is read at once: its NFTs and the price of one at its pool, or none while it has no pool', async () => {
+  const word = (v) => BigInt(v).toString(16).padStart(64, '0'), list = (xs) => '0x' + word(32) + word(xs.length) + xs.map(word).join('');
+  const pool = V.VAULTS.habit.pool, E = 10n ** 18n;
+  const many = async (calls) => calls.map(({ to, data }) => {
+    const sel = data.slice(0, 10);
+    if (V.same(to, pool)) return '0x' + word(sel === '0x443cb4bc' ? 10n * E : sel === '0x5a76f25e' ? 1000n * E : sel === '0x18160ddd' ? E : sel === '0x5c5ac485' ? 1n : sel === '0x87e43840' ? 10n ** 40n : sel === '0xddca3f43' ? 10000n : 0n);
+    if (sel === '0x18160ddd') return '0x' + word(12n * E);
+    if (sel === '0xa285aed7') return '0x' + word(12n);
+    if (V.same(to, V.POOLS)) return list([]);
+    return '0x' + word(0n) + word(0n);
+  });
+  const got = await V.readVaults(many);
+  assert.deepEqual(Object.keys(got), VAULT_KINDS);
+  assert.equal(got.habit.held, 12); assert.equal(got.habit.price / E, 100n, '1,000 TAC against 10 shares: a hundred a nun');
+  assert.equal(got.milady.price, null);
+});

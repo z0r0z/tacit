@@ -54,9 +54,9 @@
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/shop/points-rules.js?cb=485c5864">
 <link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
-<link rel="modulepreload" href="/shop/market.js?cb=3c62f91a">
+<link rel="modulepreload" href="/shop/market.js?cb=5bc081b5">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=bd7a06c7">
+<link rel="modulepreload" href="/shop/book-core.js?cb=5f1cf603">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -261,6 +261,19 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kcs.kinds .kc { flex: none; min-height: 38px; padding: 4px 14px 4px 8px; font-size: 14px; } .kcs.kinds .kc[data-kind="all"] { padding-left: 14px; } .kcs .kc[data-zero] { opacity: .6; }
 .kcthumb { display: block; width: 22px; height: 22px; border-radius: 999px; overflow: hidden; flex: none; }
 .kcthumb > svg { display: block; width: 100%; height: 100%; }
+/* the vaults: their prices across the front of the shelf, and a card each on their own page */
+.cvaults { min-height: 58px; margin-top: 8px; } .cvaults[hidden] { display: none; }
+.vl-strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 4px; }
+.vl-strip::-webkit-scrollbar { display: none; }
+.vl-chip { flex: 0 0 auto; min-width: 190px; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 7px 14px 7px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.vl-chip .kcthumb { width: 34px; height: 34px; border-radius: 9px; } .vl-chip .kcthumb .art { border-radius: 9px; }
+.vl-chip span:not(.kcthumb) { display: grid; gap: 1px; } .vl-chip small { font-size: 12px; color: var(--mute); white-space: nowrap; } .vl-chip b { display: flex; align-items: center; gap: 5px; font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+.vl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.vl-card { display: grid; gap: 4px; width: 100%; padding: 10px 10px 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.vl-card .kcthumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; margin-bottom: 6px; } .vl-card .kcthumb .art { border-radius: 10px; }
+.vl-card b { font-size: 15px; } .vl-card .vl-price { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 600; } .vl-card small { font-size: 12.5px; color: var(--mute); }
+.vl-chip .tac, .vl-card .tac { flex: none; }
+@media (hover: hover) { .vl-chip:hover, .vl-card:hover { border-color: var(--hair-2); } }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; object-fit: cover; image-rendering: pixelated; }
 
 /* the figures over the shelf */
@@ -1067,6 +1080,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </details>
       <div class="crail"></div>
       <div class="chead"><div class="mk-host"><dl class="mk-stats"><div><dt>For sale</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 24 h</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 7 days</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>All time</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div></dl></div></div>
+      <div class="cvaults" hidden></div>
       <div class="cnav">
         <div class="panes" role="tablist" aria-label="View"><button type="button" role="tab" data-pane="items" aria-selected="true">Items</button><button type="button" role="tab" data-pane="book" aria-selected="false">Order book</button><button type="button" role="tab" data-pane="activity" aria-selected="false">Activity</button><button type="button" role="tab" data-pane="yours" aria-selected="false">Your NFTs</button></div>
         <div class="cnav-r"><label class="privsw" title="Purchases open on the ways that pay from a shielded balance"><input type="checkbox" role="switch" id="cpriv"><i aria-hidden="true"></i><span>Pay privately</span></label><button class="btn ghost" type="button" data-gomine="1">Sell an NFT</button></div>
@@ -1116,9 +1130,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=cfb75cb2">
-<link rel="modulepreload" href="/shop/vault.js?cb=a18a3c76">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=198f1de5">
+<link rel="modulepreload" href="/shop/book.js?cb=16d4a938">
+<link rel="modulepreload" href="/shop/vault.js?cb=2876c8e9">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=d581cff7">
 </template>
 <!-- warm:end -->
 </body>
