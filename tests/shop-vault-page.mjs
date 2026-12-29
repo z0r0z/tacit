@@ -190,6 +190,11 @@ const checks = {
     const c = makeChain(), p = await open(c, { connected: false }); await p.press('what-token'); assert.equal(await p.txt('.vt-end'), 'Connect a wallet'); await p.press('mode-pool'); assert.equal(await p.txt('.vt-end'), 'Connect a wallet'); await p.press('add-nft'); assert.equal(await p.txt('.vt-end'), 'Connect a wallet');
     await p.connect(); await p.is('Pick a nun to add', '#vt-go'); await p.go(); await p.is('#101', '.vt-end'); await p.press('add-tac'); await p.is('Name an amount.', '.vt-end'); assert.ok(await p.off()); assert.equal(p.sent.length, 0); await p.close();
   },
+  async 'once it says a send went through, a press is taken at once, however slow the node is to be read again'() {
+    const c = makeChain(), p = await open(c); await p.press('mode-sell'); await p.press('get-token'); await p.pick(101); await p.is('Put in 1 nun', '#vt-go'); let slow = false;
+    await p.ctx.route((u) => u.host !== 'localhost', async (r) => { if (slow) await wait(2500); await r.fallback(); }); await p.go(); await p.page.waitForFunction(() => /is in the vault/.test(document.querySelector('#cnote')?.innerText || ''), null, { polling: 5 }); slow = true;
+    await p.press('mode-pool'); await p.page.waitForTimeout(300); await pressed(p, 'mode-pool'); await p.page.waitForTimeout(3500); await pressed(p, 'mode-pool'); await p.close();
+  },
   async 'a link opens the pool form filled in: nuns with their TAC once the wallet is read, or one amount alone; it sends nothing itself, and a press is not overruled'() {
     const val = (p, k) => p.page.inputValue(`#vt-${k}`), c = makeChain(), p = await open(c, { at: '/add/nuns/3', connected: false }); await pressed(p, 'mode-pool'); await pressed(p, 'add-nft'); assert.equal(await val(p, 'tac'), ''); await p.is('Connect your wallet, and 3 nuns and the TAC to match are filled in.'); await p.connect();
     await p.is('#101, #102, #103', '.vt-end'); const S = c.S(), ids = [101n, 102n, 103n], tac = up4((V.sharesFor(S.vault, 3) * V.priceOf(S.pool)) / E); assert.equal(V.text(tac, 18).replace(/,/g, ''), await val(p, 'tac')); assert.equal(await val(p, 'count'), '3'); assert.doesNotMatch(await p.txt('.vt'), /Match it/); assert.equal(p.sent.length, 0);

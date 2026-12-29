@@ -354,7 +354,7 @@ export function makeVault(kind, K, D) {
       D.say(went ? `The ${one(ids.length)} went in, but the sale did not go through. You hold ${tok(went)} for ${ids.length === 1 ? 'it' : 'them'}: sell that here, or take ${ids.length === 1 ? 'a' : 'any'} ${one(ids.length)} back out.` : why, true);
       if (went) { V.picks.my.clear(); V.what = 'token'; V.amount = plain(went); }
     }
-    await read(true); C.busy = null; D.redraw(true);
+    C.busy = null; D.redraw(true); await read(true);      // (the page is free at once: every send reads the chain again before anything else)
   }
 
   // ── presses ──
