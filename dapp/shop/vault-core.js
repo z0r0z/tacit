@@ -3,8 +3,8 @@
 // `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
 export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' },
   zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', pool: '0x5fd60070d894f87e753bcf6b906f04c0f90d1fd9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
-  milady: { vault: '0x000000004F59A6066bfbbC262Bb0beDD2a0a58C8', symbol: 'vMIL', one: 'Milady', many: 'Miladys' },
-  aeon: { vault: '0x0000000071374BD6709d80C6c9ad1F7F6Fae2C5f', symbol: 'vAEON', one: 'AEON', many: 'AEONs', a: 'an' },
+  milady: { vault: '0x000000004F59A6066bfbbC262Bb0beDD2a0a58C8', symbol: 'vMIL', one: 'Milady', many: 'Miladys', deep: 100n * 10n ** 36n },
+  aeon: { vault: '0x0000000071374BD6709d80C6c9ad1F7F6Fae2C5f', symbol: 'vAEON', one: 'AEON', many: 'AEONs', a: 'an', deep: 100n * 10n ** 36n },
   zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
@@ -61,9 +61,9 @@ export const vaultCalls = (vault) => [{ to: vault, data: READ.supply }, { to: va
 // sell into it. How deep a pool is does not change with its price, so a trade never moves the page to another one. DEEP is about four NFTs and their TAC when each is worth a hundred.
 export const DEEP = 1600n * E18 * E18, depth = (p) => p.r0 * p.r1;
 const deepest = (pools) => pools.sort((x, y) => (depth(y) > depth(x) ? 1 : depth(y) < depth(x) ? -1 : 0))[0] || null;
-export function pickPool(pools, named = []) {
+export function pickPool(pools, named = [], deep = DEEP) {      // (a collection whose one NFT is worth far more than a hundred TAC sets `deep` lower: one NFT opens its pool)
   const open = pools.filter((p) => p && p.supply > 0n && p.r0 > 0n && p.r1 > 0n);
-  return named.map((a) => open.find((p) => same(p.address, a))).find(Boolean) || deepest(open.filter((p) => p.plain && p.fee <= 30000n && depth(p) >= DEEP));
+  return named.map((a) => open.find((p) => same(p.address, a))).find(Boolean) || deepest(open.filter((p) => p.plain && p.fee <= 30000n && depth(p) >= deep));
 }
 // the pool besides that one in which this wallet has a share (`mine`), if any: whatever the page trades in, what someone put in can be taken out here
 export const otherPool = (pools, main) => deepest(pools.filter((p) => p && p.mine > 0n && !same(p.address, main?.address)));
@@ -267,7 +267,7 @@ export function planOpen(S, me, { ids, price, deadline, name = VAULTS.habit }) {
   if (!ids.length) return fail(`Pick the ${name.many} to put in.`);
   if (ids.length > MOST) return fail(`Open it with up to ${MOST} ${name.many}, and add the rest after.`);
   if (!(price > 0n)) return fail(`Name the price of one ${name.one} in TAC.`);
-  const shares = sharesFor(S.vault, ids.length), tac = (shares * price) / E18, enough = (n) => { const x = sharesFor(S.vault, n); return x * ((x * price) / E18) >= DEEP; };
+  const shares = sharesFor(S.vault, ids.length), tac = (shares * price) / E18, enough = (n) => { const x = sharesFor(S.vault, n); return x * ((x * price) / E18) >= (name.deep || DEEP); };
   if (!enough(ids.length)) { let n = ids.length; while (n <= MOST && !enough(n)) n++; return fail(n > MOST ? 'At that price the pool would be too small to trade in.' : `At that price a pool needs ${n} ${name.many} to be worth trading in.`); }
   if (tac > me.tac) return { ...fail(`That needs ${text(tac)} TAC, and you hold ${text(me.tac)}.`), shares, tac };
   return { calls: [...allowNfts(S, me, 'seeder', name.many), ...allow(TAC, me.allow?.tacSeeder, SEEDER, tac, `let the pool helper use ${text(tac)} TAC`), { to: SEEDER, data: seedData({ nft: S.nft, ids, amount: tac, to: me.address, deadline }), value: 0n, what: 'open the pool' }], shares, tac };

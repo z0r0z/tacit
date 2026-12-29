@@ -160,3 +160,11 @@ test('the vault has an address of its own on the shop, for the collections that 
   for (const h of ['', 'nonsense', '10', 'sell/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#face/vault/add/nuns/3', kinds).ask, undefined);
   for (const { vault } of Object.values(V.VAULTS)) assert.match(vault, /^0x[0-9a-fA-F]{40}$/);
 });
+
+test('one Milady or one AEON is enough to open its pool; a cheap collection still needs more', () => {
+  const E = V.E18, S = { nft: '0x' + '1'.repeat(40), vault: { address: '0x' + '2'.repeat(40), supply: 0n, held: 0n }, pool: null }, me = { address: '0x' + '3'.repeat(40), tac: 10n ** 30n, allow: {}, nfts: {} };
+  for (const k of ['milady', 'aeon']) assert.ok(!V.planOpen(S, me, { ids: [1n], price: 1000n * E, deadline: 1n, name: V.VAULTS[k] }).error, k);
+  assert.match(V.planOpen(S, me, { ids: [1n], price: 1000n * E, deadline: 1n, name: V.VAULTS.habit }).error, /needs 2 nuns/);
+  const thin = { address: '0x' + '4'.repeat(40), supply: 1n, r0: E, r1: 200n * E, plain: true, fee: 10000n };
+  assert.equal(V.pickPool([thin]), null); assert.equal(V.pickPool([thin], [], V.VAULTS.milady.deep), thin);
+});
