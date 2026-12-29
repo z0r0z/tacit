@@ -207,7 +207,7 @@ export function barsOf(points, key = 'volTac', max = 40) {
 
 // ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page), `#zombi/all` (every card of the collection, not only those for sale) ──
 export const PANES = ['items', 'book', 'activity', 'vault', 'yours'];
-export const VAULT_KINDS = ['habit', 'zombi', 'zorgz'];                  // the collections with a vault (shop/vault-core.js VAULTS): only these have that view
+export const VAULT_KINDS = ['habit', 'zombi', 'milady', 'aeon', 'zorgz'];                  // the collections with a vault (shop/vault-core.js VAULTS): only these have that view
 // `#habit/vault/add/nuns/10`: the vault on its way into the pool, with what goes in and how much of it filled in. Only a form is filled: nothing in an address can send anything.
 const ADDED = { eth: 'eth', tac: 'tac', vhabit: 'token', token: 'token', nuns: 'nft', nfts: 'nft' };
 function askOf([what, add, n]) {

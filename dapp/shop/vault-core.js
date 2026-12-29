@@ -3,6 +3,8 @@
 // `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
 export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' },
   zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
+  milady: { vault: '0x000000004F59A6066bfbbC262Bb0beDD2a0a58C8', symbol: 'vMIL', one: 'Milady', many: 'Miladys' },
+  aeon: { vault: '0x0000000071374BD6709d80C6c9ad1F7F6Fae2C5f', symbol: 'vAEON', one: 'AEON', many: 'AEONs', a: 'an' },
   zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
@@ -171,7 +173,7 @@ const few = (p, need, name) => `The pool holds ${text(p.first ? p.r0 : p.r1)} ${
 // Take NFTs out of the vault. The wallet's own shares go first (`own`: use them); what is missing is bought in the pool with ETH or TAC, and what is bought over comes back as shares.
 export function planTake(S, me, { ids, pay = 'eth', own = true, slip = 10, deadline, seen, name = VAULTS.habit }) {
   const n = ids.length, cost = costOf(S.vault, n);
-  if (!n) return fail(`Pick a ${name.one}.`);
+  if (!n) return fail(`Pick ${name.a || 'a'} ${name.one}.`);
   if (n > MOST) return fail(`Take up to ${MOST} at a time.`);
   if (cost === null) return fail(`One ${name.one} always stays in the vault.`);
   const use = own ? min(me.shares, cost) : 0n, need = cost - use;
@@ -209,7 +211,7 @@ export function planBuyShares(S, me, { amount, pay = 'eth', slip = 10, deadline,
 // Put NFTs in for shares, and with `sell` trade those shares for TAC at once.
 export function planPut(S, me, { ids, sell = false, slip = 10, seen, name = VAULTS.habit }) {
   const n = ids.length;
-  if (!n) return fail(`Pick a ${name.one} of yours.`);
+  if (!n) return fail(`Pick ${name.a || 'a'} ${name.one} of yours.`);
   if (n > MOST) return fail(`Put in up to ${MOST} at a time.`);
   const shares = sharesFor(S.vault, n), calls = [...allowNfts(S, me, 'vault', name.many), { to: S.vault.address, data: depositData(ids, me.address), value: 0n, what: `put ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} in the vault` }];
   if (!sell) return { calls, shares, tac: 0n, lost: 0 };
