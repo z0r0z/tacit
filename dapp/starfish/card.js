@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7563257c'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=3959b7bf'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1002,7 +1002,17 @@ function swapsFetch() {
       let st = null;
       try { st = await w.intentStatus(r); } catch { /* unread: shown as waiting */ }
       if (st?.state === 'done') continue;
-      out.push({ escrow: r.escrow, note: r.note || 'Swap', live: !!r.live, sym: BigInt(r.intent.asset) === 4n ? 'wstETH' : BigInt(r.intent.asset) === 1n ? 'ETH' : 'DAI', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
+      // a swap the relay runs along a live route: it is asked how it stands, and given the swap again if it no longer holds it (nothing else would)
+      const live = !!r.live || String(r.intent.calls?.[0]?.target || '').toLowerCase() === String(V2_CONTRACTS.liveRoute || '-').toLowerCase();
+      let why = '';
+      if (live && st && st.state !== 'refundable') {
+        try {
+          const lib = await psLib(), got = await lib.swapAsk(r.escrow);
+          if (got === null && Date.now() / 1000 < Number(r.intent.deadline)) await lib.swapHand(r.intent);
+          else why = got?.why || '';
+        } catch { /* the relay is not answering: the row says what Ethereum says */ }
+      }
+      out.push({ escrow: r.escrow, note: r.note || 'Swap', live, why, sym: BigInt(r.intent.asset) === 4n ? 'wstETH' : BigInt(r.intent.asset) === 1n ? 'ETH' : 'DAI', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
     }
     if (w !== wallet()) return;
     const rank = (x) => (x.state === 'refundable' ? 0 : x.state === 'ready' ? 1 : 2);
@@ -1092,7 +1102,7 @@ function renderSwaps() {
     const row = document.createElement('div'), what = document.createElement('span');
     what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : 'waiting for its block to land'}`;
     row.append(what);
-    if (r.live && r.state !== 'refundable') what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? 'the relay is swapping it' : r.state === 'short' ? 'the relay is returning it' : 'on its way. You can close the page'}`;
+    if (r.live && r.state !== 'refundable') what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? r.why || 'the relay is swapping it' : r.state === 'short' ? 'the relay is returning it' : 'on its way. You can close the page'}`;
     if ((r.state === 'ready' && !r.live) || r.state === 'refundable') {
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.swap = r.escrow; b.dataset.act = r.state === 'ready' ? 'run' : 'refund';

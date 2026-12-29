@@ -3102,7 +3102,9 @@ async function importIntents(wallet, text) {
     const escrow = await escrowFor(intent).catch(() => '');
     if (!escrow || (r.escrow && String(r.escrow).toLowerCase() !== escrow)) continue;
     if (rows.some((x) => String(x.escrow).toLowerCase() === escrow)) continue;
-    rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup', ...(swapMetaOk(wallet, r.swap, intent) ? { swap: r.swap } : {}) }); added++;
+    // (a swap along a live route is run by the relay, never by the router's own `execute`: the row is told apart by the contract its call is made to)
+    const live = !!V2_CONTRACTS.liveRoute && sameAddr(intent.calls?.[0]?.target || '', V2_CONTRACTS.liveRoute) ? { live: { token: String(intent.outTokens[0]).toLowerCase(), floor: String(intent.minOuts[0]), relay: String(intent.canceller).toLowerCase() } } : {};
+    rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup', ...live, ...(swapMetaOk(wallet, r.swap, intent) ? { swap: r.swap } : {}) }); added++;
   }
   if (added && !intentsWrite(short, rows)) throw new Error('This browser could not keep the restored swaps. Your file is unchanged: try again.');
   return added;
