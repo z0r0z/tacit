@@ -35,7 +35,7 @@ async function wallet(a, S = null) {
 
 // The page, its every question answered by the fork (a shelf with nothing on it: old logs are not asked for), and a wallet that sends on it. `batch`: one that sends several calls together.
 async function open(a, { batch = false, width = 1280 } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errors = [], sent = [], W = { refuse: null, before: null, batch: null };
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errors = [], sent = [], asking = new Map(), W = { refuse: null, before: null, batch: null };
   page.setDefaultTimeout(20000); page.on('pageerror', (e) => errors.push(String(e)));
   const no = (m, code) => Object.assign(new Error(m), { code }), one = async (t) => { if (W.before) { const f = W.before; W.before = null; await f(); } if (W.refuse?.(t)) throw no('User rejected the request.', 4001); sent.push(t); return rpc('eth_sendTransaction', [{ from: a, to: t.to, data: t.data, value: t.value || '0x0', gas: '0xe4e1c0' }]); };
   await ctx.exposeFunction('__wallet', async (method, params) => {
@@ -56,7 +56,7 @@ async function open(a, { batch = false, width = 1280 } = {}) {
     try {
       if (url.host !== 'localhost') {
         let q = null; try { q = JSON.parse(req.postData() || 'null'); } catch { /* not a node's */ }
-        const r = async ({ id: i, method, params }) => { try { return { jsonrpc: '2.0', id: i, result: method === 'eth_getLogs' ? [] : await rpc(method, params) }; } catch (e) { return { jsonrpc: '2.0', id: i, error: { code: e.data ? 3 : -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } };
+        const r = async ({ id: i, method, params }) => { const k = {}; asking.set(k, { what: `${method} ${String(params?.[0]?.data || params?.[0] || '').slice(0, 10)}`, at: Date.now() }); try { return { jsonrpc: '2.0', id: i, result: method === 'eth_getLogs' ? [] : await rpc(method, params) }; } catch (e) { return { jsonrpc: '2.0', id: i, error: { code: e.data ? 3 : -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } finally { asking.delete(k); } };
         if (q && [q].flat()[0]?.method) return await route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? await Promise.all(q.map(r)) : await r(q)) });
         if (url.pathname === '/nft/holdings') return await route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: (await idsOf(url.searchParams.get('owner'))).map((i) => ({ collection: NFT, tokenId: String(i) })) }) });
         return await route.fulfill({ status: req.method() === 'OPTIONS' ? 204 : 404, headers });
@@ -68,10 +68,12 @@ async function open(a, { batch = false, width = 1280 } = {}) {
   await page.goto('http://localhost/shop/#habit/vault', { waitUntil: 'domcontentloaded' });
   const txt = async (s) => (await page.evaluate((x) => document.querySelector(x)?.innerText || '', s)).replace(/\s+/g, ' ').trim(), settle = () => page.waitForTimeout(120);
   const click = async (s) => { await page.click(s); await settle(); }, press = (...l) => l.reduce((p, x) => p.then(() => click(`#vt-${x}`)), Promise.resolve()), type = async (k, v) => { await page.fill(`#vt-${k}`, v); if (k === 'count') await page.press('#vt-count', 'Enter'); await settle(); };
+  // a fork fetches what it has not seen from a public node, slot by slot, so a wait here is long; one that runs out says what the page was showing, and which question was still open
+  const until = (f, what) => page.waitForFunction(f, null, { polling: 80, timeout: 60000 }).catch(async (e) => { throw new Error(`${what}: ${String(e.message).split('\n')[0]} The page says "${await txt('#cnote')}", its button "${await txt('#vt-go')}"; ${sent.length} sent; open: ${[...asking.values()].map((x) => `${x.what} ${((Date.now() - x.at) / 1000).toFixed(0)}s`).join(', ') || 'nothing'}`); });
   // the button pressed (and a loss it asks about, accepted), and what the page says when it is over
-  const go = async () => { if (await page.locator('#vt-ok').count() && !await page.isChecked('#vt-ok')) await click('#vt-ok'); await page.click('#vt-go'); await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, null, { polling: 80 }); await page.waitForTimeout(400); return txt('#cnote'); };
+  const go = async () => { if (await page.locator('#vt-ok').count() && !await page.isChecked('#vt-ok')) await click('#vt-ok'); await page.click('#vt-go'); await until(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, 'pressed'); await page.waitForTimeout(400); return txt('#cnote'); };
   await page.waitForSelector('.vt .seg'); await page.click('#vt-go'); const pick = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([pick.waitFor().then(() => pick.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'))]).catch(() => {});
-  await page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'));
+  await until(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), 'connecting');
   return { page, sent, W, txt, click, press, type, go, pick: (n) => click(`[data-vt-id="${n}"]`), sum: () => txt('.vt-end'), close: async () => { ok('no page errors', !errors.length, errors.join(' ')); await ctx.close(); } };
 }
 // a pool of `nuns` at 96.5 TAC, opened with the page's own plan, and a wallet to act in it
