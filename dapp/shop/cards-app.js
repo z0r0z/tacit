@@ -1024,7 +1024,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const mine = W.account && Array.isArray(C.mine) ? C.mine.length : null;
     const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${c === null ? '' : ` <small>${Number(c).toLocaleString('en-US')}</small>`}</button>`;
     put(part('cnav').querySelector('.panes'), tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + (VAULT_KINDS.includes(C.kind) ? tab('vault', 'Vault', null) : '') + tab('yours', 'Your NFTs', mine));
-    const sw = $('#cpriv'); if (sw && sw.checked !== C.priv) sw.checked = C.priv;
+    const sw = $('#cpriv'); if (sw) { if (sw.checked !== C.priv) sw.checked = C.priv; sw.closest('.privsw').hidden = C.pane === 'vault'; }       // (nothing on the vault view is paid from a shielded balance)
     const tools = part('ctools'), k = picked(), b = $('#cfbtn');
     tools.hidden = C.pane !== 'items';
     if (b) { b.setAttribute('aria-expanded', String(C.filt)); const had = b.querySelector('small'); if (k && !had) b.append(Object.assign(document.createElement('small'), { textContent: k })); else if (had) { if (k) had.textContent = k; else had.remove(); } }
@@ -1191,7 +1191,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=d9fd9643').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=e6fb9121').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again

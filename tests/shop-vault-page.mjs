@@ -12,7 +12,7 @@ import { MULTICALL3 } from '../dapp/trade/batch.js';
 const E = V.E18, live = JSON.parse(readFileSync(new URL('./fixtures/shop-vault-2026-12-29.json', import.meta.url), 'utf8'), (k, v) => (typeof v === 'string' && /^-?\d+$/.test(v) ? BigInt(v) : v));
 const base = live.done.find((d) => d.what === 'take one with ETH').S, VAULT = base.vault.address, POOL = base.pool.address, ME = '0x1111111111111111111111111111111111111111', OTHER = '0x' + '7'.repeat(40), GONE = '0x' + '9'.repeat(40);
 const w32 = (n) => BigInt(n).toString(16).padStart(64, '0'), hex = (n) => '0x' + BigInt(n).toString(16), lower = (s) => String(s).toLowerCase(), sel = (d) => d.slice(0, 10), words = (d) => (d.slice(10).match(/.{64}/g) || []).map((x) => BigInt('0x' + x));
-const deep = (x) => structuredClone(x), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const up4 = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n, deep = (x) => structuredClone(x), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The chain: the vault, its pools, the TAC/ETH pool, who holds each nun, and one wallet's balances and permissions. What it does not know reverts.
 function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 105, 106, 107, 108], pools = [deep(base.pool)], supply = base.vault.supply, count = base.vault.held } = {}) {
@@ -109,8 +109,8 @@ function sentIs(got, plan, last) {
 }
 const checks = {
   async 'a visitor sees what one costs and what one sells for, and is asked for nothing'() {
-    const c = makeChain(), p = await open(c, { connected: false }); await p.is('In the vault'); const st = await p.txt('.vt-stats'), S = c.S(), buy = V.planTake(S, { ...c.me(), shares: 0n }, { ids: [1n], pay: 'eth', slip: 0, deadline: 0n }), sell = V.planPut(S, c.me(), { ids: [1n], sell: true, slip: 0 });
-    assert.ok(st.includes(V.text(buy.eth, 5)) && st.includes(V.text(sell.tac, 1)), st); assert.equal(await p.page.getAttribute('#vt-mode-buy', 'aria-pressed'), 'true');
+    const c = makeChain(), p = await open(c, { connected: false }); await p.is('In the vault'); assert.equal(await p.page.isVisible('.privsw'), false, 'nothing here is paid privately'); const st = await p.txt('.vt-stats'), S = c.S(), buy = V.planTake(S, { ...c.me(), shares: 0n }, { ids: [1n], pay: 'eth', slip: 0, deadline: 0n }), sell = V.planPut(S, c.me(), { ids: [1n], sell: true, slip: 0 });
+    const near = (v, dp) => V.text(v + 5n * 10n ** BigInt(17 - dp), dp); assert.ok(st.includes(near(buy.eth, 5)) && st.includes(near(sell.tac, 1)) && st.includes(near(V.priceOf(S.pool), 1)), st); assert.equal(await p.page.getAttribute('#vt-mode-buy', 'aria-pressed'), 'true');
     await p.pick(33); await p.is('You pay'); assert.match(await p.txt('.vt-end'), /You get #33/); assert.match(await p.txt('#vt-go'), /Connect a wallet/); await p.press('mode-sell'); await p.is('Your nuns show here.'); assert.doesNotMatch(await p.txt('.vt-end'), /Pick a nun/); assert.equal(p.sent.length, 0); await p.close();
   },
   async 'buying one with ETH is one transaction, priced as shown, and it is yours after'() {
@@ -129,7 +129,7 @@ const checks = {
   async 'the pool: an amount that cannot be read is said, one side alone costs and is asked about, too much is not offered, both sides go in'() {
     const c = makeChain(), p = await open(c); await p.press('mode-pool'); await p.page.click('[data-vt-step="1"]'); await p.is('Add to the pool'); await p.type('tac', '1,000'); assert.match(await p.txt('.vt-end'), /That amount cannot be read/); assert.ok(await p.off());
     await p.type('tac', ''); await p.page.fill('#vt-count', '8'); await p.page.press('#vt-count', 'Enter'); await p.is('Moves the price'); assert.match(await p.txt('.vt-end'), /pool fee and price move/); await p.page.click('.vt-top .hint [data-vt-fill="tac"]'); await p.page.waitForTimeout(80);
-    const S = c.S(), ids = [101, 102, 103, 104, 105, 106, 107, 108].map(BigInt), tac = (V.sharesFor(S.vault, 8) * V.priceOf(S.pool)) / E, plan = V.planAdd(S, c.me(), { ids, tac, slip: 10, deadline: 0n }); assert.doesNotMatch(await p.txt('.vt-end'), /Moves the price/); await p.go(); assert.match(await p.note(), /^Added\. Your part of the fees starts now\./); sentIs(p.sent, plan, 9); await p.close();
+    const S = c.S(), ids = [101, 102, 103, 104, 105, 106, 107, 108].map(BigInt), tac = up4((V.sharesFor(S.vault, 8) * V.priceOf(S.pool)) / E), plan = V.planAdd(S, c.me(), { ids, tac, slip: 10, deadline: 0n }); assert.doesNotMatch(await p.txt('.vt-end'), /Moves the price/); await p.go(); assert.match(await p.note(), /^Added\. Your part of the fees starts now\./); sentIs(p.sent, plan, 9); await p.close();
     // from one field to the next without a press, as with Tab or a phone's own arrow: what is typed there is kept, and goes in
     { const f = makeChain(), r = await open(f); await r.press('mode-pool'); await r.page.click('#vt-tac'); await r.page.keyboard.type('250'); await r.page.keyboard.press('Tab'); await r.page.waitForTimeout(120); if (await r.page.evaluate(() => document.activeElement?.id) !== 'vt-eth') await r.page.keyboard.press('Tab'); await r.page.keyboard.type('0.2'); await r.is('Your part of the pool'); await r.page.waitForTimeout(80);
       const plan2 = V.planAdd(f.S(), f.me(), { tac: 250n * E, eth: E / 5n, slip: 10, deadline: 0n }); await r.go(); assert.match(await r.note(), /^Added\./); sentIs(r.sent, plan2, 9); assert.equal(BigInt(r.sent.at(-1).value), E / 5n); await r.close(); }

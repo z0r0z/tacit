@@ -49,6 +49,7 @@ const SKIP = new Map(Object.entries({
   'tests/shop-offers-flow.mjs': SERVED,
   'tests/shop-offers-page.mjs': SERVED,
   'tests/shop-page.mjs': FORK,
+  'tests/shop-vault-fork.mjs': FORK,
   'tests/shop-zap-page.mjs': FORK,
   'tests/spx-page.mjs': LIVE,
   'tests/starfish-gift-stack.browser.mjs': 'takes PLAYWRIGHT as a folder and compiles contracts',

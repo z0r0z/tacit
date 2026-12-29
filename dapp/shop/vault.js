@@ -89,6 +89,7 @@ export function makeVault(kind, K, D) {
 
   // ── words ──
   const worth = (v, cur) => { const u = v > 0n && D.usd(v, cur); return u ? ` <em>${esc(u)}</em>` : ''; };
+  const nearest = (v, dp) => v + 5n * 10n ** BigInt(17 - dp);       // (a price is rounded to the nearest; text() cuts, as for an amount someone is to get)
   const inTac = (v, dp = null) => `${D.marks.tac}${text(v, dp)} TAC`, inEth = (v) => `${D.marks.eth}${text(v, v >= E18 ? 4 : 5)} ETH`, tok = (v, dp = null) => `${text(v, dp)} ${name.symbol}`;
   const rows = (l) => `<dl class="vt-kv">${l.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   // the picked ones by name, each the way to its own page
@@ -125,6 +126,7 @@ export function makeVault(kind, K, D) {
   const part = (label, html) => `<div class="fld"><p class="sf-label">${label}</p>${html}</div>`;
   const field = (key, label, mark, sym, all = null) => `<div class="fld"><p class="sf-label">${label}${all ? `<button class="linkbtn" type="button" id="vt-all-${key}" data-vt-fill="${key}" data-v="${all[0]}">${all[1]}</button>` : ''}</p><label class="pricein">${mark ? `<span class="pfx">${mark}</span>` : ''}<input id="vt-${key}" data-vt-in="${key}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${esc(V[key])}"><span class="sfx">${sym}</span></label></div>`;
   const tick = (key, words, cls = '') => `<label class="vt-chk ${cls}"><input type="checkbox" id="vt-${key}" data-vt-chk="${key}" ${V[key] ? 'checked' : ''}><span>${words}</span></label>`;
+  const tidy = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n;       // up to four decimals: what is over comes back
   const plain = (v) => text(v, 18).replace(/,/g, ''), have = (v, sym, spare = 0n) => (V.me && v > spare ? [plain(v - spare), `You have ${text(v)} ${sym}`] : null);
   function form() {
     const S = V.S, m = me(), out = [], T = D.marks.tac, E = D.marks.eth, both = [['nft', Many], ['token', name.symbol]];
@@ -144,7 +146,7 @@ export function makeVault(kind, K, D) {
       if (leaving()) out.push(part('How much', seg('pc', 'How much', [25, 50, 75, 100].map((x) => [x, `${x}%`]))), part('As', seg('side', 'What you get', [['both', 'Both'], ['tac', `${T}TAC`], ['token', name.symbol]])), V.side === 'tac' ? '' : tick('nfts', `Turn the ${name.symbol} into ${name.many}`));
       else if (!S.pool) out.push(`<p class="hint">There is no pool yet. Whoever opens it sets the price, and pays for it if that is off: the first to trade takes the difference.</p>`, field('price', `Price of one ${name.one}`, T, 'TAC'));
       else {
-        const n = picked().length, beside = (((n ? sharesFor(S.vault, n) : 0n) + amount('shares')) * priceOf(S.pool)) / E18;
+        const n = picked().length, beside = tidy((((n ? sharesFor(S.vault, n) : 0n) + amount('shares')) * priceOf(S.pool)) / E18);
         out.push(field('tac', 'TAC', T, 'TAC', have(m.tac, 'TAC')), beside > 0n && amount('tac') !== beside && !V.eth ? `<p class="hint">${text(beside)} TAC beside ${n ? `${n} ${one(n)}` : 'that'} leaves the price where it is. <button class="linkbtn" type="button" id="vt-beside" data-vt-fill="tac" data-v="${plain(beside)}">Use it</button></p>` : '',
           field('eth', 'ETH, bought into TAC', E, 'ETH', have(m.eth, 'ETH', GAS)), m.shares > 0n ? field('shares', name.symbol, '', name.symbol, have(m.shares, name.symbol)) : '');
       }
@@ -156,9 +158,9 @@ export function makeVault(kind, K, D) {
     if (!S.pool && S.vault.held === 0n) return '';
     if (S.pool) {
       const at = priceOf(S.pool), o = { slip: 0, deadline: 0n, name }, buy = planTake(S, VISITOR, { ids: [1n], pay: 'eth', ...o }), sell = planPut(S, VISITOR, { ids: [1n], sell: true, ...o }), tac = S.pool.first ? S.pool.r1 : S.pool.r0;
-      if (buy.eth) cell(`Buy a ${name.one}`, inEth(buy.eth), worth(buy.eth, 'eth'));
-      if (sell.tac) cell(`Sell a ${name.one}`, inTac(sell.tac, 1), worth(sell.tac, 'tac'));
-      cell(`1 ${name.symbol}`, inTac(at, 1), worth(at, 'tac')); cell('In the pool', inTac(2n * tac, 0), worth(2n * tac, 'tac'));
+      if (buy.eth) cell(`Buy a ${name.one}`, inEth(nearest(buy.eth, buy.eth >= E18 ? 4 : 5)), worth(buy.eth, 'eth'));
+      if (sell.tac) cell(`Sell a ${name.one}`, inTac(nearest(sell.tac, 1), 1), worth(sell.tac, 'tac'));
+      cell(`1 ${name.symbol}`, inTac(nearest(at, 1), 1), worth(at, 'tac')); cell('In the pool', inTac(nearest(2n * tac, 0), 0), worth(2n * tac, 'tac'));
     }
     if (S.vault.held > 0n) cell('In the vault', `${S.vault.held}`, one(Number(S.vault.held)));
     const f = D.floor(); if (f) cell('Cheapest on the shelf', f.eth ? inEth(f.price) : inTac(f.price, 1), worth(f.price, f.eth ? 'eth' : 'tac'));
