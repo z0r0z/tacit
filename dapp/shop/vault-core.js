@@ -32,7 +32,7 @@ export const approveAllData = (operator) => call('0xa22cb465', [a(operator), w(1
 const READ = { held: '0xa285aed7', supply: '0x18160ddd', r0: '0x443cb4bc', r1: '0x5a76f25e', fee: '0xddca3f43', lo: '0x5c5ac485', hi: '0x87e43840', hook: '0x7f5a7c7b', creator: '0x17773ebb' };
 export const balanceData = (who) => call('0x70a08231', [a(who)]), allowanceData = (who, to) => call('0xdd62ed3e', [a(who), a(to)]), allowedAllData = (who, to) => call('0xe985e9c5', [a(who), a(to)]);
 export const ethBalanceData = (who) => call('0x4d2301cc', [a(who)]), ownerData = (id) => call('0x6352211e', [w(id)]);
-export const routeData = (vault) => call('0x988c8dcb', [a(vault)]), pairData = (x, y, n = 32) => call('0x84cc5873', [a(x), a(y), w(0), w(n)]);
+export const routeData = (vault) => call('0x988c8dcb', [a(vault)]), pairData = (x, y, n = 100) => call('0x84cc5873', [a(x), a(y), w(0), w(n)]);
 
 // ── answers ──
 const word = (hex, i = 0) => { const s = String(hex || '').replace(/^0x/, '').slice(64 * i, 64 * (i + 1)); return s.length === 64 ? BigInt('0x' + s) : null; };

@@ -2,7 +2,7 @@
 // or leave the pool it trades in. The arithmetic and the calls are shop/vault-core.js's; this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the
 // pool and the wallet, taken again right before a send, and every send carries floors: a price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData,
-  sharesFor, costOf, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal } from '/shop/vault-core.js?cb=522d8161';
+  sharesFor, costOf, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal } from '/shop/vault-core.js?cb=9ff937ee';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -24,9 +24,11 @@ export function makeVault(kind, K, D) {
   // ── reading ──
   async function readChain(who) {
     const vault = name.vault, [supply, held, list, route, ...te] = await many([...vaultCalls(vault), { to: POOLS, data: first ? pairData(vault, TAC) : pairData(TAC, vault) }, { to: LISTER, data: routeData(vault) }, ...poolCalls(TAC_ETH)]);
-    const at = addressesIn(list), each = who ? 9 : 8, out = await many(at.flatMap((p) => [...poolCalls(p), ...(who ? [{ to: p, data: balanceData(who) }] : [])]));
+    // (the pool the lister prices by is read even when a hundred others were opened before it; one it prices through the TAC/ETH pool is against TAC)
+    const at = addressesIn(list), set = same(addressAt(route, 1), TAC_ETH) ? addressAt(route) : null; if (set && !at.some((p) => same(p, set))) at.push(set);
+    const each = who ? 9 : 8, out = await many(at.flatMap((p) => [...poolCalls(p), ...(who ? [{ to: p, data: balanceData(who) }] : [])]));
     const pools = at.map((p, i) => { const o = out.slice(each * i, each * (i + 1)), x = poolFrom(p, first, o.slice(0, 8)); return x && { ...x, mine: num(o[8]) ?? 0n }; });
-    const S = { nft: K.address, vault: { address: vault, supply: num(supply), held: num(held) }, pool: pickPool(pools, addressAt(route)), te: poolFrom(TAC_ETH, false, te) };
+    const S = { nft: K.address, vault: { address: vault, supply: num(supply), held: num(held) }, pool: pickPool(pools, set), te: poolFrom(TAC_ETH, false, te) };
     if (S.vault.supply === null || S.vault.held === null || !S.te || list === null) throw new Error('unread');
     return { ...S, left: otherPool(pools, S.pool) };
   }

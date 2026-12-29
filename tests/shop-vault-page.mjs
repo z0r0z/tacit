@@ -16,7 +16,7 @@ const up4 = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n, deep = (x)
 
 // The chain: the vault, its pools, the TAC/ETH pool, who holds each nun, and one wallet's balances and permissions. What it does not know reverts.
 function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 105, 106, 107, 108], pools = [deep(base.pool)], supply = base.vault.supply, count = base.vault.held } = {}) {
-  const chain = { vault: { supply, held: count }, pools, te: deep(base.te), holder: new Map([...held.map((i) => [i, VAULT]), ...mine.map((i) => [i, ME])]), bal: { [lower(VAULT)]: 0n, [lower(V.TAC)]: 5000n * E }, eth: 5n * E, lp: {}, allow: {}, all: {}, down: false, refuse: null, asked: [] };
+  const chain = { vault: { supply, held: count }, pools, te: deep(base.te), holder: new Map([...held.map((i) => [i, VAULT]), ...mine.map((i) => [i, ME])]), bal: { [lower(VAULT)]: 0n, [lower(V.TAC)]: 5000n * E }, eth: 5n * E, lp: {}, allow: {}, all: {}, down: false, refuse: null, asked: [], route: [0n, 0n] };
   chain.S = () => ({ nft: HABIT, vault: { address: VAULT, ...chain.vault }, pool: V.pickPool(chain.pools), te: chain.te });
   chain.me = () => { const p = chain.S().pool?.address, a = (t, s) => chain.allow[lower(t) + lower(s)] || 0n; return { address: ME, shares: chain.bal[lower(VAULT)], tac: chain.bal[lower(V.TAC)], eth: chain.eth, lp: (p && chain.lp[lower(p)]) || 0n, allow: { sharesSeeder: a(VAULT, V.SEEDER), sharesPool: p ? a(VAULT, p) : 0n, tacSeeder: a(V.TAC, V.SEEDER), lpSeeder: p ? a(p, V.SEEDER) : 0n }, nfts: { vault: !!chain.all[lower(VAULT)], seeder: !!chain.all[lower(V.SEEDER)] } }; };
   const is = (d, like) => sel(d) === sel(like), addr = (d, i) => '0x' + d.slice(10 + 64 * i + 24, 10 + 64 * (i + 1));
@@ -24,8 +24,8 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
     const t = lower(to), p = [...chain.pools, { ...chain.te, address: V.TAC_ETH }].find((x) => lower(x.address) === t), Z = V.ETH;
     if (p) { const i = V.poolCalls(Z).findIndex((c) => is(d, c.data)); if (i >= 0) return w32([p.r0, p.r1, p.supply, p.fee, p.lo, p.hi, 0n, p.plain === false ? 1n : 0n][i]); if (is(d, V.balanceData(Z))) return w32(lower(addr(d, 0)) === ME ? chain.lp[t] || 0n : 0n); }
     if (t === lower(VAULT)) { if (is(d, V.vaultCalls(Z)[0].data)) return w32(chain.vault.supply); if (is(d, V.vaultCalls(Z)[1].data)) return w32(chain.vault.held); }
-    if (t === lower(V.POOLS) && is(d, V.pairData(Z, Z))) return w32(32) + w32(chain.pools.length) + chain.pools.map((x) => w32(x.address)).join('');
-    if (t === lower(V.LISTER) && is(d, V.routeData(Z))) return w32(0) + w32(0);
+    if (t === lower(V.POOLS) && is(d, V.pairData(Z, Z))) { const l = chain.pools.filter((x) => !x.unlisted); return w32(32) + w32(l.length) + l.map((x) => w32(x.address)).join(''); }
+    if (t === lower(V.LISTER) && is(d, V.routeData(Z))) return chain.route.map(w32).join('');
     if (t === lower(MULTICALL3) && is(d, V.ethBalanceData(Z))) return w32(chain.eth);
     if (is(d, V.ownerData(1n)) && t === lower(HABIT)) return w32(chain.holder.get(Number(words(d)[0])) || OTHER);
     if (is(d, V.allowedAllData(Z, Z))) return w32(t === lower(HABIT) && chain.all[lower(addr(d, 1))] ? 1 : 0);
@@ -153,6 +153,10 @@ const checks = {
     const m = { ...c.me(), lp: E / 20n, allow: {} }; sentIs(p.sent, V.planRemove({ ...c.S(), pool: dust }, m, { lp: E / 20n, side: 0, slip: 10, deadline: 0n }), 8);
     await p.press('pool-add'); await p.page.fill('#vt-count', '3'); await p.page.press('#vt-count', 'Enter'); await p.type('price', '96.5'); assert.match(await p.txt('.vt-end'), /At that price a pool needs 5 nuns to be worth trading in\./); await p.page.fill('#vt-count', '8'); await p.page.press('#vt-count', 'Enter'); await p.is('Goes in'); assert.match(await p.txt('.vt-end'), /772 TAC/);
     await p.go(); assert.match(await p.note(), /^The pool is open\./); sentIs(p.sent.slice(2), V.planOpen({ ...c.S(), pool: null }, { ...c.me(), nfts: {}, allow: {} }, { ids: [101n, 102n, 103n, 104n, 105n, 106n, 107n, 108n], price: (965n * E) / 10n, deadline: 0n }), 7); await p.close();
+  },
+  async 'the pool the lister names is the one traded in, though others came first; one it does not price in TAC is not taken for one that is'() {
+    const big = { ...deep(base.pool), address: '0x' + 'c1'.repeat(20), r0: base.pool.r0 * 3n, r1: base.pool.r1 * 6n, supply: base.pool.supply * 4n }, c = makeChain({ pools: [big, { ...deep(base.pool), unlisted: true }] }); const read1 = async () => { const p = await open(c, { connected: false }); await p.is('1 vHABIT', '.vt-stats'); const t = await p.txt('.vt-foot a:nth-of-type(2)'), h = await p.page.getAttribute('.vt-foot a:nth-of-type(2)', 'href'); assert.equal(t, 'Pool'); await p.close(); return h; };
+    assert.match(await read1(), new RegExp(big.address, 'i')); c.route = [POOL, V.TAC_ETH]; assert.match(await read1(), new RegExp(POOL, 'i')); c.route = [POOL, 0n]; assert.match(await read1(), new RegExp(big.address, 'i'));
   },
   async 'with the index down every nun is asked who holds it; with the node down it says so, and a press tries again'() {
     const c = makeChain({ count: 5n, supply: 5n * E }), p = await open(c, { index: false }); await p.is('In the vault'); await p.page.waitForSelector('[data-vt-id="55"]', { timeout: 20000 }); assert.equal(await p.page.locator('.vt-cards .card').count(), 5); await p.press('mode-sell'); await p.page.waitForSelector('[data-vt-id="108"]', { timeout: 20000 }); await p.close();
