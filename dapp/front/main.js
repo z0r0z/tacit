@@ -15970,6 +15970,8 @@ function hxAskFromUrl() {
     if (!p.has('amt') && pair(p) === pair(HX.swq)) { const a = JSON.parse(sessionStorage.getItem(HX_AMT) || 'null'); if (a?.sig === 'swap' && /^\d{1,12}(\.\d{1,18})?$/.test(a.amt)) p.set('amt', a.amt); }
     HX.tab = 'swap'; HX.flow = null; SWC.ask = p; SWC.url = true;
     const q = new URLSearchParams(p); q.delete('amt'); HX.swq = q.toString();
+    // (an address-bar link puts no new money into the V1 pool: the card reads this mark. The SPX page's own pooled buy is not one.)
+    if (!SPXP) p.set('ext', '1');
   } catch { }
 }
 function hxUrl() {
@@ -16070,7 +16072,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=a67dc546').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=db3705b4').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

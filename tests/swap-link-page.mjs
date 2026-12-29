@@ -65,8 +65,10 @@ const CASES = [
   ['/?from=cETH&to=cTAC&amt=1', 'tETH', 'DeFi pool', 'TAC', 'DeFi pool', '1'],
   ['/?from=tETH&to=USDC&amt=0.01', 'tETH', 'DeFi pool', 'USDC', 'Wallet', '0.01'],
   // the private flag, as it always was
-  ['/?from=ETH&to=cBTC&amt=0.01&private', 'ETH', 'Wallet', 'cBTC', 'DeFi pool', '0.01'],
-  ['/?from=ETH&to=cBTC&amt=0.01&private=to', 'ETH', 'Wallet', 'cBTC', 'DeFi pool', '0.01'],
+  ['/?from=ETH&to=cBTC&amt=0.01&private', 'ETH', 'Wallet', 'tacBTC', 'Wallet', '0.01'],
+  ['/?from=ETH&to=cBTC&amt=0.01&private=to', 'ETH', 'Wallet', 'tacBTC', 'Wallet', '0.01'],
+  ['/?from=ETH&to=cTAC&amt=0.01', 'ETH', 'Wallet', 'TAC', 'Wallet', '0.01'],
+  ['/?from=tETH&to=TAC&amt=0.01&private=to', 'tETH', 'DeFi pool', 'TAC', 'DeFi pool', '0.01'],   // pays from the private balance: still opens
   ['/?from=tETH&to=cBTC&amt=0.01&private=both', 'tETH', 'DeFi pool', 'cBTC', 'DeFi pool', '0.01'],
   ['/?from=TAC&to=cBTC&amt=5&private', 'TAC', 'DeFi pool', 'cBTC', 'DeFi pool', '5'],
   // old links keep their meaning: cusd / cBTC alone are the public tokens
