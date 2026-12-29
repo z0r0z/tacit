@@ -1,7 +1,9 @@
 // A collection's vault (contracts/src/NFTVault.sol) and the Precision pool its shares trade in: the calls, and the arithmetic of the contracts done here to the last unit, so an amount being
 // typed is priced without asking a node. Nothing here reads the page or the network: shop/vault.js does. Every plan comes with floors, so a price that has moved since refuses instead of filling.
 // `pool`: the one we opened for it (block 26732598), traded in until the vault's lister names another.
-export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' } };
+export const VAULTS = { habit: { vault: '0x00000000693Fe15869a74b28AEeA6bAEd5a98696', pool: '0x06B80cf1681df627DA6fa7ef61D433a3005F02F4', symbol: 'vHABIT', one: 'nun', many: 'nuns' },
+  zombi: { vault: '0x00000000134f7731dcfbA5D91802972Fd51Eb6D9', symbol: 'vZOMBI', one: 'zombi', many: 'zombis' },
+  zorgz: { vault: '0x000000000266a6391F4630BeBe6d35171753946e', symbol: 'vzzz', one: 'zOrg', many: 'zOrgz', title: 'zOrgz' } };      // (title: where the plural opens a label, if a capital would spoil it)
 export const SEEDER = '0x0000000000017e47B85F2c557eF47f28053087A2', LISTER = '0x0000000000022255514bA2371FC710a6072a200C', POOLS = '0x000000Eb27B557aB426d9E99cFd54EC455799e81', BUYBACK = '0x0000000000022F56840b15bFE2d47Bcbcb65Eb10';
 export const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', TAC_ETH = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH = '0x' + '0'.repeat(40);
 export const E18 = 10n ** 18n, PIPS = 1000000n, EXIT_FEE = E18 / 20n, PROTOCOL_FEE = E18 / 100n;

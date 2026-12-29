@@ -153,10 +153,10 @@ test('amounts to read: cut, never rounded up; and how a part of the whole is wri
 });
 
 test('the vault has an address of its own on the shop, for the collections that have one', () => {
-  assert.deepEqual(Object.keys(V.VAULTS), VAULT_KINDS); const kinds = ['all', 'zombi', 'habit'], v = { kind: 'habit', pane: 'vault', id: null, whole: false };
-  assert.equal(hashOf(v), '#habit/vault'); assert.deepEqual(routeOf('#habit/vault', kinds), { ...routeOf('#habit', kinds), pane: 'vault' }); assert.equal(routeOf('#zombi/vault', kinds).pane, 'items'); assert.equal(routeOf('#all/vault', kinds).pane, 'items');
+  assert.deepEqual(Object.keys(V.VAULTS), VAULT_KINDS); const kinds = ['all', 'face', 'habit'], v = { kind: 'habit', pane: 'vault', id: null, whole: false };
+  assert.equal(hashOf(v), '#habit/vault'); assert.deepEqual(routeOf('#habit/vault', kinds), { ...routeOf('#habit', kinds), pane: 'vault' }); assert.equal(routeOf('#face/vault', kinds).pane, 'items'); assert.equal(routeOf('#all/vault', kinds).pane, 'items');
   const ask = (h) => routeOf(`#habit/vault/${h}`, kinds).ask;
   for (const [h, x] of Object.entries({ add: ['eth', ''], 'add/eth/0.1': ['eth', '0.1'], 'add/tac': ['tac', ''], 'add/tac/500': ['tac', '500'], 'add/vhabit/2': ['token', '2'], 'add/nuns/10': ['nft', '10'], 'add/nfts': ['nft', ''], 'add/nuns/1.5': ['nft', ''], 'add/nuns/0': ['nft', ''], 'add/eth/-1': ['eth', ''], 'add/eth/0.0': ['eth', ''], 'add/tac/1e9': ['tac', ''], 'add/constructor/5': ['eth', ''], 'add/%3Cb%3E': ['eth', ''] })) assert.deepEqual(ask(h), { add: x[0], n: x[1] }, h);
-  for (const h of ['', 'nonsense', '10', 'sell/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#zombi/vault/add/nuns/3', kinds).ask, undefined);
+  for (const h of ['', 'nonsense', '10', 'sell/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#face/vault/add/nuns/3', kinds).ask, undefined);
   for (const { vault } of Object.values(V.VAULTS)) assert.match(vault, /^0x[0-9a-fA-F]{40}$/);
 });
