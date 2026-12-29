@@ -193,7 +193,7 @@ export function makeVault(kind, K, D) {
   // What can be done here, as three pictures with this vault's own figures. A square is an NFT and a circle is the token.
   function steps() {
     const to = arrow('M4 12h15M13 6l6 6-6 6'), step = (key, pic, title, words) => `<li><button type="button" id="vt-do-${key}" data-vt-do="${key}"><span class="vt-p" aria-hidden="true">${pic}</span><span class="vt-w"><b>${title}</b><span>${words}</span></span></button></li>`;
-    return `<ol class="vt-steps">${step('in', face('nft') + to + face('tok'), `Put a ${name.one} in`, `<span class="wide">Get </span>${tok(sharesFor(V.S.vault, 1))}`)}${step('trade', face('tok') + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tacMark, 'Trade or earn', V.S.pool ? '<span class="wide">Swap it, or join the pool</span><span class="slim">Swap or pool</span>' : 'No pool yet')}${step('out', face('tok') + to + face('nft'), `Take any <span class="wide">${name.one} </span>out`, `<span class="wide">For </span>${tok(costOf(two(), 1))}`)}</ol>`;
+    return `<ol class="vt-steps">${step('in', face('nft') + to + face('tok'), `Put a ${name.one} in`, `<span class="wide">Get </span>${tok(sharesFor(V.S.vault, 1))}`)}${step('trade', face('tok') + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tacMark, 'Trade or earn', V.S.pool ? '<span class="long">Swap it, or join the pool</span><span class="slim">Swap or pool</span>' : 'No pool yet')}${step('out', face('tok') + to + face('nft'), `Take any <span class="wide">${name.one} </span>out`, `<span class="wide">For </span>${tok(costOf(two(), 1))}`)}</ol>`;
   }
   // how far the fees are from the next buyback
   function goal() {
