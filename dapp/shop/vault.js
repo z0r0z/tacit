@@ -69,7 +69,7 @@ export function makeVault(kind, K, D) {
         const who = W.account, S = await readChain(who), me = who ? await readMe(S, who) : null;
         if (who !== W.account) return;
         V.S = S; V.me = me; V.at = Date.now(); V.bad = false;
-        if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) V.mode = 'sell'; if (!S.pool) V.get = 'token'; }        // nothing to take out yet: it opens on putting one in
+        if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) V.mode = 'sell'; if (!S.pool) V.get = 'token'; if (scarce()) V.what = 'token'; }        // nothing to take out yet: it opens on putting one in; a pool with less than a whole one: on buying the token
         D.redraw();
         await Promise.all([readInside(S), S.pool && readTape(S.pool).catch(() => {})]);      // (without its chart the page is whole)
       } catch { V.at = Date.now(); V.bad = !V.S; }
@@ -98,6 +98,7 @@ export function makeVault(kind, K, D) {
     if (V.mode === 'buy') return V.what === 'nft' ? planTake(S, m, { ids, pay: V.pay, own: V.own, ...o }) : planBuyShares(S, m, { amount: amount('amount'), pay: V.pay, ...o });
     if (V.mode === 'sell') return V.what === 'nft' ? planPut(S, m, { ids, sell: V.get === 'tac', ...o }) : planSellShares(S, m, { amount: amount('amount'), fresh: !V.me, ...o });
     if (leaving()) return from() ? planRemove({ ...S, pool: from() }, { ...m, lp: from().mine, allow: { lpSeeder: V.pool === 'left' ? m.allow.leftSeeder : m.allow.lpSeeder } }, { lp: lpOut(), side: sideOut(), ids, ...o }) : { error: 'Nothing of yours is in that pool.' };
+    if (S.pool && !ids.length && adding().every((k) => !V[k].trim())) return { error: V.add === 'nft' ? `Pick a ${name.one} to add.` : 'Name an amount.' };
     return S.pool ? planAdd(S, m, { ids, shares: given('shares'), tac: given('tac'), eth: given('eth'), ...o }) : planOpen(S, m, { ids, price: amount('price'), ...o });
   }
 
@@ -115,7 +116,7 @@ export function makeVault(kind, K, D) {
     return f && here * 100n > there * 102n ? `<p class="hint">One is on the shelf for less: ${f.eth ? inEth(f.price) : inTac(f.price)}. <button class="linkbtn" type="button" id="vt-shelved" data-pane="items">See it</button></p>` : '';
   }
   function summary(p) {
-    if (p.error !== undefined) return !W.account && V.mode === 'sell' && V.what === 'nft' ? '' : `<p class="hint">${esc(p.error)}</p>`;
+    if (p.error !== undefined) return !W.account && ((V.mode === 'sell' && V.what === 'nft') || /^(Pick|Name) /.test(p.error)) ? '' : `<p class="hint">${esc(p.error)}</p>`;
     const ids = picked(), n = ids.length, S = V.S, out = [];
     if (V.mode === 'buy' && V.what === 'nft') out.push(rows([p.eth ? ['You pay', inEth(p.eth) + worth(p.eth, 'eth')] : p.tac ? ['You pay', inTac(p.tac) + worth(p.tac, 'tac')] : null, p.use ? [p.need ? 'And' : 'You pay', tok(p.use)] : null, ['You get', names(ids, true)], p.over > 0n ? ['Back to you', `about ${tok(p.over)}`] : null, inside(p, true)]), p.need && !p.use ? cheaper(p, n) : '');
     else if (V.mode === 'buy') out.push(rows([['You get', `about ${tok(p.got)}`], ['At least', tok(p.least)], inside(p)]));
@@ -192,7 +193,7 @@ export function makeVault(kind, K, D) {
   // What can be done here, as three pictures with this vault's own figures. A square is an NFT and a circle is the token.
   function steps() {
     const to = arrow('M4 12h15M13 6l6 6-6 6'), step = (key, pic, title, words) => `<li><button type="button" id="vt-do-${key}" data-vt-do="${key}"><span class="vt-p" aria-hidden="true">${pic}</span><span class="vt-w"><b>${title}</b><span>${words}</span></span></button></li>`;
-    return `<ol class="vt-steps">${step('in', face('nft') + to + face('tok'), `Put a ${name.one} in`, `Get ${tok(sharesFor(V.S.vault, 1))}`)}${step('trade', face('tok') + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tacMark, 'Trade or earn', V.S.pool ? 'Swap it, or join the pool' : 'No pool yet')}${step('out', face('tok') + to + face('nft'), `Take any ${name.one} out`, `For ${tok(costOf(two(), 1))}`)}</ol>`;
+    return `<ol class="vt-steps">${step('in', face('nft') + to + face('tok'), `Put a ${name.one} in`, `<span class="wide">Get </span>${tok(sharesFor(V.S.vault, 1))}`)}${step('trade', face('tok') + arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4') + tacMark, 'Trade or earn', V.S.pool ? '<span class="wide">Swap it, or join the pool</span><span class="slim">Swap or pool</span>' : 'No pool yet')}${step('out', face('tok') + to + face('nft'), `Take any <span class="wide">${name.one} </span>out`, `<span class="wide">For </span>${tok(costOf(two(), 1))}`)}</ol>`;
   }
   // how far the fees are from the next buyback
   function goal() {
@@ -224,6 +225,7 @@ export function makeVault(kind, K, D) {
       out.push(b || { t, close: last, vol: 0, n: 0 });
     }
     if (out.length) out.push({ ...out.pop(), close: spot });
+    const seen = out.map((b) => b.close), box = q('.vt-chart'); box.classList.toggle('at-hi', Math.max(...seen) <= spot * 1.001); box.classList.toggle('at-lo', Math.min(...seen) >= spot * 0.999); box.style.setProperty('--tag', `${fmt(spot).length * 6 + 11}px`);      // (the highest or lowest that is also the price now is said once)
     V.chart.update({ series: [{ id: 'price', name: name.symbol, color: ORANGE, kind: 'line', area: true, bars: out, fmt, tickFmt: (step) => { const d = (String(+step.toPrecision(2)).split('.')[1] || '').length; return (v) => v.toFixed(d); } }], tags: [{ y: spot, label: fmt(spot), color: ORANGE }], period: tf, minSpan: 0.04, readout: true, label: `The price of 1 ${name.symbol} in TAC`, empty: 'No trades yet.' });
   }
   const address = (label, key, a) => { const did = V.copied === key; return `<span>${label} <a href="https://etherscan.io/address/${a}" target="_blank" rel="noopener noreferrer" title="${a}">${a.slice(0, 6)}…${a.slice(-4)}</a><button type="button" class="vt-cp" id="vt-copy-${key}" data-vt-copy="${a}" data-v="${key}" aria-label="${did ? 'Copied' : `Copy the ${key}’s address`}" title="${did ? 'Copied' : 'Copy the address'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${did ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 9h11v11H9zM5 15V4h11'}"/></svg></button></span>`; };
@@ -299,7 +301,7 @@ export function makeVault(kind, K, D) {
     const keep = no && V.mode === 'sell' && V.what === 'nft';      // the pool is too small for it: the token is offered, to sell or use later
     const act = keep && W.account ? ['data-vt="get" data-v="token"', `Take ${name.symbol} instead`] : few && W.account ? ['data-vt="what" data-v="token"', `Buy ${name.symbol} instead`] : none ? ['data-vt-step="1"', esc(p.error.replace(/\.$/, ''))] : ['data-vt-go="1"', esc(goText(p))];
     const trades = V.S.pool && p.error === undefined && (V.mode === 'buy' ? V.what === 'token' || p.need > 0n : V.mode === 'sell' ? V.what === 'token' || V.get === 'tac' : true);
-    put(q('.vt-end'), `${few ? `<p class="hint">The pool holds less than a whole ${name.one} right now. You can still buy part of one, as ${name.symbol}.</p>` : none ? '' : summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${keep ? `Put ${picked().length === 1 ? 'it' : 'them'} in for ${name.symbol}, and sell when the pool is bigger.` : V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
+    put(q('.vt-end'), `${!W.account && V.want?.n && V.want.add === 'nft' ? `<p class="hint">Connect your wallet, and ${V.want.n === '1' ? `a ${name.one}` : `${V.want.n} ${name.many}`} and the TAC to match are filled in.</p>` : few ? `<p class="hint">The pool holds less than a whole ${name.one} right now. You can still buy part of one, as ${name.symbol}.</p>` : none ? '' : summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${keep ? `Put ${picked().length === 1 ? 'it' : 'them'} in for ${name.symbol}, and sell when the pool is bigger.` : V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
       ${trades ? `<p class="vt-slip"><label for="vt-slip">Most the price may move</label><span class="sel"><select id="vt-slip">${[5, 10, 30].map((s) => `<option value="${s}" ${V.slip === s ? 'selected' : ''}>${s / 10}%</option>`).join('')}</select></span></p>` : ''}
       <button class="btn" type="button" id="vt-go" ${act[0]} ${(few || none || keep ? !!C.busy : off) ? 'disabled' : ''}>${act[1]}</button>${C.noteAt === 'vault' ? D.NOTE : ''}`);
     D.paintNote();
@@ -407,7 +409,7 @@ export function makeVault(kind, K, D) {
   }
   function draw(view, force = false) {
     if (!root) {
-      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><section class="vt-goal" aria-label="Next TAC buyback"></section><details class="vt-foot"><summary>How it works</summary><div></div></details><svg class="vt-defs" width="0" height="0" aria-hidden="true"><linearGradient id="vt-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7931a" stop-opacity=".34"/><stop offset="1" stop-color="#f7931a" stop-opacity="0"/></linearGradient></svg>' });
+      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-side"><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-goal" aria-label="Next TAC buyback"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><details class="vt-foot"><summary>How it works</summary><div></div></details><svg class="vt-defs" width="0" height="0" aria-hidden="true"><linearGradient id="vt-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7931a" stop-opacity=".34"/><stop offset="1" stop-color="#f7931a" stop-opacity="0"/></linearGradient></svg>' });
       wire();
     }
     if (root.parentElement !== view) view.replaceChildren(root);

@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=25dd61a0">
+<link rel="modulepreload" href="/shop/app.js?cb=1a10be23">
 <link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,7 +45,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=358d7295">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=3d5f74ab">
 <link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=4790ee26">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -459,21 +459,21 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 
 /* the vault (shop/vault.js): how it works, the pool's price and chart, what to do, the NFTs to pick from, what it comes to, what is inside. A phone picks in a box that scrolls, so the button
    stays near; a wide screen keeps what it comes to in sight. */
-.vt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 4px; } .vt > *, .vt-act > * { min-width: 0; } .vt > :empty, .vt-act > :empty, .vt > [hidden], .vt.solo > :not(.vt-act) { display: none; }
+.vt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 4px; } .vt > *, .vt-side > *, .vt-act > * { min-width: 0; } .vt > :empty, .vt-side > :empty, .vt-act > :empty, .vt > [hidden], .vt.solo > :not(.vt-side) { display: none; }
 /* (on a phone the pictures come between the form and what it comes to; on a wide screen those two are one card) */
-.vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-goal { order: 7; } .vt-foot { order: 8; }
+.vt-side, .vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-goal { order: 7; } .vt-foot { order: 8; }
 .vt h3 { margin: 0; font: 600 16px/1.3 var(--sans); } .vt h3 small { font-size: 13px; font-weight: 400; color: var(--mute); } .vt .sf-label { margin: 0 0 6px; } .vt .hint, .vt .btn { margin: 0; } .vt .warn, .vt .far { color: var(--warn); }
 .vt-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); } .vt-steps > li { min-width: 0; } .vt-steps > li + li { border-left: 1px solid var(--hair); }
 .vt-steps button { display: grid; gap: 8px; align-content: start; width: 100%; height: 100%; padding: 12px 10px; border: 0; background: none; color: var(--mute); font: 400 12.5px/1.4 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s; } .vt-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 13px; }
 @media (hover: hover) { .vt-steps button:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } }
-.vt-w { display: grid; gap: 1px; min-width: 0; } .vt-steps b { font-weight: 600; font-size: 13.5px; line-height: 1.3; color: var(--ink); }
+.vt-w { display: grid; gap: 1px; min-width: 0; } .vt-w > span { white-space: nowrap; } .vt-steps .wide { display: none; } .vt-steps b { font-weight: 600; font-size: 13.5px; line-height: 1.3; color: var(--ink); }
 .vt-p { display: flex; align-items: center; gap: 6px; min-height: 32px; } .vt-p i { flex: none; display: block; width: 26px; height: 26px; overflow: hidden; border-radius: 7px; } .vt-p .tok { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--tile), 0 0 0 2.5px var(--ink); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
 .vt-p .tk { width: 28px; height: 28px; } .vt-p .ar { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .vt-goal { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); font-size: 13px; line-height: 1.4; color: var(--mute); } .vt-goal > .tk { flex: none; width: 32px; height: 32px; margin: 0; } .vt-goal > div { flex: 1; display: grid; gap: 6px; min-width: 0; } .vt-goal p { display: flex; justify-content: space-between; gap: 12px; margin: 0; } .vt-goal b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .vt-bar { display: block; min-width: 0; height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 11%, transparent); } .vt-bar i { display: block; width: 0; min-width: 5px; height: 100%; border-radius: inherit; background: var(--orange); transition: width .5s ease; }
 .vt-tick { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 14px; } .vt-tick .sf-label { margin: 0; }
-.vt-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; font-size: 13.5px; } .vt-now b { font: 600 25px/1.25 var(--sans); white-space: nowrap; } .vt-now .tk { width: 20px; height: 20px; margin-right: 7px; } .vt-now .up { color: var(--ok); } .vt-now .down { color: var(--err); }
-.vt-at { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin: 0; font-size: 13px; color: var(--mute); } .vt-at span { display: inline-flex; align-items: center; gap: 0 4px; min-height: 30px; white-space: nowrap; } .vt-at a { color: var(--ink); text-underline-offset: 3px; }
+.vt-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; font-size: 13.5px; } .vt-now b { font: 600 27px/1.2 var(--sans); letter-spacing: -.015em; white-space: nowrap; } .vt-now .tk { width: 20px; height: 20px; margin-right: 7px; } .vt-now .up { color: var(--ok); } .vt-now .down { color: var(--err); }
+.vt-at { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin: 0; font-size: 13px; color: var(--mute); } .vt-at span { display: inline-flex; align-items: center; gap: 0 4px; min-height: 30px; white-space: nowrap; } @container shop (max-width: 619px) { .vt-at > :last-child { order: -1; flex-basis: 100%; } } .vt-at a { color: var(--ink); text-underline-offset: 3px; }
 .vt-cp { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); vertical-align: middle; cursor: pointer; } .vt-cp svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } @media (hover: hover) { .vt-cp:hover { color: var(--ink); } } @media (pointer: coarse) { .vt-cp { width: 40px; height: 40px; } }
 /* its chart (trade/chart.js), in this page's own dress: the line and its glow, no columns and few rules */
 .vt-defs { position: absolute; }
@@ -481,7 +481,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .chart .grid { stroke: var(--hair); stroke-width: 1; opacity: .6; } .chart .grid.v, .chart .line-vol { display: none; } .chart .axis { fill: var(--mute); font-size: 11px; } .chart .axis.mid { text-anchor: middle; }
 .chart .line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; } .chart .area { fill: url(#vt-fade) !important; stroke: none; pointer-events: none; } .chart .lastdot { stroke: var(--card); stroke-width: 2; }
 .chart .mark { fill: var(--mute); font-size: 11px; font-weight: 500; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; } .chart .markdot { fill: var(--card); stroke-width: 1.5; }
-.chart .tagline { stroke-width: 1; stroke-dasharray: 2 5; opacity: .45; } .chart .tagstem { fill: none; stroke-width: 1; opacity: .6; } .chart .tagbox, .chart .clab { rx: 5px; } .chart .tagtext { fill: #1a1a1a; font-size: 10.5px; font-weight: 600; }
+.chart .tagline { stroke-width: 1; stroke-dasharray: 2 5; opacity: .45; } .chart .tagstem { fill: none; stroke-width: 1; opacity: .6; } .chart .tagbox, .chart .clab { rx: 5px; } .chart .tagbox { width: var(--tag, 40px); } .vt-chart.at-hi .mark.hi, .vt-chart.at-lo .mark.lo { display: none; } .chart .tagtext { fill: #1a1a1a; font-size: 10.5px; font-weight: 600; }
 .chart .cross line { stroke: var(--mute); stroke-width: 1; stroke-dasharray: 2 4; } .chart .cross .ch, .chart .cross .clab[height="16"], .chart .cross .clabt:not([text-anchor]) { display: none; } .chart .cross .cd { fill: var(--card); stroke-width: 2.25; } .chart .clab { fill: var(--ink); } .chart .clabt { fill: var(--card); font-size: 10px; font-weight: 500; }
 .chart .halo { opacity: .22; transform-box: fill-box; transform-origin: center; animation: vt-pulse 2.4s ease-out 4; } @keyframes vt-pulse { 0% { transform: scale(.5); opacity: .35; } 100% { transform: scale(1.5); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .chart .halo { animation: none; } .vt-bar i { transition: none; } }
 .chart .markdot { fill: var(--tile); stroke-width: 1.5; } .chart .mark { font-size: 11px; font-weight: 500; fill: var(--ink); paint-order: stroke; stroke: var(--tile); stroke-width: 3px; stroke-linejoin: round; }
@@ -491,21 +491,23 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
 .vt-n { display: grid; grid-template-columns: 40px 50px 40px; border: 1px solid var(--hair-2); border-radius: 11px; overflow: hidden; } .vt-n button, .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
 .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
-.cards.vt-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); margin-top: 12px; } .vt-cards .card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .vt-cards .card.on .ctag { background: var(--ink); color: var(--card); }
+.cards.vt-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); margin-top: 12px; } .vt-cards .card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .vt-cards .card.on .ctag { background: var(--ink); color: var(--card); } .vt-cards .card { border-radius: 12px; } .vt-cards .art { transition: transform .25s ease; } @media (hover: hover) and (prefers-reduced-motion: no-preference) { .vt-cards .artlink:hover .art { transform: scale(1.05); } }
+.vt-cards .card.on .artlink::after { content: ''; position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); } .vt-cards .card.on .artlink::before { content: ''; position: absolute; z-index: 1; top: 12px; right: 15px; width: 5px; height: 9px; border: solid var(--card); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .vt-end { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-end .btn { min-height: 50px; } .vt-end > .vt-kv:first-child > div:first-child { align-items: baseline; } .vt-end > .vt-kv:first-child > div:first-child dd { font-weight: 600; font-size: 17px; } .vt-end > .vt-kv:first-child > div:first-child em { font-weight: 400; font-size: 13.5px; }
 .vt-kv { display: grid; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; } .vt-kv > div { display: flex; justify-content: space-between; gap: 16px; } .vt-kv dt { flex: none; color: var(--mute); } .vt-kv dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; } .vt em { color: var(--mute); font-style: normal; } .vt-kv .tk { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .vt-chk { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; cursor: pointer; } .vt-chk input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
 .vt-slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; color: var(--mute); } .vt-slip .sel::after { right: 13px; } .vt-slip select { width: auto; min-height: 38px; padding: 4px 30px 4px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--field); color: var(--ink); font: 400 14px/1.3 var(--sans); -webkit-appearance: none; appearance: none; cursor: pointer; } .vt-slip select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } @media (pointer: coarse) { .vt-slip select { font-size: 16px; } }
-.vt .nothing { padding: 26px 16px; } .vt-foot { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; font-size: 14px; color: var(--ink); list-style: none; cursor: pointer; } .vt-foot summary::-webkit-details-marker { display: none; } .vt-foot summary::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--mute); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .15s; } .vt-foot[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.vt .nothing { gap: 6px; padding: 26px 16px; border: 1px dashed var(--hair-2); border-radius: 14px; } .vt .nothing .btn { margin-top: 8px; } .vt-end:not(:has(.vt-kv, .hint, .cnote, .vt-chk)) { padding: 0; border: 0; } .vt-foot { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; font-size: 14px; color: var(--ink); list-style: none; cursor: pointer; } .vt-foot summary::-webkit-details-marker { display: none; } .vt-foot summary::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--mute); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .15s; } .vt-foot[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
 .vt-foot > div { display: grid; gap: 10px; padding-bottom: 6px; } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 6px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
 @container shop (max-width: 859px) { .vt-cards { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; } }
-@container shop (min-width: 620px) { .vt-steps button { grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; align-content: center; padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 14.5px; } .vt-p i { width: 30px; height: 30px; } .vt-p .tk { width: 32px; height: 32px; } }
+@container shop (min-width: 620px) { .vt-steps button { grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; align-content: center; padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 15px; } .vt-steps .wide { display: inline; } .vt-steps .slim { display: none; } .vt-p i { width: 34px; height: 34px; border-radius: 9px; } .vt-p .tk { width: 36px; height: 36px; } }
 @container shop (min-width: 860px) {
-  .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-goal, .vt-shelf, .vt-in, .vt-foot { grid-column: 1; }
+  .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-shelf, .vt-in, .vt-foot { grid-column: 1; }
   .vt-px { order: 2; } .vt-foot { align-self: start; }
-  .vt-act { display: grid; gap: 16px; grid-column: 2; grid-row: 2 / span 5; align-self: start; position: sticky; top: 84px; padding: 16px; border: 1px solid var(--hair-2); border-radius: 18px; background: var(--tile); } .vt-end { padding: 16px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
-  .vt-got { display: flex; } .vt-cards.few { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vt .chart { height: 220px; }
-  .vt.solo .vt-act { grid-column: 1 / -1; position: static; } .vt.solo .vt-end { padding: 0; border: 0; }
+  .vt-side { display: grid; gap: 14px; grid-column: 2; grid-row: 2 / span 5; align-self: start; position: sticky; top: 84px; }
+  .vt-act { display: grid; gap: 16px; padding: 16px; border: 1px solid var(--hair); border-radius: 18px; background: var(--tile); box-shadow: 0 1px 2px color-mix(in srgb, #000 5%, transparent), 0 12px 32px -18px color-mix(in srgb, #000 28%, transparent); } .vt-goal { padding: 14px 16px; border-radius: 18px; } .vt-end { padding: 16px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
+  .vt-got { display: flex; } .vt-cards.few { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vt .chart { height: 260px; margin-top: 12px; } .vt-now b { font-size: 32px; } .vt-now .tk { width: 25px; height: 25px; margin-right: 9px; }
+  .vt.solo .vt-side { grid-column: 1 / -1; position: static; } .vt.solo .vt-act { box-shadow: none; } .vt.solo .vt-end { padding: 0; border: 0; }
 }
 
 /* paying */
@@ -1103,13 +1105,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=25dd61a0"></script>
+<script type="module" src="/shop/app.js?cb=1a10be23"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=f76d958f">
-<link rel="modulepreload" href="/shop/vault.js?cb=f4f1afe8">
+<link rel="modulepreload" href="/shop/vault.js?cb=4b20376b">
 <link rel="modulepreload" href="/shop/vault-core.js?cb=eed87654">
 </template>
 <!-- warm:end -->
