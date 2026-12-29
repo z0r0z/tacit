@@ -24,6 +24,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 const browser = await chromium.launch();
 const open = async (at) => {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } }), page = await ctx.newPage();
+  await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
   page.errs = []; page.on('pageerror', (e) => page.errs.push(e.message));
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
   await page.goto(BASE + at, { waitUntil: 'load' });
@@ -69,6 +70,7 @@ try {
   }
   {
     const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } }), page = await ctx.newPage(); let go; const held = new Promise((r) => { go = r; });
+    await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
     await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
     await page.route(/\/front\/main\.js(\?|$)/, async (r) => { await held; await r.continue(); });      // the page's own code, slow to arrive
     await page.goto(BASE + '/', { waitUntil: 'commit' });

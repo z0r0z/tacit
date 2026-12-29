@@ -1,6 +1,6 @@
 import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
-import { DEPOSITS_PAUSED } from '/deposit-pause.js';
+import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=59ea4223';
 import { UserStopped } from '/trade/wallet.js?cb=91ef0c11';
 import { declinedWords } from '/wallet-prompts.js';
@@ -257,6 +257,7 @@ function kindOf(pay, get, inP = S.inP, outP = S.outP) {
   if (arguments.length < 3 && (S.at.pay || S.at.get)) return null;
   if (inP && outP) return inPool(pay) && inPool(get) && pay !== get ? 'private' : null;
   if (outP) {
+    if (v1Shut()) return null;
     if (FLOW === 'shield' && isEth(pay) && get !== 'teth' && zapAble(get)) return 'zap';
     if (!inPool(get)) return null;
     if (isEth(pay)) return 'private';
@@ -278,6 +279,7 @@ const hidden = () => LATER.on && !S.inP && !S.outP && !inPool(S.get) && outRoute
 const getPriv = () => S.outP || hidden();
 
 const moving = () => !!H.moves;
+const v1Shut = () => !v1DepositsOpen() && !H.moves?.zapTo?.();
 let ZAP = null;
 const zapAble = (k) => {
   if (!k || isEth(k) || k === 'teth') return false;
@@ -372,7 +374,7 @@ function setHome(home) {
   setAt('get', home); S.get = coinAt(was, home);
   if (!pairOk(S.pay, atOf('pay'), S.get, home)) { setAt('get', home === 'pay' ? 'defi' : home === 'defi' ? 'pay' : wasAt); S.get = coinAt(was, atOf('get')); }
   const way = FLOW && (LADDER[atOf('get')] > LADDER[atOf('pay')] ? 'shield' : 'withdraw');
-  if (way && way !== FLOW && !(DEPOSITS_PAUSED && way === 'shield')) { setFlowNow(way); H.onFlow?.(way); }
+  if (way && way !== FLOW && !((DEPOSITS_PAUSED || v1Shut()) && way === 'shield')) { setFlowNow(way); H.onFlow?.(way); }
   S.amt = fitAmt(S.amt);
   S.q = null; S.mq = null; changed(); paint(); requote(true);
 }
@@ -3163,7 +3165,7 @@ function applyParams(p) {
     else if (!v1New() && FLOW !== 'shield' && !S.inP) S.outP = false; }
   // An address-bar link no longer opens a way into the V1 pool: one that pays from the wallet is an ordinary swap. One that pays from a private balance still opens it, so
   // what is held there can be spent; the page's own buttons (no `ext` mark) are unchanged.
-  if (p.get('ext') === '1' && !v1New() && !S.inP && S.outP) { S.outP = false; if (S.get === 'teth') S.get = lc(R.ZERO); ZAP = null; LATER.on = false; }
+  if ((p.get('ext') === '1' || v1Shut()) && !v1New() && !S.inP && S.outP) { S.outP = false; if (S.get === 'teth') S.get = lc(R.ZERO); ZAP = null; LATER.on = false; }
   if (FLOW === 'shield' && f && !t && S.outP && !S.inP && ownForm(S.pay) && flowFit()) { } else if (!kindOf(S.pay, S.get)) fit(t ? 'get' : 'pay');
   const a = p.get('amt');
   if (noLane) { S.note = noLane; return; }

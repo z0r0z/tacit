@@ -35,6 +35,7 @@ const OFFLINE = /noweb-browser/.test(process.env.NODE_OPTIONS || '') && !process
 const b = await chromium.launch();
 const NOISE = /CORS policy|ERR_FAILED|ERR_NAME_NOT_RESOLVED|Failed to load resource/;
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } }), p = await ctx.newPage(), bad = [];
+await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
 p.on('pageerror', (e) => bad.push('script error: ' + e.message));
 p.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) bad.push('console: ' + m.text().slice(0, 160)); if (/Content Security Policy/.test(m.text())) bad.push('CSP: ' + m.text().slice(0, 160)); });
 {

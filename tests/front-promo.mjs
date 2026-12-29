@@ -55,7 +55,7 @@ async function open(probe, storage = null) {
     if (/\/swap\/atomic-market\.js(\?|$)/.test(u) && !/[?&]real=1/.test(u)) return r.fulfill({ status: 200, contentType: 'text/javascript', body: MARKET });
     return r.continue();
   });
-  await ctx.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });      // (the switch front/main.js HX_PAIR_ON reads: the opening is off on the site until V2, and this holds it to its behaviour)
+  await ctx.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });      // (the switch front/main.js HX_PAIR_ON reads: the opening is off on the site until V2, and this holds it to its behaviour)
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   return { ctx, page, errors };
