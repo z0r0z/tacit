@@ -54,9 +54,9 @@
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/shop/points-rules.js?cb=485c5864">
 <link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
-<link rel="modulepreload" href="/shop/market.js?cb=5bc081b5">
+<link rel="modulepreload" href="/shop/market.js?cb=90ef596f">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=5f1cf603">
+<link rel="modulepreload" href="/shop/book-core.js?cb=19c555fb">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -273,6 +273,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .vl-card .kcthumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; margin-bottom: 6px; } .vl-card .kcthumb .art { border-radius: 10px; }
 .vl-card b { font-size: 15px; } .vl-card .vl-price { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 600; } .vl-card small { font-size: 12.5px; color: var(--mute); }
 .vl-chip .tac, .vl-card .tac { flex: none; }
+.vl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.vl-bar .kcthumb { width: 34px; height: 34px; border-radius: 9px; } .vl-bar .kcthumb .art { border-radius: 9px; }
+.vl-bar > span:not(.kcthumb) { display: grid; gap: 1px; } .vl-bar b { font-size: 14.5px; font-weight: 600; } .vl-bar small { font-size: 12px; color: var(--mute); }
+.vl-bar > div { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; } .vl-bar a.btn { width: auto; text-decoration: none; }
+@media (max-width: 560px) { .vl-bar > div { width: 100%; margin-left: 0; } .vl-bar a.btn { flex: 1 1 0; justify-content: center; text-align: center; } }
+.vl-now { margin: 8px 0 0; }
 @media (hover: hover) { .vl-chip:hover, .vl-card:not(.off):hover { border-color: var(--hair-2); } }
 .vl-card.off { cursor: default; align-content: start; height: 100%; box-sizing: border-box; } .vl-card.off .vl-price { color: var(--mute); font-weight: 500; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; object-fit: cover; image-rendering: pixelated; }
@@ -1131,9 +1137,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=16d4a938">
-<link rel="modulepreload" href="/shop/vault.js?cb=ece3f771">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=8cb1ad37">
+<link rel="modulepreload" href="/shop/book.js?cb=56f1712d">
+<link rel="modulepreload" href="/shop/vault.js?cb=77bb4075">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=999a6c54">
 </template>
 <!-- warm:end -->
 </body>

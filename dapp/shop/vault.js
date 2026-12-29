@@ -3,7 +3,7 @@
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
-  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints } from '/shop/vault-core.js?cb=8cb1ad37';
+  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints } from '/shop/vault-core.js?cb=999a6c54';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -262,15 +262,19 @@ export function makeVault(kind, K, D) {
   // What the page's address asked for (book-core.js askOf): the form at once, and what needs the wallet once it has been read. A press or a key before that is the person's own choice, and ends it.
   function fill() {
     const w = V.want, S = V.S; if (!w || C.busy) return false;
-    if (!w.begun) {
+    const began = !w.begun;      // (a wallet already read is filled in on the same pass)
+    if (began) {
       w.begun = true; V.picks.in.clear(); V.picks.my.clear(); V.tac = V.eth = V.shares = V.price = ''; V.ok = false;
-      start({ mode: 'pool', pool: 'add', add: w.add === 'token' ? 'eth' : w.add });
-      if (w.add === 'eth' || w.add === 'tac') { V[w.add] = w.n; V.want = null; }
-      return true;
+      if (w.mode) { start(w.mode === 'buy' ? { mode: 'buy', what: 'nft', pay: 'tac' } : { mode: 'sell', what: 'nft', get: 'tac' }); if (!w.n) { V.want = null; return true; } }
+      else {
+        start({ mode: 'pool', pool: 'add', add: w.add === 'token' ? 'eth' : w.add });
+        if (w.add === 'eth' || w.add === 'tac') { V[w.add] = w.n; V.want = null; return true; }
+      }
     }
-    if (!W.account || !V.me) return false;
+    if (!W.account || !V.me) return began;
+    if (w.mode) { if (!myIds()?.includes(w.n)) return began; V.want = null; V.picks.my.add(w.n); return true; }      // (kept until the wallet's list has it)
     if (w.add === 'token') { V.want = null; if (S.pool && V.me.shares > 0n) { V.add = 'token'; V.shares = w.n; } return true; }
-    if (!myIds()) return false;
+    if (!myIds()) return began;
     V.want = null; count('my', Number(w.n)); if (S.pool && picked().length) V.tac = plain(matching());
     return true;
   }
@@ -441,7 +445,7 @@ export function makeVault(kind, K, D) {
     if (root.parentElement !== view) view.replaceChildren(root);
     if (C.ask && !C.busy) { V.want = C.ask; C.ask = null; }
     const who = W.account || null;
-    if (who !== V.who) { if (V.who) V.amount = V.tac = V.eth = V.shares = V.price = ''; V.who = who; V.me = null; V.at = 0; V.picks.my.clear(); }
+    if (who !== V.who) { if (V.who) { V.amount = V.tac = V.eth = V.shares = V.price = ''; V.picks.my.clear(); } V.who = who; V.me = null; V.at = 0; }      // (a first connect keeps what a link picked)
     paint(force); read();
   }
   return { draw };

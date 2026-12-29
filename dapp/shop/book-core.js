@@ -211,6 +211,7 @@ export const VAULT_KINDS = ['habit', 'zombi', 'milady', 'aeon', 'zorgz'];       
 // `#habit/vault/add/nuns/10`: the vault on its way into the pool, with what goes in and how much of it filled in. Only a form is filled: nothing in an address can send anything.
 const ADDED = { eth: 'eth', tac: 'tac', vhabit: 'token', token: 'token', nuns: 'nft', nfts: 'nft' };
 function askOf([what, add, n]) {
+  if (what === 'buy' || what === 'sell') return { mode: what, n: what === 'sell' && /^\d{1,78}$/.test(add || '') ? add : '' };
   if (what !== 'add') return null;
   const key = Object.hasOwn(ADDED, add || '') ? ADDED[add] : null, ok = key && (key === 'nft' ? /^[1-9]\d{0,3}$/ : /^(?=.*[1-9])\d{1,9}(\.\d{1,18})?$/).test(n || '');
   return { add: key || 'eth', n: ok ? n : '' };

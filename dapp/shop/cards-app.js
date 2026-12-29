@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=5bc081b5';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=5f1cf603';
+import { mountMarket } from '/shop/market.js?cb=90ef596f';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=19c555fb';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -1167,7 +1167,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=16d4a938').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=56f1712d').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1194,7 +1194,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=8cb1ad37').catch(() => {}), import('/shop/vault.js?cb=ece3f771')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=999a6c54').catch(() => {}), import('/shop/vault.js?cb=77bb4075')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1205,7 +1205,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (Date.now() - vaultsAt < 30e3) return;
     vaultsAt = Date.now();
     try {
-      VC ||= await import('/shop/vault-core.js?cb=8cb1ad37');
+      VC ||= await import('/shop/vault-core.js?cb=999a6c54');
       const got = await VC.readVaults(async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []));
       C.vaults = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v || C.vaults?.[k] || null]));
       render();
@@ -1216,12 +1216,28 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const vaultUsd = (v) => (v?.price != null ? usdOf(v.price, tacUsd()) : '');
   // on the front of the shelf: the collections that trade in a pool, each with its price; one press opens its vault
   function drawStrip() {
-    const el = part('cvaults'), on = C.kind === 'all' && C.pane === 'items';
+    const el = part('cvaults'), own = VAULT_KINDS.includes(C.kind), on = (C.kind === 'all' || own) && C.pane === 'items';
     el.hidden = !on;
     if (!on) return;
     readPrices();
+    if (own) { put(el, vaultBar(C.kind)); return; }
     const order = VAULT_KINDS.filter((k) => C.vaults?.[k]?.price != null);
     put(el, `<div class="vl-strip" role="group" aria-label="Vault prices">${order.map((k) => `<button type="button" class="vl-chip" data-kind="${k}" data-to="vault">${chipThumb(k)}<span><small>${esc(vaultName(k))} vault</small><b>${vaultPrice(C.vaults?.[k])}</b></span></button>`).join('')}</div>`);
+  }
+  // on a collection's own shelf: the vault beside the listings, with what one costs and sells for there right now
+  function vaultBar(k) {
+    const v = C.vaults?.[k], tac = (x) => esc(amountText(x, x < 100n * 10n ** 18n ? 2 : 0));
+    const to = (path, words) => `<a class="btn ghost" href="#${k}/vault${path}">${words}</a>`;
+    const acts = !v ? '' : [v.buy != null ? to('/buy', `Buy one for about ${tac(v.buy)} TAC`) : '', v.sell != null ? to('/sell', `Sell one for about ${tac(v.sell)} TAC`) : ''].join('') || (v.price === null ? to('', 'Open the first pool') : to('', 'Open the vault') + to('/add/eth', 'Add to the pool'));
+    return `<div class="vl-bar">${chipThumb(k)}<span><b>${esc(vaultName(k))} vault</b><small>${v ? (v.held ? `${v.held.toLocaleString('en-US')} inside` : 'Nothing inside yet') + (v.price !== null && v.buy == null && v.sell == null ? ' · the pool is still small' : '') : 'Reading…'}</small></span><div>${acts}</div></div>`;
+  }
+  // in an NFT's own window, to its holder: the vault takes it at once
+  function vaultAct(c, t) {
+    const k = kindOf(c, t);
+    if (!VAULT_KINDS.includes(k)) return '';
+    readPrices();
+    const v = C.vaults?.[k];
+    return !v ? '' : `<p class="vl-now"><a class="linkbtn" href="#${k}/vault/sell/${esc(String(t))}">${v.sell != null ? `Sell to the vault now for about ${esc(amountText(v.sell, v.sell < 100n * 10n ** 18n ? 2 : 0))} TAC` : 'Put it in the vault'}</a></p>`;
   }
   function drawVaults(el) {
     readPrices();
@@ -1688,7 +1704,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const pic = ['vanity', 'wns', 'gns'].includes(kindOf(m.collection, m.tokenId)) ? '' : `<button class="linkbtn" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`;
     const act = C.sell === k ? sellForm() : `<div class="${l ? 'pair' : ''}"><button class="btn" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>${l ? `<button class="btn ghost" type="button" data-call="${esc(l.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : ''}</div>${C.noteAt === 'sell' || (l && C.noteAt === l.id) ? NOTE : ''}${pic}`;
     return `<div class="cm">${headHtml(m.collection, m.tokenId, stepHtml(k))}
-        <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}${act}</div>
+        <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}${act}${C.sell === k ? '' : vaultAct(m.collection, m.tokenId)}</div>
         ${offersHtml(m.collection, m.tokenId, true)}
         ${historyHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}

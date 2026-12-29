@@ -106,8 +106,17 @@ export async function readVaults(many) {
     const pools = f.at.map((p) => poolFrom(p, first(VAULTS[f.k].vault), out.slice(i, (i += 8))));
     if (!f.ok || f.vault.supply === null || f.vault.held === null) return [f.k, null];
     const pool = pickPool(pools, f.named, VAULTS[f.k].deep), { supply, held } = f.vault;
-    return [f.k, { held: Number(held), price: pool ? (priceOf(pool) * (supply && held ? sharesFor(f.vault, 1) : E18)) / E18 : null }];
+    return [f.k, { held: Number(held), price: pool ? (priceOf(pool) * (supply && held ? sharesFor(f.vault, 1) : E18)) / E18 : null, ...oneFor({ nft: VAULTS[f.k].vault, vault: { address: VAULTS[f.k].vault, supply, held }, pool }) }];
   }));
+}
+
+// What taking one out costs and putting one in sells for through the pool, both in TAC with every fee in. Null where the vault or pool cannot do it, or where so
+// much of the worth is lost to the fee and the price that it is no price to quote.
+const NOBODY = { address: ETH, shares: 0n, tac: 10n ** 30n, eth: 0n, lp: 0n, allow: {}, nfts: {} };
+export function oneFor(S) {
+  if (!S.pool || !S.vault.supply) return { buy: null, sell: null };
+  const o = { ids: [1n], slip: 0, deadline: 0n }, fair = (p) => (p.error === undefined && p.lost < 0.15 ? p.tac : null);
+  return { buy: fair(planTake(S, NOBODY, { ...o, pay: 'tac' })), sell: fair(planPut(S, NOBODY, { ...o, sell: true })) };
 }
 
 // ── the vault's shares ──
