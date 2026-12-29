@@ -1,0 +1,166 @@
+// A collection's vault (#habit/vault) on the real shop page in Chrome, with a stand-in node and wallet: what a visitor is shown, what each button sends and what it says, and what the page
+// will not send. The node answers with what the live contracts held when tests/fixtures/shop-vault-2026-12-29.json was recorded; tests/shop-vault-fork.mjs does the same for real, on a fork.
+//   node tests/shop-vault-page.mjs [part of a check's name]
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+import * as V from '../dapp/shop/vault-core.js';
+import { HABIT, CARDS_V2_FROM_BLOCK } from '../dapp/shop/cards.js';
+import { MULTICALL3 } from '../dapp/trade/batch.js';
+
+const E = V.E18, live = JSON.parse(readFileSync(new URL('./fixtures/shop-vault-2026-12-29.json', import.meta.url), 'utf8'), (k, v) => (typeof v === 'string' && /^-?\d+$/.test(v) ? BigInt(v) : v));
+const base = live.done.find((d) => d.what === 'take one with ETH').S, VAULT = base.vault.address, POOL = base.pool.address, ME = '0x1111111111111111111111111111111111111111', OTHER = '0x' + '7'.repeat(40), GONE = '0x' + '9'.repeat(40);
+const w32 = (n) => BigInt(n).toString(16).padStart(64, '0'), hex = (n) => '0x' + BigInt(n).toString(16), lower = (s) => String(s).toLowerCase(), sel = (d) => d.slice(0, 10), words = (d) => (d.slice(10).match(/.{64}/g) || []).map((x) => BigInt('0x' + x));
+const deep = (x) => structuredClone(x), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The chain: the vault, its pools, the TAC/ETH pool, who holds each nun, and one wallet's balances and permissions. What it does not know reverts.
+function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 105, 106, 107, 108], pools = [deep(base.pool)], supply = base.vault.supply, count = base.vault.held } = {}) {
+  const chain = { vault: { supply, held: count }, pools, te: deep(base.te), holder: new Map([...held.map((i) => [i, VAULT]), ...mine.map((i) => [i, ME])]), bal: { [lower(VAULT)]: 0n, [lower(V.TAC)]: 5000n * E }, eth: 5n * E, lp: {}, allow: {}, all: {}, down: false, refuse: null, asked: [] };
+  chain.S = () => ({ nft: HABIT, vault: { address: VAULT, ...chain.vault }, pool: V.pickPool(chain.pools), te: chain.te });
+  chain.me = () => { const p = chain.S().pool?.address, a = (t, s) => chain.allow[lower(t) + lower(s)] || 0n; return { address: ME, shares: chain.bal[lower(VAULT)], tac: chain.bal[lower(V.TAC)], eth: chain.eth, lp: (p && chain.lp[lower(p)]) || 0n, allow: { sharesSeeder: a(VAULT, V.SEEDER), sharesPool: p ? a(VAULT, p) : 0n, tacSeeder: a(V.TAC, V.SEEDER), lpSeeder: p ? a(p, V.SEEDER) : 0n }, nfts: { vault: !!chain.all[lower(VAULT)], seeder: !!chain.all[lower(V.SEEDER)] } }; };
+  const is = (d, like) => sel(d) === sel(like), addr = (d, i) => '0x' + d.slice(10 + 64 * i + 24, 10 + 64 * (i + 1));
+  function read(to, d) {
+    const t = lower(to), p = [...chain.pools, { ...chain.te, address: V.TAC_ETH }].find((x) => lower(x.address) === t), Z = V.ETH;
+    if (p) { const i = V.poolCalls(Z).findIndex((c) => is(d, c.data)); if (i >= 0) return w32([p.r0, p.r1, p.supply, p.fee, p.lo, p.hi, 0n, p.plain === false ? 1n : 0n][i]); if (is(d, V.balanceData(Z))) return w32(lower(addr(d, 0)) === ME ? chain.lp[t] || 0n : 0n); }
+    if (t === lower(VAULT)) { if (is(d, V.vaultCalls(Z)[0].data)) return w32(chain.vault.supply); if (is(d, V.vaultCalls(Z)[1].data)) return w32(chain.vault.held); }
+    if (t === lower(V.POOLS) && is(d, V.pairData(Z, Z))) return w32(32) + w32(chain.pools.length) + chain.pools.map((x) => w32(x.address)).join('');
+    if (t === lower(V.LISTER) && is(d, V.routeData(Z))) return w32(0) + w32(0);
+    if (t === lower(MULTICALL3) && is(d, V.ethBalanceData(Z))) return w32(chain.eth);
+    if (is(d, V.ownerData(1n)) && t === lower(HABIT)) return w32(chain.holder.get(Number(words(d)[0])) || OTHER);
+    if (is(d, V.allowedAllData(Z, Z))) return w32(t === lower(HABIT) && chain.all[lower(addr(d, 1))] ? 1 : 0);
+    if (is(d, V.balanceData(Z))) return t === lower(HABIT) ? w32([...chain.holder.values()].filter((x) => lower(x) === lower(addr(d, 0))).length) : w32(lower(addr(d, 0)) === ME ? chain.bal[t] || 0n : 0n);
+    if (is(d, V.allowanceData(Z, Z))) return w32(chain.allow[t + lower(addr(d, 1))] || 0n);
+    return null;
+  }
+  function batch(data) {
+    const h = data.slice(10), at = (i) => Number(BigInt('0x' + h.slice(64 * i, 64 * (i + 1)))), n = at(1); let head = '', tail = '', off = n * 32;
+    for (let i = 0; i < n; i++) { const e = 2 + at(2 + i) / 32, r = read('0x' + h.slice(64 * e + 24, 64 * e + 64), '0x' + h.slice(64 * (e + 4), 64 * (e + 4) + at(e + 3) * 2)), one = r ? w32(1) + w32(64) + w32(r.length / 2) + r : w32(0) + w32(64) + w32(0); head += w32(off); tail += one; off += one.length / 2; }
+    return '0x' + w32(32) + w32(n) + head + tail;
+  }
+  chain.answer = (method, [p] = []) => {
+    if (chain.down) throw Object.assign(new Error('busy'), { code: -32000 });
+    if (method === 'eth_blockNumber') return hex(CARDS_V2_FROM_BLOCK + 1000);
+    if (method === 'eth_chainId') return '0x1';
+    if (method === 'eth_getBalance') return hex(chain.eth);
+    if (method === 'eth_getCode') return '0x';
+    if (method === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: p, blockNumber: hex(CARDS_V2_FROM_BLOCK + 1000), logs: [] };
+    if (method === 'eth_getLogs') return [];
+    if (method === 'eth_call' && p.from && [V.SEEDER, VAULT, ...chain.pools.map((x) => x.address)].some((x) => lower(x) === lower(p.to)) && p.data.length > 200) { chain.asked.push(p); if (chain.refuse) throw Object.assign(new Error('execution reverted'), { code: 3, data: chain.refuse }); return '0x'; }     // what is about to be sent, tried first
+    if (method === 'eth_call' && lower(p.to) === lower(MULTICALL3) && !is(p.data, V.ethBalanceData(V.ETH))) return batch(p.data);
+    const r = method === 'eth_call' && read(p.to, p.data || '0x'); if (!r) throw Object.assign(new Error('execution reverted'), { code: 3, data: '0x' }); return '0x' + r;
+  };
+  // the part of a sent call the page reads back: a permission given, a nun moved
+  chain.take = (t) => {
+    const d = t.data, to = lower(t.to), move = (ids, who) => { for (const i of ids) chain.holder.set(Number(i), who); }, at = (w, i) => { const k = Number(w[i] / 32n); return w.slice(k + 1, k + 1 + Number(w[k])); }, w = words(d);
+    if (is(d, V.approveData(V.ETH, 1n))) chain.allow[to + lower(addr(d, 0))] = w[1]; else if (is(d, V.approveAllData(V.ETH))) chain.all[lower(addr(d, 0))] = true;
+    else if (is(d, V.depositData([1n], V.ETH))) { const ids = at(w, 0), s = V.sharesFor(chain.vault, ids.length); move(ids, VAULT); chain.bal[lower(VAULT)] += s; chain.vault = { supply: chain.vault.supply + s, held: chain.vault.held + BigInt(ids.length) }; }
+    else if (is(d, V.buyData({ nft: V.ETH, pool: V.ETH, minShares: 0n, to: V.ETH, deadline: 0n }))) move(at(w, 6), ME);
+  };
+  return chain;
+}
+
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errors = [], sent = [], batches = [], W = { refuse: null };
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.setDefaultTimeout(10000);
+  const no = (m, code) => Object.assign(new Error(m), { code }), one = (t) => { if (W.refuse?.(t)) throw no('User rejected the request.', 4001); sent.push(t); chain.take(t); return '0x' + w32(0xabc000 + sent.length); };
+  await ctx.exposeFunction('__wallet', async (method, params) => {
+    try {
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return { ok: [ME] };
+      if (method === 'wallet_getCapabilities' && batch) return { ok: { '0x1': { atomic: { status: 'supported' } } } };
+      if (method === 'wallet_sendCalls' && batch) { if (W.refuse?.(params[0])) throw no('User rejected the request.', 4001); batches.push(params[0]); for (const c of params[0].calls) chain.take(c); return { ok: { id: '0xba7c4' } }; }
+      if (method === 'wallet_getCallsStatus' && batch) return { ok: { status: 200, receipts: [{ status: '0x1', transactionHash: '0x' + w32(0xbad), blockNumber: '0x1', logs: [] }] } };
+      if (method === 'eth_sendTransaction') return { ok: one(params[0]) };
+      if (/^(wallet_|personal_|eth_sign)/.test(method)) throw no('unsupported', 4200);
+      return { ok: chain.answer(method, params) };
+    } catch (e) { return { no: e.message, code: e.code || -32000 }; }
+  });
+  if (wallet) await ctx.addInitScript(() => { window.ethereum = { isStub: true, on() {}, removeListener() {}, request: async ({ method, params }) => { const r = await window.__wallet(method, params); if ('ok' in r) return r.ok; throw Object.assign(new Error(r.no), { code: r.code }); } }; });
+  await ctx.route('**/*', (route) => {
+    const req = route.request(), url = new URL(req.url()), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
+    if (url.host !== 'localhost') {
+      let q = null; try { q = JSON.parse(req.postData() || 'null'); } catch { /* not a node's */ }
+      if (q && [q].flat()[0]?.method) { const r = ({ id, method, params }) => { try { return { jsonrpc: '2.0', id, result: chain.answer(method, params) }; } catch (e) { return { jsonrpc: '2.0', id, error: { code: e.code || -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } }; return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? q.map(r) : r(q)) }); }
+      if (url.pathname === '/nft/holdings' && index) { const who = lower(url.searchParams.get('owner')); return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: [...chain.holder].filter(([, o]) => lower(o) === who).map(([i]) => ({ collection: HABIT, tokenId: String(i) })) }) }); }
+      return route.fulfill({ status: req.method() === 'OPTIONS' ? 204 : 404, headers });
+    }
+    const file = resolve('dapp', '.' + (url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname));
+    return file.startsWith(resolve('dapp') + '/') && existsSync(file) ? route.fulfill({ path: file }) : route.abort();
+  });
+  await page.goto('http://localhost/shop/#habit/vault', { waitUntil: 'domcontentloaded' });
+  const txt = async (s) => (await page.evaluate((x) => [...document.querySelectorAll(x)].map((e) => e.innerText).join(' | '), s)).replace(/\s+/g, ' ').trim(), is = (words, s = '.vt') => page.waitForFunction(([t, x]) => (document.querySelector(x)?.innerText || '').replace(/\s+/g, ' ').includes(t), [words, s], { timeout: 15000, polling: 60 }).catch(async () => { throw new Error(`never said "${words}" in ${s}: ${(await txt(s)).slice(0, 700)}`); });
+  const go = () => page.click('#vt-go'), press = (id) => page.click(`#vt-${id}`), pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
+  const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
+  const connect = async () => { await go(); const b = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([b.waitFor({ timeout: 12000 }).then(() => b.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 })]).catch(() => {}); await page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 }); };
+  await page.waitForSelector('.vt .seg, .vt [data-vt-again]', { timeout: 30000 });
+  if (connected) await connect();
+  return { page, ctx, errors, sent, batches, W, txt, is, go, press, pick, type, off, note, connect, close: async () => { await ctx.close(); assert.deepEqual(errors, []); } };
+}
+// what was sent is the plan's own calls, but for the deadline, which is about half an hour from now
+function sentIs(got, plan, last) {
+  assert.equal(plan.error, undefined); assert.equal(got.length, plan.calls.length, 'as many requests as the plan has');
+  plan.calls.forEach((c, i) => {
+    assert.equal(lower(got[i].to), lower(c.to)); assert.equal(BigInt(got[i].value || 0), c.value || 0n);
+    const x = words(got[i].data), y = words(c.data), n = i === plan.calls.length - 1 ? last : null; assert.equal(sel(got[i].data), sel(c.data)); assert.equal(x.length, y.length);
+    x.forEach((v, k) => (k === n ? assert.ok(v > BigInt(Math.floor(Date.now() / 1000) + 1700) && v < BigInt(Math.floor(Date.now() / 1000) + 1900), 'the deadline') : assert.equal(v, y[k], `call ${i}, word ${k}`)));
+  });
+}
+const checks = {
+  async 'a visitor sees what one costs and what one sells for, and is asked for nothing'() {
+    const c = makeChain(), p = await open(c, { connected: false }); await p.is('In the vault'); const st = await p.txt('.vt-stats'), S = c.S(), buy = V.planTake(S, { ...c.me(), shares: 0n }, { ids: [1n], pay: 'eth', slip: 0, deadline: 0n }), sell = V.planPut(S, c.me(), { ids: [1n], sell: true, slip: 0 });
+    assert.ok(st.includes(V.text(buy.eth, 5)) && st.includes(V.text(sell.tac, 1)), st); assert.equal(await p.page.getAttribute('#vt-mode-buy', 'aria-pressed'), 'true');
+    await p.pick(33); await p.is('You pay'); assert.match(await p.txt('.vt-end'), /You get #33/); assert.match(await p.txt('#vt-go'), /Connect a wallet/); await p.press('mode-sell'); await p.is('Your nuns show here.'); assert.doesNotMatch(await p.txt('.vt-end'), /Pick a nun/); assert.equal(p.sent.length, 0); await p.close();
+  },
+  async 'buying one with ETH is one transaction, priced as shown, and it is yours after'() {
+    const c = makeChain(), p = await open(c); await p.pick(22); await p.is('Buy 1 nun'); const plan = V.planTake(c.S(), c.me(), { ids: [22n], pay: 'eth', slip: 10, deadline: 0n }), said = await p.txt('.vt-end'); assert.ok(said.includes(V.text(plan.eth, 5)), said); assert.match(said, /Included 5% vault fee/);
+    await p.go(); assert.match(await p.note(), /^#22 is yours\./); sentIs(p.sent, plan, 9); assert.equal(c.asked.length, 1, 'tried first'); await p.close();
+  },
+  async 'selling one for TAC asks four things in order; when the last is declined it says what is held, and that sells next'() {
+    const c = makeChain(), p = await open(c, { width: 390 }); await p.press('mode-sell'); await p.page.click('[data-vt-step="1"]'); await p.is('Sell 1 nun'); const plan = V.planPut(c.S(), c.me(), { ids: [101n], sell: true, slip: 10 }); assert.equal(plan.calls.length, 4);
+    p.W.refuse = (t) => sel(t.data) === sel(V.swapData(V.ETH, 0n, 0n, V.ETH)); await p.go(); assert.match(await p.note(), /^The nun went in, but the sale did not go through\. You hold 1 vHABIT for it/); sentIs(p.sent, { calls: plan.calls.slice(0, 3) }, null);
+    assert.equal(await p.page.inputValue('#vt-amount'), '1'); p.W.refuse = null; const S = c.S(), next = V.planSellShares(S, c.me(), { amount: E, slip: 10 }); assert.equal(next.calls.length, 1, 'the permission is there already'); await p.go(); assert.match(await p.note(), /^Sold for about/); sentIs(p.sent.slice(3), next, null); await p.close();
+  },
+  async 'a wallet that batches is asked once, for all of it'() {
+    const c = makeChain(), p = await open(c, { batch: true }); await p.press('mode-sell'); await p.page.click('[data-vt-step="1"]'); await p.page.click('[data-vt-step="1"]'); await p.is('Sell 2 nuns'); const plan = V.planPut(c.S(), c.me(), { ids: [101n, 102n], sell: true, slip: 10 });
+    await p.go(); assert.match(await p.note(), /^Sold for about/); assert.equal(p.sent.length, 0); assert.equal(p.batches.length, 1); sentIs(p.batches[0].calls, plan, null); assert.equal(p.batches[0].atomicRequired, true, 'all of it or none'); await p.close();
+  },
+  async 'the pool: an amount that cannot be read is said, one side alone costs and is asked about, too much is not offered, both sides go in'() {
+    const c = makeChain(), p = await open(c); await p.press('mode-pool'); await p.page.click('[data-vt-step="1"]'); await p.is('Add to the pool'); await p.type('tac', '1,000'); assert.match(await p.txt('.vt-end'), /That amount cannot be read/); assert.ok(await p.off());
+    await p.type('tac', ''); await p.page.fill('#vt-count', '8'); await p.page.press('#vt-count', 'Enter'); await p.is('Moves the price'); assert.match(await p.txt('.vt-end'), /pool fee and price move/); await p.page.click('.vt-top .hint [data-vt-fill="tac"]'); await p.page.waitForTimeout(80);
+    const S = c.S(), ids = [101, 102, 103, 104, 105, 106, 107, 108].map(BigInt), tac = (V.sharesFor(S.vault, 8) * V.priceOf(S.pool)) / E, plan = V.planAdd(S, c.me(), { ids, tac, slip: 10, deadline: 0n }); assert.doesNotMatch(await p.txt('.vt-end'), /Moves the price/); await p.go(); assert.match(await p.note(), /^Added\. Your part of the fees starts now\./); sentIs(p.sent, plan, 9); await p.close();
+    // from one field to the next without a press, as with Tab or a phone's own arrow: what is typed there is kept, and goes in
+    { const f = makeChain(), r = await open(f); await r.press('mode-pool'); await r.page.click('#vt-tac'); await r.page.keyboard.type('250'); await r.page.keyboard.press('Tab'); await r.page.waitForTimeout(120); if (await r.page.evaluate(() => document.activeElement?.id) !== 'vt-eth') await r.page.keyboard.press('Tab'); await r.page.keyboard.type('0.2'); await r.is('Your part of the pool'); await r.page.waitForTimeout(80);
+      const plan2 = V.planAdd(f.S(), f.me(), { tac: 250n * E, eth: E / 5n, slip: 10, deadline: 0n }); await r.go(); assert.match(await r.note(), /^Added\./); sentIs(r.sent, plan2, 9); assert.equal(BigInt(r.sent.at(-1).value), E / 5n); await r.close(); }
+    // a pool of four nuns: two more alone lose a fifth of their worth to it, eight are not taken
+    const thin = { ...deep(base.pool), r0: base.pool.r0 / 10n, r1: base.pool.r1 / 10n, supply: base.pool.supply / 10n }, d = makeChain({ pools: [thin] }), q = await open(d); await q.press('mode-pool'); await q.page.fill('#vt-count', '8'); await q.page.press('#vt-count', 'Enter'); let seen = null;
+    for (const n of [8, 7, 6, 5, 4, 3, 2, 1]) { const x = V.planAdd(d.S(), d.me(), { ids: ids.slice(0, n), slip: 10, deadline: 0n }).lost; await q.page.fill('#vt-count', String(n)); await q.page.press('#vt-count', 'Enter'); await q.is(`${n} `, '.vt-shelf'); await q.page.waitForTimeout(60); const t = await q.txt('.vt-end'), o = await q.off(), box = await q.page.locator('#vt-ok').count(); if (x >= 0.25) assert.ok(o && !box && /Add both sides, or less/.test(t), t); else if (x >= 0.15) { assert.ok(o && box, t); await q.page.check('#vt-ok'); assert.ok(!(await q.off())); seen = n; } else assert.ok(!o && !box, t); }
+    assert.ok(seen, 'one of them was asked about'); assert.equal(q.sent.length, 0); await q.close();
+  },
+  async 'a price that has run since is looked at again, a call the chain would refuse is not sent, and a nun that has gone is said'() {
+    const c = makeChain(), p = await open(c); await p.pick(44); await p.is('Buy 1 nun'); const was = c.pools[0]; c.pools = [V.buyShares(was, 9000n * E).next];
+    await p.go(); assert.match(await p.note(), /^The price has moved\. Look at it again\./); assert.equal(p.sent.length, 0); c.pools = [was]; c.refuse = '0x7dd37f70'; await p.go(); assert.match(await p.note(), /^The price moved past what you allowed\. It was not sent\./); assert.equal(p.sent.length, 0);
+    c.refuse = null; c.holder.set(44, GONE); await p.go(); assert.match(await p.note(), /^#44 is no longer in the vault\. Pick again\./); assert.equal(p.sent.length, 0); await p.page.waitForFunction(() => !document.querySelector('[data-vt-id="44"]')?.matches('[aria-pressed="true"]')); await p.close();
+  },
+  async 'short of ETH or TAC it says so before the wallet opens, and a declined request is no loss'() {
+    const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;
+    await p.press('pay-tac'); c.bal[lower(V.TAC)] = E; await p.go(); assert.match(await p.note(), /^You hold 1 TAC, and this takes .* Buy TAC$/); assert.equal(p.sent.length, 0); await p.close();
+  },
+  async 'an empty vault opens on Sell; a small pool is not traded in, though what is in it can be taken out; the first pool is opened at the price named'() {
+    const dust = { ...deep(base.pool), address: '0x' + 'd0'.repeat(20), r0: E / 100n, r1: E, supply: E / 10n }, c = makeChain({ held: [], count: 0n, supply: 0n, pools: [dust] }); c.lp[lower(dust.address)] = E / 20n; const p = await open(c); await p.is('One nun in gives you 1 vHABIT'); assert.equal(await p.page.getAttribute('#vt-mode-sell', 'aria-pressed'), 'true');
+    assert.equal(await p.page.locator('#vt-get-tac').count(), 0, 'nothing to sell into'); await p.press('mode-pool'); await p.is('There is no pool yet.'); await p.press('pool-left'); await p.is('a pool this page does not trade in'); await p.go(); assert.match(await p.note(), /^Taken out\./);
+    const m = { ...c.me(), lp: E / 20n, allow: {} }; sentIs(p.sent, V.planRemove({ ...c.S(), pool: dust }, m, { lp: E / 20n, side: 0, slip: 10, deadline: 0n }), 8);
+    await p.press('pool-add'); await p.page.fill('#vt-count', '3'); await p.page.press('#vt-count', 'Enter'); await p.type('price', '96.5'); assert.match(await p.txt('.vt-end'), /At that price a pool needs 5 nuns to be worth trading in\./); await p.page.fill('#vt-count', '8'); await p.page.press('#vt-count', 'Enter'); await p.is('Goes in'); assert.match(await p.txt('.vt-end'), /772 TAC/);
+    await p.go(); assert.match(await p.note(), /^The pool is open\./); sentIs(p.sent.slice(2), V.planOpen({ ...c.S(), pool: null }, { ...c.me(), nfts: {}, allow: {} }, { ids: [101n, 102n, 103n, 104n, 105n, 106n, 107n, 108n], price: (965n * E) / 10n, deadline: 0n }), 7); await p.close();
+  },
+  async 'with the index down every nun is asked who holds it; with the node down it says so, and a press tries again'() {
+    const c = makeChain({ count: 5n, supply: 5n * E }), p = await open(c, { index: false }); await p.is('In the vault'); await p.page.waitForSelector('[data-vt-id="55"]', { timeout: 20000 }); assert.equal(await p.page.locator('.vt-cards .card').count(), 5); await p.press('mode-sell'); await p.page.waitForSelector('[data-vt-id="108"]', { timeout: 20000 }); await p.close();
+    const d = makeChain(); d.down = true; const q = await open(d, { connected: false }); await q.is('The vault could not be read.'); d.down = false; await q.page.click('[data-vt-again="vault"]'); await q.is('In the vault'); assert.equal(await q.page.locator('.vt .seg').count() > 0, true); await q.close();
+  },
+};
+const only = process.argv[2] || '', names = Object.keys(checks).filter((n) => n.includes(only)); let bad = 0;
+// two at a time: each has a page of its own
+const run = async () => { for (let n = names.shift(); n; n = names.shift()) { const t = Date.now(); try { await checks[n](); console.log(`ok - ${n} (${((Date.now() - t) / 1000).toFixed(1)}s)`); } catch (e) { bad++; console.log(`FAIL - ${n}\n    ${String(e.stack || e).split('\n').slice(0, 6).join('\n    ')}`); } } };
+assert.ok(names.length); await Promise.all([run(), run()]); await browser.close();
+console.log(bad ? `${bad} failed` : 'the vault page: all as it should be'); process.exit(bad ? 1 : 0);
