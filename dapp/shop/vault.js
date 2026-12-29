@@ -17,19 +17,20 @@ const VISITOR = { shares: 0n, tac: 10n ** 30n, eth: 10n ** 30n, lp: 0n, allow: {
 export function makeVault(kind, K, D) {
   const { conn, rpc, esc, put, state: C } = D, W = conn.W, name = VAULTS[kind];
   const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'nft', pay: 'eth', get: 'tac', pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
-    amount: '', price: '', tac: '', eth: '', shares: '', ok: false, picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null, want: null };
+    amount: '', price: '', tac: '', eth: '', shares: '', ok: false, picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null, want: null, early: null };
   let root = null, reading = null;
   const q = (s) => root.querySelector(s), one = (n) => (n === 1 ? name.one : name.many), Many = name.many[0].toUpperCase() + name.many.slice(1);
   const many = async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []);
   const first = BigInt(name.vault) < BigInt(TAC);          // whether the shares are a pool's token0: a pool orders its two by address
 
   // ── reading ──
+  let libs = null; const lib = () => (libs ||= Promise.all([import('/trade/tape.js?cb=337da1f0'), import('/trade/chart.js?cb=3c65225e')]).catch((e) => { libs = null; throw e; })); lib().catch(() => {});      // (fetched while the first reading is under way)
   async function readChain(who) {
-    const vault = name.vault, [supply, held, saved, list, route, ...te] = await many([...vaultCalls(vault), { to: vault, data: balanceData(LISTER) }, { to: POOLS, data: first ? pairData(vault, TAC) : pairData(TAC, vault) }, { to: LISTER, data: routeData(vault) }, ...poolCalls(TAC_ETH)]);
+    const vault = name.vault, own = name.pool ? [...poolCalls(name.pool), { to: name.pool, data: balanceData(who || ETH) }] : [], got = await many([...own, ...vaultCalls(vault), { to: vault, data: balanceData(LISTER) }, { to: POOLS, data: first ? pairData(vault, TAC) : pairData(TAC, vault) }, { to: LISTER, data: routeData(vault) }, ...poolCalls(TAC_ETH)]), [supply, held, saved, list, route, ...te] = got.slice(own.length);
     // (the pool the lister prices by, and ours, are read even when a hundred others were opened before them; one it prices through the TAC/ETH pool is against TAC)
     const at = addressesIn(list), named = [same(addressAt(route, 1), TAC_ETH) ? addressAt(route) : null, name.pool].filter(Boolean); for (const x of named) if (!at.some((p) => same(p, x))) at.push(x);
-    const each = who ? 9 : 8, out = await many(at.flatMap((p) => [...poolCalls(p), ...(who ? [{ to: p, data: balanceData(who) }] : [])]));
-    const pools = at.map((p, i) => { const o = out.slice(each * i, each * (i + 1)), x = poolFrom(p, first, o.slice(0, 8)); return x && { ...x, mine: num(o[8]) ?? 0n }; });
+    const rest = at.filter((p) => !same(p, name.pool)), more = await many(rest.flatMap((p) => [...poolCalls(p), { to: p, data: balanceData(who || ETH) }]));      // (our own pool came with the first question; others are asked about if there are any)
+    const pools = at.map((p) => { const i = 9 * rest.indexOf(p), o = i < 0 ? got.slice(0, 9) : more.slice(i, i + 9), x = poolFrom(p, first, o.slice(0, 8)); return x && { ...x, mine: who ? num(o[8]) ?? 0n : 0n }; });
     const S = { nft: K.address, vault: { address: vault, supply: num(supply), held: num(held) }, saved: num(saved), pool: pickPool(pools, named), te: poolFrom(TAC_ETH, false, te) };
     if (S.vault.supply === null || S.vault.held === null || !S.te || list === null) throw new Error('unread');
     return { ...S, left: otherPool(pools, S.pool) };
@@ -40,11 +41,12 @@ export function makeVault(kind, K, D) {
       { to: K.address, data: allowedAllData(who, v) }, { to: K.address, data: allowedAllData(who, SEEDER) }])).map((x) => num(x) ?? 0n);
     return { address: who, shares: o[0], tac: o[1], eth: o[2], lp: S.pool?.mine || 0n, allow: { sharesSeeder: o[3], sharesPool: o[4], tacSeeder: o[5], lpSeeder: o[6], leftSeeder: o[7] }, nfts: { vault: o[8] === 1n, seeder: o[9] === 1n } };
   }
+  const indexed = async () => (await D.holdings(name.vault, K.address))?.map((c) => String(c.tokenId)) ?? null;
   // which NFTs are inside: our node's index (it agrees with the collection, or it is not used), otherwise every id is asked who holds it. Read again only when the vault has changed.
-  async function readInside(S) {
+  async function readInside(S, early = null) {
     const sig = `${S.vault.supply}:${S.vault.held}`;
     if (sig === V.sig && V.inside) return;
-    let ids = S.vault.held === 0n ? [] : (await D.holdings(S.vault.address))?.filter((c) => same(c.collection, K.address)).map((c) => String(c.tokenId)) ?? null;
+    let ids = S.vault.held === 0n ? [] : (await early) || await indexed();
     if (!ids || BigInt(ids.length) < S.vault.held) {
       const parts = Array.from({ length: Math.ceil(K.ids.length / 250) }, (_, i) => K.ids.slice(250 * i, 250 * (i + 1))), out = await Promise.all(parts.map((p) => many(p.map((id) => ({ to: K.address, data: ownerData(id) })))));
       ids = parts.flatMap((p, i) => p.filter((_, k) => same(addressAt(out[i][k]), S.vault.address))).map(String);
@@ -55,7 +57,7 @@ export function makeVault(kind, K, D) {
   // The trades the pool itself has on record, read again when it has traded. Anyone can write one bar of it with a trade of dust, so it is only drawn: no price here is taken from it.
   async function readTape(p) {
     const sig = `${p.address}:${p.r0}:${p.r1}`; if (sig === V.tapeSig) return;
-    const [T, chart, words] = await Promise.all([import('/trade/tape.js?cb=337da1f0'), import('/trade/chart.js?cb=3c65225e'), many([300, 14400].map((x) => ({ to: p.address, data: tapeData(x) })))]);
+    const [[T, chart], words] = await Promise.all([lib(), many([300, 14400].map((x) => ({ to: p.address, data: tapeData(x) })))]);
     if (words.some((x) => !x)) return;
     const [fine, coarse] = words.map((x, i) => T.decodeTape(wordsIn(x), [300, 14400][i]).map((b) => (p.first ? b : T.invert(b))));
     V.tape = { fine, coarse }; V.lib = { ...T, ...chart }; V.tapeSig = sig; V.chart ||= chart.mountChart(q('.vt-chart'), (at) => { V.hover = at?.b || null; put(q('.vt-tick'), ticker()); });
@@ -66,12 +68,14 @@ export function makeVault(kind, K, D) {
     if (!force && Date.now() - V.at < FRESH) return;
     reading = (async () => {
       try {
-        const who = W.account, S = await readChain(who), me = who ? await readMe(S, who) : null;
+        const who = W.account, early = V.sig ? null : indexed().catch(() => null), soon = who && name.pool ? readMe({ vault: { address: name.vault }, pool: { address: name.pool } }, who).catch(() => null) : null;
+        early?.then((ids) => { if (ids && !V.S) { V.early = ids; paint(); } });      // (their pictures are on their way while the prices are read)
+        const S = await readChain(who), ours = soon && S.pool && same(S.pool.address, name.pool) && !S.left ? await soon : null, me = !who ? null : ours ? { ...ours, lp: S.pool.mine } : await readMe(S, who);
         if (who !== W.account) return;
         V.S = S; V.me = me; V.at = Date.now(); V.bad = false;
         if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) V.mode = 'sell'; if (!S.pool) V.get = 'token'; if (scarce()) V.what = 'token'; }        // nothing to take out yet: it opens on putting one in; a pool with less than a whole one: on buying the token
         D.redraw();
-        await Promise.all([readInside(S), S.pool && readTape(S.pool).catch(() => {})]);      // (without its chart the page is whole)
+        await Promise.all([readInside(S, early).then(() => D.redraw()), S.pool && readTape(S.pool).then(() => D.redraw(), () => {})]);      // (each is shown as it comes; without its chart the page is whole)
       } catch { V.at = Date.now(); V.bad = !V.S; }
     })();
     await reading; reading = null; D.redraw();
@@ -85,7 +89,7 @@ export function makeVault(kind, K, D) {
   // what goes into the pool, one kind at a time, and the fields each takes: ETH or TAC alone is enough
   const ADDS = { eth: ['eth'], tac: ['tac'], token: ['shares', 'tac'], nft: ['tac', 'eth'] }, adding = () => ADDS[V.add], given = (key) => (adding().includes(key) ? amount(key) : 0n);
   const shelf = () => (V.mode === 'pool' ? (!leaving() ? (!V.S.pool || V.add === 'nft' ? 'my' : '') : V.nfts && V.side !== 'tac' ? 'in' : '') : V.what !== 'nft' ? '' : V.mode === 'buy' ? 'in' : 'my');
-  const idsOf = (side) => (side === 'in' ? V.inside : myIds()), inOrder = (side) => [...(idsOf(side) || [])].sort((x, y) => Number(x) - Number(y));
+  const idsOf = (side) => (side === 'in' ? V.inside : myIds()), inOrderOf = (ids) => [...ids].sort((x, y) => Number(x) - Number(y)), inOrder = (side) => inOrderOf(idsOf(side) || []);
   const never = () => (V.mode === 'pool' ? 0.25 : 0.5);     // …and not offered: in the pool sooner, as the other side beside it costs nothing
   const picked = (side = shelf()) => (side ? [...V.picks[side]] : []), amount = (key) => parseUnits(V[key]) ?? 0n;
   const lpOut = () => ((from()?.mine || 0n) * BigInt(V.pc)) / 100n, sideOut = () => (V.side === 'tac' ? SIDE.quote : V.side === 'token' ? SIDE.shares : SIDE.both);
@@ -278,13 +282,19 @@ export function makeVault(kind, K, D) {
   // `force`: a redraw the person asked for. Any other leaves a field alone while someone types in it.
   function paint(force = false) {
     if (!root?.isConnected) return;
-    if (!V.S) { root.classList.add('solo'); put(q('.vt-end'), V.bad ? '<p class="hint">The vault could not be read. <button class="linkbtn" type="button" data-vt-again="vault">Try again</button></p>' : '<p class="hint" role="status">Reading the vault…</p>'); return; }
+    if (!V.S) {
+      root.classList.toggle('solo', V.bad); root.classList.toggle('wait', !V.bad); q('.vt-px').hidden = V.bad;
+      if (V.bad) { put(q('.vt-end'), '<p class="hint">The vault could not be read. <button class="linkbtn" type="button" data-vt-again="vault">Try again</button></p>'); return; }
+      const sk = (h) => `<div class="vt-sk" style="height:${h}px"></div>`; put(q('.vt-how'), sk(64)); put(q('.vt-tick'), sk(54)); put(q('.vt-top'), sk(210)); put(q('.vt-end'), '<p class="vt-hid" role="status">Reading the vault…</p>' + sk(50));
+      put(q('.vt-in'), `<div class="vt-h"><h3>In the vault</h3></div><ul class="cards sz-s vt-cards">${(V.early?.length ? inOrderOf(V.early).slice(0, V.few) : Array(5).fill(null)).map((id) => `<li class="card">${id === null ? '<div class="art wait"></div>' : D.artSlot(K.address, id)}</li>`).join('')}</ul>`);
+      return;
+    }
     if (fill()) force = true;
     if (V.add === 'token' && !(me().shares > 0n)) V.add = 'eth';
     if (V.mode === 'pool' && ((V.pool === 'out' && !(me().lp > 0n)) || (V.pool === 'left' && !V.S.left))) V.pool = 'add';
     if (!V.S.pool) V.what = 'nft';
     const side = shelf(), at = root.contains(document.activeElement) ? document.activeElement.dataset : {};
-    root.classList.remove('solo');
+    root.classList.remove('solo', 'wait');
     put(q('.vt-how'), steps()); put(q('.vt-goal'), goal());
     q('.vt-px').hidden = !V.S.pool;
     if (V.S.pool) { put(q('.vt-tick'), ticker()); put(q('.vt-at'), where()); drawChart(); }
@@ -296,6 +306,7 @@ export function makeVault(kind, K, D) {
   }
   // what is typed redraws only what it comes to
   function paintSum() {
+    for (const s of ['.vt-how', '.vt-top', '.vt-shelf', '.vt-in']) q(s).inert = !!C.busy; root.classList.toggle('busy', !!C.busy);
     const p = V.shown = plan(), bad = p.error === undefined ? p.lost || 0 : 0, no = bad >= never(), ask = bad >= ASK && !no, off = !!C.busy || (!!W.account && (p.error !== undefined || no || (ask && !V.ok)));
     const few = scarce(), none = !few && !!W.account && !picked().length && !!shelf() && /^Pick /.test(p.error || '') && most(shelf()) > 0;      // nothing picked yet: the button picks the next one
     const keep = no && V.mode === 'sell' && V.what === 'nft';      // the pool is too small for it: the token is offered, to sell or use later
@@ -303,7 +314,7 @@ export function makeVault(kind, K, D) {
     const trades = V.S.pool && p.error === undefined && (V.mode === 'buy' ? V.what === 'token' || p.need > 0n : V.mode === 'sell' ? V.what === 'token' || V.get === 'tac' : true);
     put(q('.vt-end'), `${!W.account && V.want?.n && V.want.add === 'nft' ? `<p class="hint">Connect your wallet, and ${V.want.n === '1' ? `a ${name.one}` : `${V.want.n} ${name.many}`} and the TAC to match are filled in.</p>` : few ? `<p class="hint">The pool holds less than a whole ${name.one} right now. You can still buy part of one, as ${name.symbol}.</p>` : none ? '' : summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${keep ? `Put ${picked().length === 1 ? 'it' : 'them'} in for ${name.symbol}, and sell when the pool is bigger.` : V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
       ${trades ? `<p class="vt-slip"><label for="vt-slip">Most the price may move</label><span class="sel"><select id="vt-slip">${[5, 10, 30].map((s) => `<option value="${s}" ${V.slip === s ? 'selected' : ''}>${s / 10}%</option>`).join('')}</select></span></p>` : ''}
-      <button class="btn" type="button" id="vt-go" ${act[0]} ${(few || none || keep ? !!C.busy : off) ? 'disabled' : ''}>${act[1]}</button>${C.noteAt === 'vault' ? D.NOTE : ''}`);
+      <button class="btn${C.busy === 'vault' ? ' working' : ''}" type="button" id="vt-go" ${C.busy === 'vault' ? 'aria-busy="true" ' : ''}${act[0]} ${(few || none || keep ? !!C.busy : off) ? 'disabled' : ''}>${act[1]}</button>${C.noteAt === 'vault' ? D.NOTE : ''}`);
     D.paintNote();
   }
 

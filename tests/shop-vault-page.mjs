@@ -64,7 +64,7 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
 }
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
-async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true, at = '' } = {}) {
+async function open(chain, { connected = true, batch = false, index = true, width = 1280, wallet = true, at = '', lag = 0, early = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = (await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost' }), await ctx.newPage()), errors = [], sent = [], batches = [], W = { refuse: null };
   page.on('pageerror', (e) => errors.push(String(e)));
   page.setDefaultTimeout(10000);
@@ -75,18 +75,18 @@ async function open(chain, { connected = true, batch = false, index = true, widt
       if (method === 'wallet_getCapabilities' && batch) return { ok: { '0x1': { atomic: { status: 'supported' } } } };
       if (method === 'wallet_sendCalls' && batch) { if (W.refuse?.(params[0])) throw no('User rejected the request.', 4001); batches.push(params[0]); for (const c of params[0].calls) chain.take(c); return { ok: { id: '0xba7c4' } }; }
       if (method === 'wallet_getCallsStatus' && batch) return { ok: { status: 200, receipts: [{ status: '0x1', transactionHash: '0x' + w32(0xbad), blockNumber: '0x1', logs: [] }] } };
-      if (method === 'eth_sendTransaction') return { ok: one(params[0]) };
+      if (method === 'eth_sendTransaction') { if (W.hold) await W.hold; return { ok: one(params[0]) }; }
       if (/^(wallet_|personal_|eth_sign)/.test(method)) throw no('unsupported', 4200);
       return { ok: chain.answer(method, params) };
     } catch (e) { return { no: e.message, code: e.code || -32000 }; }
   });
   if (wallet) await ctx.addInitScript(() => { window.ethereum = { isStub: true, on() {}, removeListener() {}, request: async ({ method, params }) => { const r = await window.__wallet(method, params); if ('ok' in r) return r.ok; throw Object.assign(new Error(r.no), { code: r.code }); } }; });
-  await ctx.route('**/*', (route) => {
+  await ctx.route('**/*', async (route) => {
     const req = route.request(), url = new URL(req.url()), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
     if (url.host !== 'localhost') {
       let q = null; try { q = JSON.parse(req.postData() || 'null'); } catch { /* not a node's */ }
-      if (q && [q].flat()[0]?.method) { const r = ({ id, method, params }) => { try { return { jsonrpc: '2.0', id, result: chain.answer(method, params) }; } catch (e) { return { jsonrpc: '2.0', id, error: { code: e.code || -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } }; return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? q.map(r) : r(q)) }); }
-      if (url.pathname === '/nft/holdings' && index) { const who = lower(url.searchParams.get('owner')); return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: [...chain.holder].filter(([, o]) => lower(o) === who).map(([i]) => ({ collection: HABIT, tokenId: String(i) })) }) }); }
+      if (q && [q].flat()[0]?.method) { if (lag) await new Promise((done) => setTimeout(done, lag)); const r = ({ id, method, params }) => { try { return { jsonrpc: '2.0', id, result: chain.answer(method, params) }; } catch (e) { return { jsonrpc: '2.0', id, error: { code: e.code || -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } }; return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? q.map(r) : r(q)) }); }
+      if (url.pathname === '/nft/holdings' && index) { const who = lower(url.searchParams.get('owner')); return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: [...chain.holder].filter(([, o]) => lower(o) === who).map(([i]) => ({ collection: HABIT, tokenId: String(i) })).concat(index === 'stale' ? [{ collection: HABIT, tokenId: '999' }] : []) }) }); }
       return route.fulfill({ status: req.method() === 'OPTIONS' ? 204 : 404, headers });
     }
     const file = resolve('dapp', '.' + (url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname));
@@ -97,6 +97,7 @@ async function open(chain, { connected = true, batch = false, index = true, widt
   const go = () => page.click('#vt-go'), press = (id) => page.click(`#vt-${id}`), pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
   const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
   const connect = async () => { await go(); const b = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([b.waitFor({ timeout: 12000 }).then(() => b.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 })]).catch(() => {}); await page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 }); };
+  if (early) await early(page);
   await page.waitForSelector('.vt .seg, .vt [data-vt-again]', { timeout: 30000 });
   if (connected) await connect();
   return { page, ctx, errors, sent, batches, W, txt, is, go, press, pick, type, off, note, connect, close: async () => { await ctx.close(); assert.deepEqual(errors, []); } };
@@ -233,9 +234,22 @@ const checks = {
     assert.match(await read1(), new RegExp(big.address, 'i')); c.route = [POOL, V.TAC_ETH]; assert.match(await read1(), new RegExp(POOL, 'i')); c.route = [POOL, 0n]; assert.match(await read1(), new RegExp(big.address, 'i'));
     const ours = V.VAULTS.habit.pool; c.pools.push({ ...deep(base.pool), address: ours, unlisted: true, r0: E, r1: 90n * E }); assert.match(await read1(), new RegExp(ours, 'i')); c.route = [POOL, V.TAC_ETH]; assert.match(await read1(), new RegExp(POOL, 'i'));
   },
+  async 'the nuns inside are on show while the prices are still being read, and the placeholder then gives way to the page'() {
+    let seen = null; const p = await open(makeChain({ count: 5n, supply: 5n * E }), { connected: false, lag: 1500, early: async (page) => { await page.waitForSelector('.vt.wait .vt-cards .card .art[data-art]'); seen = await page.evaluate(() => ({ cards: document.querySelectorAll('.vt.wait .vt-cards .card').length, tabs: document.querySelectorAll('.vt .seg').length, said: document.querySelector('.vt [role=status]')?.textContent })); } });
+    assert.deepEqual(seen, { cards: 5, tabs: 0, said: 'Reading the vault…' }); await p.is('In the vault'); assert.equal(await p.page.locator('.vt.wait, .vt-sk').count(), 0); await p.close();
+  },
+  async 'while a send is under way the button is marked working and the rest is still; both are free again after'() {
+    const p = await open(makeChain()); await p.press('mode-sell'); await p.press('get-token'); await p.pick(101); await p.is('Put in 1 nun', '#vt-go');
+    let free; p.W.hold = new Promise((done) => { free = done; }); await p.go(); await p.page.waitForSelector('#vt-go.working[aria-busy="true"]');
+    const still = () => p.page.evaluate(() => ['.vt-how', '.vt-top', '.vt-shelf', '.vt-in'].map((x) => document.querySelector(x).inert)); assert.deepEqual(await still(), [true, true, true, true]); assert.equal(await p.off(), true); assert.equal(p.sent.length, 0);
+    free(); assert.match(await p.note(), /is in the vault/); await p.page.waitForFunction(() => !document.querySelector('.vt.busy, #vt-go.working')); assert.deepEqual(await still(), [false, false, false, false]); await p.close();
+  },
+  async 'a nun the index still lists after it has left is not shown'() {
+    const p = await open(makeChain({ count: 5n, supply: 5n * E }), { connected: false, index: 'stale' }); await p.page.waitForSelector('.vt .seg'); await p.page.waitForSelector('[data-vt-id="55"]'); assert.equal(await p.page.locator('[data-vt-id="999"]').count(), 0); await p.close();
+  },
   async 'with the index down every nun is asked who holds it; with the node down it says so, and a press tries again'() {
     const c = makeChain({ count: 5n, supply: 5n * E }), p = await open(c, { index: false }); await p.is('In the vault'); await p.page.waitForSelector('[data-vt-id="55"]', { timeout: 20000 }); assert.equal(await p.page.locator('.vt-cards .card').count(), 5); await p.press('mode-sell'); await p.page.waitForSelector('[data-vt-id="108"]', { timeout: 20000 }); await p.close();
-    const d = makeChain(); d.down = true; const q = await open(d, { connected: false }); await q.is('The vault could not be read.'); d.down = false; await q.page.click('[data-vt-again="vault"]'); await q.is('In the vault'); assert.equal(await q.page.locator('.vt .seg').count() > 0, true); await q.close();
+    const d = makeChain(); d.down = true; const q = await open(d, { connected: false }); await q.is('The vault could not be read.'); d.down = false; await q.page.click('[data-vt-again="vault"]'); await q.page.waitForSelector('.vt .seg'); await q.is('In the vault'); assert.equal(await q.page.locator('.vt .seg').count() > 0, true); await q.close();
   },
 };
 const only = process.argv[2] || '', names = Object.keys(checks).filter((n) => n.includes(only)); let bad = 0;

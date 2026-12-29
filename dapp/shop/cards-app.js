@@ -1193,7 +1193,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= import('/shop/vault.js?cb=9e262b7d').then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=eed87654').catch(() => {}), import('/shop/vault.js?cb=c8c381aa')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -2317,16 +2317,17 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // Each collection's balanceOf first (a wallet with none of a collection costs nothing more); then its ids, asked of their owners 250 at a time through Multicall3 (a
   // burned Zombi answers nothing), stopping once as many are found as the balance says. Zorgified ids (from the transmutations) are asked first.
   // our node's index first (tacit-api /nft/holdings): one read for the wallet's cards, checked against the collections in one more; the scan below only when it does not answer
-  async function fromIndex(who) {
+  // `only`: one collection's cards, counted by whoever asks (a vault knows how many it holds), so the others are not asked about
+  async function fromIndex(who, only = null) {
     try {
       const r = await fetch(`${HOLDINGS_API}?owner=${who.toLowerCase()}`, { signal: AbortSignal.timeout(8000) });
       if (!r.ok) return null;
       const j = await r.json();
       if (!Array.isArray(j?.cards)) return null;
-      const cards = j.cards.filter((c) => collectionOf(c.collection) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 500).map((c) => ({ collection: c.collection, tokenId: BigInt(c.tokenId) }));
+      const cards = j.cards.filter((c) => (only ? sameAddress(c.collection, only) : collectionOf(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 500).map((c) => ({ collection: c.collection, tokenId: BigInt(c.tokenId) }));
       // the index is trusted only when it agrees with each collection's own count for this wallet; otherwise the scan finds them
-      const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
-      if (COLLECTIONS.some((c, i) => want[i] === null || BigInt(cards.filter((k) => sameAddress(k.collection, c.address)).length) !== want[i])) return null;
+      const want = only ? [] : await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
+      if (!only && COLLECTIONS.some((c, i) => want[i] === null || BigInt(cards.filter((k) => sameAddress(k.collection, c.address)).length) !== want[i])) return null;
       if (!cards.length) return [];
       // the index is a few blocks behind the chain: each card is checked against its collection now
       const out = decodeBatch(await call(MULTICALL3, encodeBatch(cards.map((c) => ({ to: c.collection, data: ownerOfData(c.tokenId) })))), cards.length);

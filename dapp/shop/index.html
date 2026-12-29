@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=f99b8673">
+<link rel="modulepreload" href="/shop/app.js?cb=c75044f8">
 <link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,7 +45,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=621233fb">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=eb998d49">
 <link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=4790ee26">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -477,6 +477,9 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-cp { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); vertical-align: middle; cursor: pointer; } .vt-cp svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } @media (hover: hover) { .vt-cp:hover { color: var(--ink); } } @media (pointer: coarse) { .vt-cp { width: 40px; height: 40px; } }
 /* its chart (trade/chart.js), in this page's own dress: the line and its glow, no columns and few rules */
 .vt-defs { position: absolute; }
+.vt-sk { border-radius: 14px; background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 9%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; } .vt-hid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .vt.wait .vt-foot { visibility: hidden; } .vt.wait .chart, .vt.wait .vt-chart { height: 180px; }
+.vt button, .vt summary { touch-action: manipulation; -webkit-tap-highlight-color: transparent; } .vt.busy :is(.vt-how, .vt-top, .vt-shelf, .vt-in) { opacity: .55; transition: opacity .15s; } .vt :is(.seg, .vt-n, .vt-got) button:active, .vt-cp:active { transform: scale(.96); } .vt-steps button:active { background: color-mix(in srgb, var(--ink) 8%, transparent); } .vt-cards .artlink:active .art { transform: scale(.97); }
+.vt .btn.working { opacity: .85; cursor: progress; } .vt .btn.working::before { content: ''; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: vt-spin .8s linear infinite; } @keyframes vt-spin { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .vt-sk { animation: none; } .vt .btn.working::before { animation-duration: 2.4s; } }
 .vt .chart { position: relative; height: 180px; margin: 8px 0 4px; } .chart-svg { display: block; width: 100%; height: 100%; overflow: visible; -webkit-user-select: none; user-select: none; } .chart-empty { margin: 0; padding: 60px 0; text-align: center; color: var(--mute); }
 .chart .grid { stroke: var(--hair); stroke-width: 1; opacity: .6; } .chart .grid.v, .chart .line-vol { display: none; } .chart .axis { fill: var(--mute); font-size: 11px; } .chart .axis.mid { text-anchor: middle; }
 .chart .line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; } .chart .area { fill: url(#vt-fade) !important; stroke: none; pointer-events: none; } .chart .lastdot { stroke: var(--card); stroke-width: 2; }
@@ -1108,13 +1111,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=f99b8673"></script>
+<script type="module" src="/shop/app.js?cb=c75044f8"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=f76d958f">
-<link rel="modulepreload" href="/shop/vault.js?cb=9e262b7d">
+<link rel="modulepreload" href="/shop/vault.js?cb=c8c381aa">
 <link rel="modulepreload" href="/shop/vault-core.js?cb=eed87654">
 </template>
 <!-- warm:end -->
