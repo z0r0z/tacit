@@ -18,6 +18,7 @@
       "dapp/burn-deposit-provenance.js",
       "dapp/burn-deposit-tracer.js",
       "dapp/buyer-opening-msg.js",
+      "dapp/chat/message.js",
       "dapp/confidential-bridge-mint.js",
       "dapp/confidential-crossout-consumer.js",
       "dapp/confidential-deployments.generated.js",

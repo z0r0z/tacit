@@ -159,6 +159,7 @@ import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
+import { chatMessage, validPost } from '../../dapp/chat/message.js';
 import { cardMeta } from './nft-meta.js';
 import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
@@ -4894,6 +4895,56 @@ function eip191Recover(message, sigHex) {
   const pub = secp.Signature.fromCompact(sig.slice(0, 128)).addRecoveryBit(v).recoverPublicKey(digest).toRawBytes(false).slice(1);
   return '0x' + bytesToHex(keccak_256(pub).slice(12));
 }
+// One public room on the same single-process API as the order board. Serialize the append, including
+// the duplicate check. Keep no wallet signatures or IPs in the room.
+async function handleChat(req, env, url, cors) {
+  const headers = { ...cors, 'Cache-Control': 'no-store' };
+  const fail = (error, status = 400) => jsonResponse({ error }, status, headers);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const reading = req.method === 'GET';
+  if (!reading && req.method !== 'POST') return fail('Method not allowed.', 405);
+  const kv = env.REGISTRY_KV;
+  if (!kv) return fail('Chat is unavailable.', 503);
+  const ip = req.headers.get('CF-Connecting-IP');
+  const rl = reading ? pollRateLimit(env, ip, 'chat-read', 30, 1000) : pollRateLimit(env, ip, 'chat-post', 6, 5000);
+  if (!rl.ok) return jsonResponse({ error: 'Too many requests. Try again shortly.' }, 429, { ...headers, 'Retry-After': String(rl.retryAfter) });
+
+  const key = 'chat:public:v1', day = 86400, windowMs = 120000, skew = 30000;
+  const load = async () => JSON.parse((await kv.get(key)) || '[]').filter(p => p.at > Date.now() - day * 1000);
+  if (reading) {
+    const posts = await load();
+    const version = posts.length ? posts[0].at + '.' + posts.at(-1).at : 'empty';
+    return jsonResponse(url.searchParams.get('v') === version ? { version } : { version, posts }, 200, headers);
+  }
+
+  const body = await _readCapped(req, 4096);
+  if (body === null) return fail('Post too large.', 413);
+  let post;
+  try { post = JSON.parse(body); } catch { return fail('Invalid JSON.'); }
+  const { account, text, signedAt, signature } = post || {};
+  if (typeof account !== 'string' || !/^0x[0-9a-f]{40}$/.test(account) || !validPost(text)
+      || !Number.isSafeInteger(signedAt) || typeof signature !== 'string') return fail('Invalid post.');
+  const age = Date.now() - signedAt;
+  if (age > windowMs || age < -skew) return fail('Check your clock and sign again.');
+  let signer;
+  try { signer = eip191Recover(chatMessage(post), signature); } catch { /* invalid signature */ }
+  if (signer !== account) return fail('Signature does not match this post.', 403);
+
+  return withKvKeyLock(key, async () => {
+    const posts = await load();
+    const now = Date.now();
+    if (now - signedAt > windowMs) return fail('Signature expired. Sign again.');
+    const at = Math.max(now, (posts.at(-1)?.at || 0) + 1);
+    if (posts.some(p => p.account === account && p.signedAt === signedAt)) return fail('Already posted.', 409);
+    if (posts.some(p => p.account === account && at - p.at < 2000)) return fail('Wait two seconds between posts.', 429);
+    // Never evict a post while its signature could still be replayed.
+    if (posts.length >= 100 && now - posts[0].at <= windowMs + skew) return fail('Room is busy. Try again shortly.', 429);
+    posts.push({ account, text, signedAt, at });
+    await kv.put(key, JSON.stringify(posts.slice(-100)), { expirationTtl: day });
+    return jsonResponse({ ok: true }, 201, headers);
+  });
+}
+
 let _pfp = null;
 const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
   kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
@@ -31008,6 +31059,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/shop/points' || url.pathname === '/shop/points/credits') return handleShopPoints(req, env, url, cors);
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
+    if (url.pathname === '/chat') return handleChat(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
     if (url.pathname === '/nft/history') return handleNftHistory(req, env, url, cors);
     if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
