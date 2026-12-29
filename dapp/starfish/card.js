@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2e8a8f34'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ad4883d7'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -298,8 +298,8 @@ const flightRow = (f) => ({ id: f.id ?? f.key, key: f.key, kind: 'deposit', asse
 function shownRows() {
   if (!S.root) return [];
   // a private swap is one row (`psParts`): the wallet's own rows for its legs (the spend that takes the coin out, the deposit that brings the other in) are not shown beside it
-  const swaps = psRows(), held = psOn()?.covered() || null, fresh = swaps.some((x) => !x.exitId && x.phase === 'leaving');
-  return [...(S.view?.rows || []).filter((r) => !(held?.has(String(r.id)) || (fresh && r.kind === 'swap'))), ...(S.flights || []).filter((f) => !f.seen).map(flightRow),
+  const swaps = psRows(), held = psOn()?.covered();
+  return [...(S.view?.rows || []).filter((r) => !held?.has(String(r.id))), ...(S.flights || []).filter((f) => !f.seen).map(flightRow),
     ...swaps.map((x) => ({ id: `ps:${x.escrow}`, key: `ps:${x.escrow}`, kind: 'ps', state: x.phase === 'done' || x.phase === 'back' ? 'landed' : 'swap', ps: x }))];
 }
 // The wallet has read these rows: a deposit under way that is among them is the wallet's row from now on.
@@ -1407,7 +1407,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=2746e0e5').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=183bdae8').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1422,6 +1422,7 @@ async function psWake(need = false) {
     psFor = root; psSig = '';
     ps = m.makeSwapRunner({
       wallet: () => (S.root === root ? wallet() : null),
+      activityRows: () => S.view?.rows || [],
       rowOf: (id) => S.view?.rows?.find((r) => String(r.id) === String(id)) || null,
       // (a deposit of that coin made since, still on its way, that no swap of this wallet has as its own)
       depositNear: (asset, since) => {

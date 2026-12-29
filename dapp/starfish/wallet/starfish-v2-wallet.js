@@ -2763,7 +2763,11 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
     if (typeof options.beforePost === 'function') await options.beforePost();   // exit and call: its intent is published once the proof is made, before the leader is asked
-    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: options.activityKind || (typed ? 'withdraw' : 'send'), asset: Number(asset), units: String(value + feeUnits) } });
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: {
+      kind: options.activityKind || (typed ? 'withdraw' : 'send'), asset: Number(asset), units: String(value + feeUnits),
+      // Local activity only. A retry can change the receipt, but the swap still exits to the same escrow.
+      ...(typed && options.activityKind === 'swap' ? { swapEscrow: raw.toLowerCase() } : {}),
+    } });
   });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts };

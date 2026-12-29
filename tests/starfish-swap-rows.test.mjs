@@ -285,3 +285,26 @@ test('looking for lost swaps: a sealed copy counts while its exit may still land
     assert.equal(await T.swapRecover(w, null), 1);
   } finally { T.configure({ keccak: undefined, read: READ }); }
 });
+
+test('send keeps the escrow on local swap activity only, never in the leader request', async () => {
+  const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
+  T.configure({ keccak: keccak_256 });
+  const escrow = '0x' + 'AB'.repeat(20);
+  const w = { ...wallet, exit: () => ({ payload: () => new Uint8Array(400), body: () => new Uint8Array(32) }) };
+  const requests = [];
+  (globalThis.__tacitV2 ||= {}).routeFetch = async (url, init) => {
+    const post = String(url).endsWith('/spend');
+    if (post) requests.push(init.body);
+    return Response.json(post ? { id: 'ab12', status: 'queued' } : {}, { status: post ? 200 : 404 });
+  };
+  for (const kind of ['swap', 'withdraw']) {
+    store.clear();
+    requests.length = 0;
+    await T.send(w, 3, 100n * 10n ** 8n, escrow, { timeoutMs: 0, activityKind: kind === 'swap' ? kind : undefined });
+    const [row] = JSON.parse(store.get('tacit-v2-activity:abcd'));
+    assert.equal(row.kind, kind);
+    assert.equal(row.swapEscrow, kind === 'swap' ? escrow.toLowerCase() : undefined);
+    assert.ok(requests.length > 0);
+    assert.doesNotMatch(JSON.stringify(requests), /swapEscrow|abababab/i);
+  }
+});

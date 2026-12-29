@@ -92,6 +92,7 @@ const HELD = new Set(['ready', 'arrived', 'returned', 'refundable', 'short']);  
 
 /// The runner. `env`:
 ///   wallet()            the open wallet (the adapter of starfish-v2-wallet.js), or null
+///   activityRows()      current wallet activity, for exits whose receipt changed or was never saved
 ///   rowOf(id)           the wallet's own activity row for a spend or deposit id (its `state`), or null
 ///   depositNear(a, t)   the id of a deposit of asset `a` the wallet made after time `t` that has not landed, or null (a completion this page did not note)
 ///   feeWei(asset)       what the leader takes of a deposit of that coin, in wei (0 when unread)
@@ -346,6 +347,16 @@ export function makeSwapRunner(env) {
     return true;
   }
 
+  // A reload can interrupt saving exitId, and a retry can replace it. Only use an unambiguous match in this wallet.
+  function exitOf(row) {
+    const receipt = row.swap.exitId && env.rowOf(row.swap.exitId);
+    if (receipt) return receipt;
+    const escrow = String(row.escrow).toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(escrow)) return null;
+    const matches = (env.activityRows?.() || []).filter((r) => r.kind === 'swap' && r.id != null && typeof r.swapEscrow === 'string' && r.swapEscrow.toLowerCase() === escrow);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   async function step(w, row) {
     const m = row.swap, v = viewOf(row);
     v.ask = null;
@@ -365,7 +376,7 @@ export function makeSwapRunner(env) {
     }
     if (m.end) { v.phase = m.end === 'swapped' ? 'done' : 'back'; await tidy(w, row, v); return; }
     // the wallet's own row for the spend that takes the coin out. One that was refused or replaced did not go: Ethereum is still read first, and has the last word
-    const exit = m.exitId ? env.rowOf(m.exitId) : null;
+    const exit = exitOf(row);
     const dead = exit ? ['refused', 'failed', 'superseded'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
     // the deposit that brings it back in is out: the wallet's own row says when its block has landed
     const dep = m.inId || m.backId;
@@ -488,7 +499,18 @@ export function makeSwapRunner(env) {
   }
   /// The ids of the wallet's own rows that a swap's row stands for (its exit, the deposit that brings it back in): the card shows the swap's row in their place.
   /// (A deposit of its own that is held up keeps its row: that row has the buttons for it.)
-  const covered = () => new Set(kept.flatMap((r) => [r.swap.exitId, r.swap.inId, r.swap.backId].filter(Boolean).map(String)).filter((id) => !NEEDS.has(env.rowOf(id)?.state)));
+  function covered() {
+    const ids = new Set();
+    for (const row of kept) {
+      const exit = exitOf(row);
+      const exitId = exit?.id ?? row.swap.exitId;
+      if (exitId && !NEEDS.has(exit?.state)) ids.add(String(exitId));
+      for (const id of [row.swap.inId, row.swap.backId]) {
+        if (id && !NEEDS.has(env.rowOf(id)?.state)) ids.add(String(id));
+      }
+    }
+    return ids;
+  }
   /// Whether any kept swap is still on its way: the card looks more often while one is.
   const active = () => kept.some((r) => !r.swap.end);
 
