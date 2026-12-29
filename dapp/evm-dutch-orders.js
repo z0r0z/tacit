@@ -126,13 +126,20 @@ const HEAD = 15;     // words in a ListingView's head: id, seller, token, quote,
 export function decListings(raw) {
   const h = strip0x(raw);
   if (h.length < 128) return [];
+  const words = Math.floor(h.length / 64);
+  const wordsBig = BigInt(words);
   const W = (i) => (h.length >= (i + 1) * 64 ? BigInt('0x' + h.slice(i * 64, (i + 1) * 64)) : 0n);
-  const n = Number(W(1));
-  if (!Number.isFinite(n) || n > 5000) return [];
+  const nBig = W(1);
+  if (nBig > 5000n) return [];
+  const n = Number(nBig);
+  if (2 + n > words) return [];
   const out = [];
   for (let i = 0; i < n; i++) {
-    const base = 2 + Number(W(2 + i) / 32n);                    // an element's offset counts from the first word after the length
-    if (!(base + HEAD <= h.length / 64)) continue;
+    const off = W(2 + i);                                       // an element's offset counts from the first word after the length
+    if (off % 32n !== 0n) continue;
+    const baseBig = 2n + off / 32n;
+    if (baseBig + BigInt(HEAD) > wordsBig) continue;
+    const base = Number(baseBig);
     const g = (k) => W(base + k), a = (k) => '0x' + h.slice((base + k) * 64 + 24, (base + k + 1) * 64);
     if (g(1) === 0n) continue;                                  // a slot that never existed or has closed
     out.push({
