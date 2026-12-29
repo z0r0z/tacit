@@ -63,7 +63,7 @@ export const PROVER_BOARD = Object.freeze({
   // a machine asking from a place whose last turn was refused, given back or not answered goes after the others for turnTroubleMs, whatever
   // address it names. A turn not answered leaves the batch to the prover network once the relay stops waiting, as a batch nobody took would.
   // Batches also go by record: bestPct of them (chosen by the batch's id) go to the fastest machines that have one, in turn among the bestOf
-  // fastest waiting and in no trouble (once at least two machines with a record are waiting: until then the batch goes in turn, and a machine
+  // fastest waiting and in no trouble, of them only those within bestWithin times the fastest's time per MB, so a single machine far ahead gets them all (once at least two machines with a record are waiting: until then the batch goes in turn, and a machine
   // that has never had a turn comes first, so records form among many machines and not one); a record is the batches the relay took from a machine and its usual time from turn to proof per MB of
   // input (a batch with more Bitcoin blocks has more input and takes longer), so it is earned only by proving. A machine with a record has
   // turnLeaseFactor times its usual time for a batch of that size (at least turnLeaseMinMs) to answer a turn before the batch goes on to the
@@ -107,6 +107,7 @@ export const PROVER_BOARD = Object.freeze({
   turnTroubleMs: 6 * 3600_000,
   bestPct: 50,                                         // PROVER_BOARD_BEST_PCT: batches that go by record, in hundredths (0: every batch in turn)
   bestOf: 3,                                           // PROVER_BOARD_BEST_OF: the fastest machines those batches go round
+  bestWithin: 2,                                       // of those, only the ones whose time per MB is at most this many times the fastest's
   bestRecordMin: 1,                                    // batches taken before a machine has a record
   turnLeaseFactor: 3,
   turnLeaseMinMs: 5 * 60_000,
@@ -310,7 +311,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     pointsByProgram: cfg.pointsByProgram ?? PROVER_BOARD.pointsByProgram };
   const pointsFor = (program) => pay.pointsByProgram[program] ?? pay.pointsPerProof;
   const firstMs = cfg.communityFirstMs ?? PROVER_BOARD.communityFirstMs;
-  const best = { pct: cfg.bestPct ?? PROVER_BOARD.bestPct, of: cfg.bestOf ?? PROVER_BOARD.bestOf };
+  const best = { pct: cfg.bestPct ?? PROVER_BOARD.bestPct, of: cfg.bestOf ?? PROVER_BOARD.bestOf, within: cfg.bestWithin ?? PROVER_BOARD.bestWithin };
   const byRecord = (j) => goesByRecord(j.id, best.pct);
   const draw = { pct: cfg.drawPct ?? PROVER_BOARD.drawPct, fresh: cfg.drawNew ?? PROVER_BOARD.drawNew, seats: Math.max(1, cfg.drawSeats ?? PROVER_BOARD.drawSeats), freshMs: cfg.drawFreshMs ?? PROVER_BOARD.drawFreshMs };
   // Whether a machine offers a program: it named it in a claim within offerHoldMs, or (a record from before offers were kept) its latest claim does.
@@ -930,8 +931,11 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const inTurn = ([na, a], [nb, b]) => trouble(a) - trouble(b) || (a.lastTurnAt || 0) - (b.lastTurnAt || 0) || (a.firstSeen || 0) - (b.firstSeen || 0) || (na < nb ? -1 : na > nb ? 1 : 0);
     if (byRecord(j)) {
       const fastest = waiting.filter(([, w]) => !trouble(w) && hasRecord(w))
-        .sort(([na, a], [nb, b]) => a.batchRate - b.batchRate || (na < nb ? -1 : na > nb ? 1 : 0)).slice(0, best.of);
-      if (fastest.length >= Math.min(best.of, 2)) return fastest.sort(inTurn)[0][0];
+        .sort(([na, a], [nb, b]) => a.batchRate - b.batchRate || (na < nb ? -1 : na > nb ? 1 : 0));
+      if (fastest.length >= Math.min(best.of, 2)) {
+        const limit = best.within * fastest[0][1].batchRate;
+        return fastest.filter(([, w]) => w.batchRate <= limit).slice(0, best.of).sort(inTurn)[0][0];
+      }
     }
     waiting.sort(inTurn);
     return waiting.length ? waiting[0][0] : null;

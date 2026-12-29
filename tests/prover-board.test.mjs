@@ -894,7 +894,7 @@ test('batches by record: a batch that goes by record goes to the fastest machine
 test('batches by record: a lane of one is no ranking, so with fewer than two machines with a record waiting the batch goes in turn and a machine without a record takes it', async () => {
   t = 35_000_000;
   const first = gpu('a1'), second = gpu('b2'), fresh = gpu('d4');
-  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100 } }), batch = sizedBatches(b);   // bestOf 3, the default
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100, bestWithin: 100 } }), batch = sizedBatches(b);   // bestOf 3, the default; speeds apart on purpose
   const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
   await recordOf(b, batch, first, 300);                          // the only record on the board: slow, 300 s
   const takes = async (waiting) => {
@@ -1110,6 +1110,31 @@ test('batches by record: a machine is timed per MB of input, so a bigger batch g
   const turn = await ask(big);
   assert.equal(turn.jobId, two.jobId);
   assert.equal(turn.leaseUntil, now() + 3 * 100 * 2 * 1000, 'three times 100 s per MB for a 2 MB batch: 600 s');
+});
+
+test('batches by record: only machines within twice the fastest\'s time per MB share them, so one far ahead takes them all, and the others stand in while it is away', async () => {
+  t = 55_000_000;
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100 } }), batch = sizedBatches(b);
+  const ahead = gpu('a1'), slow = gpu('b2'), slower = gpu('c3');
+  await recordOf(b, batch, ahead, 60);
+  await recordOf(b, batch, slow, 300);
+  await recordOf(b, batch, slower, 450);
+  const takes = async (waiting) => {
+    t += PROVER_BOARD.turnSeenMs + 1;
+    for (const w of waiting) await b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+    const job = await batch();
+    let who = null;
+    for (const w of waiting) { const r = await b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] }); if (r && r.jobId === job.jobId) { who = w; break; } }
+    t += who === ahead ? 60_000 : who === slow ? 300_000 : 450_000;
+    await answer(b, who, job.jobId);
+    return who.name.slice(4, 6);
+  };
+  const got = [];
+  for (let i = 0; i < 3; i++) got.push(await takes([slower, slow, ahead]));
+  assert.deepEqual(got, ['a1', 'a1', 'a1']);
+  const away = [];
+  for (let i = 0; i < 4; i++) away.push(await takes([slower, slow]));
+  assert.deepEqual(away, ['b2', 'c3', 'b2', 'c3'], 'with it away, those within twice the next fastest take turns');
 });
 
 // ── Tacit chain blocks by draw ─────────────────────────────────────────────────────────────────────────────────────────────────────
