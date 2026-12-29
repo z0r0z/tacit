@@ -121,7 +121,7 @@ export function makeVault(kind, K, D) {
     else if (V.mode === 'sell') out.push(rows([['You get', tok(p.shares)], ['To take one out again', tok(costOf({ supply: 2n * (S.vault.supply + p.shares), held: 2n * (S.vault.held + BigInt(n)) }, 1))]]));
     else if (leaving()) out.push(rows([['You get', [n ? names(ids, true) : '', p.shares > 0n ? `about ${tok(p.shares)}` : '', p.tac > 0n ? `about ${inTac(p.tac)}${worth(p.tac, 'tac')}` : ''].filter(Boolean).join('<br>')], inside(p, n > 0)]));
     else if (!S.pool) out.push(rows([['Goes in', `${names(ids)}<br>${inTac(p.tac)}${worth(p.tac, 'tac')}`], [`One ${name.one}`, `${inTac(amount('price'))}<br>${inEth((amount('price') * ethPerTac(S.te)) / E18)}${worth(amount('price'), 'tac')}`], ['The pool charges', '1% a trade, for whoever is in it']]));
-    else out.push(rows([['Your part of the pool', percent(Number(((me().lp + p.lp) * 1000000n) / (S.pool.supply + p.lp)) / 1e6)], Math.abs(p.move) >= 0.01 ? ['Moves the price', `${p.move > 0 ? 'up' : 'down'} ${percent(Math.abs(p.move))}`] : null, inside(p)]));
+    else out.push(rows([['Goes in', [n ? names(ids, true) : '', me().shares > 0n && amount('shares') > 0n ? tok(amount('shares')) : '', amount('tac') > 0n ? inTac(amount('tac')) : '', amount('eth') > 0n ? inEth(amount('eth')) : ''].filter(Boolean).join('<br>')], ['Your part of the pool', percent(Number(((me().lp + p.lp) * 1000000n) / (S.pool.supply + p.lp)) / 1e6)], Math.abs(p.move) >= 0.01 ? ['Moves the price', `${p.move > 0 ? 'up' : 'down'} ${percent(Math.abs(p.move))}`] : null, inside(p)]));
     if (n && shelf() === 'my') out.push(`<p class="hint">Anyone can take ${n === 1 ? 'it' : 'these'} out again. Sell a rare one on the shelf instead.</p>`);
     return out.join('');
   }
@@ -163,7 +163,17 @@ export function makeVault(kind, K, D) {
           field('eth', 'ETH, swapped for TAC', E, 'ETH', have(m.eth, 'ETH', GAS)), m.shares > 0n ? field('shares', name.symbol, '', name.symbol, have(m.shares, name.symbol)) : '');
       }
     }
-    return `${seg('mode', 'What to do', tabs())}<div class="vt-form">${out.filter(Boolean).join('')}</div>`;
+    return `${seg('mode', 'What to do', tabs())}<div class="vt-form">${out.filter(Boolean).join('')}${chosen()}</div>`;
+  }
+  // the picked ones, beside what they come to; a press lets one go (on a phone the pictures themselves are right there)
+  function chosen() {
+    const ids = picked(), l = ids.slice(0, ids.length > 6 ? 5 : 6);
+    return ids.length ? `<div class="vt-got" role="group" aria-label="Picked">${l.map((id) => `<button type="button" id="vt-drop${id}" data-vt-drop="${id}" aria-label="Let go of #${id}" title="Let go of #${id}">${D.artSlot(K.address, id)}</button>`).join('')}${ids.length > l.length ? `<span>+${ids.length - l.length}</span>` : ''}</div>` : '';
+  }
+  // whether a whole one is more than the pool has: said before one is picked, and the token is offered in its place
+  function scarce() {
+    const S = V.S, p = S.pool; if (V.mode !== 'buy' || V.what !== 'nft' || !p || S.vault.held <= 1n || (W.account && !V.me)) return false;
+    return costOf(S.vault, 1) - (V.own ? me().shares : 0n) >= (p.first ? p.r0 : p.r1);
   }
   // The tabs say what one costs and sells for through the pool, every fee in it. Not while the pool is so small that a whole one moves the price as far as the page asks about: that is no price.
   function tabs() {
@@ -263,10 +273,13 @@ export function makeVault(kind, K, D) {
   // what is typed redraws only what it comes to
   function paintSum() {
     const p = V.shown = plan(), bad = p.error === undefined ? p.lost || 0 : 0, no = bad >= never(), ask = bad >= ASK && !no, off = !!C.busy || (!!W.account && (p.error !== undefined || no || (ask && !V.ok)));
+    const few = scarce(), none = !few && !!W.account && !picked().length && !!shelf() && /^Pick /.test(p.error || '') && most(shelf()) > 0;      // nothing picked yet: the button picks the next one
+    const keep = no && V.mode === 'sell' && V.what === 'nft';      // the pool is too small for it: the token is offered, to sell or use later
+    const act = keep && W.account ? ['data-vt="get" data-v="token"', `Take ${name.symbol} instead`] : few && W.account ? ['data-vt="what" data-v="token"', `Buy ${name.symbol} instead`] : none ? ['data-vt-step="1"', esc(p.error.replace(/\.$/, ''))] : ['data-vt-go="1"', esc(goText(p))];
     const trades = V.S.pool && p.error === undefined && (V.mode === 'buy' ? V.what === 'token' || p.need > 0n : V.mode === 'sell' ? V.what === 'token' || V.get === 'tac' : true);
-    put(q('.vt-end'), `${summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
+    put(q('.vt-end'), `${few ? `<p class="hint">The pool holds less than a whole ${name.one} right now. You can still buy part of one, as ${name.symbol}.</p>` : none ? '' : summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${keep ? `Put ${picked().length === 1 ? 'it' : 'them'} in for ${name.symbol}, and sell when the pool is bigger.` : V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
       ${trades ? `<p class="vt-slip"><label for="vt-slip">Most the price may move</label><span class="sel"><select id="vt-slip">${[5, 10, 30].map((s) => `<option value="${s}" ${V.slip === s ? 'selected' : ''}>${s / 10}%</option>`).join('')}</select></span></p>` : ''}
-      <button class="btn" type="button" id="vt-go" data-vt-go="1" ${off ? 'disabled' : ''}>${esc(goText(p))}</button>${C.noteAt === 'vault' ? D.NOTE : ''}`);
+      <button class="btn" type="button" id="vt-go" ${act[0]} ${(few || none || keep ? !!C.busy : off) ? 'disabled' : ''}>${act[1]}</button>${C.noteAt === 'vault' ? D.NOTE : ''}`);
     D.paintNote();
   }
 
@@ -341,12 +354,15 @@ export function makeVault(kind, K, D) {
       if (d.vtRoom === 'few') { V.few += ROOM; paint(); return; }
       if (C.busy) return;
       if (d.vtDo || d.vtTake) {
+        V.picks.in.clear(); V.picks.my.clear();
         start(d.vtDo === 'in' ? { mode: 'sell', what: 'nft', get: 'token' } : d.vtDo === 'trade' ? (V.S.pool ? { mode: 'buy', what: 'token' } : { mode: 'pool', pool: 'add' }) : { mode: 'buy', what: 'nft' });
         if (d.vtTake && most('in') > 0) V.picks.in = new Set([d.vtTake]);
         V.ok = false; paint(true); q('.vt-top').scrollIntoView({ block: 'nearest' }); return;
       }
+      if (d.vt === 'mode' && d.v !== V.mode) { V.picks.in.clear(); V.picks.my.clear(); }       // (nothing picked for one task goes into another unseen)
       if (d.vt) start({ [d.vt]: d.vt === 'pc' ? Number(d.v) : d.v }, ['mode', 'what', 'pay'].includes(d.vt));
       else if (d.vtId) { const s = V.picks[side]; if (!s.delete(d.vtId) && s.size < most(side)) s.add(d.vtId); }
+      else if (d.vtDrop) V.picks[side].delete(d.vtDrop);
       else if (d.vtStep) count(side, V.picks[side].size + Number(d.vtStep));
       else if (d.vtFill) V[d.vtFill] = d.v;
       else if (d.vtRoom) V.room += ROOM;
