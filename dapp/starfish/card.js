@@ -5,7 +5,7 @@ import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=da91d9ff';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=30b6a216';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2e8a8f34'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a58fbaac'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -502,7 +502,7 @@ async function publishName() {
   const root = S.root;
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=da91d9ff'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=43dc2af1'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -544,8 +544,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=57114f38'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d112fb6c').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=220bc3ff'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d45a0cb5').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1407,7 +1407,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=2746e0e5').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=5c607ed9').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1670,12 +1670,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d112fb6c')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d45a0cb5')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=57114f38')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=220bc3ff')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1718,7 +1718,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=29e66cee')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=e7177343')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -1998,6 +1998,7 @@ function confirmText(info) {
   lines.push(`Fee: ${v(info.fee)}${part ? ` (${part} of the amount)` : ''}`);
   if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
   if (info.recipient) lines.push(info.name ? `To: ${info.name}\n${info.recipient}` : `To: ${info.recipient}`);
+  if (info.self) lines.push('', `This is your own private address. The ${info.asset} stays private and you pay the fee. To get it into your wallet, use Withdraw.`);
   if (info.note) lines.push('', info.note);
   return askYes([...lines, '', 'Continue?'].join('\n'));
 }

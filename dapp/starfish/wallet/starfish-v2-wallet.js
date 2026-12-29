@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=da91d9ff';
+} from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -2750,10 +2750,13 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeUnits = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) { checkTypedAddress(raw); await assertPayable(raw); }
+  // paying your own private address moves nothing out: the confirmation says so (a name can point to it without looking like it)
+  const self = !typed && shortAddressMatches(wallet.shortAddress(), resolved || raw);
   await confirmSpend(options, {
     kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
     exit: typed,
+    ...(self ? { self: true } : {}),
     ...(named ? { name: named } : {}),
     // Quote only this exit. The address may also collect an earlier refund.
     ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),

@@ -548,6 +548,7 @@ function confirmV2Spend(i) {
   if (i.recipient) lines.push(i.name ? `To: ${i.name}\n${i.recipient}` : `To: ${i.recipient}`);
   if (i.kind === 'deposit' && !i.note && i.lands != null) lines.push(`Lands private: about ${value(i.lands)}`);
   if (i.note) lines.push('', i.note);
+  if (i.self) lines.push('', `This is your own private address. The ${i.asset} stays private and you pay the fee. To get it into your wallet, send to your 0x address instead.`);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
