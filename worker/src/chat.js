@@ -49,6 +49,8 @@ export function imageSize(b, type) {
 // eligible(env, account, link) -> true | false | null (could not be read); verifyLink(env, envelopeHex, account) -> { ok, pub, outpoints } | { ok: false, status, reason }
 export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible, verifyLink }) {
   const signer = (message, sig) => { try { return recover(message, String(sig)); } catch { return null; } };
+  const present = new Map(), watchers = new Map(); // who is here now (in memory only): account -> t, and page id -> t
+  const HERE = 45000, current = (map) => { const now = Date.now(); for (const [k, t] of map) if (now - t > HERE) map.delete(k); return map; };
   const known = new Map(), asking = new Map();     // account -> { t, ok }: a holding is read again after two minutes, a lack of one or a failed read after ten seconds
 
   return async function handleChat(req, env, url, cors) {
@@ -113,6 +115,20 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       const mine = !reading && signedIn(q.account, q.key, q.expires, q.auth) && !(await revoked(q.account, q.expires));
       return json({ eligible: await holds(q.account, mine) }, 200, headers);
     }
+    // who is here: a signed-in wallet says so every little while, and is forgotten when it stops
+    if (!reading && url.pathname === '/chat/here') {
+      const limited = slow('chat-here', 12, 8000);
+      if (limited) return limited;
+      let body;
+      try { body = JSON.parse(await read(req, 4096)) || {}; } catch { return fail('Invalid JSON.'); }
+      const { account, key, expires, auth, sig, signedAt, on } = body;
+      if (!isAddr(account) || typeof sig !== 'string' || typeof on !== 'boolean' || !Number.isSafeInteger(signedAt) || Math.abs(Date.now() - signedAt) > WINDOW) return fail('Invalid request.');
+      if (!signedIn(account, key, expires, auth) || await revoked(account, expires)) return fail('Sign in again.', 401);
+      if (signer(actionMessage({ type: 'here', account, signedAt, on }), sig) !== key) return fail('Signature does not match.', 403);
+      if (on && !(await loadMod()).blocked.includes(account)) present.set(account, Date.now());
+      else present.delete(account);
+      return json({ ok: true }, 200, headers);
+    }
     if (!reading && url.pathname === '/chat/revoke') {
       const limited = slow('chat-revoke', 5, 5000);
       if (limited) return limited;
@@ -163,7 +179,14 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       if (limited) return limited;
       const room = await loadRoom(), { blocked, rev } = await loadMod();
       const version = [room.rev, room.posts.length, room.posts[0]?.at || 0, rev].join('.');
-      return json(url.searchParams.get('v') === version ? { version } : { version, posts: room.posts, blocked }, 200, headers);
+      // a page that names itself (a random id, gone with the tab) is counted, and told who is here
+      const page = url.searchParams.get('c') || '';
+      let here = {};
+      if (/^[0-9a-f]{8,32}$/.test(page)) {
+        if (watchers.size < 5000 || watchers.has(page)) watchers.set(page, Date.now());
+        here = { online: [...current(present).keys()].filter((a) => !blocked.includes(a)).slice(0, 200), watching: current(watchers).size };
+      }
+      return json(url.searchParams.get('v') === version ? { version, ...here } : { version, posts: room.posts, blocked, ...here }, 200, headers);
     }
 
     const moderating = url.pathname === '/chat/mod';

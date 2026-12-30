@@ -1,14 +1,26 @@
 // A post's text as DOM nodes. Nothing here is parsed as HTML. A link reads as the address it goes to, so it cannot be dressed up as another.
-const TOKENS = /(https?:\/\/[^\s<>"']+)|(`[^`\n]+`)|\b(0x[0-9a-fA-F]{64})\b|\b(0x[0-9a-fA-F]{40})\b|(@?(?<![\w.-])(?:[a-z0-9-]+\.)+wei(?![\w-]))|(\$TAC\b)/gi;
+const TOKENS = /(https?:\/\/[^\s<>"']+)|(`[^`\n]+`)|\b(0x[0-9a-fA-F]{64})\b|\b(0x[0-9a-fA-F]{40})\b|(@?(?<![\w.-])(?:[a-z0-9-]+\.)+wei(?![\w-]))|(\$TAC\b)|(?<![\w./:-])(\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?)(?![\w-])/gi;
+// the parts of the site that "/swap" and the like link to (a path not listed stays plain text)
+export const SECTIONS = { swap: 'Swap', shop: 'NFT shop', trade: 'Trade', farm: 'Pools', rewards: 'Rewards', starfish: 'Starfish', pay: 'Pay', bridge: 'Bridge', portfolio: 'Portfolio',
+  govern: 'Govern', crowd: 'Crowd', face: 'FACE', tasks: 'Tasks', prove: 'Prove', etch: 'Etch', assets: 'Assets', tac: 'Tacit chain', taxis: 'Taxis', praxis: 'Praxis', chat: 'Chat',
+  help: 'Help', nodes: 'Nodes', vault: 'Borrow', stats: 'Stats', build: 'Build', spx: 'SPX', zombi: 'Zombi', pq: 'Q-Day' };
+const HASH = { bridge: '/#/chains', portfolio: '/#portfolio' };
+export function sectionHref(word) {
+  const path = word.toLowerCase().replace(/\/$/, ''), [, first, ...rest] = path.split('/');
+  if (!Object.hasOwn(SECTIONS, first)) return '';
+  if (HASH[first]) return rest.length ? '' : HASH[first];
+  return path + '/';
+}
 
 export function tokens(text) {
   const out = [];
   let last = 0;
   for (const m of text.matchAll(TOKENS)) {
-    let [whole, url, code, tx, address, name, tac] = m;
+    let [whole, url, code, tx, address, name, tac, path] = m;
+    if (path && !sectionHref(path)) continue;
     if (url) whole = url = url.replace(/[.,;:!?)\]}]+$/, '');
     if (m.index > last) out.push(['text', text.slice(last, m.index)]);
-    out.push(url ? ['url', whole] : code ? ['code', whole.slice(1, -1)] : tx ? ['tx', tx] : address ? ['address', address] : name ? ['name', whole] : ['tac', tac]);
+    out.push(url ? ['url', whole] : code ? ['code', whole.slice(1, -1)] : tx ? ['tx', tx] : address ? ['address', address] : name ? ['name', whole] : path ? ['path', path] : ['tac', tac]);
     last = m.index + whole.length;
   }
   if (last < text.length) out.push(['text', text.slice(last)]);
@@ -40,6 +52,7 @@ export function richText(text, { mention }) {
     if (kind === 'tx') return link('https://etherscan.io/tx/' + v, v.slice(0, 10) + '…' + v.slice(-6));
     if (kind === 'address' || kind === 'name') return mention(v);
     if (kind === 'tac') return link('/trade/tac/', v);
+    if (kind === 'path') { const a = link(sectionHref(v), v); a.target = '_blank'; a.rel = 'noopener'; return a; }   // in a new tab, so the room stays open
     return document.createTextNode(v);
   });
 }

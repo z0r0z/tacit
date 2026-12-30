@@ -26,7 +26,7 @@ export const GROWTH = [
 export const KEEP = [
   /^\/bridge\/recover/, /^\/confidential\//, /^\/reflection\//, /^\/prover\/(pool\/(result|submit|lease|hold)|community\/|result|claim|jobs|upload|board|rollup)/,
   /^\/prover-heartbeat$/, /^\/chain\//, /^\/holdings$/, /^\/outpoints\/classify$/, /^\/oracle\//, /^\/discord\//, /^\/pr-agent\//, /^\/admin\//, /^\/nudger\//,
-  /^\/chat\/(mod|revoke)$/, /^\/(scan|rescan|recount-pool)$/, /^\/gas\/done$/, /^\/shop\/done$/, /^\/sealed/, /^\/nodes\//,
+  /^\/chat\/(mod|revoke|here)$/, /^\/(scan|rescan|recount-pool)$/, /^\/gas\/done$/, /^\/shop\/done$/, /^\/sealed/, /^\/nodes\//,
 ];
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const pathOf = (url) => { const s = String(url); const i = s.search(/[?#]/); return i < 0 ? s : s.slice(0, i); };

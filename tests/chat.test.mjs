@@ -149,7 +149,7 @@ assert.equal(await status(once), 201);
 assert.equal(await status(await action(bob, 'delete', { id: (await read()).posts.at(-1).at })), 200);
 assert.equal(await status(once), 409);
 
-// a wallet ends every sign-in it made; the moderator's lasts a day
+// a wallet ends every sign-in it made; the moderator's lasts as long as any
 const erin = await user(6n);
 assert.equal(await post(erin, 'here'), 201);
 const end = { account: erin.account, signedAt: Date.now() };
@@ -159,7 +159,9 @@ assert.equal(await post(erin, 'gone'), 401);
 await new Promise((r) => setTimeout(r, 5));
 db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));   // not two posts inside two seconds
 assert.equal(await post(await user(6n), 'back'), 201);
-assert.equal(await post(await user(9n), 'week'), 401);
+db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));
+assert.equal(await post(await user(9n), 'week'), 201);
+assert.equal(await post(await user(9n, Date.now() + 9 * 86400000), 'too long'), 401);
 
 // posting and reacting take a holding; deleting one's own post does not, and the moderator needs none
 const dan = await user(4n);
@@ -170,6 +172,7 @@ assert.equal(await status(await action(dan, 'delete', { id: 1 })), 200);
 assert.deepEqual(await read('/eligible?account=' + dan.account), { eligible: false });
 holders.has = () => null;
 assert.equal(await post(await user(5n), 'unread'), 503);
+db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));
 assert.equal(await post(await user(9n, Date.now() + 3600000), 'mod'), 201);
 // a Bitcoin proof is signed for one account: unsigned or made-up bytes are refused before anything is read
 assert.equal((await send({ account: dan.account, envelope_hex: '00'.repeat(120) }, '/link')).status, 400);
@@ -193,4 +196,22 @@ assert.equal((await send({ account: dan.account, envelope_hex: 'zz' }, '/link'))
 const limited = () => call('', { method: 'POST', body: '{}', headers: { 'CF-Connecting-IP': '192.0.2.1' } });
 for (let i = 0; i < 30; i++) assert.equal((await limited()).status, 400);
 assert.equal((await limited()).status, 429);
+// who is here: said by the chat key, counted by page, forgotten when turned off
+const frank = await user(8n);
+const sayHere = async (u, on, priv = u.priv, signedAt = Date.now()) => status({ account: u.account, signedAt, on, key: u.key, expires: u.expires, auth: u.auth,
+  sig: await sign(priv, actionMessage({ type: 'here', account: u.account, signedAt, on })) }, '/here');
+assert.equal(await sayHere(frank, true, 2n), 403);
+assert.equal(await sayHere(frank, true), 200);
+let seen = await read('?c=0123456789abcdef');
+assert.deepEqual([seen.online, seen.watching], [[frank.account], 1]);
+assert.equal((await read('?c=fedcba9876543210')).watching, 2);
+assert.equal(await sayHere(frank, false), 200);
+assert.deepEqual((await read('?c=0123456789abcdef')).online, []);
+assert.equal((await read()).online, undefined);
 console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
+
+// "/swap" and the like link to the site's own parts; other paths, and paths inside addresses, stay text
+const { tokens, sectionHref } = await import('../dapp/chat/text.js');
+const paths = (text) => tokens(text).filter(([k]) => k === 'path').map(([, v]) => sectionHref(v));
+assert.deepEqual(paths('try /swap and /shop/, or /trade/tac.'), ['/swap/', '/shop/', '/trade/tac/']);
+assert.deepEqual(paths('a/swap and/or /etc/passwd /bridge 1/2 https://x.y/swap //swap /../swap'), ['/#/chains']);

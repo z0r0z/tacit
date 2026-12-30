@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=2931d9eb">
+<link rel="modulepreload" href="/chat/app.js?cb=27a22d2e">
 <link rel="modulepreload" href="/trade/connect.js?cb=fce51624">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -27,10 +27,10 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
-<link rel="modulepreload" href="/chat/message.js?cb=42d7667f">
-<link rel="modulepreload" href="/chat/text.js?cb=b7657642">
+<link rel="modulepreload" href="/chat/message.js?cb=60c97004">
+<link rel="modulepreload" href="/chat/text.js?cb=b5d16267">
 <link rel="modulepreload" href="/chat/emoji.js?cb=a0a9f4b7">
-<link rel="modulepreload" href="/wei-names.js?cb=5c01b5fc">
+<link rel="modulepreload" href="/wei-names.js?cb=3f26764f">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
@@ -97,7 +97,33 @@ main { --bottom: 16px; max-width: 860px; margin: 8px auto 0; display: flex; flex
   height: calc(100dvh - 82px - var(--bottom)); min-height: 440px; }
 .row, .meta { display: flex; align-items: center; gap: 8px; }
 p { margin: 0; }
-.room { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--card);
+.wrap { flex: 1; min-height: 0; display: flex; gap: 14px; }
+#people { display: none; }
+@media (min-width: 1200px) {
+  main { max-width: 1080px; }
+  #people { display: flex; flex-direction: column; width: 206px; flex: none; min-height: 0; overflow-y: auto; padding: 12px 8px;
+    background: var(--card); border: 1px solid var(--hair-2); border-radius: 20px; box-shadow: var(--lift); }
+  #online { display: none !important; }
+}
+#people h2, .list h2 { margin: 0 8px 8px; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--mute); }
+.roster { display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.person { display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: none; border-radius: 10px; padding: 5px 8px; font-size: 12px; text-align: left; }
+.person:hover { background: var(--hair); }
+.person .face, .profile .person .face { width: 26px; height: 26px; margin: 0; border-radius: 8px; }
+.person .wei, .person .wei-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quiet { padding: 4px 8px; font-size: 11.5px; color: var(--mute); }
+dialog.list[open] { max-height: min(520px, 80vh); overflow-y: auto; align-content: start; }
+dialog.list h2 { margin: 0 8px 4px; font: 400 26px/1.1 var(--serif); text-transform: none; letter-spacing: 0; color: var(--ink); text-align: left; }
+.tally { font-size: 12px; color: var(--mute); }
+#online { display: inline-flex; align-items: center; align-self: center; border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 2px 10px 2px 4px; font-size: 11.5px; min-height: 28px; }
+#online .face { width: 20px; height: 20px; border-radius: 50%; margin-right: -6px; }
+#online span { margin-left: 10px; }
+#bell { align-self: center; display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: none; border-radius: 50%; color: var(--mute); }
+#bell:hover { color: var(--ink); background: var(--hair); }
+#bell svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#bell .slash { display: none; }
+#bell.off .slash { display: inline; }
+.room { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card);
   border-radius: 20px; border: 1px solid var(--hair-2); box-shadow: var(--lift); overflow: clip; }
 .row, .meta { font-size: 12px; color: var(--mute); }
 .bar { display: flex; align-items: baseline; gap: 12px; padding: 10px 18px 9px; border-bottom: 1px solid var(--hair); font-size: 11.5px; color: var(--mute); }
@@ -105,6 +131,7 @@ h1 { font: 400 28px/1 var(--serif); letter-spacing: -.02em; margin: 0; color: va
 #state::before { display: inline-block; content: ''; background: var(--orange); width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
 #state.live::before { background: var(--ok); }
 .window { margin-left: auto; }
+#bell { margin-left: 0; }
 .thread { position: relative; flex: 1; min-height: 160px; }
 #posts { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px 0 10px; }
 #posts:focus-visible { outline-offset: -2px; }
@@ -126,7 +153,7 @@ article.flash .bubble { border-color: var(--orange); box-shadow: 0 0 0 3px color
 .day { grid-column: 1 / -1; justify-self: center; font-size: 10.5px; color: var(--mute); margin: 2px 0 10px; padding: 1px 12px; border: 1px solid var(--hair); border-radius: 999px; }
 .side time { font-size: 9.5px; color: var(--mute); visibility: hidden; line-height: 34px; white-space: nowrap; }
 article:hover .side time, article.open .side time { visibility: visible; }
-.meta { margin: 0 2px 3px; }
+.meta { margin: 0 2px 3px; align-items: baseline; }
 .own .meta { flex-direction: row-reverse; }
 .meta time { flex: none; font-size: 10.5px; }
 .who, .author, .mention, .quote, .shot { border: 0; background: none; padding: 0; text-align: left; }
@@ -144,7 +171,9 @@ article:hover .side time, article.open .side time { visibility: visible; }
 .own.follows .bubble { border-radius: 16px; }
 .bubble.picture { padding: 4px; }
 .bubble.picture > p, .bubble.picture > .quote { margin: 3px 8px 4px; }
-.bubble.bare { background: none; border: 0; padding: 0 2px; }
+.bubble.bare, .own .bubble.bare { background: none; border: 0; padding: 0; }
+.bubble.bare .shot img { border: 1px solid var(--hair); border-radius: 14px; }
+article.pending .bubble { opacity: .55; }
 .bubble p { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; letter-spacing: 0; }
 .bubble p.big { font-size: 38px; line-height: 1.25; }
 .bubble code { font-family: var(--mono); font-size: 13px; background: var(--hair); border-radius: 4px; padding: 0 4px; }
@@ -160,11 +189,16 @@ article:hover .side time, article.open .side time { visibility: visible; }
 .chip-r { border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 0 9px; font-size: 12.5px; min-height: 26px; }
 .chip-r.on { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 18%, var(--field)); }
 .tools { position: absolute; right: 16px; top: -24px; z-index: 2; display: none; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 10px; box-shadow: var(--lift); }
-.own .tools { right: auto; left: 16px; }
+.own .tools { right: 62px; }
 .tools button { border: 0; background: none; border-radius: 8px; min-width: 30px; height: 28px; padding: 0 6px; font-size: 13px; }
 .tools button:hover { background: var(--hair); }
-article:focus-within .tools, article.open .tools { display: flex; }
-@media (hover: hover) { article:hover .tools { display: flex; } }
+.tools svg { display: block; margin: 0 auto; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* one bar at a time: a pressed post, a post reached by keyboard, or the one under the mouse, which wins over both */
+article.open .tools, article:has(:focus-visible) .tools { display: flex; }
+@media (hover: hover) {
+  #posts:hover article:not(:hover) .tools { display: none; }
+  article:hover .tools { display: flex; }
+}
 article:first-child .tools { top: 2px; }
 
 /* writing */
@@ -172,17 +206,23 @@ article:first-child .tools { top: 2px; }
 #blocked button, .linkbtn { border: 0; padding: 4px 0; background: none; color: var(--mute); font-size: 12px; text-decoration: underline; }
 form { padding: 10px 12px; border-top: 1px solid var(--hair); }
 .line { display: flex; align-items: flex-end; gap: 8px; }
+.field .icon { width: 42px; height: 42px; }
 .field { flex: 1; min-width: 0; display: flex; align-items: flex-end; background: var(--field); border: 1px solid var(--hair-2); border-radius: 22px; padding: 0 4px; }
-.field:focus-within { border-color: var(--ink); }
+.field:focus-within { border-color: color-mix(in srgb, var(--orange) 70%, var(--hair-2)); }
 textarea { display: block; flex: 1; min-width: 0; padding: 10px 4px 10px 12px; background: none; border: 0; resize: none; height: 42px; max-height: 160px; line-height: 22px; outline: none; }
 textarea:focus-visible { outline: 0; }   /* the field around it shows the focus */
 textarea::placeholder { color: var(--mute); }
-.icon { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border: 0; background: none; border-radius: 50%; color: var(--mute); }
+.icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; border-radius: 50%; color: var(--mute); }
 .icon:hover { color: var(--ink); background: var(--hair); }
 .icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #send { flex: none; min-height: 44px; border-radius: 999px; font-size: 13px; }
-#send.go { width: 44px; padding: 0; font-size: 0; background: var(--orange); border-color: var(--orange); color: #1a1a1a; }
-#send.go::after { content: '↑'; font: 500 22px/1 var(--mono); }
+#send svg { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#send.go { width: 44px; height: 44px; padding: 0; background: var(--orange); border-color: var(--orange); color: #1a1a1a; }
+#send.go svg { display: block; }
+#send.go span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#send.go:hover:enabled { background: color-mix(in srgb, var(--orange) 85%, #fff); border-color: transparent; color: #1a1a1a; }
+/* nothing to send yet: quiet, not a dimmed orange */
+#send.go:disabled { opacity: 1; background: var(--hair); border-color: transparent; color: var(--mute); }
 /* no wallet yet: one button */
 form.out .field, form.out #attach { display: none; }
 form.out #send { flex: 1; font-size: 14px; }
@@ -193,6 +233,11 @@ form.out #send { flex: 1; font-size: 14px; }
 #gate span { flex-basis: 100%; color: var(--ink); }
 #gate a { padding: 2px 10px; border: 1px solid var(--hair-2); border-radius: 999px; background: var(--card); text-decoration: none; }
 #gate a:hover { border-color: var(--ink); }
+#setup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 2px 8px; font-size: 12px; color: var(--mute); }
+.pill { border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 3px 12px; font-size: 12px; }
+.pill:hover { border-color: var(--orange); }
+#setup .x { margin-left: auto; border: 0; background: none; color: var(--mute); font-size: 18px; line-height: 1; width: 30px; height: 30px; border-radius: 50%; }
+#setup .x:hover { background: var(--hair); color: var(--ink); }
 #replying { margin: 0 4px 8px; border-left: 2px solid var(--orange); padding-left: 8px; }
 #replying .what { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #tray { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
@@ -216,8 +261,24 @@ dialog.profile[open] { display: grid; justify-items: stretch; gap: 10px; width: 
 .profile h2 .wei.has > .wei-a { display: none; }
 .profile .full { font-size: 11.5px; overflow-wrap: anywhere; color: var(--mute); user-select: all; }
 .profile a.btn { text-decoration: none; }
+.profile .btn { min-height: 42px; }
+dialog.namebox[open] { display: grid; gap: 12px; width: min(380px, calc(100vw - 32px)); padding: 22px; }
+.namebox h2 { margin: 0; font: 400 30px/1.1 var(--serif); }
+.namebox .lead { color: var(--mute); font-size: 12.5px; }
+.namefield { display: flex; align-items: center; gap: 4px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; padding: 0 14px; }
+.namefield:focus-within { border-color: var(--orange); }
+.namefield input { flex: 1; min-width: 0; border: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); padding: 11px 0; outline: none; }
+.namefield span { color: var(--mute); }
+.namefield input:focus-visible { outline: 0; }
+.namebox .status { min-height: 40px; font-size: 12.5px; }
+.namebox .status.err { color: var(--err); }
+.namebox .fine { font-size: 11px; color: var(--mute); text-align: center; }
 dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-height: 96vh; }
 .lightbox img { display: block; max-width: 96vw; max-height: 94vh; border-radius: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  article { animation: arrive .16s ease-out; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
+}
 /* The help launcher slides aside over a control. Its empty wrapper must let the tap through. */
 #hw.hw-peek, #hw.hw-tuck { pointer-events: none; }
 #hw.hw-peek .hw-b { pointer-events: auto; }
@@ -228,7 +289,12 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   body { padding-left: 8px; padding-right: 8px; }
   .brand i { display: none; }
   .window { display: none; }
-  .bar { padding: 9px 14px 8px; justify-content: space-between; }
+  #setup > span { display: none; }
+  .own .tools { right: 48px; }
+  .bar { padding: 8px 10px 7px 14px; gap: 8px; }
+  #bell { margin-left: auto; }
+  #state { font-size: 0; }
+  #state::before { font-size: 11.5px; margin: 0; }
   h1 { font-size: 25px; }
   article { padding-left: 10px; padding-right: 10px; column-gap: 8px; grid-template-columns: 30px minmax(0, 1fr); }
   article.own { grid-template-columns: minmax(0, 1fr) 30px; }
@@ -297,8 +363,9 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
     </div>
   </header>
   <main>
+    <div class="wrap">
     <section class="room" aria-label="Public room">
-      <div class="bar"><h1>Tacit <em>chat</em></h1><span id="state" role="status">Connecting…</span><span class="window">Last 24 hours · up to 100 posts</span></div>
+      <div class="bar"><h1>Tacit <em>chat</em></h1><span id="state" role="status">Connecting…</span><button id="online" type="button" hidden></button><span class="window">Last 24 hours · up to 100 posts</span><button id="bell" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/><path class="slash" d="M4 4l16 16"/></svg></button></div>
       <div class="thread">
         <div id="posts" role="log" tabindex="0" aria-label="Messages" aria-relevant="additions"></div>
         <div id="empty" hidden>
@@ -313,6 +380,7 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
       </div>
       <div id="blocked" hidden></div>
       <form>
+        <div id="setup" hidden></div>
         <div id="gate" hidden>
           <span>Posting takes 1 TAC or an NFT from the shop.</span>
           <a href="/trade/tac/">Get TAC</a> <a href="/shop/">Shop</a> <a id="prove-btc" href="/classic.html" target="_blank" rel="noopener">TAC on Bitcoin? Prove it once</a>
@@ -327,12 +395,14 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
             <textarea rows="1" id="draft" aria-label="Public message" placeholder="Message…"></textarea>
             <button class="icon" id="emoji" type="button" title="Emoji" aria-label="Emoji"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5q3.5 3 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg></button>
           </div>
-          <button class="btn" id="send" type="submit" disabled>Connect wallet</button>
+          <button class="btn" id="send" type="submit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 11l6-6 6 6"/></svg><span>Connect wallet to chat</span></button>
         </div>
         <span id="say" role="status"></span>
         <span id="count"></span>
       </form>
     </section>
+    <aside id="people" aria-label="Online"></aside>
+    </div>
   </main>
   <!-- chrome:foot:begin -->
   <footer class="sf">
@@ -360,6 +430,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=2931d9eb"></script>
+<script type="module" src="/chat/app.js?cb=27a22d2e"></script>
 </body>
 </html>

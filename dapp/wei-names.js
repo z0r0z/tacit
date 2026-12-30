@@ -87,6 +87,13 @@ function paint(el) {
   if (tag.textContent !== n) tag.textContent = n;
 }
 const paintAll = () => document.querySelectorAll('[data-wei]').forEach(paint);
+// a name this browser has just set, shown at once; it is read again like any other when its hour is up
+export function learnWeiName(address, name) {
+  const a = lc(address);
+  if (!isAddr(a) || !NAME.test(name)) return;
+  known.set(a, [name, Date.now()]);
+  persist(); paintAll();
+}
 
 // The reader is loaded with the first lookup, not with the page.
 let reader = null;

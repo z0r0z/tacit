@@ -2,7 +2,7 @@
 export const CHAT_LIMIT = 1000;
 export const CHAT_IMAGE_MAX = 1000000;          // bytes of one image
 export const CHAT_SESSION_MS = 7 * 86400000;    // how long one wallet signature lets this browser post
-export const CHAT_MOD_SESSION_MS = 86400000;    // the moderator's is a day: its posts carry the badge
+export const CHAT_MOD_SESSION_MS = CHAT_SESSION_MS;   // the moderator's too; removing and blocking take the wallet each time
 export const CHAT_REACTIONS_MAX = 12;           // different emoji on one post
 export const CHAT_MIN_TAC_BASE_UNITS = 100000000n; // 1 TAC (8 decimals): posting takes this much TAC, or an NFT from the shop
 // A Bitcoin TAC proof made for chat is signed over this and the Ethereum account it unlocks, so it unlocks no other (tacit.js builds it).
@@ -25,6 +25,7 @@ export function sessionMessage({ account, key, expires }) {
 export function actionMessage({ type, account, signedAt, text = '', reply = null, image = '', id = null, emoji = '', on = false }) {
   return 'Tacit chat action\n' + JSON.stringify([type, account, signedAt, text, reply, image, id, emoji, on]);
 }
+// 'here' (on: shown as online, or not) is signed the same way and writes nothing.
 // action: remove (target is the post's id), block or unblock (target is a wallet). Always signed by the moderator's wallet.
 export function modMessage({ action, target, signedAt }) {
   return ['Moderate https://tacit.finance/chat/', 'Action: ' + action, 'Target: ' + target,
