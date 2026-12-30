@@ -123,13 +123,11 @@ export function makeVaultStarfish({ conn, pay: opener = null, fetch = relayFetch
   /// The kept buys from `kind`'s vault with where each stands: 'waiting', 'sending', 'returning', 'ran', 'returned', or null when the relay could not say.
   const rows = (kind) => read().filter((r) => r.kind === kind);
   async function check(kind) {
-    const all = read();
-    for (const r of all) {
-      if (r.kind !== kind || r.state === 'ran' || r.state === 'returned') continue;
-      const got = await ask(r.escrow);
-      if (got?.state) Object.assign(r, { state: got.state, why: got.why || '' });
-    }
-    write(all);
+    const open = rows(kind).filter((r) => r.state !== 'ran' && r.state !== 'returned');
+    if (!open.length) return rows(kind);
+    const got = new Map(await Promise.all(open.map(async (r) => [r.escrow, await ask(r.escrow).catch(() => null)])));
+    // (read again: a buy may have been added, or let go, while the relay was asked)
+    write(read().map((r) => { const g = got.get(r.escrow); return g?.state ? { ...r, state: g.state, why: g.why || '' } : r; }));
     return rows(kind);
   }
   const forget = (escrow) => write(read().filter((r) => r.escrow !== escrow));

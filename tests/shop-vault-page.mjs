@@ -300,6 +300,15 @@ const checks = {
     const row = { id: 'h1', owner: lower(ME), stage: 'waiting', from: 1, amount: String(6n * E / 100n), to: '0x' + 'b7'.repeat(20), out: { token: V.VAULTS?.habit?.vault || '0x00000000693fe15869a74b28aeea6baed5a98696', symbol: 'vHABIT', decimals: 18 }, floor: '1', at: Date.now(), depositTx: '0x' + '11'.repeat(32) };
     const q = await open(makeChain(), { early: async (page) => { await early(page); await page.evaluate((r) => localStorage.setItem('tacit-vault-hops-habit', JSON.stringify([r])), row); } }); await q.is('Waiting for the next Starfish block', '.vt-hops'); await q.close();
   },
+  async 'a Starfish buy from an earlier visit that has run since says so at once, never that it still waits'() {
+    const row = { escrow: '0x' + 'e5'.repeat(20), kind: 'habit', ids: [], to: '0x' + 'b7'.repeat(20), at: 1, deadline: 2, state: 'waiting', why: '' };
+    const q = await open(makeChain(), { connected: false, early: async (page) => page.evaluate((r) => {
+      localStorage.setItem('tacit-vault-starfish', JSON.stringify([r]));
+      window.__said = []; new MutationObserver(() => { const t = document.querySelector('.vt-sent')?.innerText; if (t && window.__said.at(-1) !== t) window.__said.push(t); }).observe(document, { childList: true, subtree: true, characterData: true });
+      window.__tacitV2 = { moveFetch: async (url) => ({ ok: true, status: 200, json: async () => (/swap-quote-buy-[12]$/.test(url) ? { relay: '0x' + '5e'.repeat(20), bounty: String(10n ** 15n), ready: true } : { state: 'ran' }) }), routeFetch: async () => ({ ok: true, status: 200, json: async () => ({ assets: [{ asset: 1, fee: '300000' }] }) }) };
+    }, row) });
+    await q.is('done', '.vt-sent'); const said = await q.page.evaluate(() => window.__said); assert.ok(said.every((t) => /: done/.test(t)), said.join(' / ')); await q.close();
+  },
   async 'short of ETH or TAC it says so before the wallet opens, and a declined request is no loss'() {
     const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;
     await p.press('pay-tac'); c.bal[lower(V.TAC)] = E; await p.go(); assert.match(await p.note(), /^You hold 1 TAC, and this takes .* Buy TAC$/); assert.equal(p.sent.length, 0); await p.close();

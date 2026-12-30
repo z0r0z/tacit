@@ -23,7 +23,7 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=2bf0c420').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=d8f5182a').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   // privately: with coin already in Starfish, or (`hopping`, for the token) from this wallet through Starfish, a hop as the swap page makes one (swap/hop.js)
   const priv = () => V.mode === 'buy' && V.star && !!V.terms[V.pay], src = () => V.src || (W.account ? 'wallet' : 'balance'), hopping = () => priv() && V.what === 'token' && src() === 'wallet', starry = () => priv() && !hopping();
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
@@ -41,8 +41,9 @@ export function makeVault(kind, K, D) {
     if (asking || V.mode !== 'buy' || !V.S?.pool) return;
     asking = true;
     starfish().then(async (x) => {
-      const [eth, tac, fees] = await Promise.all([x.starQuote('eth'), x.starQuote('tac'), x.starFees?.()]); V.fees = fees || {};
-      V.terms = { eth, tac }; V.sent = x.rows(kind); if (eth || tac || V.sent.length) paint(true); watch();
+      // (a buy from an earlier visit is asked about before it is shown: it may have run since)
+      const [eth, tac, fees, sent] = await Promise.all([x.starQuote('eth'), x.starQuote('tac'), x.starFees?.(), x.check(kind).catch(() => x.rows(kind))]); V.fees = fees || {};
+      V.terms = { eth, tac }; V.sent = sent; if (eth || tac || V.sent.length) paint(true); watch();
     }).catch(() => {}).finally(() => { setTimeout(() => { asking = false; }, FRESH); });
   }
   // where each buy that is on its way stands, asked while the page is looked at
