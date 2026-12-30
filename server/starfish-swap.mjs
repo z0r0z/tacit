@@ -50,7 +50,7 @@ import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
 import { Refusal, decodeComplete } from './starfish-move.mjs';
 import { createHash } from 'node:crypto';
 import { makeV2NodePoster } from './v2-node.mjs';
-import { makeLiveRoutes } from './starfish-route.mjs';
+import { makeLiveRoutes, quoterCall } from './starfish-route.mjs';
 import { clientIpFrom } from './harness.mjs';
 
 export const CALLS = '0x000000000001d6c63b3b5a3013ab50215c407afb';    // TacitV2Calls, the beta's exit-and-call router
@@ -905,6 +905,6 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
 export function withStarfishSwaps(move, { env = {}, store, now, passMs, node, log = (m) => console.log(`[starfish-swap] ${m}`) } = {}) {
   if (!move || String(env.STARFISH_MOVE_SWAPS ?? '').trim() === '0') return move;
   if (node === undefined) node = String(env.STARFISH_MOVE_ARRIVE ?? '').trim() === '0' ? null : makeV2NodePoster({ url: env.V2_BETA_NODE_URL, env: { ...env, V2_PEER_NODES: env.V2_BETA_PEER_NODES || '' }, timeoutMs: 5000 });
-  const swaps = makeStarfishSwaps({ own: move.own, relay: move.relay, env, log, node, routes: makeLiveRoutes(), ...(store ? { store } : {}), ...(now ? { now } : {}), ...(passMs != null ? { passMs } : {}) });
+  const swaps = makeStarfishSwaps({ own: move.own, relay: move.relay, env, log, node, routes: makeLiveRoutes({ ethCall: quoterCall(move.own.rpc) }), ...(store ? { store } : {}), ...(now ? { now } : {}), ...(passMs != null ? { passMs } : {}) });
   return Object.assign(async (req, res) => (swaps.owns(req) ? swaps.handle(req, res) : move(req, res)), move, { swaps });
 }
