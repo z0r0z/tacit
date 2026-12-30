@@ -1,0 +1,17 @@
+[package]
+name = "provenance-anchor"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone Option D design crate (docs/STUCK-TAC-POOL-BACKING.md).
+# Not linked by any live guest or verifying key.
+
+[dependencies]
+cxfer-core = { path = "../cxfer-core" }
+btc-pool-zk-core = { path = "../btc-pool-zk-core" }
+
+[dev-dependencies]
+btc-pool-halo2 = { path = "../btc-pool-halo2" }
+
+[profile.test]
+opt-level = 3
