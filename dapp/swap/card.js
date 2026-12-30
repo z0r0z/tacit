@@ -915,7 +915,7 @@ function paintSides() {
   gw.className = `where${inPriv || (pool && !S.to) ? ' priv' : ''}`; gw.textContent = inPriv || (pool && !S.to) ? (S.toTacit ? `to ${tacitName(S.toTacit)}` : 'to your private balance') : S.to && to ? `to ${who(to)}` : (out && !W.account) || laterOn(kindOf(S.pay, S.get)) ? 'to an address' : 'to your wallet';
   gw.disabled = false; gw.setAttribute('aria-expanded', String(S.toOpen)); gw.hidden = placed() && (!exiting() || intoPool());
   $('#to').hidden = !S.toOpen || (placed() && (!exiting() || intoPool())); $('#to-in').setAttribute('aria-invalid', String(inPriv ? !!S.toTacitBad : !!S.toBad));
-  $('#to-in').placeholder = inPriv ? 'Send to a Tacit address: tacit1… or name.wei' : pool ? 'Your private balance, or tacit1…, name.wei or 0x…' : exiting() && W.account ? 'Your wallet, or a new address: 0x… or name.eth' : LATER.on ? 'Address it goes to: a new 0x… or name.eth' : (out && !W.account) ? 'Address it goes to: 0x… or name.eth' : 'Send to another address: 0x… or name.eth';
+  $('#to-in').placeholder = inPriv ? 'Send to a Tacit address: tacit1… or name.wei' : pool ? 'Your private balance, or tacit1…, name.wei or 0x…' : exiting() && W.account ? 'Your wallet, or a new address: 0x… or name.eth' : LATER.on ? 'Address it goes to: a new 0x… or name.eth' : (out && !W.account) ? 'Address it goes to: 0x… or name.eth' : 'Send to: 0x… or name.eth';
   if (inPriv) {
     $('#to-note').textContent = S.toTacitBad || (S.toTacitBusy ? 'Looking it up…' : S.toTacit ? (S.toTacit.name ? `Sent to ${S.toTacit.name}: they claim it in their Tacit wallet` : 'They claim it in their Tacit wallet') : '');
     $('#to-note').className = S.toTacitBad ? 'err' : '';
@@ -967,11 +967,16 @@ function feeLines(q, r) {
   return parts.map(([k, v], i) => [k, `${v}${i === 0 ? said : ''}`]);
 }
 function shareLink() {
-  const mk = moveOf(), amt = String(S.amt || '').trim();
-  if (!H.copy || !/^\d{0,12}(?:\.\d{1,18})?$/.test(amt) || !(Number(amt) > 0)) return null;
-  if (mk) return `${location.origin}/#card=shield:${mk.replace('>', ':')}&amt=${amt}`;
-  if (FLOW === 'shield' && kindOf(S.pay, S.get) === 'zap' && !H.moves?.zapTo?.()) return `${location.origin}/#shield/eth/${linkIdOf(S.get)}?amt=${amt}`;
-  return kindOf(S.pay, S.get) && !S.btc ? `${location.origin}${/^\/spx\//.test(location.pathname) ? '/spx/' : '/'}?${params()}` : null;
+  const mk = moveOf(), amt = String(S.amt || '').trim(), has = /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) && Number(amt) > 0;
+  if (!H.copy) return null;
+  if (mk) return has ? `${location.origin}/#card=shield:${mk.replace('>', ':')}&amt=${amt}` : null;
+  if (FLOW === 'shield' && kindOf(S.pay, S.get) === 'zap' && !H.moves?.zapTo?.()) return has ? `${location.origin}/#shield/eth/${linkIdOf(S.get)}?amt=${amt}` : null;
+  if (!kindOf(S.pay, S.get) || S.btc) return null;
+  // the swap's own address, naming both coins whatever the card would take by default, with the amount when one is typed
+  const q = params(), spx = /^\/spx\//.test(location.pathname);
+  if (!has) q.delete('amt');
+  if (!S.atomic) { if (!q.has('from')) q.set('from', 'ETH'); if (!q.has('to')) q.set('to', 'TAC'); }
+  return `${location.origin}${spx ? '/spx/' : '/swap'}?${q}`;
 }
 const shareSync = () => {
   const b = $('#copy'), u = shareLink();
@@ -985,7 +990,7 @@ const shareSync = () => {
   try {
     const at = location.pathname + location.search + location.hash, cur = new URL(location.href);
     let want;
-    if (u) { const w = new URL(u); want = w.pathname + (w.hash ? cur.search : w.search || cur.search) + w.hash; if (!w.hash) { const q = new URLSearchParams(cur.search); for (const [k, v] of new URLSearchParams(w.search)) q.set(k, v); if (!HOP.on && q.get('private') === 'swap') q.delete('private'); want = cur.pathname + (q.toString() ? `?${q}` : '') + cur.hash; } }
+    if (u && (/[?&]amt=|#/.test(u) || /[?&](from|to|private)=/.test(cur.search))) { const w = new URL(u); want = w.pathname + (w.hash ? cur.search : w.search || cur.search) + w.hash; if (!w.hash) { const q = new URLSearchParams(cur.search); const now = new URLSearchParams(w.search); for (const k of ['amt', 'from-at', 'to-at', 'pool']) if (!now.has(k)) q.delete(k); if (!now.has('private') && !(HOP.on && q.get('private') === 'swap')) q.delete('private'); for (const [k, v] of now) q.set(k, v); want = cur.pathname + (q.toString() ? `?${q}` : '') + cur.hash; } }
     else { const q = new URLSearchParams(cur.search); q.delete('amt'); if (!HOP.on && q.get('private') === 'swap') q.delete('private'); want = cur.pathname + (q.toString() ? `?${q}` : '') + (/^#card=(?:shield|earn|send):/.test(cur.hash) ? '' : cur.hash); }
     if (S.inP || S.outP || placed() || laterOn(kindOf(S.pay, S.get))) { const w2 = new URL(want, location.origin); w2.searchParams.delete('amt'); w2.hash = w2.hash.replace(/&amt=[^&]*/, ''); want = w2.pathname + w2.search + w2.hash; }
     if (want !== at) history.replaceState(null, '', want);
@@ -1706,16 +1711,26 @@ function paintHop() {
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
-      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. Fees about ${f(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}: ${f(q.depositFee)} to deposit, ${f(q.sendFee)} to send, ${f(q.bounty)} to swap.${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` They are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` They are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', on);
     el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
-      + (on ? `<ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
+      + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
   setHtml($('#hop-line'), line);
+  // the fees in one figure, each part of it a press away
+  const fee = $('#hop-fee');
+  if (fee) {
+    fee.hidden = !q || !!q.err || !hopUnits();
+    if (!fee.hidden) {
+      const two = (u) => String(Number((Number(u) / 1e8).toPrecision(2)));
+      setHtml(fee.querySelector('summary'), `Fees about <b>${two(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}</b>`);
+      setHtml(fee.querySelector('span'), `${two(q.depositFee)} to deposit, ${two(q.sendFee)} to send, ${two(q.bounty)} to swap.`);
+    }
+  }
 }
 function paintHopRows() {
   const el = $('#hop-rows');
