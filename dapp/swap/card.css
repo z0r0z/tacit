@@ -556,7 +556,8 @@
 .swc .pk-r b .pk-t::after { content: attr(data-t); }
 .swc .pk-r b .pk-t-defi, .swc .pk-r b .pk-t-pay, .swc .pk-r b .pk-t-chain { border-style: dashed; color: var(--ink); }
 .swc #pk-l.srch .pk-r b .pk-t { display: inline-block; }
-.swc.flow #pk-l.srch.one .pk-r b .pk-t { display: none; }
+.swc #pk-l.srch.one .pk-r b .pk-t { display: none; }
+.swc .pk-r.kb { background: var(--field); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent); }
 /* Shield and Withdraw: the To coin follows the From coin, so it is no picker */
 .swc.flow:not(.buy) #get-coin { cursor: default; pointer-events: none; }
 .swc.flow:not(.buy) #get-coin .car { display: none; }

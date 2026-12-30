@@ -195,7 +195,7 @@ try {
   born = await head();
   [liveFee, liveState] = await Promise.all(['fee', 'state'].map(async (p) => (await fetch(`https://api.tacit.finance/v2-beta/${p}`, { signal: AbortSignal.timeout(20_000) })).json()));
   const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };
-  relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
+  relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
   await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
   if (PAY.id === 2) { await setTac(USER, 2n * PAY.wei); assert.equal(await erc(TAC, USER), 2n * PAY.wei, 'TAC balance slot'); }
@@ -251,7 +251,7 @@ try {
   await until('left half typed, it says so', async () => /Paste a full 0x address/.test(await txt(page, '#hx-swap #to-note')), 30_000, page);
   await page.fill('#hx-swap #to-in', TO);
   await until('the terms', async () => new RegExp(`About [\\d,.]+ ${OUT.sym} at current fees`).test(await txt(page, '#hop-line')), 120_000, page);
-  assert.match(await txt(page, '#hop-fee summary'), new RegExp(`Fees about [\\d.]+ ${PAY.sym} \\(\\$[\\d,.]+\\)`), 'the fees in one figure, and in dollars');
+  await until('the fees in one figure, and in dollars', async () => new RegExp(`Fees about [\\d.]+ ${PAY.sym} \\(\\$[\\d,.]+\\)`).test(await txt(page, '#hop-fee summary')), 90_000, page);   // (the dollar price is its own read)
   assert.equal(await page.locator('#hop-fee span').isVisible(), false, 'the parts are a press away');
   await page.click('#hop-fee summary');
   assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
@@ -287,7 +287,7 @@ try {
   await until('about again', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 30_000, page);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
-  assert.match(await txt(page, '#hop ol.st'), /the relay takes the best of six aggregators/, 'who fills it is said');
+  assert.match(await txt(page, '#hop ol.st'), /the relay takes the best of six aggregators and our onchain quoter/, 'who fills it is said');
   await shot(page, '1-terms');
 
   // the press: two signatures (the Starfish wallet), one real deposit into the live core

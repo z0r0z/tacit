@@ -1738,7 +1738,7 @@ function paintHop() {
     el.dataset.k = k;
     el.classList.toggle('on', on);
     el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}">${STARFISH_MARK}<span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
-      + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above. When it’s sent, the relay takes the best of six aggregators.</span></li></ol>`
+      + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above. When it’s sent, the relay takes the best of six aggregators and our onchain quoter.</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
   setHtml($('#hop-line'), line);
@@ -3065,7 +3065,16 @@ function openPicker(side, again = false, trigger = null, animate = false) {
   };
   const qEl = $('#pk-q');
   if (qEl) {
-    qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); [...pk.querySelectorAll('.pk-r')].filter((b) => !b.hidden && !b.classList.contains('off') && !b.closest('[hidden]')).sort((a, b) => (Number(a.style.order) || 0) - (Number(b.style.order) || 0))[0]?.click(); } });
+    // the rows as they read on screen (a search orders them by rank), and the one the arrows are on: Enter takes it, or the first
+    const hits = () => [...pk.querySelectorAll('.pk-r')].filter((b) => !b.hidden && !b.classList.contains('off') && !b.closest('[hidden]')).sort((a, b) => (Number(a.style.order) || 0) - (Number(b.style.order) || 0));
+    const mark = (b) => { pk.querySelector('.pk-r.kb')?.classList.remove('kb'); if (b) { b.classList.add('kb'); b.scrollIntoView({ block: 'nearest' }); } };
+    qEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const rows = hits(), i = rows.indexOf(pk.querySelector('.pk-r.kb'));
+      if (e.key === 'Enter') (rows[i] || rows[0])?.click();
+      else mark(rows[e.key === 'ArrowDown' ? Math.min(i + 1, rows.length - 1) : Math.max(i - 1, 0)]);
+    });
     let seq = 0, words = null;
     qEl.oninput = async () => {
       const v = qEl.value.trim(), my = ++seq, l = $('#pk-l');
@@ -3077,6 +3086,8 @@ function openPicker(side, again = false, trigger = null, animate = false) {
       }
       l.querySelectorAll('.pk-g, .pk-d, .pk-sub').forEach((g) => { g.hidden = on; });
       l.classList.toggle('srch', on);
+      mark(null);
+      l.scrollTop = 0;   // (the list opens at the coin in place: what matches is read from the top)
       l.classList.toggle('one', new Set([...l.querySelectorAll('.pk-r[data-kind]')].filter((b) => !b.hidden).map((b) => b.dataset.kind)).size < 2);
       const kc = $('#pk-kind'); if (kc) kc.hidden = on;
       if (!on) applyKind(kind);

@@ -4,7 +4,7 @@
 import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
 import { rpc, api, esc, fmtUnits, parseUnits, plain, usd, $ } from '/trade/util.js?cb=d4b2bf29';
 import { aprText } from '/trade/farm-read.js?cb=e6c499d7';
-import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=f40d768a';
+import { mountSwapCard, ethCall, batch } from '/swap/card.js?cb=5a40bac4';
 
 const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
 const P = { tab: location.hash === '#earn' ? 'earn' : 'swap', farm: 'precision', farms: null, px: {} };

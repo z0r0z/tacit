@@ -905,6 +905,6 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
 export function withStarfishSwaps(move, { env = {}, store, now, passMs, node, log = (m) => console.log(`[starfish-swap] ${m}`) } = {}) {
   if (!move || String(env.STARFISH_MOVE_SWAPS ?? '').trim() === '0') return move;
   if (node === undefined) node = String(env.STARFISH_MOVE_ARRIVE ?? '').trim() === '0' ? null : makeV2NodePoster({ url: env.V2_BETA_NODE_URL, env: { ...env, V2_PEER_NODES: env.V2_BETA_PEER_NODES || '' }, timeoutMs: 5000 });
-  const swaps = makeStarfishSwaps({ own: move.own, relay: move.relay, env, log, node, routes: makeLiveRoutes({ ethCall: quoterCall(move.own.rpc) }), ...(store ? { store } : {}), ...(now ? { now } : {}), ...(passMs != null ? { passMs } : {}) });
+  const swaps = makeStarfishSwaps({ own: move.own, relay: move.relay, env, log, node, routes: makeLiveRoutes({ ethCall: String(env.STARFISH_LIVE_ONCHAIN ?? '').trim() === '0' ? null : quoterCall(move.own.rpc) }), ...(store ? { store } : {}), ...(now ? { now } : {}), ...(passMs != null ? { passMs } : {}) });
   return Object.assign(async (req, res) => (swaps.owns(req) ? swaps.handle(req, res) : move(req, res)), move, { swaps });
 }

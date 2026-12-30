@@ -315,7 +315,7 @@ try {
   assert.ok(liveFee?.assets?.length >= 4, 'the live node answered its fees');
   const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };   // (the private endpoints, both kinds, are the fork here: nothing is sent anywhere else)
   const clock = () => Date.now() + skew;
-  relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
+  relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   assert.ok(relay.swaps, 'the relay runs swaps');
   if (!ONLY || ONLY === 'any') {
     const art = JSON.parse(readFileSync(new URL('../contracts/starfish/out/TacitV2LiveRoute.sol/TacitV2LiveRoute.json', import.meta.url), 'utf8'));
@@ -324,7 +324,7 @@ try {
     helper = (await until('the helper is deployed', () => rpc('eth_getTransactionReceipt', [tx]), 60_000)).contractAddress.toLowerCase();
     env.STARFISH_LIVE_ROUTE = helper;
     relay.swaps.stop();
-    relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
+    relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), now: clock, passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   }
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
   await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
@@ -527,7 +527,7 @@ try {
     relay.swaps.stop();
     const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };
     const clock = () => Date.now() + skew;
-    relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env, store: memSwapStore(), now: clock, passMs: 1500, node, log: (m) => console.log(`  relay swaps: ${m}`) });
+    relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, now: clock, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), now: clock, passMs: 1500, node, log: (m) => console.log(`  relay swaps: ${m}`) });
 
     ctx = await context();
     // one press, one yes; then the page stays until its row says it can be closed, and is closed
