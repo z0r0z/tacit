@@ -40,7 +40,7 @@ export function imageSize(b, type) {
     const m = b[i + 1];
     if (m === 0xff) { i++; continue; }
     if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { i += 2; continue; }   // markers with no length
-    if (m === 0xd9) return null;
+    if (m === 0xd9 || m < 0xc0) return null;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [be(i + 7, 2), be(i + 5, 2)];
     i += 2 + be(i + 2, 2);
   }
@@ -103,8 +103,9 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       const id = account + (linked ? '+' : '');
       const hit = known.get(id);
       if (hit && Date.now() - hit.t < (hit.ok ? 120000 : 10000)) return hit.ok;
-      // each new read costs calls to the chain: a limit for one asker, and one for everybody together
-      if (!asking.has(id) && !(limit(env, ip, 'chat-holds', 20, 3000).ok && limit(env, 'all', 'chat-gate-all', 60, 250).ok)) return null;
+      // each new read costs calls to the chain: a limit for one asker, and one for everybody together, which someone already let in
+      // does not wait on, so that a crowd of strangers cannot shut the regulars out
+      if (!asking.has(id) && !(limit(env, ip, 'chat-holds', 20, 3000).ok && (hit?.ok || limit(env, 'all', 'chat-gate-all', 60, 250).ok))) return null;
       if (!asking.has(id)) asking.set(id, (async () => {
         const links = linked ? JSON.parse((await kv.get(LINK + account)) || '[]') : [];
         const ok = await (typeof env.CHAT_ELIGIBLE === 'function' ? env.CHAT_ELIGIBLE : eligible)(env, account, links);

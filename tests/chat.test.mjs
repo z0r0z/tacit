@@ -249,6 +249,20 @@ console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, lim
     await chat(new Request(u), env2, u, {});
   }
   assert.equal(asked, 20);
+  // strangers empty the shared allowance: someone already let in is still read again
+  {
+    let strangers = false, reads = 0;
+    const two = makeChat({ recover: () => null, limit: (_e, _ip, bucket) => ({ ok: !(strangers && bucket === 'chat-gate-all'), retryAfter: 1 }), lock: (_k, fn) => fn(),
+      read: (req) => req.text(), json: (body, status) => new Response(JSON.stringify(body), { status }), sha256hex: async () => '0'.repeat(64),
+      eligible: async () => { reads++; return true; }, verifyLink: async () => ({ ok: false }), linkAlive: async () => true, keccak: keccak_256 });
+    const ask = async (who) => { const u = new URL('https://x/chat/eligible?account=' + who); return (await (await two(new Request(u), env2, u, {})).json()).eligible; };
+    assert.equal(await ask(addr(30n)), true);
+    strangers = true;
+    const real = Date.now; Date.now = () => real() + 180000;
+    try { assert.deepEqual([await ask(addr(30n)), await ask(addr(31n))], [true, null]); } finally { Date.now = real; }
+    assert.equal(reads, 2);
+  }
+  assert.equal(imageSize(Buffer.from('ffd8ff000010ffc0001108012c019003012200021101031101', 'hex'), 'image/jpeg'), null);
   // a JPEG whose size sits behind a marker that has no length of its own
   const jpeg = Buffer.from('ffd8ff01ffc0001108ea60ea600301220002110103110100', 'hex');
   assert.deepEqual(imageSize(jpeg, 'image/jpeg'), [60000, 60000]);

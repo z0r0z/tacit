@@ -14,7 +14,7 @@ let postedAt = 0, busy = false, version = '', stirred = Date.now(), timer, poll,
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* a convenience */ } } };
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
-  busy: () => busy, say, onChange: () => { waking = false; forget(); say(); compose(); draw(true); gate(); setup(); here(); },
+  busy: () => busy, say, onChange: () => { waking = false; forget(); say(); compose(); draw(true); gate(); setup(); here(); readyNonce(); },
 });
 const me = () => (W.account ? W.account.toLowerCase() : null);
 // a wallet connected before is being asked again: do not offer "connect" while it answers
@@ -131,13 +131,21 @@ function savedSession(account) {
     return s && s.nonce && s.expires > Date.now() + 60000 ? s : null;
   } catch { return null; }
 }
+let spare = null;
+async function fetchNonce() {
+  const given = await fetch(API + '/nonce', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  if (!given.ok) throw new Error('Sign-in is busy. Try again shortly.');
+  return { ...await given.json(), got: Date.now() };
+}
+const readyNonce = () => {
+  if (me() && !savedSession(me()) && !(spare && Date.now() - spare.got < 600000)) fetchNonce().then((n) => { spare = n; }, () => {});
+};
 async function session() {
   const account = me(), saved = savedSession(account);
   if (saved) return saved;
   say(t('Sign in once in your wallet. It is free and lasts a week.'));
-  const given = await fetch(API + '/nonce', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
-  if (!given.ok) throw new Error('Sign-in is busy. Try again shortly.');
-  const { nonce, issuedAt } = await given.json();
+  const { nonce, issuedAt } = spare && Date.now() - spare.got < 600000 ? spare : await fetchNonce();
+  spare = null;
   const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = issuedAt + CHAT_SESSION_MS;
   const auth = await wallet.signMessage(sessionMessage({ account, key, nonce, issuedAt, expires }, keccak_256), W.account);
   const s = { account, key, nonce, expires, auth, priv: bytesToHex(priv) };
@@ -145,8 +153,10 @@ async function session() {
   return s;
 }
 // one signed thing done: a post, a reaction or a delete
-async function act(type, fields = {}, imageBytes = null, again = true) {
+async function act(type, fields = {}, imageBytes = null, who = me(), again = true) {
   const s = await session(), signedAt = Date.now();
+  // done by the wallet that asked for it, or not at all: the account can change while this waits
+  if (me() !== who || s.account !== who) throw new Error('The wallet’s account changed. Nothing was sent.');
   const signed = { type, account: s.account, signedAt, ...fields };
   const image = imageBytes ? bytesToHex(sha256(imageBytes)) : '';
   const sig = await secp.signAsync(prefixed(actionMessage({ ...signed, image })), hexToBytes(s.priv));
@@ -155,7 +165,7 @@ async function act(type, fields = {}, imageBytes = null, again = true) {
     body: JSON.stringify({ ...signed, ...(imageBytes && { image: base64(imageBytes) }), key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth,
       sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }),
   });
-  if (res.status === 401 && again) { store.set(sessionKey(s.account), null); return act(type, fields, imageBytes, false); }
+  if (res.status === 401 && again) { store.set(sessionKey(s.account), null); return act(type, fields, imageBytes, who, false); }
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
   return res.json().catch(() => ({}));
 }
@@ -774,8 +784,7 @@ draft.form.onsubmit = async (e) => {
     try {
       const wait = postedAt + 2100 - Date.now();   // the room takes one post in two seconds
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      if (me() !== author) throw new Error('The wallet’s account changed. Nothing was posted.');
-      const { at } = await act('post', { text, reply }, image);
+      const { at } = await act('post', { text, reply }, image, author);
       postedAt = Date.now();
       if (!draft.value) store.set('tacit-chat-draft', null);
       if (at && !posts.some((p) => p.at === at)) posts = [...posts, { ...post, at }];
@@ -790,7 +799,7 @@ draft.form.onsubmit = async (e) => {
   if (sent) here(); else if (me()) gate(true);   // a refusal for want of a holding shows how to get one
 };
 // the holding check is kept by the server for two minutes: asked again as writing starts, so the post itself does not wait on it
-draft.addEventListener('focus', () => { if (W.account && Date.now() - gateAt > 100000) gate(true); });
+draft.addEventListener('focus', () => { readyNonce(); if (W.account && Date.now() - gateAt > 100000) gate(true); });
 
 watchWeiNames();
 watchPfps();
