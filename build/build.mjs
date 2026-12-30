@@ -210,7 +210,7 @@ const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js
 const TASKS_CB_FILES = ['tasks/verify.js', 'tasks/app.js', 'tasks/index.html'];
 // dapp/discord/ is where the verification panel sends a holder: shared message/holdings helpers, then app.js, then the page.
 const GOVERN_CB_FILES = ['pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/app.js', 'govern/index.html'];
-const CHAT_CB_FILES = ['chat/message.js', 'chat/text.js', 'chat/emoji.js', 'chat/wns.js', 'chat/name.js', 'chat/app.js', 'chat/index.html'];
+const CHAT_CB_FILES = ['chat/message.js', 'chat/text.js', 'chat/emoji.js', 'chat/lang.js', 'chat/wns.js', 'chat/name.js', 'chat/app.js', 'chat/index.html'];
 const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/app.js', 'discord/index.html'];
 const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
 // dapp/praxis/ is the Tacit Praxis ceremony's page: the receipts' check and share link, then app.js, then the page.

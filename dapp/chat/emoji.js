@@ -40,7 +40,7 @@ export function openPicker(anchor, pick, { keep = false } = {}) {
   const at = anchor.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
   panel.style.left = Math.max(8, Math.min(at.left, innerWidth - w - 8)) + 'px';
   panel.style.top = Math.max(8, at.top - h - 8 > 8 ? at.top - h - 8 : Math.min(at.bottom + 8, innerHeight - h - 8)) + 'px';
-  const outside = (e) => { if (!panel.contains(e.target) && e.target !== anchor) closePicker(); };
+  const outside = (e) => { if (!panel.contains(e.target) && !anchor.contains(e.target)) closePicker(); };
   const esc = (e) => { if (e.key === 'Escape') { closePicker(); anchor.focus(); } };
   setTimeout(() => document.addEventListener('pointerdown', outside));
   document.addEventListener('keydown', esc);

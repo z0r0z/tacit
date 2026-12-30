@@ -197,6 +197,7 @@ const limited = () => call('', { method: 'POST', body: '{}', headers: { 'CF-Conn
 for (let i = 0; i < 30; i++) assert.equal((await limited()).status, 400);
 assert.equal((await limited()).status, 429);
 // who is here: said by the chat key, counted by page, forgotten when turned off
+holders.has = () => true;
 const frank = await user(8n);
 const sayHere = async (u, on, priv = u.priv, signedAt = Date.now()) => status({ account: u.account, signedAt, on, key: u.key, expires: u.expires, auth: u.auth,
   sig: await sign(priv, actionMessage({ type: 'here', account: u.account, signedAt, on })) }, '/here');
@@ -206,6 +207,10 @@ let seen = await read('?c=0123456789abcdef');
 assert.deepEqual([seen.online, seen.watching], [[frank.account], 1]);
 assert.equal((await read('?c=fedcba9876543210')).watching, 2);
 assert.equal(await sayHere(frank, false), 200);
+// a wallet holding nothing is not listed
+const gina = await user(10n);
+holders.has = (a) => a !== gina.account;
+assert.equal(await sayHere(gina, true), 200);
 assert.deepEqual((await read('?c=0123456789abcdef')).online, []);
 assert.equal((await read()).online, undefined);
 console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
@@ -215,3 +220,8 @@ const { tokens, sectionHref } = await import('../dapp/chat/text.js');
 const paths = (text) => tokens(text).filter(([k]) => k === 'path').map(([, v]) => sectionHref(v));
 assert.deepEqual(paths('try /swap and /shop/, or /trade/tac.'), ['/swap/', '/shop/', '/trade/tac/']);
 assert.deepEqual(paths('a/swap and/or /etc/passwd /bridge 1/2 https://x.y/swap //swap /../swap'), ['/#/chains']);
+
+// English and Chinese: which a post is in, and links that stop where Chinese begins
+const { languageOf } = await import('../dapp/chat/lang.js');
+assert.deepEqual(['天哪。这里可以聊天了', 'My God? We can chat here', 'gm', '/swap https://x.io 0xabc $TAC', 'これは日本語です', '看 https://x.io'].map(languageOf), ['zh', 'en', '', '', '', 'zh']);
+assert.deepEqual(tokens('看https://tacit.finance/shop/，很好').filter(([k]) => k === 'url').map(([, v]) => v), ['https://tacit.finance/shop/']);

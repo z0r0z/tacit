@@ -125,7 +125,8 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       if (!isAddr(account) || typeof sig !== 'string' || typeof on !== 'boolean' || !Number.isSafeInteger(signedAt) || Math.abs(Date.now() - signedAt) > WINDOW) return fail('Invalid request.');
       if (!signedIn(account, key, expires, auth) || await revoked(account, expires)) return fail('Sign in again.', 401);
       if (signer(actionMessage({ type: 'here', account, signedAt, on }), sig) !== key) return fail('Signature does not match.', 403);
-      if (on && !(await loadMod()).blocked.includes(account)) present.set(account, Date.now());
+      // named only with what posting takes, so the list cannot be filled with empty wallets (asked once, while they stay)
+      if (on && !(await loadMod()).blocked.includes(account) && (present.has(account) || await holds(account))) present.set(account, Date.now());
       else present.delete(account);
       return json({ ok: true }, 200, headers);
     }

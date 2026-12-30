@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=27a22d2e">
+<link rel="modulepreload" href="/chat/app.js?cb=65d47bb6">
 <link rel="modulepreload" href="/trade/connect.js?cb=fce51624">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -28,8 +28,9 @@
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
 <link rel="modulepreload" href="/chat/message.js?cb=60c97004">
-<link rel="modulepreload" href="/chat/text.js?cb=b5d16267">
-<link rel="modulepreload" href="/chat/emoji.js?cb=a0a9f4b7">
+<link rel="modulepreload" href="/chat/text.js?cb=2d1c52c1">
+<link rel="modulepreload" href="/chat/emoji.js?cb=0cdc6305">
+<link rel="modulepreload" href="/chat/lang.js?cb=bceaaf02">
 <link rel="modulepreload" href="/wei-names.js?cb=3f26764f">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -174,7 +175,7 @@ article:hover .side time, article.open .side time { visibility: visible; }
 .bubble.bare, .own .bubble.bare { background: none; border: 0; padding: 0; }
 .bubble.bare .shot img { border: 1px solid var(--hair); border-radius: 14px; }
 article.pending .bubble { opacity: .55; }
-.bubble p { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; letter-spacing: 0; }
+.bubble p { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif; letter-spacing: 0; }
 .bubble p.big { font-size: 38px; line-height: 1.25; }
 .bubble code { font-family: var(--mono); font-size: 13px; background: var(--hair); border-radius: 4px; padding: 0 4px; }
 .mention { display: inline; font-weight: 500; text-decoration: none; background: color-mix(in srgb, var(--orange) 18%, transparent); border-radius: 4px; padding: 0 3px; color: inherit; }
@@ -186,7 +187,7 @@ article.pending .bubble { opacity: .55; }
 .shot img { display: block; max-width: min(100%, 320px); max-height: 280px; border-radius: 12px; }
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .own .reactions { justify-content: flex-end; }
-.chip-r { border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 0 9px; font-size: 12.5px; min-height: 26px; }
+.chip-r { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 0 9px; font-size: 12.5px; min-height: 26px; }
 .chip-r.on { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 18%, var(--field)); }
 .tools { position: absolute; right: 16px; top: -24px; z-index: 2; display: none; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 10px; box-shadow: var(--lift); }
 .own .tools { right: 62px; }
@@ -273,10 +274,23 @@ dialog.namebox[open] { display: grid; gap: 12px; width: min(380px, calc(100vw - 
 .namebox .status { min-height: 40px; font-size: 12.5px; }
 .namebox .status.err { color: var(--err); }
 .namebox .fine { font-size: 11px; color: var(--mute); text-align: center; }
+.tl { display: inline-block; border: 0; background: none; padding: 2px 4px; margin-top: 1px; font-size: 11px; color: var(--mute); text-decoration: none; }
+.tl:hover { color: var(--ink); text-decoration: underline; }
+.bubble p.translated { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--hair-2); color: var(--mute); }
+.bubble.bare p.translated { border: 0; }
+#auto { align-self: center; border: 1px solid transparent; background: none; border-radius: 999px; min-width: 34px; height: 28px; font-size: 12px; color: var(--mute); }
+#auto:hover { color: var(--ink); background: var(--hair); }
+#auto.on { color: var(--ink); border-color: var(--orange); background: color-mix(in srgb, var(--orange) 16%, transparent); }
+#tr { font-size: 15px; }
+#pick { position: fixed; z-index: 1100; max-width: min(340px, calc(100vw - 16px)); background: var(--card); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: var(--lift); padding: 4px; }
+#pick button { border: 0; background: none; padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+#pick button:hover { background: var(--hair); }
+#pick p { padding: 5px 9px 2px; font: 14px/1.5 system-ui, -apple-system, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+#pick small { display: block; padding: 0 9px 3px; font-size: 10px; color: var(--mute); }
 dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-height: 96vh; }
 .lightbox img { display: block; max-width: 96vw; max-height: 94vh; border-radius: 12px; }
 @media (prefers-reduced-motion: no-preference) {
-  article { animation: arrive .16s ease-out; }
+  article.fresh { animation: arrive .16s ease-out; }
   @keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
 }
 /* The help launcher slides aside over a control. Its empty wrapper must let the tap through. */
@@ -365,7 +379,7 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   <main>
     <div class="wrap">
     <section class="room" aria-label="Public room">
-      <div class="bar"><h1>Tacit <em>chat</em></h1><span id="state" role="status">Connecting…</span><button id="online" type="button" hidden></button><span class="window">Last 24 hours · up to 100 posts</span><button id="bell" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/><path class="slash" d="M4 4l16 16"/></svg></button></div>
+      <div class="bar"><h1>Tacit <em>chat</em></h1><span id="state" role="status">Connecting…</span><button id="online" type="button" hidden></button><span class="window">Keeps the last 100 posts, for 24 hours</span><button id="auto" type="button" hidden aria-pressed="false">文A</button><button id="bell" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/><path class="slash" d="M4 4l16 16"/></svg></button></div>
       <div class="thread">
         <div id="posts" role="log" tabindex="0" aria-label="Messages" aria-relevant="additions"></div>
         <div id="empty" hidden>
@@ -377,6 +391,7 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
           Start the conversation
         </div>
         <button class="btn" id="latest" type="button" hidden>Latest ↓</button>
+        <div id="pick" hidden></div>
       </div>
       <div id="blocked" hidden></div>
       <form>
@@ -393,6 +408,7 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
           <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
           <div class="field">
             <textarea rows="1" id="draft" aria-label="Public message" placeholder="Message…"></textarea>
+            <button class="icon" id="tr" type="button" hidden title="Add a translation · 附上译文" aria-label="Add a translation">译</button>
             <button class="icon" id="emoji" type="button" title="Emoji" aria-label="Emoji"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5q3.5 3 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg></button>
           </div>
           <button class="btn" id="send" type="submit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 11l6-6 6 6"/></svg><span>Connect wallet to chat</span></button>
@@ -430,6 +446,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=27a22d2e"></script>
+<script type="module" src="/chat/app.js?cb=65d47bb6"></script>
 </body>
 </html>

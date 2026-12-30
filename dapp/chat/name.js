@@ -82,6 +82,8 @@ export function openName({ wallet, W, onDone = () => {} }) {
       if (left === null || left > 0) {
         offer(left === null ? 'Waiting…' : `Step 2 in about ${Math.max(5, Math.ceil((left + 6) / 5) * 5)}s`, null);
         say(`${p.label}.wei is being reserved. You can close this and come back.`);
+        // nothing on chain after a while: the first transaction may never have been sent
+        if (!at && missed > 5) offer('Start over', () => { clearTimeout(timer); keep(account, null); input.disabled = false; look(); });
         timer = setTimeout(tick, 4000);
         return;
       }

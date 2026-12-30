@@ -1,5 +1,5 @@
 // A post's text as DOM nodes. Nothing here is parsed as HTML. A link reads as the address it goes to, so it cannot be dressed up as another.
-const TOKENS = /(https?:\/\/[^\s<>"']+)|(`[^`\n]+`)|\b(0x[0-9a-fA-F]{64})\b|\b(0x[0-9a-fA-F]{40})\b|(@?(?<![\w.-])(?:[a-z0-9-]+\.)+wei(?![\w-]))|(\$TAC\b)|(?<![\w./:-])(\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?)(?![\w-])/gi;
+const TOKENS = /(https?:\/\/[^\s<>"'\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+)|(`[^`\n]+`)|\b(0x[0-9a-fA-F]{64})\b|\b(0x[0-9a-fA-F]{40})\b|(@?(?<![\w.-])(?:[a-z0-9-]+\.)+wei(?![\w-]))|(\$TAC\b)|(?<![\w./:-])(\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?)(?![\w-])/gi;
 // the parts of the site that "/swap" and the like link to (a path not listed stays plain text)
 export const SECTIONS = { swap: 'Swap', shop: 'NFT shop', trade: 'Trade', farm: 'Pools', rewards: 'Rewards', starfish: 'Starfish', pay: 'Pay', bridge: 'Bridge', portfolio: 'Portfolio',
   govern: 'Govern', crowd: 'Crowd', face: 'FACE', tasks: 'Tasks', prove: 'Prove', etch: 'Etch', assets: 'Assets', tac: 'Tacit chain', taxis: 'Taxis', praxis: 'Praxis', chat: 'Chat',

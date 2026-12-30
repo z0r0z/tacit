@@ -1,7 +1,8 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=60c97004';
-import { richText, SECTIONS } from '/chat/text.js?cb=b5d16267';
-import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=a0a9f4b7';
+import { richText, SECTIONS } from '/chat/text.js?cb=2d1c52c1';
+import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=bceaaf02';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -9,7 +10,7 @@ import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/
 const API = location.hostname === '127.0.0.1' ? '/chat' : 'https://api.tacit.finance/chat';
 const $ = (id) => document.getElementById(id);
 const draft = $('draft'), send = $('send'), log = $('posts');
-let busy = false, version = '', stirred = Date.now(), timer, poll, posts = [], blocked = [], replyTo = null, picture = null, unread = 0;
+let postedAt = 0, busy = false, version = '', stirred = Date.now(), timer, poll, posts = [], blocked = [], replyTo = null, picture = null, unread = 0;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* a convenience */ } } };
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
@@ -37,8 +38,8 @@ let gated = null, gateAt = 0;
 async function gate(again = false) {
   const account = me();
   if (!again && gated === account) return;
+  if (gated !== account) $('gate').hidden = true;
   gated = account;
-  $('gate').hidden = true;
   if (!account) return;
   gateAt = Date.now();
   try {
@@ -62,13 +63,13 @@ async function setup() {
   if (me() !== account) return;
   const named = !!weiName(account);
   if (picture && named) return;
-  box.replaceChildren(el('span', '', 'Make it yours'),
-    ...(picture ? [] : [button('pill', 'Choose a picture', changePicture)]),
-    ...(named ? [] : [button('pill', 'Get a .wei name', changeName)]),
+  box.replaceChildren(el('span', '', t('Make it yours')),
+    ...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]),
+    ...(named ? [] : [button('pill', t('Get a .wei name'), changeName)]),
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=80ec0290').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=a4de54b0').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -130,7 +131,7 @@ function savedSession(account) {
 async function session() {
   const account = me(), saved = savedSession(account);
   if (saved) return saved;
-  say('Sign in once in your wallet. It is free and lasts a week.');
+  say(t('Sign in once in your wallet. It is free and lasts a week.'));
   const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = Date.now() + CHAT_SESSION_MS;
   const auth = await wallet.signMessage(sessionMessage({ account, key, expires }), W.account);
   const s = { account, key, expires, auth, priv: bytesToHex(priv) };
@@ -158,7 +159,7 @@ async function run(work) {
   if (!W.account) { await connect(); if (!W.account) return false; }
   busy = true; compose();
   try { await work(); say(); refresh(); return true; }
-  catch (err) { say(err instanceof UserStopped ? 'Signature canceled.' : err.message || 'That did not work.', true); return false; }
+  catch (err) { say(err instanceof UserStopped ? t('Signature canceled.') : err.message || 'That did not work.', true); return false; }
   finally { busy = false; compose(); }
 }
 // a reaction shows at once, and is taken back if the room refuses it
@@ -176,10 +177,10 @@ const react = async (post, emoji) => {
   if (now) flip(post.at, emoji, who, on);
   if (!await run(() => act('react', { id: post.at, emoji, on })) && now) flip(post.at, emoji, who, !on);
 };
-const remove = (post) => { if (confirm('Delete your post?')) run(() => act('delete', { id: post.at })); };
+const remove = (post) => { if (confirm(t('Delete your post?'))) run(() => act('delete', { id: post.at })); };
 const moderate = (action, target) => run(async () => {
   const request = { action, target, signedAt: Date.now() };
-  say('Confirm in your wallet.');
+  say(t('Confirm in your wallet.'));
   const signature = await wallet.signMessage(modMessage(request), W.account);
   const res = await fetch(API + '/mod', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
@@ -211,18 +212,18 @@ function person(account, then) {
 function roster(then) {
   const list = el('div', 'roster'), others = Math.max(0, watching - online.length);
   list.append(...online.map((a) => person(a, then)));
-  if (!online.length) list.append(el('p', 'quiet', 'No one is signed in just now.'));
-  if (others) list.append(el('p', 'quiet', `+ ${others} watching`));
+  if (!online.length) list.append(el('p', 'quiet', t('No one is signed in just now.')));
+  if (others) list.append(el('p', 'quiet', `+ ${others}${t(' watching')}`));
   return list;
 }
 function people() {
   const count = online.length || watching;
   $('online').hidden = !count;
-  $('online').replaceChildren(...online.slice(0, 4).map(face), el('span', '', online.length ? `${online.length} online` : `${watching} watching`));
-  $('people').replaceChildren(el('h2', '', online.length ? `Online · ${online.length}` : 'Online'), roster());
+  $('online').replaceChildren(...online.slice(0, 4).map(face), el('span', '', online.length ? online.length + t(' online') : watching + t(' watching')));
+  $('people').replaceChildren(el('h2', '', online.length ? `${t('Online')} · ${online.length}` : t('Online')), roster());
   ensureWeiNames(online);
 }
-$('online').onclick = () => { const d = dialog('profile list', 'Online now'); d.append(el('h2', '', 'Online'), roster(() => d.close())); d.showModal(); };
+$('online').onclick = () => { const d = dialog('profile list', 'Online now'); d.append(el('h2', '', t('Online')), roster(() => d.close())); d.showModal(); };
 
 // ---- a soft chime for what others say ----
 
@@ -260,7 +261,7 @@ $('bell').onclick = () => { store.set('tacit-chat-quiet', soundOn() ? '1' : null
 
 function reactors(post) {
   const d = dialog('profile list', 'Reactions');
-  d.append(el('h2', '', 'Reactions'));
+  d.append(el('h2', '', t('Reactions')));
   for (const [emoji, who] of Object.entries(post.re || {})) {
     const group = el('div', 'roster');
     group.append(el('p', 'quiet', `${emoji} ${who.length}`), ...who.map((a) => person(a, () => d.close())));
@@ -275,6 +276,103 @@ function tally(account) {
   const given = posts.reduce((n, p) => n + Object.values(p.re || {}).filter((who) => who.includes(account)).length, 0);
   const received = Object.entries(got).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${e} ${n}`).join('  ');
   return [`${mine.length} post${mine.length === 1 ? '' : 's'}`, given && `${given} reaction${given === 1 ? '' : 's'} given`, received && `received ${received}`].filter(Boolean).join(' · ');
+}
+
+// ---- between English and Chinese ----
+
+const shownIn = new Map(), can = { en: '', zh: '' };   // post id -> its translation; and what this browser can do, by the language it reads from
+const auto = () => store.get('tacit-chat-auto') === '1';
+async function engines() {
+  [can.en, can.zh] = await Promise.all([onDevice('en'), onDevice('zh')]);
+  const any = !!(can.en || can.zh);
+  $('auto').hidden = !can[other(myLanguage)];
+  $('tr').dataset.on = any ? '1' : '';
+  autoButton(); compose();
+  if (any) draw(true);
+}
+function autoButton() {
+  const b = $('auto'), on = auto();
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.title = zh ? (on ? '自动翻译：开' : '自动翻译：关') : (on ? 'Auto-translate Chinese: on' : 'Auto-translate Chinese: off');
+  b.setAttribute('aria-label', b.title);
+}
+async function showTranslation(post, loud = true) {
+  const from = languageOf(post.text);
+  shownIn.set(post.at, t('Translating…')); draw();
+  try { shownIn.set(post.at, await translate(post.text, from)); }
+  catch { shownIn.delete(post.at); if (loud) say(t('Translation did not work.'), true); }
+  draw();
+}
+$('auto').onclick = () => {
+  store.set('tacit-chat-auto', auto() ? null : '1'); autoButton();
+  if (!auto()) { shownIn.clear(); draw(); return; }
+  for (const p of posts) if (p.account !== me() && foreign(p.text) && !shownIn.has(p.at)) showTranslation(p, false);
+};
+const autoNew = (list) => { if (auto() && can[other(myLanguage)] === 'available') for (const p of list) if (p.account !== me() && foreign(p.text) && !shownIn.has(p.at)) showTranslation(p, false); };
+// what goes under a post in the other language: the translation, or the way to one
+function translation(post) {
+  if (!post.text || post.pending || !foreign(post.text)) return null;
+  const from = languageOf(post.text);
+  if (!can[from]) {
+    const a = el('a', 'tl', t('Translate'));
+    a.href = site(post.text, from); a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.title = zh ? '在 Bing 翻译中打开' : 'Opens Google Translate';
+    return a;
+  }
+  const open = shownIn.has(post.at);
+  return button('tl', t(open ? 'Hide translation' : 'Translate'), () => { if (open) { shownIn.delete(post.at); draw(); } else showTranslation(post); });
+}
+
+// words highlighted in the room get a Translate button beside them
+const pick = $('pick');
+function highlighted() {
+  const s = getSelection(), text = String(s || '').trim();
+  const from = languageOf(text);
+  if (!from || text.length > 2000 || !s.rangeCount || !log.contains(s.anchorNode)) return void (pick.hidden = true);
+  const box = s.getRangeAt(0).getBoundingClientRect();
+  pick.hidden = false;
+  pick.replaceChildren(button('', from === 'zh' ? '译成英文 · To English' : 'To Chinese · 译成中文', async () => {
+    if (!can[from]) { open(site(text, from), '_blank', 'noopener,noreferrer'); pick.hidden = true; return; }
+    pick.replaceChildren(el('p', '', t('Translating…')));
+    try { const out = await translate(text, from); pick.replaceChildren(el('p', '', out), el('small', '', t('Translated on your device'))); }
+    catch { pick.replaceChildren(el('p', '', t('Translation did not work.'))); }
+    place(box);
+  }));
+  place(box);
+}
+function place(box) {
+  pick.style.left = Math.max(8, Math.min(box.left, innerWidth - pick.offsetWidth - 8)) + 'px';
+  pick.style.top = (box.bottom + pick.offsetHeight + 12 > innerHeight ? box.top - pick.offsetHeight - 8 : box.bottom + 8) + 'px';
+}
+let picking = null;
+document.addEventListener('selectionchange', () => { clearTimeout(picking); picking = setTimeout(() => { if (!pick.contains(document.activeElement)) highlighted(); }, 250); });
+pick.onpointerdown = (e) => e.preventDefault();   // pressing it keeps the words highlighted
+log.addEventListener('scroll', () => { pick.hidden = true; }, { passive: true });
+
+// what is being written can be sent in both languages
+$('tr').onclick = async () => {
+  const text = draft.value.trim(), from = languageOf(text);
+  if (!from || !can[from]) return;
+  say(t('Translating…'));
+  try {
+    const both = text + '\n' + await translate(text, from);
+    if (!validPost(both)) return say(zh ? '加上译文后太长了。' : 'Too long with the translation added.', true);
+    draft.value = both; draft.oninput(); say();
+  } catch { say(t('Translation did not work.'), true); }
+};
+
+// the page's own words, for a Chinese browser
+function localize() {
+  if (!zh) return;
+  document.documentElement.lang = 'zh-CN';
+  const text = (sel, english) => { const n = document.querySelector(sel); if (n) n.textContent = t(english); };
+  $('state').textContent = t('Connecting…');
+  document.querySelector('.bar h1').replaceChildren('Tacit ', el('em', '', '聊天'));
+  text('.window', 'Keeps the last 100 posts, for 24 hours'); text('#latest', 'Latest ↓');
+  text('#gate span', 'Posting takes 1 TAC or an NFT from the shop.'); text('#gate a[href="/trade/tac/"]', 'Get TAC'); text('#gate a[href="/shop/"]', 'Shop'); text('#prove-btc', 'TAC on Bitcoin? Prove it once');
+  draft.placeholder = t('Message…');
+  const empty = $('empty').lastChild; empty.textContent = t('Start the conversation');
 }
 
 // ---- the messages ----
@@ -298,13 +396,13 @@ function dialog(className, label) {
 }
 function profile(account) {
   const d = dialog('profile', 'Wallet'), address = el('p', 'full', account);
-  const copy = button('btn ghost', 'Copy address', () => navigator.clipboard?.writeText(account).then(() => { copy.textContent = 'Copied'; }, () => {}));
+  const copy = button('btn ghost', t('Copy address'), () => navigator.clipboard?.writeText(account).then(() => { copy.textContent = t('Copied'); }, () => {}));
   const scan = el('a', 'btn ghost', 'Etherscan');
   scan.href = 'https://etherscan.io/address/' + account; scan.target = '_blank'; scan.rel = 'noopener noreferrer';
   const who = el('h2');
   who.append(nameEl(account));
-  d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', 'Mention', () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', 'Change picture', () => { d.close(); changePicture(); }), button('btn ghost', weiName(account) ? 'Change .wei name' : 'Get a .wei name', () => { d.close(); changeName(); }), button('btn ghost', showMe() ? 'Shown as online · hide me' : 'Hidden from online · show me', () => { store.set('tacit-chat-hidden', showMe() ? '1' : null); d.close(); here().then(refresh); }), button('btn ghost', 'End chat sign-ins', () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
+  d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
+  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { store.set('tacit-chat-hidden', showMe() ? '1' : null); d.close(); here().then(refresh); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
 const endSessions = () => run(async () => {
@@ -330,7 +428,7 @@ function mention(word) {
   if (me() && bare.toLowerCase() === weiName(me())) m.classList.add('mine');
   return m;
 }
-const snippet = (p) => (p.text || 'Picture').replaceAll('\n', ' ').slice(0, 90);
+const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
 function jump(at) {
   const node = log.querySelector(`[data-id="${at}"]`);
   if (!node) return;
@@ -367,12 +465,13 @@ function row(post, previous) {
   if (post.reply != null) {
     const quote = button('quote', '', () => jump(post.reply));
     if (parent) quote.append(nameEl(parent.account), el('span', '', snippet(parent)));
-    else quote.append(el('span', '', 'A post that is gone'));
+    else quote.append(el('span', '', t('A post that is gone')));
     bubble.append(quote);
   }
   if (text) {
     const p = el('p');
     p.dir = 'auto';
+    if (languageOf(text) === 'zh') p.lang = 'zh-CN';   // Chinese letterforms, not Japanese ones
     p.append(...richText(text, { mention }));
     if (/^(?:\p{RGI_Emoji}){1,3}$/v.test(text)) p.classList.add('big');
     if (p.classList.contains('big') && post.reply == null && !post.img) bubble.classList.add('bare');
@@ -389,18 +488,24 @@ function row(post, previous) {
     bubble.classList.add('picture');
     bubble.append(shot);
   }
+  const translated = shownIn.get(at);
+  if (translated) { const tp = el('p', 'translated', translated); tp.lang = other(languageOf(text) || 'zh') === 'zh' ? 'zh-CN' : 'en'; bubble.append(tp); }
   content.append(bubble);
+  const link = translation(post);
+  if (link) content.append(link);
   const reactions = Object.entries(post.re || {});
   if (reactions.length) {
     const bar = el('div', 'reactions');
     for (const [emoji, who] of reactions) {
-      const chip = button('chip-r' + (who.includes(me()) ? ' on' : ''), `${emoji} ${who.length}`, () => react(post, emoji));
+      const chip = button('chip-r' + (who.includes(me()) ? ' on' : ''), `${emoji} ${who.length}`);
       chip.title = who.map((a) => weiName(a) || short(a)).join(', ');
       // held down (or the menu button of a mouse), it says who
-      let hold = null;
-      chip.onpointerdown = () => { hold = setTimeout(() => { hold = null; chip.onclick = null; reactors(post); }, 450); };
+      let hold = null, held = false;
+      const list = () => { clearTimeout(hold); if (!document.querySelector('dialog[open]')) reactors(post); };
+      chip.onpointerdown = () => { held = false; hold = setTimeout(() => { held = true; list(); }, 450); };
       chip.onpointerup = chip.onpointerleave = chip.onpointercancel = () => clearTimeout(hold);
-      chip.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(hold); reactors(post); };
+      chip.oncontextmenu = (e) => { e.preventDefault(); held = true; list(); };
+      chip.onclick = () => { if (held) held = false; else react(post, emoji); };
       bar.append(chip);
     }
     content.append(bar);
@@ -408,10 +513,10 @@ function row(post, previous) {
   if (!post.pending) {
     const tools = el('div', 'tools');
     for (const emoji of QUICK.slice(0, 3)) tools.append(button('', emoji, () => react(post, emoji), 'React ' + emoji));
-    const more = icon('plus', () => openEmoji(more, (e) => react(post, e)), 'React with another emoji');
-    tools.append(more, icon('reply', () => answer(post), 'Reply'));
-    if (reactions.length) tools.append(icon('people', () => reactors(post), 'Who reacted'));
-    if (account === me()) tools.append(icon('trash', () => remove(post), 'Delete your post'));
+    const more = icon('plus', () => openEmoji(more, (e) => react(post, e)), t('React with another emoji'));
+    tools.append(more, icon('reply', () => answer(post), t('Reply')));
+    if (reactions.length) tools.append(icon('people', () => reactors(post), t('Who reacted')));
+    if (account === me()) tools.append(icon('trash', () => remove(post), t('Delete your post')));
     else if (isMod()) tools.append(button('', 'Remove', () => moderate('remove', String(at))), button('', 'Block', () => moderate('block', account), 'Block this wallet'));
     content.append(tools);
   }
@@ -424,14 +529,14 @@ function row(post, previous) {
   return article;
 }
 
-let following = true, sending = null, newest = 0;
+let following = true, sending = null, newest = 0, primed = false;
 // the room as last seen, drawn before the first answer arrives
 try { posts = (JSON.parse(store.get('tacit-chat-room')) || []).filter((p) => Date.now() - p.at < 86400000); } catch { posts = []; }
 const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 48;
 const latest = () => { log.scrollTop = log.scrollHeight; following = true; unread = 0; $('latest').hidden = true; title(); };
 const title = () => {
   document.title = unread ? `(${unread}) tacit chat` : 'tacit chat';
-  $('latest').textContent = unread ? `${unread} new ↓` : 'Latest ↓';
+  $('latest').textContent = unread ? unread + t(' new ↓') : t('Latest ↓');
 };
 $('latest').onclick = latest;
 log.onscroll = () => { following = atEnd(); if (following && !document.hidden) latest(); else $('latest').hidden = following; };
@@ -443,11 +548,13 @@ function draw(all = false) {
   let previous = null, place = log.firstChild;
   for (const post of sending ? [...posts, sending] : posts) {
     const parent = post.reply != null ? posts.find((p) => p.at === post.reply) : null;
-    const sig = JSON.stringify([post, previous?.account, previous?.at, !!parent]);
+    const sig = JSON.stringify([post, previous?.account, previous?.at, !!parent, shownIn.get(post.at)]);
     let node = old.get(String(post.at));
     if (!node || all || node.dataset.sig !== sig) {
       const fresh = row(post, previous);
       fresh.dataset.sig = sig;
+      // (one's own already arrived as the faint copy)
+      if (!node && primed && (post.pending || post.account !== me())) fresh.classList.add('fresh');
       if (node) { if (node.classList.contains('open')) fresh.classList.add('open'); if (place === node) place = fresh; node.replaceWith(fresh); }
       node = fresh;
     }
@@ -462,6 +569,7 @@ function draw(all = false) {
   $('blocked').replaceChildren(...blocked.map((a) => button('', 'Unblock ' + short(a), () => moderate('unblock', a))));
   ensureWeiNames([...posts.flatMap((p) => [p.account, ...Object.values(p.re || {}).flat()]), ...(W.account ? [me()] : [])]);
   if (follow) latest();
+  if (log.children.length) primed = true;
 }
 
 // Cancel a stale read after posting, and leave the last good snapshot visible if the API goes away. A hidden tab reads slowly, to count what is new.
@@ -485,19 +593,20 @@ async function refresh() {
       newest = data.posts.at(-1)?.at || 0;
       const seen = posts.at(-1)?.at;
       if (seen && (document.hidden || !atEnd())) unread += data.posts.filter((p) => p.at > seen && p.account !== me()).length;
-      posts = data.posts; blocked = data.blocked || [];
+      const locals = new Map(posts.filter((p) => p.local).map((p) => [p.at, p.local]));
+      posts = data.posts.map((p) => (locals.has(p.at) ? { ...p, local: locals.get(p.at) } : p)); blocked = data.blocked || [];
       stirred = Date.now();
       store.set('tacit-chat-room', JSON.stringify(posts.map(({ local, ...p }) => p)));
       draw();
       title();
-      if (others.length) chime(others.some(forMe));
+      if (others.length) { chime(others.some(forMe)); autoNew(others); }
     }
     version = data.version;
-    $('state').textContent = 'Live';
+    $('state').textContent = t('Live');
     $('state').classList.add('live');
   } catch {
     if (current.signal.aborted) return;
-    $('state').textContent = 'Retrying…';
+    $('state').textContent = t('Retrying…');
     $('state').classList.remove('live');
     delay = 10000;
   } finally {
@@ -554,7 +663,7 @@ function answer(post) {
   replyTo = post ? post.at : null;
   $('replying').hidden = !post;
   if (post) {
-    $('replying').replaceChildren(el('span', '', 'Replying to '), nameEl(post.account), el('span', 'what', snippet(post)), button('linkbtn', 'Cancel', () => answer(null)));
+    $('replying').replaceChildren(el('span', '', t('Replying to ')), nameEl(post.account), el('span', 'what', snippet(post)), button('linkbtn', t('Cancel'), () => answer(null)));
     ensureWeiNames([post.account]);
     draft.focus();
   }
@@ -603,11 +712,12 @@ function grow() {
   if (draft.value) draft.style.height = Math.min(160, draft.scrollHeight) + 'px';
 }
 function compose() {
-  send.querySelector('span').textContent = W.account ? 'Send' : 'Connect wallet to chat';   // the first post asks for the sign-in, and says so
+  send.querySelector('span').textContent = t(W.account ? 'Send' : 'Connect wallet to chat');   // the first post asks for the sign-in, and says so
   const go = !!W.account || waking;
   send.classList.toggle('go', go);
   if (go) send.setAttribute('aria-label', 'Send'); else send.removeAttribute('aria-label');
   send.form.classList.toggle('out', !go);
+  $('tr').hidden = !($('tr').dataset.on && can[languageOf(draft.value)]);
   send.disabled = waking || (!!W.account && (busy || (!draft.value.trim() && !picture)));
   grow();
   $('count').textContent = draft.value.length > CHAT_LIMIT * .8 ? draft.value.length + '/' + CHAT_LIMIT : '';
@@ -616,6 +726,7 @@ draft.maxLength = CHAT_LIMIT;
 draft.value = store.get('tacit-chat-draft') || '';
 draft.oninput = () => { stirred = Date.now(); store.set('tacit-chat-draft', draft.value || null); suggest(); compose(); };
 draft.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229) return;   // choosing characters, not sending
   if (choices.length) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); chosen = (chosen + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length; return drawChoices(); }
     if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return choose(choices[chosen]); }
@@ -629,7 +740,7 @@ draft.onkeydown = (e) => {
 };
 draft.form.onsubmit = async (e) => {
   e.preventDefault();
-  if (busy) return;
+  if (busy || (waking && !W.account)) return;
   // one press: connect, and sign the week's sign-in straight after, if this wallet may post
   if (!W.account) {
     await connect();
@@ -649,7 +760,10 @@ draft.form.onsubmit = async (e) => {
     draft.value = ''; store.set('tacit-chat-draft', null); attach(null); answer(null);
     compose(); draw(); latest();
     try {
+      const wait = postedAt + 2100 - Date.now();   // the room takes one post in two seconds
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       const { at } = await act('post', { text, reply }, image);
+      postedAt = Date.now();
       if (at && !posts.some((p) => p.at === at)) posts = [...posts, { ...post, at }];
     } catch (err) {
       // nothing is lost: what was written goes back in the box
@@ -659,7 +773,7 @@ draft.form.onsubmit = async (e) => {
       throw err;
     } finally { sending = null; draw(); }
   });
-  if (sent) here();
+  if (sent) here(); else if (me()) gate(true);   // a refusal for want of a holding shows how to get one
 };
 // the holding check is kept by the server for two minutes: asked again as writing starts, so the post itself does not wait on it
 draft.addEventListener('focus', () => { if (W.account && Date.now() - gateAt > 100000) gate(true); });
@@ -667,8 +781,10 @@ draft.addEventListener('focus', () => { if (W.account && Date.now() - gateAt > 1
 watchWeiNames();
 watchPfps();
 onPfp(() => { if (following) latest(); });
+localize();
 compose();
 if (posts.length) { draw(); latest(); }
+engines();
 bell();
 people();
 refresh();
