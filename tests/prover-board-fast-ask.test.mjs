@@ -465,13 +465,12 @@ test('more machines than the memory of sightings holds still cost nothing once e
   assert.equal(st.calls.n, before.calls); assert.equal(lock.count, before.locks);
 });
 
-test('the memory of sightings is bounded to the community records the summary keeps', async () => {
+test('the sightings held in memory and the records kept in storage are each bounded', async () => {
   const st = memStore(), memory = newBoardMemory();
   const b = makeProverBoard({ storage: st, now, lock: spyLock(), memory });
   for (let i = 0; i < PROVER_BOARD.communityKept + 60; i++) { await ask(b, miner(1000 + i)); t += 10; }
-  assert.ok(memory.presence.size <= PROVER_BOARD.communityKept);
-  const sum = await b.summary();
-  assert.ok(sum.workers.filter((w) => w.community).length <= PROVER_BOARD.communityKept + 5, 'the summary lists about as many as it always has');
+  assert.ok(memory.presence.size <= PROVER_BOARD.communitySeen);
+  assert.ok(Object.keys(await st.getWorkers()).length <= PROVER_BOARD.communityKept, 'storage keeps no more than communityKept');
   t += PROVER_BOARD.communityKeepSeenMs + 1;
   await b.summary();
   assert.ok(memory.presence.size > 0, 'reading does not drop a sighting');

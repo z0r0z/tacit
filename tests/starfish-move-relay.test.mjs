@@ -272,6 +272,14 @@ await check('a sealed send of the relay’s own is never offered publicly, howev
   b.tick(200e3); await wait();
   assert.ok(b.open.length >= 1 && b.open.every((r) => r === b.sent[0]), 'a plain send of its own is offered publicly once it stalls');
 });
+await check('a send of the relay’s own may be allowed more gas than a completion, only when its caller says so', async () => {
+  const OTHER = '0x' + '77'.repeat(20), until = BigInt(SECS + 3600);
+  const s = setup({ ownSends: true, estimate: 1_500_000n }), call = { to: OTHER, data: '0x11', until, label: 'swap', aside: true, sealed: true };
+  await assert.rejects(s.own.send(call), /more gas/);
+  assert.equal(s.sent.length, 0);
+  await s.own.send({ ...call, gasCap: 2_500_000n });
+  assert.equal(s.sent.length, 1);
+});
 await check('a sealed send is simulated only by the endpoints it is sent through', async () => {
   const real = globalThis.fetch, sims = [];
   const answer = (result) => ({ json: async () => ({ jsonrpc: '2.0', id: 1, result }) });

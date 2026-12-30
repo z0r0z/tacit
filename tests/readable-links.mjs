@@ -31,6 +31,7 @@ const b = await chromium.launch(), bad = [];
 const NOISE = /CORS policy|ERR_FAILED|ERR_NAME_NOT_RESOLVED|Failed to load resource/;
 async function open(hash, wait, ms = 50000) {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), p = await ctx.newPage();
+  await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
   p.on('pageerror', (e) => bad.push('script error: ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) bad.push('console: ' + m.text().slice(0, 160)); });
   await openCard(p); await p.goto(BASE + '/' + hash, { waitUntil: 'load' });

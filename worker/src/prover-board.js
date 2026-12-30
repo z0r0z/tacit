@@ -63,7 +63,7 @@ export const PROVER_BOARD = Object.freeze({
   // a machine asking from a place whose last turn was refused, given back or not answered goes after the others for turnTroubleMs, whatever
   // address it names. A turn not answered leaves the batch to the prover network once the relay stops waiting, as a batch nobody took would.
   // Batches also go by record: bestPct of them (chosen by the batch's id) go to the fastest machines that have one, in turn among the bestOf
-  // fastest waiting and in no trouble (once at least two machines with a record are waiting: until then the batch goes in turn, and a machine
+  // fastest waiting and in no trouble, of them only those within bestWithin times the fastest's time per MB, so a single machine far ahead gets them all (once at least two machines with a record are waiting: until then the batch goes in turn, and a machine
   // that has never had a turn comes first, so records form among many machines and not one); a record is the batches the relay took from a machine and its usual time from turn to proof per MB of
   // input (a batch with more Bitcoin blocks has more input and takes longer), so it is earned only by proving. A machine with a record has
   // turnLeaseFactor times its usual time for a batch of that size (at least turnLeaseMinMs) to answer a turn before the batch goes on to the
@@ -107,6 +107,7 @@ export const PROVER_BOARD = Object.freeze({
   turnTroubleMs: 6 * 3600_000,
   bestPct: 50,                                         // PROVER_BOARD_BEST_PCT: batches that go by record, in hundredths (0: every batch in turn)
   bestOf: 3,                                           // PROVER_BOARD_BEST_OF: the fastest machines those batches go round
+  bestWithin: 2,                                       // of those, only the ones whose time per MB is at most this many times the fastest's
   bestRecordMin: 1,                                    // batches taken before a machine has a record
   turnLeaseFactor: 3,
   turnLeaseMinMs: 5 * 60_000,
@@ -127,7 +128,10 @@ export const PROVER_BOARD = Object.freeze({
   // is already racing the job, Tacit's own workers leave the job for this long after it was posted, then take it as before (a press keeps a
   // bound on its wait: Tacit's GPU still proves it if no community proof has come by then). Private work is never held.
   communityFirstMs: Object.freeze({ confidential: 20_000, 'tacit-block': 120_000 }), // PROVER_BOARD_FIRST_MS, PROVER_BOARD_BLOCK_FIRST_MS (0: no wait)
-  communityKept: 200,                                  // community records kept on the summary (the most recently seen)
+  // Both of these must stay well above the number of machines asking. With 200 for each and about 600 asking (2026-12-29), a machine asking every few
+  // seconds often read as not seen for over turnSeenMs, so turns were picked from part of the fleet, and machines that had proved batches lost their records.
+  communityKept: 1000,                                 // community records kept in storage (those with a turn or a batch first, then any with a standing, then the most recently seen)
+  communitySeen: 5000,                                 // community machines whose latest sighting is held in memory
   // A community machine's ask is answered without the board's lock when a look at the open jobs, at most communityViewMs old and made before any
   // job changed, shows none it could race; its sighting is kept in memory and written to storage every communityFlushMs. PROVER_BOARD_COMMUNITY_FAST=0
   // sends every ask through the lock.
@@ -307,7 +311,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     pointsByProgram: cfg.pointsByProgram ?? PROVER_BOARD.pointsByProgram };
   const pointsFor = (program) => pay.pointsByProgram[program] ?? pay.pointsPerProof;
   const firstMs = cfg.communityFirstMs ?? PROVER_BOARD.communityFirstMs;
-  const best = { pct: cfg.bestPct ?? PROVER_BOARD.bestPct, of: cfg.bestOf ?? PROVER_BOARD.bestOf };
+  const best = { pct: cfg.bestPct ?? PROVER_BOARD.bestPct, of: cfg.bestOf ?? PROVER_BOARD.bestOf, within: cfg.bestWithin ?? PROVER_BOARD.bestWithin };
   const byRecord = (j) => goesByRecord(j.id, best.pct);
   const draw = { pct: cfg.drawPct ?? PROVER_BOARD.drawPct, fresh: cfg.drawNew ?? PROVER_BOARD.drawNew, seats: Math.max(1, cfg.drawSeats ?? PROVER_BOARD.drawSeats), freshMs: cfg.drawFreshMs ?? PROVER_BOARD.drawFreshMs };
   // Whether a machine offers a program: it named it in a claim within offerHoldMs, or (a record from before offers were kept) its latest claim does.
@@ -352,13 +356,13 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     }
     return ws;
   }
-  // A community machine asked: kept in memory (the most recently seen communityKept of them), written out by the next bump.
+  // A community machine asked: kept in memory (the most recently seen communitySeen of them), written out by the next bump.
   function sighted(worker, programs) {
     const t = clock(), p = mem.presence.get(worker.name);
     const offered = { ...(p ? p.offered : {}) };
     for (const pr of programs) offered[pr] = t;
     mem.presence.set(worker.name, { at: t, programs, offered, client: worker.client || (p && p.client) || null, first: p ? p.first : t });
-    if (mem.presence.size > PROVER_BOARD.communityKept) {
+    if (mem.presence.size > PROVER_BOARD.communitySeen) {
       let oldest = null;
       for (const [name, x] of mem.presence) if (oldest === null || x.at < mem.presence.get(oldest).at) oldest = name;
       mem.presence.delete(oldest);
@@ -474,7 +478,10 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
       j.race = j.race.filter((x) => x !== c);
       // the drawn machine's answer, kept by its public values when it was neither taken nor refused (the check could not say): see noteMissed below
       if (ok !== true && ok !== false && c.worker === j.drawPick) j.drawPickAnswer = { publicValues: c.publicValues, at: c.at };
-      if (ok === true && ['queued', 'claimed'].includes(j.status)) {
+      // A candidate the relay took is paid even if Tacit's own worker finished the job while the relay was still checking it: the relay used this
+      // proof, not that one. One community machine per job: once it is one's, a second verdict pays nothing.
+      const taken = j.status === 'proved' && !String(j.worker || '').startsWith('c-');
+      if (ok === true && (taken || ['queued', 'claimed'].includes(j.status))) {
         const drawnSaid = j.race.find((x) => x.worker === j.drawPick) || j.drawPickAnswer;
         j.status = 'proved'; j.worker = c.worker; j.publicValues = c.publicValues; j.proof = c.proof; j.race = []; j.racers = []; await end(j);
         if (!j.claimedAt) j.claimedAt = c.at;
@@ -622,10 +629,10 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     if (client) w.client = client;
     w.lastSeen = clock();
     if (community) {
-      // The machines with a standing (a proof taken, a turn, a mark) are kept before those that have only asked, and then the most recently seen. By when a machine was last
+      // The machines with a turn or a batch are kept before the rest (what turns are picked by), then those with any other standing (a proof taken, a mark) before those that have only asked, and then the most recently seen. By when a machine was last
       // seen alone, a machine proving a batch (it asks for nothing for tens of minutes) was the first dropped once more than communityKept machines were asking, and with it
       // its record, so no machine kept a record, and a batch went to the first address in order every time.
-      const standing = (x) => ((x.proved || 0) + (x.failed || 0) + (x.bad || 0) + (x.lapsed || 0) + (x.turns || 0) + (x.batches || 0) + (x.blocks || 0) + (x.draws || 0) + (x.drawMissed || 0) > 0 ? 1 : 0);
+      const standing = (x) => (x.turns || x.batches ? 2 : (x.proved || 0) + (x.failed || 0) + (x.bad || 0) + (x.lapsed || 0) + (x.turns || 0) + (x.batches || 0) + (x.blocks || 0) + (x.draws || 0) + (x.drawMissed || 0) > 0 ? 1 : 0);
       const crowd = Object.entries(ws).filter(([, x]) => x.community).sort((a, b) => standing(b[1]) - standing(a[1]) || b[1].lastSeen - a[1].lastSeen);
       for (const [n] of crowd.slice(PROVER_BOARD.communityKept)) delete ws[n];
     }
@@ -924,8 +931,11 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const inTurn = ([na, a], [nb, b]) => trouble(a) - trouble(b) || (a.lastTurnAt || 0) - (b.lastTurnAt || 0) || (a.firstSeen || 0) - (b.firstSeen || 0) || (na < nb ? -1 : na > nb ? 1 : 0);
     if (byRecord(j)) {
       const fastest = waiting.filter(([, w]) => !trouble(w) && hasRecord(w))
-        .sort(([na, a], [nb, b]) => a.batchRate - b.batchRate || (na < nb ? -1 : na > nb ? 1 : 0)).slice(0, best.of);
-      if (fastest.length >= Math.min(best.of, 2)) return fastest.sort(inTurn)[0][0];
+        .sort(([na, a], [nb, b]) => a.batchRate - b.batchRate || (na < nb ? -1 : na > nb ? 1 : 0));
+      if (fastest.length >= Math.min(best.of, 2)) {
+        const limit = best.within * fastest[0][1].batchRate;
+        return fastest.filter(([, w]) => w.batchRate <= limit).slice(0, best.of).sort(inTurn)[0][0];
+      }
     }
     waiting.sort(inTurn);
     return waiting.length ? waiting[0][0] : null;

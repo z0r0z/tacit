@@ -894,7 +894,7 @@ test('batches by record: a batch that goes by record goes to the fastest machine
 test('batches by record: a lane of one is no ranking, so with fewer than two machines with a record waiting the batch goes in turn and a machine without a record takes it', async () => {
   t = 35_000_000;
   const first = gpu('a1'), second = gpu('b2'), fresh = gpu('d4');
-  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100 } }), batch = sizedBatches(b);   // bestOf 3, the default
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100, bestWithin: 100 } }), batch = sizedBatches(b);   // bestOf 3, the default; speeds apart on purpose
   const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
   await recordOf(b, batch, first, 300);                          // the only record on the board: slow, 300 s
   const takes = async (waiting) => {
@@ -1110,6 +1110,31 @@ test('batches by record: a machine is timed per MB of input, so a bigger batch g
   const turn = await ask(big);
   assert.equal(turn.jobId, two.jobId);
   assert.equal(turn.leaseUntil, now() + 3 * 100 * 2 * 1000, 'three times 100 s per MB for a 2 MB batch: 600 s');
+});
+
+test('batches by record: only machines within twice the fastest\'s time per MB share them, so one far ahead takes them all, and the others stand in while it is away', async () => {
+  t = 55_000_000;
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 100 } }), batch = sizedBatches(b);
+  const ahead = gpu('a1'), slow = gpu('b2'), slower = gpu('c3');
+  await recordOf(b, batch, ahead, 60);
+  await recordOf(b, batch, slow, 300);
+  await recordOf(b, batch, slower, 450);
+  const takes = async (waiting) => {
+    t += PROVER_BOARD.turnSeenMs + 1;
+    for (const w of waiting) await b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+    const job = await batch();
+    let who = null;
+    for (const w of waiting) { const r = await b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] }); if (r && r.jobId === job.jobId) { who = w; break; } }
+    t += who === ahead ? 60_000 : who === slow ? 300_000 : 450_000;
+    await answer(b, who, job.jobId);
+    return who.name.slice(4, 6);
+  };
+  const got = [];
+  for (let i = 0; i < 3; i++) got.push(await takes([slower, slow, ahead]));
+  assert.deepEqual(got, ['a1', 'a1', 'a1']);
+  const away = [];
+  for (let i = 0; i < 4; i++) away.push(await takes([slower, slow]));
+  assert.deepEqual(away, ['b2', 'c3', 'b2', 'c3'], 'with it away, those within twice the next fastest take turns');
 });
 
 // ── Tacit chain blocks by draw ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1733,4 +1758,36 @@ test('community: a job that is not a Bitcoin batch has no renewable turn', async
   const w = gpu('e5');
   assert.equal((await b.claim({ worker: w, classes: ['public'] })).jobId, pub.jobId);
   assert.equal((await b.beat({ worker: w, jobId: pub.jobId, progress: 1 })).code, 'no_beat');
+});
+
+test('community: a candidate the relay took is paid though Tacit\'s own worker finished the job while it was being checked, and only one is', async () => {
+  t = 95_000_000;
+  const days = new Map(), b = makeProverBoard({ storage: { ...store(), getDay: async (d) => days.get(d) || null, putDay: async (d, r) => { days.set(d, r); } }, now }), c1 = { name: 'c-0x' + '1'.repeat(40), classes: ['public'], community: true, client: 'p1' }, c2 = { name: 'c-0x' + '2'.repeat(40), classes: ['public'], community: true, client: 'p2' };
+  const { jobId } = await b.post({ class: 'public', stdin, cycleLimit: 1e6, gasLimit: 1e6, deadline: now() / 1000 + 600 });
+  const give = (w) => b.result({ worker: w, jobId, publicValues: '0x' + '11'.repeat(64), proof: '0x' + '22'.repeat(260) });
+  const claim = (w) => b.claim({ worker: w, classes: ['public'], programs: ['confidential'] });
+  assert.ok(await claim(c1)); assert.ok(await claim(c2));
+  for (const w of [c1, c2]) assert.deepEqual(await give(w), { ok: true, status: 'candidate' });
+  t += PROVER_BOARD.communityFirstMs.confidential + 1000;
+  assert.ok(await claim(tacit), 'Tacit\'s worker takes it on');
+  assert.deepEqual(await give(tacit), { ok: true, status: 'proved' });
+  assert.deepEqual(await b.raceVerdict({ jobId, worker: c1.name, ok: true }), { ok: true, status: 'proved' });
+  await b.raceVerdict({ jobId, worker: c2.name, ok: true });
+  assert.equal((await b.status(jobId)).worker, c1.name);
+  const { miners } = (await b.credits(Math.floor(t / 86_400_000))).body;
+  assert.deepEqual(miners.map((m) => [m.miner, m.proofs]), [['0x' + '1'.repeat(40), 1]]);
+});
+
+test('community: with 600 machines asking, each reads as seen, and 300 with a batch record all keep it', async () => {
+  t = 97_000_000;
+  const s = store(), b = makeProverBoard({ storage: s, now });
+  const crowd = Array.from({ length: 600 }, (_, i) => ({ name: 'c-0x' + (i + 1).toString(16).padStart(40, '0'), classes: ['public'], community: true, client: `place-${i}` }));
+  const ws = {};
+  for (const w of crowd.slice(0, 300)) ws[w.name] = { community: true, proved: 1, batches: 1, batchRate: 30, batchSecs: 300, turns: 1, lastSeen: t, firstSeen: 1, programs: ['btc-state'] };
+  await s.putWorkers(ws);
+  for (let k = 0; k < 10; k++) for (const w of crowd) { t += 7; await b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] }); }
+  const rows = (await b.summary()).workers.filter((w) => w.community);
+  assert.equal(rows.length, 600);
+  assert.equal(rows.filter((w) => w.batches).length, 300);
+  assert.ok(rows.every((w) => w.lastSeenSeconds < PROVER_BOARD.turnSeenMs / 1000), 'every asking machine counts as waiting');
 });

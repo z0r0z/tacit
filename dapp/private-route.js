@@ -245,7 +245,7 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   ['GET', /^\/tide-move\/(exit-quote-[124]|exit\/0x[0-9a-f]{40})$/], ['POST', /^\/tide-move\/exit$/],
   ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/],
   // a private swap handed to that relay to run (server/starfish-swap.mjs): its quote, the hand-over, the deposits prepared ahead for what it pays, and where it stands
-  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[134]|swap\/0x[0-9a-f]{40})$/], ['POST', /^\/starfish-move\/swap(-arrive)?$/]];
+  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[1-4]|swap-quote-buy-[12]|swap\/0x[0-9a-f]{40})$/], ['POST', /^\/starfish-move\/swap(-arrive)?$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'No direct request was sent. The private request may still have reached the relay. Check its status before retrying.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API

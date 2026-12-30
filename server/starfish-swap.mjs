@@ -6,6 +6,7 @@
 //
 //   GET  /starfish-move/swap-quote-<from>-<to>  -> { relay, bounty, ready, arrive? }   bounty: the least of coin <from> (base units) a swap should name now, with room
 //   GET  /starfish-move/swap-quote-any-<from>   -> { relay, bounty, ready, helper }    the same for a swap out to another token
+//   GET  /starfish-move/swap-quote-buy-<from>   -> { relay, bounty, ready }            the same for a buy from an NFT vault (ETH or TAC only)
 //   POST /starfish-move/swap  { intent, seal }  -> { escrow, state, why?, txHash? }   state: waiting, sending, ran, returning, returned
 //   GET  /starfish-move/swap/<escrow>           -> the same
 //   POST /starfish-move/swap-arrive { escrow, data, payload } -> the same   one deposit prepared ahead for what the swap pays (see "bringing the coin in")
@@ -16,6 +17,11 @@
 // output that token at least its floor, paid to the address that also takes the coin back if the swap is never run. When the exit has landed this relay asks the
 // aggregators for calldata made out to the helper (server/starfish-route.mjs), and sends the best one that simulates, through `execute` on the helper, the same
 // private way as any run. The router enforces the floor whatever the route does.
+//
+// Buying from an NFT vault. An exit of ETH or TAC may also buy vault shares, and NFTs out of the vault, through the vault helper `NFTVaultSeeder.buy` (switch off
+// with STARFISH_MOVE_BUYS=0). Its one call spends no more than the exit less the bounty, names one of the vaults below, and pays the address the coin also goes
+// back to if the buy never runs, so the relay holds nothing of the buyer's to find again: it runs or it is returned, to that one address. It is handed over with no
+// sealed copy, so it is published only once its deadline has passed.
 //
 // Each swap it takes is also published on Ethereum (the router's `announce`, which moves nothing): an escrow cannot be opened without its intent, and the page that
 // made it may lose its copy, so the wallet's keys and Ethereum alone must be enough to find it again (`recoverIntents` in the wallet reads these events). What is
@@ -53,13 +59,22 @@ export const SWAP_ROUTER02 = '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45';
 const ZERO = '0x' + '00'.repeat(20);
 // the coins a private swap moves, by the core's asset number, and the token each is on Ethereum (ETH: none)
 export const SWAP_TOKENS = Object.freeze({ 1: ZERO, 3: '0x6b175474e89094c44da98b954eedeac495271d0f', 4: '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' });
+// The coins that may leave for another token along a live route: TAC too, which is not swapped against the others here (it has no route of the relay's own).
+export const LIVE_TOKENS = Object.freeze({ ...SWAP_TOKENS, 2: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' });
 // Gas a run takes, by pair, measured on a fork with the wallet's own calldata (tests/starfish-swap-back-fork.mjs) and a fifth on top: the quote is sized by it.
 export const SWAP_GAS = Object.freeze({ '3>1': 480_000n, '4>1': 380_000n, '1>3': 440_000n, '1>4': 340_000n, '3>4': 520_000n, '4>3': 520_000n });
 export const SWAP_CARRIED = [
-  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[134]|swap\/0x[0-9a-f]{40})$/],
+  ['GET', /^\/starfish-move\/(swap-quote-[134]-[134]|swap-quote-any-[1-4]|swap-quote-buy-[12]|swap\/0x[0-9a-f]{40})$/],
   ['POST', /^\/starfish-move\/swap(-arrive)?$/],
 ];
 const UNIT = 10n ** 10n;
+export const SEEDER = '0x0000000000017e47b85f2c557ef47f28053087a2';   // NFTVaultSeeder
+export const TAC_ETH = '0x0155358241411db868ba714ae7c83a27087e3d6e';  // the pool a buy paid in ETH goes through
+// the collections whose vaults a buy may name (dapp/shop/vault-core.js `VAULTS`; the relay's test holds the two together)
+export const BUY_NFTS = Object.freeze(new Set(['0xcbd7eee922ae52f536ac0589e0f8d768975e5649', '0x000000000000765241e6295cd414deabd647a1a1', '0x5af0d9827e0c53e4799bb226655a1de152a425a5', '0xc374a204334d4edd4c6a62f0867c752d65e9579c', '0x00000000008835cef3e0d2333695f288ee6b63a6']));
+export const BUY_MOST = 3;                  // NFTs in one buy
+export const BUY_GAS = 1_000_000n;          // what the run fee is sized for
+const MAX_BUY_GAS = 1_300_000n;
 // a run along a route chosen then: the escrow, the helper and an aggregator's swap (0.4 to 1.2 million gas measured on a fork for the route alone)
 // the helper that runs a route chosen at run time (contracts/starfish/src/TacitV2LiveRoute.sol); STARFISH_LIVE_ROUTE overrides it
 export const LIVE_ROUTE = '0xfd102df505c2fb0c2a4f3232dd434d5976ec0c58';
@@ -147,6 +162,7 @@ const enc = new TextEncoder();
 const sel = (sig) => bytesToHex(keccak_256(enc.encode(sig))).slice(0, 8);
 const INTENT = '(bytes32,uint256,uint256,(address,uint256,address,uint256,bool,bytes)[],address[],uint256[],address,address,uint64,uint256,address)';
 export const SEL = Object.freeze({
+  buy: sel('buy(address,address,address,uint256,uint256,uint256,uint256[],uint256,address,uint256)'),
   liveExecute: sel(`execute(${INTENT},address,address,bytes)`), liveSwap: sel('swap(address)'), decimals: sel('decimals()'),
   executorImpl: sel('EXECUTOR_IMPL()'), executorOf: sel('executorOf(address)'),
   execute: sel(`execute(${INTENT})`), refund: sel(`refund(${INTENT},address)`), announce: sel(`announce(${INTENT})`), escrowOf: sel(`escrowOf(${INTENT})`), ran: sel('ran(address)'),
@@ -168,13 +184,16 @@ export function parseIntent(x, live = {}) {
   const assetHex = String(x.asset || '').toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(assetHex)) throw bad();
   const asset = Number(BigInt(assetHex));
-  if (!Object.hasOwn(SWAP_TOKENS, asset)) throw bad('this relay runs swaps of ETH, DAI and wstETH only');
+  const buyCall = !!live.buys && String(x.calls?.[0]?.target || '').toLowerCase() === SEEDER;
+  const liveCall = !!live.helper && String(x.calls?.[0]?.target || '').toLowerCase() === live.helper;
+  if (buyCall ? asset !== 1 && asset !== 2 : !Object.hasOwn(liveCall ? LIVE_TOKENS : SWAP_TOKENS, asset)) throw bad('this relay runs swaps of ETH, DAI and wstETH only');
   const i = { asset: assetHex, amount: num(x.amount), bounty: num(x.bounty), to: addr(x.to), refund: addr(x.refund), deadline: num(x.deadline, 64), nonce: num(x.nonce), canceller: addr(x.canceller ?? ZERO) };
   if (i.amount === 0n || i.bounty === 0n || i.bounty >= i.amount) throw bad();
   if (i.refund === ZERO || i.to === ZERO) throw bad();
   if (!Array.isArray(x.calls) || x.calls.length !== 1 || !Array.isArray(x.outTokens) || !Array.isArray(x.minOuts)) throw bad();
   const c = x.calls[0] || {}, data = String(c.data || '').toLowerCase();
   if (live.helper && String(c.target || '').toLowerCase() === live.helper) return parseLive(x, i, asset, c, data, { addr, num, bad, live });
+  if (buyCall) return parseBuy(x, i, asset, c, data, { addr, num, bad });
   if (x.outTokens.length || x.minOuts.length) throw bad();
   if (!/^0x([0-9a-f]{2})+$/.test(data) || data.length > 2 + 2 * DATA_MAX || ![SEL.exactInput, SEL.multicall].includes(data.slice(2, 10))) throw bad();
   const call = { target: addr(c.target), value: num(c.value), token: addr(c.token), amount: num(c.amount), push: c.push === true, data };
@@ -188,7 +207,7 @@ export function parseIntent(x, live = {}) {
 /// goes back to if it never runs.
 function parseLive(x, i, asset, c, data, { addr, num, bad, live }) {
   if (x.outTokens.length !== 1 || x.minOuts.length !== 1 || i.to !== i.refund || i.to === live.helper) throw bad();
-  const out = addr(x.outTokens[0]), floor = num(x.minOuts[0]), token = SWAP_TOKENS[asset], amountIn = i.amount - i.bounty;
+  const out = addr(x.outTokens[0]), floor = num(x.minOuts[0]), token = LIVE_TOKENS[asset], amountIn = i.amount - i.bounty;
   if (floor === 0n || out === token) throw bad();
   // the helper's one call: `swap(runner)`, carrying all of the exit but the bounty (a token is approved to it, never pushed)
   if (data !== `0x${SEL.liveSwap}${addrWord(live.relay)}`) throw bad('the swap’s call is not one this relay chooses the route of');
@@ -196,6 +215,27 @@ function parseLive(x, i, asset, c, data, { addr, num, bad, live }) {
   if (asset === 1 ? !(call.token === ZERO && call.amount === 0n && call.value === amountIn && !call.push) : !(call.token === token && call.amount === amountIn && call.value === 0n && !call.push)) throw bad();
   i.calls = [call]; i.outTokens = [out]; i.minOuts = [floor];
   i.live = { tokenIn: token, tokenOut: out, amountIn, floor };
+  return i;
+}
+/// The data of `NFTVaultSeeder.buy(nft, pool, via, minQuote, shares, amount, ids, minShares, to, deadline)`.
+export function buyData({ nft, pool, via = ZERO, minQuote = 0n, shares = 0n, amount = 0n, ids = [], minShares, to, deadline }) {
+  return `0x${SEL.buy}${addrWord(nft)}${addrWord(pool)}${addrWord(via)}${word(minQuote)}${word(shares)}${word(amount)}${word(320)}${word(minShares)}${addrWord(to)}${word(deadline)}${word(ids.length)}${ids.map(word).join('')}`;
+}
+/// The third shape: one call, `buy` on the vault helper. No shares of the runner's are spent, the payment is the call's own (ETH through TAC/ETH, or exactly the TAC
+/// approved to it), and what it buys goes to the intent's refund address. The data must read back byte for byte, so it names nothing but what is read here.
+function parseBuy(x, i, asset, c, data, { addr, num, bad }) {
+  if (x.outTokens.length || x.minOuts.length || i.to !== i.refund || i.to === SEEDER) throw bad();
+  if (!/^0x[0-9a-f]+$/.test(data) || data.length < 10 + 11 * 64 || data.length > 10 + (11 + BUY_MOST) * 64 || (data.length - 10) % 64) throw bad();
+  const at = (n) => data.slice(10 + 64 * n, 10 + 64 * (n + 1)), uint = (n) => BigInt(`0x${at(n)}`), adr = (n) => `0x${at(n).slice(24)}`;
+  const count = (data.length - 10) / 64 - 11, ids = Array.from({ length: count }, (_, n) => uint(11 + n));
+  const b = { nft: adr(0), pool: adr(1), via: adr(2), minQuote: uint(3), shares: uint(4), amount: uint(5), ids, minShares: uint(7), to: adr(8), deadline: uint(9) };
+  if (buyData(b) !== data || !BUY_NFTS.has(b.nft) || b.shares !== 0n || b.minShares === 0n || b.to !== i.to || b.deadline < i.deadline) throw bad('not a buy this relay runs');
+  const call = { target: addr(c.target), value: num(c.value), token: addr(c.token), amount: num(c.amount), push: c.push === true, data };
+  const spend = i.amount - i.bounty;
+  if (call.push || (asset === 1
+    ? !(b.via === TAC_ETH && b.amount === 0n && b.minQuote > 0n && call.token === ZERO && call.amount === 0n && call.value > 0n && call.value <= spend)
+    : !(b.via === ZERO && b.minQuote === 0n && call.token === LIVE_TOKENS[2] && call.value === 0n && call.amount > 0n && call.amount === b.amount && call.amount <= spend))) throw bad();
+  i.calls = [call]; i.outTokens = []; i.minOuts = []; i.buy = true;
   return i;
 }
 /// `execute(intent, target, spender, data)` on the helper.
@@ -294,7 +334,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   // (STARFISH_LIVE_SWAPS=0 takes no new one; those already here are still run, or returned)
   const helperEnv = String(env.STARFISH_LIVE_ROUTE || LIVE_ROUTE).trim().toLowerCase(), liveOff = String(env.STARFISH_LIVE_SWAPS ?? '').trim() === '0';
   const helper = routes && /^0x[0-9a-f]{40}$/.test(helperEnv) && helperEnv !== ZERO ? helperEnv : '';
-  const parse = (x) => parseIntent(x, helper ? { helper, relay } : {});
+  const buys = String(env.STARFISH_MOVE_BUYS ?? '').trim() !== '0';
+  const parse = (x) => parseIntent(x, { ...(helper ? { helper, relay } : {}), buys });
   const secs = () => BigInt(Math.floor(now() / 1000));
   const clients = bucket(NEW_PER_CLIENT, now), all = bucket(NEW_ALL, now);
   const arrives = bucket(ARRIVE_PER_CLIENT, now), arrivesAll = bucket(ARRIVE_ALL, now);
@@ -328,7 +369,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   // what the escrow holds of the exit's coin and what the core has credited it: a run and a return both collect the credit first
   const funds = async (asset, escrow) => {
     const [held, owed] = await Promise.all([
-      asset === 1 ? own.rpc('eth_getBalance', [escrow, 'latest']).then((x) => BigInt(x)) : own.call(SWAP_TOKENS[asset], `0x${SEL.balanceOf}${addrWord(escrow)}`).then(asWord),
+      asset === 1 ? own.rpc('eth_getBalance', [escrow, 'latest']).then((x) => BigInt(x)) : own.call(LIVE_TOKENS[asset], `0x${SEL.balanceOf}${addrWord(escrow)}`).then(asWord),
       own.call(CORE, `0x${SEL.owed}${word(asset)}${addrWord(escrow)}`).then(asWord),
     ]);
     return held + owed;
@@ -337,14 +378,14 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
 
   const quotes = new Map();
   async function quote(from, to) {
-    const any = to === 'any', key = `${from}>${to}`;
-    if (any ? !helper || !Object.hasOwn(SWAP_TOKENS, from) : !Object.hasOwn(SWAP_GAS, key)) throw new Refusal(400, 'this relay does not run that swap');
+    const any = to === 'any', buy = to === 'buy', key = `${from}>${to}`;
+    if (buy ? !buys || (from !== 1 && from !== 2) : any ? !helper || !Object.hasOwn(LIVE_TOKENS, from) : !Object.hasOwn(SWAP_GAS, key)) throw new Refusal(400, 'this relay does not run that swap');
     let q = quotes.get(key);
     if (!q || now() - q.at > QUOTE_MS) {
       q = { at: now(), p: (async () => {
         const [g, v, bal] = await Promise.all([own.gas(), own.weiPer(BigInt(from)), own.rpc('eth_getBalance', [relay, 'latest'])]);
         // sized for gas at twice today's base fee: the run is sent when the exit's block has landed, some minutes on (and the intent is published before that)
-        const wei = ((any ? LIVE_GAS : SWAP_GAS[key]) + ANNOUNCE_GAS) * (2n * g.base + g.prio);
+        const wei = ((buy ? BUY_GAS : any ? LIVE_GAS : SWAP_GAS[key]) + ANNOUNCE_GAS) * (2n * g.base + g.prio);
         return { bounty: ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT, funded: BigInt(bal) >= 2n * wei };
       })() };
       quotes.set(key, q);
@@ -352,7 +393,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     }
     const { bounty, funded } = await q.p;
     // (`arrive`: this relay takes deposits prepared ahead and brings a swap's coin in itself: `swap-arrive`)
-    return { relay, bounty: String(bounty), ready: funded && !(any && liveOff) && own.ready({ aside: true }) && running(), ...(any ? { helper } : brings ? { arrive: true } : {}) };
+    return { relay, bounty: String(bounty), ready: funded && !(any && liveOff) && own.ready({ aside: true }) && running(), ...(any ? { helper } : !buy && brings ? { arrive: true } : {}) };
   }
   // the least a swap out of `asset` is quoted now, whichever coin it buys
   const leastQuote = async (asset) => {
@@ -385,7 +426,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (clients.full(client) || all.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
     if (i.live && liveOff) throw new Refusal(503, 'this relay is not taking new swaps to other tokens just now');
     // a bounty under a quarter of what is asked now would only sit here: it could not pay for its run
-    if (i.bounty * 4n < (i.live ? BigInt((await quote(asset, 'any')).bounty) : await leastQuote(asset))) throw new Refusal(402, 'the bounty does not cover the gas');
+    if (i.bounty * 4n < (i.live || i.buy ? BigInt((await quote(asset, i.buy ? 'buy' : 'any')).bounty) : await leastQuote(asset))) throw new Refusal(402, 'the bounty does not cover the gas');
     if (jobs.size >= MAX_HELD) {
       // room is made by letting go the oldest swap that is over, or that never landed: its page hands it over again
       const [old] = [...jobs.values()].filter((j) => !bringing(j) && (FINAL.has(j.state) || (j.state === 'waiting' && !j.funded))).sort((a, b) => (rungBytesOf(a) ? 1 : 0) - (rungBytesOf(b) ? 1 : 0) || (FINAL.has(a.state) ? 0 : 1) - (FINAL.has(b.state) ? 0 : 1) || a.at - b.at);
@@ -450,7 +491,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (job.returns >= MAX_RETURNS) return stays(job, 'the relay could not return this one today: its owner can, from the page');
     // one first handed over at or after its deadline (never by the page, which hands a swap over as it makes it) takes no more than half the day's returns
     if (freeSent >= (job.late ? MAX_FREE / 2 : MAX_FREE)) return stays(job, 'the relay has sent its returns for today: this one goes tomorrow, or from its owner’s page');
-    const data = `0x${SEL.refund}${word(64)}${addrWord(SWAP_TOKENS[asset])}${encodeIntent(i)}`;
+    const data = `0x${SEL.refund}${word(64)}${addrWord(LIVE_TOKENS[asset])}${encodeIntent(i)}`;
     let est;
     try { est = BigInt(await simulate(data, live)); }
     catch (e) { if (!e?.revert) throw e; return stays(job, 'Ethereum would not return it just now'); }
@@ -504,7 +545,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       if (!e?.revert) throw e;
       return stays(job, /too little received/i.test(String(e.message)) ? 'the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline' : 'Ethereum would not run it just now');
     }
-    if (est * 5n / 4n > MAX_GAS) return stays(job, 'it takes more gas than this relay sends');
+    if (est * 5n / 4n > (i.buy ? MAX_BUY_GAS : MAX_GAS)) return stays(job, 'it takes more gas than this relay sends');
     const [g, v] = await Promise.all([own.gas(), own.weiPer(BigInt(asset))]);
     const worth = i.bounty * v / 10n ** 18n, cost = est * (g.base + g.prio);
     const patient = now() - (job.fundedAt || now()) > PATIENT_MS;
@@ -513,7 +554,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
     // (`sealed`: sent only through endpoints that show a pending transaction's contents to no searcher: a run that is seen before it lands can be copied and run
     // by someone else, inside trades of their own)
-    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true, sealed: true }, (sent) => {
+    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true, sealed: true, ...(i.buy ? { gasCap: MAX_BUY_GAS } : {}) }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       log(`running ${job.escrow}: ${sent.txHash}`);
     });
@@ -546,22 +587,24 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const found = await routes({ tokenIn, tokenOut, amountIn, decIn: 18, decOut: await decimalsOf(tokenOut), slippageBps: LIVE_SLIP_BPS, taker: await executorOf(job.escrow) });
     if (!found.length) return later('no route was quoted just now');
     if (found[0].out < floor) return later('the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline');
-    let pick = null;
+    let pick = null, heavy = false;
     for (const r of found.slice(0, LIVE_TRIES)) {
       if (r.out < floor) break;
       const f = await r.firm();
       if (!f) continue;
       const data = liveExecuteData(i, f);
-      try { pick = { data, est: BigInt(await simulate(data, true, helper)), lane: r.id }; break; }
-      catch (e) { if (!e?.revert) throw e; }
+      let est;
+      try { est = BigInt(await simulate(data, true, helper)); }
+      catch (e) { if (!e?.revert) throw e; continue; }
+      if (est * 5n / 4n > MAX_LIVE_GAS) { heavy = true; continue; }   // (the next route may take less)
+      pick = { data, est, lane: r.id }; break;
     }
-    if (!pick) return later('no route would run just now');
-    if (pick.est * 5n / 4n > MAX_LIVE_GAS) return later('it takes more gas than this relay sends');
+    if (!pick) return later(heavy ? 'it takes more gas than this relay sends' : 'no route would run just now');
     const [g, v] = await Promise.all([own.gas(), own.weiPer(BigInt(asset))]);
     const worth = i.bounty * v / 10n ** 18n, cost = pick.est * (g.base + g.prio);
     if (worth < (now() - (job.fundedAt || now()) > PATIENT_MS ? cost / 2n : cost)) return later('waiting for cheaper gas');
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
-    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, sealed: true }, (sent) => {
+    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, sealed: true, gasCap: MAX_LIVE_GAS }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       delete job.nextAt;
       log(`running ${job.escrow} (${pick.lane}): ${sent.txHash}`);
@@ -833,7 +876,9 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       if (method === 'GET') {
         const q = /^\/starfish-move\/swap-quote-([134])-([134])$/.exec(path);
         if (q) return json(nodeRes, 200, await quote(Number(q[1]), Number(q[2])));
-        const any = /^\/starfish-move\/swap-quote-any-([134])$/.exec(path);
+        const bq = /^\/starfish-move\/swap-quote-buy-([12])$/.exec(path);
+        if (bq) return json(nodeRes, 200, await quote(Number(bq[1]), 'buy'));
+        const any = /^\/starfish-move\/swap-quote-any-([1-4])$/.exec(path);
         if (any) return json(nodeRes, 200, await quote(Number(any[1]), 'any'));
         await load();
         const j = jobs.get(path.slice('/starfish-move/swap/'.length));

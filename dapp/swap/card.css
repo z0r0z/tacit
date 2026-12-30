@@ -623,7 +623,8 @@ html:not([data-page="spx"]) {
 #hx-body { animation: none; }
 
 /* The private hop through Starfish: while it is on, the public route rows and receipt stand aside (the relay picks the route when it runs). */
-.swc.hopping #rows, .swc.hopping #rcpt { display: none; }
+.swc.hopping #rows, .swc.hopping #rcpt, .swc.hopping .sw-foot { display: none; }
+.swc.hop-idle #hop .st { display: none; }
 .swc .later .st { margin-top: 12px; }
 .swc .hop-auto { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--mute); margin: 12px 0 0; }
 .swc #hop-rows .plan { margin: 10px 2px 0; padding: 12px 14px; background: var(--field); border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 16px; }

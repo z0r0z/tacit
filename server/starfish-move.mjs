@@ -384,7 +384,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   // does not count towards the reverts that stop completions for the day (its sender keeps its own count), and its gas is reserved against the day's cap for
   // such sends (`asideDailyWei`), not the completions'. `sealed`: its contents are shown to no searcher and to no ordinary node before it lands: sent only
   // through `sealedUrls`, simulated only there, and never offered publicly (it is `quiet` too, whatever was asked).
-  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false, sealed = false }) {
+  // `gasCap`: the most gas this one send may be limited to, when its caller allows more than a completion needs (a swap along an aggregator's route).
+  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false, sealed = false, gasCap = maxGas }) {
     to = String(to || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
@@ -399,7 +400,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
       try { est = BigInt(await (sealed ? sealedCall : call)('eth_estimateGas', [{ from: relay, to, data }])); }
       catch (e) { if (e.revert) throw new Refusal(400, 'the call would not go through now'); throw e; }
       const gasLimit = est * 5n / 4n;
-      if (gasLimit > maxGas) throw new Refusal(400, 'the call takes more gas than this relay sends');
+      if (gasLimit > gasCap) throw new Refusal(400, 'the call takes more gas than this relay sends');
       const g = await gasTerms();
       const cost = gasLimit * g.most;
       if (used() + cost > cap) throw new Refusal(503, 'the relay is not sending just now');

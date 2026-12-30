@@ -66,7 +66,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <!-- the page's whole module graph, fetched at once from the first bytes rather than one import at a time -->
 <!-- preload-roots: /starfish/wallet/page.js | /starfish/wallet/move.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/wallet/page.js?cb=16502efd">
+<link rel="modulepreload" href="/starfish/wallet/page.js?cb=250fe1c0">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=a3fe7d9a">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/evm-wallet.js?cb=6cf496d9">
@@ -76,10 +76,10 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <link rel="modulepreload" href="/json-rpc.js?cb=e832415e">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/rpc-pace.js">
-<link rel="modulepreload" href="/private-route.js?cb=5b665346">
+<link rel="modulepreload" href="/private-route.js?cb=015c5669">
 <link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=da91d9ff">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=7563257c">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=43dc2af1">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=a4f72a16">
 <link rel="modulepreload" href="/starfish/wallet/tacit_wallet_v2.js">
 <link rel="modulepreload" href="/starfish/wallet/activity.js?cb=f3d1b44d">
 <link rel="modulepreload" href="/starfish/wallet/scan-cache.js?cb=bace8f03">
@@ -96,7 +96,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
   <a class="brand" href="/starfish/"><b>starfish</b><i id="netname"></i></a>
   <button class="pill" id="connect" type="button">Connect</button>
 </header>
-<div class="row"><span id="who"></span><nav><a href="/starfish/docs/">Docs</a><a id="other" href="?net=alpha">Withdraw from alpha</a></nav></div>
+<div class="row"><span id="who"></span><nav><a href="/starfish/docs/">Docs</a><a id="other" href="?net=alpha">Old version (alpha)</a></nav></div>
 <!-- The card's sheet, here and not in the head, so the header is drawn without waiting for it; then the card as page.js first draws it for a visitor with no wallet open
      (tests/starfish-wallet-first-view.test.mjs holds the two to each other), so it is there before the script is. -->
 <link rel="stylesheet" href="/starfish/wallet/v2.css" data-v2-css data-in-page>
@@ -105,6 +105,6 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <div class="pane bare"><div id="acct"></div></div>
 <section class="pane t2" id="tacit2" hidden></section>
 <section class="pane" id="move"><h2>TAC from <span class="v1">V1</span></h2><div id="move-flow" class="sfm"><p>TAC from your Tacit V1 balance or the V1 DeFi pool lands private in Starfish. No ETH needed.</p><button type="button" class="sfm-go">Connect wallet</button><p class="sfm-say" role="status"></p></div></section>
-<script type="module" src="/starfish/wallet/page.js?cb=16502efd"></script>
+<script type="module" src="/starfish/wallet/page.js?cb=250fe1c0"></script>
 </body>
 </html>

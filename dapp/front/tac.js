@@ -1,4 +1,4 @@
-import { DEPOSITS_PAUSED } from '/deposit-pause.js';
+import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 
 export default function install(ctx) {
@@ -702,7 +702,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=4db1ec93').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=2ca0f2e2').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -2063,6 +2063,7 @@ function tacShield(el, status, acctBal, walletBal) {
   const alt = src === 'wallet' ? (acctBal > 0n ? 'tacit' : null) : (via === 'tacit' && walletBal > 0n ? 'wallet' : null);
   const balance = src === 'wallet' ? walletBal : acctBal, from = src === 'wallet' ? 'your wallet' : 'this key’s address';
   const swap = alt ? html`<p class="note">${fmt(alt === 'wallet' ? walletBal : acctBal, 18, 2)} TAC is ${src ? 'also ' : ''}in ${alt === 'wallet' ? 'your connected wallet' : 'this key’s address'}. <button class="link" type="button" id="tsh-switch">Shield it from there</button></p>` : '';
+  if (!v1DepositsOpen()) return void mount(el, html``);   // nothing new goes into the V1 pool; the Send form beside it stays
   const wireSwap = () => { const sw = $('#tsh-switch', el); if (sw) sw.onclick = () => busy(sw, async () => { try { setPayer(alt); } catch (e) { toast(errText(e), true); } }); };
   if (!src) { mount(el, html`${swap}`); wireSwap(); return; }
   mount(el, html`

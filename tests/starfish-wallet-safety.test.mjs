@@ -37,12 +37,13 @@ test('a leader that answers 200 with no id leaves the proven send kept (unsent),
 });
 
 const intent = { asset: '0x' + word(3), amount: 5n * 10n ** 18n, bounty: 0n, calls: [], outTokens: [], minOuts: [], to: '0x' + 'ee'.repeat(20), refund: '0x' + 'ee'.repeat(20), deadline: 4_000_000_000n, nonce: 7n, canceller: '0x' + '00'.repeat(20) };
+let balanceOf = [];
 let receipts = [], sent = 0, escrowDai = 0n, ranV = 0n, owedV = 0n, readFails = null, sendFails = null;
 T.configure({
   exitAndCall: true, pollMs: 1,
   sendTx: async () => { if (sendFails) throw sendFails; sent++; return '0x' + String(sent).padStart(64, '0'); },
   txStatus: async () => receipts.shift() ?? null,
-  read: async (to, data) => { if (readFails && data.startsWith(readFails.sel)) throw readFails.err; return '0x' + word(data.startsWith('0x70a08231') ? escrowDai : data.startsWith('0xabbdf9af') ? ranV : data.startsWith('0xa7bd6f1b') ? owedV : 0n); },
+  read: async (to, data) => { if (data.startsWith('0x70a08231')) balanceOf.push(String(to).toLowerCase()); if (readFails && data.startsWith(readFails.sel)) throw readFails.err; return '0x' + word(data.startsWith('0x70a08231') ? escrowDai : data.startsWith('0xabbdf9af') ? ranV : data.startsWith('0xa7bd6f1b') ? owedV : 0n); },
 });
 
 test('a swap run that Ethereum refuses throws (it is not marked done); a mined one says so', async () => {
@@ -52,6 +53,12 @@ test('a swap run that Ethereum refuses throws (it is not marked done); a mined o
   assert.equal((await T.executeIntent(intent)).outcome, 'mined');
   receipts = ['reverted', 'mined'];
   assert.equal((await T.refundIntent(intent)).outcome, 'mined', 'one endpoint\'s "reverted" is read again');
+});
+
+test('a kept swap of TAC is read in TAC, not in DAI', async () => {
+  balanceOf = []; escrowDai = 5n * 10n ** 18n;
+  await T.intentStatusOf({ escrow: '0x' + '48'.repeat(20), intent: { ...intent, asset: '0x' + word(2) } });
+  assert.deepEqual([...new Set(balanceOf)], ['0xa1313eb9f3a445606d9583bcac3ebeb56a858279']);
 });
 
 test('a row marked done whose escrow still holds DAI is not shown as done', async () => {

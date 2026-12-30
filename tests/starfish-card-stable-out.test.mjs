@@ -94,7 +94,7 @@ t('the "Receive as" row shows on Withdraw, not on Deposit, and picking a coin sh
   assert.ok(quotes.length > 0, 'Curve\'s own view was asked');
 });
 
-t('USDS is priced by the Uniswap quoter; ETH offers only what the relay can swap it to, and TAC has no row', async () => {
+t('USDS is priced by the Uniswap quoter; ETH and TAC offer only what the relay can swap them to', async () => {
   quotes.length = 0;
   click(document.querySelector('[data-out="usds"]'));
   type('50');
@@ -106,7 +106,8 @@ t('USDS is priced by the Uniswap quoter; ETH offers only what the relay can swap
   assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'wbtc', 'other']);
   assert.equal(chosen(), '', 'a coin ETH cannot go out as is let go');
   click(document.querySelector('[data-asset="tac"]'));
-  assert.equal($('sfc-out').hidden, true);
+  assert.equal($('sfc-out').hidden, false);
+  assert.deepEqual(offered(), ['', 'usdc', 'usdt', 'wbtc', 'other']);
 });
 
 t('"Another token" asks for an address, and says so until one reads as a token', async () => {

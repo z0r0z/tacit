@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, SEEDER, TAC_ETH, BUY_NFTS, BUY_GAS, BUY_MOST, buyData, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -40,7 +40,7 @@ function world() {
     assert.equal(p[0].from, RELAY);
     if (p[0].to === HELPER) {
       if (w.liveReverts.has(p[0].data.slice(10 + 64, 10 + 128).slice(24))) throw Object.assign(new Error('execution reverted'), { revert: true });
-      return '0x' + w.est.toString(16);
+      return '0x' + (w.liveGas.get(p[0].data.slice(10 + 64, 10 + 128).slice(24)) ?? w.est).toString(16);
     }
     assert.equal(p[0].to, CALLS);
     const run = p[0].data.slice(2, 10) === SEL.execute;
@@ -98,7 +98,7 @@ function world() {
       w.completes.push({ data, c, job }); w.jobs.set(id, job); return job;
     },
   };
-  w.liveReverts = new Set();
+  w.liveReverts = new Set(); w.liveGas = new Map();
   // the boxes contract's `boxOf`, the completions the relay sent, and the Starfish node: what it was handed and what it says of each spend
   w.pending = new Set(); w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
   w.nodePosts = []; w.nodeSays = null;
@@ -1088,6 +1088,19 @@ await check('its quote names the helper, and switched off it is not ready and ta
   await refuses(off.submit({ intent: liveIntent(w) }, 'a'), 503);
 });
 
+await check('TAC leaves along a live route, and in no other shape', async () => {
+  const live = { helper: HELPER, relay: RELAY }, TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', two = '0x' + word(2);
+  assert.equal(LIVE_TOKENS[2], TAC);
+  assert.equal(SWAP_TOKENS[2], undefined);
+  const call = { target: HELPER, value: '0', token: TAC, amount: String(AMOUNT - BOUNTY), push: false, data: `0x${SEL.liveSwap}${word(RELAY)}` };
+  const i = parseIntent(liveIntent(world(), { asset: two, calls: [call] }), live);
+  assert.equal(i.live.tokenIn, TAC);
+  assert.throws(() => parseIntent(intent(world(), { asset: two }), live), (e) => e instanceof Refusal && e.status === 400, 'not as a swap between coins');
+  assert.throws(() => parseIntent(liveIntent(world(), { asset: two }), live), (e) => e instanceof Refusal && e.status === 400, 'not carrying another coin');
+  const d = world().desk({ env: liveEnv, routes: quoting([]) });
+  await refuses(d.quote(2, 1), 400);
+});
+
 await check('the call it sends is execute(intent, target, spender, data)', async () => {
   const w = world(), i = parseIntent(liveIntent(w), { helper: HELPER, relay: RELAY });
   const data = liveExecuteData(i, { target: OTHER, spender: TO_BOX, data: '0x' + 'ab'.repeat(33) });
@@ -1114,6 +1127,18 @@ await check('it runs the best route that simulates, asked for the escrow’s own
   assert.equal(d.jobs.get(job.escrow).state, 'ran');
 });
 
+await check('a route that takes more gas than the relay sends is passed over for the next, and the run is allowed its gas', async () => {
+  const w = world(), d = w.desk({ env: liveEnv, routes: quoting([lane(1, 4_000_000n), lane(2, 3_500_000n)]) });
+  w.liveGas.set(word(1).slice(24), 3_000_000n); w.liveGas.set(word(2).slice(24), 1_500_000n);
+  const i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
+  fundLive(w, i);
+  w.base = 10n ** 6n; w.prio = 10n ** 6n;
+  await d.pass();
+  assert.equal(w.sends.length, 1, d.jobs.get(job.escrow).why);
+  assert.equal(w.sends[0].data.slice(10 + 64 + 24, 10 + 128), word(2).slice(24));
+  assert.equal(w.sends[0].gasCap, 2_500_000n);
+});
+
 await check('a price under the floor sends nothing, is not asked again at once, and comes back after the deadline', async () => {
   const w = world(), d = w.desk({ env: liveEnv, routes: quoting([lane(1, 2_999_999n)]) });
   const i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
@@ -1134,6 +1159,71 @@ await check('the relay and the page name the same helper', async () => {
   const cfg = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2.js', import.meta.url), 'utf8').toLowerCase();
   assert.match(LIVE_ROUTE, /^0x[0-9a-f]{40}$/);
   assert.ok(cfg.includes(`liveroute: '${LIVE_ROUTE}'`));
+});
+
+// a buy from an NFT vault: ETH or TAC out, one call to the vault helper, everything to one address
+const NFT = [...BUY_NFTS][0], POOL = '0x' + '9a'.repeat(20), TAC = LIVE_TOKENS[2], BUYER = '0x' + 'b7'.repeat(20);
+const buyIntent = (w, { asset = 1, ids = [7n], data = {}, call = {}, ...over } = {}) => {
+  const amount = 10n ** 18n, bounty = 10n ** 15n, spend = amount - bounty, deadline = w.secs() + 7200n;
+  const d = buyData({ nft: NFT, pool: POOL, via: asset === 1 ? TAC_ETH : ZERO, minQuote: asset === 1 ? 5n : 0n, amount: asset === 1 ? 0n : spend, ids, minShares: 10n ** 18n, to: BUYER, deadline, ...data });
+  return { asset: '0x' + word(asset), amount: String(amount), bounty: String(bounty),
+    calls: [{ target: SEEDER, value: asset === 1 ? String(spend) : '0', token: asset === 1 ? ZERO : TAC, amount: asset === 1 ? '0' : String(spend), push: false, data: d, ...call }],
+    outTokens: [], minOuts: [], to: BUYER, refund: BUYER, deadline: String(deadline), nonce: '7', canceller: RELAY, ...over };
+};
+
+await check('it takes a vault buy in ETH or TAC, and nothing shaped otherwise', async () => {
+  const w = world(), take = (x) => parseIntent(x, { buys: true });
+  for (const asset of [1, 2]) assert.equal(take(buyIntent(w, { asset })).buy, true);
+  assert.equal(take(buyIntent(w, { ids: [] })).buy, true, 'vault shares alone');
+  assert.throws(() => parseIntent(buyIntent(w)), Refusal, 'switched off, it is not a swap');
+  const good = buyIntent(w);
+  for (const [name, bad] of [
+    ['DAI', { asset: 3 }], ['another collection', { data: { nft: OTHER } }], ['shares of the runner', { data: { shares: 1n } }], ['no floor in shares', { data: { minShares: 0n } }],
+    ['bought for another', { data: { to: OTHER } }], ['ends before the intent', { data: { deadline: w.secs() } }], ['too many', { ids: Array.from({ length: BUY_MOST + 1 }, (_, n) => BigInt(n)) }],
+    ['paid through another pool', { data: { via: OTHER } }], ['no floor on the first leg', { data: { minQuote: 0n } }], ['TAC named beside ETH', { data: { amount: 1n } }],
+    ['more than the exit', { call: { value: String(10n ** 18n) } }], ['a push', { call: { push: true } }], ['another target', { call: { target: OTHER } }],
+    ['bytes after the list', { call: { data: good.calls[0].data + word(1) } }], ['another function', { call: { data: '0xdeadbeef' + good.calls[0].data.slice(10) } }],
+    ['the rest to another', { refund: OTHER }], ['an output swept', { outTokens: [TAC], minOuts: ['1'] }],
+  ]) assert.throws(() => take(buyIntent(w, bad)), Refusal, name);
+  assert.throws(() => take(buyIntent(w, { asset: 2, data: { amount: 5n } })), Refusal, 'approves other than it spends');
+  assert.throws(() => take(buyIntent(w, { asset: 2, call: { token: DAI } })), Refusal, 'another token');
+});
+
+await check('the buy list is the shop\'s vaults, and the helper and pool are the shop\'s', async () => {
+  const core = readFileSync(new URL('../dapp/shop/vault-core.js', import.meta.url), 'utf8').toLowerCase();
+  assert.ok(core.includes(SEEDER) && core.includes(TAC_ETH));
+  const table = core.slice(core.indexOf('export const vaults'), core.indexOf('export const seeder'));
+  assert.equal([...table.matchAll(/vault: '0x/g)].length, BUY_NFTS.size, 'a vault added to the shop needs its collection here');
+});
+
+await check('it quotes a buy, runs it once its exit has landed, and returns one that cannot run', async () => {
+  const w = world(), d = w.desk();
+  w.weiPer[2] = 6n * 10n ** 14n;
+  const q = await d.quote(1, 'buy');
+  assert.equal(BigInt(q.bounty), (BUY_GAS + ANNOUNCE_GAS) * (2n * w.base + w.prio));
+  assert.equal(q.arrive, undefined);
+  await refuses(d.quote(3, 'buy'), 400);
+  await refuses(d.submit({ intent: buyIntent(w, { bounty: '1000' }) }, 'c'), 402);
+  const i = buyIntent(w), job = await d.submit({ intent: i }, 'c');
+  w.eth.set(job.escrow, BigInt(i.amount));
+  await d.pass();
+  assert.equal(w.sends.length, 1, d.jobs.get(job.escrow).why);
+  assert.equal(w.sends[0].to, CALLS); assert.equal(w.sends[0].data.slice(2, 10), SEL.execute); assert.equal(w.sends[0].sealed, true);
+  assert.equal(w.sends[0].gasCap, 1_300_000n);
+  const w2 = world(), d2 = w2.desk();
+  w2.reverts = 'execution reverted';
+  const j = buyIntent(w2), job2 = await d2.submit({ intent: j }, 'c');
+  w2.eth.set(job2.escrow, BigInt(j.amount));
+  await d2.pass();
+  assert.equal(w2.sends.length, 0);
+  w2.t += 7_400_000; await d2.pass();
+  assert.equal(w2.sends.length, 1); assert.equal(w2.sends[0].data.slice(2, 10), SEL.refund);
+});
+
+await check('STARFISH_MOVE_BUYS=0 takes no buy', async () => {
+  const w = world(), d = w.desk({ env: { STARFISH_MOVE_BUYS: '0' } });
+  await refuses(d.submit({ intent: buyIntent(w) }, 'c'), 400);
+  await refuses(d.quote(1, 'buy'), 400);
 });
 
 console.log(`${n} checks passed`);

@@ -1,11 +1,11 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=5b665346';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=015c5669';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=da91d9ff';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=30b6a216';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7563257c'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a4f72a16'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -502,7 +502,7 @@ async function publishName() {
   const root = S.root;
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=da91d9ff'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=43dc2af1'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -544,8 +544,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=c920faef'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=cec29368').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=220bc3ff'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d45a0cb5').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -871,7 +871,7 @@ function stableLine(n, v, f) {
 // Withdraw as: a stablecoin for DAI, plain ETH for wstETH (Uniswap's wstETH/WETH pool, unwrapped on the way out).
 // The wallet's route keys: 'eth' takes DAI to ETH, 'wsteth-eth' wstETH to ETH; `from` names the coin a thin pool leaves you with.
 const ETH_FROM_DAI = Object.freeze({ key: 'eth', symbol: 'ETH', decimals: 18, from: 'DAI' }), ETH_FROM_WSTETH = Object.freeze({ key: 'wsteth-eth', symbol: 'ETH', decimals: 18, from: 'wstETH' });
-// Withdraw as any other token (DAI, wstETH or ETH out): the relay runs the swap along whichever aggregator quotes best when the block has landed, through the
+// Withdraw as any other token (ETH, TAC, DAI or wstETH out): the relay runs the swap along whichever aggregator quotes best when the block has landed, through the
 // helper contract, held to a floor the wallet sets from Uniswap's quoter. Offered only where the helper is deployed (V2_CONTRACTS.liveRoute).
 const ANY_OUT = Object.freeze({
   usdc: Object.freeze({ key: 'usdc', symbol: 'USDC', decimals: 6, token: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' }),
@@ -880,7 +880,7 @@ const ANY_OUT = Object.freeze({
 });
 const anyOffered = () => !!V2_CONTRACTS.liveRoute && !!V2_CONTRACTS.calls;
 // (DAI's own stablecoins keep their direct route)
-const anyKeys = (id) => (!anyOffered() ? [] : id === 3 ? ['wbtc', 'other'] : id === 1 || id === 4 ? ['usdc', 'usdt', 'wbtc', 'other'] : []);
+const anyKeys = (id) => (!anyOffered() ? [] : id === 3 ? ['wbtc', 'other'] : id === 1 || id === 2 || id === 4 ? ['usdc', 'usdt', 'wbtc', 'other'] : []);
 /// The token picked to receive, or null. `token` is missing while "Another token" has no address that reads as one.
 const anyPick = () => (S.tab !== 'withdraw' || !anyKeys(S.asset.id).includes(S.outStable) ? null
   : S.outStable === 'other' ? S.anyToken || { key: 'other', symbol: 'token', decimals: 18 } : ANY_OUT[S.outStable]);
@@ -927,6 +927,16 @@ function anyChoose(address) {
   $('sfc-any-hits').hidden = true;
   anyRead(address);
 }
+// The relay's terms for a swap of coin `id`, kept half a minute for the figures shown while an amount is typed. The press reads them again.
+const anyKept = new Map();
+function anyTerms(lib, id) {
+  const had = anyKept.get(id);
+  if (had && Date.now() - had.at < 30_000) return had.terms;
+  const terms = lib.swapQuoteAny(id);
+  anyKept.set(id, { at: Date.now(), terms });
+  terms.catch(() => anyKept.delete(id));
+  return terms;
+}
 function priceAny() {
   clearTimeout(anyTimer);
   const p = anyPick(), n = typed(), key = anyKey(), id = S.asset.id;
@@ -935,7 +945,7 @@ function priceAny() {
     const q = { key, at: Date.now() };
     try {
       const [{ anyCheck }, lib] = await Promise.all([load(), psLib()]);
-      const terms = await lib.swapQuoteAny(id);
+      const terms = await anyTerms(lib, id);
       const spend = (n - n / 1000n) * 10n ** 10n - terms.bounty;
       if (spend <= 0n) q.small = terms.bounty;
       else Object.assign(q, await anyCheck(id, p.token, spend), { bounty: terms.bounty });
@@ -988,7 +998,10 @@ function outLine(n, v, a) {
 
 // Swaps to finish: a Withdraw as a stablecoin leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
-const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F', WSTETH_ADDR = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
+const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F', WSTETH_ADDR = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', TAC_ADDR = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
+// the coin a kept swap's escrow holds: its name, and its token (ETH has none)
+const KEPT_COIN = Object.freeze({ 1: ['ETH', '0x' + '00'.repeat(20)], 2: ['TAC', TAC_ADDR], 3: ['DAI', DAI_ADDR], 4: ['wstETH', WSTETH_ADDR] });
+const keptCoin = (asset) => KEPT_COIN[Number(BigInt(asset))] || KEPT_COIN[3];
 let swapsAt = 0, swapsBusy = false;
 function swapsFetch() {
   const w = S.root ? wallet() : null;
@@ -1002,7 +1015,17 @@ function swapsFetch() {
       let st = null;
       try { st = await w.intentStatus(r); } catch { /* unread: shown as waiting */ }
       if (st?.state === 'done') continue;
-      out.push({ escrow: r.escrow, note: r.note || 'Swap', live: !!r.live, sym: BigInt(r.intent.asset) === 4n ? 'wstETH' : BigInt(r.intent.asset) === 1n ? 'ETH' : 'DAI', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
+      // a swap the relay runs along a live route: it is asked how it stands, and given the swap again if it no longer holds it (nothing else would)
+      const live = !!r.live || String(r.intent.calls?.[0]?.target || '').toLowerCase() === String(V2_CONTRACTS.liveRoute || '-').toLowerCase();
+      let why = '';
+      if (live && st && st.state !== 'refundable') {
+        try {
+          const lib = await psLib(), got = await lib.swapAsk(r.escrow);
+          if (got === null && Date.now() / 1000 < Number(r.intent.deadline)) await lib.swapHand(r.intent);
+          else why = got?.why || '';
+        } catch { /* the relay is not answering: the row says what Ethereum says */ }
+      }
+      out.push({ escrow: r.escrow, note: r.note || 'Swap', live, why, sym: keptCoin(r.intent.asset)[0], dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
     }
     if (w !== wallet()) return;
     const rank = (x) => (x.state === 'refundable' ? 0 : x.state === 'ready' ? 1 : 2);
@@ -1092,7 +1115,7 @@ function renderSwaps() {
     const row = document.createElement('div'), what = document.createElement('span');
     what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : 'waiting for its block to land'}`;
     row.append(what);
-    if (r.live && r.state !== 'refundable') what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? 'the relay is swapping it' : r.state === 'short' ? 'the relay is returning it' : 'on its way. You can close the page'}`;
+    if (r.live && r.state !== 'refundable') what.textContent = `${r.note}, ${fmt(r.dai)} ${r.sym}: ${r.state === 'ready' ? r.why || 'the relay is swapping it' : r.state === 'short' ? 'the relay is returning it' : 'on its way. You can close the page'}`;
     if ((r.state === 'ready' && !r.live) || r.state === 'refundable') {
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.swap = r.escrow; b.dataset.act = r.state === 'ready' ? 'run' : 'refund';
@@ -1140,10 +1163,10 @@ async function runSwap(escrow, act) {
     if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
     say(act === 'refund' ? 'Confirm the refund in your wallet.' : 'Confirm the swap in your wallet.');
     const sent = () => say(act === 'refund' ? 'Refund sent. Waiting for Ethereum to confirm it…' : 'Swap sent. Waiting for Ethereum to confirm it…');
-    const r = act === 'refund' ? await w.refundIntent(row.intent, BigInt(row.intent.asset) === 4n ? WSTETH_ADDR : BigInt(row.intent.asset) === 1n ? '0x' + '00'.repeat(20) : DAI_ADDR, sent) : await w.executeIntent(row.intent, sent);
+    const r = act === 'refund' ? await w.refundIntent(row.intent, keptCoin(row.intent.asset)[1], sent) : await w.executeIntent(row.intent, sent);
     // done only once Ethereum has run it: a swap still out is read again from its escrow's balance
     if (r?.outcome === 'mined') await w.intentMark(escrow, 'done');
-    say(r?.outcome === 'mined' ? (act === 'refund' ? `Refunded. The ${BigInt(row.intent.asset) === 4n ? 'wstETH' : BigInt(row.intent.asset) === 1n ? 'ETH' : 'DAI'} went back to the address you named.` : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? `Refund sent. The ${BigInt(row.intent.asset) === 4n ? 'wstETH' : 'DAI'} goes back to the address you named once it confirms.` : 'Swap sent. Your coin arrives once it confirms.'));
+    say(r?.outcome === 'mined' ? (act === 'refund' ? `Refunded. The ${keptCoin(row.intent.asset)[0]} went back to the address you named.` : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? `Refund sent. The ${keptCoin(row.intent.asset)[0]} goes back to the address you named once it confirms.` : 'Swap sent. Your coin arrives once it confirms.'));
     swapsAt = 0;
   } catch (e) { say(plain(e), { bad: true }); }
   finally { if (w === wallet()) S.busy = false; paint(); }
@@ -1384,7 +1407,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=4898f363').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=5c607ed9').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1637,6 +1660,12 @@ async function psFind() {
   finally { psFinding = false; balances(); }
 }
 
+// the page's headline, for someone who followed a link about their Tornado Cash note
+function tornadoHead() {
+  const tag = document.querySelector('p.tag'), lede = document.querySelector('p.root');
+  if (tag) tag.replaceChildren(...['Your Tornado ETH, private.', 'And earning.'].flatMap((t, i) => { const e = document.createElement('span'); e.textContent = t; return i ? [' ', e] : [e]; }));
+  if (lede) lede.textContent = 'Move a Tornado Cash note into Starfish with no ETH for gas. Every block is proved with hash-based STARKs, and your private ETH earns from every spend on the chain.';
+}
 // TAC from Tacit V1 and a Tornado Cash note, two ways of paying: drawn by /starfish/wallet/move.js and tornado.js in the amount's place.
 let moveLoad = null, tornadoLoad = null;
 const moving = () => S.move && S.tab === 'deposit';
@@ -1647,12 +1676,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=cec29368')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d45a0cb5')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=c920faef')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=220bc3ff')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1695,7 +1724,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=29e66cee')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=e7177343')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -1956,7 +1985,7 @@ function confirmText(info) {
   if (info.kind === 'exit-and-call' && info.back && info.swap) return askYes(psConfirm(info, v), { ok: 'Swap' });
   if (info.kind === 'exit-and-call' && info.swap?.key === 'any') {
     const c = (raw) => tokenAmount(raw, info.swap.decimals), s = info.swap.symbol;
-    return askYes([`Withdraw ${v(info.amount)} and receive ${s}`, `Token contract: ${info.swap.token}`, `Paid to ${info.payTo}.`, `At least ${c(info.swap.floor)} ${s}; Uniswap quotes ${c(info.swap.quoted)} now.`, '',
+    return askYes([`Withdraw ${v(info.amount)} and receive ${s}`, `Token contract: ${info.swap.token}`, `Paid to ${info.payTo}.`, `At least ${c(info.swap.floor)} ${s}; ${info.asset === 'TAC' || String(info.swap.token).toLowerCase() === '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' ? 'the TAC pool and Uniswap quote' : 'Uniswap quotes'} ${c(info.swap.quoted)} now.`, '',
       'The relay runs the swap once the block has landed: you can close the page. If it has not run in 2 hours, your coin goes to that address instead.', 'This swap is public on Ethereum.', ...(info.codeNote ? ['', info.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Swap' });
   }
   if (info.kind === 'exit-and-call' && info.swap) {
@@ -1975,6 +2004,7 @@ function confirmText(info) {
   lines.push(`Fee: ${v(info.fee)}${part ? ` (${part} of the amount)` : ''}`);
   if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
   if (info.recipient) lines.push(info.name ? `To: ${info.name}\n${info.recipient}` : `To: ${info.recipient}`);
+  if (info.self) lines.push('', `This is your own private address. The ${info.asset} stays private and you pay the fee. To get it into your wallet, use Withdraw.`);
   if (info.note) lines.push('', info.note);
   return askYes([...lines, '', 'Continue?'].join('\n'));
 }
@@ -2365,7 +2395,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     S.move = true; S.asset = assetOf('tac');
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
-  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
+  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); tornadoHead(); }
   // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
   const want = V2_ASSETS.find((a) => a.key === String(asked.get('asset') || '').toLowerCase());
   if (want && !S.move) S.asset = want;

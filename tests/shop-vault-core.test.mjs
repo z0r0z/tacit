@@ -153,7 +153,99 @@ test('amounts to read: cut, never rounded up; and how a part of the whole is wri
 });
 
 test('the vault has an address of its own on the shop, for the collections that have one', () => {
-  assert.deepEqual(Object.keys(V.VAULTS), VAULT_KINDS); const kinds = ['all', 'zombi', 'habit'], v = { kind: 'habit', pane: 'vault', id: null, whole: false };
-  assert.equal(hashOf(v), '#habit/vault'); assert.deepEqual(routeOf('#habit/vault', kinds), { ...routeOf('#habit', kinds), pane: 'vault' }); assert.equal(routeOf('#zombi/vault', kinds).pane, 'items'); assert.equal(routeOf('#all/vault', kinds).pane, 'items');
+  assert.deepEqual(Object.keys(V.VAULTS), VAULT_KINDS); const kinds = ['all', 'face', 'habit'], v = { kind: 'habit', pane: 'vault', id: null, whole: false };
+  assert.equal(hashOf(v), '#habit/vault'); assert.deepEqual(routeOf('#habit/vault', kinds), { ...routeOf('#habit', kinds), pane: 'vault' }); assert.equal(routeOf('#face/vault', kinds).pane, 'items'); assert.equal(routeOf('#all/vault', kinds).pane, 'items');
+  const ask = (h) => routeOf(`#habit/vault/${h}`, kinds).ask;
+  for (const [h, x] of Object.entries({ add: ['eth', ''], 'add/eth/0.1': ['eth', '0.1'], 'add/tac': ['tac', ''], 'add/tac/500': ['tac', '500'], 'add/vhabit/2': ['token', '2'], 'add/nuns/10': ['nft', '10'], 'add/nfts': ['nft', ''], 'add/nuns/1.5': ['nft', ''], 'add/nuns/0': ['nft', ''], 'add/eth/-1': ['eth', ''], 'add/eth/0.0': ['eth', ''], 'add/tac/1e9': ['tac', ''], 'add/constructor/5': ['eth', ''], 'add/%3Cb%3E': ['eth', ''] })) assert.deepEqual(ask(h), { add: x[0], n: x[1] }, h);
+  for (const h of ['', 'nonsense', '10', 'bid/nuns/3']) { assert.equal(ask(h), undefined, h); assert.equal(routeOf(`#habit/vault/${h}`, kinds).pane, 'vault', h); } assert.equal(routeOf('#face/vault/add/nuns/3', kinds).ask, undefined);
   for (const { vault } of Object.values(V.VAULTS)) assert.match(vault, /^0x[0-9a-fA-F]{40}$/);
+});
+
+test('one Milady or one AEON is enough to open its pool; a cheap collection still needs more', () => {
+  const E = V.E18, S = { nft: '0x' + '1'.repeat(40), vault: { address: '0x' + '2'.repeat(40), supply: 0n, held: 0n }, pool: null }, me = { address: '0x' + '3'.repeat(40), tac: 10n ** 30n, allow: {}, nfts: {} };
+  for (const k of ['milady', 'aeon']) assert.ok(!V.planOpen(S, me, { ids: [1n], price: 1000n * E, deadline: 1n, name: V.VAULTS[k] }).error, k);
+  assert.match(V.planOpen(S, me, { ids: [1n], price: 1000n * E, deadline: 1n, name: V.VAULTS.habit }).error, /needs 2 nuns/);
+  const thin = { address: '0x' + '4'.repeat(40), supply: 1n, r0: E, r1: 200n * E, plain: true, fee: 10000n };
+  assert.equal(V.pickPool([thin]), null); assert.equal(V.pickPool([thin], [], V.VAULTS.milady.deep), thin);
+});
+
+test('the page of every vault has its own address, and the collection rail stays All', () => {
+  const kinds = ['all', ...VAULT_KINDS];
+  assert.equal(hashOf({ kind: 'all', pane: 'vaults' }), '#vaults');
+  assert.deepEqual(routeOf('#vaults', kinds), { kind: 'all', pane: 'vaults', id: null, whole: false });
+  assert.equal(routeOf('#zombi/vaults', kinds).pane, 'items');
+});
+
+test('every vault is read at once: its NFTs and the price of one at its pool, or none while it has no pool', async () => {
+  const word = (v) => BigInt(v).toString(16).padStart(64, '0'), list = (xs) => '0x' + word(32) + word(xs.length) + xs.map(word).join('');
+  const pool = V.VAULTS.habit.pool, E = 10n ** 18n;
+  const many = async (calls) => calls.map(({ to, data }) => {
+    const sel = data.slice(0, 10);
+    if (V.same(to, pool)) return '0x' + word(sel === '0x443cb4bc' ? 10n * E : sel === '0x5a76f25e' ? 1000n * E : sel === '0x18160ddd' ? E : sel === '0x5c5ac485' ? 1n : sel === '0x87e43840' ? 10n ** 40n : sel === '0xddca3f43' ? 10000n : 0n);
+    if (sel === '0x18160ddd') return '0x' + word(12n * E);
+    if (sel === '0xa285aed7') return '0x' + word(12n);
+    if (V.same(to, V.POOLS)) return list([]);
+    return '0x' + word(0n) + word(0n);
+  });
+  const got = await V.readVaults(many);
+  assert.deepEqual(Object.keys(got), VAULT_KINDS);
+  assert.equal(got.habit.held, 12); assert.equal(got.habit.price / E, 100n, '1,000 TAC against 10 shares: a hundred a nun');
+  assert.equal(got.milady.price, null);
+});
+
+test('the chart fills its width: each point is the last trade by then, and the last is the price now', () => {
+  const bars = [{ t: 1000, open: 3.5, close: 3.4, vol: 2, n: 1 }, { t: 1300, open: 3.4, close: 3.7, vol: 3, n: 2 }];
+  const p = V.linePoints(bars, 1000, 1600, null, 3.6, 7);
+  assert.deepEqual(p.map((b) => b.t), [1000, 1100, 1200, 1300, 1400, 1500, 1600]);
+  assert.deepEqual(p.map((b) => b.close), [3.5, 3.4, 3.4, 3.7, 3.7, 3.7, 3.6]);
+  assert.equal(p.reduce((s, b) => s + b.vol, 0), 5); assert.equal(p.reduce((s, b) => s + b.n, 0), 3);
+  assert.equal(V.linePoints(bars, 1200, 1600, 3.0, 3.6, 5)[0].close, 3.4, 'a trade before the window sets where it starts');
+  assert.deepEqual(V.linePoints([], 1000, 1600, null, 3.6), []);
+});
+
+test('a signature stands in for a token approval: the call that takes it asks for exactly what the approval would have', () => {
+  const sig = { v: 27, r: '0x' + '11'.repeat(32), s: '0x' + '22'.repeat(32) }, o = { slip: 10, deadline: 7n };
+  const S = live.done.find((x) => x.plan === 'planRemove').S, me = { ...rich, lp: S.pool.supply / 3n, allow: {} };
+  const signs = (plan) => { const c = plan.calls.filter((x) => x.permit); assert.equal(c.length, 1); return [c[0].permit, plan.calls.at(-1)]; };
+  for (const [plan, token, selector] of [
+    [V.planSellShares(start, { ...rich, allow: {} }, { amount: E, ...o }), start.vault.address, '0xac9650d8'],
+    [V.planBuyShares(start, { ...rich, allow: {} }, { amount: E, pay: 'tac', ...o }), V.TAC, '0xac9650d8'],
+    [V.planRemove(S, me, { lp: me.lp, side: 0, ...o }), S.pool.address, '0xc6e77512'],
+  ]) {
+    const [permit, last] = signs(plan), act = permit.use(last, sig, 7n);
+    assert.equal(permit.token.toLowerCase(), token.toLowerCase());
+    assert.equal(act.data.slice(0, 10), selector);
+    assert.ok(act.data.includes(sig.r.slice(2)) && act.data.includes(sig.s.slice(2)));
+    assert.equal(permit.spender, selector === '0xac9650d8' ? V.ZROUTER : V.SEEDER);
+    assert.equal(act.to, permit.spender);
+  }
+});
+
+test('the shelf quotes one out and one in only where the pool makes a fair price of it, as the vault page would', () => {
+  const S = { ...start, nft: start.nft }, p = S.pool, grow = (k) => ({ ...p, r0: p.r0 * k, r1: p.r1 * k, supply: p.supply * k }), o = { ids: [1n], slip: 0, deadline: 0n }, nobody = { shares: 0n, tac: 10n ** 30n, eth: 0n, lp: 0n, allow: {}, nfts: {} };
+  const deep = { ...S, pool: grow(1000n) }, q = V.oneFor(deep);
+  assert.equal(q.buy, V.planTake(deep, nobody, { ...o, pay: 'tac' }).tac); assert.equal(q.sell, V.planPut(deep, nobody, { ...o, sell: true }).tac);
+  assert.ok(q.buy > q.sell, 'taking one out costs more than putting one in brings');
+  assert.deepEqual(V.oneFor({ ...S, pool: null }), { buy: null, sell: null });
+  const thin = { ...S, pool: { ...p, r0: V.E18, r1: V.E18, supply: V.E18 } };
+  assert.equal(V.oneFor(thin).buy, null);
+  assert.deepEqual([routeOf('#habit/vault/sell/12', ['habit']).ask, routeOf('#habit/vault/buy', ['habit']).ask], [{ mode: 'sell', n: '12' }, { mode: 'buy', n: '' }]);
+});
+
+test('a buy from Starfish asks for what it must get, spends all it is sent, and is the call the relay takes', async () => {
+  const { parseIntent } = await import('../server/starfish-swap.mjs');
+  const S = { ...start, nft: V.VAULTS.habit.vault && '0xcbd7eee922ae52f536ac0589e0f8d768975e5649' };
+  const deadline = 1_900_000_000n, to = '0x' + 'b7'.repeat(20), bounty = 10n ** 15n;
+  for (const pay of ['eth', 'tac']) for (const what of ['nft', 'token']) {
+    const p = V.planStar(S, { what, pay, ids: what === 'nft' ? [5n] : [], amount: pay === 'eth' ? 10n ** 16n : 50n * E, slip: 50 });
+    assert.equal(p.error, undefined, `${pay} ${what}: ${p.error}`);
+    assert.ok(p.got >= p.least && p.least > 0n);
+    if (what === 'nft') assert.equal(p.least, V.costOf(S.vault, 1));
+    const wei = p.spend + 12n, calls = V.starCalls(S, p, { wei, to, deadline });
+    const intent = { asset: '0x' + (pay === 'eth' ? '1' : '2').padStart(64, '0'), amount: String(wei + bounty), bounty: String(bounty), outTokens: [], minOuts: [], to, refund: to, deadline: String(deadline), nonce: '1', canceller: V.ETH,
+      calls: calls.map((c) => ({ ...c, value: String(c.value), amount: String(c.amount) })) };
+    assert.equal(parseIntent(intent, { buys: true }).buy, true, `${pay} ${what}`);
+  }
+  assert.match(V.planStar(S, { ids: [1n, 2n, 3n, 4n] }).error, /up to 3/);
+  assert.match(V.planStar(S, { ids: [] }).error, /Pick/);
 });

@@ -51,6 +51,28 @@ export function logTicks(lo, hi, want = 4) {
   return out;
 }
 
+// A curve through the points ("x,y"), sampled: monotone between each pair (Fritsch and Carlson), so it never passes above or below the two prices it joins.
+export function smooth(points, steps = 16) {
+  const p = points.map((s) => s.split(',').map(Number)).filter((a, i, all) => !i || a[0] > all[i - 1][0]), n = p.length;
+  if (n < 3) return points;
+  const d = p.slice(1).map((b, i) => (b[1] - p[i][1]) / (b[0] - p[i][0]));
+  const m = p.map((_, i) => (!i ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2));
+  d.forEach((k, i) => {
+    if (!k) { m[i] = m[i + 1] = 0; return; }
+    const h = Math.hypot(m[i] / k, m[i + 1] / k);
+    if (h > 3) { m[i] *= 3 / h; m[i + 1] *= 3 / h; }
+  });
+  const out = [points[0]];
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = p[i], [x1, y1] = p[i + 1], w = x1 - x0;
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps, u = 1 - t;
+      out.push(`${x0 + w * t},${u * u * (1 + 2 * t) * y0 + u * u * t * w * m[i] + t * t * (3 - 2 * t) * y1 - t * t * u * w * m[i + 1]}`);
+    }
+  }
+  return out;
+}
+
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const p2 = (n) => String(n).padStart(2, '0');
 export const fmtTime = (t, withDay) => { const d = new Date(t * 1000); return withDay ? `${d.getUTCDate()} ${MON[d.getUTCMonth()]}` : `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`; };
@@ -135,12 +157,13 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
         }
       } else if (s.bars.length) {
         const pts = s.bars.map((b) => `${X(b.t) + (period / (t1 - t0 || 1)) * pw / 2},${Y(b.close)}`);
+        const drawn = s.smooth ? smooth(pts) : pts;
         if (s.area) {
           const half = (period / (t1 - t0 || 1)) * pw / 2, base = H - m.b;
           if (vmax > 0) for (const b of s.bars) if (b.vol > 0) { const vh = Math.max(1, (b.vol / vmax) * volH); plot.append(el('rect', { x: X(b.t) + half - bw / 2, y: base - vh, width: bw, height: vh, class: 'vol line-vol' })); }
-          plot.append(el('polygon', { points: `${pts[0].split(',')[0]},${base} ${pts.join(' ')} ${pts.at(-1).split(',')[0]},${base}`, class: 'area', style: `fill:${s.color}` }));
+          plot.append(el('polygon', { points: `${pts[0].split(',')[0]},${base} ${drawn.join(' ')} ${pts.at(-1).split(',')[0]},${base}`, class: 'area', style: `fill:${s.color}` }));
         }
-        plot.append(el('polyline', { points: pts.join(' '), class: 'line', style: `stroke:${s.color}` }));
+        plot.append(el('polyline', { points: drawn.join(' '), class: 'line', style: `stroke:${s.color}` }));
         if (s.area) {
           const [lx, ly] = pts.at(-1).split(',');
           if (atEnd) marks.push(el('circle', { cx: lx, cy: ly, r: 8, class: 'halo', style: `fill:${s.color}` }), el('circle', { cx: lx, cy: ly, r: 3.5, class: 'lastdot', style: `fill:${s.color}` }));

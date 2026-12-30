@@ -34,6 +34,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ok -', m); } else { fail+
 const browser = await chromium.launch({ headless: true });
 for (const [tag, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   const ctx = await browser.newContext({ viewport });
+  await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   await openCard(ctx);
   const page = await ctx.newPage();
