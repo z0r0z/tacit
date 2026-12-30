@@ -108,7 +108,7 @@
      so iOS Safari's stale-modulepreload cache flushes on every change. -->
 <link rel="modulepreload" href="./vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="./prf-wallet.js">
-<link rel="modulepreload" href="./tacit.js?cb=d93709d3">
+<link rel="modulepreload" href="./tacit.js?cb=14a412b3">
 <link rel="modulepreload" href="./bulletproofs-plus.js">
 <link rel="modulepreload" href="./amm-bjj.js">
 <link rel="modulepreload" href="./amm-sigma.js">
@@ -11790,6 +11790,21 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   </div>
 </div>
 
+<div id="chat-gate-modal" class="pass-modal" role="dialog" aria-modal="true" aria-labelledby="cgate-title" style="display:none;">
+  <div class="pass-card" style="max-width:420px;">
+    <div class="pass-title" id="cgate-title">tacit chat</div>
+    <div class="pass-reason">
+      prove this wallet holds ≥ 1 TAC on Bitcoin, to let one Ethereum account post in chat. your balance is not revealed. tacit's server will know that this Bitcoin key and that account go together.
+    </div>
+    <div class="pass-reason" style="margin-top:12px;">the account: <b id="cgate-who" style="overflow-wrap:anywhere;"></b><br>if that is not yours, close this window.</div>
+    <div id="cgate-status" style="margin:16px 0;font-family:var(--mono);font-size:13px;min-height:40px;"></div>
+    <div class="pass-actions">
+      <button type="button" id="cgate-close-btn">close</button>
+      <button type="button" id="cgate-verify-btn" class="primary" style="display:none;">prove</button>
+    </div>
+  </div>
+</div>
+
 <!-- tETH Bridge Modal -->
 <div id="bridge-modal" class="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="bridge-title" style="display:none;">
   <div class="welcome-card">
@@ -11871,7 +11886,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   </div>
 </div>
 
-<script type="module" src="./tacit.js?cb=d93709d3"></script>
+<script type="module" src="./tacit.js?cb=14a412b3"></script>
 
 <!-- Service worker registration moved into tacit.js (the dapp's CSP forbids
      inline scripts; only 'self' module scripts are allowed). See sw.js for

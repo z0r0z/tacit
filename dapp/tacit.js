@@ -48753,6 +48753,65 @@ function _consumeTabUrlHash() {
     }
   }
 }
+// Chat's Bitcoin TAC proof (#chatgate=0x…): the same proof as above, of 1 TAC, signed over the Ethereum account it unlocks (dapp/chat/message.js).
+let _chatGateConsumed = false;
+function _consumeChatGateUrlHash() {
+  const m = /^#chatgate=(0x[0-9a-fA-F]{40})$/.exec(location.hash || '');
+  if (!m || _chatGateConsumed) return;
+  _chatGateConsumed = true;
+  history.replaceState(null, '', location.pathname + location.search);
+  _showChatGateModal(m[1].toLowerCase());
+}
+async function _showChatGateModal(account) {
+  const modal = document.getElementById('chat-gate-modal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const statusEl = document.getElementById('cgate-status');
+  const btnEl = document.getElementById('cgate-verify-btn');
+  document.getElementById('cgate-who').textContent = account;
+  document.getElementById('cgate-close-btn').onclick = () => { modal.style.display = 'none'; _chatGateConsumed = false; };
+  btnEl.style.display = 'none';
+  statusEl.style.color = '';
+  statusEl.textContent = 'Unlocking wallet…';
+  try { await ensurePrivkey(); }
+  catch (e) {
+    statusEl.textContent = isUnlockCancelled(e) ? 'Wallet unlock cancelled.' : 'Could not unlock wallet: ' + (e?.message || 'unknown');
+    return;
+  }
+  statusEl.textContent = 'Scanning holdings for TAC…';
+  try { await scanHoldings(true); }
+  catch (e) { statusEl.textContent = 'Holdings scan failed: ' + (e?.message || 'unknown'); return; }
+  const picks = _ammCerPickTacUtxosForProof();
+  if (!picks) { statusEl.textContent = 'This wallet holds less than 1 TAC on Bitcoin.'; return; }
+  statusEl.textContent = 'Ready.';
+  btnEl.style.display = 'inline-block';
+  btnEl.disabled = false;
+  btnEl.onclick = async () => {
+    btnEl.disabled = true;
+    statusEl.textContent = 'Building zero-knowledge proof…';
+    try {
+      const domain = new TextEncoder().encode('tacit-chat-gate-v1');
+      const envelopeBytes = _buildCeremonyEligibilityEnvelope({
+        tacUtxos: picks, holderPubBytes: wallet.pub, holderPrivBytes: wallet.priv,
+        expiryHeight: (await getTip()) + CER_ELIGIBILITY_EXPIRY_BLOCKS,
+        scopeId: sha256(domain), sigDomain: concatBytes(domain, new TextEncoder().encode(account)),
+      });
+      statusEl.textContent = 'Checking the proof… this can take a little while.';
+      const resp = await fetch(`${WORKER_BASE}/chat/link`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account, envelope_hex: bytesToHex(envelopeBytes) }),
+      });
+      const data = await resp.json();
+      if (!data.ok) throw new Error(data.error || 'verification failed');
+      statusEl.textContent = 'Done. You can post in chat.';
+      statusEl.style.color = 'var(--green-positive)';
+      btnEl.style.display = 'none';
+    } catch (e) {
+      statusEl.textContent = 'Verification failed: ' + (e?.message || 'unknown');
+      btnEl.disabled = false;
+    }
+  };
+}
 let _gateConsumed = false;
 function _consumeGateUrlHash() {
   const h = location.hash || '';
@@ -48860,6 +48919,7 @@ window.addEventListener('hashchange', () => {
   const h = location.hash || '';
   if (h.startsWith('#claim=')) _consumeClaimUrlHash();
   else if (h.startsWith('#gate=')) _consumeGateUrlHash();
+  else if (h.startsWith('#chatgate=')) _consumeChatGateUrlHash();
   else if (h.startsWith('#tab=')) {
     _tabHashLastConsumed = null;
     _consumeTabUrlHash();
@@ -63287,6 +63347,7 @@ async function init() {
   await autoImportShareLink();
   _consumeClaimUrlHash();
   _consumeGateUrlHash();
+  _consumeChatGateUrlHash();
   _consumeTabUrlHash();
   if (/^#tab=govern\b/.test(location.hash || '')) {
     try { renderGovernTab(wallet, governanceApi()); } catch (e) { console.error('govern tab', e); }

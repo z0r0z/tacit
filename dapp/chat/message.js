@@ -3,6 +3,9 @@ export const CHAT_LIMIT = 1000;
 export const CHAT_IMAGE_MAX = 1000000;          // bytes of one image
 export const CHAT_SESSION_MS = 7 * 86400000;    // how long one wallet signature lets this browser post
 export const CHAT_REACTIONS_MAX = 12;           // different emoji on one post
+export const CHAT_MIN_TAC_BASE_UNITS = 100000000n; // 1 TAC (8 decimals): posting takes this much TAC, or an NFT from the shop
+// A Bitcoin TAC proof made for chat is signed over this and the Ethereum account it unlocks, so it unlocks no other (tacit.js builds it).
+export const CHAT_GATE_DOMAIN = 'tacit-chat-gate-v1';
 export const CHAT_MODERATOR = '0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20'; // ross.wei
 
 const clean = (text) => !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c]/u.test(text.replaceAll('\n', ''));

@@ -131,6 +131,7 @@ const OUT = [
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
   ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
+  ['chat', 'Tacit chat', '/chat/'],
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];
 export function barHtml(key) {
@@ -141,7 +142,7 @@ export function barHtml(key) {
   <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>
 </nav>`;
 }
-const PHONE_FOOT_LINKS = new Set(['github', 'x', 'discord', 'llama']);
+const PHONE_FOOT_LINKS = new Set(['github', 'x', 'chat', 'discord', 'llama']);
 export function footHtml(label = 'tacit.finance · mainnet', id = '') {
   const links = OUT.map(([k, name, href, word]) => `<a${word ? ' class="fw"' : ''}${PHONE_FOOT_LINKS.has(k) ? ' data-foot-mobile' : ''} href="${href}" title="${name}" aria-label="${name}"${href.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${svg(k)}${word ? `<span>${word}</span>` : ''}</a>`).join('\n    ');
   return `<footer class="sf">

@@ -1,9 +1,11 @@
 // One public room on the same single-process API as the order board. Every change is made under one lock. A wallet signs once to let a
 // browser key post for it (dapp/chat/message.js sessionMessage); each post, reaction and delete is signed by that key. Signatures and IPs
-// are not stored. Pictures are kept apart from the room, by the hash of their bytes, and go when no post shows them.
+// are not stored. Reading is open to all; posting and reacting take a holding (`eligible`). Pictures are kept apart from the room, by the hash of their bytes, and go when no post shows them.
 import { CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_REACTIONS_MAX, CHAT_SESSION_MS, actionMessage, modMessage, sessionMessage, validEmoji, validPost } from '../../dapp/chat/message.js';
 
-const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:';
+const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:', LINK = 'chat:link:', LINK_OF = 'chat:linkof:';
+const LINK_DAYS = 30;
+export const NOT_HOLDING = 'Posting takes 1 TAC or an NFT from the shop.';
 const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 100;
 const isAddr = (a) => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a);
 
@@ -18,9 +20,11 @@ export function imageType(b) {
   return null;
 }
 
-// deps: recover(message, sig) -> address; limit(env, ip, bucket, burst, refillMs); lock(key, fn); read(req, max); json(body, status, headers); sha256hex(bytes)
-export function makeChat({ recover, limit, lock, read, json, sha256hex }) {
+// deps: recover(message, sig) -> address; limit(env, ip, bucket, burst, refillMs); lock(key, fn); read(req, max); json(body, status, headers); sha256hex(bytes);
+// eligible(env, account, link) -> true | false | null (could not be read); verifyLink(env, envelopeHex, account) -> { ok, pub, outpoints } | { ok: false, status, reason }
+export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible, verifyLink }) {
   const signer = (message, sig) => { try { return recover(message, String(sig)); } catch { return null; } };
+  const known = new Map();     // account -> { t, ok }: a holding is read again after ten minutes, a lack of one after twenty seconds
 
   return async function handleChat(req, env, url, cors) {
     const headers = { ...cors, 'Cache-Control': 'no-store' };
@@ -50,6 +54,49 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex }) {
       const held = new Set(room.posts.map((p) => p.img?.id));
       for (const p of gone) if (p.img && !held.has(p.img.id)) await kv.delete(IMG + p.img.id);
     };
+
+    // may this account post? The moderator always may.
+    const holds = async (account) => {
+      if (account === moderator) return true;
+      const hit = known.get(account);
+      if (hit && Date.now() - hit.t < (hit.ok ? 600000 : 20000)) return hit.ok;
+      const link = JSON.parse((await kv.get(LINK + account)) || 'null');
+      const ok = await (typeof env.CHAT_ELIGIBLE === 'function' ? env.CHAT_ELIGIBLE : eligible)(env, account, link);
+      if (ok !== null) {
+        if (known.size > 5000) known.clear();
+        known.set(account, { t: Date.now(), ok });
+      }
+      return ok;
+    };
+
+    if (reading && url.pathname === '/chat/eligible') {
+      const account = String(url.searchParams.get('account') || '').toLowerCase();
+      if (!isAddr(account)) return fail('Invalid request.');
+      const limited = slow('chat-gate', 10, 3000);
+      if (limited) return limited;
+      return json({ eligible: await holds(account) }, 200, headers);
+    }
+    // TAC held on Bitcoin: a proof made for this account. One Bitcoin key unlocks one account at a time.
+    if (!reading && url.pathname === '/chat/link') {
+      const limited = slow('chat-link', 4, 15000);
+      if (limited) return limited;
+      const raw = await read(req, 16384);
+      let body;
+      try { body = JSON.parse(raw); } catch { return fail('Invalid JSON.'); }
+      const { account, envelope_hex: envelope } = body || {};
+      if (!isAddr(account) || typeof envelope !== 'string' || !/^([0-9a-f]{2}){100,}$/.test(envelope)) return fail('Invalid request.');
+      const proof = await verifyLink(env, envelope, account);
+      if (!proof.ok) return fail(proof.reason, proof.status);
+      return lock(KEY, async () => {
+        const ttl = { expirationTtl: LINK_DAYS * DAY };
+        const before = await kv.get(LINK_OF + proof.pub);
+        if (before && before !== account) { await kv.delete(LINK + before); known.delete(before); }
+        await kv.put(LINK_OF + proof.pub, account, ttl);
+        await kv.put(LINK + account, JSON.stringify({ pub: proof.pub, outpoints: proof.outpoints }), ttl);
+        known.delete(account);
+        return json({ ok: true }, 200, headers);
+      });
+    }
 
     if (reading && url.pathname.startsWith('/chat/img/')) {
       const id = url.pathname.slice('/chat/img/'.length);
@@ -132,6 +179,11 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex }) {
     if (type === 'post') {
       const busy = slow('chat-post', 6, 5000) || (picture && slow('chat-upload', 4, 20000));
       if (busy) return busy;
+    }
+    if (type !== 'delete') {
+      const ok = await holds(account);
+      if (ok === null) return fail('Your holdings could not be read just now. Try again.', 503);
+      if (!ok) return fail(NOT_HOLDING, 403);
     }
 
     return lock(KEY, async () => {

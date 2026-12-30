@@ -1,5 +1,5 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
-import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, sessionMessage, validPost } from '/chat/message.js?cb=905d1c1e';
+import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, sessionMessage, validPost } from '/chat/message.js?cb=d09a80b3';
 import { richText } from '/chat/text.js?cb=d47dc949';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=a0a9f4b7';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=5c01b5fc';
@@ -13,7 +13,7 @@ let busy = false, version = '', timer, poll, posts = [], blocked = [], replyTo =
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* a convenience */ } } };
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
-  busy: () => busy, say, onChange: () => { say(); compose(); draw(true); },
+  busy: () => busy, say, onChange: () => { say(); compose(); draw(true); gate(); },
 });
 const me = () => (W.account ? W.account.toLowerCase() : null);
 const isMod = () => me() === CHAT_MODERATOR;
@@ -25,6 +25,24 @@ const button = (className, label, onclick, title) => {
   if (title) { b.title = title; b.setAttribute('aria-label', title); }
   return b;
 };
+
+// posting takes a holding: say so before anything is typed or signed
+let gated = null;
+async function gate(again = false) {
+  const account = me();
+  if (!again && gated === account) return;
+  gated = account;
+  $('gate').hidden = true;
+  if (!account) return;
+  try {
+    const data = await (await fetch(API + '/eligible?account=' + account, { signal: AbortSignal.timeout(20000) })).json();
+    if (me() !== account) return;
+    $('gate').hidden = data.eligible !== false;
+    $('prove-btc').href = '/classic.html#chatgate=' + account;
+  } catch { /* the post itself is checked, and says so */ }
+}
+// back from buying, or from proving in the other tab
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
 function say(message = '', bad = false) {
   $('say').textContent = message;

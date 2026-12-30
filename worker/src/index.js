@@ -160,6 +160,7 @@ import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { makeChat } from './chat.js';
+import { CHAT_GATE_DOMAIN, CHAT_MIN_TAC_BASE_UNITS } from '../../dapp/chat/message.js';
 import { cardMeta } from './nft-meta.js';
 import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
@@ -4899,7 +4900,33 @@ let _chat = null;
 const handleChat = (req, env, url, cors) => (_chat ||= makeChat({
   recover: eip191Recover, limit: pollRateLimit, lock: withKvKeyLock, read: _readCapped, json: jsonResponse,
   sha256hex: async (bytes) => bytesToHex(sha256(bytes)),
+  eligible: chatEligible, verifyLink: verifyChatGateProof,
 }))(req, env, url, cors);
+
+// Who may post in chat: 1 TAC on Ethereum (the wallet, or its Precision farm stake), an NFT from any of the shop's collections (names and
+// vanity addresses among them), or a proof of 1 TAC on Bitcoin whose notes are still unspent. -> true | false | null (something could not be
+// read and nothing else qualified).
+async function chatEligible(env, account, link) {
+  let unread = false;
+  const collections = [...pfpSets().map((s) => s.address), '0x0000000000696760e15f265e828db644a0c242eb', '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6', '0x000000000000b361194cfe6312ee3210d53c15aa'];
+  const nfts = await Promise.all(collections.map(async (to) => {
+    try { return BigInt(await nftRpcAny(env, 'eth_call', [{ to, data: '0x70a08231' + account.slice(2).padStart(64, '0') }, 'latest'])) > 0n; }
+    catch { unread = true; return false; }
+  }));
+  if (nfts.includes(true)) return true;
+  const tac = await _getGovernance().publicTacHolding(env, CER_ELIGIBILITY_NETWORK, account, CHAT_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
+  if (tac.ok) return true;
+  if (tac.status !== 403) unread = true;
+  if (link?.outpoints?.length) {
+    try {
+      const tip = await fetchTipHeight(env, CER_ELIGIBILITY_NETWORK);
+      const probes = await Promise.all(link.outpoints.map((o) => chainOutspendProbe(env, CER_ELIGIBILITY_NETWORK, o.txid, o.vout, tip)));
+      if (probes.some((p) => !p)) unread = true;
+      else if (!probes.some((p) => p.spent)) return true;
+    } catch { unread = true; }
+  }
+  return unread ? null : false;
+}
 
 // Normies are not in the holdings index: their owners are read from the contract (ids 0 to 9999 in batches, one read for everyone, kept ten minutes),
 // and the card a picture names is checked on its own.
@@ -12789,16 +12816,25 @@ async function verifyCeremonyEligibilityProof(env, envelopeBytes, expectedContri
   return { ok: true };
 }
 
-async function verifyDiscordGateProof(env, envelopeBytes) {
+const verifyDiscordGateProof = (env, envelopeBytes) => verifyTacGateProof(env, envelopeBytes, {
+  domain: DISCORD_GATE_SIG_DOMAIN, scopeId: DISCORD_GATE_SCOPE_ID, min: DISCORD_MIN_TAC_BASE_UNITS });
+// Chat's proof is signed over its own domain and the Ethereum account it unlocks, so it unlocks no other account and no other gate.
+async function verifyChatGateProof(env, envelopeHex, account) {
+  const domain = new TextEncoder().encode(CHAT_GATE_DOMAIN);
+  const r = await verifyTacGateProof(env, hexToBytes(envelopeHex), { domain: concatBytes(domain, new TextEncoder().encode(account)), scopeId: sha256(domain), min: CHAT_MIN_TAC_BASE_UNITS });
+  return r.ok ? { ok: true, pub: r.holderPubkeyHex, outpoints: r.outpoints } : { ...r, reason: r.reason.replace(/^discord_gate/, 'chat_gate') };
+}
+
+async function verifyTacGateProof(env, envelopeBytes, gate) {
   const dec = decodeCeremonyEligibilityEnvelope(envelopeBytes);
   if (!dec.ok) return { ok: false, status: 400, reason: `discord_gate: ${dec.reason}` };
 
-  const sigMsg = sha256(concatBytes(DISCORD_GATE_SIG_DOMAIN, dec.preceding));
+  const sigMsg = sha256(concatBytes(gate.domain, dec.preceding));
   if (!verifySchnorr(dec.holderSig, sigMsg, dec.holderPubkey.slice(1))) {
     return { ok: false, status: 403, reason: 'discord_gate: invalid holder_sig' };
   }
 
-  if (bytesToHex(dec.scopeId) !== bytesToHex(DISCORD_GATE_SCOPE_ID)) {
+  if (bytesToHex(dec.scopeId) !== bytesToHex(gate.scopeId)) {
     return { ok: false, status: 403, reason: 'discord_gate: scope_id mismatch' };
   }
 
@@ -12865,8 +12901,8 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
   }
   let X = 0n;
   for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
-  if (X !== DISCORD_MIN_TAC_BASE_UNITS) {
-    return { ok: false, status: 403, reason: `discord_gate: threshold ${X} != required ${DISCORD_MIN_TAC_BASE_UNITS}` };
+  if (X !== gate.min) {
+    return { ok: false, status: 403, reason: `discord_gate: threshold ${X} != required ${gate.min}` };
   }
   const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
   if (dec.attestation.length !== 11 + proofLen) {
@@ -12879,7 +12915,7 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
   catch (e) { return { ok: false, status: 500, reason: `discord_gate: bulletproof verify threw: ${e.message || 'unknown'}` }; }
   if (!verified) return { ok: false, status: 403, reason: 'discord_gate: bulletproof verify failed' };
 
-  return { ok: true, holderPubkeyHex: bytesToHex(dec.holderPubkey) };
+  return { ok: true, holderPubkeyHex: bytesToHex(dec.holderPubkey), outpoints: dec.outpoints.map((o) => ({ txid: o.txid, vout: o.vout })) };
 }
 
 async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {

@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
-import worker from '../worker/src/index.js';
-import { actionMessage, modMessage, sessionMessage, CHAT_LIMIT, CHAT_IMAGE_MAX, CHAT_SESSION_MS } from '../dapp/chat/message.js';
+import worker, { CANONICAL_TAC_ASSET_ID_HEX } from '../worker/src/index.js';
+import { bpRangeAggProve } from './bulletproofs.mjs';
+import { signSchnorr } from './composition.mjs';
+import { actionMessage, modMessage, sessionMessage, CHAT_GATE_DOMAIN, CHAT_LIMIT, CHAT_IMAGE_MAX, CHAT_SESSION_MS } from '../dapp/chat/message.js';
 
 const db = new Map();
+// who holds what is read from the chain in production; here it is a list
+const holders = { has: () => true };
 const env = {
+  CHAT_ELIGIBLE: async (_env, account) => holders.has(account),
   REGISTRY_KV: {
     async get(k) { return db.get(k); },
     async delete(k) { db.delete(k); },
@@ -132,7 +137,36 @@ assert.equal((await read()).posts.length, 100);
 db.set('chat:public:v1', JSON.stringify([{ ...old[0], at: Date.now() - 86400001 }, old[1]]));
 assert.deepEqual((await read()).posts, [old[1]]);
 
+// posting and reacting take a holding; deleting one's own post does not, and the moderator needs none
+const dan = await user(4n);
+holders.has = (a) => a !== dan.account;
+assert.equal(await post(dan, 'let me in'), 403);
+assert.equal(await react(dan, (await read()).posts[0].at, '🔥', true), 403);
+assert.equal(await status(await action(dan, 'delete', { id: 1 })), 200);
+assert.deepEqual(await read('/eligible?account=' + dan.account), { eligible: false });
+holders.has = () => null;
+assert.equal(await post(await user(5n), 'unread'), 503);
+assert.equal(await post(await user(9n), 'mod'), 201);
+// a Bitcoin proof is signed for one account: unsigned or made-up bytes are refused before anything is read
+assert.equal((await send({ account: dan.account, envelope_hex: '00'.repeat(120) }, '/link')).status, 400);
+assert.equal((await send({ account: dan.account, envelope_hex: 'zz' }, '/link')).status, 400);
+
+// the proof the classic app builds, signed for `account` (the wire format of tacit.js _buildCeremonyEligibilityEnvelope)
+{
+  const le = (n, len) => Buffer.from(Array.from({ length: len }, (_, i) => Number((BigInt(n) >> BigInt(8 * i)) & 0xffn)));
+  const priv = Buffer.alloc(32, 7), pub = Buffer.from(secp.getPublicKey(priv, true));
+  const { proof } = bpRangeAggProve([0n], [5n]);
+  const attestation = Buffer.concat([Buffer.from([0]), le(100000000n, 8), le(proof.length, 2), Buffer.from(proof)]);
+  const body = Buffer.concat([createHash('sha256').update(CHAT_GATE_DOMAIN).digest(), Buffer.from(CANONICAL_TAC_ASSET_ID_HEX, 'hex'), le(0xffffffffn, 4), Buffer.from([1]),
+    Buffer.alloc(32, 1), le(0, 4), le(attestation.length, 2), attestation, pub]);
+  const signedFor = createHash('sha256').update(Buffer.concat([Buffer.from(CHAT_GATE_DOMAIN + dan.account), body])).digest();
+  const envelope = Buffer.concat([body, Buffer.from(signSchnorr(signedFor, priv))]).toString('hex');
+  const link = async (account) => (await (await send({ account, envelope_hex: envelope }, '/link')).json()).error;
+  assert.match(await link(carol.account), /invalid holder_sig/);
+  assert.doesNotMatch(await link(dan.account), /holder_sig|scope_id|threshold/);   // past the signature: the notes are read next, and this one is made up
+}
+
 const limited = () => call('', { method: 'POST', body: '{}', headers: { 'CF-Connecting-IP': '192.0.2.1' } });
 for (let i = 0; i < 30; i++) assert.equal((await limited()).status, 400);
 assert.equal((await limited()).status, 429);
-console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits and expiry passed');
+console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
