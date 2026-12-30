@@ -1033,7 +1033,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const mine = W.account && Array.isArray(C.mine) ? C.mine.length : null;
     const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${!c ? '' : ` <small>${Number(c).toLocaleString('en-US')}</small>`}</button>`;
     const panes = part('cnav').querySelector('.panes');
-    if (put(panes, tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + (VAULT_KINDS.includes(C.kind) ? tab('vault', 'Vault', null) : C.kind === 'all' ? tab('vaults', 'Vaults', VAULT_KINDS.length) : '') + tab('yours', 'Your NFTs', mine)) && panes.scrollWidth > panes.clientWidth) { const a = panes.querySelector('[aria-selected="true"]')?.getBoundingClientRect(), b = panes.getBoundingClientRect(); if (a && (a.left < b.left || a.right > b.right)) panes.scrollLeft += a.right > b.right ? a.right - b.right : a.left - b.left; }
+    if (put(panes, tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + (VAULT_KINDS.includes(C.kind) ? tab('vault', 'Vault', null) : C.kind === 'all' ? tab('vaults', 'Vaults', VAULT_KINDS.length) : '') + tab('yours', 'Your NFTs', mine)) && panes.scrollWidth > panes.clientWidth) { const a = panes.querySelector('[aria-selected="true"]')?.getBoundingClientRect(), b = panes.getBoundingClientRect(); if (a && (a.left < b.left || a.right > b.right - 26)) panes.scrollLeft += a.left < b.left ? a.left - b.left : a.right - b.right + 26; }
     const sw = $('#cpriv'); if (sw) { if (sw.checked !== C.priv) sw.checked = C.priv; sw.closest('.privsw').hidden = C.pane === 'vault' || C.pane === 'vaults'; }       // (nothing on the vault view is paid from a shielded balance)
     receipts.place();
     const tools = part('ctools'), k = picked(), b = $('#cfbtn');
@@ -2547,7 +2547,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     let worth = 0, priced = 0, offered = 0;
     for (const m of rows) { const f = floors(kindOf(m.collection, m.tokenId)), v = f.tac ? one(f.tac, false) : one(f.eth, true); if (v !== null) { worth += v; priced++; } if (offersOfCard(m.collection, m.tokenId).length) offered++; }
     const cell = (l, b, s) => `<div><dt>${l}</dt><dd>${b}</dd><dd class="s">${s || '&nbsp;'}</dd></div>`, on = rows.filter((m) => myListing(m)).length;
-    return `<dl class="mk-stats">${cell('Held', rows.length, C.kind === 'all' ? '' : esc(kindName(C.kind)))}${cell('On sale', on, on < rows.length ? `${rows.length - on} not listed` : '')}${cell('At the floor', priced ? esc(usdText(worth)) : '–', priced && priced < rows.length ? `${priced} of them have one` : '')}${cell('With an offer', C.bids ? offered : '–', '')}</dl>`;
+    return `<dl class="mk-stats">${cell('Held', rows.length, C.kind === 'all' ? '' : esc(kindName(C.kind)))}${cell('On sale', on, on < rows.length ? `${rows.length - on} not listed` : '')}${cell('At the floor', priced ? esc(usdText(worth)) : '–', priced && priced < rows.length ? `${priced} of them have one` : '')}${offered ? cell('With an offer', offered, '') : ''}</dl>`;
   }
   function renderMine() {
     if (hold(renderMine)) return;
