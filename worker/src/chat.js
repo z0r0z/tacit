@@ -274,7 +274,7 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
         if (!kind) return fail('Only PNG, JPEG, GIF or WebP pictures.');
         const size = imageSize(bytes, kind);
         if (!size || !size[0] || !size[1] || size[0] > PICTURE_SIDE || size[1] > PICTURE_SIDE) return fail('That picture could not be read, or is too large in pixels.');
-        picture = { id: await sha256hex(bytes), type: kind };
+        picture = { id: await sha256hex(bytes), type: kind, w: size[0], h: size[1] };   // the size lets a page hold its place
       }
       if (!validPost(text, !!picture) || !(reply === null || Number.isSafeInteger(reply))) return fail('Invalid post.');
     } else if (!Number.isSafeInteger(id) || (type === 'react' && (!validEmoji(emoji) || typeof on !== 'boolean'))) return fail('Invalid request.');

@@ -477,12 +477,12 @@ const near = new IntersectionObserver((entries) => {
     near.unobserve(x.target);
     cards().then((m) => { x.target.replaceChildren(m.card(x.target.embed, grown)); grown(); }, () => near.observe(x.target));
   }
-}, { rootMargin: '300px' });
+}, { root: log, rootMargin: '1500px 0px' });
 function preview(at, e) {
   const key = at + ':' + e.type + ':' + (e.kind || '') + ':' + (e.id || '');
   let holder = previews.get(key);
   if (!holder) {
-    holder = el('div', 'embed-at');
+    holder = el('div', 'embed-at ' + e.type);
     holder.embed = e;
     previews.set(key, holder);
     near.observe(holder);
@@ -544,7 +544,12 @@ function row(post, previous) {
     const shot = button('shot', '', () => { const d = dialog('lightbox', 'Picture'), big = el('img'); big.src = src; big.alt = ''; big.onclick = () => d.close(); d.append(big); d.showModal(); }, 'Open picture');
     const img = el('img');
     img.src = src; img.alt = 'Picture from ' + (weiName(account) || short(account)); img.loading = 'lazy'; img.decoding = 'async';
-    img.onload = () => { if (following) latest(); };
+    // its place is held at the size it will show at; an older post without a size holds a likely one until it loads
+    const { w, h } = post.img, sized = w > 0 && h > 0 && w <= 6000 && h <= 6000;
+    const scale = sized ? Math.min(1, 320 / w, 280 / h) : 1;
+    img.style.width = (sized ? Math.max(1, Math.round(w * scale)) : 280) + 'px';
+    img.style.aspectRatio = sized ? `${w} / ${h}` : '3 / 2';
+    img.onload = () => { if (!sized) { img.style.width = ''; img.style.aspectRatio = ''; } if (following) latest(); };
     shot.append(img);
     bubble.classList.add('picture');
     bubble.append(shot);
@@ -606,11 +611,30 @@ const title = () => {
 };
 $('latest').onclick = latest;
 new ResizeObserver(() => { if (following) log.scrollTop = log.scrollHeight; }).observe(log);
-log.onscroll = () => { following = atEnd(); if (following && !document.hidden) latest(); else $('latest').hidden = following; };
+let lastTop = 0;
+// Safari does not keep the reader's place by itself when something above the view grows, so it is done here for it
+const heights = new WeakMap();
+const sizes = globalThis.CSS?.supports('overflow-anchor', 'auto') ? null : new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const h = target.offsetHeight, was = heights.get(target);
+    heights.set(target, h);
+    if (was !== undefined && h !== was && !following && target.getBoundingClientRect().top < log.getBoundingClientRect().top) log.scrollTop += h - was;
+  }
+});
+log.onscroll = () => {
+  // the newest post is followed from the end only: a first nudge upward lets go of it
+  const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
+  following = gap < 4 || (atEnd() && log.scrollTop >= lastTop);
+  lastTop = log.scrollTop;
+  if (following && !document.hidden) latest(); else $('latest').hidden = following; };
 
 // Redraw only the rows that changed, so pictures and the place being read stay put.
 function draw(all = false) {
-  const follow = atEnd();
+  const follow = following;
+  // reading further up: the post at the top of the view stays where it is, whatever is added, dropped or redrawn around it
+  const top = log.getBoundingClientRect().top;
+  const held = follow ? null : [...log.children].find((n) => n.getBoundingClientRect().bottom > top);
+  const heldAt = held?.getBoundingClientRect().top;
   const old = new Map([...log.children].map((n) => [n.dataset.id, n]));
   let previous = null, place = log.firstChild;
   for (const post of sending ? [...posts, sending] : posts) {
@@ -623,6 +647,8 @@ function draw(all = false) {
       // (one's own already arrived as the faint copy)
       if (!node && primed && (post.pending || post.account !== me())) fresh.classList.add('fresh');
       if (node) { if (node.classList.contains('open')) fresh.classList.add('open'); if (place === node) place = fresh; node.replaceWith(fresh); }
+      if (node) heights.set(fresh, heights.get(node));
+      sizes?.observe(fresh);
       node = fresh;
     }
     old.delete(String(post.at));
@@ -630,13 +656,17 @@ function draw(all = false) {
     else log.insertBefore(node, place);
     previous = post;
   }
-  for (const node of old.values()) node.remove();
+  for (const node of old.values()) { sizes?.unobserve(node); node.remove(); }
   for (const [key, holder] of previews) if (!holder.isConnected) { near.unobserve(holder); previews.delete(key); }
   $('empty').hidden = posts.length > 0 || !!sending;
   $('blocked').hidden = !isMod() || !blocked.length;
   $('blocked').replaceChildren(...blocked.map((a) => button('', 'Unblock ' + short(a), () => moderate('unblock', a))));
   ensureWeiNames([...posts.flatMap((p) => [p.account, ...Object.values(p.re || {}).flat()]), ...(W.account ? [me()] : [])]);
   if (follow) latest();
+  else if (held) {
+    const now = held.isConnected ? held : log.querySelector(`[data-id="${held.dataset.id}"]`);
+    if (now) { const moved = now.getBoundingClientRect().top - heldAt; if (Math.abs(moved) > 1) log.scrollTop += moved; }
+  }
   if (log.children.length) primed = true;
 }
 

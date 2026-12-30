@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=68ef0b3a">
+<link rel="modulepreload" href="/chat/app.js?cb=42c56cbb">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -297,6 +297,12 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
 .bubble.wide { width: min(330px, 100%); }
 .bubble a.embed { display: grid; gap: 8px; margin-top: 6px; padding: 10px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--card); color: var(--ink); text-decoration: none; }
 .bubble a.embed:hover { border-color: var(--orange); }
+/* a preview holds its place before it arrives */
+.embed-at.vault, .bubble a.embed.vault { min-height: 190px; align-content: start; }
+.embed-at.tac, .bubble a.embed.tac { min-height: 138px; align-content: start; }
+.embed-at.nft { min-height: 112px; }
+.embed-at.vault { min-height: 196px; }
+.embed-at.tac { min-height: 144px; }
 .em-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
 .em-head span, .em-foot { font: 11px var(--mono); color: var(--mute); }
 .em-foot { display: flex; justify-content: space-between; gap: 8px; }
@@ -470,6 +476,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=68ef0b3a"></script>
+<script type="module" src="/chat/app.js?cb=42c56cbb"></script>
 </body>
 </html>

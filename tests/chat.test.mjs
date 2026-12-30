@@ -86,6 +86,7 @@ assert.equal(await post(bob, '', {}, png), 201);
 let { posts, version } = await read();
 assert.ok(posts.every((p) => !('auth' in p) && !('sig' in p)));
 const shot = posts.at(-1);
+assert.deepEqual([shot.img.w, shot.img.h], [16, 16]);
 const got = await call('/img/' + shot.img.id);
 assert.equal(got.headers.get('content-type'), 'image/png');
 assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
