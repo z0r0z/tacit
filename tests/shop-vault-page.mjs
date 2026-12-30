@@ -184,6 +184,13 @@ const checks = {
     await q.press('mode-sell'); await q.press('what-nft'); await q.pick(101); await q.is('Put it in for vHABIT, and sell when the pool is bigger.'); assert.equal(await q.txt('#vt-go'), 'Take vHABIT instead'); await q.go(); await inMode(q, 'nft'); await pressed(q, 'mode-sell', 'get-token'); await q.is('Put in 1 nun'); assert.equal(q.sent.length, 0);
     d.bal[lower(VAULT)] = 2n * E; const r = await open(d); await r.is('Pick a nun', '#vt-go'); assert.equal(await r.txt('#vt-go'), 'Pick a nun', 'enough of one’s own needs no pool'); await r.close(); await q.close();
   },
+  async 'a few wei of the token are not offered, and cost no approval when an NFT is taken out'() {
+    for (const [held, offered] of [[3n, 0], [E / 2n, 1]]) {
+      const c = makeChain(); c.bal[lower(VAULT)] = held; const p = await open(c); await p.pick(33); await p.is('Buy 1 nun', '#vt-go');
+      assert.equal(await p.page.locator('#vt-own').count(), offered); assert.equal((await p.txt('.vt-form')).includes('first'), offered === 1);
+      await p.go(); await p.is('is yours'); assert.equal(p.sent.flat().length, 1 + offered, `${held} held`); await p.close();
+    }
+  },
   async 'buying one with ETH is one transaction, priced as shown, and it is yours after'() {
     const c = makeChain(), p = await open(c); await p.pick(22); await p.is('Buy 1 nun'); const plan = V.planTake(c.S(), c.me(), { ids: [22n], pay: 'eth', slip: 10, deadline: 0n }), said = await p.txt('.vt-end'); assert.ok(said.includes(V.text(plan.eth, 5)), said); assert.match(said, /Fees and price move 5% vault, [\d.]+% trading/);
     await p.go(); assert.match(await p.note(), /^#22 is yours\./); sentIs(p.sent, plan, 9); assert.equal(c.asked.length, 1, 'tried first'); await p.close();

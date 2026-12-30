@@ -146,6 +146,8 @@ export function makeVault(kind, K, D) {
   const idsOf = (side) => (side === 'in' ? V.inside : myIds()), inOrderOf = (ids) => [...ids].sort((x, y) => Number(x) - Number(y)), inOrder = (side) => inOrderOf(idsOf(side) || []);
   const never = () => (V.mode === 'pool' ? 0.25 : 0.5);     // …and not offered: in the pool sooner, as the other side beside it costs nothing
   const picked = (side = shelf()) => (side ? [...V.picks[side]] : []), amount = (key) => parseUnits(V[key]) ?? 0n;
+  // a wallet's own shares go first when something is taken out, unless they are only dust: that would cost a signature and save nothing
+  const spare = (n) => n >= 10n ** 14n, ownFirst = () => V.own && spare(me().shares);
   const lpOut = () => ((from()?.mine || 0n) * BigInt(V.pc)) / 100n, sideOut = () => (V.side === 'tac' ? SIDE.quote : V.side === 'token' ? SIDE.shares : SIDE.both);
   // how many can be picked: all but one of the vault's, or as many as what comes out of the pool pays for
   const most = (side) => Math.min(starry() ? STAR_MOST : MOST, side === 'my' ? myIds()?.length || 0 : Math.max(0, Number(V.S.vault.held) - 1), leaving() ? coveredBy(V.S.vault, less(quoteRemove(from(), lpOut(), sideOut())?.shares || 0n, V.slip)) : MOST);
@@ -155,7 +157,7 @@ export function makeVault(kind, K, D) {
     if ((V.mode !== 'pool' ? (V.what === 'token' ? ['amount'] : []) : leaving() ? [] : S.pool ? adding() : ['price']).some((k) => V[k].trim() && parseUnits(V[k]) === null)) return { error: 'That amount cannot be read. Write it like 1000 or 0.5.' };
     if (hopping()) return sf ? sf.planHop(S, { pay: V.pay, amount: amount('amount'), slip: V.starSlip, name, terms: V.terms[V.pay], fees: V.fees }) : { error: 'Reading the fees.' };
     if (starry()) return planStar(S, { what: V.what, pay: V.pay, ids, amount: amount('amount'), slip: V.starSlip, name });
-    if (V.mode === 'buy') return V.what === 'nft' ? planTake(S, m, { ids, pay: V.pay, own: V.own, ...o }) : planBuyShares(S, m, { amount: amount('amount'), pay: V.pay, ...o });
+    if (V.mode === 'buy') return V.what === 'nft' ? planTake(S, m, { ids, pay: V.pay, own: ownFirst(), ...o }) : planBuyShares(S, m, { amount: amount('amount'), pay: V.pay, ...o });
     if (V.mode === 'sell') return V.what === 'nft' ? planPut(S, m, { ids, sell: V.get !== 'token', pay: V.get, ...o }) : planSellShares(S, m, { amount: amount('amount'), pay: V.get, fresh: !V.me, ...o });
     if (leaving()) return from() ? planRemove({ ...S, pool: from() }, { ...m, lp: from().mine, allow: { lpSeeder: V.pool === 'left' ? m.allow.leftSeeder : m.allow.lpSeeder } }, { lp: lpOut(), side: sideOut(), ids, ...o }) : { error: 'Nothing of yours is in that pool.' };
     if (S.pool && !ids.length && adding().every((k) => !V[k].trim())) return { error: V.add === 'nft' ? `Pick ${name.a || 'a'} ${name.one} to add.` : 'Name an amount.' };
@@ -241,7 +243,7 @@ export function makeVault(kind, K, D) {
       if (S.pool && V.terms[V.pay]) out.push(`<label class="vt-priv">${SHIELD}<span><b>${token ? 'Buy privately' : 'Pay from my Starfish balance'}</b><small>${token ? 'Through Starfish, to a fresh address' : 'So nothing ties it to me'}</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''}></label>`);
       if (priv() && token) out.push(part('Pay from', `<div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'This wallet'], ['balance', 'Starfish balance']].map(([v, t]) => `<button type="button" id="vt-src-${v}" data-vt="src" data-v="${v}" aria-pressed="${src() === v}">${t}</button>`).join('')}</div>`));
       if (priv()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && !hopping() && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">Use my wallet</button>` : ''}</p><label class="pricein vt-addr"><textarea id="vt-to" data-vt-in="to" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="A fresh address, 0x…" aria-label="Send it to">${esc(V.to)}</textarea></label></div>`);
-      else if (!token && m.shares > 0n && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
+      else if (!token && spare(m.shares) && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
     } else if (V.mode === 'sell') {
       const coins = [['tac', `${T}TAC`], ['eth', `${E}ETH`]];
       if (token) out.push(field('amount', 'You sell', '', name.symbol, have(m.shares, name.symbol)), part('For', seg('get', 'What you get', coins)), OUT);
@@ -274,7 +276,7 @@ export function makeVault(kind, K, D) {
   // whether a whole one is more than the pool has: said before one is picked, and the token is offered in its place
   function scarce() {
     const S = V.S, p = S.pool; if (V.mode !== 'buy' || V.what !== 'nft' || !p || S.vault.held <= 1n || (W.account && !V.me)) return false;
-    return costOf(S.vault, 1) - (V.own && !starry() ? me().shares : 0n) >= (p.first ? p.r0 : p.r1);
+    return costOf(S.vault, 1) - (!starry() && ownFirst() ? me().shares : 0n) >= (p.first ? p.r0 : p.r1);
   }
   // What one costs or sells for through the pool, every fee in it. Not while the pool is so small that a whole one moves the price as far as the page asks about: that is no price.
   function each(way) {
