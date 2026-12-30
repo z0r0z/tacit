@@ -21,7 +21,7 @@ export const t = (english) => (zh ? WORDS[english] || english : english);
 
 const HAN = /\p{Script=Han}/u, KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u, ENGLISH = /[A-Za-z]{2,}(?:[\s,'’.!?-]+[A-Za-z]+)+|[A-Za-z]{5,}/;
 // the words of a post, without what a translation should leave alone
-const prose = (text) => String(text || '').replace(/https?:\/\/\S+|`[^`]*`|0x[0-9a-fA-F]+|@?[\w-]+\.wei\b|\$TAC\b|(?<![\w.])\/[a-z][\w/-]*/g, ' ');
+const prose = (text) => String(text || '').replace(/https?:\/\/\S+|`[^`]*`|0x[0-9a-fA-F]+|@?[\w-]+\.g?wei\b|\$TAC\b|(?<![\w.])\/[a-z][\w/-]*/g, ' ');
 export const languageOf = (text) => { const s = prose(text); return HAN.test(s) ? (KANA.test(s) ? '' : 'zh') : ENGLISH.test(s) ? 'en' : ''; };
 // worth offering this reader a translation
 export const foreign = (text) => { const l = languageOf(text); return !!l && l !== MINE; };

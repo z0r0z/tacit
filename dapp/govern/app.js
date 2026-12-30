@@ -13,7 +13,7 @@ import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=6b83a852';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
-import { weiTag, watchWeiNames } from '/wei-names.js?cb=3f26764f';
+import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
 import '/relay-route.js?cb=a19b14ac';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)

@@ -1,11 +1,12 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=d9901350';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=fcab8310';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=5492a089';
-import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=0b0c53e3';
+import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
+alsoGwei();   // a wallet with no .wei name shows its .gwei one
 
 const API = location.hostname === '127.0.0.1' ? '/chat' : 'https://api.tacit.finance/chat';
 const $ = (id) => document.getElementById(id);
@@ -73,7 +74,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=52ff7a39').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=9f9e4341').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -473,7 +474,7 @@ function profile(account) {
   who.append(nameEl(account));
   d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan);
   if (account !== me()) d.append(button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Set your .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
+  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account).endsWith('.wei') ? 'Change .wei name' : 'Set your .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
 const endSessions = () => run(async () => {
@@ -500,7 +501,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=ca16e453').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=df82eb71').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.

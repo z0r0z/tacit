@@ -10,7 +10,7 @@ import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { ETH_NODES } from '/eth-nodes.js';
-import { ensureWeiNames, weiName } from '/wei-names.js?cb=3f26764f';
+import { ensureWeiNames, weiName } from '/wei-names.js?cb=d0bff2f7';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });

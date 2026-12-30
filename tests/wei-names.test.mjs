@@ -45,6 +45,18 @@ await test('other endings, odd characters, an empty claim and a failed call give
   assert.deepEqual([...(await readWeiNames([A(1), A(2), A(3), A(4), A(5)], d)).values()], ['', '', '', '', '']);
   assert.equal(d.asked.length, 1);
 });
+await test('a .gwei name is shown only where asked for, and only when there is no .wei one', async () => {
+  const claims = { [A(1)]: 'bob.gwei' }, owners = { 'bob.gwei': A(1) };
+  assert.equal((await readWeiNames([A(1)], chain({ claims, owners }))).get(A(1)), '', 'the first registry may not claim a .gwei name');
+  // two registries: what each says for the same address
+  const two = (first, second) => {
+    const a = chain(first), b = chain(second), pick = (calls) => (/^(0x)?9d51/i.test(calls[0]) ? b : a);
+    return { gwei: true, namehash: a.namehash, encode: (c) => c, call: async ({ data }) => data, decode: (hex) => pick(hex.split(',')).decode(hex) };
+  };
+  assert.equal((await readWeiNames([A(1)], two({}, { claims, owners }))).get(A(1)), 'bob.gwei');
+  assert.equal((await readWeiNames([A(1)], two({ claims: { [A(1)]: 'bob.wei' }, owners: { 'bob.wei': A(1) } }, { claims, owners }))).get(A(1)), 'bob.wei');
+  assert.equal((await readWeiNames([A(1)], two({}, { claims, owners: { 'bob.gwei': A(2) } }))).get(A(1)), '');
+});
 await test('an answer short of the questions is an error, not "no name"', async () => {
   await assert.rejects(readWeiNames([A(1), A(2)], chain({ short: true })), /short/);
 });

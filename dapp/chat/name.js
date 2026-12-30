@@ -3,7 +3,7 @@
 // browser, so closing the page in that minute costs nothing.
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
 import { UserStopped } from '/trade/connect.js?cb=c8d6b436';
-import { learnWeiName, weiName } from '/wei-names.js?cb=3f26764f';
+import { learnWeiName, weiName } from '/wei-names.js?cb=d0bff2f7';
 import { MAX_AGE, MIN_AGE, WNS, YEAR_NOTE, available, canUse, cleanLabel, commitData, commitmentOf, committedAt, ether, price, primaryData, revealData, tokenId, validLabel } from '/chat/wns.js?cb=fc283797';
 
 const read = (data) => rpc('eth_call', [{ to: WNS, data }, 'latest']);
