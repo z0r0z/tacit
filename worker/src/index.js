@@ -4900,8 +4900,18 @@ let _chat = null;
 const handleChat = (req, env, url, cors) => (_chat ||= makeChat({
   recover: eip191Recover, limit: pollRateLimit, lock: withKvKeyLock, read: _readCapped, json: jsonResponse,
   sha256hex: async (bytes) => bytesToHex(sha256(bytes)),
-  eligible: chatEligible, verifyLink: verifyChatGateProof,
+  eligible: chatEligible, verifyLink: verifyChatGateProof, linkAlive: chatLinkAlive, keccak: keccak_256,
 }))(req, env, url, cors);
+
+// a chat Bitcoin proof still counts while none of its notes is spent; null if that could not be read
+async function chatLinkAlive(env, link) {
+  try {
+    const tip = await fetchTipHeight(env, CER_ELIGIBILITY_NETWORK);
+    const probes = await Promise.all(link.outpoints.map((o) => chainOutspendProbe(env, CER_ELIGIBILITY_NETWORK, o.txid, o.vout, tip)));
+    if (probes.some((p) => p?.spent)) return false;
+    return probes.some((p) => !p) ? null : true;
+  } catch { return null; }
+}
 
 // Who may post in chat: 1 TAC on Ethereum (the wallet, or its Precision farm stake), an NFT from any of the shop's collections (names and
 // vanity addresses among them), or a proof of 1 TAC on Bitcoin whose notes are still unspent. -> true | false | null (something could not be
@@ -4920,12 +4930,9 @@ async function chatEligible(env, account, links) {
   if (tac.ok) return true;
   if (tac.status !== 403) unread = true;
   for (const link of links || []) {
-    try {
-      const tip = await fetchTipHeight(env, CER_ELIGIBILITY_NETWORK);
-      const probes = await Promise.all(link.outpoints.map((o) => chainOutspendProbe(env, CER_ELIGIBILITY_NETWORK, o.txid, o.vout, tip)));
-      if (probes.some((p) => !p)) unread = true;
-      else if (!probes.some((p) => p.spent)) return true;
-    } catch { unread = true; }
+    const alive = await chatLinkAlive(env, link);
+    if (alive) return true;
+    if (alive === null) unread = true;
   }
   return unread ? null : false;
 }

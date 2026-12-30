@@ -14,6 +14,7 @@ const kept = (account) => { try { return JSON.parse(localStorage.getItem(KEY(acc
 const keep = (account, v) => { try { v ? localStorage.setItem(KEY(account), JSON.stringify(v)) : localStorage.removeItem(KEY(account)); } catch { /* a convenience */ } };
 const el = (tag, className = '', text = '') => { const n = document.createElement(tag); if (className) n.className = className; if (text) n.textContent = text; return n; };
 
+const sending = new Set();   // accounts with a transaction out, kept across closing and reopening the dialog
 export function openName({ wallet, W, onDone = () => {} }) {
   const account = String(W.account).toLowerCase();
   const d = el('dialog', 'namebox'), h = el('h2', '', 'Your .wei name');
@@ -36,9 +37,14 @@ export function openName({ wallet, W, onDone = () => {} }) {
 
   // every step is a transaction the wallet shows; it has to still be the same wallet
   const send = async (data, value = 0n) => {
-    const hash = await wallet.sendTx({ to: WNS, data, value, from: W.account });
-    say('Waiting for the network…');
-    const r = await wallet.receipt(hash);
+    if (sending.has(account)) throw new Error('A transaction for this is still waiting. Give it a moment.');
+    sending.add(account);
+    let r;
+    try {
+      const hash = await wallet.sendTx({ to: WNS, data, value, from: account });
+      say('Waiting for the network…');
+      r = await wallet.receipt(hash);
+    } finally { sending.delete(account); }
     if (r.status !== '0x1') throw new Error('The transaction failed. Only its network fee was spent.');
   };
   async function work(steps) {

@@ -4,7 +4,7 @@
 import { CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_MOD_SESSION_MS, CHAT_REACTIONS_MAX, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validEmoji, validPost } from '../../dapp/chat/message.js';
 
 const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:', LINK = 'chat:link:', LINK_OF = 'chat:linkof:';
-const LINK_DAYS = 30, REVOKED = 'chat:revoked:';
+const LINK_DAYS = 30, LINKS = 8, REVOKED = 'chat:revoked:', NONCE_SECRET = 'chat:nonce-secret';
 // one wallet: ten posts in five minutes, and twenty of the room's hundred (its own oldest goes first), so no one wallet empties the room
 const BURST = 10, BURST_MS = 300000, SHARE = 20;
 const PICTURE_SIDE = 6000;
@@ -39,6 +39,8 @@ export function imageSize(b, type) {
     if (b[i] !== 0xff) return null;
     const m = b[i + 1];
     if (m === 0xff) { i++; continue; }
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { i += 2; continue; }   // markers with no length
+    if (m === 0xd9) return null;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [be(i + 7, 2), be(i + 5, 2)];
     i += 2 + be(i + 2, 2);
   }
@@ -46,12 +48,24 @@ export function imageSize(b, type) {
 }
 
 // deps: recover(message, sig) -> address; limit(env, ip, bucket, burst, refillMs); lock(key, fn); read(req, max); json(body, status, headers); sha256hex(bytes);
-// eligible(env, account, link) -> true | false | null (could not be read); verifyLink(env, envelopeHex, account) -> { ok, pub, outpoints } | { ok: false, status, reason }
-export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible, verifyLink }) {
+// eligible(env, account, links) -> true | false | null (could not be read); verifyLink(env, envelopeHex, account) -> { ok, pub, outpoints } | { ok: false, status, reason };
+// linkAlive(env, link) -> false once any of its notes is spent, true while unspent, null if unread; keccak(bytes) for the sign-in's address
+export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible, verifyLink, linkAlive, keccak }) {
   const signer = (message, sig) => { try { return recover(message, String(sig)); } catch { return null; } };
   const present = new Map(), watchers = new Map(); // who is here now (in memory only): account -> t, and page id -> t
   const HERE = 45000, current = (map) => { const now = Date.now(); for (const [k, t] of map) if (now - t > HERE) map.delete(k); return map; };
   const known = new Map(), asking = new Map();     // account -> { t, ok }: a holding is read again after two minutes, a lack of one or a failed read after ten seconds
+
+  // a sign-in's nonce is the time it was given out and a mark only this server can make
+  let secret = null;
+  const mark = async (kv, t) => {
+    secret ||= await lock(NONCE_SECRET, async () => {
+      let v = await kv.get(NONCE_SECRET);
+      if (!v) { v = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join(''); await kv.put(NONCE_SECRET, v); }
+      return v;
+    });
+    return (await sha256hex(new TextEncoder().encode(secret + ':' + t))).slice(0, 32);
+  };
 
   return async function handleChat(req, env, url, cors) {
     const headers = { ...cors, 'Cache-Control': 'no-store' };
@@ -89,6 +103,8 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       const id = account + (linked ? '+' : '');
       const hit = known.get(id);
       if (hit && Date.now() - hit.t < (hit.ok ? 120000 : 10000)) return hit.ok;
+      // each new read costs calls to the chain: a limit for one asker, and one for everybody together
+      if (!asking.has(id) && !(limit(env, ip, 'chat-holds', 20, 3000).ok && limit(env, 'all', 'chat-gate-all', 60, 250).ok)) return null;
       if (!asking.has(id)) asking.set(id, (async () => {
         const links = linked ? JSON.parse((await kv.get(LINK + account)) || '[]') : [];
         const ok = await (typeof env.CHAT_ELIGIBLE === 'function' ? env.CHAT_ELIGIBLE : eligible)(env, account, links);
@@ -98,32 +114,40 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       })().finally(() => asking.delete(id)));
       return asking.get(id);
     };
-    const signedIn = (account, key, expires, auth) => Number.isSafeInteger(expires) && typeof auth === 'string' && isAddr(key)
-      && expires > Date.now() && expires <= Date.now() + (account === moderator ? CHAT_MOD_SESSION_MS : CHAT_SESSION_MS) + SKEW
-      && signer(sessionMessage({ account, key, expires }), auth) === account;
-    // a sign-in made before the wallet ended them all (its expiry, less the longest it can have been given, is no later than it was made)
-    const revoked = async (account, expires) => expires - (account === moderator ? CHAT_MOD_SESSION_MS : CHAT_SESSION_MS) < Number((await kv.get(REVOKED + account)) || 0);
+    // the wallet's signature over this key, asked for no more than a week ago, and not ended since
+    const signedIn = async (account, { key, nonce, expires, auth }) => {
+      if (!isAddr(key) || typeof nonce !== 'string' || !/^[0-9]{13}[0-9a-f]{32}$/.test(nonce) || !Number.isSafeInteger(expires) || typeof auth !== 'string') return false;
+      const issuedAt = Number(nonce.slice(0, 13)), now = Date.now();
+      if (issuedAt > now + SKEW || expires <= now || expires > issuedAt + (account === moderator ? CHAT_MOD_SESSION_MS : CHAT_SESSION_MS)) return false;
+      if (nonce.slice(13) !== await mark(kv, issuedAt)) return false;
+      if (signer(sessionMessage({ account, key, nonce, issuedAt, expires }, keccak), auth) !== account) return false;
+      return issuedAt > Number((await kv.get(REVOKED + account)) || 0);
+    };
 
+    if (reading && url.pathname === '/chat/nonce') {
+      const limited = slow('chat-nonce', 20, 3000);
+      if (limited) return limited;
+      const issuedAt = Date.now();
+      return json({ nonce: issuedAt + await mark(kv, issuedAt), issuedAt }, 200, headers);
+    }
     if (url.pathname === '/chat/eligible') {
       let q = { account: String(url.searchParams.get('account') || '').toLowerCase() };
       const limited = slow('chat-gate', 10, 3000);
       if (limited) return limited;
       if (!reading) { try { q = JSON.parse(await read(req, 4096)) || {}; } catch { return fail('Invalid JSON.'); } }
       if (!isAddr(q.account)) return fail('Invalid request.');
-      // all askers together, as each new address costs reads of the chain
-      if (!known.has(q.account) && !limit(env, 'all', 'chat-gate-all', 60, 250).ok) return fail('Too many requests. Try again shortly.', 429);
-      const mine = !reading && signedIn(q.account, q.key, q.expires, q.auth) && !(await revoked(q.account, q.expires));
+      const mine = !reading && await signedIn(q.account, q);
       return json({ eligible: await holds(q.account, mine) }, 200, headers);
     }
     // who is here: a signed-in wallet says so every little while, and is forgotten when it stops
     if (!reading && url.pathname === '/chat/here') {
-      const limited = slow('chat-here', 12, 8000);
+      const limited = slow('chat-here', 20, 3000);
       if (limited) return limited;
       let body;
       try { body = JSON.parse(await read(req, 4096)) || {}; } catch { return fail('Invalid JSON.'); }
-      const { account, key, expires, auth, sig, signedAt, on } = body;
+      const { account, key, sig, signedAt, on } = body;
       if (!isAddr(account) || typeof sig !== 'string' || typeof on !== 'boolean' || !Number.isSafeInteger(signedAt) || Math.abs(Date.now() - signedAt) > WINDOW) return fail('Invalid request.');
-      if (!signedIn(account, key, expires, auth) || await revoked(account, expires)) return fail('Sign in again.', 401);
+      if (!await signedIn(account, body)) return fail('Sign in again.', 401);
       if (signer(actionMessage({ type: 'here', account, signedAt, on }), sig) !== key) return fail('Signature does not match.', 403);
       // named only with what posting takes, so the list cannot be filled with empty wallets (asked once, while they stay)
       if (on && !(await loadMod()).blocked.includes(account) && (present.has(account) || await holds(account))) present.set(account, Date.now());
@@ -152,13 +176,18 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       if (!isAddr(account) || typeof envelope !== 'string' || !/^([0-9a-f]{2}){100,}$/.test(envelope)) return fail('Invalid request.');
       const proof = await verifyLink(env, envelope, account);
       if (!proof.ok) return fail(proof.reason, proof.status);
+      // An account keeps up to eight proofs. A stranger's proof never pushes one out: only a spent one is dropped to make room.
+      const linksOf = async (who) => JSON.parse((await kv.get(LINK + who)) || '[]').filter((l) => l.pub !== proof.pub);
+      const spent = new Set();
+      for (const l of await linksOf(account)) if (await linkAlive(env, l) === false) spent.add(l.pub);
       return lock(KEY, async () => {
         const ttl = { expirationTtl: LINK_DAYS * DAY };
-        const linksOf = async (who) => JSON.parse((await kv.get(LINK + who)) || '[]').filter((l) => l.pub !== proof.pub);
+        const kept = (await linksOf(account)).filter((l) => !spent.has(l.pub));
+        if (kept.length >= LINKS) return fail('This account already has its eight Bitcoin proofs.', 409);
         const before = await kv.get(LINK_OF + proof.pub);
         if (before && before !== account) await kv.put(LINK + before, JSON.stringify(await linksOf(before)), ttl);
         await kv.put(LINK_OF + proof.pub, account, ttl);
-        await kv.put(LINK + account, JSON.stringify([...(await linksOf(account)), { pub: proof.pub, outpoints: proof.outpoints }].slice(-4)), ttl);
+        await kv.put(LINK + account, JSON.stringify([...kept, { pub: proof.pub, outpoints: proof.outpoints }]), ttl);
         known.clear();
         return json({ ok: true }, 200, headers);
       });
@@ -176,7 +205,7 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
     }
     if (reading) {
       if (url.pathname !== '/chat') return fail('Method not allowed.', 405);
-      const limited = slow('chat-read', 30, 1000);
+      const limited = slow('chat-read', 30, 400);
       if (limited) return limited;
       const room = await loadRoom(), { blocked, rev } = await loadMod();
       const version = [room.rev, room.posts.length, room.posts[0]?.at || 0, rev].join('.');
@@ -230,10 +259,9 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       });
     }
 
-    const { type, account, key, expires, auth, sig, text = '', reply = null, image = null, id = null, emoji = '', on = false } = body;
-    if (!['post', 'react', 'delete'].includes(type) || !isAddr(account) || !isAddr(key) || !Number.isSafeInteger(expires)
-        || typeof auth !== 'string' || typeof sig !== 'string') return fail('Invalid request.');
-    if (!signedIn(account, key, expires, auth) || await revoked(account, expires)) return fail('Sign in again.', 401);
+    const { type, account, key, sig, text = '', reply = null, image = null, id = null, emoji = '', on = false } = body;
+    if (!['post', 'react', 'delete'].includes(type) || !isAddr(account) || typeof sig !== 'string') return fail('Invalid request.');
+    if (!await signedIn(account, body)) return fail('Sign in again.', 401);
 
     let bytes = null, picture = null;
     if (type === 'post') {

@@ -17,9 +17,17 @@ export function validPost(text, hasImage = false) {
 export const validEmoji = (e) => typeof e === 'string' && e.length <= 16 && /^\p{RGI_Emoji}$/v.test(e);
 
 // Signed once by the wallet: it lets `key` (an address whose private key stays in this browser) post for `account` until `expires`.
-export function sessionMessage({ account, key, expires }) {
-  return ['Sign in to https://tacit.finance/chat/', 'Wallet: ' + account, 'Chat key: ' + key,
-    'Expires: ' + new Date(expires).toISOString(), '', 'No transaction and no cost. The key can only post in this chat.'].join('\n');
+// Laid out as Sign-In with Ethereum (EIP-4361), so a wallet can warn when a page other than tacit.finance asks for it. `nonce` comes
+// from the API and carries the time it was given out, which is `issuedAt`: the sign-in cannot be dated later than it was asked for.
+const checksummed = (address, keccak) => {
+  const h = keccak(new TextEncoder().encode(address.slice(2)));
+  return '0x' + [...address.slice(2)].map((c, i) => (((h[i >> 1] >> (i % 2 ? 0 : 4)) & 15) >= 8 ? c.toUpperCase() : c)).join('');
+};
+export function sessionMessage({ account, key, nonce, issuedAt, expires }, keccak) {
+  return ['tacit.finance wants you to sign in with your Ethereum account:', checksummed(account, keccak), '',
+    'Sign in to Tacit chat. No transaction and no cost. The chat key ' + key + ' can only post in this chat.', '',
+    'URI: https://tacit.finance/chat/', 'Version: 1', 'Chain ID: 1', 'Nonce: ' + nonce,
+    'Issued At: ' + new Date(issuedAt).toISOString(), 'Expiration Time: ' + new Date(expires).toISOString()].join('\n');
 }
 // Signed by the chat key for each thing done. `image` is the sha256 of the picture's bytes, or ''.
 export function actionMessage({ type, account, signedAt, text = '', reply = null, image = '', id = null, emoji = '', on = false }) {

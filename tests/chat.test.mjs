@@ -18,7 +18,7 @@ const env = {
     async delete(k) { db.delete(k); },
     async put(k, value, options) {
       // Posts and pictures expire after a day; the block list is kept.
-      assert.equal(options?.expirationTtl, k === 'chat:public:mod:v1' ? undefined : k.startsWith('chat:revoked:') ? 8 * 86400 : k.startsWith('chat:link') ? 30 * 86400 : 86400);
+      assert.equal(options?.expirationTtl, k === 'chat:public:mod:v1' || k === 'chat:nonce-secret' ? undefined : k.startsWith('chat:revoked:') ? 8 * 86400 : k.startsWith('chat:link') ? 30 * 86400 : 86400);
       db.set(k, value);
     },
   },
@@ -33,15 +33,17 @@ async function sign(k, message) {
   return '0x' + s.toCompactHex() + (s.recovery + 27).toString(16);
 }
 // a wallet (key n) with a chat key (n + 1000) it signed in
-async function user(n, expires = Date.now() + CHAT_SESSION_MS) {
+async function user(n, lasts = CHAT_SESSION_MS, given) {
   const account = addr(n), priv = n + 1000n, key = addr(priv);
-  const auth = await sign(n, sessionMessage({ account, key, expires }));
-  return { account, priv, key, expires, auth };
+  const { nonce, issuedAt } = given || await (await call('/nonce')).json();
+  const expires = issuedAt + lasts;
+  const auth = await sign(n, sessionMessage({ account, key, nonce, issuedAt, expires }, keccak_256));
+  return { account, priv, key, nonce, expires, auth };
 }
 async function action(u, type, fields = {}, image = null, signedAt = Date.now()) {
   const signed = { type, account: u.account, signedAt, ...fields };
   const hash = image ? createHash('sha256').update(image).digest('hex') : '';
-  return { ...signed, ...(image && { image: image.toString('base64') }), key: u.key, expires: u.expires, auth: u.auth,
+  return { ...signed, ...(image && { image: image.toString('base64') }), key: u.key, nonce: u.nonce, expires: u.expires, auth: u.auth,
     sig: await sign(u.priv, actionMessage({ ...signed, image: hash })) };
 }
 const status = async (body, path) => (await send(body, path)).status;
@@ -57,11 +59,16 @@ assert.equal((await send('x'.repeat(2e6))).status, 413);
 // signing in: only the wallet can name a key, only that key can act, and it runs out
 const alice = await user(1n), bob = await user(2n), carol = await user(3n);
 const good = await action(alice, 'post', { text: 'hello 🌘' });
+// the nonce is the server's: one it did not give, or one moved to a later time, is refused
+assert.match((await (await call('/nonce')).json()).nonce, /^[0-9]{13}[0-9a-f]{32}$/);
+for (const given of [{ nonce: (Date.now() + 86400000) + alice.nonce.slice(13), issuedAt: Date.now() + 86400000 }, { nonce: Date.now() + 'a'.repeat(32), issuedAt: Date.now() }]) {
+  assert.equal(await status(await action(await user(1n, CHAT_SESSION_MS, given), 'post', { text: 'made up' })), 401);
+}
 assert.equal(await status({ ...good, account: bob.account }), 401);
 assert.equal(await status({ ...good, key: bob.key }), 401);
 assert.equal(await status({ ...good, expires: good.expires + 1 }), 401);
-assert.equal(await status(await action(await user(1n, Date.now() - 1), 'post', { text: 'late' })), 401);
-assert.equal(await status(await action(await user(1n, Date.now() + CHAT_SESSION_MS * 2), 'post', { text: 'forever' })), 401);
+assert.equal(await status(await action(await user(1n, -1), 'post', { text: 'late' })), 401);
+assert.equal(await status(await action(await user(1n, CHAT_SESSION_MS * 2), 'post', { text: 'forever' })), 401);
 assert.equal(await status({ ...good, text: 'edited' }), 403);
 assert.equal(await status(await action(alice, 'post', { text: 'old' }, null, Date.now() - 121000)), 400);
 for (const text of ['', ' ', 'x'.repeat(CHAT_LIMIT + 1), 'a\n'.repeat(12) + 'a', 'bad\u202etext', '\u200b']) {
@@ -156,12 +163,14 @@ const end = { account: erin.account, signedAt: Date.now() };
 assert.equal(await status({ ...end, signature: await sign(2n, revokeMessage(end)) }, '/revoke'), 403);
 assert.equal(await status({ ...end, signature: await sign(6n, revokeMessage(end)) }, '/revoke'), 200);
 assert.equal(await post(erin, 'gone'), 401);
+// signed after the wallet ended them, over a nonce asked for before: ended too
+assert.equal(await post(await user(6n, CHAT_SESSION_MS, { nonce: erin.nonce, issuedAt: Number(erin.nonce.slice(0, 13)) }), 'saved up'), 401);
 await new Promise((r) => setTimeout(r, 5));
 db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));   // not two posts inside two seconds
 assert.equal(await post(await user(6n), 'back'), 201);
 db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));
 assert.equal(await post(await user(9n), 'week'), 201);
-assert.equal(await post(await user(9n, Date.now() + 9 * 86400000), 'too long'), 401);
+assert.equal(await post(await user(9n, 9 * 86400000), 'too long'), 401);
 
 // posting and reacting take a holding; deleting one's own post does not, and the moderator needs none
 const dan = await user(4n);
@@ -173,7 +182,7 @@ assert.deepEqual(await read('/eligible?account=' + dan.account), { eligible: fal
 holders.has = () => null;
 assert.equal(await post(await user(5n), 'unread'), 503);
 db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));
-assert.equal(await post(await user(9n, Date.now() + 3600000), 'mod'), 201);
+assert.equal(await post(await user(9n, 3600000), 'mod'), 201);
 // a Bitcoin proof is signed for one account: unsigned or made-up bytes are refused before anything is read
 assert.equal((await send({ account: dan.account, envelope_hex: '00'.repeat(120) }, '/link')).status, 400);
 assert.equal((await send({ account: dan.account, envelope_hex: 'zz' }, '/link')).status, 400);
@@ -199,7 +208,7 @@ assert.equal((await limited()).status, 429);
 // who is here: said by the chat key, counted by page, forgotten when turned off
 holders.has = () => true;
 const frank = await user(8n);
-const sayHere = async (u, on, priv = u.priv, signedAt = Date.now()) => status({ account: u.account, signedAt, on, key: u.key, expires: u.expires, auth: u.auth,
+const sayHere = async (u, on, priv = u.priv, signedAt = Date.now()) => status({ account: u.account, signedAt, on, key: u.key, nonce: u.nonce, expires: u.expires, auth: u.auth,
   sig: await sign(priv, actionMessage({ type: 'here', account: u.account, signedAt, on })) }, '/here');
 assert.equal(await sayHere(frank, true, 2n), 403);
 assert.equal(await sayHere(frank, true), 200);
@@ -214,6 +223,36 @@ assert.equal(await sayHere(gina, true), 200);
 assert.deepEqual((await read('?c=0123456789abcdef')).online, []);
 assert.equal((await read()).online, undefined);
 console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
+
+// a stranger's Bitcoin proof never pushes another out; a spent one makes room. And one asker cannot make the server read the chain without end.
+{
+  const { makeChat, imageSize } = await import('../worker/src/chat.js');
+  const kv = new Map(), dead = new Set();
+  let asked = 0, spendable = 0;
+  const chat = makeChat({
+    recover: () => null, limit: (_e, _ip, bucket, burst) => ({ ok: bucket !== 'chat-holds' || ++spendable <= burst, retryAfter: 1 }), lock: (_k, fn) => fn(),
+    read: (req) => req.text(), json: (body, status) => new Response(JSON.stringify(body), { status }), sha256hex: async () => '0'.repeat(64),
+    eligible: async () => { asked++; return true; }, verifyLink: async (_e, pub) => ({ ok: true, pub, outpoints: [] }), linkAlive: async (_e, l) => !dead.has(l.pub), keccak: keccak_256,
+  });
+  const env2 = { REGISTRY_KV: { get: async (k) => kv.get(k), put: async (k, v) => kv.set(k, v), delete: async (k) => kv.delete(k) } };
+  const url = new URL('https://x/chat/link'), victim = addr(20n);
+  const link = async (pub) => (await chat(new Request(url, { method: 'POST', body: JSON.stringify({ account: victim, envelope_hex: pub }) }), env2, url, {})).status;
+  const proof = (i) => i.toString(16).padStart(2, '0').repeat(100);
+  for (let i = 1; i <= 8; i++) assert.equal(await link(proof(i)), 200);
+  assert.equal(await link(proof(9)), 409);
+  assert.equal(JSON.parse(kv.get('chat:link:' + victim))[0].pub, proof(1));
+  dead.add(proof(1));
+  assert.equal(await link(proof(9)), 200);
+  assert.deepEqual(JSON.parse(kv.get('chat:link:' + victim)).map((l) => l.pub), [2, 3, 4, 5, 6, 7, 8, 9].map(proof));
+  for (let i = 100; i < 140; i++) {
+    const u = new URL('https://x/chat/eligible?account=' + addr(BigInt(i)));
+    await chat(new Request(u), env2, u, {});
+  }
+  assert.equal(asked, 20);
+  // a JPEG whose size sits behind a marker that has no length of its own
+  const jpeg = Buffer.from('ffd8ff01ffc0001108ea60ea600301220002110103110100', 'hex');
+  assert.deepEqual(imageSize(jpeg, 'image/jpeg'), [60000, 60000]);
+}
 
 // "/swap" and the like link to the site's own parts; other paths, and paths inside addresses, stay text
 const { tokens, sectionHref } = await import('../dapp/chat/text.js');

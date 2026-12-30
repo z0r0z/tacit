@@ -1,8 +1,8 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
-import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=60c97004';
-import { richText, SECTIONS } from '/chat/text.js?cb=2d1c52c1';
+import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
+import { richText, SECTIONS } from '/chat/text.js?cb=a0540c60';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=bceaaf02';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=061bdabb';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -45,7 +45,7 @@ async function gate(again = false) {
   try {
     const s = savedSession(account);
     const data = await (await fetch(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
-      ...(s && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, key: s.key, expires: s.expires, auth: s.auth }) }) })).json();
+      ...(s && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth }) }) })).json();
     if (me() !== account) return;
     $('gate').hidden = data.eligible !== false;
     $('prove-btc').href = '/classic.html#chatgate=' + account;
@@ -55,21 +55,24 @@ async function gate(again = false) {
 async function setup() {
   const account = me(), box = $('setup');
   box.hidden = true;
-  if (!account || store.get('tacit-chat-setup:' + account)) return;
+  if (!account) return;
+  const dismissed = !!store.get('tacit-chat-setup:' + account), ask = store.get(onlineKey()) === null;
+  if (dismissed && !ask) return;
   ensureWeiNames([account]);
   await ensurePfps([account]);
   const picture = pfpChoice(account);
   await new Promise((r) => setTimeout(r, 900));   // the name has been read by then
   if (me() !== account) return;
   const named = !!weiName(account);
-  if (picture && named) return;
-  box.replaceChildren(el('span', '', t('Make it yours')),
-    ...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]),
-    ...(named ? [] : [button('pill', t('Get a .wei name'), changeName)]),
-    button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); box.hidden = true; }, 'Not now'));
+  const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]), ...(named ? [] : [button('pill', t('Get a .wei name'), changeName)])];
+  if (!offers.length && !ask) return;
+  const show = () => { store.set(onlineKey(), '1'); box.hidden = true; here().then(refresh); };
+  box.replaceChildren(el('span', '', t(offers.length ? 'Make it yours' : 'Show others you are here?')), ...offers,
+    ...(ask ? [button('pill', t('Show me as online'), show)] : []),
+    button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=a4de54b0').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=4378fdc4').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -125,16 +128,19 @@ const sessionKey = (account) => 'tacit-chat-session:' + account;
 function savedSession(account) {
   try {
     const s = JSON.parse(store.get(sessionKey(account)));
-    return s && s.expires > Date.now() + 60000 ? s : null;
+    return s && s.nonce && s.expires > Date.now() + 60000 ? s : null;
   } catch { return null; }
 }
 async function session() {
   const account = me(), saved = savedSession(account);
   if (saved) return saved;
   say(t('Sign in once in your wallet. It is free and lasts a week.'));
-  const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = Date.now() + CHAT_SESSION_MS;
-  const auth = await wallet.signMessage(sessionMessage({ account, key, expires }), W.account);
-  const s = { account, key, expires, auth, priv: bytesToHex(priv) };
+  const given = await fetch(API + '/nonce', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  if (!given.ok) throw new Error('Sign-in is busy. Try again shortly.');
+  const { nonce, issuedAt } = await given.json();
+  const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = issuedAt + CHAT_SESSION_MS;
+  const auth = await wallet.signMessage(sessionMessage({ account, key, nonce, issuedAt, expires }, keccak_256), W.account);
+  const s = { account, key, nonce, expires, auth, priv: bytesToHex(priv) };
   store.set(sessionKey(account), JSON.stringify(s));
   return s;
 }
@@ -146,7 +152,7 @@ async function act(type, fields = {}, imageBytes = null, again = true) {
   const sig = await secp.signAsync(prefixed(actionMessage({ ...signed, image })), hexToBytes(s.priv));
   const res = await fetch(API, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
-    body: JSON.stringify({ ...signed, ...(imageBytes && { image: base64(imageBytes) }), key: s.key, expires: s.expires, auth: s.auth,
+    body: JSON.stringify({ ...signed, ...(imageBytes && { image: base64(imageBytes) }), key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth,
       sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }),
   });
   if (res.status === 401 && again) { store.set(sessionKey(s.account), null); return act(type, fields, imageBytes, false); }
@@ -191,15 +197,17 @@ const moderate = (action, target) => run(async () => {
 
 const TAB = bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
 let online = [], watching = 0, shown = '';
-const showMe = () => store.get('tacit-chat-hidden') !== '1';
-async function here() {
+// Off until the reader says yes: the list tells everyone which wallets are on the page right now.
+const onlineKey = () => 'tacit-chat-online:' + me();
+const showMe = () => !!me() && store.get(onlineKey()) === '1';
+async function here(leaving = false) {
   const s = me() && !document.hidden && savedSession(me());
-  if (!s) return;
+  if (!s || (!showMe() && leaving !== true)) return;
   const signedAt = Date.now(), on = showMe();
   try {
     const sig = await secp.signAsync(prefixed(actionMessage({ type: 'here', account: s.account, signedAt, on })), hexToBytes(s.priv));
     await fetch(API + '/here', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({ account: s.account, signedAt, on, key: s.key, expires: s.expires, auth: s.auth, sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }) });
+      body: JSON.stringify({ account: s.account, signedAt, on, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth, sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }) });
   } catch { /* shown again with the next one */ }
 }
 function person(account, then) {
@@ -212,7 +220,7 @@ function person(account, then) {
 function roster(then) {
   const list = el('div', 'roster'), others = Math.max(0, watching - online.length);
   list.append(...online.map((a) => person(a, then)));
-  if (!online.length) list.append(el('p', 'quiet', t('No one is signed in just now.')));
+  if (!online.length) list.append(el('p', 'quiet', t('No one is showing as online.')));
   if (others) list.append(el('p', 'quiet', `+ ${others}${t(' watching')}`));
   return list;
 }
@@ -332,7 +340,9 @@ function highlighted() {
   if (!from || text.length > 2000 || !s.rangeCount || !log.contains(s.anchorNode)) return void (pick.hidden = true);
   const box = s.getRangeAt(0).getBoundingClientRect();
   pick.hidden = false;
-  pick.replaceChildren(button('', from === 'zh' ? '译成英文 · To English' : 'To Chinese · 译成中文', async () => {
+  // where the browser cannot translate, the words go to the site named, so the button names it
+  const away = can[from] ? '' : ' · ' + new URL(site('', from)).hostname.replace(/^(www|translate)\./, '') + ' ↗';
+  pick.replaceChildren(button('', (from === 'zh' ? '译成英文 · To English' : 'To Chinese · 译成中文') + away, async () => {
     if (!can[from]) { open(site(text, from), '_blank', 'noopener,noreferrer'); pick.hidden = true; return; }
     pick.replaceChildren(el('p', '', t('Translating…')));
     try { const out = await translate(text, from); pick.replaceChildren(el('p', '', out), el('small', '', t('Translated on your device'))); }
@@ -357,6 +367,7 @@ $('tr').onclick = async () => {
   say(t('Translating…'));
   try {
     const both = text + '\n' + await translate(text, from);
+    if (draft.value.trim() !== text) return say();   // written on meanwhile
     if (!validPost(both)) return say(zh ? '加上译文后太长了。' : 'Too long with the translation added.', true);
     draft.value = both; draft.oninput(); say();
   } catch { say(t('Translation did not work.'), true); }
@@ -402,7 +413,7 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { store.set('tacit-chat-hidden', showMe() ? '1' : null); d.close(); here().then(refresh); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
+  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { store.set(onlineKey(), showMe() ? '0' : '1'); d.close(); here(true).then(refresh); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
 const endSessions = () => run(async () => {
@@ -752,18 +763,21 @@ draft.form.onsubmit = async (e) => {
   const text = draft.value.trim(), image = picture, reply = replyTo;
   if (!text && !image) return;
   if (!validPost(text, !!image)) return say('Use plain text, up to twelve lines.', true);
+  const author = me();
   const sent = await run(async () => {
     await session();
     // shown at once, faint until the room has it
     const post = { account: me(), text, at: Date.now(), ...(reply != null && { reply }), ...(image && { img: { id: bytesToHex(sha256(image)) }, local: URL.createObjectURL(new Blob([image])) }) };
     sending = { ...post, pending: true };
-    draft.value = ''; store.set('tacit-chat-draft', null); attach(null); answer(null);
+    draft.value = ''; attach(null); answer(null);
     compose(); draw(); latest();
     try {
       const wait = postedAt + 2100 - Date.now();   // the room takes one post in two seconds
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (me() !== author) throw new Error('The wallet’s account changed. Nothing was posted.');
       const { at } = await act('post', { text, reply }, image);
       postedAt = Date.now();
+      if (!draft.value) store.set('tacit-chat-draft', null);
       if (at && !posts.some((p) => p.at === at)) posts = [...posts, { ...post, at }];
     } catch (err) {
       // nothing is lost: what was written goes back in the box
@@ -788,4 +802,4 @@ engines();
 bell();
 people();
 refresh();
-setInterval(here, 25000);
+setInterval(() => here(), 25000);

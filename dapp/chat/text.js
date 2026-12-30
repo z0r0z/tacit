@@ -42,10 +42,13 @@ export function richText(text, { mention }) {
       try { u = new URL(v); } catch { return document.createTextNode(v); }
       if (u.username || u.password) return document.createTextNode(v);
       const a = link(u.href, u.href);
-      // asked on any press that opens it: another site, or a tacit.finance address that carries an instruction after #
+      // asked on any press that opens it: another site, or a tacit.finance address that carries an instruction after ? or #
       const ask = !ours(u.hostname) ? 'This link leaves tacit.finance for ' + u.host + '. Never enter a key or seed phrase there. Open it?'
-        : u.hash ? 'Someone in chat posted this link, and it asks the page to do something: ' + u.hash.slice(0, 80) + '. Open it?' : '';
-      if (ask) a.onclick = a.onauxclick = (e) => { if (!confirm(ask)) e.preventDefault(); };
+        : u.hash || u.search ? 'Someone in chat posted this link, and it asks the page to do something: ' + (u.search + u.hash).slice(0, 80) + '. Open it?' : '';
+      if (ask) {
+        a.onclick = (e) => { if (!confirm(ask)) e.preventDefault(); };
+        a.onauxclick = (e) => { if (e.button === 1) a.onclick(e); };   // the middle button opens it too; the right one only shows the menu
+      }
       return a;
     }
     if (kind === 'code') { const c = document.createElement('code'); c.textContent = v; return c; }
