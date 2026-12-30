@@ -985,8 +985,8 @@ const shareSync = () => {
   try {
     const at = location.pathname + location.search + location.hash, cur = new URL(location.href);
     let want;
-    if (u) { const w = new URL(u); want = w.pathname + (w.hash ? cur.search : w.search || cur.search) + w.hash; if (!w.hash) { const q = new URLSearchParams(cur.search); for (const [k, v] of new URLSearchParams(w.search)) q.set(k, v); want = cur.pathname + (q.toString() ? `?${q}` : '') + cur.hash; } }
-    else { const q = new URLSearchParams(cur.search); q.delete('amt'); want = cur.pathname + (q.toString() ? `?${q}` : '') + (/^#card=(?:shield|earn|send):/.test(cur.hash) ? '' : cur.hash); }
+    if (u) { const w = new URL(u); want = w.pathname + (w.hash ? cur.search : w.search || cur.search) + w.hash; if (!w.hash) { const q = new URLSearchParams(cur.search); for (const [k, v] of new URLSearchParams(w.search)) q.set(k, v); if (!HOP.on && q.get('private') === 'swap') q.delete('private'); want = cur.pathname + (q.toString() ? `?${q}` : '') + cur.hash; } }
+    else { const q = new URLSearchParams(cur.search); q.delete('amt'); if (!HOP.on && q.get('private') === 'swap') q.delete('private'); want = cur.pathname + (q.toString() ? `?${q}` : '') + (/^#card=(?:shield|earn|send):/.test(cur.hash) ? '' : cur.hash); }
     if (S.inP || S.outP || placed() || laterOn(kindOf(S.pay, S.get))) { const w2 = new URL(want, location.origin); w2.searchParams.delete('amt'); w2.hash = w2.hash.replace(/&amt=[^&]*/, ''); want = w2.pathname + w2.search + w2.hash; }
     if (want !== at) history.replaceState(null, '', want);
   } catch { }
@@ -3124,9 +3124,10 @@ function params() {
   const p = new URLSearchParams(), sym = (k) => { const t = tokenOf(k); return t?.custom || (t?.addr && listed().filter((x) => nameIs(x, lc(t.sym))).length > 1) ? t.addr : t?.sym; };
   if (S.btc && !moving()) return p;
   if (S.pay !== lc(R.ZERO)) p.set('from', sym(S.pay));
-  if (S.get !== lc(R.TAC) || S.inP || getPriv()) p.set('to', sym(S.get));
+  if (S.get !== lc(R.TAC) || S.inP || getPriv() || hopActive()) p.set('to', sym(S.get));
   if (S.amt) p.set('amt', S.amt);
   if (S.inP || getPriv()) p.set('private', S.inP && S.outP ? 'both' : S.inP ? 'from' : 'to');
+  else if (hopActive()) p.set('private', 'swap');   // ("Swap privately" through Starfish, turned on: the link opens that way; who is paid is never in a link)
   if (S.at.pay) p.set('from-at', S.at.pay);
   if (S.at.get) p.set('to-at', S.at.get);
   if (S.btc && moving() && lane?.view?.() === 'pool') p.set('pool', '1');
@@ -3139,7 +3140,9 @@ function applyParams(p) {
   if (ATOM.waitP) { S.note = { h: 'Opening the Bitcoin and ETH swap…', cls: '' }; probeAtomic(); return; }
   const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair. Try this link again in a moment.', cls: '' } : null;
   const find = (v) => { if (!v) return null; const x = linkName(v); return x === 'teth' ? 'teth' : (listed().find((t) => nameIs(t, x) || t.addr === x)?.addr) || null; };
-  const pv = p.get('private'), f = find(p.get('from')), t = find(p.get('to'));
+  // `private=swap` opens the card with "Swap privately" on. It asks for no private balance, so the sides are read as for any link.
+  const hopAsk = p.get('private') === 'swap', pv = hopAsk ? null : p.get('private'), f = find(p.get('from')), t = find(p.get('to'));
+  if (hopAsk) { HOP.on = true; HOP.asked = ''; S.toOpen = true; }
   const fa = p.get('from-at'), ta = p.get('to-at');
   const AT = ['pay', 'btc', ...(onChain() ? ['chain'] : [])];
   if (moving() && (AT.includes(fa) || AT.includes(ta))) {
@@ -3170,6 +3173,8 @@ function applyParams(p) {
   const a = p.get('amt');
   if (noLane) { S.note = noLane; return; }
   if (p.get('to') && !t) { S.note = { h: 'That token is not in the list, so the card opened on its default pair. Paste its address in the Get picker to add it.', cls: '' }; return; }
+  // (never let a link that asked for a private swap pass quietly as a public one)
+  if (hopAsk && !hopAble()) S.note = { h: 'This pair swaps in public. To swap privately, pay with ETH, DAI, wstETH or TAC and receive a different token, not ETH.', cls: '' };
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }
 let ASKED = null;

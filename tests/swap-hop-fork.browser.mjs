@@ -201,6 +201,22 @@ try {
   if (PAY.id === 2) { await setTac(USER, 2n * PAY.wei); assert.equal(await erc(TAC, USER), 2n * PAY.wei, 'TAC balance slot'); }
   browser = await chromium.launch({ channel: 'chrome' });
   const ctx = await context({ phone: process.env.PHONE === '1' });
+  // a link can open the card with "Swap privately" on; the address bar (what the copy button gives) carries it, and drops it when it is switched off
+  {
+    const linked = await context({ phone: process.env.PHONE === '1' });   // (its own storage: what a link opened is remembered)
+    const link = await open(linked, '/swap?private=swap&from=DAI&to=USDC&amt=100');
+    await until('the link turns it on', async () => (await link.locator('#hop-on').getAttribute('aria-checked').catch(() => null)) === 'true', 180_000, link);
+    await until('and keeps it in the address', async () => /private=swap/.test(link.url()) && /from=DAI/.test(link.url()), 60_000, link);
+    await link.click('#hop-on');
+    await until('off, and out of the address', async () => !/private=/.test(link.url()), 60_000, link);
+    await link.close();
+    const other = await open(linked, '/swap?private=swap&from=USDC&to=ETH');
+    await until('a pair that cannot says so', async () => /This pair swaps in public/.test(await txt(other, '#hx-swap')), 180_000, other);
+    assert.equal(await other.locator('#hop-on').isVisible(), false);
+    await other.close();
+    await linked.close();
+    ok('a link opens "Swap privately", and never turns it into a public swap without saying');
+  }
   const page = await open(ctx, '/#/defi/swap');
   await page.waitForSelector('#hx-swap #amt', { timeout: 120_000 });
   await page.fill('#hx-swap #amt', PAY.amt);
