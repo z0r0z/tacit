@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=3e6d48c2">
+<link rel="modulepreload" href="/chat/app.js?cb=42df38fd">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -202,6 +202,7 @@ article.open .tools, article:has(:focus-visible) .tools { display: flex; }
   article:hover .tools { display: flex; }
 }
 article:first-child .tools { top: 2px; }
+@media (max-width: 360px) { .tools { gap: 0; } .tools button { min-width: 27px; padding: 0 2px; } }   /* the moderator's nine fit the narrowest phone */
 
 /* writing */
 #blocked { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 18px 0; }
@@ -494,6 +495,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=3e6d48c2"></script>
+<script type="module" src="/chat/app.js?cb=42df38fd"></script>
 </body>
 </html>

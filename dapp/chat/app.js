@@ -449,7 +449,7 @@ function localize() {
 
 // ---- the messages ----
 
-const ICONS = { tip: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 9h7M12 9v7', people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5', plus: 'M12 5v14M5 12h14', reply: 'M9 7l-5 5 5 5M4 12h10a6 6 0 0 1 6 6v1', trash: 'M5 7h14M10 11v6M14 11v6M9 7V4h6v3M7 7l1 13h8l1-13' };
+const ICONS = { block: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8', tip: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 9h7M12 9v7', people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5', plus: 'M12 5v14M5 12h14', reply: 'M9 7l-5 5 5 5M4 12h10a6 6 0 0 1 6 6v1', trash: 'M5 7h14M10 11v6M14 11v6M9 7V4h6v3M7 7l1 13h8l1-13' };
 function icon(name, onclick, title) {
   const b = button('', '', onclick, title), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
@@ -637,7 +637,7 @@ function row(post, previous) {
     if (reactions.length) tools.append(icon('people', () => reactors(post), t('Who reacted')));
     if (account !== me()) tools.append(icon('tip', () => tip(account), t('Tip TAC')));
     if (account === me()) tools.append(icon('trash', () => remove(post), t('Delete your post')));
-    else if (isMod()) tools.append(button('', 'Remove', () => moderate('remove', String(at))), button('', 'Block', () => moderate('block', account), 'Block this wallet'));
+    else if (isMod()) tools.append(icon('trash', () => moderate('remove', String(at)), 'Remove this post'), icon('block', () => moderate('block', account), 'Block this wallet'));
     content.append(tools);
   }
   article.append(side, content);
