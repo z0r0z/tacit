@@ -183,6 +183,21 @@ test('showing it sends nothing and stores nothing: leaving Receive and coming ba
   assert.deepEqual(sockets, [], 'and no socket was opened');
 });
 
+test('a .gwei name is written at the .gwei contract and a .wei one at the .wei contract, with the short address', async () => {
+  const was = window.ethereum.request, txs = [];
+  window.ethereum.request = async (a) => { if (a.method === 'eth_sendTransaction') { txs.push(a.params[0]); return '0x' + '11'.repeat(32); } return was(a); };
+  try {
+    for (const [name, to] of [['alice.gwei', '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6'], ['alice.wei', '0x0000000000696760e15f265e828db644a0c242eb']]) {
+      const n = txs.length;
+      $('sfc-name').value = name;
+      $('sfc-name-go').click();
+      await eventually(() => assert.equal(txs.length, n + 1, `the card says: ${$('sfc-say').textContent}`));
+      assert.equal(txs[n].to.toLowerCase(), to);
+      assert.ok(txs[n].data.includes(Buffer.from(beta.short).toString('hex')));
+    }
+  } finally { window.ethereum.request = was; }
+});
+
 test('disconnecting takes it away', async () => {
   $('sfc-who').click();
   await eventually(() => assert.equal($('sfc-id').hidden, true));

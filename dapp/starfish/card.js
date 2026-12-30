@@ -494,11 +494,13 @@ async function findBox() {
   } catch (e) { say(plain(e), { bad: true }); }
   finally { if (w === wallet()) S.busy = false; paint(); }
 }
-// Puts this wallet's Starfish address on a .wei name its Ethereum account owns, so people can pay the name privately.
+// Puts this wallet's Starfish address on a .wei or .gwei name its Ethereum account owns, so people can pay the name privately.
+// Each kind of name has its own contract (WNS, and GNS, a fork of it with the same calls).
+const NAME_AT = { wei: '0x0000000000696760E15f265e828DB644A0c242EB', gwei: '0x9D51D507BC7264d4fE8Ad1cf7Fe191933A0a81d6' };
 async function publishName() {
   if (S.busy || !S.root) return;
   const name = $('sfc-name').value.trim().toLowerCase();
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.g?wei$/.test(name)) { say('Enter a name like alice.wei or alice.gwei.', { bad: true }); return; }
   const root = S.root;
   S.busy = true; say(''); paint();
   try {
@@ -514,7 +516,7 @@ async function publishName() {
     const p = S.provider;
     if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
     say('Confirm in your wallet.');
-    await p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to: '0x0000000000696760E15f265e828DB644A0c242EB', data }] });
+    await p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to: NAME_AT[name.endsWith('.gwei') ? 'gwei' : 'wei'], data }] });
     say(`Sent. Once it confirms, people can pay ${name} privately.`);
   } catch (e) {
     say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
@@ -2391,6 +2393,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   rowMenu($('sfc-pick')); rowMenu($('sfc-out-pick')); rowMenu($('sfc-ps-pick'));
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
+  // a link from a name's page (wei.domains) fills in the name to be paid at; nothing is sent until Add is pressed
+  const named = String(asked.get('name') || '').toLowerCase();
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.g?wei$/.test(named) && named.length <= 80) $('sfc-name').value = named;
   if (moveOpen() && asked.get('move') === 'tac') {
     S.move = true; S.asset = assetOf('tac');
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
@@ -2419,7 +2424,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   card.hidden = false;
   paint();
   readPoints();   // the boost and the points list need nothing from the wallet or the pools: read beside them, not after them
-  if (S.move || S.gift) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));   // a link that is about something here opens on it, not on the page above
+  if (S.move || S.gift || $('sfc-name').value) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));   // a link that is about something here opens on it, not on the page above
   resume().catch(() => {});
   fee();
   rate().then(paintSoon, () => {});
