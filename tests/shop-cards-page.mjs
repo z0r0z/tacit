@@ -495,7 +495,7 @@ try {
   void zorgId;
   await until(b, () => /Yours: zOrg #1/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZORGZ, 1n), fresh), 'zOrg #1 went to the fresh address named, not the buyer\'s wallet');
-  ok(/\+0\.5 TAC back to that address once it has held the card 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+0\.5\s*TAC$/), 'a card bought with ETH earns half a TAC, and the coins say so');
+  ok(/\+0\.5 TAC back to that address once it has held the NFT 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+0\.5\s*TAC$/), 'a card bought with ETH earns half a TAC, and the coins say so');
   ok((await ethBal(seller.account)) - sellerEth0 === 14850000000000000n && (await ethBal(BUYBACK)) - bbEth0 === 150000000000000n, 'the seller got 0.01485 ETH in public (no note named) and the buyback the 1% fee');
   ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith(SEL.buy) && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
 
@@ -523,7 +523,7 @@ try {
   await b.click('#paygo');
   await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZOMBI, zid), buyer.account), `Zombi #${zid} is the buyer's`);
-  ok(/\+10 TAC back to that address once it has held the card 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+10\s*TAC$/), 'a card bought with TAC says what comes back, with the coins');
+  ok(/\+10 TAC back to that address once it has held the NFT 3 days/.test(await text(b, '#cards .bought')) && await popped(b, /^\+10\s*TAC$/), 'a card bought with TAC says what comes back, with the coins');
   ok(buyerTac0 - (await tacBal(buyer.account)) === 50n * E18 && (await tacBal(seller.account)) - sellerTac0 === 495n * E18 / 10n && (await tacBal(RESERVE)) - reserve0 === E18 / 2n, 'the buyer paid 50 TAC: 49.5 to the seller, 0.5 to the reserve');
   ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith(SEL.buyWithTac), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
 
