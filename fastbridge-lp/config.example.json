@@ -18,6 +18,21 @@
   "csvBlocks": 144,
   "reserve": { "reserveSecs": 300, "extendSecs": 7200, "maxUnbackedShare": 0.5, "perClient": 2, "perBoard": 4 },
   "inventory": { "refreshSecs": 60 },
+  "stuckLoop": {
+    "mode": "off",
+    "floorUnit": 100,
+    "maxBuyUnit": 110,
+    "minRecoverBps": 9000,
+    "maxOpen": 1,
+    "maxPerTickTac": 100,
+    "maxPerDayTac": 500,
+    "everySecs": 300,
+    "listingTtlSecs": 21600,
+    "saleTimeoutSecs": 86400,
+    "feeRetrySecs": 1800,
+    "maxFee": 20,
+    "bookBase": "https://api.tacit.finance"
+  },
   "quote": {
     "minAmount": "1000000000",
     "maxAmount": "100000000000",

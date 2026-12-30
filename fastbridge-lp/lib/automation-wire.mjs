@@ -20,15 +20,19 @@ import { makeAutomation } from './automation.mjs';
 import { shieldConfig, makeShield } from './shield.mjs';
 import { watchConfig, makeRefillWatch } from './refill-watch.mjs';
 import { rebalanceConfig, makeRebalancer } from './rebalance.mjs';
+import { stuckLoopConfig } from './stuck-loop.mjs';
+import { startStuckLoop } from './stuck-wire.mjs';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const lc = (h) => String(h || '').toLowerCase();
 const FWD_TERMINAL = new Set(['done', 'refunded', 'rejected', 'aborted', 'lost']);
 
-export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn = (fn) => fn(), data, keccak256, log, alert, setLean, env = process.env }) {
-  const cfg = { recycle: recycleConfig(C, env), skew: skewConfig(C, env), notes: notesConfig(C, env), buyback: buybackConfig(C, env), target: targetConfig(C, env) };
+export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn = (fn) => fn(), data, keccak256, log, alert, setLean, env = process.env, stuckDeps = null }) {
+  const cfg = { recycle: recycleConfig(C, env), skew: skewConfig(C, env), notes: notesConfig(C, env), buyback: buybackConfig(C, env), target: targetConfig(C, env), stuckLoop: stuckLoopConfig(C, env) };
   if (!rside) { cfg.recycle.enabled = false; cfg.skew.enabled = false; }
   const kv = makeFileStore(resolve(data, 'upkeep'));
+  let stuckLoop = null;
+  if (cfg.stuckLoop.mode !== 'off') stuckLoop = startStuckLoop({ cfg: cfg.stuckLoop, stuckDeps, kv, swapStore, rside, log, alert }).loop;
   const asset = lc(C.evmAsset);
   const mainSpk = hex(prims.p2wpkhScript(prims.wallet.pub));
 
@@ -275,10 +279,10 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     const r = await handle(req);
     if (req && req.method === 'GET' && req.path === '/info' && r && r.status === 200 && r.body && typeof r.body === 'object') {
       // the extras are the upkeep's own view: when one cannot be built, /info is the terms alone, and still answers
-      try { const x = auto.info(); if (x) return { ...r, body: { ...r.body, ...x, ...(watch ? { refill: watch.info() } : {}), ...(rebalancer ? { rebalance: rebalancer.info() } : {}) } }; }
+      try { const x = auto.info(); if (x) return { ...r, body: { ...r.body, ...x, ...(watch ? { refill: watch.info() } : {}), ...(rebalancer ? { rebalance: rebalancer.info() } : {}), ...(stuckLoop ? { stuckLoop: stuckLoop.info() } : {}) } }; }
       catch (e) { log({ level: 'error', msg: '/info: the upkeep part could not be read', error: String((e && e.message) || e).slice(0, 160) }); }
     }
     return r;
   };
-  return { auto, wrap, cfg };
+  return { auto, wrap, cfg, stuckLoop };
 }
