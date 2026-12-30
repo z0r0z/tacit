@@ -220,6 +220,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   }
   const nav = sidebar.querySelector('nav');
   const links = new Map();
+  // a row the header has no link for brings its own icon, the front page's for swapping (not every page carries that symbol)
+  const icons = { 'defi/swap': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4"/><path d="M20 16H5l4 4"/></svg>' };
   function add(into, key, title, bare) {
     const [area, view] = key.split('/');
     const route = sections[area]?.[2].find(([id]) => id === view);
@@ -227,7 +229,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     const original = source.querySelector(`a[href="${href}"]`);
     const name = title || route?.[1] || original.title || original.textContent.trim();
     const link = el('a', { href });
-    if (!bare) link.append(original.querySelector('svg').cloneNode(true));
+    if (!bare && original) link.append(original.querySelector('svg').cloneNode(true));
+    else if (!bare) link.insertAdjacentHTML('beforeend', icons[key]);
     link.append(el('span', { textContent: name }));
     into.append(link);
     links.set(key, { link, original, name });
@@ -246,9 +249,9 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     }
     nav.append(section);
   }
-  // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
+  // the header's own (Starfish, its last, has the tile at the foot), and Swap (z, 12-30). The pools, bridging, borrowing and paying are the front page's card (z, 12-24): no row here
   group([
-    ['/'], ['portfolio'], ['tac'],
+    ['/'], ['portfolio'], ['defi/swap'], ['tac'],
     ['rewards'], ['/shop/', null, 'NFT shop'], ['/prove/'],
   ]);
   const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
