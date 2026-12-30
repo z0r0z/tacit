@@ -66,7 +66,7 @@ import { Scanner } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit, forkOf } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
-import { ASSET, ETH_UNIT, R, toBytes, innerOf, MAX_UNITS } from './model.js';
+import { ASSET, ETH_UNIT, R, toBytes, innerOf, leafOf, MAX_UNITS } from './model.js';
 import { keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
 import { prf, open, MEMO_LEN } from './memo.js';
 
@@ -174,6 +174,46 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     if (n > stored()) hand(n);
     try { if (read(was) != null) store.remove?.(was); } catch { /* left: it is read again next time */ }
   }
+
+  // The card writes this before handing a public shield to the provider. Unlike the
+  // optional scan cache, a failed journal write must stop the handoff.
+  const shieldName = 'pool-v2-shield:' + bytesToHex(prf(keys.cache, 'tacit-pool-v2-shield-name')).slice(0, 32);
+  const shieldKey = () => crypto.subtle.importKey('raw', prf(keys.cache, 'tacit-pool-v2-shield-seal'), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const storageError = () => new Error('Cannot read or save shield history. Check your Ethereum wallet before trying again.');
+  const shieldHistory = {
+    name: shieldName,
+    matchesDeposit(record, event) {
+      const inner = keys.depositInner(record.deposit);
+      return event?.kind === 'Shielded' && event.asset === ASSET.ETH && event.from === record.from &&
+        event.units === BigInt(record.units) && event.inner === inner && event.memo.length === 0 &&
+        event.leaf === leafOf(ASSET.ETH, event.units, inner);
+    },
+    async read() {
+      const raw = store?.get(shieldName);
+      if (raw === null) return null;
+      try {
+        const b = hexToBytes(raw);
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, await shieldKey(), b.slice(12));
+        return JSON.parse(new TextDecoder().decode(plain));
+      } catch { throw storageError(); }
+    },
+    async write(record) {
+      if (record === null) {
+        store.remove(shieldName);
+        if (store.get(shieldName) !== null) throw storageError();
+        return;
+      }
+      // A later reservation can advance the counter while the provider has the prompt.
+      const counter = Number(store?.get(key));
+      if (!Number.isSafeInteger(counter) || counter < record.deposit + 1 ||
+          (!record.hash && counter !== record.deposit + 1)) throw storageError();
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await shieldKey(), new TextEncoder().encode(JSON.stringify(record)));
+      const raw = bytesToHex(iv) + bytesToHex(new Uint8Array(ct));
+      store.set(shieldName, raw);
+      if (store.get(shieldName) !== raw) throw storageError();
+    },
+  };
 
   // the most this wallet pays a relayer for a spend in `asset`, in its units
   async function ceiling(asset, fn, maxFee, exitBytes) {
@@ -522,6 +562,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const mine = (inner) => { scanner.widen(stored()); return scanner.window.has(inner); };
 
   return {
+    shieldHistory,
     address: keys.address,
     short: keys.short,
     get block() { return scanner.block; },
