@@ -464,7 +464,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=b73d9cc8').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=280f30ad').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
 function jump(at) {

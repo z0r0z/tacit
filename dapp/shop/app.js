@@ -1,12 +1,12 @@
-import { makeConnect } from '/trade/connect.js?cb=0';
-import { esc } from '/trade/sheet.js?cb=0';
-import { $, rpc } from '/trade/util.js?cb=0';
+import { makeConnect } from '/trade/connect.js?cb=fce51624';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { $, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { readSpot, readPrecision } from '/trade/farm-read.js?cb=0';
+import { readSpot, readPrecision } from '/trade/farm-read.js?cb=e6c499d7';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
-  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=0';
-import { mountCards } from '/shop/cards-app.js?cb=0';
+  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
+import { mountCards } from '/shop/cards-app.js?cb=f54bb814';
 let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -214,7 +214,7 @@ function loadVenues() {
   return (venuesP ||= (async () => {
     const t = $('#warm');
     if (t) document.head.append(t.content.cloneNode(true));
-    const m = await import('/evm-trade-venues.js?cb=0');
+    const m = await import('/evm-trade-venues.js?cb=59ea4223');
     return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
   })().catch((e) => { venuesP = null; throw e; }));
 }
