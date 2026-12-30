@@ -207,6 +207,16 @@ try {
     ok(await page.locator('[data-accept]').count() === 0, 'a wallet that does not hold the card is not offered Accept');
     ok(await page.locator('[data-offer-card]').count() === 1, 'and can make an offer of its own');
   });
+  // 6. on a phone, the first press of Make an offer for a collection with nothing listed brings the form to the visitor, though the book's code is only then loading
+  await scenario('an offer where nothing is listed', () => ({ account: BUYER, bids: [] }), async (page) => {
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.evaluate(() => { location.hash = '#milady'; });
+    await page.waitForSelector('[data-offer-floor]', { timeout: 60000 });
+    await page.locator('[data-offer-floor]').first().click();
+    await page.waitForSelector('#offerform', { timeout: 30000 }); await page.waitForTimeout(400);
+    const at = await page.evaluate(() => { const f = document.querySelector('#offerform').getBoundingClientRect(), i = document.querySelector('#offerform input[name="oprice"]').getBoundingClientRect(); return { top: Math.round(f.top), price: Math.round(i.bottom), nav: Math.round(document.querySelector('nav[class*="bar"], .tabbar')?.getBoundingClientRect().top || innerHeight), focus: document.activeElement?.name }; });
+    ok(at.top >= 0 && at.price < 640 && at.focus === 'oprice', `the form is on the screen with the price ready to type (${JSON.stringify(at)})`);
+  });
 } finally { await browser.close(); }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

@@ -323,7 +323,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const own = x ? (x.listing.priceTac > 0n ? 'tac' : 'eth') : floorIn(c, 'tac') || !floorIn(c, 'eth') ? 'tac' : 'eth';
     C.offer = { where, cardId: listingId, collection: c, tokenId: t, cardToken: t, cur: cur || own, price: at ? fillText(at) : '', climb: '', up: false, days: DEFAULT_OFFER_DAYS };
     C.noteAt = 'offer'; C.note = ''; C.offerNote = '';
-    book(); renderOfferUi(); setTimeout(() => { const f = $('#offerform'); f?.scrollIntoView?.({ block: 'nearest' }); f?.querySelector('input[name="oprice"]')?.focus?.({ preventScroll: true }); }, 0);
+    // (the form is drawn once the book's code is here: the first press waits for it)
+    const ready = book(); renderOfferUi(); ready.then(() => { const f = $('#offerform'); f?.scrollIntoView?.({ block: 'nearest' }); f?.querySelector('input[name="oprice"]')?.focus?.({ preventScroll: true }); });
   }
   const renderOfferUi = () => { render(true); renderMine(true); };
   // the cheapest listing of a collection in one currency
@@ -803,7 +804,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (m && (C.filt || wordy() || ['wns', 'gns'].includes(kindOf(x.collection, x.id)))) renderSoon();
   }
   const fromChain = (x) => call(x.collection, tokenURIData(x.id)).then((r) => parseTokenUri(decodeString(r)), () => undefined);
-  const readOne = (x, api = true) => (api ? metaFromApi(x.collection, x.id) : Promise.resolve(undefined)).then((m) => m ?? fromChain(x)).then((m) => { artBusy--; artHere(x, m); pumpArt(); });
+  // (the server reads collections with short ids; a name's or an address's id is a hash, which it refuses)
+  const readOne = (x, api = true) => (api && String(BigInt(x.id)).length < 10 ? metaFromApi(x.collection, x.id) : Promise.resolve(undefined)).then((m) => m ?? fromChain(x)).then((m) => { artBusy--; artHere(x, m); pumpArt(); });
   // sixteen cards of one collection in one call (Multicall3): each answer is the card's own tokenURI, as a read of one gives it. A call that fails sends its cards back to be
   // read one by one, and after two such the page stops trying (a node that will not run so much in one call).
   async function readMany(list) {
