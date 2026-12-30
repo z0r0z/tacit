@@ -7,6 +7,10 @@ import { makeWatchdog } from './fastbridge-watch.js';
 import { makeEthereumLocker, confValue, EL_ENDED } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
 import { deriveLock } from './adaptor-btc-lock.js';
+import { priceStuck, validateStuckPricing } from './stuck-tac-pricing.js';
+import { canonicalQuoteOutpoints } from './stuck-tac-verify.js';
+import { classifyStuckTac } from './stuck-tac-classify.js';
+export { canonicalQuoteOutpoints } from './stuck-tac-verify.js';
 import { secp, sha256, hmac, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -20,9 +24,16 @@ const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
 
+// v03 identifiers are excluded from the legacy isQuoteId; the isolated
+// provider explicitly admits them through its own serviceId path.
+const PROTECTED_PREVIEW = /^03[0-9a-f]{64}$/;
+
 // `macKey`: the key a quote's id is sealed with (makeLpService derives it from the seed); without one every quote is stored when it is given
-export function makeQuoter({ store, now, params, macKey = null }) {
+export function makeQuoter({ store, now, params, macKey = null, previewPricing = null }) {
   const p = params;
+  // Class pricing is enabled only by the isolated provider's explicit policy.
+  // quote() returns a preview; quoteProtected() creates a stored v03 quote.
+  const previewPolicy = previewPricing == null ? null : validateStuckPricing(previewPricing);
   const min = BigInt(p.minAmount), max = BigInt(p.maxAmount), bps = BigInt(p.feeBps ?? 0);
   const lineageBps = Number.isInteger(p.lineageBps) && p.lineageBps > 0 && p.lineageBps <= 10000 ? BigInt(p.lineageBps) : 0n;
   // `rate` is { num, den } (what the provider's side pays for one unit of what it takes), or a function that gives that now (dapp/fastbridge-rate.js feed.rate):
@@ -35,7 +46,16 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
-  function price(amount, { lineage = false } = {}) {
+  function price(amount, { lineage = false, classification } = {}) {
+    if (previewPolicy) {
+      if (lineage) throw new Error('lineage cannot be combined with preview pricing');
+      const { num, den } = rateNow();
+      const result = priceStuck({ amount, feeBps: bps, flatFee: flatNow(), num, den, classification, config: previewPolicy });
+      const a = BigInt(amount);
+      if (a < min || a > max) throw new Error(`the amount must be between ${min} and ${max}`);
+      return { btcValue: a, evmAmount: result.payout, fee: result.fee };
+    }
+    if (classification !== undefined) throw new Error('class pricing is not enabled');
     const a = BigInt(amount);
     if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
@@ -74,8 +94,11 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return q;
   }
 
-  async function quote(amount, { lineage = false } = {}) {
-    const { btcValue, evmAmount } = price(amount, { lineage });
+  async function quote(amount, { lineage = false, classification } = {}) {
+    const { btcValue, evmAmount, fee } = price(amount, { lineage, classification });
+    // A preview has no ID and is never stored or sealed: it cannot be reserved
+    // or accepted as an offer by the provider's existing settlement paths.
+    if (previewPolicy) return { previewOnly: true, classification, btcValue: String(btcValue), evmAmount: String(evmAmount), fee: String(fee) };
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
@@ -94,6 +117,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return q;
   }
   function maxAmountFor(outAvail) {
+    if (previewPolicy) throw new Error('maxAmountFor is unavailable for class pricing previews');
     const out = BigInt(outAvail);
     const fits = (a) => { try { return price(a).evmAmount <= out; } catch { return false; } };
     if (!fits(min)) return 0n;
@@ -107,7 +131,56 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     const q = unseal(id);
     return q ? (await store.get(id)) || q : null;
   };
-  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
+  // The quote body is stored; the ID's HMAC authenticates both its nonce and
+  // every relevant stored field. Only the isolated v03 service accepts this ID.
+  const protectedMac = (nonce, q) => bytesToHex(hmac(sha256, macKey, te.encode(JSON.stringify([
+    'tacit-fastbridge-class-preview-v1', nonce, q.classification, q.btcValue, q.evmAmount, q.fee,
+    q.btcAsset, q.evmAsset, q.claimPub, q.csvBlocks, q.evmWindowSecs, q.minConfs,
+    q.takeSats, q.takeInLock, q.created, q.validUntil, q.outpoints,
+  ])))).slice(0, 32);
+  let protectedQueue = Promise.resolve();
+  function quoteProtected(amount, options = {}) {
+    const run = protectedQueue.then(() => quoteProtectedOnce(amount, options));
+    protectedQueue = run.catch(() => {});
+    return run;
+  }
+  async function quoteProtectedOnce(amount, { classification, outpoints, protectedIds = new Set() } = {}) {
+    if (!previewPolicy || !macKey) throw new Error('protected previews require pricing and a MAC key');
+    if (typeof store.list !== 'function' || typeof store.del !== 'function') throw new Error('protected previews require bounded storage');
+    // Keep active swaps and reservations while pruning expired records. Fail
+    // closed if storage cannot be enumerated or pruned.
+    const records = await store.list();
+    for (const record of records) if (PROTECTED_PREVIEW.test(String(record.id)) && !protectedIds.has(record.id) && Number.isSafeInteger(record.validUntil) && record.validUntil < now() && !(record.reservedUntil > now()) && !record.reservedTxid && !record.seenTxid) await store.del(record.id);
+    if ((await store.list()).filter(record => PROTECTED_PREVIEW.test(String(record.id))).length >= 128) throw new Error('too many protected previews');
+    const canonical = canonicalQuoteOutpoints(outpoints);
+    const { btcValue, evmAmount, fee } = price(amount, { classification });
+    const created = now(), takeSats = p.takeSats ? await p.takeSats() : 0;
+    const q = { classification, btcValue: String(btcValue), evmAmount: String(evmAmount), fee: String(fee), btcAsset: p.btcAsset, evmAsset: p.evmAsset,
+      claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue), takeSats,
+      takeInLock: inLock(takeSats), created, validUntil: created + (p.validSecs ?? 600), outpoints: canonical };
+    const nonce = randomHex(16);
+    q.id = '03' + nonce + protectedMac(nonce, q);
+    await store.put(JSON.parse(JSON.stringify(q)));
+    return JSON.parse(JSON.stringify(q));
+  }
+  async function getProtected(id, { validThrough = null } = {}) {
+    if (!previewPolicy || !macKey || typeof id !== 'string' || !PROTECTED_PREVIEW.test(id)) return null;
+    const q = await store.get(id);
+    if (!q || q.id !== id) return null;
+    try {
+      const fields = ['id', 'classification', 'btcValue', 'evmAmount', 'fee', 'btcAsset', 'evmAsset', 'claimPub', 'csvBlocks', 'evmWindowSecs', 'minConfs', 'takeSats', 'takeInLock', 'created', 'validUntil', 'outpoints'];
+      const metadata = ['reservedUntil', 'reservedTxid', 'seenTxid', 'seenAt'];
+      if (fields.some(k => !Object.hasOwn(q, k)) || Object.keys(q).some(k => !fields.includes(k) && !metadata.includes(k))) return null;
+      if (JSON.stringify(canonicalQuoteOutpoints(q.outpoints)) !== JSON.stringify(q.outpoints)) return null;
+      const expected = protectedMac(id.slice(2, 34), q), given = id.slice(34);
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+      if (diff || !Number.isSafeInteger(q.validUntil) || now() > Math.max(q.validUntil, Number.isSafeInteger(validThrough) ? validThrough : 0) || q.btcAsset !== p.btcAsset || q.evmAsset !== p.evmAsset || q.claimPub !== p.claimPub || q.csvBlocks !== p.csvBlocks || q.evmWindowSecs !== p.evmWindowSecs || q.minConfs !== p.minConfsFor(BigInt(q.btcValue)) || q.takeInLock !== inLock(q.takeSats)) return null;
+      // Do not return unauthenticated reservation metadata to verification.
+      return JSON.parse(JSON.stringify(Object.fromEntries(fields.map(k => [k, q[k]]))));
+    } catch { return null; }
+  }
+  return { price, quote, get, quoteProtected, getProtected, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
 }
 
 const TERMINAL = new Set([...EL_ENDED, 'rejected']);      // (no module writes 'rejected' now; a record kept from before may hold it)
@@ -116,17 +189,20 @@ const isId = isQuoteId;
 const cannotTake = () => Object.assign(new Error('the provider cannot take that amount right now'), { status: 400 });
 
 export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now = () => Math.floor(Date.now() / 1000), log = () => {}, alert = () => {} }) {
+  const classMode = config.stuckPolicy?.enabled === true;
+  if (classMode && (config.stuckPolicy.isolated !== true || typeof config.stuckPolicy.vet !== 'function' || typeof evm?.available !== 'function' || quoteStore === swaps || typeof quoteStore?.list !== 'function' || typeof quoteStore?.del !== 'function')) throw new Error('stuck policy requires an isolated provider, independent tracer, liquidity reader and durable quote store');
   // a lock of plain sats pays no coin to the provider for its take: the take's fee comes out of the lock itself (dapp/adaptor-btc-tx.js claimSats)
   const sats = isSats(config.quote.btcAsset);
   const takeSats = btc.feeRate && !sats ? async () => takeSatsAt(await btc.feeRate()) : null;
   const seedBytes = seed instanceof Uint8Array ? seed : hexToBytes(String(seed).replace(/^0x/, ''));
-  const quoter = makeQuoter({ store: quoteStore, now, macKey: hmac(sha256, seedBytes, te.encode('tacit-fastbridge-quote-mac-v1')), params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats } });
+  const quoter = makeQuoter({ store: quoteStore, now, macKey: hmac(sha256, seedBytes, te.encode(classMode ? 'tacit-fastbridge-isolated-class-quote-v1' : 'tacit-fastbridge-quote-mac-v1')), ...(classMode ? { previewPricing: config.stuckPolicy.pricing } : {}), params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats } });
   // `perClient`: the reservations with no lock named yet that one client address holds at once (`perBoard` for the requests that come through a board,
   // which name no address); a new one past that lets go of the client's oldest, so a user who asks again is answered and one address holds a few at most
   const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, perClientLocks: 4, unseenSecs: 600, holdReads: 12, ...(config.reserve || {}) };
   let holdSeq = 0;
   const refreshSecs = config.inventory?.refreshSecs ?? 60;
   const reservations = new Map();
+  let started = !classMode;
   // the transactions looked at for quotes whose hold is gone (/extend), and the explorer reads all of those may make
   const lateLooks = new Map();
   const pending = new Map();
@@ -148,6 +224,18 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   const priced = typeof config.quote?.rate === 'function';
   const lateSecs = Number(config.quote?.lateSecs ?? 21600), lateMoveBps = BigInt(config.quote?.lateMoveBps ?? 100);
   const marketHolds = (q) => BigInt(q.evmAmount) * 10000n <= quoter.price(q.btcValue).evmAmount * (10000n + lateMoveBps);
+  const serviceId = (id) => classMode ? PROTECTED_PREVIEW.test(String(id)) : isId(id);
+  // An extended hold belongs to one observed Bitcoin lock, not to an arbitrary
+  // later offer. The MAC always covers the original expiration.
+  const classQuote = async (id, offer = null, allowUnbound = false) => {
+    if (!serviceId(id)) return null;
+    const r = reservations.get(id), txid = offer?.btc?.txid;
+    const validThrough = r && r.until > now() && ((r.txid && r.txid === txid) || (allowUnbound && !r.txid)) ? r.until : null;
+    const q = await quoter.getProtected(id, { validThrough });
+    if (!q) return null;
+    return validThrough && now() > q.validUntil ? { ...q, validUntil: validThrough } : q;
+  };
+  const getQuote = (id) => classMode ? classQuote(id) : quoter.get(id);
   async function seenInTime(q, offer) {
     const txid = offer && offer.btc && String(offer.btc.txid || '').toLowerCase(), by = q.validUntil + graceSecs;
     if (!txid) return false;
@@ -158,6 +246,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   }
   const quotes = {
     get: async (id, { offer = null } = {}) => {
+      if (classMode) return classQuote(id, offer);
       const q = await quoter.get(id);
       if (!q) return q;
       const r = reservations.get(id);
@@ -173,7 +262,9 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
     },
   };
   // (an early record waits for its confirmations no longer than an extended reservation holds the payout)
-  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, policy: { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy } });
+  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, ...(classMode ? { protectedPreview: { quoter: { getProtected: (id) => classQuote(id, currentClassOffer.get(id)) }, vet: config.stuckPolicy.vet } } : {}), policy: { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy } });
+  const currentClassOffer = new Map();
+  const classOfferQueue = new Map();
   const health = { ok: true, lastTick: 0, lastError: null };
   const reported = new Set(), lastAlert = new Map(), unreadSince = new Map();
 
@@ -229,7 +320,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   async function capacity(payout) {
     await lockable();
     const i = await readInventory(), p = await promised();
-    if (i.held != null && payout > i.held - p.sum) throw cannotTake();
+    if ((classMode && i.held == null) || (i.held != null && payout > i.held - p.sum)) throw cannotTake();
   }
   async function unbackedFits(payout) {
     const i = await readInventory();
@@ -244,6 +335,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (evm.ready && !(await evm.ready()).ok) return 0n;
       const i = await readInventory(), p = await promised();
       if (i.held == null) return null;
+      if (classMode) return null; // depends on the independently classified inputs
       return quoter.maxAmountFor(i.held > p.sum ? i.held - p.sum : 0n);
     } catch { return null; }
   }
@@ -256,23 +348,27 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   };
   // A quote is stored with what it holds. A sealed one that holds nothing (no hold, no lock seen for it) is not kept: its id gives it back.
   const keep = async (id, also = {}) => {
-    const q = await quoter.get(id), r = reservations.get(id);
+    const r = reservations.get(id), q = classMode ? await classQuote(id, r?.txid ? { btc: { txid: r.txid } } : null) : await quoter.get(id);
     if (!q) return;
-    const rec = { ...q, reservedUntil: r ? r.until : 0, reservedTxid: r ? r.txid : null, ...also };
+    const original = classMode ? await quoteStore.get(id) : q;
+    const rec = { ...original, reservedUntil: r ? r.until : 0, reservedTxid: r ? r.txid : null, ...also };
     if (quoter.sealed(id) && !(rec.reservedUntil > now()) && !rec.seenTxid) { if (quoteStore.del) await quoteStore.del(id); return; }
     await quoteStore.put(rec);
   };
 
   async function start() {
     const open = await swaps.list(), used = new Set(open.map((r) => r.quoteId)), txids = new Set(open.map((r) => r.lockTxid).filter(Boolean));
+    if (classMode && (open.some(r => !PROTECTED_PREVIEW.test(String(r.quoteId))) || (await quoteStore.list()).some(q => !PROTECTED_PREVIEW.test(String(q.id))))) throw new Error('isolated provider store contains legacy records');
     for (const rec of open) if (evm.reserve) evm.reserve(rec);
     for (const q of (await quoteStore.list()).sort((a, b) => (a.created || 0) - (b.created || 0))) {
       if (!(q.reservedUntil > now()) || used.has(q.id)) continue;
+      if (classMode && !(await quoter.getProtected(q.id, { validThrough: q.reservedUntil }))) throw new Error('invalid protected reservation in isolated store');
       if (q.reservedTxid && txids.has(q.reservedTxid)) { await quoteStore.put({ ...q, reservedUntil: 0, reservedTxid: null }); continue; }
       if (q.reservedTxid) txids.add(q.reservedTxid);
       reservations.set(q.id, { amount: BigInt(q.evmAmount), until: q.reservedUntil, txid: q.reservedTxid || null });
     }
     await dropDeadHolds().catch(() => {});
+    started = true;
   }
 
   const lockTimes = new Map();
@@ -451,6 +547,21 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
     } finally { if (held) pending.delete(sid); }
   }
 
+  // Serialize all attempts for one quote, including the store's reuse check.
+  function judgeClassOffer(body, q, sid) {
+    const id = body.quoteId;
+    const run = (classOfferQueue.get(id) || Promise.resolve()).catch(() => {}).then(async () => {
+      const known = await swaps.get(sid);
+      if (known && known.quoteId !== id) return { ok: false, retry: false, why: 'this swap belongs to another quote' };
+      if ((await swaps.list()).some(r => r.quoteId === id && r.id !== sid)) return { ok: false, retry: false, why: 'this quote was used for another swap' };
+      currentClassOffer.set(id, body.offer);
+      try { return await judgeOffer(body, q, sid); } finally { currentClassOffer.delete(id); }
+    });
+    classOfferQueue.set(id, run);
+    run.finally(() => { if (classOfferQueue.get(id) === run) classOfferQueue.delete(id); }).catch(() => {});
+    return run;
+  }
+
   // A lock of plain sats named to /extend with its whole offer (the one the user sends once the lock is confirmed): taken as an early offer, checked against the
   // transaction as the explorers' mempool shows it, so this side's pool lock is built and proved while the block is awaited (fastbridge-el.js preStep). Nothing is
   // locked before the confirmations, and the record waits no longer for them than a reservation is held (earlyConfirmWaitSecs). Not awaited: the extension's
@@ -467,21 +578,49 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
 
   async function handle({ method, path, body, client = null }) {
     try {
+      if (!started) return reply({ error: 'isolated provider has not started' }, 503);
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        return reply({ v: 1, ...(classMode ? { stuckPolicy: true } : {}), ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: classMode ? false : config.anyTac !== false });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
+        if (classMode) {
+          let inputs;
+          try { inputs = canonicalQuoteOutpoints(body.outpoints); } catch { return reply({ error: 'invalid outpoints' }, 400); }
+          if (inputs.length > 6) return reply({ error: 'too many inputs' }, 400);
+          if (!offerRead()) return reply({ error: 'provider is busy' }, 429);
+          let verdicts;
+          try { verdicts = await config.stuckPolicy.vet(inputs, { forceTrace: true }); } catch { return reply({ error: 'lineage unavailable' }, 503); }
+          if (!(verdicts instanceof Map)) return reply({ error: 'lineage unavailable' }, 503);
+          const classification = classifyStuckTac(inputs.map(i => verdicts.get(`${i.txid}:${i.vout}`)));
+          if (classification === 'unknown') return reply({ error: 'lineage unknown' }, 400);
+          return await exclusive(async () => {
+            // Completed swaps remain in the swap store as replay protection;
+            // their expired quote bodies need not occupy the bounded store.
+            const swapRecords = await swaps.list();
+            const completed = new Set(swapRecords.filter(r => TERMINAL.has(r.phase)).map(r => r.quoteId));
+            const protectedIds = new Set([...swapRecords.filter(r => !TERMINAL.has(r.phase)).map(r => r.quoteId), ...reservations.keys()]);
+            // A stale named lock without a swap is retained beyond all normal
+            // hold/grace windows; it must not occupy the bounded store forever.
+            const orphanDelay = Math.max(graceSecs, lateSecs, hold.extendSecs) + hold.extendSecs;
+            for (const q of await quoteStore.list()) if (PROTECTED_PREVIEW.test(String(q.id)) && !protectedIds.has(q.id) && Number.isSafeInteger(q.validUntil) && (completed.has(q.id) ? q.validUntil < now() : q.validUntil + orphanDelay < now())) await quoteStore.del(q.id);
+            const made = await quoter.quoteProtected(body.amount, { classification, outpoints: inputs, protectedIds });
+            try { await capacity(BigInt(made.evmAmount)); }
+            catch (e) { await quoteStore.del(made.id); throw e; }
+            return reply(made);
+          });
+        }
         const lineage = body.lineage === true;
         return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
       }
       if (method === 'POST' && path === '/reserve') {
-        if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
+        if (!body || !serviceId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
         return await exclusive(async () => {
-          const q = await quoter.get(body.quoteId), have = reservations.get(body.quoteId);
+          const q = await getQuote(body.quoteId), have = reservations.get(body.quoteId);
           if (!q) return no('unknown quote');
+          if (classMode && (await swaps.list()).some(r => r.quoteId === q.id)) return no('this quote was used for another swap');
           if (have && have.until > now()) return reply({ ok: true, until: have.until });
           if (now() > q.validUntil) return no('quote expired');
           if (quotesHeld !== null && quotesHeld >= maxQuotes) return no('the provider holds too many open quotes just now: ask again shortly', true);
@@ -504,7 +643,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
         });
       }
       if (method === 'POST' && path === '/extend') {
-        if (!body || !isId(body.quoteId) || !/^[0-9a-f]{64}$/.test(String(body.txid))) return reply({ error: 'quoteId and txid are required' }, 400);
+        if (!body || !serviceId(body.quoteId) || !/^[0-9a-f]{64}$/.test(String(body.txid))) return reply({ error: 'quoteId and txid are required' }, 400);
         const held = reservations.get(body.quoteId), live = !!held && held.until > now();
         if (live && held.txid === body.txid) return reply({ ok: true, until: held.until });
         if (live && held.txid) return no('this reservation is held for another transaction');
@@ -514,7 +653,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
         } else {
           // The hold is gone (let go for a newer one of the same client, or run out), and a lock may already pay this quote: while the quote and its grace
           // stand, a transaction that pays this quote's own lock stands for the hold, so letting go of holds nobody has locked for never turns away one that has
-          const q = await quoter.get(body.quoteId);
+          const q = await getQuote(body.quoteId);
           if (!q || now() > q.validUntil + graceSecs || !body.lock) return no('no reservation');
           if (q.seenTxid && q.seenTxid !== body.txid) return no('this reservation is held for another transaction');
           if (q.seenTxid !== body.txid) {
@@ -531,13 +670,14 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           if (r && r.txid && r.txid !== body.txid) return no('this reservation is held for another transaction');
           if (r && r.txid === body.txid) return reply({ ok: true, until: r.until });
           if (!r) {
-            const q = await quoter.get(body.quoteId);
+            const q = await getQuote(body.quoteId);
             if (!q || now() > q.validUntil + graceSecs || !body.lock) return no('no reservation');
           }
           if (!tx) return no('the lock transaction is not visible yet', true);
           // a lock of a note spends the note as its second input (the first is its commit); a lock of plain sats is an ordinary transaction
           if (!tx.vin || tx.vin.length < (sats ? 1 : 2)) return no('that is not a lock transaction');
-          const q = await quoter.get(body.quoteId), take = Number((q && q.takeSats) || 0);
+          const q = classMode ? await classQuote(body.quoteId, { btc: { txid: body.txid } }, true) : await getQuote(body.quoteId), take = Number((q && q.takeSats) || 0);
+          if (!q) return no('unknown or expired quote');
           if (take > 0 && btc.prims && btc.wallet) {
             const own = [...btc.prims.p2wpkhScript(btc.wallet.pub)].map((b) => b.toString(16).padStart(2, '0')).join('');
             // the fee of the take is paid to this address, or locked with the lock: an output of the lock's own script (the one the extension names)
@@ -580,7 +720,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       }
       if (method === 'POST' && path === '/offer') {
         if (!body || typeof body.quoteId !== 'string' || !body.offer || typeof body.offer !== 'object') return reply({ error: 'quoteId and offer are required' }, 400);
-        const q = isId(body.quoteId) ? await quoter.get(body.quoteId) : null;
+        if (classMode && !serviceId(body.quoteId)) return no('unknown quote');
+        const q = serviceId(body.quoteId) ? (classMode ? await classQuote(body.quoteId, body.offer) : await getQuote(body.quoteId)) : null;
         const sid = String(body.offer.swapId || '').toLowerCase().replace(/^0x/, '');
         const said = (r) => { log({ level: r.ok ? 'info' : 'warn', msg: r.ok ? 'offer accepted' : 'offer declined', id: sid.slice(0, 80), ...(r.ok ? {} : { retry: !!r.retry, why: String(r.why || '').slice(0, 200) }) }); return r; };
         if (!/^[0-9a-f]{72}$/.test(sid)) return reply(said(await judgeOffer(body, q, sid)));
@@ -597,7 +738,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
         }
         if (!c) {
           c = { done: false, at: now() };
-          c.p = judgeOffer(body, q, sid).then((r) => {
+          c.p = (classMode ? judgeClassOffer(body, q, sid) : judgeOffer(body, q, sid)).then((r) => {
             c.done = true; c.at = now();
             if (!r.ok && r.retry && /not on the chain|not visible/.test(String(r.why || '')) && offerMisses.size < 4096) offerMisses.set(txid, now() + offerMissSecs);
             return said(r);

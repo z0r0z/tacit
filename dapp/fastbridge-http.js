@@ -25,8 +25,8 @@ export function makeCounter(call) {
       if (r.status !== 200 || !r.body) throw fail(r, 'the liquidity provider did not give its terms');
       return r.body;
     },
-    async quote(amount, { lineage = false } = {}) {
-      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}) });
+    async quote(amount, { lineage = false, outpoints = null } = {}) {
+      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}), ...(outpoints ? { outpoints } : {}) });
       if (r.status !== 200 || !r.body) throw fail(r, 'no quote');
       return r.body;
     },
@@ -54,7 +54,7 @@ export function makeHttpCounter({ base, fetchImpl = (...a) => fetch(...a), timeo
   return makeCounter(async (method, path, body) => {
     const r = await fetchImpl(root() + path, {
       method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(path === '/quote' && body?.outpoints ? Math.max(timeoutMs, 75000) : timeoutMs),
     });
     let json = null;
     try { json = await r.json(); } catch { /* not JSON */ }

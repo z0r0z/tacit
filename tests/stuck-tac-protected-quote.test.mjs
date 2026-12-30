@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { makeQuoter, isQuoteId, canonicalQuoteOutpoints } from '../dapp/fastbridge-provider.js';
+
+const classes = Object.fromEntries(['clean', 'long', 'poolExit'].map(k => [k, { haircutBps: 0, riskBps: 0, cost: '0' }]));
+const policy = { classes }, entries = new Map();
+const store = { put: async q => entries.set(q.id, structuredClone(q)), get: async id => structuredClone(entries.get(id) || null), list: async () => [...entries.values()].map(q => structuredClone(q)), del: async id => entries.delete(id) };
+const params = { minAmount: 1, maxAmount: 10000, feeBps: 100, flatFee: '3', claimPub: '02' + 'ab'.repeat(32), btcAsset: 'ab'.repeat(32), evmAsset: 'cd'.repeat(32), csvBlocks: 144, evmWindowSecs: 14400, minConfsFor: () => 1 };
+const key = new Uint8Array(32).fill(7);
+const make = (macKey = key, previewPricing = policy) => makeQuoter({ params, store, now: () => 1800000000, macKey, previewPricing });
+const a = { txid: 'aa'.repeat(32), vout: 2 }, b = { txid: 'bb'.repeat(32), vout: 0 };
+assert.deepEqual(canonicalQuoteOutpoints([b, a]), canonicalQuoteOutpoints([a, b]));
+assert.notDeepEqual(canonicalQuoteOutpoints([a]), canonicalQuoteOutpoints([b]));
+for (const bad of [[], [a, a], [{ ...a, txid: 'bad' }], [{ ...a, vout: -1 }], [{ ...a, vout: 4294967296 }], Array(65).fill(a)]) assert.throws(() => canonicalQuoteOutpoints(bad));
+const q = make(), original = await q.quoteProtected(1000n, { classification: 'long', outpoints: [b, a] });
+assert.equal(original.id.length, 66);
+assert.equal(isQuoteId(original.id), false);
+assert.equal(await q.get(original.id), null);
+assert.deepEqual(await q.getProtected(original.id), original);
+assert.equal(original.classification, 'long');
+assert.equal(original.btcValue, '1000');
+assert.equal(original.evmAmount, '987');
+assert.deepEqual(original.outpoints, canonicalQuoteOutpoints([a, b]));
+entries.set(original.id, { ...structuredClone(original), outpoints: [b, a] });
+assert.equal(await q.getProtected(original.id), null, 'stored order must itself be canonical');
+entries.set(original.id, structuredClone(original));
+assert.equal(await make(new Uint8Array(32).fill(8)).getProtected(original.id), null);
+const changedId = original.id.slice(0, -1) + (original.id.endsWith('0') ? '1' : '0');
+entries.set(changedId, { ...structuredClone(original), id: changedId });
+assert.equal(await q.getProtected(changedId), null);
+for (const [field, value] of [['classification', 'clean'], ['btcValue', '999'], ['evmAmount', '986'], ['validUntil', original.validUntil + 1], ['outpoints', [a]], ['btcAsset', 'ef'.repeat(32)], ['csvBlocks', 145], ['lineage', true]]) {
+  entries.set(original.id, { ...structuredClone(original), [field]: value });
+  assert.equal(await q.getProtected(original.id), null, field);
+}
+entries.set(original.id, structuredClone(original));
+original.outpoints[0].vout = 99;
+assert.equal((await q.getProtected(original.id)).outpoints[0].vout, 2, 'caller cannot mutate stored quote');
+await assert.rejects(() => make(null).quoteProtected(1000n, { classification: 'clean', outpoints: [a] }), /MAC key/);
+const legacy = make(key, null), plain = await legacy.quote(1000n);
+assert.ok(isQuoteId(plain.id));
+assert.ok((await legacy.get(plain.id)).btcValue === '1000');
+console.log('protected class quote checks passed');

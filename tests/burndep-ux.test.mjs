@@ -2876,10 +2876,22 @@ const startMoved = async (world, ux) => {
   const v = (r, t) => r.out.get(`${t}:0`);
   const all = await run([A, B, C, D, E, F, G], (w) => w.setLive(A, 0));
   ok(v(all, A).state === 'tracked' && !all.traces().includes(A), 'a note the reflection tracks is followed without a trace');
+  says[A] = { ok: true, hops: 256, bundle: {} };
+  const forced = await all.ux.lineage([{ txid: A, vout: 0 }], { forceTrace: true });
+  ok(forced.get(`${A}:0`).state === 'long' && forced.get(`${A}:0`).hops === 256 && all.traces().includes(A), 'a tracked note can be traced explicitly, even after its tracked verdict was cached');
+  const normalAgain = await all.ux.lineage([{ txid: A, vout: 0 }]);
+  ok(normalAgain.get(`${A}:0`).state === 'tracked', 'explicit tracing does not change the ordinary tracked verdict');
   ok(v(all, B).state === 'traced' && v(all, B).hops === 4, 'a note whose trace comes back is followed, with its transfers counted');
   ok(v(all, C).state === 'unprovable' && v(all, C).through === 'shielded' && v(all, C).at === EXIT_AT, 'a history that passes an exit from the shielded pool is not followed, with the exit named');
+  ok(v(all, C).opcode === 0x6d, 'the lineage verdict preserves the exit opcode without changing through');
+  const savedExit = says[C];
+  says[C] = { status: 502, error: savedExit.error.replace('0x6d', '0x6c') };
+  const shieldVerdict = await run([C]);
+  ok(v(shieldVerdict, C).through === 'shielded' && v(shieldVerdict, C).opcode === 0x6c, 'a shield retains the old through value and its own opcode');
+  says[C] = savedExit;
   ok(v(all, D).state === 'unprovable' && v(all, D).through === 'other', 'an exit note itself (not made by any transfer) is not followed either');
   ok(v(all, E).state === 'long' && v(all, E).max === 255, 'a history past the limit is told apart from one that cannot be followed');
+  ok(v(all, E).limit === 'depth', 'a maxDepth failure is identified as a depth limit');
   ok(v(all, G).state === 'long' && v(all, G).hops === 300, 'and so is one the trace walked but that is over the limit');
   ok(v(all, F).state === 'unread' && /busy/.test(v(all, F).error), 'a trace the service did not answer is not a verdict');
   // final verdicts are kept for the page; a read that failed is asked again

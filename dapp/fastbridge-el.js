@@ -5,6 +5,7 @@ import { deriveLock, claimSecret } from './adaptor-btc-lock.js';
 import { secp, bytesToHex, hexToBytes, hmac, sha256 } from './vendor/tacit-deps.min.js';
 import { pedersenCommit } from './bulletproofs.js';
 import * as TP from './take-presig.js';
+import { verifyProtectedLock } from './stuck-tac-verify.js';
 
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
@@ -133,7 +134,9 @@ export function makeEthereumLocker(ctx) {
     // same key already answers), or null
     if (ctx.admit) { const why = await ctx.admit({ id, offer }); if (why) return reject(why); }
     // (the offer goes with the ask: a quote past its time may still stand for a lock that was made in time)
-    const quote = await quotes.get(quoteId, { offer });
+    const protectedId = /^03[0-9a-f]{64}$/.test(String(quoteId));
+    const protectedCtx = protectedId ? ctx.protectedPreview : null;
+    const quote = protectedId ? await protectedCtx?.quoter?.getProtected(quoteId) : await quotes.get(quoteId, { offer });
     if (!quote) return reject('unknown quote');
     if (ctx.now() > quote.validUntil) return reject('quote expired');
     // a quote is the price of one swap: a second lock against it is not answered at that price
@@ -163,9 +166,14 @@ export function makeEthereumLocker(ctx) {
     const lockedAt = tx.vout.findIndex((o, i) => i !== offer.btc.vout && strip(o.scriptpubkey) === lockSpk && o.value >= takeSats);
     if (takeSats > 0 && !paidDirect && lockedAt < 0) return reject('the lock does not pay the fee of the take');
     const note = sats ? null : await btc.resolveNote(offer.btc.txid, offer.btc.vout);
+    if (protectedId) {
+      if (sats || !protectedCtx || typeof protectedCtx.vet !== 'function') return reject('independent verification unavailable');
+      const failure = await verifyProtectedLock({ quoteId, offer, tx, getProtected: protectedCtx.quoter.getProtected, vet: protectedCtx.vet });
+      if (failure) return reject(failure.why, failure.retry === true);
+    }
     if (policy.screen && !sats) {
       let s;
-      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true, tx, vout: offer.btc.vout }); } catch { return reject('the history of the notes could not be read just now', true); }
+      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true || (protectedId && quote.classification === 'poolExit'), tx, vout: offer.btc.vout }); } catch { return reject('the history of the notes could not be read just now', true); }
       if (s) return reject(s.why, s.retry === true);
     }
     const chain = {

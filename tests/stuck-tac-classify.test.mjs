@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { classifyStuckTac as classify } from '../dapp/stuck-tac-classify.js';
+
+const trace = (hops) => ({ state: 'traced', hops });
+const exit = { state: 'unprovable', through: 'shielded', opcode: 0x6d };
+const shield = { state: 'unprovable', through: 'shielded', opcode: 0x6c };
+assert.equal(classify([trace(2)]), 'clean');
+assert.equal(classify([trace(253)]), 'clean');
+assert.equal(classify([trace(254)]), 'unknown');
+assert.equal(classify([trace(255)]), 'unknown');
+assert.equal(classify([{ state: 'long', hops: 256, limit: 'depth' }]), 'unknown');
+assert.equal(classify([{ state: 'long', hops: 256 }]), 'long');
+assert.equal(classify([{ state: 'long', hops: null, limit: 'outpoints' }]), 'unknown');
+assert.equal(classify([exit]), 'poolExit');
+assert.equal(classify([shield]), 'unknown');
+assert.equal(classify([{ state: 'unprovable', through: 'shielded' }]), 'unknown');
+assert.equal(classify([{ state: 'unread' }]), 'unknown');
+assert.equal(classify([{ state: 'tracked' }]), 'unknown');
+assert.equal(classify([trace(100), trace(153)]), 'clean');
+assert.equal(classify([trace(100), trace(154)]), 'unknown');
+assert.equal(classify([trace(1), exit]), 'poolExit');
+assert.equal(classify([{ state: 'long', hops: 256 }, exit]), 'unknown');
+assert.equal(classify([exit, { state: 'unread' }]), 'unknown');
+assert.equal(classify([]), 'unknown');
+assert.equal(classify([trace(-1)]), 'unknown');
+console.log('stuck TAC classification: 19 checks passed');
