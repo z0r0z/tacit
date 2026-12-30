@@ -4895,15 +4895,16 @@ function eip191Recover(message, sigHex) {
   const pub = secp.Signature.fromCompact(sig.slice(0, 128)).addRecoveryBit(v).recoverPublicKey(digest).toRawBytes(false).slice(1);
   return '0x' + bytesToHex(keccak_256(pub).slice(12));
 }
-const handleChat = makeChat({
+let _chat = null;
+const handleChat = (req, env, url, cors) => (_chat ||= makeChat({
   recover: eip191Recover, limit: pollRateLimit, lock: withKvKeyLock, read: _readCapped, json: jsonResponse,
   sha256hex: async (bytes) => bytesToHex(sha256(bytes)),
-});
+}))(req, env, url, cors);
 
 // Normies are not in the holdings index: their owners are read from the contract (ids 0 to 9999 in batches, one read for everyone, kept ten minutes),
 // and the card a picture names is checked on its own.
 const NORMIES = '0x9eb6e2025b64f340691e424b7fe7022ffde12438';
-const PFP_SETS = [...NFT_SETS, { key: 'normies', address: NORMIES, ranges: [[0, 999999]] }];
+const pfpSets = () => [...NFT_SETS, { key: 'normies', address: NORMIES, ranges: [[0, 999999]] }];
 const _normieOwners = new Map();
 let _normieAll = null;
 function normieOwners(env) {
@@ -4938,7 +4939,7 @@ async function normieHeld(env, id, who) {
 let _pfp = null;
 const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
   kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
-  sets: PFP_SETS,
+  sets: pfpSets(),
   recover: eip191Recover,
   ownerOf: async (c, id) => { const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']); return /^0x[0-9a-f]{64}$/i.test(r) && BigInt(r) !== 0n ? '0x' + r.slice(-40) : null; },
   heldBy: (c, id, who) => (String(c).toLowerCase() === NORMIES ? normieHeld(env, id, who) : nftHoldings(env).heldBy(c, id, who)),
@@ -4963,7 +4964,7 @@ async function handleProfile(req, env, url, cors) {
   if (url.pathname === '/nft/art') {
     if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
     const c = String(url.searchParams.get('c') || '').toLowerCase(), id = String(url.searchParams.get('id') || '');
-    const set = PFP_SETS.find((s) => s.address === c);
+    const set = pfpSets().find((s) => s.address === c);
     if (!set || !/^\d{1,9}$/.test(id) || !set.ranges.some(([a, b]) => Number(id) >= a && Number(id) <= b)) return jsonResponse({ ok: false, error: 'not a card this site shows' }, 400, nostore);
     const key = `${c}:${id}`;
     let meta = artMem.get(key);
