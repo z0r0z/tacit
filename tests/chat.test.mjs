@@ -288,6 +288,10 @@ assert.deepEqual(paths('a/swap and/or /etc/passwd /bridge 1/2 https://x.y/swap /
   assert.deepEqual(got('/vault /vault/face /swap/1 https://evil.example/shop/#zombi/vault https://tacit.finance/shop/?x=1#zombi/vault http://tacit.finance/shop/#zombi/1 https://tacit.finance/shop/#zombi/vault/buy/1'), []);
 }
 
+// ">" lines are words being quoted
+const { quoted } = await import('../dapp/chat/text.js');
+assert.deepEqual(quoted('> only 20 mins\n>two\nlaughs\na > b'), [[true, 'only 20 mins\ntwo'], [false, 'laughs\na > b']]);
+
 // English and Chinese: which a post is in, and links that stop where Chinese begins
 const { languageOf } = await import('../dapp/chat/lang.js');
 assert.deepEqual(['天哪。这里可以聊天了', 'My God? We can chat here', 'gm', '/swap https://x.io 0xabc $TAC', 'これは日本語です', '看 https://x.io'].map(languageOf), ['zh', 'en', '', '', '', 'zh']);

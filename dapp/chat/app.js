@@ -1,8 +1,8 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=e45f89af';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=d9901350';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=a8773c09';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=3976f1ab';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -65,11 +65,11 @@ async function setup() {
   await new Promise((r) => setTimeout(r, 900));   // the name has been read by then
   if (me() !== account) return;
   const named = !!weiName(account);
-  const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]), ...(named ? [] : [button('pill', t('Set your .wei name'), changeName)])];
+  const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Picture'), changePicture, 'Choose a picture')]), ...(named ? [] : [button('pill', t('.wei name'), changeName, 'Set your .wei name')])];
   if (!offers.length && !ask) return;
   const show = () => { box.hidden = true; goOnline(); };
   box.replaceChildren(el('span', '', t(offers.length ? 'Make it yours' : 'Show others you are here?')), ...offers,
-    ...(ask ? [button('pill', t(showMe() ? 'Sign in to show as online' : 'Show me as online'), show)] : []),
+    ...(ask ? [button('pill', t(showMe() ? 'Sign in to go online' : 'Go online'), show, 'Show me as online')] : []),
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
@@ -466,7 +466,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=3d95bece').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=a3a8b961').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.

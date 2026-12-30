@@ -6,6 +6,7 @@ export const zh = /^zh\b/i.test(globalThis.navigator?.languages?.[0] || globalTh
 const MINE = zh ? 'zh' : 'en';
 
 const WORDS = {
+  'Go online': '显示在线', 'Sign in to go online': '签名后显示在线', '.wei name': '.wei 域名',
   'Tacit chat': 'Tacit 聊天', 'Connecting…': '连接中…', Live: '实时', 'Retrying…': '重试中…', 'Keeps the last 100 posts, for 24 hours': '保留最近 100 条，24 小时',
   'Start the conversation': '开始聊天吧', 'Message…': '输入消息…', 'Connect wallet to chat': '连接钱包参与聊天', Send: '发送', 'Latest ↓': '最新 ↓', ' new ↓': ' 条新消息 ↓',
   'Posting takes 1 TAC or an NFT from the shop.': '发言需要持有 1 TAC 或商店里的 NFT。', 'Get TAC': '获取 TAC', Shop: '商店', 'TAC on Bitcoin? Prove it once': 'TAC 在比特币上？验证一次即可',

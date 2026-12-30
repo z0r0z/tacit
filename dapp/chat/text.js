@@ -64,7 +64,26 @@ function link(href, label) {
 }
 
 // deps: mention(name) -> element for a .wei name or an address
-export function richText(text, { mention }) {
+export function richText(text, opts) {
+  if (!/^>/m.test(text)) return inline(text, opts);
+  return quoted(text).map(([said, part]) => {
+    if (!said) return inline(part, opts);
+    const q = document.createElement('span');
+    q.className = 'said';
+    q.append(...inline(part, opts));
+    return [q];
+  }).flat();
+}
+// lines that begin with ">" are words being quoted: [[quoted, those lines without the mark], …] in order
+export function quoted(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const said = line.startsWith('>'), words = said ? line.replace(/^> ?/, '') : line, last = out.at(-1);
+    if (last && last[0] === said) last[1] += '\n' + words; else out.push([said, words]);
+  }
+  return out;
+}
+function inline(text, { mention }) {
   return tokens(text).map(([kind, v]) => {
     if (kind === 'url') {
       let u;
