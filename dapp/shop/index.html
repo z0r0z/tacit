@@ -27,38 +27,38 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=af754f05">
-<link rel="modulepreload" href="/trade/connect.js?cb=fce51624">
-<link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
+<link rel="modulepreload" href="/shop/app.js?cb=0">
+<link rel="modulepreload" href="/trade/connect.js?cb=0">
+<link rel="modulepreload" href="/walletconnect.js?cb=0">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
-<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
-<link rel="modulepreload" href="/trade/util.js?cb=d4b2bf29">
+<link rel="modulepreload" href="/trade/wallet.js?cb=0">
+<link rel="modulepreload" href="/trade/sheet.js?cb=0">
+<link rel="modulepreload" href="/trade/util.js?cb=0">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
+<link rel="modulepreload" href="/trade/fmt.js?cb=0">
 <link rel="modulepreload" href="/trade/batch.js">
-<link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
-<link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=e342cce6">
-<link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=8006e0de">
-<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/trade/farm-read.js?cb=0">
+<link rel="modulepreload" href="/shop/shelf.js?cb=0">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=0">
+<link rel="modulepreload" href="/shop/cards.js?cb=0">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=0">
+<link rel="modulepreload" href="/prove/invader.js?cb=0">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/shop/offers.js?cb=3f9d83af">
+<link rel="modulepreload" href="/shop/offers.js?cb=0">
 <link rel="modulepreload" href="/evm-limit-orders.js">
-<link rel="modulepreload" href="/shop/points-rules.js?cb=485c5864">
-<link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
-<link rel="modulepreload" href="/shop/market.js?cb=d81f0322">
-<link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=1a90c2a7">
-<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
-<link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
+<link rel="modulepreload" href="/shop/points-rules.js?cb=0">
+<link rel="modulepreload" href="/reward-pop.js?cb=0">
+<link rel="modulepreload" href="/shop/market.js?cb=0">
+<link rel="modulepreload" href="/shop/market-core.js?cb=0">
+<link rel="modulepreload" href="/shop/book-core.js?cb=0">
+<link rel="modulepreload" href="/pfp.js?cb=0">
+<link rel="modulepreload" href="/shop/collection-requests.js?cb=0">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -130,7 +130,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .hero h1 em { font-style: italic; }
 .hero .sub { margin: 8px 0 0; max-width: 78ch; color: var(--mute); font: 400 14px/1.5 var(--sans); letter-spacing: 0; }
 /* a phone opens on the shelf: the header already says where this is */
-@media (max-width: 720px) { .hero { padding: 8px 0 12px; } .hero-t { display: block; } .hero h1, .hero:has([data-tab="cards"][aria-selected="true"]) .sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .hero .tabs { display: grid; } .hero .tabs .tab { min-height: 40px; } }
+@media (max-width: 720px) { .hero { padding: 8px 0 4px; } .hero-t { display: block; } .hero h1, .hero:has([data-tab="cards"][aria-selected="true"]) .sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .hero .tabs { display: grid; } .hero .tabs .tab { min-height: 40px; } }
 
 /* the page */
 .panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
@@ -177,6 +177,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 
 /* the shelf */
 .shop { margin: 22px 0 0; }
+#tab-addresses { font-family: var(--sans); letter-spacing: 0; } #tab-addresses .btn.ghost { border-radius: 999px; min-height: 40px; }
 .shop h2 { font: 400 clamp(28px, 4.5vw, 38px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 10px; }
 .shelf { list-style: none; margin: 0; padding: 0; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; border-top: 1px solid var(--hair); }
@@ -189,7 +190,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .price { white-space: nowrap; font-size: 15px; }
 .price small { font-size: 11.5px; color: var(--mute); }
 .row .btn.ghost { width: auto; min-width: 96px; margin: 0; padding: 8px 14px; }
-@media (max-width: 560px) { .row { flex-direction: column; align-items: stretch; gap: 8px; } .buy { justify-content: space-between; } }
+@media (max-width: 560px) { .row { flex-direction: column; align-items: stretch; gap: 8px; } .buy { justify-content: space-between; } .row .price { text-align: left; } .row { gap: 6px; padding: 12px 0; } }
 .to { display: grid; gap: 6px; margin: 16px 0 0; font-size: 12.5px; }
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
 #after h2 { margin-bottom: 6px; }
@@ -200,7 +201,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .zc { min-height: 36px; padding: 6px 12px; background: transparent; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 12.5px; cursor: pointer; }
 .zc[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 @media (hover: hover) { .zc:hover:not([aria-pressed="true"]) { border-color: var(--ink); } }
-.filters input { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; padding: 8px 12px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; font: 13px/1.4 var(--mono); }
+.filters input { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; padding: 8px 12px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; font: 400 15px/1.4 var(--sans); }
 .price { text-align: right; }
 .usd { display: block; font-style: normal; font-size: 11.5px; color: var(--mute); }
 /* the fields: one look for the pickers, the inputs and the box for bytecode. A picker's arrow is drawn here (a corner of a box, in the muted ink) so it sits where it should in both themes. */
@@ -276,7 +277,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .vl-card { display: grid; gap: 4px; width: 100%; padding: 10px 10px 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .vl-card .kcthumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; margin-bottom: 6px; } .vl-card .kcthumb .art { border-radius: 10px; }
 .vl-card b { font-size: 15px; } .vl-card .vl-price { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 600; } .vl-card small { font-size: 12.5px; color: var(--mute); }
-.vl-chip .tac, .vl-card .tac { flex: none; }
+.vl-chip .tk, .vl-card .tk { flex: none; margin: 0; }
 .vl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
 .vl-bar .kcthumb { width: 34px; height: 34px; border-radius: 9px; } .vl-bar .kcthumb .art { border-radius: 9px; }
 .vl-bar > span:not(.kcthumb) { display: grid; gap: 1px; } .vl-bar b { font-size: 14.5px; font-weight: 600; } .vl-bar small { font-size: 12px; color: var(--mute); }
@@ -289,7 +290,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kcthumb .art.pfp { image-rendering: auto; }
 
 /* the figures over the shelf */
-.chead { margin: 14px 0 0; } .chead[hidden] { display: none; }
+.chead { margin: 14px 0 0; } .chead[hidden], .chead:has(> .mk-host:empty) { display: none; }
+.justsold .tk { margin-right: -2px !important; }
 .mk-host { display: flex; align-items: center; gap: 16px; min-height: 66px; }
 .mk-stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); flex: 1; min-width: 0; margin: 0; overflow-x: auto; scrollbar-width: none; }
 .mk-stats::-webkit-scrollbar { display: none; }
@@ -299,6 +301,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .mk-stats dd.s { margin: 0; font-size: 12.5px; font-weight: 400; color: var(--mute); }
 .mk-stats .q { font-weight: 400; color: var(--mute); }
 .mk-stats .tk { width: 15px; height: 15px; display: inline-block; vertical-align: -2px; margin-right: 5px; }
+.mk-spark small { font-size: 12px; } .cm-act { margin: 4px 0 0; } .cm-act .btn { text-decoration: none; }
 .mk-spark { flex: none; display: grid; justify-items: end; gap: 1px; width: 124px; padding: 0; border: 0; background: none; color: var(--mute); font: 400 12px/1.3 var(--sans); text-align: right; cursor: pointer; }
 .mk-spark svg { display: block; width: 100%; height: 34px; } .mk-spark .l { fill: none; stroke: var(--ink); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; } .mk-spark .a { fill: var(--ink); opacity: .07; }
 .mk-spark.txt { width: auto; padding: 8px 14px; border: 1px solid var(--hair-2); border-radius: 999px; color: var(--ink); font: 500 13px/1.3 var(--sans); }
@@ -322,7 +325,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .privsw i::after { content: ''; position: absolute; top: 2.5px; left: 2.5px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); transition: transform .18s; }
 .privsw input:checked + i { background: var(--ok); } .privsw input:checked + i::after { transform: translateX(15px); } .privsw input:focus-visible + i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .cnav .btn { width: auto; min-height: 36px; padding: 4px 16px; border-radius: 999px; font-size: 14px; }
-@container shop (max-width: 720px) { .cnav { gap: 0; } .panes { width: 100%; gap: 22px; } .cnav-r { width: 100%; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--hair); } }
+@container shop (max-width: 720px) { .cnav { gap: 0; } .panes { width: 100%; gap: 22px; padding-right: 26px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent); } .cnav-r { width: 100%; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--hair); } }
 
 /* found, narrowed, sorted */
 .ctools { display: flex; gap: 8px; margin: 14px 0 0; } .ctools[hidden] { display: none; }
@@ -393,7 +396,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .usd { font-style: normal; font-size: 12.5px; font-weight: 400; color: var(--mute); } .crow .usd { display: block; }
 .cbuy { flex: none; } .cbuy .btn { width: auto; min-height: 34px; margin: 0; padding: 4px 14px; gap: 5px; border-radius: 999px; font-size: 13.5px; } .cbuy .btn[data-call] { padding-inline: 11px; font-size: 12.5px; } .cbuy .shd { width: 13px; height: 13px; }
 @media (pointer: coarse) { .cbuy .btn { min-height: 38px; } }
-@media (max-width: 720px) { .cname { display: grid; gap: 0; padding: 9px 11px 0; } .cname > .cmeta { min-height: 21px; } .crow { gap: 6px; padding: 4px 11px 11px; } .cbuy .btn { padding-inline: 13px; } .cflags { padding: 0 11px 10px; } }
+@media (max-width: 720px) { .cname { display: grid; gap: 0; padding: 9px 11px 0; } .cname > .cmeta { min-height: 21px; } .crow { gap: 6px; padding: 4px 11px 11px; } .cbuy .btn { padding-inline: 13px; } .cards:not(.sz-l) .crow .cprice { font-size: 14px; } .cards:not(.sz-l) .crow .cprice .tk { display: none; } .cflags { padding: 0 11px 10px; } }
 @media (hover: hover) { .card:hover .cbuy .btn:not(:disabled) { background: var(--ink); color: var(--card); border-color: var(--ink); } }
 .cflags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: -4px; padding: 0 12px 11px; font-size: 12.5px; color: var(--mute); }
 .cflags > * { font-size: 12px; } .own, .soon, .transmuted, .offerpill { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -1019,9 +1022,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=c9c8c079"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=0aae2102"></script>
+<script src="/side-early.js?cb=0"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=0">
+<script type="module" src="/chrome.js?cb=0"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1106,10 +1109,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="cnav-r"><label class="privsw" title="Purchases open on the ways that pay from a shielded balance"><input type="checkbox" role="switch" id="cpriv"><i aria-hidden="true"></i><span>Pay privately</span></label><button class="btn ghost" type="button" data-gomine="1">Sell an NFT</button></div>
       </div>
       <div class="ctools">
-        <label class="csearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="sr">Search the cards</span><input id="cq" type="search" placeholder="Number, name or trait" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+        <label class="csearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="sr">Search the NFTs</span><input id="cq" type="search" placeholder="Number, name or trait" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
         <button class="btn ghost" type="button" id="cfbtn" aria-expanded="false" aria-controls="cfilt"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg><span>Filters</span></button>
         <span class="csort"><select id="csort" aria-label="Sort by"><option value="mix">A mix of collections</option><option value="cheap">Price: low to high</option><option value="dear">Price: high to low</option><option value="rare">Rarest first</option><option value="num">Number</option><option value="new">Newest first</option><option value="soon">Ending soon</option></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></span>
-        <div class="seg cscope" id="cscope" role="group" aria-label="Which cards" hidden></div>
+        <div class="seg cscope" id="cscope" role="group" aria-label="Which NFTs" hidden></div>
         <div class="cend"><div class="seg csize" id="csize" role="group" aria-label="Size of the pictures"><button type="button" data-size="l" aria-pressed="false" aria-label="Large pictures" title="Large"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.2"/></svg></button><button type="button" data-size="m" aria-pressed="true" aria-label="Medium pictures" title="Medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="6.2" height="6.2" rx="1.4"/><rect x="13.3" y="4.5" width="6.2" height="6.2" rx="1.4"/><rect x="4.5" y="13.3" width="6.2" height="6.2" rx="1.4"/><rect x="13.3" y="13.3" width="6.2" height="6.2" rx="1.4"/></svg></button><button type="button" data-size="s" aria-pressed="false" aria-label="Small pictures" title="Small"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4.5h3.4v3.4H4.5zM10.3 4.5h3.4v3.4h-3.4zM16.1 4.5h3.4v3.4h-3.4zM4.5 10.3h3.4v3.4H4.5zM10.3 10.3h3.4v3.4h-3.4zM16.1 10.3h3.4v3.4h-3.4zM4.5 16.1h3.4v3.4H4.5zM10.3 16.1h3.4v3.4h-3.4zM16.1 16.1h3.4v3.4h-3.4z"/></svg></button></div>
         <button class="btn ghost" type="button" id="cshow" title="Look through them one at a time, as large as the window allows" aria-label="Open the gallery view" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M3.5 15.5l4.6-4.2 3.8 3.4 2.9-2.4 5.7 4.6"/><circle cx="15.6" cy="9" r="1.3"/></svg><span>Gallery</span></button></div>
       </div>
@@ -1155,14 +1158,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=af754f05"></script>
+<script type="module" src="/shop/app.js?cb=0"></script>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
+<link rel="modulepreload" href="/evm-trade-venues.js?cb=0">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=97fda377">
-<link rel="modulepreload" href="/shop/vault.js?cb=406b62f1">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=a49f8be1">
+<link rel="modulepreload" href="/shop/book.js?cb=0">
+<link rel="modulepreload" href="/shop/vault.js?cb=0">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=0">
 </template>
 <!-- warm:end -->
 </body>

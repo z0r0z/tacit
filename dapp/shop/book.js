@@ -1,7 +1,7 @@
 // The shop's order book, the page's side: the listings and the standing offers of one collection as a ladder with the gap between them, how many cards there are at each price as a
 // picture, the rising offers as lines climbing towards the cheapest listing, and the same picture under the offer form while a price is typed. Loaded when it is first looked at
 // (shop/cards-app.js). What it shows is worked out in shop/book-core.js (pure, tested); it reads nothing and sends nothing: every press goes back to the page.
-import { askLevels, bidLevels, spreadOf, isLow, underText, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=1a90c2a7';
+import { askLevels, bidLevels, spreadOf, isLow, underText, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=1ef21fe0';
 
 const CSS = `
 .bk { display: grid; gap: 18px; }
@@ -61,7 +61,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     const near = asks.slice(0, ROWS), top = Math.max(1, near[near.length - 1]?.total || 0, bids[Math.min(ROWS, bids.length) - 1]?.total || 0), S = sym(cur), wide = (n) => Math.round((n / top) * 100);
     const over = asks.slice(ROWS).reduce((s, l) => s + l.n, 0), under = bids.slice(ROWS).reduce((s, l) => s + l.n, 0);
     const up = near.map((l) => {
-      const one = l.n === 1 ? l.rows[0] : null, name = one ? nameOf(one.listing.collection, one.listing.tokenId) : `${l.n} cards`;
+      const one = l.n === 1 ? l.rows[0] : null, name = one ? nameOf(one.listing.collection, one.listing.tokenId) : `${l.n} NFTs`;
       return [l.price, row('ask', { tag: 'button', price: `${esc(priceText(l.price, cur))}`, vs: esc(pctOver(l.price, floor)) || 'floor', n: l.n, depth: wide(l.total), attrs: ` data-view="${esc(l.rows[0].id)}"`, act: `<span class="go">${one ? 'Buy' : 'Look'}</span>`, label: `${name} listed at ${priceText(l.price, cur)} ${S}` })];
     });
     // the vault's pool stands in the book too, in its place by price, where it takes or gives a whole NFT for a price worth quoting
@@ -72,13 +72,13 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
       return [l.price, row('bid', { price: `${esc(priceText(l.price, cur))}<small>${left}</small>`, vs: esc(pctOver(l.price, floor)), n: l.n, depth: wide(l.total), act: `<button class="go" type="button" data-sellto="${o.id}">${holds ? 'Sell' : 'Sell to it'}</button>` })];
     });
     const from = any ?? floor;                                // (suggested under the cheapest way to get one, which can be well under the floor)
-    const ideas = low && from && can ? [90, 80, 70].map((pc) => { const v = (from * BigInt(pc)) / 100n, p = v - (v % 10n ** (cur === 'eth' ? 12n : 16n)); return p > 0n ? [[p, row('bid', { idea: true, tag: 'button', price: esc(priceText(p, cur)), vs: esc(pctOver(p, floor)), n: '', depth: 0, attrs: ` data-offer-at="${p}" data-offer-cur="${cur}"`, act: '<span class="go">Offer</span>', label: `Offer ${priceText(p, cur)} ${S} for any card` })]] : []; }).flat() : [];
+    const ideas = low && from && can ? [90, 80, 70].map((pc) => { const v = (from * BigInt(pc)) / 100n, p = v - (v % 10n ** (cur === 'eth' ? 12n : 16n)); return p > 0n ? [[p, row('bid', { idea: true, tag: 'button', price: esc(priceText(p, cur)), vs: esc(pctOver(p, floor)), n: '', depth: 0, attrs: ` data-offer-at="${p}" data-offer-cur="${cur}"`, act: '<span class="go">Offer</span>', label: `Offer ${priceText(p, cur)} ${S} for any NFT` })]] : []; }).flat() : [];
     const gap = spreadOf(asks[0]?.price, bids[0]?.price);
     const mid = gap && bids[0].price >= asks[0].price ? `<span><b>${bids[0].price > asks[0].price ? `The best offer is ${esc(priceText(bids[0].price - asks[0].price, cur))} ${S} over the floor.` : 'The best offer pays the floor price.'}</b></span>`
       : gap && low ? `<span>The best offer is <b>${esc(underText(bids[0].price, floor))}</b>.${ideas.length ? ' Pick a price to better it.' : ''}</span>`
       : gap ? `<span>Spread <b>${esc(priceText(gap.wei, cur))} ${S}</b></span><span>${gap.pct}% of the floor</span>`
       : !asks.length && !bids.length ? '<span>Nothing listed and no offers yet.</span>' : !bids.length ? `<span><b>No offers yet.</b>${ideas.length ? ' Pick a price to be the first.' : ''}</span>` : '<span>None listed.</span>';
-    return `<div class="bk-l"><div class="bk-r h"><span>Price in ${S}</span><span>vs floor</span><span>Cards</span><span></span></div>
+    return `<div class="bk-l"><div class="bk-r h"><span>Price in ${S}</span><span>vs floor</span><span>NFTs</span><span></span></div>
       ${over ? `<button class="linkbtn bk-more" type="button" data-pane="items" data-sort-to="dear">${over.toLocaleString('en-US')} more listed higher</button>` : ''}${stack(up, pool('ask', vault?.buy))}<div class="bk-gap">${mid}</div>${stack(pool('bid', vault?.sell), ideas, down)}${under ? `<p class="bk-more">${under.toLocaleString('en-US')} more offered lower</p>` : ''}</div>`;
   }
 
@@ -90,7 +90,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     const S = sym(cur), nA = asks.reduce((s, l) => s + l.n, 0), nB = bids.reduce((s, l) => s + l.n, 0);
     const said = `${nA} listed${asks.length ? ` from ${priceText(asks[0].price, cur)} ${S}` : ''}, ${nB} offered${bids.length ? ` up to ${priceText(bids[0].price, cur)} ${S}` : ''}. Use the left and right arrow keys to read the depth.`;
     const rest = [g.moreAsks ? `${g.moreAsks} listed higher` : '', g.moreBids ? `${g.moreBids} offered lower` : ''].filter(Boolean).join(', ');
-    return `<div class="bk-pic"><h4>Cards at each price</h4>
+    return `<div class="bk-pic"><h4>NFTs at each price</h4>
       <svg class="dp" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" tabindex="0" aria-label="${esc(said)}"><line class="ax" x1="0" x2="600" y1="180" y2="180"/>
         ${g.bids.d ? `<path class="ba bid" d="${g.bids.area}"/><path class="bl bid" d="${g.bids.d}"/>` : ''}${g.asks.d ? `<path class="ba" d="${g.asks.area}"/><path class="bl" d="${g.asks.d}"/>` : ''}<line class="cur" x1="0" x2="0" y1="0" y2="180" visibility="hidden"/></svg>
       <div class="bk-x" aria-hidden="true">${g.ticks.map((t) => `<span>${esc(short(t.v))}</span>`).join('')}</div>
@@ -119,7 +119,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     const acts = `<div class="bk-acts">${pooled ? `<a class="btn" href="#${vault.kind}/vault/buy">Buy from the vault <small>${markOf(cur)}${esc(priceText(vault.buy, cur))} ${S}${usd(vault.buy, cur) ? ` · ${esc(usd(vault.buy, cur))}` : ''}</small></a>` : ''}${asks[0] ? `<button class="btn${pooled ? ' ghost' : ''}" type="button" data-pick="${esc(asks[0].rows[0].id)}">Buy the floor <small>${markOf(cur)}${esc(priceText(floor, cur))} ${S}${usd(floor, cur) ? ` · ${esc(usd(floor, cur))}` : ''}</small></button>` : ''}
       ${can ? `<button class="btn ghost" type="button" data-offer-open="1">Make an offer</button>` : ''}${vault && (vault.sell == null || !best || vault.sell > best.pays) ? `<a class="btn ghost" href="#${vault.kind}/vault${vault.sell == null ? '' : '/sell'}">${vault.sell == null ? 'Trade in the vault' : 'Sell to the vault'} <small>${markOf(cur)}${esc(priceText(vault.sell ?? vault.price, cur))} ${S}${vault.sell == null ? ' each' : ''}</small></a>` : ''}${best && !isLow(best.pays, any ?? floor) ? `<button class="btn ghost" type="button" data-sellto="${best.id}">Sell to the best offer <small>${esc(priceText(best.pays, cur))} ${S}</small></button>` : ''}</div>`;
     return `<section class="bk" aria-label="Order book for ${esc(name)}"><div class="bk-top"><h3>${esc(name)} order book</h3><div>${count('tac') && count('eth') ? seg('data-bk-cur', cur, [['tac', 'TAC'], ['eth', 'ETH']], 'Currency') : ''}${seg('data-bk-near', near ? '1' : '0', [['1', 'Near floor'], ['0', 'Whole book']], 'Range')}</div></div>
-      <div class="bk-two"><div>${ladder(asks, bids, cur, { floor, any, can, holds, vault })}${solo ? `<p class="hint">${solo} <button class="linkbtn" type="button" data-pane="items">See the cards</button></p>` : ''}</div>
+      <div class="bk-two"><div>${ladder(asks, bids, cur, { floor, any, can, holds, vault })}${solo ? `<p class="hint">${solo} <button class="linkbtn" type="button" data-pane="items">See the NFTs</button></p>` : ''}</div>
         <div>${form || `${depthHtml(asks, bids, cur, near)}${rising.length ? `<div class="bk-pic"><h4>Rising offers against the floor</h4>${timeHtml(mine, floor, cur)}<p class="bk-say"><span>${first === undefined ? 'None of them reaches the floor before it ends.' : first <= now ? 'The best one already pays the floor price.' : `The first reaches the floor in <b>${esc(spanText(first - now))}</b>, if both still stand.`}</span></p></div>` : ''}${acts}`}${notes}</div></div>${after}</section>`;
   }
 

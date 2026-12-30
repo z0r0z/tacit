@@ -20,7 +20,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, decodeWord, decodeBool, doneData, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=ee9ed34e';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=dc44852d';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -136,7 +136,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   async function buyNow({ x, shop, to, say, onOrder, check = null, current = () => true }) {
     if (paymentWarning(x.id)) throw new Error(paymentWarning(x.id));
     const L = x.listing, price = BigInt(L.priceEth);
-    if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
+    if (price === 0n || price % UNIT !== 0n) throw new Error('This NFT has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
     let why = recipientProblem(to, { shop, collection: L.collection, connected, used });
     if (why) throw new Error(why);
@@ -153,7 +153,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     if (!p.note) {
       const short = p.total > p.need
         ? `Your tETH is in several notes and none holds enough on its own. A private buy pays from one note: <a href="/#portfolio">combine them on the front page</a>, then give them time in the pool before buying.`
-        : `Your tETH does not cover this card and the relay's fee. <a href="/teth/">Make more ETH private</a>: a round amount, left in the pool a while before buying, is harder to tie to this buy.`;
+        : `Your tETH does not cover this NFT and the relay's fee. <a href="/teth/">Make more ETH private</a>: a round amount, left in the pool a while before buying, is harder to tie to this buy.`;
       throw Object.assign(new Error(short), { html: true });
     }
     const order = { ...privateOrder({ id: x.id, recipient: to, price, now: now() }), deadline: coarseDeadline(now()) };
@@ -191,7 +191,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
       used.push(to);
       throw new Error(paymentWarning(x.id));
     }
-    payments.set(x.id, 'The tETH payment settled. Confirm card delivery separately. ' + checkPayment);
+    payments.set(x.id, 'The tETH payment settled. Confirm NFT delivery separately. ' + checkPayment);
     rememberSettlement();
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);
@@ -212,7 +212,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // the card is at the recipient (state 'arrived'), until the order's deadline; resolves with the last state ('arrived' or 'expired').
   async function prepareChain({ x, shop, to, tac, say, onOrder, check = null, origin = location.origin }) {
     const L = x.listing, price = BigInt(L.priceTac);
-    if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from the Tacit chain.');
+    if (price === 0n || price % UNIT !== 0n) throw new Error('This NFT has no TAC price to pay from the Tacit chain.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
     const why = recipientProblem(to, { shop, collection: L.collection, connected, used });
     if (why) throw new Error(why);
@@ -268,33 +268,33 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // the pool pays its TAC in `tacToken()`, which a one-time switch can change: a card is paid only with the shop's own TAC, and not out of a frozen pool
   async function sameTac(read, core, tac) {
     const [token, frozen] = await Promise.all([read('eth_call', [{ to: core, data: '0x60a0d00d' }, 'latest']), read('eth_call', [{ to: core, data: '0x054f7d9c' }, 'latest'])]);
-    if (!sameAddress(decodeAddress(token), tac)) throw new Error('Starfish pays in a different TAC from the one this card is priced in. Nothing was paid.');
-    if (decodeWord(frozen) !== 0n) throw new Error('Starfish is frozen, so a card cannot be paid from it. Nothing was paid.');
+    if (!sameAddress(decodeAddress(token), tac)) throw new Error('Starfish pays in a different TAC from the one this NFT is priced in. Nothing was paid.');
+    if (decodeWord(frozen) !== 0n) throw new Error('Starfish is frozen, so an NFT cannot be paid from it. Nothing was paid.');
   }
 
   // why the Starfish wallet cannot pay, with what to do about it
   function lackError(lack, s, price) {
     const words = lack.combine
-      ? `Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
-      : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
+      ? `Your Starfish TAC is in several notes, and no two of them cover this NFT with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
+      : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This NFT takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
     return Object.assign(new Error(words), { html: true, shortBalance: !lack.combine });
   }
   // what a failed send is said as. `posted`: the order was already on the board, so the spend had been made
   function sendError(e, posted) {
     const m = String(e?.message || e);
     if (e?.code === 4001 || /^Cancelled\./.test(m)) return Object.assign(new Error('Cancelled. Nothing was sent.'), { quiet: true });
-    if (/not enough in two notes/i.test(m)) return Object.assign(new Error('Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a>, then buy. Nothing was sent.'), { html: true });
+    if (/not enough in two notes/i.test(m)) return Object.assign(new Error('Your Starfish TAC is in several notes, and no two of them cover this NFT with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a>, then buy. Nothing was sent.'), { html: true });
     const network = !e?.said && /failed to fetch|load failed|network|timed? ?out|rate.?limit|returned [45]\d\d|endpoints?/i.test(m);
     if (!posted) return network ? new Error('The network did not answer just now. Nothing was sent: try again in a moment.') : e;
     if (e?.status === 400) return new Error(`The Starfish node did not take the payment${typeof e.nodeReason === 'string' ? ` (it said: ${e.nodeReason.slice(0, 160)})` : ''}. Nothing was sent.`);
-    return Object.assign(new Error('The Starfish node did not answer, so it may or may not have the payment. Look at your activity on the Starfish page before trying again: if the payment lands, the card still goes to your address.'), { unsure: true });
+    return Object.assign(new Error('The Starfish node did not answer, so it may or may not have the payment. Look at your activity on the Starfish page before trying again: if the payment lands, the NFT still goes to your address.'), { unsure: true });
   }
 
   // Paying from TAC held in Starfish: -> { record, refused }. `record` is the order to watch (watchStarfish); `refused` resolves true if the node, having taken the
   // spend, refuses it after all. `name`: the card's, for what is shown. Throws with words for the page; nothing was sent unless the error says `unsure`.
   async function buyStarfish({ x, shop, to, tac, name, say, check = null }) {
     const L = x.listing, price = BigInt(L.priceTac);
-    if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from Starfish.');
+    if (price === 0n || price % UNIT !== 0n) throw new Error('This NFT has no TAC price to pay from Starfish.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
     const refuse = (keyAddress) => { const why = recipientProblem(to, { shop, collection: L.collection, connected, keyAddress, used }); if (why) throw new Error(why); };
     refuse(null);
@@ -331,7 +331,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
       };
       const confirm = async (info) => {
         const [{ ask }, mins] = await Promise.all([loadAsk(), sf.minutes()]);
-        return ask(`Pay ${amountText(price, 8)} TAC from Starfish.\n\nCard: ${name}\nGoes to: ${to}\nStarfish fee: about ${amountText(BigInt(info.fee) * UNIT, 4)} TAC, on top\nPaid from: the Starfish wallet of ${s.from} (address ends ${s.ends})\n\nThe card arrives after the next Starfish block${mins ? `, usually within ${mins} minutes` : ''}. If it cannot be handed over, the TAC is paid back in public to that address.\n\nContinue?`, { ok: 'Pay' });
+        return ask(`Pay ${amountText(price, 8)} TAC from Starfish.\n\nCard: ${name}\nGoes to: ${to}\nStarfish fee: about ${amountText(BigInt(info.fee) * UNIT, 4)} TAC, on top\nPaid from: the Starfish wallet of ${s.from} (address ends ${s.ends})\n\nThe NFT arrives after the next Starfish block${mins ? `, usually within ${mins} minutes` : ''}. If it cannot be handed over, the TAC is paid back in public to that address.\n\nContinue?`, { ok: 'Pay' });
       };
       for (let tries = 0; !sent; tries++) {
         const p = await sf.plan(s, price / UNIT);

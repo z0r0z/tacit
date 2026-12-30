@@ -1,10 +1,10 @@
 // The shop's market view, the page's side: the strip over the shelf (floor, best offer, last sale, what is listed and what sold, with the floor's week as a line), the floor's history
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
-import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=ee9ed34e';
+import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=dc44852d';
 import { floorBest, liveOffers } from '/shop/offers.js?cb=3f9d83af';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=1a90c2a7';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=1ef21fe0';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -12,14 +12,14 @@ const SS_KEY = 'tacit-shop-market-v1';
 const CSS = `
 .mk-tab { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .mk-tab th { text-align: right; font-weight: 400; font-size: 12px; color: var(--mute); padding: 0 10px 8px; white-space: nowrap; }
-.mk-tab td { padding: 0 10px; height: 54px; border-top: 1px solid var(--hair); text-align: right; }
+.mk-tab td { white-space: nowrap; padding: 0 10px; height: 54px; border-top: 1px solid var(--hair); text-align: right; }
 .mk-tab th:first-child, .mk-tab td:first-child { text-align: left; padding-left: 0; } .mk-tab th:last-child, .mk-tab td:last-child { padding-right: 0; }
-.mk-tab button { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: 500 14px/1.2 var(--sans); cursor: pointer; text-align: left; }
+.mk-tab td:first-child { white-space: normal; } .mk-tab button { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: 500 14px/1.2 var(--sans); cursor: pointer; text-align: left; }
 .mk-tab .kcthumb { width: 28px; height: 28px; }
 .mk-tab button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
 .mk-tab small { display: block; color: var(--mute); font-size: 12px; } .mk-tab .none { color: var(--mute); }
 @media (hover: hover) { .mk-tab tbody tr:hover td { background: color-mix(in srgb, var(--ink) 3%, transparent); } .mk-tab tbody tr:hover button { text-decoration: underline; text-underline-offset: 3px; } }
-@media (max-width: 720px) { .mk-tab .opt { display: none; } .mk-tab { font-size: 13px; } .mk-tab th, .mk-tab td { padding-inline: 6px; } }
+@media (max-width: 720px) { .mk-tab .opt { display: none; } .mk-tab { font-size: 13px; } .mk-tab th, .mk-tab td { padding-inline: 5px; } .mk-tab td:nth-last-child(2) small { display: none; } }
 .mk-chart { --mk-cl: #a8730a; } .mk-chart.mk-eth { --mk-cl: #4d63b0; }
 @media (prefers-color-scheme: dark) { .mk-chart { --mk-cl: #e3b341; } .mk-chart.mk-eth { --mk-cl: #93a6ee; } }
 .mk-ct { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
@@ -141,7 +141,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     }
     // the floor and the count are this shelf's own, once it is read
     const mine = C.list ? floorsFromList(filterCards(C.list, kind))[lc(row.c)] || { tac: null, eth: null, listed: 0 } : { ...row.floor, listed: row.listed }, all = windowText(row.salesAll);
-    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine, row.group)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
+    if (C.list && !mine.listed && !row.last && !offersOf(row.c)?.tac && !offersOf(row.c)?.eth && !namedOf(row.c, row.group)) return '';      // nothing listed, sold or offered: the page says that once, below
+    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine, row.group)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} ever sold`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
   }
 
   // ---- every collection side by side ----
@@ -150,7 +151,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (!d) return '<p class="mk-note" role="status">Reading the market…</p>';
     const vol = (w) => { const x = windowText(w); return x.none || x.count === DASH ? `<span class="none">${DASH}</span>` : `${esc(x.count)}<small>${esc(volOf(x))}</small>`; };
     const rows = tableRows(d.collections).filter((r) => open(r.c)).sort((a, b) => (b.sales7d?.count || 0) - (a.sales7d?.count || 0) || (b.listed || 0) - (a.listed || 0));
-    return `<table class="mk-tab"><caption class="sr">Every collection the shop sells</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Best offer</th><th scope="col">Listed</th><th scope="col" class="opt">Last sale</th><th scope="col">7 days</th><th scope="col" class="opt">All time</th></tr></thead><tbody>${rows.map((r) => {
+    return `<table class="mk-tab"><caption class="sr">Every collection the shop sells</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Best offer</th><th scope="col">Listed</th><th scope="col" class="opt">Last sale</th><th scope="col">Sold, 7 d</th><th scope="col" class="opt">Sold in all</th></tr></thead><tbody>${rows.map((r) => {
       const eth = !r.floor.tac && !!r.floor.eth, f = eth ? r.floor.eth : r.floor.tac, o = offersOf(r.c), b = o && (o.tac || o.eth), one = o && !b ? namedOf(r.c, r.group) : null, none = `<span class="none">${DASH}</span>`;
       return `<tr><td><button type="button" data-mk-kind="${esc(r.key)}">${thumb(r.key)}<span>${esc(r.name)}</span></button></td><td>${f ? `${esc(priceText(f, eth ? 4 : 2))} ${sym(eth)}${usd(f, eth) ? `<small>${esc(usd(f, eth))}</small>` : ''}` : none}</td>
         <td>${b ? `${esc(priceText(b.pays, b.eth ? 4 : 2))} ${sym(b.eth)}${b.climbs ? '<small>rising</small>' : ''}` : one ? `${esc(priceText(one.pays, one.eth ? 4 : 2))} ${sym(one.eth)}<small>${forOne(one)}</small>` : none}</td><td>${r.listed ? esc(String(r.listed)) : none}</td><td class="opt">${r.last ? `${esc(priceText(r.last.price, r.last.eth ? 4 : 2))} ${sym(r.last.eth)}<small>${esc(agoText(r.last.at))}</small>` : none}</td><td>${vol(r.sales7d)}</td><td class="opt">${vol(r.salesAll)}</td></tr>`;
@@ -212,7 +213,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
         <svg class="plot" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" tabindex="0" aria-label="${esc(said)}" data-mk-n="${ps.length}">${gridY()}${g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l" d="${g.d}"/>` : ''}${sales.map((q) => `<path class="sd" d="M${q.x} ${q.y}h0"/><path class="sd c${q.over ? ' over' : ''}" d="M${q.x} ${q.y}h0"/>`).join('')}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg>
         ${bars.some((b) => b.n) ? `<svg class="bars" viewBox="0 0 600 34" preserveAspectRatio="none" aria-hidden="true">${bars.map((b, i) => (b.n ? `<rect class="b" x="${(6 + i * bw).toFixed(1)}" width="${Math.max(2, bw - 2).toFixed(1)}" y="${(34 - (b.n / top) * 34).toFixed(1)}" height="${((b.n / top) * 34).toFixed(1)}"/>` : '')).join('')}</svg>` : ''}
         <div class="mk-ax" aria-hidden="true">${axisEnds(ps).map((t, i) => `<span>${t}${i ? ' UTC' : ''}</span>`).join('')}</div></div>
-      <div class="mk-leg"><span><span><i class="ln"></i>Floor</span>${sales.some((q) => !q.over) ? '<span><i></i>A sale</span>' : ''}${sales.some((q) => q.over) ? '<span><i class="ov"></i>A sale above this range</span>' : ''}${bars.some((b) => b.n) ? '<span><i class="br"></i>Cards sold</span>' : ''}</span><span class="mk-tip" aria-live="polite" data-mk-tip></span></div></div>`;
+      <div class="mk-leg"><span><span><i class="ln"></i>Floor</span>${sales.some((q) => !q.over) ? '<span><i></i>A sale</span>' : ''}${sales.some((q) => q.over) ? '<span><i class="ov"></i>A sale above this range</span>' : ''}${bars.some((b) => b.n) ? '<span><i class="br"></i>NFTs sold</span>' : ''}</span><span class="mk-tip" aria-live="polite" data-mk-tip></span></div></div>`;
   }
 
   // ---- hover / keys on the chart ----

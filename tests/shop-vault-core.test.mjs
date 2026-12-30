@@ -244,6 +244,7 @@ test('the shelf quotes one out and one in only where the pool makes a fair price
   const thin = { ...S, pool: { ...p, r0: V.E18, r1: V.E18, supply: V.E18 } };
   assert.equal(V.oneFor(thin).buy, null);
   assert.deepEqual([routeOf('#habit/vault/sell/12', ['habit']).ask, routeOf('#habit/vault/buy', ['habit']).ask], [{ mode: 'sell', n: '12' }, { mode: 'buy', n: '' }]);
+  assert.deepEqual(['take/7', 'take', 'take/x'].map((h) => routeOf(`#habit/vault/${h}`, ['habit']).ask), [{ mode: 'take', n: '7' }, undefined, undefined]);
 });
 
 test('a buy from Starfish asks for what it must get, spends all it is sent, and is the call the relay takes', async () => {

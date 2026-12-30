@@ -115,7 +115,7 @@ export async function readVaults(many, kinds = Object.keys(VAULTS)) {
     const pools = f.at.map((p) => poolFrom(p, first(VAULTS[f.k].vault), out.slice(i, (i += 8))));
     if (!f.ok || f.vault.supply === null || f.vault.held === null) return [f.k, null];
     const pool = pickPool(pools, f.named, VAULTS[f.k].deep), { supply, held } = f.vault;
-    return [f.k, { held: Number(held), pool, price: pool ? (priceOf(pool) * (supply && held ? sharesFor(f.vault, 1) : E18)) / E18 : null, ...oneFor({ nft: VAULTS[f.k].vault, vault: { address: VAULTS[f.k].vault, supply, held }, pool }) }];
+    return [f.k, { address: VAULTS[f.k].vault, held: Number(held), pool, price: pool ? (priceOf(pool) * (supply && held ? sharesFor(f.vault, 1) : E18)) / E18 : null, ...oneFor({ nft: VAULTS[f.k].vault, vault: { address: VAULTS[f.k].vault, supply, held }, pool }) }];
   }));
 }
 

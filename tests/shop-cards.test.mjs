@@ -185,7 +185,7 @@ test('private buy: the box worked out here, the recipient rules, the note that p
   assert.match(recipientProblem('', { shop }), /Name the address/);
   assert.match(recipientProblem(me.toUpperCase().replace('0X', '0x'), { shop, connected: [me] }), /wallet connected here/);
   assert.match(recipientProblem(keyW, { shop, keyAddress: keyW }), /Tacit key was opened/);
-  assert.match(recipientProblem(fresh, { shop, used: [fresh] }), /already received a card/);
+  assert.match(recipientProblem(fresh, { shop, used: [fresh] }), /already received an NFT/);
   assert.match(recipientProblem(shop, { shop }), /cannot go to the shop/);
   assert.equal(recipientProblem(fresh, { shop, connected: [me], keyAddress: keyW, used: [] }), null);
   const notes = [{ value: '3020000', leafIndex: 50 }, { value: '9000000', leafIndex: 10 }, { value: '5000000', leafIndex: 5 }, { value: '3020000', leafIndex: 1 }];

@@ -230,6 +230,7 @@ export const VAULT_KINDS = ['habit', 'zombi', 'milady', 'aeon', 'zorgz'];       
 const ADDED = { eth: 'eth', tac: 'tac', vhabit: 'token', token: 'token', nuns: 'nft', nfts: 'nft' };
 function askOf([what, add, n]) {
   if (what === 'buy' || what === 'sell') return { mode: what, n: what === 'sell' && /^\d{1,78}$/.test(add || '') ? add : '' };
+  if (what === 'take') return /^\d{1,78}$/.test(add || '') ? { mode: what, n: add } : null;
   if (what !== 'add') return null;
   const key = Object.hasOwn(ADDED, add || '') ? ADDED[add] : null, ok = key && (key === 'nft' ? /^[1-9]\d{0,3}$/ : /^(?=.*[1-9])\d{1,9}(\.\d{1,18})?$/).test(n || '');
   return { add: key || 'eth', n: ok ? n : '' };

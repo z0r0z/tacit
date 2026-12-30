@@ -1,12 +1,12 @@
-import { makeConnect } from '/trade/connect.js?cb=fce51624';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
-import { $, rpc } from '/trade/util.js?cb=d4b2bf29';
+import { makeConnect } from '/trade/connect.js?cb=0';
+import { esc } from '/trade/sheet.js?cb=0';
+import { $, rpc } from '/trade/util.js?cb=0';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { readSpot, readPrecision } from '/trade/farm-read.js?cb=e6c499d7';
+import { readSpot, readPrecision } from '/trade/farm-read.js?cb=0';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
-  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
-import { mountCards } from '/shop/cards-app.js?cb=e342cce6';
+  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=0';
+import { mountCards } from '/shop/cards-app.js?cb=0';
 let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -214,7 +214,7 @@ function loadVenues() {
   return (venuesP ||= (async () => {
     const t = $('#warm');
     if (t) document.head.append(t.content.cloneNode(true));
-    const m = await import('/evm-trade-venues.js?cb=59ea4223');
+    const m = await import('/evm-trade-venues.js?cb=0');
     return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
   })().catch((e) => { venuesP = null; throw e; }));
 }
@@ -368,7 +368,7 @@ const paintNote = () => { const el = $('#note'); if (el) { el.className = `statu
 const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 const rowHtml = (x) => {
   const { zeros, rest } = addressParts(x.vanity, x.bits), mine = S.busy === x.id, usd = priceUsd(x.price, S.tacUsd);
-  const label = !W.account ? 'Connect to buy' : mine ? 'Buying…' : 'Buy';
+  const label = mine ? 'Buying…' : 'Buy';
   return `<li class="row" data-id="${esc(x.id)}"><div class="addr"><code title="${esc(x.vanity)}"><b>${esc(zeros)}</b>${esc(rest)}</code><small class="num">${esc(zerosText(zerosOf(x.bits)))}</small></div>
     <div class="buy"><span class="price num">${TAC_MARK}${esc(tacText(x.price))} <small>TAC</small>${usd === null ? '' : ` <em class="usd">≈ ${esc(usdText(usd))}</em>`}</span><button class="btn ghost" type="button" data-buy="${esc(x.id)}"${S.busy ? ' disabled' : ''}>${label}</button></div></li>`
     + (S.noteAt === x.id ? '<li id="note" class="status" aria-live="polite"></li>' : '');     // what a press says, under its row

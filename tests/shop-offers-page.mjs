@@ -80,7 +80,7 @@ try {
 
   await page.click('.kcs [data-kind="zombi"]');
   const line = (await page.locator('.offerhint').innerText()).replace(/\s+/g, ' ');
-  ok(/Offer: 9 TAC .*for any Project Zombi card/.test(line), `the shelf says in one line what any Zombi can be sold for (${line})`);
+  ok(/Offer: 9 TAC .*for any Project Zombi NFT/.test(line), `the shelf says in one line what any Zombi can be sold for (${line})`);
   await page.click('.offerhint [data-to="book"]');
   await page.waitForSelector('.offershelf .ofcard', { timeout: 15000 });
   // the ladder: listings above, offers under them, the best of each side by the gap; what each is beside the floor
@@ -89,9 +89,9 @@ try {
   ok(book.bids.length === 1 && book.bids[0].price === 9 && book.asks.length > 0 && book.asks.every((a, i) => !i || a.price < book.asks[i - 1].price) && book.asks.every((a) => a.top < book.gapTop) && book.bids[0].top > book.gapTop, `the ladder has the listings above and the 9 TAC offer under them (${book.asks.map((a) => a.price).join(' ')} | ${book.gap} | ${book.bids.map((b) => b.price).join(' ')})`);
   ok(await page.locator('.bk svg.dp path.bl.bid').count() === 1 && await page.locator('.bk svg.dp path.bl:not(.bid)').count() === 1, 'the depth picture draws both sides');
   const shelf = (await page.locator('.bk').innerText()).replace(/\s+/g, ' ');
-  ok(/for any Project Zombi card/.test(shelf) && /\b9 TAC\b/.test(shelf), `the order book shows the best offer for any Zombi as a card (${shelf.slice(0, 110)})`);
+  ok(/for any Project Zombi NFT/.test(shelf) && /\b9 TAC\b/.test(shelf), `the order book shows the best offer for any Zombi as a card (${shelf.slice(0, 110)})`);
   ok(/from 0x1111…1111/.test(shelf), 'and who is bidding');
-  ok(/Sell a Project Zombi card to this offer/.test(shelf), 'and how a holder takes it: a button to sell a card to it');
+  ok(/Sell a Project Zombi NFT to this offer/.test(shelf), 'and how a holder takes it: a button to sell a card to it');
   ok(await page.locator('.bk [data-offer-open]').count() === 1 && await page.locator('.bk [data-sellto]').count() >= 1, 'beside the buttons to make an offer of one\'s own and to sell into the best one');
   ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell an NFT" button is beside the views, so selling is found without scrolling');
   // the other currency has a book of its own
@@ -109,11 +109,11 @@ try {
   await page.waitForSelector('.cm-offers .ofcard', { timeout: 15000 });
   const rows = (await page.locator('.cm-offers .ofcard').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
   ok(rows.length === 3, `the card's page lists its 3 offers (${rows.length})`);
-  ok(/for any Project Zombi card/.test(rows[0]) && /\b9 TAC\b/.test(rows[0]), `the best TAC offer first: ${rows[0].slice(0, 90)}`);
-  ok(/Rising offer/.test(rows[1]) && /for this card/.test(rows[1]) && /up to 12/.test(rows[1]) && /began 8/.test(rows[1]), `then the one that names this card and rises: ${rows[1].slice(0, 120)}`);
+  ok(/for any Project Zombi NFT/.test(rows[0]) && /\b9 TAC\b/.test(rows[0]), `the best TAC offer first: ${rows[0].slice(0, 90)}`);
+  ok(/Rising offer/.test(rows[1]) && /for this NFT/.test(rows[1]) && /up to 12/.test(rows[1]) && /began 8/.test(rows[1]), `then the one that names this card and rises: ${rows[1].slice(0, 120)}`);
   ok(/ETH/.test(rows[2]) && /0\.005/.test(rows[2]), `ETH offers after TAC ones: ${rows[2].slice(0, 70)}`);
   ok(await page.locator('.cm-offers .ofcard.rising svg.ofsvg .dot').count() === 1 && /Rising offer/.test(await page.locator('.cm-offers .ofcard.rising .ofsvg').first().getAttribute('aria-label') || ''), 'the rising offer has its picture, described for a screen reader');
-  ok(/Only the holder of this card can sell/.test(rows[1]), 'and says who can sell to it');
+  ok(/Only the holder of this NFT can sell/.test(rows[1]), 'and says who can sell to it');
   if (process.env.SHOTS) await page.locator('.cm-offers').screenshot({ path: `${process.env.SHOTS}/offers-modal.png` });
   if (process.env.SHOTS) {
     await page.locator('[data-offer-card]').first().click();

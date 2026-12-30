@@ -19,10 +19,10 @@ export function makeViewer({ esc, artHtml, want, ready, words, onClose = () => {
   el.innerHTML = `<div class="gv-prog" aria-hidden="true"><i></i></div>
     <div class="gv-bar"><span class="gv-count" role="status"></span>
       <span class="gv-keys" aria-hidden="true"><span><kbd>\u2190</kbd><kbd>\u2192</kbd>move</span><span><kbd>Space</kbd>play</span><span class="gv-kf" hidden><kbd>F</kbd>full screen</span><span><kbd>Esc</kbd>close</span></span><span class="gv-tools">
-      <button class="gv-b" type="button" data-gv="play" aria-pressed="false" aria-label="Play: walk through the cards" title="Play (space)">${svg('play')}</button>
+      <button class="gv-b" type="button" data-gv="play" aria-pressed="false" aria-label="Play: walk through the NFTs" title="Play (space)">${svg('play')}</button>
       <button class="gv-b" type="button" data-gv="full" aria-label="Full screen" title="Full screen (F)" hidden>${svg('full')}</button>
       <button class="gv-b" type="button" data-gv="close" aria-label="Close" title="Close (Esc)">${svg('close')}</button></span></div>
-    <div class="gv-stage"><button class="gv-b gv-step" type="button" data-gv="prev" aria-label="The card before">${svg('prev')}</button><div class="gv-pic"></div><button class="gv-b gv-step" type="button" data-gv="next" aria-label="The next card">${svg('next')}</button></div>
+    <div class="gv-stage"><button class="gv-b gv-step" type="button" data-gv="prev" aria-label="The NFT before">${svg('prev')}</button><div class="gv-pic"></div><button class="gv-b gv-step" type="button" data-gv="next" aria-label="The next NFT">${svg('next')}</button></div>
     <div class="gv-label"></div>`;
   document.body.append(el);
   const $ = (s) => el.querySelector(s), pic = $('.gv-pic'), bar = $('.gv-prog i');
@@ -78,7 +78,7 @@ export function makeViewer({ esc, artHtml, want, ready, words, onClose = () => {
     clearTimeout(timer);
     el.classList.toggle('playing', playing);
     const b = $('[data-gv="play"]');
-    b.innerHTML = svg(playing ? 'pause' : 'play'); b.setAttribute('aria-pressed', String(playing)); b.setAttribute('aria-label', playing ? 'Pause' : 'Play: walk through the cards');
+    b.innerHTML = svg(playing ? 'pause' : 'play'); b.setAttribute('aria-pressed', String(playing)); b.setAttribute('aria-label', playing ? 'Pause' : 'Play: walk through the NFTs');
     if (playing) arm();
     wake();
   }

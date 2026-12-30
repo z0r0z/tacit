@@ -194,6 +194,12 @@ const checks = {
     await p.page.evaluate(() => { location.hash = '#habit/103'; }); await p.page.waitForSelector('#cmodal .vl-now a', { timeout: 15000 }); assert.match(await p.txt('#cmodal .vl-now'), /Sell to the vault now for about [\d.,]+ TAC/);
     await p.page.click('#cmodal .vl-now a'); await p.page.waitForSelector('#vt-drop103', { timeout: 25000 }); assert.equal(await p.page.isVisible('#cmodal'), false); await p.close();
   },
+  async 'an NFT the vault holds says so in its own window, and one press opens the vault with it picked, wallet or not'() {
+    const c = makeChain(), p = await open(c, { connected: false }); await p.page.evaluate(() => { location.hash = '#habit/33'; }); await p.page.waitForSelector('#cmodal .cm-act a', { timeout: 25000 });
+    assert.match(await p.txt('#cmodal .cm-sale'), /^In the Bad Habits vault, for anyone to take out\.\s*Take it out/); assert.doesNotMatch(await p.txt('#cmodal .cm-sale'), /Not for sale/);
+    await p.page.click('#cmodal .cm-act a'); await p.page.waitForSelector('#vt-drop33', { timeout: 25000 }); await pressed(p, 'mode-buy'); assert.equal(await p.page.isVisible('#cmodal'), false); assert.equal(p.sent.length, 0);
+    await p.page.evaluate(() => { location.hash = '#habit/vault/take/101'; }); await p.page.waitForTimeout(1500); assert.equal(await p.page.locator('#vt-drop101').count(), 0, 'one that is not in the vault is not picked'); await p.close();
+  },
   async 'a wallet that cannot batch signs for the pool to take vHABIT instead of approving it, and one refusal sends nothing'() {
     const c = makeChain(); c.bal[lower(VAULT)] = 2n * E; const p = await open(c, { signs: 'yes' }); await p.press('mode-sell'); await p.press('what-token'); await p.type('amount', '0.5'); await p.is('You get', '.vt-out'); await p.go(); await p.page.waitForTimeout(800);
     assert.equal(p.asked.length, 1); assert.equal(p.asked[0].primaryType, 'Permit'); assert.equal(lower(p.asked[0].message.spender), lower(V.ZROUTER)); assert.equal(lower(p.asked[0].domain.verifyingContract), lower(VAULT));

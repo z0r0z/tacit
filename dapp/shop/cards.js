@@ -532,17 +532,17 @@ export function hybridIds(logs) {
 
 // ── what the shop says when it refuses ──
 const REFUSALS = {
-  '0x3d693ada': 'The shop does not sell cards from that collection.',
+  '0x3d693ada': 'The shop does not sell NFTs from that collection.',
   '0xce6b4a56': 'That listing is not complete.',
   '0x98c2c368': 'That order does not match the listing.',
   '0x203d82d8': 'That listing has ended.',
   '0x86ceaa08': 'That order ran out of time.',
   '0x9f9fb434': 'That one is sold or called back.',
   '0x63b95884': 'The seller called that listing back.',
-  '0x5cd5d233': 'The listing is not signed by the card\'s seller.',
-  '0x1d99ddbf': 'That card is not for sale at that price any more: the seller may have moved it.',
+  '0x5cd5d233': 'The listing is not signed by the NFT\'s seller.',
+  '0x1d99ddbf': 'That NFT is not for sale at that price any more: the seller may have moved it.',
   '0xf3ebc384': 'Not enough was paid.',
-  '0x2a2f45bc': 'The card did not arrive, so nothing was paid.',
+  '0x2a2f45bc': 'The NFT did not arrive, so nothing was paid.',
   '0x0d3f7776': 'It is too early to pay that back.',
   '0xf9820cc1': 'There is nothing to pay back.',
   '0x5ec82351': 'Only the seller can call a listing back.',
@@ -603,11 +603,11 @@ export function probeOrder(rand = () => '0x' + hexOf(crypto.getRandomValues(new 
 // What a private buy's recipient must not be: empty, the connected wallet or any account the wallet offers, the wallet that opened the Tacit key, the shop, the
 // collection, or an address already used for a buy this session. -> the words to say, or null.
 export function recipientProblem(to, { shop, collection, connected = [], keyAddress = null, used = [] } = {}) {
-  if (!isAddress(to)) return 'Name the address the card goes to: one you do not use anywhere else, so it cannot be tied back to you.';
-  if (connected.some((a) => sameAddress(a, to))) return 'That is a wallet connected here: a card sent to it is tied to it. Name an address you do not use anywhere else.';
-  if (keyAddress && sameAddress(keyAddress, to)) return 'That is the wallet your Tacit key was opened with: a card sent to it is tied to it. Name an address you do not use anywhere else.';
-  if (used.some((a) => sameAddress(a, to))) return 'That address already received a card here. Use a new one for each buy, so your buys cannot be tied together.';
-  if (sameAddress(to, shop) || sameAddress(to, collection)) return 'The card cannot go to the shop or the collection.';
+  if (!isAddress(to)) return 'Name the address the NFT goes to: one you do not use anywhere else, so it cannot be tied back to you.';
+  if (connected.some((a) => sameAddress(a, to))) return 'That is a wallet connected here: an NFT sent to it is tied to it. Name an address you do not use anywhere else.';
+  if (keyAddress && sameAddress(keyAddress, to)) return 'That is the wallet your Tacit key was opened with: an NFT sent to it is tied to it. Name an address you do not use anywhere else.';
+  if (used.some((a) => sameAddress(a, to))) return 'That address already received an NFT here. Use a new one for each buy, so your buys cannot be tied together.';
+  if (sameAddress(to, shop) || sameAddress(to, collection)) return 'The NFT cannot go to the shop or the collection.';
   return null;
 }
 // The note that pays a private buy: the oldest note that covers it (the longer a note has sat in the pool, the more deposits came after it to hide among), never

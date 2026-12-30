@@ -171,7 +171,7 @@ try {
     await openCard(page);
     await page.waitForSelector('[data-accept]', { timeout: 60000 });
     const rows = await page.locator('[data-accept]').allInnerTexts();
-    ok(rows.length === 2 && /Sell this card for 9 TAC/.test(rows[0]), `the holder is offered a button to sell to each, the best first (${rows.join(' | ')})`);
+    ok(rows.length === 2 && /Sell this NFT for 9 TAC/.test(rows[0]), `the holder is offered a button to sell to each, the best first (${rows.join(' | ')})`);
     for (let i = 0; i < 5 && !(await page.evaluate(() => window.__sent.length)); i++) { await pressAt(page.locator('[data-accept]').first()).catch(() => {}); await page.waitForTimeout(1500); }
     const s = await sentN(page, 3);
     ok(lc(s[0].to) === lc(ZOMBI) && s[0].data.startsWith('0xa22cb465') && s[0].data.slice(34, 74) === lc(FLOOR).slice(2), 'first the collection is approved for the board');

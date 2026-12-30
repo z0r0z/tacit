@@ -269,7 +269,7 @@ try {
 
   r1 = await openPage({ width: 1280, height: 900 }, seller);
   const s = r1.page, SW = r1.walletLog;
-  await until(s, () => /None of these for sale right now|Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
+  await until(s, () => /for sale right now|Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
   ok(true, 'with the shop live and nothing posted, the shelf says nothing is for sale');
   // the holdings index answers (the way a wallet's cards are found); the slow scan of every id is the fallback when it does not, and is slow on a cold fork
   holdings.on = true; holdings.cards = [[ZOMBI, zid], [ZOMBI, HYBRID], [ZORGZ, 1n], [ZORGZ, 3n], [ZORGZ, 4n], [ZORGZ, 5n]].map(([collection, id]) => ({ collection, tokenId: String(id) }));
@@ -593,7 +593,7 @@ try {
   ok((await b.$eval('#buyform input[value=private]', (i) => i.checked)) && /privately$/.test(await text(b, '#paygo')) && (await b.$eval('#cto', (i) => i.placeholder)) === '0x…', 'the private way, chosen, says so on its button and suggests no address');
   await b.fill('#cto', '');
   await b.click('#paygo');
-  await noteHas(b, /Name the address the card goes to/);
+  await noteHas(b, /Name the address the NFT goes to/);
   await b.fill('#cto', buyer.account);
   await b.click('#paygo');
   await noteHas(b, /wallet connected here/);

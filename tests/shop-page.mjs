@@ -210,7 +210,7 @@ try {
   const sqrtP = BigInt(await rpcA('eth_call', [{ to: POOL, data: '0x2af1f249' }, 'latest'])) , tacUsd = Number(ETH_USD) / ((Number(sqrtP) / 1e18) ** 2);
   const dollars = list.map((x) => Number((x.price.match(/≈ \$([\d,]+(?:\.\d+)?)/) || [])[1]?.replace(/,/g, '')));
   ok(dollars.every((d, i) => Math.abs(d - [250, 25, 40, 5][i] * tacUsd) <= Math.max(0.01, [250, 25, 40, 5][i] * tacUsd * 0.005)), `each price carries its dollars at TAC's price on the pool and ETH's at $2,000 (TAC $${tacUsd.toFixed(4)}: ${list.map((x) => x.price.split('≈ ')[1]).join(', ')})`);
-  ok(list.every((x) => x.label === 'Connect to buy' && !x.disabled), 'with no wallet connected, each button connects one');
+  ok(list.every((x) => x.label === 'Buy' && !x.disabled), 'with no wallet connected, each button connects one');
   ok(/For sale · 4/.test(await text(p, '#shelf > .eyebrow')), 'the count of what is for sale is said');
   {
     const tiers = [...new Set([A, B, C, D].map((x) => zerosOf(x.bits)))].sort((a, b) => a - b), word = (z) => `${z} ${z === 1 ? 'zero' : 'zeros'}`;
@@ -236,7 +236,7 @@ try {
   await p.click(`[data-buy="${D.id}"]`);
   await until(p, () => document.querySelector('[data-buy]')?.textContent.trim() === 'Buy', null, 60000);
   await until(p, () => /1,000 TAC/.test(document.querySelector('#shelf .who')?.textContent || ''), null, 60000);
-  ok(W.connects === 1 && (await rows(p)).every((x) => x.label === 'Buy'), 'pressing Connect to buy connects the wallet and every button becomes Buy');
+  ok(W.connects === 1 && (await rows(p)).every((x) => x.label === 'Buy'), 'pressing Buy with no wallet connects one');
   ok(/1,000 TAC/.test(await text(p, '#shelf .who')) && (await p.$eval('#to', (i) => i.placeholder)) === buyer.account, 'the TAC the wallet holds is shown, and the token\'s recipient defaults to the wallet\'s own address');
 
   // ---- what is refused before anything is signed
