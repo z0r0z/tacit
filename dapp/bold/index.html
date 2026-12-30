@@ -444,10 +444,10 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 /* ── the hero's console: a card that takes a verb, an amount and a way, and hands the rest to the sheet that does it ── */
 .hx { position: relative; width: 100%; max-width: 480px; min-width: 0; margin: 0 auto; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 22px; box-shadow: var(--float), inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent); }
 /* Until the script has taken the card over it holds the height its Deposit side settles at, at each width: what is below it does not move. tests/front-tile-height.mjs measures it. */
-.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
-@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 338px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
-@media (max-width: 330px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 541px; } }
+.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 535px; }
+@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 529px; } }
+@media (max-width: 399px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 544px; } }
+@media (max-width: 337px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 553px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }

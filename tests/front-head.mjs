@@ -50,7 +50,7 @@ ok(/addEventListener\('load', function \(e\) \{ var l = e\.target;[^\n]*l\.media
 // 4. the skeleton
 ok(/<div id="hx-body"><!-- tile:begin --><div class="hx-b swc hxd-b" id="hx-panel"[\s\S]*?id="hxd"[\s\S]*?<button class="go" type="button" id="sf-go">[^<]+<\/button>[\s\S]*?<!-- tile:end --><div class="hx-sk" aria-hidden="true">/.test(page), 'the tile is in the page, its coins, amount and button, with the stand-in after it, hidden from a screen reader');
 const held = [...page.matchAll(/(?:@media \(max-width: (\d+)px\) \{ )?\.hx:has\(#hx-body:empty\), \.hx:has\(#hx-body > \.hx-sk\) \{ min-height: (\d+)px; \}/g)].map((m) => `${m[1] || 'any'}:${m[2]}`);
-ok(held.join(' ') === 'any:500 640:497 338:522', `and holds the height the card settles at, at each width (${held.join(' ')}; tests/front-tile-height.mjs measures it in a browser)`);
+ok(held.join(' ') === 'any:535 640:529 399:544 337:553', `and holds the height the card settles at, at each width (${held.join(' ')}; tests/front-tile-height.mjs measures it in a browser)`);
 ok(/<i class="f"><\/i><i class="f"><\/i><i class="p"><\/i><i class="g"><\/i>/.test(page), 'and the stand-in has a place for each block of the card: two fields, the block under them, the button');
 
 // 5. what the script does before it draws the tile leaves out what it can: the airdrop's closing day is written by hand, since the first toLocaleDateString of a locale
