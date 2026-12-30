@@ -4,7 +4,7 @@
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
 import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
-import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
+import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=f7fd264e';
 
 const CSS = `
 .sfg { display: grid; gap: 14px; margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
@@ -70,6 +70,7 @@ const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
 export const readTrouble = (e) => !!e && (!!e.rpc || Array.isArray(e.all) || /archive requests|personal token|rate.?limit|too many requests|\bhttp (4\d\d|5\d\d)\b|did not answer|no rpc url|too few ethereum endpoints|timed? ?out|failed to fetch|load failed|networkerror/i.test(said(e)));
 const SLOW = 'Reading the chain is taking longer than usual. This page tries again by itself.';
 const AGAIN = 'Ethereum did not answer just now. Try again in a minute.';
+const UNREAD = 'What is on its way to this gift could not be read just now. Try again in a minute.';
 /// The smallest gift is FEE_MARGIN times the fee it costs to claim. That fee moves with gas while a link waits for its block, and a gift that only just covers it can be left with nothing to claim
 /// when the fee rises; twice leaves room for it to double. (A link nobody can afford to open can still be taken back by its sender, but nobody should have to.)
 export const FEE_MARGIN = 2n;
@@ -331,7 +332,7 @@ export function mountMakeGift(root, env) {
     try {
       const a = assetOf(r.asset), g = await giftAt(genv(), r.i, r.pinned), c = await giftContents(g.adapter);
       const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;   // `coming` is in balance terms (10 bps under the gift's worth), so no figure is given for it
-      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
+      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : c.unread ? UNREAD : 'Nothing is left here: it was claimed, or it never went out.' });
     } catch (e) { setDetail(r.i, { text: readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e) }); }
     S.looking = false;
   }
@@ -488,6 +489,7 @@ export function mountClaimGift(root, env, hash) {
       // a read never wipes an error: a failed claim is read again at once, and its reason has to stay on screen
       if (has) { lookP.textContent = ''; if (!S.bad) say(''); if (m.env.fee(S.asset) == null) m.env.refresh?.(); }
       else if (Object.keys(c.coming).length) lookP.textContent = `A gift is on its way to this link. It can be claimed once its block lands (${WAIT}). This page checks again by itself.`;
+      else if (c.unread) lookP.textContent = SLOW;   // not known to be empty: the next read is the answer
       else lookP.textContent = S.link.pinned ? 'Nothing is here. If the PIN is right, the gift was already claimed, or has not been sent yet. A wrong PIN also shows nothing.' : 'Nothing is here yet: the gift was already claimed, or has not been sent yet.';
       schedule();
     } catch (e) {

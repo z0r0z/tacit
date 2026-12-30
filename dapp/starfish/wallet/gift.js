@@ -192,7 +192,8 @@ export async function openGift(env, link, pin = '') {
 }
 
 /// What the one-time wallet holds and what is on its way to it, by asset, in value units:
-///   { have: {asset: worth of its notes}, send: {asset: the most one spend can move}, partial: {asset: it needs more than one spend}, coming: {asset: arriving, in the wallet's own balance terms} }.
+///   { have: {asset: worth of its notes}, send: {asset: the most one spend can move}, partial: {asset: it needs more than one spend}, coming: {asset: arriving, in the wallet's own balance terms} },
+///   and `unread: true` when what is on its way could not be read: an empty `coming` then does not mean nothing is coming.
 /// `have` is the notes' worth at the pool's rate (what the sender's payment was worth, give or take rounding), not the wallet's balance: `balances()` is what an EXIT would pay, 10 bps less.
 export async function giftContents(adapter) {
   const have = {}, send = {}, partial = {}, coming = {};
@@ -201,8 +202,9 @@ export async function giftContents(adapter) {
     const s = await adapter.sendable(Number(asset));
     if (BigInt(s.gross) > 0n) { have[asset] = BigInt(s.gross); send[asset] = BigInt(s.send); partial[asset] = !!s.partial; }
   }
-  for (const x of await adapter.pendingIncoming().catch(() => [])) if (BigInt(x.value) > 0n) coming[x.asset] = (coming[x.asset] || 0n) + BigInt(x.value);
-  return { have, send, partial, coming };
+  const arriving = await adapter.pendingIncoming().catch(() => null);
+  for (const x of arriving || []) if (BigInt(x.value) > 0n) coming[x.asset] = (coming[x.asset] || 0n) + BigInt(x.value);
+  return { have, send, partial, coming, ...(arriving ? {} : { unread: true }) };
 }
 
 const NOT_ENOUGH = /not enough in two notes/i;
