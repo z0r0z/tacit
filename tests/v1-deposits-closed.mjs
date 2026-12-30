@@ -4,6 +4,7 @@
 //
 //   node tests/v1-deposits-closed.mjs
 
+import { openCard } from './open-card.mjs';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, dirname } from 'node:path';
@@ -68,6 +69,26 @@ for (const [link, key] of [['/#eth', 'ethTabs'], ['/#usdt', 'usTabs']]) {
   ok(/tETH/.test(s.pay) && /pool/i.test(s.payAt), `a link that spends money already in the pool still opens (${s.pay} ${s.payAt} → ${s.get} ${s.getAt})`);
   ok(s.flip !== false, 'and it cannot be turned round into a deposit');
   await v.close();
+}
+
+// a card left open on V1's Shield tab, restored: it stays a card with its tabs, on Withdraw (it used to drop to the Deposit card, which has none)
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await openCard(page);
+  await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+  const more = await page.waitForSelector('#hx [data-hxm="more"]', { timeout: 45000 }).then(() => true, () => false);
+  ok(more, 'a remembered V1 card opens with its tabs');
+  ok(more && /Withdraw/.test(await page.locator('#hx').innerText()), 'on Withdraw');
+  if (more) {
+    await page.click('#hx [data-hxm="swap"]');   // (on Withdraw the Shield tab is the one already open)
+    await page.waitForFunction(() => document.querySelector('#hx [data-hxm="swap"]')?.getAttribute('aria-selected') === 'true', null, { timeout: 30000 });
+    await page.click('#hx [data-hxm="shield"]');
+    ok(await page.waitForFunction(() => !document.querySelector('#hx [data-hxm="more"]') && /Starfish/.test(document.querySelector('#hx').innerText), null, { timeout: 30000 }).then(() => true, () => false), 'a press on Shield goes to the Starfish deposit');
+  }
+  ok(!errs.length, `no page errors${errs.length ? ': ' + errs.join(' | ') : ''}`);
+  await ctx.close();
 }
 
 await browser.close();

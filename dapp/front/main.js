@@ -11610,7 +11610,9 @@ const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey(
 function hxSetTab(k) {
   if (DEPOSITS_PAUSED && k === 'shield') k = 'withdraw';
   HX.via = false;
-  if (k === 'shield' && HX.v1 && !v1DepositsOpen() && !SPXP) HX.v1 = false;
+  // the V1 card takes no deposits: asked for its Shield tab by anything but a press (a remembered card, a name being looked up), it stays, on Withdraw, with its tabs.
+  // A press on Shield is someone wanting to deposit: hxPick leaves V1 for Starfish first.
+  if (k === 'shield' && HX.v1 && !v1DepositsOpen() && !SPXP) k = 'withdraw';
   if (k === 'shield' && !HX.v1) { HX.tab = 'starfish'; HX.flow = 'shield'; return; }
   if (k === 'shield' || k === 'withdraw' || k === 'swap') { HX.tab = 'swap'; HX.flow = k === 'swap' ? null : k; }
   else if (k === 'more') HX.tab = hxBwDue() ? 'borrow' : 'bridge';
@@ -16001,7 +16003,8 @@ function hxRecall() {
     if (m && typeof m === 'object') {
       if (HX_TABS.some(([k]) => k === m.tab) || (m.tab === 'starfish' && !DEPOSITS_PAUSED && !SPXP)) HX.tab = m.tab;
       HX.flow = HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' && ['shield', 'withdraw'].includes(m.flow) ? m.flow : null;
-      if (HX.tab === 'swap' && HX.flow === 'shield' && (!HX.v1 || (!v1DepositsOpen() && !SPXP)) && !DEPOSITS_PAUSED) { HX.v1 = false; HX.tab = 'starfish'; }
+      if (HX.tab === 'swap' && HX.flow === 'shield' && !HX.v1 && !DEPOSITS_PAUSED) HX.tab = 'starfish';
+      else if (HX.tab === 'swap' && HX.flow === 'shield' && !v1DepositsOpen() && !SPXP) HX.flow = 'withdraw';   // (the V1 card left open: it takes no deposit, and keeps its tabs)
       if (typeof m.sfa === 'string') plSet(m.sfa, typeof m.sfp === 'string' ? m.sfp : '');
       if (HX.tab === 'bridge' || HX.tab === 'borrow') HX.more = HX.tab;
       if (typeof m.sf === 'string' && Object.hasOwn(HX_SH, m.sf)) HX.sf = m.sf;
@@ -16585,7 +16588,7 @@ function hxPickTab(k, focusIt) {
   if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
   if (hxTabKey() !== k) hxPromoLeave();
   if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
-  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
+  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; if (k === 'shield' && !v1DepositsOpen() && !SPXP) HX.v1 = false; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
 }
 
 function paintHx() {
