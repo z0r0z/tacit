@@ -1867,6 +1867,7 @@ async function takeBlocksPaced(wallet, fetched, pools, of = 0, { clock = Date.no
 // The blocks a scan took are kept for the next visit once the scan has answered, not before it does: they are written whole (every block, sealed, as one record),
 // which is work a balance does not wait for. One write at a time, in the order the scans ended; `scanOf(wallet).saving` ends when the last one has.
 // A host that is clearing what the device holds sets `cfg.keepNothing` first: a write still waiting is then not made after the clearing.
+// (kept in IndexedDB, or where a host that has none says: `cfg.scanStore`, `{ get(id), put(id, { iv, data }), del(id) }`, each a promise; what it is handed is already sealed)
 function keepBlocks(mine) {
   if (!mine.cache) return;
   mine.saving = (mine.saving || Promise.resolve()).then(() => new Promise((ok) => setTimeout(ok, 0))).then(() => (cfg.keepNothing ? null : mine.cache?.save(mine.blocks))).catch(() => {});
@@ -4135,7 +4136,7 @@ function adapter(root) {
     wallet = markingBoxes(new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash));
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
-    scanOf(wallet).cache = await makeScanCache({ root: rootBytes(root), chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), core: info.chain, short }).catch(() => null);
+    scanOf(wallet).cache = await makeScanCache({ root: rootBytes(root), chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), core: info.chain, short, store: cfg.scanStore }).catch(() => null);
     // Opening the tile does not hand the node the whole address: it learns it only when the page asks for it (adapter.register), so a spend cannot be tied to an address by what the page sent at start.
     if (cfg.registerAtStart === true) await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
     await reconcilePending(wallet).catch(() => {});
