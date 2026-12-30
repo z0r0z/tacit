@@ -1206,7 +1206,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=4ab71553').catch(() => {}), import('/shop/vault.js?cb=457bd8e1')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=a49f8be1').catch(() => {}), import('/shop/vault.js?cb=406b62f1')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1217,7 +1217,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (Date.now() - vaultsAt < 30e3) return;
     vaultsAt = Date.now();
     try {
-      VC ||= await import('/shop/vault-core.js?cb=4ab71553');
+      VC ||= await import('/shop/vault-core.js?cb=a49f8be1');
       const got = await VC.readVaults(async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []));
       C.vaults = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v || C.vaults?.[k] || null]));
       render();

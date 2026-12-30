@@ -3,7 +3,7 @@
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
-  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=4ab71553';
+  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=a49f8be1';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -23,7 +23,7 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=d8f5182a').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=12b8b0a3').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   // privately: with coin already in Starfish, or (`hopping`, for the token) from this wallet through Starfish, a hop as the swap page makes one (swap/hop.js)
   const priv = () => V.mode === 'buy' && V.star && !!V.terms[V.pay], src = () => V.src || (W.account ? 'wallet' : 'balance'), hopping = () => priv() && V.what === 'token' && src() === 'wallet', starry = () => priv() && !hopping();
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
@@ -332,7 +332,7 @@ export function makeVault(kind, K, D) {
   }
   function where() {
     const p = V.S.pool, [s, t] = p.first ? [p.r0, p.r1] : [p.r1, p.r0];
-    return `${stats()}${address('Pool', 'pool', same(p.address, name.pool) ? name.pool : p.address)}${address(name.symbol, 'token', name.vault)}<span>${text(s, s >= 100n * E18 ? 0 : 2)} ${name.symbol} and ${text(t, t >= 100n * E18 ? 0 : 2)} TAC inside</span>`;
+    return `${stats()}${address('Pool', 'pool', same(p.address, name.pool) ? name.pool : p.address)}${address(name.symbol, 'token', name.vault)}<span>${text(s, s >= 100n * E18 ? 0 : 2)} ${name.symbol} and ${text(t, t >= 100n * E18 ? 0 : 2)} TAC inside</span><span><a href="/chat/?share=/vault/${kind}">Share in chat</a></span>`;
   }
   // one picture: a press picks it, or, beside another task, goes to taking it out
   const tile = (id, press) => { const t = `${press ? '' : 'Buy '}${esc(D.nameOf(K.address, id))}`, on = V.picks[press]?.has(id); return `<li class="card${on ? ' on' : ''}"><button class="artlink" type="button" id="vt-n${id}" ${press ? `data-vt-id="${id}" aria-pressed="${!!on}"` : `data-vt-take="${id}"`} aria-label="${t}" title="${t}">${D.artSlot(K.address, id)}<span class="ctag" aria-hidden="true">#${id}</span></button></li>`; };

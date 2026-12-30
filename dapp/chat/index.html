@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=d18ae53d">
+<link rel="modulepreload" href="/chat/app.js?cb=b589cbd5">
 <link rel="modulepreload" href="/trade/connect.js?cb=fce51624">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -28,9 +28,9 @@
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
 <link rel="modulepreload" href="/chat/message.js?cb=7c8ce15c">
-<link rel="modulepreload" href="/chat/text.js?cb=a0540c60">
+<link rel="modulepreload" href="/chat/text.js?cb=5d5173cb">
 <link rel="modulepreload" href="/chat/emoji.js?cb=0cdc6305">
-<link rel="modulepreload" href="/chat/lang.js?cb=ed44d95d">
+<link rel="modulepreload" href="/chat/lang.js?cb=2ae79bc4">
 <link rel="modulepreload" href="/wei-names.js?cb=3f26764f">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -293,6 +293,23 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   article.fresh { animation: arrive .16s ease-out; }
   @keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
 }
+/* a linked vault or NFT */
+.bubble.wide { width: min(330px, 100%); }
+.bubble a.embed { display: grid; gap: 8px; margin-top: 6px; padding: 10px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--card); color: var(--ink); text-decoration: none; }
+.bubble a.embed:hover { border-color: var(--orange); }
+.em-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
+.em-head span, .em-foot { font: 11px var(--mono); color: var(--mute); }
+.em-foot { display: flex; justify-content: space-between; gap: 8px; }
+.em-foot .up { color: var(--ok); }
+.em-foot .down { color: var(--err); }
+.embed svg { display: block; width: 100%; height: 44px; fill: none; stroke: var(--orange); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.embed svg path { vector-effect: non-scaling-stroke; }
+.em-nfts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.em-nfts img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--hair); image-rendering: pixelated; }
+.bubble a.embed.nft { grid-template-columns: 84px minmax(0, 1fr); align-items: center; }
+.embed.nft > img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; background: var(--hair); image-rendering: pixelated; }
+.embed.nft .em-head { display: grid; gap: 4px; }
+
 /* The help launcher slides aside over a control. Its empty wrapper must let the tap through. */
 #hw.hw-peek, #hw.hw-tuck { pointer-events: none; }
 #hw.hw-peek .hw-b { pointer-events: auto; }
@@ -451,6 +468,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=d18ae53d"></script>
+<script type="module" src="/chat/app.js?cb=b589cbd5"></script>
 </body>
 </html>

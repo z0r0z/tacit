@@ -1,8 +1,8 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS } from '/chat/text.js?cb=a0540c60';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=5d5173cb';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=ed44d95d';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=2ae79bc4';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -463,6 +463,9 @@ function mention(word) {
   if (me() && bare.toLowerCase() === weiName(me())) m.classList.add('mine');
   return m;
 }
+let cardsModule = null;
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=7ba918e9').catch((e) => { cardsModule = null; throw e; }));
+const grown = () => { if (following) latest(); };
 const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
 function jump(at) {
   const node = log.querySelector(`[data-id="${at}"]`);
@@ -522,6 +525,13 @@ function row(post, previous) {
     shot.append(img);
     bubble.classList.add('picture');
     bubble.append(shot);
+  }
+  // a linked vault or NFT, shown under the words
+  for (const e of embedsOf(text)) {
+    const holder = el('div', 'embed-at');
+    cards().then((m) => { holder.append(m.card(e, grown)); grown(); }, () => {});
+    bubble.classList.add('wide');
+    bubble.append(holder);
   }
   const translated = shownIn.get(at);
   if (translated) { const tp = el('p', 'translated', translated); tp.lang = other(languageOf(text) || 'zh') === 'zh' ? 'zh-CN' : 'en'; bubble.append(tp); }
@@ -724,10 +734,14 @@ function suggest() {
     choices = room.map((a) => weiName(a) || a).filter((n) => n.startsWith(m[2].toLowerCase())).slice(0, 6).map((n) => ({ label: n.startsWith('0x') ? short(n) : n, put: '@' + n + ' ', from: before.length - m[2].length - 1 }));
   }
   // "/sh" offers the parts of the site
-  const path = /(?:^|\s)\/([a-z0-9]{0,12})$/i.exec(before);
+  const path = /(?:^|\s)\/([a-z0-9]{0,12}(?:\/[a-z0-9]{0,8})?)$/i.exec(before);
   if (path) {
     const typed = path[1].toLowerCase();
-    choices = Object.hasOwn(SECTIONS, typed) ? [] : Object.keys(SECTIONS).filter((k) => k.startsWith(typed)).slice(0, 8).map((k) => ({ label: `/${k} · ${SECTIONS[k]}`, put: '/' + k + ' ', from: before.length - typed.length - 1 }));
+    const all = [...Object.entries(SECTIONS), ...VAULT_NAMES.map((k) => ['vault/' + k, NAMES[k] + ' vault'])];
+    const found = all.filter(([k]) => k.startsWith(typed) && k !== typed);
+    // a whole word already typed is left alone, unless there is more under it
+    choices = (Object.hasOwn(SECTIONS, typed) && !found.some(([k]) => k.startsWith(typed + '/')) ? [] : found).slice(0, 8)
+      .map(([k, name]) => ({ label: `/${k} · ${name}`, put: '/' + k + ' ', from: before.length - typed.length - 1 }));
   }
   chosen = 0;
   drawChoices();
@@ -760,6 +774,12 @@ function compose() {
 }
 draft.maxLength = CHAT_LIMIT;
 draft.value = store.get('tacit-chat-draft') || '';
+// "Share in chat" on another page brings a link to write about. Only a vault or an NFT of ours is taken, it is only put in the box, and sending it is the reader's press.
+{
+  const share = new URLSearchParams(location.search).get('share') || '';
+  if (/^\/(vault\/[a-z]+|[a-z]+\/\d{1,9})$/.test(share) && sectionHref(share).startsWith('/shop/#') && !draft.value.includes(share)) draft.value = (draft.value ? draft.value.trimEnd() + ' ' : '') + share + ' ';
+  if (share) history.replaceState(null, '', location.pathname);
+}
 draft.oninput = () => { stirred = Date.now(); store.set('tacit-chat-draft', draft.value || null); suggest(); compose(); };
 draft.onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;   // choosing characters, not sending

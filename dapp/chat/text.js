@@ -5,11 +5,39 @@ export const SECTIONS = { swap: 'Swap', shop: 'NFT shop', trade: 'Trade', farm: 
   govern: 'Govern', crowd: 'Crowd', face: 'FACE', tasks: 'Tasks', prove: 'Prove', etch: 'Etch', assets: 'Assets', tac: 'Tacit chain', taxis: 'Taxis', praxis: 'Praxis', chat: 'Chat',
   help: 'Help', nodes: 'Nodes', vault: 'Borrow', stats: 'Stats', build: 'Build', spx: 'SPX', zombi: 'Zombi', pq: 'Q-Day' };
 const HASH = { bridge: '/#/chains', portfolio: '/#portfolio' };
+// The shop's collections by the word used for them, and those with a vault: "/vault/zombi" is a vault, "/zombi/884" one NFT.
+export const NAMES = { zombi: 'Zombi', zorgz: 'zOrgz', milady: 'Milady', aeon: 'AEON', face: 'FACE', habit: 'Bad Habits', normies: 'Normies' };
+export const VAULT_NAMES = ['zombi', 'zorgz', 'milady', 'aeon', 'habit'];
+export const shopHref = (e) => (e.type === 'vault' ? `/shop/#${e.kind}/vault` : `/shop/#${e.kind}/${e.id}`);
+function shopPath(path) {
+  let m = /^\/vault\/([a-z]+)$/.exec(path);
+  if (m) return VAULT_NAMES.includes(m[1]) ? { type: 'vault', kind: m[1] } : null;
+  m = /^\/([a-z]+)\/(\d{1,9})$/.exec(path);
+  return m && Object.hasOwn(NAMES, m[1]) ? { type: 'nft', kind: m[1], id: m[2] } : null;
+}
+// what a shop address opens, when it is a vault or an NFT and nothing else is asked of the page
+export function shopLink(u) {
+  if (!(u.hostname === 'tacit.finance') || u.protocol !== 'https:' || u.username || u.password || u.port || u.search || !/^\/shop\/?$/.test(u.pathname)) return null;
+  const m = /^#([a-z]+)\/(vault|\d{1,9})$/.exec(u.hash);
+  return m ? shopPath(m[2] === 'vault' ? '/vault/' + m[1] : `/${m[1]}/${m[2]}`) : null;
+}
 export function sectionHref(word) {
-  const path = word.toLowerCase().replace(/\/$/, ''), [, first, ...rest] = path.split('/');
+  const path = word.toLowerCase().replace(/\/$/, ''), [, first, ...rest] = path.split('/'), shop = shopPath(path);
+  if (shop) return shopHref(shop);
   if (!Object.hasOwn(SECTIONS, first)) return '';
   if (HASH[first]) return rest.length ? '' : HASH[first];
   return path + '/';
+}
+// the vaults and NFTs a post links to, each once, two at most
+export function embedsOf(text) {
+  const out = new Map();
+  for (const [kind, v] of tokens(text)) {
+    let e = null;
+    if (kind === 'path') e = shopPath(v.toLowerCase().replace(/\/$/, ''));
+    else if (kind === 'url') { try { e = shopLink(new URL(v)); } catch { e = null; } }
+    if (e && out.size < 2) out.set(shopHref(e), e);
+  }
+  return [...out.values()];
 }
 
 export function tokens(text) {
@@ -43,7 +71,7 @@ export function richText(text, { mention }) {
       if (u.username || u.password) return document.createTextNode(v);
       const a = link(u.href, u.href);
       // asked on any press that opens it: another site, or a tacit.finance address that carries an instruction after ? or #
-      const ask = !ours(u.hostname) ? 'This link leaves tacit.finance for ' + u.host + '. Never enter a key or seed phrase there. Open it?'
+      const ask = shopLink(u) ? '' : !ours(u.hostname) ? 'This link leaves tacit.finance for ' + u.host + '. Never enter a key or seed phrase there. Open it?'
         : u.hash || u.search ? 'Someone in chat posted this link, and it asks the page to do something: ' + (u.search + u.hash).slice(0, 80) + '. Open it?' : '';
       if (ask) {
         a.onclick = (e) => { if (!confirm(ask)) e.preventDefault(); };

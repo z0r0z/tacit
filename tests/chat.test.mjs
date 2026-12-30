@@ -276,6 +276,15 @@ const paths = (text) => tokens(text).filter(([k]) => k === 'path').map(([, v]) =
 assert.deepEqual(paths('try /swap and /shop/, or /trade/tac.'), ['/swap/', '/shop/', '/trade/tac/']);
 assert.deepEqual(paths('a/swap and/or /etc/passwd /bridge 1/2 https://x.y/swap //swap /../swap'), ['/#/chains']);
 
+// vaults and NFTs: by a short path or the shop's own address, and only those
+{
+  const { embedsOf, sectionHref: href } = await import('../dapp/chat/text.js');
+  const got = (text) => embedsOf(text).map((e) => href(e.type === 'vault' ? '/vault/' + e.kind : `/${e.kind}/${e.id}`));
+  assert.deepEqual(got('look /vault/zombi and https://tacit.finance/shop/#habit/12'), ['/shop/#zombi/vault', '/shop/#habit/12']);
+  assert.deepEqual(got('/vault/zombi https://tacit.finance/shop/#zombi/vault /vault/aeon /vault/habit'), ['/shop/#zombi/vault', '/shop/#aeon/vault']);
+  assert.deepEqual(got('/vault /vault/face /swap/1 https://evil.example/shop/#zombi/vault https://tacit.finance/shop/?x=1#zombi/vault http://tacit.finance/shop/#zombi/1 https://tacit.finance/shop/#zombi/vault/buy/1'), []);
+}
+
 // English and Chinese: which a post is in, and links that stop where Chinese begins
 const { languageOf } = await import('../dapp/chat/lang.js');
 assert.deepEqual(['天哪。这里可以聊天了', 'My God? We can chat here', 'gm', '/swap https://x.io 0xabc $TAC', 'これは日本語です', '看 https://x.io'].map(languageOf), ['zh', 'en', '', '', '', 'zh']);
