@@ -2,7 +2,7 @@ import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
 import { richText, SECTIONS } from '/chat/text.js?cb=a0540c60';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=061bdabb';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=ed44d95d';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -56,7 +56,8 @@ async function setup() {
   const account = me(), box = $('setup');
   box.hidden = true;
   if (!account) return;
-  const dismissed = !!store.get('tacit-chat-setup:' + account), ask = store.get(onlineKey()) === null;
+  // ask once; and someone who said yes but has no sign-in now is not listed until they sign in
+  const dismissed = !!store.get('tacit-chat-setup:' + account), ask = store.get(onlineKey()) === null || (showMe() && !savedSession(account));
   if (dismissed && !ask) return;
   ensureWeiNames([account]);
   await ensurePfps([account]);
@@ -66,9 +67,9 @@ async function setup() {
   const named = !!weiName(account);
   const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]), ...(named ? [] : [button('pill', t('Get a .wei name'), changeName)])];
   if (!offers.length && !ask) return;
-  const show = () => { store.set(onlineKey(), '1'); box.hidden = true; here().then(refresh); };
+  const show = () => { box.hidden = true; goOnline(); };
   box.replaceChildren(el('span', '', t(offers.length ? 'Make it yours' : 'Show others you are here?')), ...offers,
-    ...(ask ? [button('pill', t('Show me as online'), show)] : []),
+    ...(ask ? [button('pill', t(showMe() ? 'Sign in to show as online' : 'Show me as online'), show)] : []),
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
@@ -150,6 +151,7 @@ async function session() {
   const auth = await wallet.signMessage(sessionMessage({ account, key, nonce, issuedAt, expires }, keccak_256), W.account);
   const s = { account, key, nonce, expires, auth, priv: bytesToHex(priv) };
   store.set(sessionKey(account), JSON.stringify(s));
+  setTimeout(() => { here().then((a) => { if (a) refresh(); }); setup(); }, 0);
   return s;
 }
 // one signed thing done: a post, a reaction or a delete
@@ -210,16 +212,27 @@ let online = [], watching = 0, shown = '';
 // Off until the reader says yes: the list tells everyone which wallets are on the page right now.
 const onlineKey = () => 'tacit-chat-online:' + me();
 const showMe = () => !!me() && store.get(onlineKey()) === '1';
+// -> the server's answer ({ listed }), or null when nothing was sent or it was refused
 async function here(leaving = false) {
   const s = me() && !document.hidden && savedSession(me());
-  if (!s || (!showMe() && leaving !== true)) return;
+  if (!s || (!showMe() && leaving !== true)) return null;
   const signedAt = Date.now(), on = showMe();
   try {
     const sig = await secp.signAsync(prefixed(actionMessage({ type: 'here', account: s.account, signedAt, on })), hexToBytes(s.priv));
-    await fetch(API + '/here', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
+    const res = await fetch(API + '/here', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
       body: JSON.stringify({ account: s.account, signedAt, on, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth, sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }) });
-  } catch { /* shown again with the next one */ }
+    if (res.status === 401) { store.set(sessionKey(s.account), null); setup(); }   // the sign-in ran out or was ended: offered again
+    return res.ok ? await res.json() : null;
+  } catch { return null; }   // shown again with the next one
 }
+// being listed takes the chat sign-in, so saying yes asks for it there and then
+const goOnline = () => run(async () => {
+  await session();
+  store.set(onlineKey(), '1');
+  const answer = await here();
+  if (answer?.listed === false) throw new Error(t('Showing as online takes 1 TAC or an NFT from the shop.'));
+  if (!answer && !document.hidden) throw new Error(t('Could not show you as online. It will try again.'));
+}).then(() => setup());
 function person(account, then) {
   const b = button('person', '', () => { then?.(); profile(account); });
   b.title = account;
@@ -293,7 +306,8 @@ function tally(account) {
   for (const p of mine) for (const [e, who] of Object.entries(p.re || {})) got[e] = (got[e] || 0) + who.length;
   const given = posts.reduce((n, p) => n + Object.values(p.re || {}).filter((who) => who.includes(account)).length, 0);
   const received = Object.entries(got).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${e} ${n}`).join('  ');
-  return [`${mine.length} post${mine.length === 1 ? '' : 's'}`, given && `${given} reaction${given === 1 ? '' : 's'} given`, received && `received ${received}`].filter(Boolean).join(' · ');
+  const first = [`${mine.length} post${mine.length === 1 ? '' : 's'}`, given && `${given} reaction${given === 1 ? '' : 's'} given`].filter(Boolean).join(' · ');
+  return received ? first + '\nreceived ' + received.replace(/(\S) (\d)/g, '$1\u00a0$2') : first;
 }
 
 // ---- between English and Chinese ----
@@ -423,7 +437,7 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { store.set(onlineKey(), showMe() ? '0' : '1'); d.close(); here(true).then(refresh); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
+  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
 const endSessions = () => run(async () => {
@@ -560,6 +574,7 @@ const title = () => {
   $('latest').textContent = unread ? unread + t(' new ↓') : t('Latest ↓');
 };
 $('latest').onclick = latest;
+new ResizeObserver(() => { if (following) log.scrollTop = log.scrollHeight; }).observe(log);
 log.onscroll = () => { following = atEnd(); if (following && !document.hidden) latest(); else $('latest').hidden = following; };
 
 // Redraw only the rows that changed, so pictures and the place being read stay put.

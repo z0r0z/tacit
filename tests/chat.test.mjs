@@ -212,6 +212,8 @@ const sayHere = async (u, on, priv = u.priv, signedAt = Date.now()) => status({ 
   sig: await sign(priv, actionMessage({ type: 'here', account: u.account, signedAt, on })) }, '/here');
 assert.equal(await sayHere(frank, true, 2n), 403);
 assert.equal(await sayHere(frank, true), 200);
+assert.deepEqual(await (await send({ account: frank.account, signedAt: clock += 1, on: true, key: frank.key, nonce: frank.nonce, expires: frank.expires, auth: frank.auth,
+  sig: await sign(frank.priv, actionMessage({ type: 'here', account: frank.account, signedAt: clock, on: true })) }, '/here')).json(), { ok: true, listed: true });
 let seen = await read('?c=0123456789abcdef');
 assert.deepEqual([seen.online, seen.watching], [[frank.account], 1]);
 assert.equal((await read('?c=fedcba9876543210')).watching, 2);

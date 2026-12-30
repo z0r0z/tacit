@@ -153,7 +153,7 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       // named only with what posting takes, so the list cannot be filled with empty wallets (asked once, while they stay)
       if (on && !(await loadMod()).blocked.includes(account) && (present.has(account) || await holds(account))) present.set(account, Date.now());
       else present.delete(account);
-      return json({ ok: true }, 200, headers);
+      return json({ ok: true, listed: present.has(account) }, 200, headers);
     }
     if (!reading && url.pathname === '/chat/revoke') {
       const limited = slow('chat-revoke', 5, 5000);
