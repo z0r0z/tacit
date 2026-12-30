@@ -1,0 +1,172 @@
+// One public room on the same single-process API as the order board. Every change is made under one lock. A wallet signs once to let a
+// browser key post for it (dapp/chat/message.js sessionMessage); each post, reaction and delete is signed by that key. Signatures and IPs
+// are not stored. Pictures are kept apart from the room, by the hash of their bytes, and go when no post shows them.
+import { CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_REACTIONS_MAX, CHAT_SESSION_MS, actionMessage, modMessage, sessionMessage, validEmoji, validPost } from '../../dapp/chat/message.js';
+
+const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:';
+const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 100;
+const isAddr = (a) => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a);
+
+// the kind of picture these bytes are, by their first bytes; no SVG, which can carry script
+export function imageType(b) {
+  if (b.length < 12) return null;
+  const s = (from, to) => String.fromCharCode(...b.subarray(from, to));
+  if (b[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (s(0, 6) === 'GIF87a' || s(0, 6) === 'GIF89a') return 'image/gif';
+  if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+// deps: recover(message, sig) -> address; limit(env, ip, bucket, burst, refillMs); lock(key, fn); read(req, max); json(body, status, headers); sha256hex(bytes)
+export function makeChat({ recover, limit, lock, read, json, sha256hex }) {
+  const signer = (message, sig) => { try { return recover(message, String(sig)); } catch { return null; } };
+
+  return async function handleChat(req, env, url, cors) {
+    const headers = { ...cors, 'Cache-Control': 'no-store' };
+    const fail = (error, status = 400) => json({ error }, status, headers);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    const reading = req.method === 'GET';
+    if (!reading && req.method !== 'POST') return fail('Method not allowed.', 405);
+    const kv = env.REGISTRY_KV;
+    if (!kv) return fail('Chat is unavailable.', 503);
+    const ip = req.headers.get('CF-Connecting-IP');
+    const slow = (bucket, burst, refill) => {
+      const rl = limit(env, ip, bucket, burst, refill);
+      return rl.ok ? null : json({ error: 'Too many requests. Try again shortly.' }, 429, { ...headers, 'Retry-After': String(rl.retryAfter) });
+    };
+    const moderator = env.CHAT_MODERATOR || CHAT_MODERATOR;
+    const loadRoom = async () => {
+      const v = JSON.parse((await kv.get(KEY)) || 'null');
+      const room = Array.isArray(v) ? { rev: 0, posts: v } : v || { rev: 0, posts: [] };   // the first version kept the posts alone
+      room.posts = room.posts.filter((p) => p.at > Date.now() - DAY * 1000);
+      return room;
+    };
+    const loadMod = async () => JSON.parse((await kv.get(MOD_KEY)) || 'null') || { blocked: [], signedAt: 0, rev: 0 };
+    // keep the room, and drop the pictures of `gone` posts that no kept post shows
+    const save = async (room, gone = []) => {
+      room.rev++;
+      await kv.put(KEY, JSON.stringify(room), { expirationTtl: DAY });
+      const held = new Set(room.posts.map((p) => p.img?.id));
+      for (const p of gone) if (p.img && !held.has(p.img.id)) await kv.delete(IMG + p.img.id);
+    };
+
+    if (reading && url.pathname.startsWith('/chat/img/')) {
+      const id = url.pathname.slice('/chat/img/'.length);
+      const limited = slow('chat-img', 200, 100);
+      if (limited) return limited;
+      const stored = /^[0-9a-f]{64}$/.test(id) && await kv.get(IMG + id);
+      if (!stored) return fail('No such picture.', 404);
+      const { type, data } = JSON.parse(stored);
+      return new Response(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { headers: { ...cors, 'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'", 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=3600' } });
+    }
+    if (reading) {
+      if (url.pathname !== '/chat') return fail('Method not allowed.', 405);
+      const limited = slow('chat-read', 30, 1000);
+      if (limited) return limited;
+      const room = await loadRoom(), { blocked, rev } = await loadMod();
+      const version = [room.rev, room.posts.length, room.posts[0]?.at || 0, rev].join('.');
+      return json(url.searchParams.get('v') === version ? { version } : { version, posts: room.posts, blocked }, 200, headers);
+    }
+
+    const moderating = url.pathname === '/chat/mod';
+    if (!moderating && url.pathname !== '/chat') return fail('Method not allowed.', 405);
+    const limited = moderating ? slow('chat-mod', 30, 1000) : slow('chat-write', 30, 1000);
+    if (limited) return limited;
+    const raw = await read(req, moderating ? 4096 : Math.ceil(CHAT_IMAGE_MAX * 4 / 3) + 8192);
+    if (raw === null) return fail('Too large.', 413);
+    let body;
+    try { body = JSON.parse(raw) || {}; } catch { return fail('Invalid JSON.'); }
+    const { signedAt } = body;
+    if (!Number.isSafeInteger(signedAt)) return fail('Invalid request.');
+    const age = Date.now() - signedAt;
+    if (age > WINDOW || age < -SKEW) return fail('Check your clock and try again.');
+
+    if (moderating) {
+      const { action, target, signature } = body;
+      if (!['remove', 'block', 'unblock'].includes(action) || typeof target !== 'string'
+          || !(action === 'remove' ? /^[0-9]{1,16}$/ : /^0x[0-9a-f]{40}$/).test(target) || typeof signature !== 'string') return fail('Invalid request.');
+      if (signer(modMessage(body), signature) !== moderator) return fail('Only the moderator can do that.', 403);
+      if (action === 'block' && target === moderator) return fail('The moderator cannot be blocked.');
+      return lock(KEY, async () => {
+        const mod = await loadMod();
+        if (signedAt <= mod.signedAt) return fail('Already done.', 409);
+        const others = mod.blocked.filter((a) => a !== target);
+        const blocked = action === 'block' ? [...others, target] : action === 'unblock' ? others : mod.blocked;
+        await kv.put(MOD_KEY, JSON.stringify({ blocked, signedAt, rev: mod.rev + 1 }));
+        if (action !== 'unblock') {
+          const room = await loadRoom();
+          const out = (p) => (action === 'remove' ? String(p.at) === target : p.account === target);
+          const gone = room.posts.filter(out);
+          room.posts = room.posts.filter((p) => !out(p));
+          if (action === 'block') for (const p of room.posts) for (const [e, who] of Object.entries(p.re || {})) {
+            p.re[e] = who.filter((a) => a !== target);
+            if (!p.re[e].length) delete p.re[e];
+          }
+          await save(room, gone);
+        }
+        return json({ ok: true }, 200, headers);
+      });
+    }
+
+    const { type, account, key, expires, auth, sig, text = '', reply = null, image = null, id = null, emoji = '', on = false } = body;
+    if (!['post', 'react', 'delete'].includes(type) || !isAddr(account) || !isAddr(key) || !Number.isSafeInteger(expires)
+        || typeof auth !== 'string' || typeof sig !== 'string') return fail('Invalid request.');
+    if (expires <= Date.now() || expires > Date.now() + CHAT_SESSION_MS + SKEW
+        || signer(sessionMessage({ account, key, expires }), auth) !== account) return fail('Sign in again.', 401);
+
+    let bytes = null, picture = null;
+    if (type === 'post') {
+      if (image !== null) {
+        if (typeof image !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) return fail('That picture could not be read.');
+        try { bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0)); } catch { return fail('That picture could not be read.'); }
+        if (bytes.length > CHAT_IMAGE_MAX) return fail('Picture too large.', 413);
+        const kind = imageType(bytes);
+        if (!kind) return fail('Only PNG, JPEG, GIF or WebP pictures.');
+        picture = { id: await sha256hex(bytes), type: kind };
+      }
+      if (!validPost(text, !!picture) || !(reply === null || Number.isSafeInteger(reply))) return fail('Invalid post.');
+    } else if (!Number.isSafeInteger(id) || (type === 'react' && (!validEmoji(emoji) || typeof on !== 'boolean'))) return fail('Invalid request.');
+    if (signer(actionMessage({ type, account, signedAt, text, reply, image: picture?.id || '', id, emoji, on }), sig) !== key) return fail('Signature does not match.', 403);
+    if (type === 'post') {
+      const busy = slow('chat-post', 6, 5000) || (picture && slow('chat-upload', 4, 20000));
+      if (busy) return busy;
+    }
+
+    return lock(KEY, async () => {
+      if ((await loadMod()).blocked.includes(account)) return fail('This wallet cannot post here.', 403);
+      const room = await loadRoom(), now = Date.now();
+      if (type === 'delete') {
+        const i = room.posts.findIndex((p) => p.at === id);
+        if (i < 0) return json({ ok: true }, 200, headers);
+        if (room.posts[i].account !== account) return fail('That is not your post.', 403);
+        const gone = room.posts.splice(i, 1);
+        await save(room, gone);
+        return json({ ok: true }, 200, headers);
+      }
+      if (type === 'react') {
+        const p = room.posts.find((x) => x.at === id);
+        if (!p) return fail('That post is gone.', 404);
+        const re = (p.re ||= {}), who = (re[emoji] || []).filter((a) => a !== account);
+        if (on) {
+          if (!re[emoji] && Object.keys(re).length >= CHAT_REACTIONS_MAX) return fail('This post has enough different reactions.');
+          who.push(account);
+        }
+        if (who.length) re[emoji] = who; else delete re[emoji];
+        await save(room);
+        return json({ ok: true }, 200, headers);
+      }
+      const at = Math.max(now, (room.posts.at(-1)?.at || 0) + 1);
+      if (room.posts.some((p) => p.account === account && p.signedAt === signedAt)) return fail('Already posted.', 409);
+      if (room.posts.some((p) => p.account === account && at - p.at < 2000)) return fail('Wait two seconds between posts.', 429);
+      // Never evict a post while its signature could still be replayed.
+      if (room.posts.length >= ROOM && now - room.posts[0].at <= WINDOW + SKEW) return fail('Room is busy. Try again shortly.', 429);
+      if (picture) await kv.put(IMG + picture.id, JSON.stringify({ type: picture.type, data: image }), { expirationTtl: DAY });
+      room.posts.push({ account, text, signedAt, at, ...(reply !== null && { reply }), ...(picture && { img: picture }) });
+      const gone = room.posts.splice(0, Math.max(0, room.posts.length - ROOM));
+      await save(room, gone);
+      return json({ ok: true, at }, 201, headers);
+    });
+  };
+}

@@ -1,106 +1,138 @@
 // node tests/chat.test.mjs — real signatures and worker routes, no RPCs or external storage.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import worker from '../worker/src/index.js';
-import { chatMessage, modMessage, CHAT_LIMIT } from '../dapp/chat/message.js';
+import { actionMessage, modMessage, sessionMessage, CHAT_LIMIT, CHAT_IMAGE_MAX, CHAT_SESSION_MS } from '../dapp/chat/message.js';
 
 const db = new Map();
 const env = {
   REGISTRY_KV: {
     async get(k) { return db.get(k); },
+    async delete(k) { db.delete(k); },
     async put(k, value, options) {
-      // Posts expire after a day; the block list is kept.
+      // Posts and pictures expire after a day; the block list is kept.
       assert.equal(options?.expirationTtl, k === 'chat:public:mod:v1' ? undefined : 86400);
       db.set(k, value);
     },
   },
 };
-const url = 'https://api.tacit.finance/chat';
-const request = (method = 'GET', body, query = '', headers) =>
-  worker.fetch(new Request(url + query, { method, body, headers }), env, {});
-const post = data => request('POST', JSON.stringify(data));
-async function signed(key, text, signedAt = Date.now()) {
-  const pub = secp.getPublicKey(key, false).slice(1);
-  const account = '0x' + Buffer.from(keccak_256(pub).slice(-20)).toString('hex');
-  const fields = { account, text, signedAt };
-  const message = chatMessage(fields);
-  const digest = keccak_256(Buffer.from('\x19Ethereum Signed Message:\n' + Buffer.byteLength(message) + message));
-  const sig = await secp.signAsync(digest, key);
-  return { ...fields, signature: '0x' + sig.toCompactHex() + (sig.recovery + 27).toString(16) };
+const call = (path = '', init) => worker.fetch(new Request('https://api.tacit.finance/chat' + path, init), env, {});
+const read = async (q = '') => (await call(q)).json();
+const send = (body, path = '') => call(path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+
+const addr = (k) => '0x' + Buffer.from(keccak_256(secp.getPublicKey(k, false).slice(1)).slice(-20)).toString('hex');
+async function sign(k, message) {
+  const s = await secp.signAsync(keccak_256(Buffer.from('\x19Ethereum Signed Message:\n' + Buffer.byteLength(message) + message)), k);
+  return '0x' + s.toCompactHex() + (s.recovery + 27).toString(16);
 }
-
-assert.equal((await request('OPTIONS')).status, 204);
-assert.equal((await request('DELETE')).status, 405);
-assert.deepEqual((await (await request()).json()).posts, []);
-assert.equal((await request('POST', '{')).status, 400);
-assert.equal((await request('POST', 'x'.repeat(4097))).status, 413);
-
-const a = await signed(1n, 'hello 🌘'), b = await signed(2n, 'hi\n<em>everyone</em>'), c = await signed(3n, 'gm');
-for (const text of ['', ' ', 'x'.repeat(CHAT_LIMIT + 1), 'a\n'.repeat(6) + 'a', 'bad\u202etext']) {
-  assert.equal((await post({ ...a, text })).status, 400);
+// a wallet (key n) with a chat key (n + 1000) it signed in
+async function user(n, expires = Date.now() + CHAT_SESSION_MS) {
+  const account = addr(n), priv = n + 1000n, key = addr(priv);
+  const auth = await sign(n, sessionMessage({ account, key, expires }));
+  return { account, priv, key, expires, auth };
 }
-assert.equal((await post({ ...a, text: 'edited' })).status, 403);
-assert.equal((await post({ ...a, account: b.account })).status, 403);
-assert.equal((await post({ ...a, signedAt: a.signedAt - 1 })).status, 403);
-assert.equal((await post({ ...a, signature: '0x00' })).status, 403);
-assert.equal((await post(await signed(1n, 'old', Date.now() - 121000))).status, 400);
-assert.equal((await post(await signed(1n, 'future', Date.now() + 60000))).status, 400);
-
-const sent = await Promise.all([a, b, c, a].map(post));
-assert.deepEqual(sent.map(r => r.status).sort(), [201, 201, 201, 409]);
-assert.equal((await post(await signed(1n, 'too fast', a.signedAt + 1))).status, 429);
-const feed = await request();
-assert.equal(feed.headers.get('cache-control'), 'no-store');
-const { version, posts } = await feed.json();
-assert.equal(posts.length, 3);
-for (const { account, text } of [a, b, c]) assert.equal(posts.find(p => p.account === account).text, text);
-assert.ok(posts.every((p, i) => !('signature' in p) && (!i || p.at > posts[i - 1].at)));
-assert.deepEqual(await (await request('GET', undefined, '?v=' + version)).json(), { version });
-
-// Seed a full room, then let its oldest entry age out of the signature window.
-const key = [...db.keys()][0];
-const full = Array.from({ length: 100 }, (_, i) => ({ ...posts[0], at: Date.now() - 10000 + i }));
-db.set(key, JSON.stringify(full));
-const next = await signed(4n, 'next');
-assert.equal((await post(next)).status, 429);
-full[0].at -= 200000;
-db.set(key, JSON.stringify(full));
-assert.equal((await post(next)).status, 201);
-assert.equal((await (await request()).json()).posts.length, 100);
-db.set(key, JSON.stringify([{ ...posts[0], at: Date.now() - 86400001 }, posts[1]]));
-assert.deepEqual((await (await request()).json()).posts, [posts[1]]);
-
-db.clear();
-const boss = await signed(9n, 'boss');
-env.CHAT_MODERATOR = boss.account;
-async function act(key, action, target, signedAt) {
-  const { account, signature } = await signed(key, 'x'); void account; void signature;
-  const fields = { action, target, signedAt };
-  const message = modMessage(fields);
-  const sig = await secp.signAsync(keccak_256(Buffer.from('\x19Ethereum Signed Message:\n' + Buffer.byteLength(message) + message)), key);
-  return request('POST', JSON.stringify({ ...fields, signature: '0x' + sig.toCompactHex() + (sig.recovery + 27).toString(16) }), '/mod');
+async function action(u, type, fields = {}, image = null, signedAt = Date.now()) {
+  const signed = { type, account: u.account, signedAt, ...fields };
+  const hash = image ? createHash('sha256').update(image).digest('hex') : '';
+  return { ...signed, ...(image && { image: image.toString('base64') }), key: u.key, expires: u.expires, auth: u.auth,
+    sig: await sign(u.priv, actionMessage({ ...signed, image: hash })) };
 }
-const read = async (q = '') => (await request('GET', undefined, q)).json();
-for (const p of [await signed(1n, 'one'), await signed(2n, 'two'), await signed(3n, 'three')]) assert.equal((await post(p)).status, 201);
-let room = await read();
-const t = Date.now();
-assert.equal((await act(1n, 'remove', String(room.posts[1].at), t)).status, 403);
-assert.equal((await act(9n, 'remove', String(room.posts[1].at), t)).status, 200);
-let after = await read('?v=' + room.version);
-assert.deepEqual(after.posts.map(p => p.text), ['one', 'three']);
-assert.equal((await act(9n, 'remove', String(room.posts[0].at), t)).status, 409);
-assert.equal((await act(9n, 'block', boss.account, t + 1)).status, 400);
-assert.equal((await act(9n, 'block', a.account, t + 2)).status, 200);
-after = await read();
-assert.deepEqual([after.posts.map(p => p.text), after.blocked], [['three'], [a.account]]);
-assert.equal((await post(await signed(1n, 'again', Date.now() + 1))).status, 403);
-assert.equal((await act(9n, 'unblock', a.account, t + 3)).status, 200);
-assert.equal((await post(await signed(1n, 'back', Date.now() + 2))).status, 201);
-delete env.CHAT_MODERATOR;
-assert.equal((await act(9n, 'block', b.account, t + 4)).status, 403);
+const status = async (body, path) => (await send(body, path)).status;
+let clock = Date.now() - 60000;
+const post = async (u, text, extra = {}, image = null) => status(await action(u, 'post', { text, ...extra }, image, clock += 3000), '');
 
-const limited = () => request('POST', '{}', '', { 'CF-Connecting-IP': '192.0.2.1' });
-for (let i = 0; i < 6; i++) assert.equal((await limited()).status, 400);
+assert.equal((await call('', { method: 'OPTIONS' })).status, 204);
+assert.equal((await call('', { method: 'DELETE' })).status, 405);
+assert.deepEqual((await read()).posts, []);
+assert.equal((await send('{')).status, 400);
+assert.equal((await send('x'.repeat(2e6))).status, 413);
+
+// signing in: only the wallet can name a key, only that key can act, and it runs out
+const alice = await user(1n), bob = await user(2n), carol = await user(3n);
+const good = await action(alice, 'post', { text: 'hello 🌘' });
+assert.equal(await status({ ...good, account: bob.account }), 401);
+assert.equal(await status({ ...good, key: bob.key }), 401);
+assert.equal(await status({ ...good, expires: good.expires + 1 }), 401);
+assert.equal(await status(await action(await user(1n, Date.now() - 1), 'post', { text: 'late' })), 401);
+assert.equal(await status(await action(await user(1n, Date.now() + CHAT_SESSION_MS * 2), 'post', { text: 'forever' })), 401);
+assert.equal(await status({ ...good, text: 'edited' }), 403);
+assert.equal(await status(await action(alice, 'post', { text: 'old' }, null, Date.now() - 121000)), 400);
+for (const text of ['', ' ', 'x'.repeat(CHAT_LIMIT + 1), 'a\n'.repeat(12) + 'a', 'bad\u202etext', '\u200b']) {
+  assert.equal(await status(await action(alice, 'post', { text })), 400, JSON.stringify(text));
+}
+assert.equal(await status(good), 201);
+assert.equal(await status(good), 409);
+
+// pictures: known kinds only, kept by their hash, served as a picture and nothing else
+const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+assert.equal(await post(bob, '', {}, Buffer.from('<svg onload=alert(1)></svg>')), 400);
+assert.equal(await post(bob, '', {}, Buffer.concat([png, Buffer.alloc(CHAT_IMAGE_MAX)])), 413);
+assert.equal(await post(bob, '', {}, png), 201);
+let { posts, version } = await read();
+assert.ok(posts.every((p) => !('auth' in p) && !('sig' in p)));
+const shot = posts.at(-1);
+const got = await call('/img/' + shot.img.id);
+assert.equal(got.headers.get('content-type'), 'image/png');
+assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
+assert.equal((await call('/img/' + '0'.repeat(64))).status, 404);
+assert.equal((await call('/img/../x')).status, 405);
+
+// replies, reactions, deleting one's own
+assert.equal(await post(carol, 'reply', { reply: posts[0].at }), 201);
+const react = async (u, id, emoji, on) => status(await action(u, 'react', { id, emoji, on }));
+assert.equal(await react(bob, posts[0].at, '🔥', true), 200);
+assert.equal(await react(carol, posts[0].at, '🔥', true), 200);
+assert.equal(await react(carol, posts[0].at, '🔥', true), 200);
+assert.equal(await react(bob, posts[0].at, '<b>', true), 400);
+assert.equal(await react(bob, 1, '🔥', true), 404);
+assert.deepEqual((await read()).posts[0].re, { '🔥': [bob.account, carol.account] });
+assert.equal(await react(bob, posts[0].at, '🔥', false), 200);
+assert.deepEqual((await read()).posts[0].re, { '🔥': [carol.account] });
+assert.notEqual((await read('?v=' + version)).version, version);
+assert.equal(await status(await action(carol, 'delete', { id: shot.at })), 403);
+assert.equal(await status(await action(bob, 'delete', { id: shot.at })), 200);
+assert.equal((await call('/img/' + shot.img.id)).status, 404);
+({ version } = await read());
+assert.deepEqual(await read('?v=' + version), { version });
+
+// the moderator signs with the wallet itself
+env.CHAT_MODERATOR = addr(9n);
+const act = async (k, a, target, signedAt = Date.now()) => {
+  const f = { action: a, target, signedAt };
+  return status({ ...f, signature: await sign(k, modMessage(f)) }, '/mod');
+};
+const t = Date.now() - 100;
+assert.equal(await post(bob, '', {}, png), 201);
+assert.equal(await act(1n, 'remove', String(posts[0].at), t), 403);
+assert.equal(await act(9n, 'block', addr(9n), t), 400);
+assert.equal(await act(9n, 'block', bob.account, t + 1), 200);
+assert.equal(await act(9n, 'remove', String(posts[0].at), t + 1), 409);
+let after = await read();
+assert.deepEqual([after.posts.map((p) => p.text), after.blocked], [['hello 🌘', 'reply'], [bob.account]]);
+assert.equal((await call('/img/' + shot.img.id)).status, 404);
+assert.equal(await post(bob, 'again'), 403);
+assert.equal(await react(bob, posts[0].at, '🔥', true), 403);
+assert.equal(await act(9n, 'unblock', bob.account, t + 2), 200);
+assert.equal(await post(bob, 'back'), 201);
+assert.equal(await act(9n, 'remove', String(posts[0].at), t + 3), 200);
+assert.deepEqual((await read()).posts.map((p) => p.text), ['reply', 'back']);
+
+// the room the first version kept (posts alone) still reads; the oldest goes past a hundred, after its signature has run out
+const old = Array.from({ length: 100 }, (_, i) => ({ account: alice.account, text: 'n' + i, signedAt: i, at: Date.now() - 10000 + i }));
+db.set('chat:public:v1', JSON.stringify(old));
+assert.equal((await read()).posts.length, 100);
+assert.equal(await post(carol, 'next'), 429);
+old[0].at -= 200000;
+db.set('chat:public:v1', JSON.stringify(old));
+assert.equal(await post(carol, 'next'), 201);
+assert.equal((await read()).posts.length, 100);
+db.set('chat:public:v1', JSON.stringify([{ ...old[0], at: Date.now() - 86400001 }, old[1]]));
+assert.deepEqual((await read()).posts, [old[1]]);
+
+const limited = () => call('', { method: 'POST', body: '{}', headers: { 'CF-Connecting-IP': '192.0.2.1' } });
+for (let i = 0; i < 30; i++) assert.equal((await limited()).status, 400);
 assert.equal((await limited()).status, 429);
-console.log('chat: public reads, three signers, replay, validation, limits, expiry and moderation passed');
+console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits and expiry passed');

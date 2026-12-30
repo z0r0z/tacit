@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://verify.walletconnect.com https://verify.walletconnect.org wss://relay.walletconnect.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src https://api.tacit.finance 'self' https://1.rpc.thirdweb.com https://base-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base.drpc.org https://eth-mainnet.nodereal.io https://eth-mainnet.public.blastapi.io https://eth.drpc.org https://ethereum-json-rpc.stakely.io https://mainnet.base.org https://robinhood-rpc.publicnode.com https://robinhood.drpc.org https://rpc.mainnet.chain.robinhood.com https://rpc.mevblocker.io https://tacit-node-gw.onrender.com https://verify.walletconnect.com https://verify.walletconnect.org http://127.0.0.1:* http://localhost:* wss://relay.walletconnect.org; img-src 'self' data: blob: https://api.tacit.finance; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="One public room for Tacit. Read along or sign a message with your Ethereum wallet.">
+<meta name="description" content="One public room for Tacit. Read along, or sign in with your Ethereum wallet to post.">
 <title>tacit chat</title>
 <link rel="canonical" href="https://tacit.finance/chat/">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=39374b87">
-<link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
+<link rel="modulepreload" href="/chat/app.js?cb=13b9bb55">
+<link rel="modulepreload" href="/trade/connect.js?cb=fce51624">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -27,7 +27,13 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
-<link rel="modulepreload" href="/chat/message.js?cb=69872994">
+<link rel="modulepreload" href="/chat/message.js?cb=905d1c1e">
+<link rel="modulepreload" href="/chat/text.js?cb=d47dc949">
+<link rel="modulepreload" href="/chat/emoji.js?cb=a0a9f4b7">
+<link rel="modulepreload" href="/wei-names.js?cb=5c01b5fc">
+<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -87,56 +93,102 @@ button { cursor: pointer; }
 .btn.ghost { background: var(--card); color: var(--ink); border-color: var(--hair-2); }
 .btn:hover:enabled { background: var(--field); color: var(--ink); border-color: var(--ink); }
 .btn:disabled { opacity: .48; cursor: default; }
-main { --space: clamp(18px, 4vh, 48px); --bottom: 24px; max-width: 800px; margin: var(--space) auto 0;
-  display: grid; grid-template-rows: auto auto 1fr; height: min(850px, 100dvh - 74px - var(--space) - var(--bottom)); min-height: min-content; }
-.heading, .row, .meta { display: flex; align-items: center; gap: 12px; }
-.heading, .row { justify-content: space-between; }
-h1 { font: 400 clamp(42px, 6vw, 64px)/1 var(--serif); letter-spacing: -.025em; }
-h1, p { margin: 0; }
-#share { font-size: 13px; }
-#privacy { color: var(--mute); font-size: 13px; margin: 10px 0 20px; }
-.room { display: grid; grid-template-rows: auto minmax(140px, 1fr); grid-auto-rows: auto; background: var(--card);
+main { --space: clamp(12px, 2.5vh, 32px); --bottom: 24px; max-width: 800px; margin: var(--space) auto 0;
+  display: grid; grid-template-rows: auto 1fr; height: min(900px, 100dvh - 74px - var(--space) - var(--bottom)); min-height: 460px; }
+.row, .meta { display: flex; align-items: center; gap: 10px; }
+h1 { font: 400 clamp(36px, 5vw, 52px)/1 var(--serif); letter-spacing: -.025em; margin: 0 0 14px; }
+p { margin: 0; }
+.room { display: grid; grid-template-rows: auto minmax(160px, 1fr); grid-auto-rows: auto; min-height: 0; background: var(--card);
   border-radius: 20px; border: 1px solid var(--hair-2); box-shadow: var(--lift); overflow: clip; }
 .row, .meta { font-size: 12px; color: var(--mute); }
-.room > .row { padding: 12px 20px; border-bottom: 1px solid var(--hair); }
+.room > .row { justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--hair); }
 #state::before { display: inline-block; content: ''; background: var(--orange); width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; }
 #state.live::before { background: var(--ok); }
-.thread { position: relative; }
-#posts { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px; }
+.thread { position: relative; min-height: 0; }
+#posts { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 8px 0; }
 #posts:focus-visible { outline-offset: -2px; }
 #empty { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 12px;
   pointer-events: none; font: 400 30px/1.1 var(--serif); }
 #latest { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 12px; }
-article { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 16px 0; }
-article + article { border-top: 1px solid var(--hair); }
-article canvas { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 8px; background: var(--field); }
-.author { border: none; padding: 0; background: transparent; text-align: left; overflow-wrap: anywhere; font-weight: 500; color: var(--ink); }
+article { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; padding: 8px 20px 2px; position: relative; }
+article.follows { padding-top: 1px; }
+article:hover, article.open { background: var(--hair); }
+article.flash { background: color-mix(in srgb, var(--orange) 22%, transparent); }
+.day { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--mute); margin: 4px 0 8px; }
+.day::before, .day::after { content: ''; flex: 1; border-top: 1px solid var(--hair); }
+.side { text-align: center; }
+.side time { font-size: 9.5px; color: var(--mute); visibility: hidden; line-height: 22px; white-space: nowrap; }
+article:hover .side time { visibility: visible; }
+.meta time { flex: none; font-size: 11px; }
+.who, .author, .mention, .quote, .shot { border: 0; background: none; padding: 0; text-align: left; }
+.face { width: 36px; height: 36px; display: block; border-radius: 10px; object-fit: cover; image-rendering: pixelated; background: var(--field); }
+.author { font-weight: 500; color: var(--ink); font-size: 13px; min-width: 0; }
 .author:hover { text-decoration: underline; }
-time { flex: none; }
-article p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 3px; }
-.tools { display: none; gap: 14px; margin-top: 6px; }
-.mod .tools { display: flex; }
-.tools button, #blocked button { border: none; padding: 4px 0; background: transparent; color: var(--mute); font-size: 12px; text-decoration: underline; }
+/* a name stands for its address here: a press opens the wallet's card, which shows both */
+.wei.has > .wei-n { display: inline !important; }
+.wei.has > .wei-a { display: none !important; }
+.badge { font-size: 10px; border: 1px solid var(--orange); color: var(--warn); border-radius: 6px; padding: 0 5px; }
+.content p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.content p.big { font-size: 34px; line-height: 1.3; }
+.content code { background: var(--hair); border-radius: 4px; padding: 0 4px; }
+.mention { display: inline; font-weight: 500; text-decoration: none; background: color-mix(in srgb, var(--orange) 14%, transparent); border-radius: 4px; padding: 0 3px; color: inherit; }
+.mention.mine { background: color-mix(in srgb, var(--orange) 40%, transparent); }
+.quote { display: flex; gap: 8px; max-width: 100%; font-size: 12px; color: var(--mute); border-left: 2px solid var(--orange); padding-left: 8px; margin: 2px 0; }
+.quote .wei { flex: none; white-space: nowrap; }
+.quote > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.shot { display: block; margin-top: 4px; max-width: 100%; }
+.shot img { display: block; max-width: min(100%, 360px); max-height: 320px; border-radius: 12px; border: 1px solid var(--hair); }
+.reactions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+.chip-r { border: 1px solid var(--hair-2); background: var(--field); border-radius: 999px; padding: 1px 9px; font-size: 12.5px; min-height: 26px; }
+.chip-r.on { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 16%, var(--field)); }
+.tools { position: absolute; right: 12px; top: -12px; z-index: 2; display: none; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 10px; box-shadow: var(--lift); }
+.tools button { border: 0; background: none; border-radius: 8px; min-width: 30px; height: 28px; padding: 0 6px; font-size: 13px; }
+.tools button:hover { background: var(--hair); }
+article:focus-within .tools, article.open .tools { display: flex; }
+@media (hover: hover) { article:hover .tools { display: flex; } }
+article:first-child .tools { top: 2px; }
 #blocked { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 20px 0; }
-form { padding: 16px 20px; border-top: 1px solid var(--hair); }
-textarea { display: block; width: 100%; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair-2);
-  border-radius: 12px; resize: vertical; min-height: 64px; margin-bottom: 12px; }
+#blocked button, .linkbtn { border: 0; padding: 4px 0; background: none; color: var(--mute); font-size: 12px; text-decoration: underline; }
+form { padding: 12px 20px; border-top: 1px solid var(--hair); }
+textarea { display: block; width: 100%; padding: 10px 14px; background: var(--field); border: 1px solid var(--hair-2);
+  border-radius: 12px; resize: vertical; min-height: 60px; max-height: 200px; margin-bottom: 8px; }
 textarea::placeholder { color: var(--mute); }
-#say { overflow-wrap: anywhere; }
+#replying { margin-bottom: 8px; }
+#replying .what { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#tray { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+#tray img { max-height: 72px; max-width: 140px; border-radius: 8px; }
+#suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+#suggest button { border: 1px solid var(--hair-2); background: var(--field); border-radius: 8px; padding: 3px 9px; font-size: 12.5px; }
+#suggest button.on { border-color: var(--ink); }
+.icon { flex: none; width: 40px; height: 40px; border: 1px solid var(--hair-2); background: var(--field); border-radius: 12px; font-size: 18px; line-height: 1; }
+#say { overflow-wrap: anywhere; flex: 1; min-width: 0; }
 #say.err { color: var(--err); }
-#count { margin-left: auto; }
 #send { font-size: 14px; flex: none; }
+.emoji { position: fixed; z-index: 1200; width: min(330px, calc(100vw - 16px)); height: min(340px, 60vh); display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--card); color: var(--ink); border: 1px solid var(--hair-2); border-radius: 14px; box-shadow: var(--lift); }
+.emoji input { font: inherit; font-size: 16px; color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; padding: 6px 10px; }
+.emoji-list { overflow-y: auto; display: grid; grid-template-columns: repeat(8, 1fr); align-content: start; }
+.emoji-list h3 { grid-column: 1 / -1; font: 500 11px var(--mono); color: var(--mute); margin: 8px 0 4px; }
+.emoji-list button { border: 0; background: none; font-size: 21px; padding: 3px 0; border-radius: 8px; }
+.emoji-list button:hover { background: var(--hair); }
+dialog { color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; }
+dialog::backdrop { background: var(--scrim); }
+dialog.profile[open] { display: grid; justify-items: stretch; gap: 10px; width: min(340px, calc(100vw - 32px)); padding: 22px; text-align: center; }
+.profile .face { width: 120px; height: 120px; margin: 0 auto; border-radius: 18px; }
+.profile h2 { margin: 0; font: 400 30px/1.1 var(--serif); }
+.profile h2 .wei.has > .wei-a { display: none; }
+.profile .full { font-size: 11.5px; overflow-wrap: anywhere; color: var(--mute); user-select: all; }
+.profile a.btn { text-decoration: none; }
+dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-height: 96vh; }
+.lightbox img { display: block; max-width: 96vw; max-height: 94vh; border-radius: 12px; }
 /* The help launcher slides aside over a control. Its empty wrapper must let the tap through. */
 #hw.hw-peek, #hw.hw-tuck { pointer-events: none; }
 #hw.hw-peek .hw-b { pointer-events: auto; }
 @media (max-width: 560px) {
   .brand i { display: none; }
-  #privacy { margin: 8px 0 14px; font-size: 12px; }
-  #posts { padding: 0 14px; }
-  form, .room > .row { padding: 12px 14px; }
+  article { padding-left: 12px; padding-right: 12px; column-gap: 10px; }
+  form, .room > .row { padding: 10px 12px; }
   textarea { font-size: 16px; }
   .btn { padding: 8px 12px; }
-  .row { font-size: 11px; gap: 6px; }
 }
 @media (max-width: 539px) {
   main { --bottom: calc(74px + env(safe-area-inset-bottom)); }
@@ -198,14 +250,7 @@ textarea::placeholder { color: var(--mute); }
     </div>
   </header>
   <main>
-    <div class="heading">
-      <h1>Public <em>chat</em></h1>
-      <button class="btn ghost" id="share" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg>
-        Copy link
-      </button>
-    </div>
-    <p id="privacy">Everyone can read your posts and see your wallet address.</p>
+    <h1>Tacit <em>chat</em></h1>
     <section class="room" aria-label="Public room">
       <div class="row"><span id="state" role="status">Connecting…</span><span>Last 24 hours · up to 100 posts</span></div>
       <div class="thread">
@@ -222,9 +267,15 @@ textarea::placeholder { color: var(--mute); }
       </div>
       <div id="blocked" hidden></div>
       <form>
-        <textarea rows="2" id="draft" aria-label="Public message" aria-describedby="privacy" placeholder="Write a public message…"></textarea>
+        <div id="replying" class="row" hidden></div>
+        <div id="tray" hidden></div>
+        <div id="suggest" hidden></div>
+        <textarea rows="2" id="draft" aria-label="Public message" placeholder="Message everyone…"></textarea>
         <div class="row">
-          <span id="say" role="status">No gas fees.</span>
+          <button class="icon" id="emoji" type="button" title="Emoji" aria-label="Emoji">☺</button>
+          <button class="icon" id="attach" type="button" title="Add a picture" aria-label="Add a picture">🖼</button>
+          <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+          <span id="say" role="status"></span>
           <span id="count"></span>
           <button class="btn" id="send" type="submit" disabled>Connect wallet</button>
         </div>
@@ -256,6 +307,6 @@ textarea::placeholder { color: var(--mute); }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=39374b87"></script>
+<script type="module" src="/chat/app.js?cb=13b9bb55"></script>
 </body>
 </html>
