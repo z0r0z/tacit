@@ -255,6 +255,8 @@ assert.equal((await read()).online, undefined);
   const answer = { author_name: 'tacit', author_url: 'https://x.com/tacitfi', html: '<blockquote><p lang="en">a &amp; b<br>&lt;img src=x onerror=1&gt; <a href="https://t.co/1">pic.twitter.com/63iB</a></p>&mdash; tacit (@tacitfi) <a href="https://x.com/tacitfi/status/1">December 30, 2026</a></blockquote>\n' };
   assert.deepEqual(xPost(answer), { name: 'tacit', handle: 'tacitfi', text: 'a & b\n<img src=x onerror=1>', media: true, date: 'December 30, 2026' });
   assert.equal(xPost({ html: '<script>' }), null);
+  // the short link X puts at the end points at an attachment; one inside the sentence stays
+  assert.equal(xPost({ ...answer, html: '<blockquote><p>see https://t.co/mid now <a href="https://t.co/end">https://t.co/end</a></p></blockquote>' }).text, 'see https://t.co/mid now');
   const asked = [];
   env.CHAT_FETCH = async (u) => { asked.push(u); return { ok: true, status: 200, json: async () => answer }; };
   assert.equal((await (await call('/x/2138333464416174125')).json()).handle, 'tacitfi');

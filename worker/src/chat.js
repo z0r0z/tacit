@@ -9,7 +9,7 @@ const LINK_DAYS = 30, LINKS = 8, REVOKED = 'chat:revoked:', NONCE_SECRET = 'chat
 const BURST = 10, BURST_MS = 300000, SHARE = 200;
 const PICTURE_SIDE = 6000;
 // An X post's words, for the card under a link to it. Asked from here, so that reading the room tells X nothing about the reader.
-const X_KEY = 'chat:x:';
+const X_KEY = 'chat:x:2:';
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '—', ndash: '–', nbsp: ' ', hellip: '…' };
 const decoded = (s) => s.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-z]+);/g, (all, e) => {
   if (e[0] !== '#') return Object.hasOwn(ENTITIES, e) ? ENTITIES[e] : all;
@@ -24,7 +24,7 @@ export function xPost(answer) {
   const plain = (s) => decoded(s.replace(/<br\s*\/?>/g, '\n').replace(/<[^>]*>/g, '')).replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
   const words = plain(body[1]), media = /pic\.(twitter|x)\.com\/\w+/.test(words);
   return { name: answer.author_name.slice(0, 80), handle: /\/([A-Za-z0-9_]{1,15})\/?$/.exec(answer.author_url || '')?.[1] || '',
-    text: words.replace(/\s*pic\.(twitter|x)\.com\/\w+/g, '').trim().slice(0, 1000), media, date: plain(/<a\b[^>]*>([^<]{1,40})<\/a>\s*<\/blockquote>/.exec(html)?.[1] || '') };
+    text: words.replace(/\s*pic\.(twitter|x)\.com\/\w+/g, '').replace(/(\s*https:\/\/t\.co\/\w+)+\s*$/, '').trim().slice(0, 1000), media, date: plain(/<a\b[^>]*>([^<]{1,40})<\/a>\s*<\/blockquote>/.exec(html)?.[1] || '') };
 }
 export const NOT_HOLDING = 'Posting takes 1 TAC or an NFT from the shop.';
 const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 1000;
