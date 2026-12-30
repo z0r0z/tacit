@@ -51,7 +51,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
       return payments.delete(id);
     };
   }
-  const checkPayment = 'Do not pay again. Check wallet activity and any saved private order receipt.';
+  const checkPayment = 'Do not pay again. Check wallet activity, and any receipt you saved under Your NFTs.';
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 

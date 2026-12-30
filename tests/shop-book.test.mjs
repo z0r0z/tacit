@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, SORTS, wholeRows, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
+import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, isLow, underText, SORTS, wholeRows, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
 import { floorOffers, priceAt } from '../dapp/shop/offers.js';
 
 const E = 10n ** 18n, T = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n, NOW = 1_800_000_000;
@@ -148,6 +148,16 @@ test('the floor offers of one collection: live, for any card of it, in TAC or ET
   assert.deepEqual(l.map((o) => Number(o.id)), [2, 1, 5]);
   assert.equal(l[0].startEach, T(4)); assert.equal(l[0].endEach, T(6)); assert.equal(l[0].pays, T(4.02), 'two cards for 8.04 now: 4.02 each');
   assert.deepEqual(floorOffers(null, Z, ctx), []);
+});
+
+test('the mix: one of each collection in turn, each from its cheapest up, the fullest first, none lost and the list untouched', () => {
+  const l = ['a1', 'b1', 'a2', 'a3', 'c1', 'b2'], got = sortBy(l, 'mix', { kind: (x) => x[0] });
+  assert.deepEqual(got, ['a1', 'b1', 'c1', 'a2', 'b2', 'a3']); assert.deepEqual(l, ['a1', 'b1', 'a2', 'a3', 'c1', 'b2']); assert.deepEqual(sortBy([], 'mix'), []);
+});
+
+test('an offer under half the floor is a low one, and what is said of it', () => {
+  assert.equal(isLow(11n, 260n), true); assert.equal(isLow(130n, 260n), false); assert.equal(isLow(129n, 260n), true); assert.equal(isLow(1n, null), false); assert.equal(isLow(1n, 0n), false);
+  assert.equal(underText(11n, 260n), '96% under the floor'); assert.equal(underText(312n, 260n), '20% over the floor'); assert.equal(underText(260n, 260n), 'at the floor');
 });
 
 test('the page carries the same orders as the module, so the first paint and the drawn page agree', () => {
