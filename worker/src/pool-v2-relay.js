@@ -37,6 +37,9 @@
 // on execution only, as the calldata's cost is exact. A quote is made before the proof exists, so it prices the most tokens the mode can
 // carry (every byte non-zero, the largest packet, two memos, the exitData length the wallet names); a submission is checked with its own.
 //
+// After Glamsterdam (the sender's terms say `fork: 'amsterdam'`, read off the head block: dualmode.js forkOf) the floor is 15,000 + 64 a
+// calldata byte and new storage costs more, so a DualMode spend's table execution carries AMSTERDAM_STATE_GAS more.
+//
 // A quote names a mode and binds nothing: a submission carries no quote, and is priced by what its own proof bytes are (checkSubmit reads
 // the mode off them, never from the caller). So a fee quoted for one mode pays for a spend in another only when it covers that spend's own
 // gas: a fast spend under an 'alone' or a 'slow' quote's fee is refused when that fee is short for a fast one (402), and a packet sent
@@ -47,7 +50,7 @@
 // Shared by the API and the sender, so both check a spend the same way.
 import { keccak_256, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
 import { decodeTxCall } from '../../dapp/pool-v2/abi.js';
-import { proofShape, calldataTokens, maxTokens, txGasLimit, txGasUsed, MAX_CALLDATA, TX_GAS, STANDARD_TOKEN_GAS, FLOOR_TOKEN_GAS } from '../../dapp/pool-v2/dualmode.js';
+import { proofShape, calldataTokens, maxTokens, txGasLimit, txGasUsed, floorGas, MAX_CALLDATA, TX_GAS, STANDARD_TOKEN_GAS, AMSTERDAM_STATE_GAS } from '../../dapp/pool-v2/dualmode.js';
 
 export const jobKey = (chainId, id) => `pool-v2-relay:${chainId}:${id}`;
 export const jobPrefix = (chainId) => `pool-v2-relay:${chainId}:`;
@@ -117,26 +120,31 @@ const DUAL_MODES = Object.freeze(['fast', 'alone', 'slow']);
 const NO_MODE = 'mode is bls, fast, alone or slow';
 /** Execution gas a spend of `kind` with `outs` notes out and a `mode` proof is priced at (the sender's `verifyExtra` replaces the table's). */
 export const execOf = (info, kind, outs, mode) => {
-  const x = BigInt(gasOf(info, kind, outs)) + BigInt(info?.verifyExtra?.[mode] ?? VERIFY_EXTRA[mode]);
+  const state = info?.fork === 'amsterdam' && mode !== 'bls' ? AMSTERDAM_STATE_GAS : 0;
+  const x = BigInt(gasOf(info, kind, outs)) + BigInt(info?.verifyExtra?.[mode] ?? VERIFY_EXTRA[mode]) + BigInt(state);
   return x > 0n ? x : 0n;
 };
 /**
- * The gas limit of a spend: `tokens` its calldata's (else the most a `mode` spend with `exitBytes` of exitData carries) and `estimate` the
+ * The gas limit of a spend: `tokens` its calldata's (else the most a `mode` spend with `exitBytes` of exitData carries), `bytes` its length
+ * (read only after Glamsterdam) and `estimate` the
  * sender's eth_estimateGas, when it has one. 'bls': the estimate (else the table) x 1.2. A DualMode spend: when the estimate is over the
  * floor, execution binds and is the estimate less 21,000 and 4 x tokens; when the floor binds the estimate says only that execution is at most
  * that, so the table's figure stands unless it is more.
  */
-export function limitFor(info, kind, outs, mode, { tokens = null, exitBytes = 0, estimate = null } = {}) {
+export function limitFor(info, kind, outs, mode, { tokens = null, bytes = null, exitBytes = 0, estimate = null } = {}) {
   if (mode === 'bls') return limitOf(estimate ?? gasOf(info, kind, outs));
   if (!DUAL_MODES.includes(mode)) throw new RelayError(400, NO_MODE);
   const t = BigInt(tokens ?? maxTokens(mode, exitBytes));
   let exec = execOf(info, kind, outs, mode);
+  const carry = { fork: info?.fork, bytes }, after = info?.fork === 'amsterdam';
   if (estimate != null) {
-    const e = BigInt(estimate), room = e - BigInt(TX_GAS) - BigInt(STANDARD_TOKEN_GAS) * t;
-    exec = e > BigInt(TX_GAS) + BigInt(FLOOR_TOKEN_GAS) * t ? room : (room < exec ? room : exec);
+    const e = BigInt(estimate), room = e - BigInt(TX_GAS) - BigInt(STANDARD_TOKEN_GAS) * t, floor = floorGas(t, carry);
+    // after Glamsterdam the floor is far above the execution's share, and a node's search may stop a little over it: up to 1/64 over is the floor
+    exec = e > (after ? floor + floor / 64n : floor) ? room : (room < exec ? room : exec);
     if (exec < 0n) exec = 0n;
   }
-  return txGasLimit(t, exec, LIMIT_BPS);
+  const limit = txGasLimit(t, exec, LIMIT_BPS, carry);
+  return after && estimate != null && BigInt(estimate) > limit ? BigInt(estimate) : limit;
 }
 /** The three prices per gas (see the top of this file) from a base fee and a tip, in wei. */
 export const pricesOf = (baseFee, tip) => {
@@ -224,7 +232,7 @@ export function quoteOf(info, { to, asset, outs, mode, exitBytes }, now = Date.n
   const k = outsOf(outs), m = modeOf(mode), x = exitBytesOf(exitBytes);
   const fees = [0, 1, 2].map((o) => feeFor(info, asset, limitFor(info, kind, o, m, { exitBytes: x }), info.quoteMarginBps ?? 12_500, info.gasPriceWei));
   if (fees[0] === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
-  const gas = m === 'bls' ? gasOf(info, kind, k) : Number(txGasUsed(maxTokens(m, x), execOf(info, kind, k, m)));
+  const gas = m === 'bls' ? gasOf(info, kind, k) : Number(txGasUsed(maxTokens(m, x), execOf(info, kind, k, m), { fork: info.fork }));
   return {
     relayer: info.address, fee: String(fees[k]), fees: fees.map(String), outs: k, mode: m, gas,
     until: now + Number(info.quoteTtlMs ?? 10 * 60e3), chainId: info.chainId,
@@ -270,7 +278,7 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
   if (!shape || !MODES.includes(shape.mode)) throw new RelayError(400, 'the proof is not a fast proof, a packet alone, a slow or a BLS-only proof (dapp/pool-v2/dualmode.js)');
   const mode = shape.mode, tokens = calldataTokens(data);
   const outs = tx.out.filter((x) => x !== 0n).length;
-  const limit = BigInt(gasLimit ?? limitFor(info, kind, outs, mode, { tokens }));
+  const limit = BigInt(gasLimit ?? limitFor(info, kind, outs, mode, { tokens, bytes: (data.length - 2) / 2 }));
   const need = feeFor(info, tx.asset, limit, info.acceptMarginBps ?? 10_000, needPrice(info));
   if (need === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
   if (tx.fee < need) throw new RelayError(402, 'the fee no longer covers the gas: quote again and prove again', { needFee: String(need) });
@@ -306,11 +314,11 @@ const q = (n) => '0x' + BigInt(n).toString(16);
 /**
  * Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its shape, and half again; for a DualMode
  * spend half again on execution, and never under the calldata floor (a call below it is refused before it runs). `tokens`: its calldata's,
- * else the most the mode carries.
+ * else the most the mode carries (`bytes`: its length, read only after Glamsterdam).
  */
-export const simGas = (info, kind, outs = 2, mode = 'bls', tokens = null) => (mode === 'bls'
+export const simGas = (info, kind, outs = 2, mode = 'bls', tokens = null, bytes = null) => (mode === 'bls'
   ? Math.ceil(gasOf(info, kind, outs) * 1.5)
-  : Number(txGasLimit(tokens ?? maxTokens(mode), execOf(info, kind, outs, mode), 15_000)));
+  : Number(txGasLimit(tokens ?? maxTokens(mode), execOf(info, kind, outs, mode), 15_000, { fork: info?.fork, bytes })));
 /**
  * The call a spend is simulated with (eth_call, eth_estimateGas): from the relayer, at the fees it signs with, so the code sees the gas price
  * it will see on chain (a call with no fee fields runs at a gas price of 0). `gas`: the gas limit (left out for an estimate).

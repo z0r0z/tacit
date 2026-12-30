@@ -64,7 +64,7 @@ import { poolKeys, decodeAddress } from './keys.js';
 import { recoverEscrows } from './escrow-recovery.js';
 import { Scanner } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
-import { readVerifier, readFastOff, maxTokens, txGasLimit } from './dualmode.js';
+import { readVerifier, readFastOff, maxTokens, txGasLimit, forkOf } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
 import { ASSET, ETH_UNIT, R, toBytes, innerOf, MAX_UNITS } from './model.js';
 import { keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
@@ -86,12 +86,12 @@ export const CEILING_GAS = Object.freeze({ transact: 1_500_000n, other: 2_600_00
 /**
  * The same for a fast spend (DualMode): execution at most CEILING_FAST_EXEC, above the relayer's own x 1.2 for its largest shape (a pool
  * spend 3.10M, a swap through the router 4.12M: worker/src/pool-v2-relay.js execOf), and the calldata of the largest packet with this spend's
- * exitData, every byte non-zero, under EIP-7623's floor (a pool spend about 5.16M in all).
+ * exitData, every byte non-zero, under the calldata floor (a pool spend about 5.16M in all, about 8.2M after Glamsterdam: dualmode.js forkOf).
  */
 export const CEILING_FAST_EXEC = Object.freeze({ transact: 3_300_000n, other: 4_400_000n });
-export const ceilingGas = (fn, { layout = 'bls', exitBytes = 0 } = {}) => {
+export const ceilingGas = (fn, { layout = 'bls', exitBytes = 0, fork = 'prague' } = {}) => {
   const k = fn === 'transact' ? 'transact' : 'other';
-  return layout === 'dual' ? txGasLimit(maxTokens('fast', exitBytes), CEILING_FAST_EXEC[k], 10_000) : CEILING_GAS[k];
+  return layout === 'dual' ? txGasLimit(maxTokens('fast', exitBytes), CEILING_FAST_EXEC[k], 10_000, { fork }) : CEILING_GAS[k];
 };
 /**
  * The most a quote for an ETH spend may ask, in wei, from the wallet's own read of the base fee: `gas` at four times the base fee (the
@@ -182,7 +182,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       return BigInt(maxFee);
     }
     const block = await rpc('eth_getBlockByNumber', ['latest', false]);
-    const own = feeCeilingWei(BigInt(block?.baseFeePerGas ?? 0), ceilingGas(fn, { layout, exitBytes })) / ETH_UNIT;
+    const own = feeCeilingWei(BigInt(block?.baseFeePerGas ?? 0), ceilingGas(fn, { layout, exitBytes, fork: forkOf(block) })) / ETH_UNIT;
     return maxFee == null || BigInt(maxFee) > own ? own : BigInt(maxFee);
   }
   // DualMode's switch: the pool's verifier is immutable, so it is read once

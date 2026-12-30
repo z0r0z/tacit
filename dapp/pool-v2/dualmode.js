@@ -198,10 +198,21 @@ export const readFastOff = async (rpc, dualMode) => bool(await rpc('eth_call', [
 export const readAccepted = async (rpc, dualMode, id) =>
   bool(await rpc('eth_call', [{ to: dualMode, data: '0x' + SEL.accepted + bytesToHex(bytesOf(id)) }, 'latest']), 'accepted()');
 
-// ── what a spend costs to carry (EIP-7623, Prague) ──
-// A transaction pays 21,000 + max(4 x tokens + execution, 10 x tokens), tokens = its calldata's zero bytes + 4 x its other bytes, and its gas
-// limit must be at least 21,000 + 10 x tokens. A fast spend's packet is hash output, so nearly every byte counts 4 and the floor binds.
+// ── what a spend costs to carry ──
+// Before Glamsterdam (EIP-7623) a transaction pays 21,000 + max(4 x tokens + execution, 10 x tokens), tokens = its calldata's zero bytes + 4 x
+// its other bytes. After it, the floor is 15,000 + 64 for every calldata byte, zero or not (EIP-2780, EIP-7976), and new storage costs more
+// (EIP-8037). The gas limit must reach the floor. A fast spend's packet is large hash output, so the floor binds it under both rules.
+// Which rules apply is read off the chain's head block (forkOf), never off a date.
 export const TX_GAS = 21_000, STANDARD_TOKEN_GAS = 4, FLOOR_TOKEN_GAS = 10;
+export const AMSTERDAM_FLOOR_BASE_GAS = 15_000, AMSTERDAM_FLOOR_BYTE_GAS = 64;
+/** What a spend's new storage may cost more after Glamsterdam (a batched slow spend measured 603,660 more). */
+export const AMSTERDAM_STATE_GAS = 700_000;
+/** 'amsterdam' once the block (eth_getBlockByNumber's) carries a field Glamsterdam adds to the header, else 'prague'. */
+export const forkOf = (block) => (block?.blockAccessListHash != null || block?.slotNumber != null ? 'amsterdam' : 'prague');
+/** The least gas limit a transaction's calldata allows. `bytes` (read only after Glamsterdam): left out, every byte is taken as non-zero. */
+export const floorGas = (tokens, { fork = 'prague', bytes = null } = {}) => (fork === 'amsterdam'
+  ? BigInt(AMSTERDAM_FLOOR_BASE_GAS) + BigInt(AMSTERDAM_FLOOR_BYTE_GAS) * BigInt(bytes ?? Math.ceil(Number(tokens) / 4))
+  : BigInt(TX_GAS) + BigInt(FLOOR_TOKEN_GAS) * BigInt(tokens));
 /** geth's txpool limit on a whole transaction (txMaxSize, 4 x 32 KiB), and the room kept for the rest of a type-2 envelope. */
 export const TXPOOL_MAX_BYTES = 131_072, ENVELOPE_BYTES = 256;
 /** The most calldata a relayed spend may carry: the txpool limit less the envelope. */
@@ -225,13 +236,14 @@ export const PROOF_MAX_BYTES = Object.freeze({ fast: 1 + FAST_MAX_PROOF, alone: 
 /** The most tokens a spend in `mode` with `exitBytes` of exitData can carry (every byte non-zero, two memos). */
 export const maxTokens = (mode, exitBytes = 0) => 4 * txCallBytes({ proofBytes: PROOF_MAX_BYTES[mode], exitBytes });
 /**
- * The gas limit for a spend carrying `tokens` whose execution is at most `exec`: 21,000 + max(4 x tokens + exec x marginBps / 10,000,
- * 10 x tokens). The margin is on execution only: the calldata's cost is known exactly, and when the floor binds the gas used is the floor.
+ * The gas limit for a spend carrying `tokens` whose execution is at most `exec`: the more of 21,000 + 4 x tokens + exec x marginBps / 10,000
+ * and the calldata floor (floorGas: `carry` is its { fork, bytes }). The margin is on execution only: the calldata's cost is known exactly,
+ * and when the floor binds the gas used is the floor.
  */
-export function txGasLimit(tokens, exec, marginBps = 12_000) {
-  const t = BigInt(tokens), e = (BigInt(exec) * BigInt(marginBps) + 9_999n) / 10_000n;
-  const standard = BigInt(STANDARD_TOKEN_GAS) * t + e, floor = BigInt(FLOOR_TOKEN_GAS) * t;
-  return BigInt(TX_GAS) + (standard > floor ? standard : floor);
+export function txGasLimit(tokens, exec, marginBps = 12_000, carry = {}) {
+  const e = (BigInt(exec) * BigInt(marginBps) + 9_999n) / 10_000n;
+  const standard = BigInt(TX_GAS) + BigInt(STANDARD_TOKEN_GAS) * BigInt(tokens) + e, floor = floorGas(tokens, carry);
+  return standard > floor ? standard : floor;
 }
 /** The gas a transaction uses with `tokens` of calldata and `exec` gas of execution. */
-export const txGasUsed = (tokens, exec) => txGasLimit(tokens, exec, 10_000);
+export const txGasUsed = (tokens, exec, carry = {}) => txGasLimit(tokens, exec, 10_000, carry);
