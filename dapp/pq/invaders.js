@@ -9,7 +9,7 @@ const ZORGS = [7, 42, 100, 1337, 2500, 0, 69, 420, 777, 1000, 3000, 6969, 9999].
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-1', 'zorg-5', 'zorg-11', 'zorg-14', 'zorg-15', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
 import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=545bcb37';
 import { walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { watchPfps } from '/pfp.js?cb=2d28dd31';
+import { watchPfps } from '/pfp.js?cb=6b83a852';
 const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name', DAYBEST = 'pq-qday-day';
 // Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.
 const BOARD = 'https://api.tacit.finance/qday';

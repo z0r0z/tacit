@@ -2,7 +2,7 @@
 // Zombis and zOrgz the connected account holds (from our holdings index, which the server checks again before it accepts a choice). Loaded only when an account is
 // connected or the sheet is opened, so a page without a wallet pays nothing for it.
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=2d28dd31';
+import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=6b83a852';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 
 const API = 'https://api.tacit.finance';

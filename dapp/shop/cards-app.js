@@ -16,7 +16,7 @@ import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
 import { mountMarket } from '/shop/market.js?cb=e9861faf';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=1ef21fe0';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
+import { pfpChoice, onPfp } from '/pfp.js?cb=6b83a852';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
 
@@ -1748,7 +1748,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const note = (text, bad = false) => { const e = modal.querySelector('#pfpnote'); if (e) { e.textContent = text; e.classList.toggle('bad', bad); } };
     note('Confirm in your wallet if it asks: a free signature, no transaction.');
     try {
-      const { useCard } = await import('/pfp-ui.js?cb=12e7d9e2');
+      const { useCard } = await import('/pfp-ui.js?cb=3525403e');
       const r = await useCard({ account: W.account, collection: m.collection, tokenId: m.tokenId, wallet: conn.wallet });
       if (r?.ok) { renderModal(true); note('Done: this is your picture across tacit.finance.'); }
       else note(r?.error ? r.error[0].toUpperCase() + r.error.slice(1) + '.' : 'It did not go through.', true);

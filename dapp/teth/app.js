@@ -1,6 +1,6 @@
 import '/relay-route.js?cb=a19b14ac';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=4ed6626f';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=a719d4d2';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=4a125d50';
 import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=bd013ca1';

@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=fce51624';
+import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
@@ -11,7 +11,7 @@ import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=2d28dd31';
+import { watchPfps } from '/pfp.js?cb=6b83a852';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=3f26764f';
 import '/relay-route.js?cb=a19b14ac';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof

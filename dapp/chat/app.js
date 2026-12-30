@@ -1,10 +1,10 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=e45f89af';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=0b309dd0';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=a8773c09';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
-import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
+import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
 
 const API = location.hostname === '127.0.0.1' ? '/chat' : 'https://api.tacit.finance/chat';
@@ -65,7 +65,7 @@ async function setup() {
   await new Promise((r) => setTimeout(r, 900));   // the name has been read by then
   if (me() !== account) return;
   const named = !!weiName(account);
-  const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]), ...(named ? [] : [button('pill', t('Get a .wei name'), changeName)])];
+  const offers = dismissed ? [] : [...(picture ? [] : [button('pill', t('Choose a picture'), changePicture)]), ...(named ? [] : [button('pill', t('Set your .wei name'), changeName)])];
   if (!offers.length && !ask) return;
   const show = () => { box.hidden = true; goOnline(); };
   box.replaceChildren(el('span', '', t(offers.length ? 'Make it yours' : 'Show others you are here?')), ...offers,
@@ -73,7 +73,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=4378fdc4').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=52ff7a39').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -437,7 +437,7 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Get a .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
+  if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Set your .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
 const endSessions = () => run(async () => {
@@ -448,7 +448,7 @@ const endSessions = () => run(async () => {
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
   store.set(sessionKey(request.account), null);
 });
-const changePicture = () => import('/pfp-ui.js?cb=12e7d9e2').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
+const changePicture = () => import('/pfp-ui.js?cb=3525403e').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
 function mention(word) {
   const bare = word.replace(/^@/, '');
   if (bare.startsWith('0x')) {
@@ -464,8 +464,29 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=280f30ad').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=3d95bece').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
+// A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
+// post drawn again (a reaction on it) keeps the preview it had.
+const previews = new Map();
+const near = new IntersectionObserver((entries) => {
+  for (const x of entries) {
+    if (!x.isIntersecting) continue;
+    near.unobserve(x.target);
+    cards().then((m) => { x.target.replaceChildren(m.card(x.target.embed, grown)); grown(); }, () => near.observe(x.target));
+  }
+}, { rootMargin: '300px' });
+function preview(at, e) {
+  const key = at + ':' + e.type + ':' + (e.kind || '') + ':' + (e.id || '');
+  let holder = previews.get(key);
+  if (!holder) {
+    holder = el('div', 'embed-at');
+    holder.embed = e;
+    previews.set(key, holder);
+    near.observe(holder);
+  } else if (holder.firstChild) cards().then((m) => holder.replaceChildren(m.card(holder.embed, grown)), () => {});   // its figures read again if a minute old
+  return holder;
+}
 const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
 function jump(at) {
   const node = log.querySelector(`[data-id="${at}"]`);
@@ -528,10 +549,8 @@ function row(post, previous) {
   }
   // a linked vault or NFT, shown under the words
   for (const e of embedsOf(text)) {
-    const holder = el('div', 'embed-at');
-    cards().then((m) => { holder.append(m.card(e, grown)); grown(); }, () => {});
     bubble.classList.add('wide');
-    bubble.append(holder);
+    bubble.append(preview(at, e));
   }
   const translated = shownIn.get(at);
   if (translated) { const tp = el('p', 'translated', translated); tp.lang = other(languageOf(text) || 'zh') === 'zh' ? 'zh-CN' : 'en'; bubble.append(tp); }
@@ -610,6 +629,7 @@ function draw(all = false) {
     previous = post;
   }
   for (const node of old.values()) node.remove();
+  for (const [key, holder] of previews) if (!holder.isConnected) { near.unobserve(holder); previews.delete(key); }
   $('empty').hidden = posts.length > 0 || !!sending;
   $('blocked').hidden = !isMod() || !blocked.length;
   $('blocked').replaceChildren(...blocked.map((a) => button('', 'Unblock ' + short(a), () => moderate('unblock', a))));

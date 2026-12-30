@@ -42,13 +42,15 @@ export function pfpSrc(address) {
 export const pfpChoice = (address) => { const v = known.get(lc(address)); return v && !v.none ? { c: v.c, id: v.id } : null; };
 export const onPfp = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 
-async function fetchArt(c, id) {
-  const key = `${lc(c)}:${id}`;
-  if (art.has(key)) return;
-  try {
-    const j = await (await fetch(`${API}/nft/art?c=${lc(c)}&id=${id}`, { signal: AbortSignal.timeout(10000) })).json();
-    if (j?.ok && okImage(j.image)) { keepArt(key, j.image); emit(); }
-  } catch { /* the default face stays */ }
+// one request for a picture, however many faces on the page are waiting for it
+function fetchArt(c, id) {
+  const key = `${lc(c)}:${id}`, loading = (S.loading ||= new Set());
+  if (art.has(key) || loading.has(key)) return;
+  loading.add(key);
+  fetch(`${API}/nft/art?c=${lc(c)}&id=${id}`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
+    .then((j) => { if (j?.ok && okImage(j.image)) { keepArt(key, j.image); emit(); } })
+    .catch(() => { /* the default face stays */ })
+    .finally(() => loading.delete(key));
 }
 
 // Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this.

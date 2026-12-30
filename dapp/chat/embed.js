@@ -6,7 +6,7 @@ import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f
 import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=762f416a';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=dc44852d';
 import { NAMES, shopHref } from '/chat/text.js?cb=e45f89af';
-import { t } from '/chat/lang.js?cb=0b309dd0';
+import { t } from '/chat/lang.js?cb=a8773c09';
 
 const API = 'https://api.tacit.finance';
 const COLLECTIONS = { zombi: ZOMBI, zorgz: ZORGZ, milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, normies: NORMIES };
@@ -135,8 +135,9 @@ export function card(e, grown = () => {}) {
   const [key, title, read, paint] = e.type === 'tac' ? ['tac-card', '$TAC', readTac, paintTac]
     : ['vault:' + e.kind, NAMES[e.kind] + ' ' + t('vault'), () => readVault(e.kind), (b, d) => paintVault(b, e.kind, d)];
   const v = cached(key, 60000, read);
-  if (v.data) { paint(box, v.data); return box; }
-  box.replaceChildren(el('div', 'em-head', title + '…'));
-  v.p.then((d) => { paint(box, d); grown(); }, () => box.replaceChildren(el('div', 'em-head', title + ' →')));
+  // what was last read is shown at once, and replaced when a newer reading comes
+  if (v.data) paint(box, v.data); else box.replaceChildren(el('div', 'em-head', title + '…'));
+  const shown = v.data;
+  v.p.then((d) => { if (d !== shown) { paint(box, d); grown(); } }, () => { if (!shown) box.replaceChildren(el('div', 'em-head', title + ' →')); });
   return box;
 }

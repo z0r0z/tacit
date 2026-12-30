@@ -2,7 +2,7 @@
 // name, wait a minute, register it; then it is made the name the wallet goes by. What is reserved is kept in this
 // browser, so closing the page in that minute costs nothing.
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
-import { UserStopped } from '/trade/connect.js?cb=fce51624';
+import { UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { learnWeiName, weiName } from '/wei-names.js?cb=3f26764f';
 import { MAX_AGE, MIN_AGE, WNS, YEAR_NOTE, available, canUse, cleanLabel, commitData, commitmentOf, committedAt, ether, price, primaryData, revealData, tokenId, validLabel } from '/chat/wns.js?cb=fc283797';
 
@@ -18,7 +18,7 @@ const sending = new Set();   // accounts with a transaction out, kept across clo
 export function openName({ wallet, W, onDone = () => {} }) {
   const account = String(W.account).toLowerCase();
   const d = el('dialog', 'namebox'), h = el('h2', '', 'Your .wei name');
-  const lead = el('p', 'lead', weiName(account) ? `You show as ${weiName(account)}.` : 'Show a name in the room instead of your address.');
+  const lead = el('p', 'lead', weiName(account) ? `You show as ${weiName(account)}.` : 'Show a name in the room instead of your address. Claim a new one, or type one this wallet already holds.');
   const field = el('label', 'namefield'), input = el('input'), suffix = el('span', '', '.wei');
   Object.assign(input, { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, maxLength: 67, placeholder: 'yourname' });
   input.setAttribute('aria-label', 'Name');
