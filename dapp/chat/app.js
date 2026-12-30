@@ -358,8 +358,11 @@ function autoButton() {
 async function showTranslation(post, loud = true) {
   const from = languageOf(post.text);
   shownIn.set(post.at, WAIT); draw();
-  try { shownIn.set(post.at, await translate(post.text, from)); worked(from, true); }
-  catch { shownIn.delete(post.at); worked(from, false); if (loud) say(BROKEN(), true); }
+  try {
+    const out = await translate(post.text, from);
+    worked(from, true);
+    if (shownIn.get(post.at) === WAIT) shownIn.set(post.at, out);   // not hidden while it was on its way
+  } catch { shownIn.delete(post.at); worked(from, false); if (loud) say(BROKEN(), true); }
   draw();
 }
 $('auto').onclick = () => {
@@ -396,8 +399,11 @@ function highlighted() {
     if (!can[from]) { open(site(text, from), '_blank', 'noopener,noreferrer'); pick.hidden = true; return; }
     const wait = el('p');
     wait.append(...waiting(text, from)); pick.replaceChildren(wait);
-    try { const out = await translate(text, from); worked(from, true); pick.replaceChildren(el('p', '', out), el('small', '', t('Translated on your device'))); }
-    catch { worked(from, false); pick.replaceChildren(el('p', '', BROKEN())); }
+    let said;
+    try { said = [el('p', '', await translate(text, from)), el('small', '', t('Translated on your device'))]; worked(from, true); }
+    catch { said = [el('p', '', BROKEN())]; worked(from, false); }
+    if (!wait.isConnected || pick.hidden) return;   // other words are highlighted by now
+    pick.replaceChildren(...said);
     place(box);
   }));
   place(box);
