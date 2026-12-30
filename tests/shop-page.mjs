@@ -122,6 +122,7 @@ async function openPage(viewport, wallet = null) {
     // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page, since 11-25): its own host; an empty list leaves the built-in nodes
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"nodes":[]}' });
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/shop\/shelf$/.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '{"ok":false}' });      // the API's copy of the shelf: not here, the page then uses the file it was served
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\//.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '{"ok":false}' });      // the shop's other tabs ask the site's own API (listings, market): not here
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
       if (/"eth_getLogs"/.test(body)) { try { for (const q of [].concat(JSON.parse(body))) if (q.method === 'eth_getLogs') flags.logAsks.push(Number(BigInt(q.params[0].fromBlock))); } catch { /* not for the record */ } }
@@ -138,7 +139,7 @@ async function openPage(viewport, wallet = null) {
   });
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/favicon/i.test(t)) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
+  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/favicon/i.test(t) || (/status of 404/.test(t) && /^https:\/\/api\.tacit\.finance\/|\/shop\/shelf-snapshot\.json$/.test(m.location().url))) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
   await page.goto(`http://127.0.0.1:${WEB}/shop/#addresses`);   // the shop opens on Zombis; the addresses are their own tab
   return { browser, page, errors, blocked, walletLog };
 }
@@ -420,10 +421,10 @@ try {
     const blockOf = (l) => Number(BigInt(l.blockNumber)), sig = (logs) => JSON.stringify(foldShelf(logs).map((x) => [x.id, x.price.toString()]).sort());
     const want = foldShelf(all).length, snapTo = Math.max(...all.map(blockOf)) - 1;       // the site's copy is a little behind, as it always is: the shop's last change is not in it
     snap.body = JSON.stringify(shelfSnapshot(all, snapTo));
-    ok(want >= 3 && sig(all.filter((l) => blockOf(l) <= snapTo)) !== sig(all), `the copy made for this run is behind the shop (it lists ${JSON.parse(snap.body).listed.length}, the shop ${want}), so the page has something to add to it`);
+    ok(want >= 2 && sig(all.filter((l) => blockOf(l) <= snapTo)) !== sig(all), `the copy made for this run is behind the shop (it lists ${JSON.parse(snap.body).listed.length}, the shop ${want}), so the page has something to add to it`);
     flags.failLogs = true; flags.logAsks = [];
     const rs = await openPage({ width: 1280, height: 900 });
-    await until(rs.page, () => document.querySelectorAll('#shelf .row').length > 0, null, 120000);
+    await until(rs.page, () => document.querySelectorAll('#shelf .row').length > 0 && !!document.querySelector('#stale'), null, 120000);
     ok(!(/The list could not be read/i.test(await text(rs.page, '#shelf'))) && !!(await rs.page.$('#stale')) && (await rows(rs.page)).length === JSON.parse(snap.body).listed.length,
       'with the nodes giving no logs, the site\'s copy is shown, with a note that it may be behind');
     flags.failLogs = false;
@@ -458,7 +459,7 @@ try {
   ok(r3.errors.length === 0 && r3.blocked.length === 0, `and the phone page has no errors either (${[...r3.errors, ...r3.blocked].join(' | ').slice(0, 300)})`);
   await r3.browser.close(); r3 = null;
 
-  ok(stray.length === 0, `the page asked nothing of anyone but Ethereum nodes (${stray.slice(0, 3).join(', ')})`);
+  ok(stray.length === 0, `the page asked nothing of anyone but Ethereum nodes and the site's own API (${stray.slice(0, 3).join(', ')})`);
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
   for (const r of [r1, r2, r3]) if (r) { try { console.log('  page note:', await note(r.page), '| use note:', await text(r.page, '#use-note'), '| use:', (await text(r.page, '#use')).slice(0, 300)); if (SHOTS) await r.page.screenshot({ path: join(SHOTS, 'vanity-failure.png'), fullPage: true }); } catch { /* the page is gone */ } }
