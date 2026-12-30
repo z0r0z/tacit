@@ -123,6 +123,26 @@ try {
     await page.waitForSelector('#offerform [name="oup"]');
     await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form-climb.png` });
   }
+  // an offer naming one .wei name, with no offer for any name: it is the best offer of the collection, in what happened, and under the order book
+  const WNS = '0x0000000000696760e15F265e828DB644A0c242EB', named = live.listings.find((l) => l.collection === WNS.toLowerCase());
+  if (named) {
+    bids.push({ id: 3n, bidder: BIDDER, token: WNS, quote: TAC, isNFT: true, startTime: now - 600, duration: 86400, startPrice: 45n * E18, endPrice: 45n * E18, initial: 1n, remaining: 1n, ids: [BigInt(named.tokenId)] });
+    const two = await ctx.newPage(); two.on('pageerror', (e) => errs.push(e.message));
+    await two.goto(`${BASE}/shop/#wns/activity`, { waitUntil: 'commit' });
+    await two.waitForSelector('.feed .fk.offer', { timeout: 60000 }).catch(() => {});
+    const feed = (await two.locator('.feed li:has(.fk.offer)').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    ok(feed.length === 1 && /45 TAC/.test(feed[0]) && /\.wei/.test(feed[0]), `activity lists the offer for the one name (${feed.join(' | ')})`);
+    await two.waitForFunction(() => /Best offer[\s\S]*45[\s\S]*for [^\s]+\.wei/i.test(document.querySelector('.mk-stats')?.innerText || ''), null, { timeout: 30000 }).catch(() => {});
+    const strip = (await two.locator('.mk-stats').innerText()).replace(/\s+/g, ' ');
+    ok(/Best offer.*45.*TAC.*for \S+\.wei/i.test(strip), `the strip's best offer is that one, with its name (${strip.slice(0, 120)})`);
+    if (process.env.SHOTS) await two.screenshot({ path: `${process.env.SHOTS}/offers-named-activity.png`, fullPage: true });
+    await two.click('.panes [data-pane="book"]');
+    await two.waitForSelector('.offershelf .feed li', { timeout: 15000 }).catch(() => {});
+    ok(/Offers for one NFT/i.test(await two.locator('.bk').innerText()) && await two.locator('.offershelf .feed li').count() === 1, 'the order book lists it under the ladder');
+    if (process.env.SHOTS) await two.screenshot({ path: `${process.env.SHOTS}/offers-named-book.png`, fullPage: true });
+    await two.click('.offershelf .feed .fe');
+    ok(await two.waitForSelector('.cm-offers .ofcard', { timeout: 15000 }).then(() => true, () => false), 'and pressing it opens that name, with the offer on its page');
+  } else console.log('skip - no .wei name on the shelf to offer for');
   ok(errs.length === 0, `no page errors ${errs.slice(0, 2).join(' ')}`);
 } finally { await browser.close(); }
 console.log(fails ? `${fails} FAILED` : 'all passed');

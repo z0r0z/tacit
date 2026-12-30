@@ -99,6 +99,8 @@ export function floorBest(bids, { now, tac, sells }) {
 }
 // Every floor bid standing on one collection, best payment first within each currency: the buying side of its order book
 export const floorOffers = (bids, collection, { now, tac, sells }) => (bids || []).filter((b) => b.ids.length === 0 && lc(b.token) === lc(collection)).map((b) => shown(b, now, { tac, sells })).filter(Boolean).sort(byPays);
+// Every live bid on anything the shop sells, a collection's floor bids and the bids naming one NFT alike (a `.wei` name is offered for by its id, never as "any name")
+export const liveOffers = (bids, { now, tac, sells }) => (bids || []).map((b) => shown(b, now, { tac, sells })).filter(Boolean).sort(byPays);
 // What a wallet has open: its own bids not yet closed, newest first. An ended one stays here: the board keeps its escrow until the bidder cancels it (or someone sweeps it).
 export const mineOpen = (bids, who, now) => (bids || []).filter((b) => b.isNFT && lc(b.bidder) === lc(who) && b.bidder !== ZERO && b.remaining > 0n).sort((a, b) => (a.id < b.id ? 1 : -1));
 

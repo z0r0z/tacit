@@ -9,11 +9,11 @@ import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS
 
 import { makePrivateBuy } from '/shop/cards-private.js?cb=8006e0de';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=d2487613';
+import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, liveOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3f9d83af';
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=04b8fb6e';
+import { mountMarket } from '/shop/market.js?cb=d81f0322';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=1a90c2a7';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
@@ -51,7 +51,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
   };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
-  const MK = mountMarket({ state: C, esc, prices, usdText, tac: TAC, sells: (c) => sellsHere(c), onData: () => renderSoon() });
+  const MK = mountMarket({ state: C, esc, prices, usdText, tac: TAC, sells: (c) => sellsHere(c), nameOf: (c, id) => { wantArt(c, id); return cardName(c, id); }, onData: () => renderSoon() });
 
   // ── the tabs ──
   const tabs = $('#tabs'), addresses = $('#tab-addresses'), cardsEl = $('#cards'), mineEl = $('#mine');
@@ -1196,7 +1196,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const own = C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : '';
     // (a form takes the depth picture's place, so the ladder stays beside what is being typed)
     const form = `${sellToHtml()}${own}`, notes = `${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}${C.noteAt === 'offer' && !own && !C.view ? NOTE : ''}`;
-    const after = cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '';
+    // (the ladder is offers for any of them; the ones naming one NFT are listed under it, each a way to its page)
+    const named = feedOf({ offers: liveNow().filter((o) => !o.anyId && sameAddress(o.collection, col.address) && kindOf(o.collection, o.ids[0]) === C.kind), only: 'offer' });
+    const after = (cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '') + (named.length ? `<div class="offershelf"><h3>Offers for one NFT</h3><ul class="feed">${named.map(feedRow).join('')}</ul></div>` : '');
     const pooled = VAULT_KINDS.includes(C.kind), v = pooled ? C.vaults?.[C.kind] : null; if (pooled) readPrices();
     const inVault = v && v.price !== null && cur === 'tac' ? { kind: C.kind, price: v.price, buy: v.buy, sell: v.sell } : null;
     if (put(el, BK.html({ vault: inVault, any: anyFor(col.address, cur)?.price ?? null, name: C.kind === 'zorgified' ? 'Zorgified Zombi' : col.name, list, offers, cur, near: C.bookNear, can, holds, solo, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
@@ -1260,6 +1262,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       marks: { tac: TAC_MARK, eth: ETH_MARK }, usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), floor: () => cheapest(c) })).draw(el, force);
   }
 
+  // every live offer, for one NFT or for any of a collection, and one line of the feed
+  const liveNow = () => liveOffers(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere });
+  const WORD = { sale: 'Sold', list: 'Listed', offer: 'Offer' };
+  const feedName = (e) => (e.id === null ? `Any ${esc(colOf(e.c))} card` : esc(cardName(e.c, e.id)));
+  const feedRow = (e) => `<li><button class="fe" type="button" ${e.id === null ? `data-mk-kind="${esc(collectionOf(e.c)?.key || '')}" data-to="book"` : `data-any="${esc(e.c)}:${esc(e.id)}"`}><span class="sale-art">${e.id === null ? chipThumb(collectionOf(e.c)?.key) : artSlot(e.c, e.id)}</span><span class="fk ${e.kind}">${WORD[e.kind]}</span><span class="fn">${feedName(e)}</span><span class="cprice">${e.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(e.price, e.eth ? 5 : 4))} ${e.eth ? 'ETH' : 'TAC'}</span><span class="fw">${esc(agoText(e.at))}</span></button></li>`;
+
   // ── what happened: the floor and the sales on it, what traded, and everything as one feed ──
   function drawActivity(el) {
     if (!el.querySelector(':scope > .afeed')) el.innerHTML = '<div class="achart"></div><div class="astats"></div><div class="afeed"></div>';
@@ -1267,13 +1275,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (col) { if (a.firstChild !== MK.chart()) { a._sig = null; a.replaceChildren(MK.chart()); } }
     else put(a, '');
     put(el.querySelector('.astats'), salesStatsHtml());
-    const here = (c, id) => C.kind === 'all' || (id === null ? sameAddress(c, col.address) : kindOf(c, id) === C.kind), all = feedOf({ sales: salesHere(), list: C.list, offers: C.bids ? COLLECTIONS.concat(WIDE).flatMap((x) => floorOffersOf(x.address)) : [], head: C.head, only: C.feed, max: 400 }).filter((e) => here(e.c, e.id));
+    const here = (c, id) => C.kind === 'all' || (id === null ? sameAddress(c, col.address) : kindOf(c, id) === C.kind), all = feedOf({ sales: salesHere(), list: C.list, offers: liveNow(), head: C.head, only: C.feed, max: 400 }).filter((e) => here(e.c, e.id));
     const seg = `<div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['sale', 'Sales'], ['list', 'Listings'], ['offer', 'Offers']].map(([k, t]) => `<button type="button" data-feed="${k}" aria-pressed="${C.feed === k}">${t}</button>`).join('')}</div>`;
-    const WORD = { sale: 'Sold', list: 'Listed', offer: 'Offer' }, name = (e) => (e.id === null ? `Any ${esc(colOf(e.c))} card` : esc(cardName(e.c, e.id)));
-    const row = (e) => `<li><button class="fe" type="button" ${e.id === null ? `data-mk-kind="${esc(collectionOf(e.c)?.key || '')}" data-to="book"` : `data-any="${esc(e.c)}:${esc(e.id)}"`}><span class="sale-art">${e.id === null ? chipThumb(collectionOf(e.c)?.key) : artSlot(e.c, e.id)}</span><span class="fk ${e.kind}">${WORD[e.kind]}</span><span class="fn">${name(e)}</span><span class="cprice">${e.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(e.price, e.eth ? 5 : 4))} ${e.eth ? 'ETH' : 'TAC'}</span><span class="fw">${esc(agoText(e.at))}</span></button></li>`;
     const rows = all.slice(0, C.feedRoom);
-    put(el.querySelector('.afeed'), `<div class="af-h"><h3>Latest</h3>${seg}</div>${rows.length ? `<ul class="feed">${rows.map(row).join('')}</ul>${all.length > rows.length ? `<button class="btn ghost" type="button" data-feedmore="1">Show more <small>${all.length - rows.length}</small></button>` : ''}` : `<p class="hint">${C.sales ? 'Nothing yet.' : 'Reading what sold…'}</p>`}`,
-      [C.feed, C.kind, C.feedRoom, all.length, tacUsd(), ...rows.map((e) => `${e.kind}${e.c}${e.id}${e.at}${name(e)}${agoText(e.at)}`)].join());
+    put(el.querySelector('.afeed'), `<div class="af-h"><h3>Latest</h3>${seg}</div>${rows.length ? `<ul class="feed">${rows.map(feedRow).join('')}</ul>${all.length > rows.length ? `<button class="btn ghost" type="button" data-feedmore="1">Show more <small>${all.length - rows.length}</small></button>` : ''}` : `<p class="hint">${C.sales ? 'Nothing yet.' : 'Reading what sold…'}</p>`}`,
+      [C.feed, C.kind, C.feedRoom, all.length, tacUsd(), ...rows.map((e) => `${e.kind}${e.c}${e.id}${e.at}${feedName(e)}${agoText(e.at)}`)].join());
   }
 
   // A redraw between a press and its release takes the button from under the finger, and the click with it: a refresh waits for the press to end (a second and a half at most, for a

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { FLOOR, WETH, bidData, hitNftData, cancelBidData, getBidsData, nextIdData, decodeBids, priceAt, proceedsFor, isLive, offersFor, floorBest, mineOpen, offerTerms, MAX_U96 } from '../dapp/shop/offers.js';
+import { FLOOR, WETH, bidData, hitNftData, cancelBidData, getBidsData, nextIdData, decodeBids, priceAt, proceedsFor, isLive, offersFor, floorBest, liveOffers, mineOpen, offerTerms, MAX_U96 } from '../dapp/shop/offers.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/floorboard-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
 const MAINNET = readFileSync(new URL('./fixtures/floorboard-getbids-mainnet.txt', import.meta.url), 'utf8').trim();
@@ -96,6 +96,13 @@ test('the best floor bid of each collection, in each currency', () => {
   assert.equal(f[Z.toLowerCase()].tac.pays, 10n * E18); assert.equal(f[Z.toLowerCase()].eth.id, 4n);
   assert.equal(f[ZORGZ.toLowerCase()].tac.pays, 2n * E18); assert.equal(f[ZORGZ.toLowerCase()].eth, null);
   assert.equal(f['0x3333333333333333333333333333333333333333'], undefined, 'a collection the shop does not sell has no floor here');
+});
+
+test('every live offer, one that names a single NFT too: the floor figures leave it out, the list of offers does not', () => {
+  const now = 2000, list = [bid({ id: 1n, ids: [7n] }), bid({ id: 2n }), bid({ id: 3n, ids: [8n], duration: 10 }), bid({ id: 4n, token: '0x3333333333333333333333333333333333333333', ids: [1n] })];
+  assert.deepEqual(liveOffers(list, { now, tac: TAC, sells }).map((o) => o.id).sort(), [1n, 2n], 'an ended one and a collection the shop does not sell are left out');
+  assert.deepEqual(Object.values(floorBest([list[0]], { now, tac: TAC, sells })), []);
+  assert.deepEqual(liveOffers(null, { now, tac: TAC, sells }), []);
 });
 
 test('what a wallet has open: its own card bids not yet closed, ended ones too, newest first', () => {
