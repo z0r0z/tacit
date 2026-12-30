@@ -26,6 +26,15 @@
   var away = function (to) { window.__tacitAway = true; window.location.replace(to); };
   try {
     var loc = window.location, path = loc.pathname, q = loc.search, h = loc.hash;
+    // /swap/ is this page made for the swap (build/build.mjs swapPage): what its address names is read here as the front page's own swap link.
+    // #earn is the public farm, #bitcoin a swap between tETH and TAC on Bitcoin, #pool that pair's pool there.
+    var el = document.documentElement, swapEntry = !!(el && el.getAttribute && el.getAttribute('data-entry') === 'swap');
+    if (swapEntry) {
+      if (h === '#earn') return away('/' + q + '#farm/public');
+      var sq = new URLSearchParams(q);
+      if (h === '#bitcoin' || h === '#pool') { sq.set('from', sq.get('from') || 'tETH'); sq.set('to', sq.get('to') || 'TAC'); sq.set('from-at', 'btc'); sq.set('to-at', 'btc'); if (h === '#pool') sq.set('pool', '1'); }
+      q = sq.toString(); q = q ? '?' + q : ''; h = '#card=swap';
+    }
     var pay = /^\/to\/([^/]+)(?:\/([^/]+))?\/?$/i.exec(path);
     if (pay) {
       var pq = new URLSearchParams(q), amt = pay[2] || pq.get('amt') || '', note = Array.from((pq.get('for') || '').replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')).slice(0, 80).join('');
@@ -41,7 +50,7 @@
     if (seg === 'mine') return away('/prove/' + q + h);
     if (seg === 'vault/tac') return away('/vault/' + q + h);
     if (seg === 'vault/btc') return away('/vault/' + q + (h && h !== '#' ? h : '#btc'));
-    if (PAGES.indexOf(seg) !== -1 && !/\/$/.test(path)) return away('/' + seg + '/' + q + h);
+    if (PAGES.indexOf(seg) !== -1 && !/\/$/.test(path) && !swapEntry) return away('/' + seg + '/' + q + h);
     if (seg === 'classic') return away(CLASSIC + q + h);
     if (seg === 'tac' || seg === 'tac/tide' || seg === 'spx' || seg === 'pepe' || seg === 'bold') return;
     if (TABS.indexOf(seg) !== -1) {
