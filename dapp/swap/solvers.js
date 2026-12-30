@@ -11,7 +11,8 @@ const big = (v) => (/^\d+$/.test(String(v ?? '')) && BigInt(v) > 0n ? BigInt(v) 
 const OKX_APPROVE = '0x40aa958dd87fc8305b97f2ba922cddca374bcd7f';
 const tok = (a) => (lc(a) === ETH ? SENT : a);
 const fwdOf = (name) => Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS[a] === name);
-const json = async (url, signal, init) => { const r = await fetch(url, { signal, ...init }); return r.ok ? r.json() : null; };
+// (a busy or broken answer throws, so it can be asked again; any other refusal is an answer: that aggregator has no route)
+const json = async (url, signal, init) => { const r = await fetch(url, { signal, ...init }); if (r.status === 429 || r.status >= 500) throw new Error(`busy ${r.status}`); return r.ok ? r.json() : null; };
 const post = (url, body, signal) => json(url, signal, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 // Who a lane's calldata is made out to: the card's forwarder, or `q.taker` (a relay's own helper). `q.init` goes with the calls to the key-holding proxy.
 const takerOf = (q, name) => q.taker || fwdOf(name);
@@ -28,7 +29,7 @@ export const SOLVERS = [
     price: (q, s) => json(`https://api.paraswap.io/prices?${new URLSearchParams({ srcToken: tok(q.tokenIn), destToken: tok(q.tokenOut), amount: String(q.amountIn), srcDecimals: String(q.decIn), destDecimals: String(q.decOut), side: 'SELL', network: '1', version: '6.2' })}`, s)
       .then((j) => ({ out: big(j?.priceRoute?.destAmount), ctx: j?.priceRoute })),
     firm: async (q, route, s) => {
-      const fresh = await json(`https://api.paraswap.io/prices?${new URLSearchParams({ srcToken: tok(q.tokenIn), destToken: tok(q.tokenOut), amount: String(q.amountIn), srcDecimals: String(q.decIn), destDecimals: String(q.decOut), side: 'SELL', network: '1', version: '6.2' })}`, s).then((j) => j?.priceRoute).catch(() => null);
+      const fresh = await json(`https://api.paraswap.io/prices?${new URLSearchParams({ srcToken: tok(q.tokenIn), destToken: tok(q.tokenOut), amount: String(q.amountIn), srcDecimals: String(q.decIn), destDecimals: String(q.decOut), side: 'SELL', network: '1', version: '6.2' })}`, s).then((j) => j?.priceRoute).catch(() => null).catch(() => null);
       const pr = fresh?.destAmount ? fresh : route;
       return post('https://api.paraswap.io/transactions/1?ignoreChecks=true', { srcToken: tok(q.tokenIn), destToken: tok(q.tokenOut), srcAmount: String(q.amountIn), srcDecimals: pr.srcDecimals, destDecimals: pr.destDecimals, priceRoute: pr, userAddress: takerOf(q, 'ParaSwap'), partner: 'tacit', slippage: q.slippageBps }, s)
         .then((j) => j?.to && { router: j.to, data: j.data, out: big(pr.destAmount) });
@@ -57,7 +58,23 @@ export const solverOf = (id) => SOLVERS.find((v) => v.id === id) || null;
 
 const timed = async (ms, f) => { const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms); try { return await f(ac.signal); } catch { return null; } finally { clearTimeout(t); } };
 
-export const priceOf = (v, q, ms = 3500) => timed(ms, (s) => v.price(q, s)).then((p) => (p?.out ? { id: v.id, name: v.name, fwd: v.fwd, out: p.out, ctx: p.ctx } : null));
+// One aggregator's figure. A request that fails early (a dropped connection, a busy answer) is made once more, so a route does not blink out of the
+// list for a refresh. `cut` ends it at once: the amount it was asked about is no longer the one on screen.
+export async function priceOf(v, q, ms = 3500, cut = null) {
+  const from = Date.now();
+  for (let again = false; ; again = true) {
+    const left = ms - (Date.now() - from), ac = new AbortController(), stop = () => ac.abort(), t = setTimeout(stop, left);
+    cut?.addEventListener('abort', stop);
+    try {
+      if (cut?.aborted) return null;
+      const p = await v.price(q, ac.signal);
+      return p?.out ? { id: v.id, name: v.name, fwd: v.fwd, out: p.out, ctx: p.ctx } : null;
+    } catch {
+      if (again || cut?.aborted || Date.now() - from > ms / 2) return null;
+    } finally { clearTimeout(t); cut?.removeEventListener('abort', stop); }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
 export const prices = async (q, ms = 3500) => (await Promise.all(SOLVERS.map((v) => priceOf(v, q, ms)))).filter(Boolean);
 export const firm = (id, q, ctx, ms = 10000) => { const v = solverOf(id); return v ? timed(ms, (s) => v.firm(q, ctx, s)) : Promise.resolve(null); };
 

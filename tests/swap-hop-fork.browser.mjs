@@ -28,7 +28,7 @@ const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b786
 const USER2 = '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc';   // another published development account: it deploys the helper
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', small: '30', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', small: '0.01', wei: 5n * 10n ** 17n };
+const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', small: '30', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', small: '0.03', wei: 5n * 10n ** 17n };
 // TAC keeps a balance at solady's slot: keccak256(owner . bytes8(0) . 0x87a211a2)
 const tacSlot = (who) => cast('keccak', `0x${who.slice(2)}000000000000000087a211a2`);
 const setTac = (who, wei) => rpc('anvil_setStorageAt', [TAC, tacSlot(who), '0x' + BigInt(wei).toString(16).padStart(64, '0')]);
