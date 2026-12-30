@@ -75,6 +75,8 @@ const ghostNote = (k, buy, wei) => {
   const note = k === 'split' ? `<span class="splitbar ghost" aria-hidden="true"><span></span></span>${pts((wei || 0n) / 2n)}` : k === 'precision' ? pts(wei || 0n) : '';
   return note ? `<small aria-hidden="true">${note}</small>` : '';
 };
+// (a gap that reads as nothing at two places says so, not "0.00% less")
+const lessOf = (out, top) => { const d = Number(top - out) * 100 / Number(top); return d < 0.005 ? 'about the same' : `${d.toFixed(2)}% less`; };
 const PTS_SRC = new Set([0, 1, 3, 4, 8]);
 function ptsFor(act, wei) {
   if (!(wei > 0n)) return null;
@@ -668,7 +670,7 @@ async function quote(my, wei, held = null) {
     await Promise.all([
       within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); } }), 20e3, 'zQuoter did not answer in time. Try again.')
         .then((zq) => settle(zq ? zRow(zq) : null), (e) => { zerr = e; settle(null); }),
-      ...(sols.map((v) => SV.priceOf(v, sq).then((p) => settle(p ? { k: `sv:${p.id}`, name: p.name, note: 'solver', out: p.out, sv: { id: p.id, ctx: p.ctx }, gas: GAS.snwap } : null)))),
+      ...(sols.map((v) => SV.priceOf(v, sq).then((p) => settle(p ? { k: `sv:${p.id}`, name: p.name, note: '', out: p.out, sv: { id: p.id, ctx: p.ctx }, gas: GAS.snwap } : null)))),
     ]);
     if (rows.length) return;
     if (zerr) throw zerr;
@@ -950,7 +952,12 @@ const QUICK = { ETH: ['0.1', '0.5', '1'], TAC: ['500', '1000'], USDC: ['100', '5
 const QUICK_PRIV = { ETH: ['0.02', '0.05', '0.1'], tETH: ['0.02', '0.05', '0.1'], TAC: ['500', '2000'], cUSD: ['50', '100'], cBTC: ['0.0005', '0.001'] };
 const PSYM = new Proxy({ eth: 'tETH', tac: 'TAC', cusd: 'cUSD', cbtc: 'cBTC' }, { get: (o, k) => (k in o ? o[k] : ownPool(k)?.sym) }), PICON = { eth: 'teth', tac: 'tac', cusd: 'cusd', cbtc: 'cbtc' };
 const farmOn = (p) => (S.farms || []).find((f) => f.pid != null && [PICON[p.a], PICON[p.b]].every((i) => f.icons.includes(i))) || null;
-const fitSize = (el) => { const n = (el.value || el.textContent || '').length; el.classList.toggle('long', n > 8); el.classList.toggle('longer', n > 11); };
+// (the two classes step the figure down as it gets longer; what still does not fit its field, on a narrow screen, is sized until it does: a figure is never cut)
+const fitSize = (el) => {
+  const n = (el.value || el.textContent || '').length;
+  el.style.fontSize = ''; el.classList.toggle('long', n > 8); el.classList.toggle('longer', n > 11);
+  for (let i = 0; i < 3 && el.clientWidth && el.scrollWidth > el.clientWidth; i++) el.style.fontSize = `${Math.max(16, Math.floor(parseFloat(getComputedStyle(el).fontSize) * el.clientWidth / el.scrollWidth))}px`;
+};
 
 function feeLines(q, r) {
   const coin = isEth(S.pay) || S.pay === 'teth' || r.pin ? 'teth' : S.pay;
@@ -1045,7 +1052,7 @@ function quotePaint() {
     let shown = list;
     if (list.length > 4 && S.routesAll !== `${S.pay}>${S.get}`) { shown = list.slice(0, 3); if (r && !shown.includes(r)) shown = [...shown.slice(0, 2), r]; }
     const more = list.length - shown.length;
-    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.out < top.out ? `<small>${(Number(top.out - x.out) * 100 / Number(top.out)).toFixed(2)}% less</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
+    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.out < top.out ? `<small>${lessOf(x.out, top.out)}</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
   }
   const lines = first ? (kind === 'private' || kind === 'pout' ? ['Price', 'Price impact', 'Relay fee'] : ['Price', 'At least', 'Price impact', 'Network fee']).map((k) => [k, '…']) : [];
   if (r) {
@@ -1708,10 +1715,14 @@ function paintHop() {
     if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.floor, tokenOf(S.get).dec) };
     const at = q?.err || !hopUnits() || HOP.last?.pair !== pair ? '' : HOP.last.at;
     out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.toggle('busy', !q && !!at); out.classList.remove('word');
+    // (and its worth is the worth of what this way delivers, not of the public quote beneath it)
+    const worth = at ? usdOf(S.get, parseUnits(String(at).replace(/,/g, ''), tokenOf(S.get).dec)) : null;
+    $('#get-usd').textContent = worth != null ? `≈ ${usd(worth)}` : '';
+    fitSize(out);
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
-      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` They are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` Fees are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
@@ -3430,6 +3441,8 @@ function wire() {
   $('#steps').addEventListener('click', stepsClick);
   $('#slip').addEventListener('click', (e) => { const b = e.target.closest('[data-slip]'); if (!b) return; S.slip = Number(b.dataset.slip); try { localStorage.setItem(SLIP_KEY, String(S.slip)); } catch { } slipPaint(); if (S.q) requote(true); else paintQuote(); });
   $('#amt').addEventListener('input', (e) => { S.amt = fitAmt(e.target.value.trim()); S.note = ''; fitSize(e.target); changed(); paintSides(); requote(); });
+  // (a field gets narrower or wider when its coin button changes or the screen turns: fit the figure to it again)
+  if (window.ResizeObserver) { const wide = new WeakMap(), ro = new ResizeObserver((es) => { for (const { target: el } of es) if (wide.get(el) !== el.clientWidth) { wide.set(el, el.clientWidth); fitSize(el); } }); for (const id of ['#amt', '#out']) ro.observe($(id)); }
   $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); });
   ROOT.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
   $('#pay-coin').addEventListener('click', (event) => { PKAT = null; openPicker('pay', false, event.currentTarget, event.detail > 0); });

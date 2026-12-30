@@ -264,7 +264,9 @@ try {
   }
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', PAY.small);
-  await until('fees over a tenth of it are called out', async () => /They are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
+  await until('fees over a tenth of it are called out', async () => /Fees are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
+  { const num = (t) => Number(String(t).replace(/[^\d.]/g, '')), got = num(await txt(page, '#out')), worth = num(await txt(page, '#get-usd'));
+    assert.ok(worth > 0 && Math.abs(worth - got) / got < 0.05, `the dollar figure under the output is the output's (${worth} for ${got} USDC)`); }
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
   await page.fill('#hx-swap #amt', amt);

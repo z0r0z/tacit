@@ -184,6 +184,7 @@
 .swc .fm { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 2px 0; }
 .swc .fm .amt, .swc .fm .big { flex: 1; min-width: 0; padding: 0; font: 400 44px/1.1 var(--serif); letter-spacing: -.01em; color: var(--ink); background: none; border: 0; outline: none; font-variant-numeric: tabular-nums; }
 .swc .fm .big { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swc .rcpt dd { text-wrap: balance; }
 /* a move that says where rather than how much (Private, All): a word, not a figure */
 .swc .fm .big.word { font-size: 30px; color: var(--mute); }
 .swc .fm .amt.long, .swc .fm .big.long { font-size: 34px; } .swc .fm .amt.longer, .swc .fm .big.longer { font-size: 27px; }
