@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=041b1502">
+<link rel="modulepreload" href="/shop/app.js?cb=13773acd">
 <link rel="modulepreload" href="/trade/connect.js?cb=80d09761">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,7 +45,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=94acc43d">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=febe2ddb">
 <link rel="modulepreload" href="/shop/cards.js?cb=ee9ed34e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=0e4f1d61">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -507,12 +507,14 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt .btn.working { opacity: .85; cursor: progress; } .vt .btn.working::before { content: ''; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: vt-spin .8s linear infinite; } @keyframes vt-spin { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .vt-sk { animation: none; } .vt .btn.working::before { animation-duration: 2.4s; } }
 .vt .chart { position: relative; height: 180px; margin: 8px 0 4px; } .chart-svg { display: block; width: 100%; height: 100%; overflow: visible; -webkit-user-select: none; user-select: none; } .chart-empty { margin: 0; padding: 60px 0; text-align: center; color: var(--mute); }
 .chart .grid { stroke: var(--hair); stroke-width: 1; opacity: .6; } .chart .grid.v, .chart .line-vol { display: none; } .chart .axis { fill: var(--mute); font-size: 11px; } .chart .axis.mid { text-anchor: middle; }
-.chart .line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; } .chart .area { fill: url(#vt-fade) !important; stroke: none; pointer-events: none; } .chart .lastdot { stroke: var(--card); stroke-width: 2; } .vt-chart.chart .line-vol { display: inline; fill: #f7931a; opacity: .28; }
+.chart .line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; } .chart .area { fill: url(#vt-fade) !important; stroke: none; pointer-events: none; } .chart .lastdot { stroke: var(--card); stroke-width: 2; }
 .chart .mark { fill: var(--mute); font-size: 11px; font-weight: 500; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; } .chart .markdot { fill: var(--card); stroke-width: 1.5; }
 .chart .tagline { stroke-width: 1; stroke-dasharray: 2 5; opacity: .45; } .chart .tagstem { fill: none; stroke-width: 1; opacity: .6; } .chart .tagbox, .chart .clab { rx: 5px; } .chart .tagbox { width: var(--tag, 40px); } .vt-chart.at-hi .mark.hi, .vt-chart.at-lo .mark.lo { display: none; } .chart .tagtext { fill: #1a1a1a; font-size: 10.5px; font-weight: 600; }
 .chart .cross line { stroke: var(--mute); stroke-width: 1; stroke-dasharray: 2 4; } .chart .cross .ch, .chart .cross .clab[height="16"], .chart .cross .clabt:not([text-anchor]) { display: none; } .chart .cross .cd { fill: var(--card); stroke-width: 2.25; } .chart .clab { fill: var(--ink); } .chart .clabt { fill: var(--card); font-size: 10px; font-weight: 500; }
 .chart .halo { opacity: .22; transform-box: fill-box; transform-origin: center; animation: vt-pulse 2.4s ease-out 4; } @keyframes vt-pulse { 0% { transform: scale(.5); opacity: .35; } 100% { transform: scale(1.5); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .chart .halo { animation: none; } .vt-bar i { transition: none; } }
 .chart .markdot { fill: var(--tile); stroke-width: 1.5; } .chart .mark { font-size: 11px; font-weight: 500; fill: var(--ink); paint-order: stroke; stroke: var(--tile); stroke-width: 3px; stroke-linejoin: round; }
+/* the price chart, in a panel of its own: a dot wherever a trade moved the price, no volume stubs, and only the highest price named */
+.vt-px { padding: 16px 16px 6px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-chart.chart .grid { stroke-dasharray: 1 5; opacity: 1; } .vt-chart.chart :is(.markdot, .mark.lo) { display: none; } .chart .tdot { fill: var(--card); stroke-width: 2; } .vt-chart.chart .mark.hi { transform: translateY(-4px); } .vt-px .vt-at { padding-top: 6px; border-top: 1px solid var(--hair); }
 .vt-top { scroll-margin: 90px 0; } .vt-top .seg small { display: block; margin-top: 1px; font-size: 11.5px; font-weight: 400; color: var(--mute); } .vt-top > .seg button { flex-direction: column; gap: 0; min-height: 44px; }
 .vt-form { display: grid; gap: 14px; margin-top: 14px; } .vt-form:empty { display: none; } .vt .fld2 { grid-template-columns: 1fr 1fr; }
 .vt-got { display: none; flex-wrap: wrap; align-items: center; gap: 8px; } .vt-got button { width: 52px; height: 52px; padding: 0; overflow: hidden; border: 1px solid var(--hair-2); border-radius: 11px; background: none; cursor: pointer; transition: opacity .15s; } .vt-got .art { height: 100%; } .vt-got span { font-size: 13.5px; font-weight: 500; color: var(--mute); } .vt-got button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } @media (hover: hover) { .vt-got button:hover { opacity: .6; } }
@@ -1143,13 +1145,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=041b1502"></script>
+<script type="module" src="/shop/app.js?cb=13773acd"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=56f1712d">
-<link rel="modulepreload" href="/shop/vault.js?cb=95b725e1">
+<link rel="modulepreload" href="/shop/vault.js?cb=8a2ceb7c">
 <link rel="modulepreload" href="/shop/vault-core.js?cb=007d3e98">
 </template>
 <!-- warm:end -->

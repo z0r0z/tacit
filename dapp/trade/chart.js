@@ -135,12 +135,16 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
         }
       } else if (s.bars.length) {
         const pts = s.bars.map((b) => `${X(b.t) + (period / (t1 - t0 || 1)) * pw / 2},${Y(b.close)}`);
+        // (a series of trades holds its price until the next one, so each move is drawn straight up or down)
+        const drawn = s.trades ? pts.flatMap((p, i) => (i && p.split(',')[1] !== pts[i - 1].split(',')[1] ? [`${p.split(',')[0]},${pts[i - 1].split(',')[1]}`, p] : [p])) : pts;
         if (s.area) {
           const half = (period / (t1 - t0 || 1)) * pw / 2, base = H - m.b;
           if (vmax > 0) for (const b of s.bars) if (b.vol > 0) { const vh = Math.max(1, (b.vol / vmax) * volH); plot.append(el('rect', { x: X(b.t) + half - bw / 2, y: base - vh, width: bw, height: vh, class: 'vol line-vol' })); }
-          plot.append(el('polygon', { points: `${pts[0].split(',')[0]},${base} ${pts.join(' ')} ${pts.at(-1).split(',')[0]},${base}`, class: 'area', style: `fill:${s.color}` }));
+          plot.append(el('polygon', { points: `${pts[0].split(',')[0]},${base} ${drawn.join(' ')} ${pts.at(-1).split(',')[0]},${base}`, class: 'area', style: `fill:${s.color}` }));
         }
-        plot.append(el('polyline', { points: pts.join(' '), class: 'line', style: `stroke:${s.color}` }));
+        plot.append(el('polyline', { points: drawn.join(' '), class: 'line', style: `stroke:${s.color}` }));
+        // (a series that asks for it has a dot wherever a trade moved its line)
+        if (s.trades) s.bars.forEach((b, i) => { if (b.n > 0 && inWin(b)) marks.push(el('circle', { cx: pts[i].split(',')[0], cy: pts[i].split(',')[1], r: 3.5, class: 'tdot', style: `stroke:${s.color}` })); });
         if (s.area) {
           const [lx, ly] = pts.at(-1).split(',');
           if (atEnd) marks.push(el('circle', { cx: lx, cy: ly, r: 8, class: 'halo', style: `fill:${s.color}` }), el('circle', { cx: lx, cy: ly, r: 3.5, class: 'lastdot', style: `fill:${s.color}` }));
