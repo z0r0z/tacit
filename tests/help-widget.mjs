@@ -104,6 +104,25 @@ for (const rel of PAGES) {
   await ctx.close();
 }
 
+// ── the chat page on a phone, where the round button would sit on Send: the room's own bar opens the same panel ──
+for (const [width, height] of [[560, 800], [390, 800]]) {
+  const { page, ctx, refused } = await open('chat/index.html', { viewport: { width, height } });
+  await page.waitForFunction(() => !!window.tacitHelp, null, { timeout: 15000 });
+  ok(!(await page.locator('.hw-b').isVisible()) && await page.locator('#help').isVisible(), `chat at ${width} px: no round button over the room, and Help in its bar`);
+  await page.click('#help');
+  const frame = await frameOf(page).catch(() => null), p = await page.locator('#hw-p').boundingBox();
+  ok(!!frame && page.url().endsWith('/chat/') && !!p && p.x >= 0 && p.y >= 0 && p.x + p.width <= width + 1 && p.y + p.height <= height + 1, `chat at ${width} px: it opens the help panel, whole on the screen`);
+  await page.click('.hw-x');
+  ok(!(await page.locator('#hw-p').isVisible()) && await page.evaluate(() => document.activeElement?.id) === 'help' && refused.length === 0, `chat at ${width} px: it closes and Help has the focus`);
+  await ctx.close();
+}
+{
+  const { page, ctx } = await open('chat/index.html', { on: false, off: true, viewport: { width: 390, height: 800 } });
+  await page.click('#help'); await page.waitForURL(/\/help\/$/, { timeout: 15000 }).catch(() => {});
+  ok(/\/help\/$/.test(page.url()), 'chat: with the panel turned off, Help goes to the help page');
+  await ctx.close();
+}
+
 // ── how it behaves, once ──
 {
   const { page, ctx, helpCalls, asks, refused } = await open('pay/index.html');

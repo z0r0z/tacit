@@ -286,6 +286,8 @@ function bell() {
   b.setAttribute('aria-label', b.title);
   b.setAttribute('aria-pressed', String(on));
 }
+// (a browser with the help panel off, or not loaded yet, goes to the help page itself)
+$('help').onclick = (e) => { if (window.tacitHelp && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); window.tacitHelp.open(); } };
 $('bell').onclick = () => { store.set('tacit-chat-quiet', soundOn() ? '1' : null); bell(); unlock(); if (soundOn()) setTimeout(() => chime(), 80); };
 
 // ---- who reacted ----

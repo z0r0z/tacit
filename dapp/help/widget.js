@@ -63,7 +63,7 @@ if (!doc.getElementById('hw')) {
   const btn = el('button', 'hw-b', { type: 'button', 'aria-label': 'Help', 'aria-expanded': 'false', 'aria-controls': 'hw-p' }); btn.innerHTML = BUBBLE;
   root.append(panel, btn);
 
-  let frame = null, broken = false;
+  let frame = null, broken = false, from = null;
   const input = () => { try { return frame?.contentDocument?.getElementById('q') || null; } catch { return null; } };   // the frame is this origin
   const isOpen = () => !panel.hidden;
   // A page that cannot be framed (a header or a security policy refuses it) leaves a dead box: say so, and offer the page on its own.
@@ -75,6 +75,7 @@ if (!doc.getElementById('hw')) {
   }
   function open() {
     if (isOpen()) return;
+    from = doc.activeElement;
     if (!frame && !broken) {
       frame = el('iframe', '', { title: 'Help desk', src: '/help/' });
       const mine = frame;
@@ -91,7 +92,7 @@ if (!doc.getElementById('hw')) {
     if (!isOpen()) return;
     const had = panel.contains(doc.activeElement);
     panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); soon();
-    if (had || doc.activeElement === doc.body) btn.focus();
+    if (had || doc.activeElement === doc.body) (btn.getClientRects().length ? btn : from)?.focus();      // (a page that hides the round button opened it from a control of its own)
   }
   btn.addEventListener('click', () => (isOpen() ? close() : open()));
   x.addEventListener('click', close);
