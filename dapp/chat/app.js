@@ -1,8 +1,9 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=fcab8310';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=f0a84dcc';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=0b0c53e3';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
+import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -278,7 +279,7 @@ function chime(toMe = false) {
     o.start(t); o.stop(t + .34);
   });
 }
-const forMe = (p) => !!me() && (posts.some((x) => x.at === p.reply && x.account === me())
+const forMe = (p) => !!me() && (postAt(p.reply)?.account === me()
   || p.text.toLowerCase().includes('@' + me()) || (!!weiName(me()) && p.text.toLowerCase().includes('@' + weiName(me()))));
 function bell() {
   const on = soundOn(), b = $('bell');
@@ -440,7 +441,7 @@ function localize() {
   const text = (sel, english) => { const n = document.querySelector(sel); if (n) n.textContent = t(english); };
   $('state').textContent = t('Connecting…');
   document.querySelector('.bar h1').replaceChildren('Tacit ', el('em', '', '聊天'));
-  text('.window', 'Keeps the last 100 posts, for 24 hours'); text('#latest', 'Latest ↓');
+  text('.window', 'Posts last 24 hours'); text('#latest', 'Latest ↓');
   text('#gate span', 'Posting takes 1 TAC or an NFT from the shop.'); text('#gate a[href="/trade/tac/"]', 'Get TAC'); text('#gate a[href="/shop/"]', 'Shop'); text('#prove-btc', 'TAC on Bitcoin? Prove it once');
   draft.placeholder = t('Message…');
   const empty = $('empty').lastChild; empty.textContent = t('Start the conversation');
@@ -448,7 +449,7 @@ function localize() {
 
 // ---- the messages ----
 
-const ICONS = { people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5', plus: 'M12 5v14M5 12h14', reply: 'M9 7l-5 5 5 5M4 12h10a6 6 0 0 1 6 6v1', trash: 'M5 7h14M10 11v6M14 11v6M9 7V4h6v3M7 7l1 13h8l1-13' };
+const ICONS = { tip: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 9h7M12 9v7', people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5', plus: 'M12 5v14M5 12h14', reply: 'M9 7l-5 5 5 5M4 12h10a6 6 0 0 1 6 6v1', trash: 'M5 7h14M10 11v6M14 11v6M9 7V4h6v3M7 7l1 13h8l1-13' };
 function icon(name, onclick, title) {
   const b = button('', '', onclick, title), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
@@ -465,6 +466,11 @@ function dialog(className, label) {
   document.body.append(d);
   return d;
 }
+function tip(account) {
+  const d = dialog('profile tip', 'Tip TAC');
+  fillTip(d, { account, name: weiName(account) }, { el, button, zh, wallet, W, connect, tell: (words) => insert((draft.value && !/\s$/.test(draft.value) ? ' ' : '') + words) });
+  d.showModal();
+}
 function profile(account) {
   const d = dialog('profile', 'Wallet'), address = el('p', 'full', account);
   const copy = button('btn ghost', t('Copy address'), () => navigator.clipboard?.writeText(account).then(() => { copy.textContent = t('Copied'); }, () => {}));
@@ -473,7 +479,7 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan);
-  if (account !== me()) d.append(button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
+  if (account !== me()) d.append(button('btn', t('Tip TAC'), () => { d.close(); tip(account); }), button('btn ghost', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
   if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account).endsWith('.wei') ? 'Change .wei name' : 'Set your .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
@@ -501,7 +507,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=df82eb71').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=04fd32dc').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.
@@ -525,8 +531,14 @@ function preview(at, e) {
   return holder;
 }
 const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
-function jump(at) {
-  const node = log.querySelector(`[data-id="${at}"]`);
+const postAt = (at) => posts.find((p) => p.at === at) || quoted.find((p) => p.at === at) || null;
+async function jump(at) {
+  let node = log.querySelector(`[data-id="${at}"]`);
+  if (!node && postAt(at)) {   // further back than what is shown: fetch from there
+    following = false; from = at; wantMore = true;   // with a page above it, so arriving does not set off another fetch
+    await refresh();
+    node = log.querySelector(`[data-id="${at}"]`);
+  }
   if (!node) return;
   node.scrollIntoView({ block: 'center' });
   node.classList.add('flash');
@@ -535,7 +547,7 @@ function jump(at) {
 function row(post, previous) {
   const { account, text, at } = post;
   const date = new Date(at), day = date.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
-  const parent = post.reply != null ? posts.find((p) => p.at === post.reply) : null;
+  const parent = post.reply != null ? postAt(post.reply) : null;
   const follows = previous && previous.account === account && at - previous.at < 300000 && post.reply == null
     && new Date(previous.at).toDateString() === date.toDateString();
   const article = el('article', (follows ? 'follows' : '') + (account === me() ? ' own' : '') + (post.pending ? ' pending' : ''));
@@ -623,6 +635,7 @@ function row(post, previous) {
     const more = icon('plus', () => openEmoji(more, (e) => react(post, e)), t('React with another emoji'));
     tools.append(more, icon('reply', () => answer(post), t('Reply')));
     if (reactions.length) tools.append(icon('people', () => reactors(post), t('Who reacted')));
+    if (account !== me()) tools.append(icon('tip', () => tip(account), t('Tip TAC')));
     if (account === me()) tools.append(icon('trash', () => remove(post), t('Delete your post')));
     else if (isMod()) tools.append(button('', 'Remove', () => moderate('remove', String(at))), button('', 'Block', () => moderate('block', account), 'Block this wallet'));
     content.append(tools);
@@ -637,6 +650,9 @@ function row(post, previous) {
 }
 
 let following = true, sending = null, newest = 0, primed = false;
+// Reading back through the day: `from` is the oldest post held (0: only the newest page), `earlier` says more are kept,
+// and `quoted` holds older posts that a shown one replies to.
+let from = 0, earlier = false, wantMore = false, quoted = [];
 // the room as last seen, drawn before the first answer arrives
 try { posts = (JSON.parse(store.get('tacit-chat-room')) || []).filter((p) => Date.now() - p.at < 86400000); } catch { posts = []; }
 const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 48;
@@ -652,6 +668,7 @@ let lastTop = 0;
 const heights = new WeakMap();
 const sizes = globalThis.CSS?.supports('overflow-anchor', 'auto') ? null : new ResizeObserver((entries) => {
   for (const { target } of entries) {
+    if (!target.isConnected) continue;   // redrawn or dropped: its height of 0 is no change to the view
     const h = target.offsetHeight, was = heights.get(target);
     heights.set(target, h);
     if (was !== undefined && h !== was && !following && target.getBoundingClientRect().top < log.getBoundingClientRect().top) log.scrollTop += h - was;
@@ -662,6 +679,9 @@ log.onscroll = () => {
   const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
   following = gap < 4 || (atEnd() && log.scrollTop >= lastTop);
   lastTop = log.scrollTop;
+  // away from the newest, what is held stays held; back there, the older pages are let go with the next change
+  if (following) from = 0; else from ||= posts[0]?.at || 0;
+  if (!following && log.scrollTop < 800 && earlier && !wantMore) { wantMore = true; refresh(); }
   if (following && !document.hidden) latest(); else $('latest').hidden = following; };
 
 // Redraw only the rows that changed, so pictures and the place being read stay put.
@@ -674,7 +694,7 @@ function draw(all = false) {
   const old = new Map([...log.children].map((n) => [n.dataset.id, n]));
   let previous = null, place = log.firstChild;
   for (const post of sending ? [...posts, sending] : posts) {
-    const parent = post.reply != null ? posts.find((p) => p.at === post.reply) : null;
+    const parent = post.reply != null ? postAt(post.reply) : null;
     const sig = JSON.stringify([post, previous?.account, previous?.at, !!parent, shownIn.get(post.at)]);
     let node = old.get(String(post.at));
     if (!node || all || node.dataset.sig !== sig) {
@@ -683,7 +703,7 @@ function draw(all = false) {
       // (one's own already arrived as the faint copy)
       if (!node && primed && (post.pending || post.account !== me())) fresh.classList.add('fresh');
       if (node) { if (node.classList.contains('open')) fresh.classList.add('open'); if (place === node) place = fresh; node.replaceWith(fresh); }
-      if (node) heights.set(fresh, heights.get(node));
+      if (node) sizes?.unobserve(node);   // the move a redraw causes is put right below, not by the watcher as well
       sizes?.observe(fresh);
       node = fresh;
     }
@@ -715,7 +735,8 @@ async function refresh() {
   const quiet = Date.now() - stirred;
   let delay = document.hidden ? 30000 : quiet > 600000 ? 10000 : quiet > 120000 ? 6000 : 3000;
   try {
-    const res = await fetch(API + '?v=' + version + '&c=' + TAB, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(10000)]) });
+    const asked = wantMore;
+    const res = await fetch(API + '?v=' + (asked ? '' : version) + '&c=' + TAB + (from ? '&from=' + from : '') + (asked ? '&more=1' : ''), { signal: AbortSignal.any([current.signal, AbortSignal.timeout(10000)]) });
     if (!res.ok) throw new Error();
     const data = await res.json();
     if (current.signal.aborted) return;
@@ -729,8 +750,10 @@ async function refresh() {
       if (seen && (document.hidden || !atEnd())) unread += data.posts.filter((p) => p.at > seen && p.account !== me()).length;
       const locals = new Map(posts.filter((p) => p.local).map((p) => [p.at, p.local]));
       posts = data.posts.map((p) => (locals.has(p.at) ? { ...p, local: locals.get(p.at) } : p)); blocked = data.blocked || [];
+      quoted = data.quoted || []; earlier = !!data.earlier;
+      if (asked) { wantMore = false; if (!following) from = posts[0]?.at || 0; }
       stirred = Date.now();
-      store.set('tacit-chat-room', JSON.stringify(posts.map(({ local, ...p }) => p)));
+      store.set('tacit-chat-room', JSON.stringify(posts.slice(-100).map(({ local, ...p }) => p)));
       draw();
       title();
       if (others.length) { chime(others.some(forMe)); autoNew(others); }
@@ -740,6 +763,7 @@ async function refresh() {
     $('state').classList.add('live');
   } catch {
     if (current.signal.aborted) return;
+    wantMore = false;
     $('state').textContent = t('Retrying…');
     $('state').classList.remove('live');
     delay = 10000;

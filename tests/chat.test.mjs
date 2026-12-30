@@ -134,21 +134,34 @@ assert.equal(await post(bob, 'back'), 201);
 assert.equal(await act(9n, 'remove', String(posts[0].at), t + 3), 200);
 assert.deepEqual((await read()).posts.map((p) => p.text), ['reply', 'back']);
 
-// the room the first version kept (posts alone) still reads; the oldest goes past a hundred
-const old = Array.from({ length: 100 }, (_, i) => ({ account: alice.account, text: 'n' + i, signedAt: i, at: Date.now() - 10000 + i }));
+// the room the first version kept (posts alone) still reads; the oldest goes past a thousand
+const old = Array.from({ length: 1000 }, (_, i) => ({ account: alice.account, text: 'n' + i, signedAt: i, at: Date.now() - 10000 + i }));
 db.set('chat:public:v1', JSON.stringify(old));
 assert.equal((await read()).posts.length, 100);
 assert.equal(await post(carol, 'next'), 201);
-assert.equal((await read()).posts.length, 100);
+assert.equal(JSON.parse(db.get('chat:public:v1')).posts.length, 1000);
+// a page is the newest hundred; a reader scrolling back asks from the oldest one held for a hundred more
+{
+  const first = await read(), older = await read(`?from=${first.posts[0].at}&more=1`);
+  assert.deepEqual([first.posts.length, first.earlier, older.posts.length, older.posts.at(-1).text], [100, true, 200, 'next']);
+  assert.equal((await read(`?from=${older.posts[0].at}`)).posts[0].at, older.posts[0].at);
+  const all = await read(`?from=${old[1].at}&more=1`);
+  assert.deepEqual([all.posts.length, all.earlier], [1000, false]);
+  // a reply to a post further back brings that post's words with it
+  const room = JSON.parse(db.get('chat:public:v1'));
+  room.posts.at(-1).reply = room.posts[0].at;
+  db.set('chat:public:v1', JSON.stringify(room));
+  assert.deepEqual((await read()).quoted.map((p) => p.at), [room.posts[0].at]);
+}
 db.set('chat:public:v1', JSON.stringify([{ ...old[0], at: Date.now() - 86400001 }, old[1]]));
 assert.deepEqual((await read()).posts, [old[1]]);
 
-// one wallet: ten posts in five minutes, and twenty of the room, its own oldest going first
+// one wallet: ten posts in five minutes, and two hundred of the room, its own oldest going first
 db.set('chat:public:v1', JSON.stringify([{ account: bob.account, text: 'kept', signedAt: 1, at: Date.now() - 900000 },
-  ...Array.from({ length: 20 }, (_, i) => ({ account: carol.account, text: 'c' + i, signedAt: i, at: Date.now() - 600000 + i }))]));
-assert.equal(await post(carol, 'c20'), 201);
-let mine = (await read()).posts;
-assert.deepEqual([mine.length, mine[0].text, mine[1].text], [21, 'kept', 'c1']);
+  ...Array.from({ length: 200 }, (_, i) => ({ account: carol.account, text: 'c' + i, signedAt: i, at: Date.now() - 600000 + i }))]));
+assert.equal(await post(carol, 'c200'), 201);
+let mine = JSON.parse(db.get('chat:public:v1')).posts;
+assert.deepEqual([mine.length, mine[0].text, mine[1].text], [201, 'kept', 'c1']);
 for (let i = 0; i < 9; i++) { db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] })); assert.equal(await post(carol, 'burst' + i), 201); }
 assert.equal(await post(carol, 'one too many'), 429);
 // a post deleted by its author cannot be sent again
@@ -225,6 +238,32 @@ holders.has = (a) => a !== gina.account;
 assert.equal(await sayHere(gina, true), 200);
 assert.deepEqual((await read('?c=0123456789abcdef')).online, []);
 assert.equal((await read()).online, undefined);
+// tipping: the amount typed, in base units, and the token call that pays exactly that to exactly that account
+{
+  const { parseTac, transferData } = await import('../dapp/chat/tip.js');
+  assert.deepEqual([parseTac('10'), parseTac(' 0.5 '), parseTac('1.000000000000000001')], [10n ** 19n, 5n * 10n ** 17n, 10n ** 18n + 1n]);
+  for (const bad of ['', '0', '-1', '1e3', '1,000', '.5', '1.0000000000000000001', '10 TAC']) assert.equal(parseTac(bad), null, bad);
+  assert.equal(transferData('0x' + 'Ab'.repeat(20), 10n ** 19n), '0xa9059cbb' + '0'.repeat(24) + 'ab'.repeat(20) + (10n ** 19n).toString(16).padStart(64, '0'));
+}
+// X links: only the post's number leaves this server, and only plain words come back
+{
+  const { embedsOf } = await import('../dapp/chat/text.js');
+  assert.deepEqual(embedsOf('look https://x.com/tacitfi/status/2138333464416174125?Ki=9&s=20'), [{ type: 'x', id: '2138333464416174125' }]);
+  assert.deepEqual(embedsOf('https://twitter.com/i/web/status/1234567/photo/1'), [{ type: 'x', id: '1234567' }]);
+  for (const no of ['https://x.com/tacitfi', 'https://x.com.evil.example/a/status/1234567', 'https://notx.com/a/status/1234567']) assert.deepEqual(embedsOf(no), [], no);
+  const { xPost } = await import('../worker/src/chat.js');
+  const answer = { author_name: 'tacit', author_url: 'https://x.com/tacitfi', html: '<blockquote><p lang="en">a &amp; b<br>&lt;img src=x onerror=1&gt; <a href="https://t.co/1">pic.twitter.com/63iB</a></p>&mdash; tacit (@tacitfi) <a href="https://x.com/tacitfi/status/1">December 30, 2026</a></blockquote>\n' };
+  assert.deepEqual(xPost(answer), { name: 'tacit', handle: 'tacitfi', text: 'a & b\n<img src=x onerror=1>', media: true, date: 'December 30, 2026' });
+  assert.equal(xPost({ html: '<script>' }), null);
+  const asked = [];
+  env.CHAT_FETCH = async (u) => { asked.push(u); return { ok: true, status: 200, json: async () => answer }; };
+  assert.equal((await (await call('/x/2138333464416174125')).json()).handle, 'tacitfi');
+  await call('/x/2138333464416174125');
+  assert.equal(asked.length, 1, 'kept, not asked twice');
+  assert.match(asked[0], /^https:\/\/publish\.x\.com\/oembed\?url=https%3A%2F%2Ftwitter\.com%2Fi%2Fstatus%2F2138333464416174125&/);
+  assert.equal((await call('/x/abc')).status, 404);
+  delete env.CHAT_FETCH;
+}
 console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
 
 // a stranger's Bitcoin proof never pushes another out; a spent one makes room. And one asker cannot make the server read the chain without end.

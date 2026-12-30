@@ -8,7 +8,7 @@ const HASH = { bridge: '/#/chains', portfolio: '/#portfolio' };
 // The shop's collections by the word used for them, and those with a vault: "/vault/zombi" is a vault, "/zombi/884" one NFT.
 export const NAMES = { zombi: 'Zombi', zorgz: 'zOrgz', milady: 'Milady', aeon: 'AEON', face: 'FACE', habit: 'Bad Habits', normies: 'Normies' };
 export const VAULT_NAMES = ['zombi', 'zorgz', 'milady', 'aeon', 'habit'];
-export const shopHref = (e) => (e.type === 'tac' ? '/trade/tac/' : e.type === 'vault' ? `/shop/#${e.kind}/vault` : `/shop/#${e.kind}/${e.id}`);
+export const shopHref = (e) => (e.type === 'x' ? 'https://x.com/i/status/' + e.id : e.type === 'tac' ? '/trade/tac/' : e.type === 'vault' ? `/shop/#${e.kind}/vault` : `/shop/#${e.kind}/${e.id}`);
 function shopPath(path) {
   let m = /^\/vault\/([a-z]+)$/.exec(path);
   if (m) return VAULT_NAMES.includes(m[1]) ? { type: 'vault', kind: m[1] } : null;
@@ -28,14 +28,16 @@ export function sectionHref(word) {
   if (HASH[first]) return rest.length ? '' : HASH[first];
   return path + '/';
 }
-// the vaults, NFTs and TAC price a post links to, each once, two at most. TAC's price shows for a link to its page, or a post that is just "$TAC".
+// a link to one post on X: its number, or ''
+const xId = (u) => (/^(www\.|mobile\.)?(x|twitter)\.com$/.test(u.hostname) && /^\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status\/([0-9]{5,25})(?:\/|$)/.exec(u.pathname)?.[1]) || '';
+// the vaults, NFTs, TAC price and X posts a post links to, each once, two at most. TAC's price shows for a link to its page, or a post that is just "$TAC".
 export function embedsOf(text) {
   const out = new Map(), tac = { type: 'tac' };
   if (/^\$tac$/i.test(text.trim())) return [tac];
   for (const [kind, v] of tokens(text)) {
     let e = null;
     if (kind === 'path') e = /^\/trade\/tac\/?$/i.test(v) ? tac : shopPath(v.toLowerCase().replace(/\/$/, ''));
-    else if (kind === 'url') { try { const u = new URL(v); e = /^https:\/\/tacit\.finance\/trade\/tac\/?$/.test(u.href) ? tac : shopLink(u); } catch { e = null; } }
+    else if (kind === 'url') { try { const u = new URL(v); e = /^https:\/\/tacit\.finance\/trade\/tac\/?$/.test(u.href) ? tac : xId(u) ? { type: 'x', id: xId(u) } : shopLink(u); } catch { e = null; } }
     if (e && out.size < 2) out.set(shopHref(e), e);
   }
   return [...out.values()];
@@ -89,7 +91,9 @@ function inline(text, { mention }) {
       let u;
       try { u = new URL(v); } catch { return document.createTextNode(v); }
       if (u.username || u.password) return document.createTextNode(v);
-      const a = link(u.href, u.href);
+      // a link to an X post is shown and opened without its tracking tail
+      if (xId(u)) { u.search = ''; u.hash = ''; }
+      const a = link(u.href, xId(u) ? u.host.replace(/^www\./, '') + u.pathname : u.href);
       // asked on any press that opens it: another site, or a tacit.finance address that carries an instruction after ? or #
       const ask = shopLink(u) ? '' : !ours(u.hostname) ? 'This link leaves tacit.finance for ' + u.host + '. Never enter a key or seed phrase there. Open it?'
         : u.hash || u.search ? 'Someone in chat posted this link, and it asks the page to do something: ' + (u.search + u.hash).slice(0, 80) + '. Open it?' : '';

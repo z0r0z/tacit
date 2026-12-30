@@ -5,11 +5,31 @@ import { CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_MOD_SESSION_MS, CHAT_REACTIONS_MAX
 
 const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:', LINK = 'chat:link:', LINK_OF = 'chat:linkof:';
 const LINK_DAYS = 30, LINKS = 8, REVOKED = 'chat:revoked:', NONCE_SECRET = 'chat:nonce-secret';
-// one wallet: ten posts in five minutes, and twenty of the room's hundred (its own oldest goes first), so no one wallet empties the room
-const BURST = 10, BURST_MS = 300000, SHARE = 20;
+// one wallet: ten posts in five minutes, and two hundred of the room's thousand (its own oldest goes first), so no one wallet empties the room
+const BURST = 10, BURST_MS = 300000, SHARE = 200;
 const PICTURE_SIDE = 6000;
+// An X post's words, for the card under a link to it. Asked from here, so that reading the room tells X nothing about the reader.
+const X_KEY = 'chat:x:';
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '—', ndash: '–', nbsp: ' ', hellip: '…' };
+const decoded = (s) => s.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-z]+);/g, (all, e) => {
+  if (e[0] !== '#') return Object.hasOwn(ENTITIES, e) ? ENTITIES[e] : all;
+  const n = e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+  return n <= 0x10ffff ? String.fromCodePoint(n) : all;
+});
+// what X's oEmbed answer says, as plain words: nothing of its HTML is passed on. null where it is not a post.
+export function xPost(answer) {
+  const html = typeof answer?.html === 'string' ? answer.html : '';
+  const body = /<p\b[^>]*>([\s\S]*?)<\/p>/.exec(html);
+  if (!body || typeof answer.author_name !== 'string') return null;
+  const plain = (s) => decoded(s.replace(/<br\s*\/?>/g, '\n').replace(/<[^>]*>/g, '')).replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+  const words = plain(body[1]), media = /pic\.(twitter|x)\.com\/\w+/.test(words);
+  return { name: answer.author_name.slice(0, 80), handle: /\/([A-Za-z0-9_]{1,15})\/?$/.exec(answer.author_url || '')?.[1] || '',
+    text: words.replace(/\s*pic\.(twitter|x)\.com\/\w+/g, '').trim().slice(0, 1000), media, date: plain(/<a\b[^>]*>([^<]{1,40})<\/a>\s*<\/blockquote>/.exec(html)?.[1] || '') };
+}
 export const NOT_HOLDING = 'Posting takes 1 TAC or an NFT from the shop.';
-const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 100;
+const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 1000;
+// a page is sent the newest hundred, and more only to a reader who scrolls back; pictures take disk, so fewer of them are kept
+const PAGE = 100, PICTURES = 150;
 const isAddr = (a) => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a);
 
 // the kind of picture these bytes are, by their first bytes; no SVG, which can carry script
@@ -194,6 +214,22 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       });
     }
 
+    if (reading && url.pathname.startsWith('/chat/x/')) {
+      const id = url.pathname.slice('/chat/x/'.length);
+      if (!/^[0-9]{5,25}$/.test(id)) return fail('No such post.', 404);
+      const limited = slow('chat-x', 30, 500);
+      if (limited) return limited;
+      let post = JSON.parse((await kv.get(X_KEY + id)) || 'null');
+      if (!post) {
+        try {
+          const res = await (env.CHAT_FETCH || fetch)(`https://publish.x.com/oembed?url=${encodeURIComponent('https://twitter.com/i/status/' + id)}&omit_script=1&dnt=true`, { signal: AbortSignal.timeout(8000) });
+          post = (res.ok && xPost(await res.json())) || (res.status === 404 || res.status === 403 ? { gone: true } : null);
+        } catch { post = null; }
+        if (!post) return fail('X did not answer. Try again later.', 502);
+        await kv.put(X_KEY + id, JSON.stringify(post), { expirationTtl: post.gone ? 600 : DAY });
+      }
+      return post.gone ? fail('No such post.', 404) : json(post, 200, { ...headers, 'Cache-Control': 'public, max-age=600' });
+    }
     if (reading && url.pathname.startsWith('/chat/img/')) {
       const id = url.pathname.slice('/chat/img/'.length);
       const limited = slow('chat-img', 200, 100);
@@ -217,7 +253,19 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
         if (watchers.size < 5000 || watchers.has(page)) watchers.set(page, Date.now());
         here = { online: [...current(present).keys()].filter((a) => !blocked.includes(a)).slice(0, 200), watching: current(watchers).size };
       }
-      return json(url.searchParams.get('v') === version ? { version, ...here } : { version, posts: room.posts, blocked, ...here }, 200, headers);
+      if (url.searchParams.get('v') === version) return json({ version, ...here }, 200, headers);
+      // `from` is the oldest post a reader scrolled back to; `more` asks for a page before it. Posts replied to from further back come
+      // along for the quote above the reply.
+      const from = Number(url.searchParams.get('from')) || 0;
+      let start = Math.max(0, room.posts.length - PAGE);
+      if (from) {
+        const i = room.posts.findIndex((p) => p.at >= from);
+        if (i >= 0) start = Math.min(start, i);
+        if (url.searchParams.has('more')) start = Math.max(0, start - PAGE);
+      }
+      const posts = room.posts.slice(start), wanted = new Set(posts.map((p) => p.reply).filter((at) => at != null));
+      const quoted = room.posts.slice(0, start).filter((p) => wanted.has(p.at)).map(({ account, at, text, img }) => ({ account, at, text, ...(img && { img }) }));
+      return json({ version, posts, quoted, earlier: start > 0, blocked, ...here }, 200, headers);
     }
 
     const moderating = url.pathname === '/chat/mod';
@@ -325,6 +373,10 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       const gone = [];
       if (account !== moderator && own.length >= SHARE) { const i = room.posts.indexOf(own[0]); gone.push(...room.posts.splice(i, 1)); }
       gone.push(...room.posts.splice(0, Math.max(0, room.posts.length - ROOM)));
+      if (picture) {
+        const drop = new Set(room.posts.filter((p) => p.img).slice(0, -PICTURES));
+        if (drop.size) { gone.push(...drop); room.posts = room.posts.filter((p) => !drop.has(p)); }
+      }
       await save(room, gone);
       return json({ ok: true, at }, 201, headers);
     });

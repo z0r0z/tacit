@@ -5,8 +5,8 @@ import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f0';
 import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=762f416a';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=dc44852d';
-import { NAMES, shopHref } from '/chat/text.js?cb=fcab8310';
-import { t } from '/chat/lang.js?cb=0b0c53e3';
+import { NAMES, shopHref } from '/chat/text.js?cb=f0a84dcc';
+import { t } from '/chat/lang.js?cb=483db3c4';
 
 const API = 'https://api.tacit.finance';
 const COLLECTIONS = { zombi: ZOMBI, zorgz: ZORGZ, milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, normies: NORMIES };
@@ -128,9 +128,31 @@ function paintNft(box, kind, id) {
 }
 
 // `e` as text.js embedsOf makes it: { type: 'vault', kind }, { type: 'nft', kind, id } or { type: 'tac' }. `grown` is called when the card changes height.
+// an X post: its author and words, drawn here as plain text. Nothing is loaded from X until the card is pressed.
+const xPosts = new Map();
+function paintX(box, e, grown) {
+  const link = () => box.replaceChildren(el('div', 'em-head', t('Post on X') + ' ↗'));
+  const paint = (p) => {
+    const head = el('div', 'em-head'), who = el('b', '', p.name);
+    who.append(el('small', '', p.handle ? ' @' + p.handle : ''));
+    head.append(who, el('span', '', 'X ↗'));
+    const foot = [p.media ? t('Picture or video on X') : '', p.date].filter(Boolean).join(' · ');
+    box.replaceChildren(head, ...(p.text ? [el('p', 'em-words', p.text)] : []), ...(foot ? [el('small', 'em-foot', foot)] : []));
+  };
+  if (xPosts.get(e.id)?.data) return paint(xPosts.get(e.id).data);
+  box.replaceChildren(el('div', 'em-head', t('Post on X') + '…'));
+  let v = xPosts.get(e.id);
+  if (!v) {
+    xPosts.set(e.id, v = {});
+    v.p = getJson(`${API}/chat/x/${e.id}`).then((d) => (v.data = d), (err) => { xPosts.delete(e.id); throw err; });
+  }
+  v.p.then((d) => { paint(d); grown(); }, link);
+}
+
 export function card(e, grown = () => {}) {
   const box = el('a', 'embed ' + e.type);
   box.href = shopHref(e); box.target = '_blank'; box.rel = 'noopener';
+  if (e.type === 'x') { box.rel = 'noopener noreferrer'; paintX(box, e, grown); return box; }
   if (e.type === 'nft') { paintNft(box, e.kind, e.id); return box; }
   const [key, title, read, paint] = e.type === 'tac' ? ['tac-card', '$TAC', readTac, paintTac]
     : ['vault:' + e.kind, NAMES[e.kind] + ' ' + t('vault'), () => readVault(e.kind), (b, d) => paintVault(b, e.kind, d)];

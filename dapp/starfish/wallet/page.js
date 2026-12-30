@@ -145,6 +145,14 @@ const ui = createV2Ui({
   resign: async (o) => { await open(o); paint(); },
   canResign: () => !!S.address,
 });
+// A tip link from the chat (/starfish/wallet/#tip=name&amount=10) fills in Send, and nothing else: the reader checks it and presses the button.
+(() => {
+  const q = new URLSearchParams((globalThis.location?.hash || '').slice(1)), to = (q.get('tip') || '').trim().toLowerCase(), asked = q.get('amount') || '';
+  if (V2_ALPHA || !/^(0x[0-9a-f]{40}|[a-z0-9-]+(\.[a-z0-9-]+)*\.g?wei)$/.test(to)) return;
+  const amount = /^\d{1,9}(\.\d{1,18})?$/.test(asked) && Number(asked) > 0 ? asked : '';
+  Object.assign(ui.state, { mode: 'send', recipient: to, amount, amountText: amount, asset: assetOf('TAC'), status: 'info:Filled in from a tip link. Check who it goes to before you send.', keepStatus: Date.now() + 120_000 });
+  history.replaceState(null, '', location.pathname + location.search);
+})();
 let moveMod = null;
 // This page has no Receive view: the wallet's own tacit2 address (tacit2-id.js) shows under the balances once the wallet is open, worked out in this tab from
 // the wallet configured above (chain 1, the beta's landing contract), with nothing sent or stored. Not on the alpha, which takes no new payments.

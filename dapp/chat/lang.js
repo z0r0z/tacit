@@ -7,12 +7,12 @@ const MINE = zh ? 'zh' : 'en';
 
 const WORDS = {
   'Go online': '显示在线', 'Sign in to go online': '签名后显示在线', '.wei name': '.wei 域名',
-  'Tacit chat': 'Tacit 聊天', 'Connecting…': '连接中…', Live: '实时', 'Retrying…': '重试中…', 'Keeps the last 100 posts, for 24 hours': '保留最近 100 条，24 小时',
+  'Tacit chat': 'Tacit 聊天', 'Connecting…': '连接中…', Live: '实时', 'Retrying…': '重试中…', 'Posts last 24 hours': '消息保留 24 小时',
   'Start the conversation': '开始聊天吧', 'Message…': '输入消息…', 'Connect wallet to chat': '连接钱包参与聊天', Send: '发送', 'Latest ↓': '最新 ↓', ' new ↓': ' 条新消息 ↓',
   'Posting takes 1 TAC or an NFT from the shop.': '发言需要持有 1 TAC 或商店里的 NFT。', 'Get TAC': '获取 TAC', Shop: '商店', 'TAC on Bitcoin? Prove it once': 'TAC 在比特币上？验证一次即可',
   'Make it yours': '个性化', 'Choose a picture': '选择头像', 'Set your .wei name': '设置 .wei 域名', 'Change .wei name': '更换 .wei 域名', 'Change picture': '更换头像',
   'Copy address': '复制地址', Copied: '已复制', Mention: '提及', 'End chat sign-ins': '退出所有聊天登录', 'Shown as online · hide me': '显示在线中 · 点击隐藏', 'Hidden from online · show me': '已隐身 · 点击显示',
-  Online: '在线', ' online': ' 人在线', ' watching': ' 人围观', 'No one is showing as online.': '暂时没有人显示在线。', 'Show others you are here?': '让大家知道你在线？', 'Show me as online': '显示我在线', vault: '金库', 'No pool yet': '暂无资金池', '7 days': '近 7 天', 'since its first trade': '自首笔交易', inside: '个在库', 'Open vault': '打开金库', 'View in the shop': '去商店查看', 'in ETH': '以 ETH 计', 'Trade TAC': '交易 TAC', 'Sign in to show as online': '签名后显示在线', 'Showing as online takes 1 TAC or an NFT from the shop.': '显示在线需要持有 1 TAC 或商店里的 NFT。', 'Could not show you as online. It will try again.': '暂时无法显示在线，稍后自动重试。', Reactions: '回应', 'Replying to ': '回复 ', Cancel: '取消', Picture: '图片',
+  Online: '在线', ' online': ' 人在线', ' watching': ' 人围观', 'No one is showing as online.': '暂时没有人显示在线。', 'Show others you are here?': '让大家知道你在线？', 'Show me as online': '显示我在线', vault: '金库', 'No pool yet': '暂无资金池', '7 days': '近 7 天', 'since its first trade': '自首笔交易', inside: '个在库', 'Open vault': '打开金库', 'View in the shop': '去商店查看', 'in ETH': '以 ETH 计', 'Trade TAC': '交易 TAC', 'Sign in to show as online': '签名后显示在线', 'Showing as online takes 1 TAC or an NFT from the shop.': '显示在线需要持有 1 TAC 或商店里的 NFT。', 'Could not show you as online. It will try again.': '暂时无法显示在线，稍后自动重试。', 'Post on X': 'X 帖子', 'Picture or video on X': '图片或视频见 X', 'Tip TAC': '打赏 TAC', Reactions: '回应', 'Replying to ': '回复 ', Cancel: '取消', Picture: '图片',
   'A post that is gone': '原消息已删除', Reply: '回复', 'React with another emoji': '更多表情', 'Who reacted': '谁回应了', 'Delete your post': '删除我的消息', 'Delete your post?': '删除这条消息？',
   'Sign in once in your wallet. It is free and lasts a week.': '请在钱包中签名登录一次。免费，有效期一周。', 'Confirm in your wallet.': '请在钱包中确认。', 'Signature canceled.': '已取消签名。',
   Translate: '翻译', 'Translating…': '翻译中…', 'Hide translation': '收起译文', 'Translated on your device': '本机翻译', 'Translation did not work.': '翻译失败。',
