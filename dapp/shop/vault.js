@@ -21,13 +21,13 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=ffe7da19').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=10e691f3').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   const starry = () => V.mode === 'buy' && V.star && !!V.terms[V.pay];
   function starRead() {
     if (asking || V.mode !== 'buy' || !V.S?.pool) return;
     asking = true;
     starfish().then(async (x) => {
-      const [eth, tac] = await Promise.all([x.starQuote('eth'), x.starQuote('tac')]);
+      const [eth, tac, fees] = await Promise.all([x.starQuote('eth'), x.starQuote('tac'), x.starFees?.()]); V.fees = fees || {};
       V.terms = { eth, tac }; V.sent = x.rows(kind); if (eth || tac || V.sent.length) paint(true); watch();
     }).catch(() => {}).finally(() => { setTimeout(() => { asking = false; }, FRESH); });
   }
@@ -147,8 +147,8 @@ export function makeVault(kind, K, D) {
     const ids = picked(), n = ids.length, S = V.S, out = [];
     if (starry()) {
       const paid = (v) => (V.pay === 'eth' ? inEth(v) + worth(v, 'eth') : inTac(v) + worth(v, 'tac'));
-      return rows([['From Starfish', `${paid(p.spend + V.terms[V.pay].bounty)}<br>and Starfish’s own fee`], p.what === 'nft' ? ['You get', `${names(ids, true)}${p.over > 0n ? `<br>and about ${tok(p.over)}` : ''}`] : ['You get', `about ${tok(p.got)}`], p.what === 'token' ? ['At least', tok(p.least)] : null, inside(p, p.what === 'nft')])
-        + `<p class="hint">It takes a Starfish block or two, often 20 to 40 minutes, and you can close the page. If it cannot be bought within 2 hours, what was paid goes to the address above.</p>`;
+      return rows([['From Starfish', `${paid(p.spend + V.terms[V.pay].bounty)}`], ['Starfish fee', V.fees?.[V.pay] != null ? `about ${paid(V.fees[V.pay])}` : 'charged on top'], p.what === 'nft' ? ['You get', `${names(ids, true)}${p.over > 0n ? `<br>and about ${tok(p.over)}` : ''}`] : ['You get', `about ${tok(p.got)}`], p.what === 'token' ? ['At least', tok(p.least)] : null, inside(p, p.what === 'nft')])
+        + `<p class="hint">It takes a Starfish block or two, often 20 to 60 minutes, and you can close the page. If it cannot be bought within 2 hours, what was paid goes to the address above.</p>`;
     }
     if (V.mode === 'buy' && V.what === 'nft') out.push(rows([p.eth ? ['You pay', inEth(p.eth) + worth(p.eth, 'eth')] : p.tac ? ['You pay', inTac(p.tac) + worth(p.tac, 'tac')] : null, p.use ? [p.need ? 'And' : 'You pay', tok(p.use)] : null, ['You get', names(ids, true)], p.over > 0n ? ['Back to you', `about ${tok(p.over)}`] : null, inside(p, true)]), p.need && !p.use ? cheaper(p, n) : '');
     else if (V.mode === 'buy') out.push(rows([['You get', `about ${tok(p.got)}`], ['At least', tok(p.least)], inside(p)]));

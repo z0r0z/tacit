@@ -5,7 +5,9 @@
 import { makeStarfishPay } from '/shop/cards-starfish.js?cb=fbd721c4';
 import { relayFetch } from '/starfish/wallet/move.js?cb=220bc3ff';
 import { swapAsk } from '/starfish/wallet/swap.js?cb=5c607ed9';
+import { apiFetch } from '/private-route.js?cb=015c5669';
 import { starCalls } from '/shop/vault-core.js?cb=007d3e98';
+import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 
 export const UNIT = 10n ** 10n;                          // wei of a coin to one unit in Starfish
 export const ASSET = Object.freeze({ eth: 1, tac: 2 });
@@ -18,6 +20,16 @@ export async function starQuote(pay, fetch = relayFetch) {
     const r = await fetch(`/starfish-move/swap-quote-buy-${ASSET[pay]}`), j = await r.json();
     return r.ok && j?.ready && /^0x[0-9a-f]{40}$/i.test(String(j.relay)) && /^\d+$/.test(String(j.bounty)) ? { relay: j.relay.toLowerCase(), bounty: BigInt(j.bounty) } : null;
   } catch { return null; }
+}
+/// Starfish's own fee for an exit right now, in wei of each coin, which the wallet pays from the balance on top of what leaves: { eth, tac }, null where it is
+/// not said. It moves with gas.
+export async function starFees(read = readV2Fee) {
+  // the Starfish node is asked through the private route or not at all, and no Starfish wallet need be open to ask
+  (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering.')), ask: () => false });
+  let q = null;
+  try { q = await read(); } catch { /* not said */ }
+  const of = (asset) => { const f = q?.assets?.find((x) => Number(x.asset) === asset)?.fee; return /^\d+$/.test(String(f)) ? BigInt(f) * UNIT : null; };
+  return { eth: of(ASSET.eth), tac: of(ASSET.tac) };
 }
 /// What leaves Starfish for plan `p`, in units: its price and the relay's fee, with a hundredth over for the pool's rate between now and the exit's block. What is
 /// over comes back: beyond what the exit is asked for, to the address named; within it, as shares.
