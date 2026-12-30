@@ -19,14 +19,14 @@ export const GROWTH = [
   ['POST', /^\/ceremony\//], ['POST', /^\/pin(-[a-z-]+)?$/], ['POST', /^\/drip$/],
   ['POST', /^\/assets\/[^/]+\/(listings|listings-range|atomic-intents|preauth-sales|bid-intents|bids|attest|mints)(\/|$)/],
   ['POST', /^\/shop\/(order|listings)$/], ['POST', /^\/gas\/order$/], ['POST', /^\/profile\/pfp$/], ['POST', /^\/governance\//],
-  ['POST', /^\/watchtower\//], ['POST', /^\/crossout\/relay$/], ['POST', /^\/take-presig$/], ['POST', /^\/chat$/], ['POST', /^\/(bugs\/report|mod\/flag|metrics\/event)$/],
+  ['POST', /^\/watchtower\//], ['POST', /^\/crossout\/relay$/], ['POST', /^\/take-presig$/], ['POST', /^\/chat$/], ['POST', /^\/chat\/link$/], ['POST', /^\/(bugs\/report|mod\/flag|metrics\/event)$/],
   ['POST', /^\/drops(\/|$)/], ['POST', /^\/airdrops?(\/|$)/], ['POST', /^\/asset-book$/],
 ];
 // what must keep working when the disk is nearly full: funds in flight, proofs, relays, operator routes
 export const KEEP = [
   /^\/bridge\/recover/, /^\/confidential\//, /^\/reflection\//, /^\/prover\/(pool\/(result|submit|lease|hold)|community\/|result|claim|jobs|upload|board|rollup)/,
   /^\/prover-heartbeat$/, /^\/chain\//, /^\/holdings$/, /^\/outpoints\/classify$/, /^\/oracle\//, /^\/discord\//, /^\/pr-agent\//, /^\/admin\//, /^\/nudger\//,
-  /^\/(scan|rescan|recount-pool)$/, /^\/gas\/done$/, /^\/shop\/done$/, /^\/sealed/, /^\/nodes\//,
+  /^\/chat\/(mod|revoke)$/, /^\/(scan|rescan|recount-pool)$/, /^\/gas\/done$/, /^\/shop\/done$/, /^\/sealed/, /^\/nodes\//,
 ];
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const pathOf = (url) => { const s = String(url); const i = s.search(/[?#]/); return i < 0 ? s : s.slice(0, i); };

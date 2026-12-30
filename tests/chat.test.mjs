@@ -6,7 +6,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import worker, { CANONICAL_TAC_ASSET_ID_HEX } from '../worker/src/index.js';
 import { bpRangeAggProve } from './bulletproofs.mjs';
 import { signSchnorr } from './composition.mjs';
-import { actionMessage, modMessage, sessionMessage, CHAT_GATE_DOMAIN, CHAT_LIMIT, CHAT_IMAGE_MAX, CHAT_SESSION_MS } from '../dapp/chat/message.js';
+import { actionMessage, modMessage, revokeMessage, sessionMessage, CHAT_GATE_DOMAIN, CHAT_LIMIT, CHAT_IMAGE_MAX, CHAT_SESSION_MS } from '../dapp/chat/message.js';
 
 const db = new Map();
 // who holds what is read from the chain in production; here it is a list
@@ -18,7 +18,7 @@ const env = {
     async delete(k) { db.delete(k); },
     async put(k, value, options) {
       // Posts and pictures expire after a day; the block list is kept.
-      assert.equal(options?.expirationTtl, k === 'chat:public:mod:v1' ? undefined : 86400);
+      assert.equal(options?.expirationTtl, k === 'chat:public:mod:v1' ? undefined : k.startsWith('chat:revoked:') ? 8 * 86400 : k.startsWith('chat:link') ? 30 * 86400 : 86400);
       db.set(k, value);
     },
   },
@@ -71,8 +71,9 @@ assert.equal(await status(good), 201);
 assert.equal(await status(good), 409);
 
 // pictures: known kinds only, kept by their hash, served as a picture and nothing else
-const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+const png = Buffer.from('89504e470d0a1a0a0000000d494844520000001000000010', 'hex');
 assert.equal(await post(bob, '', {}, Buffer.from('<svg onload=alert(1)></svg>')), 400);
+assert.equal(await post(bob, '', {}, Buffer.from('89504e470d0a1a0a0000000d494844520000ea600000ea60', 'hex')), 400);
 assert.equal(await post(bob, '', {}, Buffer.concat([png, Buffer.alloc(CHAT_IMAGE_MAX)])), 413);
 assert.equal(await post(bob, '', {}, png), 201);
 let { posts, version } = await read();
@@ -125,17 +126,40 @@ assert.equal(await post(bob, 'back'), 201);
 assert.equal(await act(9n, 'remove', String(posts[0].at), t + 3), 200);
 assert.deepEqual((await read()).posts.map((p) => p.text), ['reply', 'back']);
 
-// the room the first version kept (posts alone) still reads; the oldest goes past a hundred, after its signature has run out
+// the room the first version kept (posts alone) still reads; the oldest goes past a hundred
 const old = Array.from({ length: 100 }, (_, i) => ({ account: alice.account, text: 'n' + i, signedAt: i, at: Date.now() - 10000 + i }));
 db.set('chat:public:v1', JSON.stringify(old));
 assert.equal((await read()).posts.length, 100);
-assert.equal(await post(carol, 'next'), 429);
-old[0].at -= 200000;
-db.set('chat:public:v1', JSON.stringify(old));
 assert.equal(await post(carol, 'next'), 201);
 assert.equal((await read()).posts.length, 100);
 db.set('chat:public:v1', JSON.stringify([{ ...old[0], at: Date.now() - 86400001 }, old[1]]));
 assert.deepEqual((await read()).posts, [old[1]]);
+
+// one wallet: ten posts in five minutes, and twenty of the room, its own oldest going first
+db.set('chat:public:v1', JSON.stringify([{ account: bob.account, text: 'kept', signedAt: 1, at: Date.now() - 900000 },
+  ...Array.from({ length: 20 }, (_, i) => ({ account: carol.account, text: 'c' + i, signedAt: i, at: Date.now() - 600000 + i }))]));
+assert.equal(await post(carol, 'c20'), 201);
+let mine = (await read()).posts;
+assert.deepEqual([mine.length, mine[0].text, mine[1].text], [21, 'kept', 'c1']);
+for (let i = 0; i < 9; i++) { db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] })); assert.equal(await post(carol, 'burst' + i), 201); }
+assert.equal(await post(carol, 'one too many'), 429);
+// a post deleted by its author cannot be sent again
+const once = await action(bob, 'post', { text: 'once' });
+assert.equal(await status(once), 201);
+assert.equal(await status(await action(bob, 'delete', { id: (await read()).posts.at(-1).at })), 200);
+assert.equal(await status(once), 409);
+
+// a wallet ends every sign-in it made; the moderator's lasts a day
+const erin = await user(6n);
+assert.equal(await post(erin, 'here'), 201);
+const end = { account: erin.account, signedAt: Date.now() };
+assert.equal(await status({ ...end, signature: await sign(2n, revokeMessage(end)) }, '/revoke'), 403);
+assert.equal(await status({ ...end, signature: await sign(6n, revokeMessage(end)) }, '/revoke'), 200);
+assert.equal(await post(erin, 'gone'), 401);
+await new Promise((r) => setTimeout(r, 5));
+db.set('chat:public:v1', JSON.stringify({ ...JSON.parse(db.get('chat:public:v1')), posts: [] }));   // not two posts inside two seconds
+assert.equal(await post(await user(6n), 'back'), 201);
+assert.equal(await post(await user(9n), 'week'), 401);
 
 // posting and reacting take a holding; deleting one's own post does not, and the moderator needs none
 const dan = await user(4n);
@@ -146,7 +170,7 @@ assert.equal(await status(await action(dan, 'delete', { id: 1 })), 200);
 assert.deepEqual(await read('/eligible?account=' + dan.account), { eligible: false });
 holders.has = () => null;
 assert.equal(await post(await user(5n), 'unread'), 503);
-assert.equal(await post(await user(9n), 'mod'), 201);
+assert.equal(await post(await user(9n, Date.now() + 3600000), 'mod'), 201);
 // a Bitcoin proof is signed for one account: unsigned or made-up bytes are refused before anything is read
 assert.equal((await send({ account: dan.account, envelope_hex: '00'.repeat(120) }, '/link')).status, 400);
 assert.equal((await send({ account: dan.account, envelope_hex: 'zz' }, '/link')).status, 400);

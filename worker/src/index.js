@@ -4906,18 +4906,20 @@ const handleChat = (req, env, url, cors) => (_chat ||= makeChat({
 // Who may post in chat: 1 TAC on Ethereum (the wallet, or its Precision farm stake), an NFT from any of the shop's collections (names and
 // vanity addresses among them), or a proof of 1 TAC on Bitcoin whose notes are still unspent. -> true | false | null (something could not be
 // read and nothing else qualified).
-async function chatEligible(env, account, link) {
+async function chatEligible(env, account, links) {
   let unread = false;
   const collections = [...pfpSets().map((s) => s.address), '0x0000000000696760e15f265e828db644a0c242eb', '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6', '0x000000000000b361194cfe6312ee3210d53c15aa'];
-  const nfts = await Promise.all(collections.map(async (to) => {
-    try { return BigInt(await nftRpcAny(env, 'eth_call', [{ to, data: '0x70a08231' + account.slice(2).padStart(64, '0') }, 'latest'])) > 0n; }
-    catch { unread = true; return false; }
-  }));
-  if (nfts.includes(true)) return true;
+  // one Multicall3 read for all of them: balanceOf(account) on each collection (the answer's low 20 bytes are not zero when one is held)
+  try {
+    const { _encodeOwners: encode, _decodeOwners: decode } = nftHoldings(env);
+    const got = decode(await nftRpcAny(env, 'eth_call', [{ to: '0xcA11bde05977b3631167028862bE2a173976CA11', data: encode(collections, collections.map(() => BigInt(account)), '70a08231') }, 'latest']), collections.length);
+    if (got.some((r) => r && BigInt(r) > 0n)) return true;
+    if (got.some((r) => r === null)) unread = true;
+  } catch { unread = true; }
   const tac = await _getGovernance().publicTacHolding(env, CER_ELIGIBILITY_NETWORK, account, CHAT_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
   if (tac.ok) return true;
   if (tac.status !== 403) unread = true;
-  if (link?.outpoints?.length) {
+  for (const link of links || []) {
     try {
       const tip = await fetchTipHeight(env, CER_ELIGIBILITY_NETWORK);
       const probes = await Promise.all(link.outpoints.map((o) => chainOutspendProbe(env, CER_ELIGIBILITY_NETWORK, o.txid, o.vout, tip)));
@@ -4947,7 +4949,7 @@ function normieOwners(env) {
     return out;
   };
   const entry = { t: Date.now(), p: read() };
-  entry.p.catch(() => { if (_normieAll === entry) _normieAll = null; });
+  entry.p.catch(() => { entry.t = Date.now() - 570000; });     // asked again in thirty seconds
   _normieAll = entry;
   return entry.p;
 }

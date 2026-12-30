@@ -93,9 +93,9 @@ const hex = (n) => '0x' + Number(n).toString(16);
 // Multicall3 aggregate3 (allowFailure) of `to.ownerOf(id)` for each id, and its answer read back: -> [owner | null]
 function encodeOwners(to, ids, sel = '6352211e') {
   let head = '', tail = '', off = ids.length * 32;
-  for (const id of ids) {
+  for (const [i, id] of ids.entries()) {
     const d = sel + word(id);
-    const body = strip(to).padStart(64, '0') + word(1) + word(96) + word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0');
+    const body = strip(Array.isArray(to) ? to[i] : to).padStart(64, '0') + word(1) + word(96) + word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0');
     head += word(off); tail += body; off += body.length / 2;
   }
   return '0x82ad56cb' + word(32) + word(ids.length) + head + tail;

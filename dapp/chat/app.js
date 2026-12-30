@@ -1,6 +1,6 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
-import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, sessionMessage, validPost } from '/chat/message.js?cb=d09a80b3';
-import { richText } from '/chat/text.js?cb=d47dc949';
+import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_MOD_SESSION_MS, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=42d7667f';
+import { richText } from '/chat/text.js?cb=b7657642';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=a0a9f4b7';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=5c01b5fc';
 import { watchPfps, onPfp } from '/pfp.js?cb=2d28dd31';
@@ -13,9 +13,12 @@ let busy = false, version = '', timer, poll, posts = [], blocked = [], replyTo =
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* a convenience */ } } };
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
-  busy: () => busy, say, onChange: () => { say(); compose(); draw(true); gate(); },
+  busy: () => busy, say, onChange: () => { forget(); say(); compose(); draw(true); gate(); },
 });
 const me = () => (W.account ? W.account.toLowerCase() : null);
+// a wallet that disconnects takes its chat key with it
+let held = null;
+const forget = () => { const now = me(); if (held && !now) store.set('tacit-chat-session:' + held, null); held = now; };
 const isMod = () => me() === CHAT_MODERATOR;
 const short = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 const el = (tag, className = '', text = '') => { const n = document.createElement(tag); if (className) n.className = className; if (text) n.textContent = text; return n; };
@@ -35,7 +38,9 @@ async function gate(again = false) {
   $('gate').hidden = true;
   if (!account) return;
   try {
-    const data = await (await fetch(API + '/eligible?account=' + account, { signal: AbortSignal.timeout(20000) })).json();
+    const s = savedSession(account);
+    const data = await (await fetch(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
+      ...(s && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, key: s.key, expires: s.expires, auth: s.auth }) }) })).json();
     if (me() !== account) return;
     $('gate').hidden = data.eligible !== false;
     $('prove-btc').href = '/classic.html#chatgate=' + account;
@@ -102,8 +107,8 @@ function savedSession(account) {
 async function session() {
   const account = me(), saved = savedSession(account);
   if (saved) return saved;
-  say('Sign in once in your wallet. It is free and lasts a week.');
-  const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = Date.now() + CHAT_SESSION_MS;
+  say(account === CHAT_MODERATOR ? 'Sign in once in your wallet. It is free and lasts a day.' : 'Sign in once in your wallet. It is free and lasts a week.');
+  const priv = secp.utils.randomPrivateKey(), key = addressOf(priv), expires = Date.now() + (account === CHAT_MODERATOR ? CHAT_MOD_SESSION_MS : CHAT_SESSION_MS);
   const auth = await wallet.signMessage(sessionMessage({ account, key, expires }), W.account);
   const s = { account, key, expires, auth, priv: bytesToHex(priv) };
   store.set(sessionKey(account), JSON.stringify(s));
@@ -160,9 +165,17 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, copy, scan, button('btn', 'Mention', () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
-  if (account === me()) d.append(button('btn ghost', 'Change picture', () => { d.close(); changePicture(); }));
+  if (account === me()) d.append(button('btn ghost', 'Change picture', () => { d.close(); changePicture(); }), button('btn ghost', 'End chat sign-ins', () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
+const endSessions = () => run(async () => {
+  const request = { account: me(), signedAt: Date.now() };
+  say('Confirm in your wallet.');
+  const signature = await wallet.signMessage(revokeMessage(request), W.account);
+  const res = await fetch(API + '/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
+  store.set(sessionKey(request.account), null);
+});
 const changePicture = () => import('/pfp-ui.js?cb=12e7d9e2').then((m) => m.openPicker({ W, wallet, onDone: () => draw(true) })).catch(() => say('The picture picker could not open. Try again.', true));
 function mention(word) {
   const bare = word.replace(/^@/, '');
