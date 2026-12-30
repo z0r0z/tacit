@@ -2,7 +2,7 @@ import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=d9901350';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=3976f1ab';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=5492a089';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -316,6 +316,30 @@ function tally(account) {
 
 const shownIn = new Map(), can = { en: '', zh: '' };   // post id -> its translation; and what this browser can do, by the language it reads from
 const auto = () => store.get('tacit-chat-auto') === '1';
+// A translation on its way. The browser's first one in a direction waits for a language pack, so say how far along
+// that is and offer a site in the meantime.
+const WAIT = '\0', fetched = { en: 0, zh: 0 };
+let adding = '';   // the direction the draft is waiting on
+const waitText = (from) => (can[from] !== 'downloadable' ? t('Translating…') : zh ? `首次使用需下载语言包，约几分钟 · ${fetched[from]}%` : `Downloading the language pack, first time only, a few minutes · ${fetched[from]}%`);
+function waiting(text, from) {
+  const words = el('span', 'waiting', waitText(from));
+  words.dataset.from = from;
+  if (can[from] !== 'downloadable') return [words];
+  const a = el('a', 'tl', zh ? '先用必应翻译 ↗' : 'Use Google Translate now ↗');
+  a.href = site(text, from); a.target = '_blank'; a.rel = 'noopener noreferrer';
+  return [words, a];
+}
+onProgress((from, share) => {
+  fetched[from] = Math.floor(share * 100);
+  for (const n of document.querySelectorAll(`.waiting[data-from="${from}"]`)) n.textContent = waitText(from);
+  if (adding === from) say(waitText(from));
+});
+// a browser that says it can translate and then cannot gets the link to a site from here on
+function worked(from, ok) {
+  can[from] = ok ? 'available' : '';
+  if (!ok) { $('auto').hidden = !can[other(myLanguage)]; compose(); draw(true); }   // every post's button becomes the link
+}
+const BROKEN = () => (zh ? '本机翻译不可用，“翻译”将打开翻译网站。' : 'This browser could not translate. Translate now opens a website instead.');
 async function engines() {
   [can.en, can.zh] = await Promise.all([onDevice('en'), onDevice('zh')]);
   const any = !!(can.en || can.zh);
@@ -333,9 +357,9 @@ function autoButton() {
 }
 async function showTranslation(post, loud = true) {
   const from = languageOf(post.text);
-  shownIn.set(post.at, t('Translating…')); draw();
-  try { shownIn.set(post.at, await translate(post.text, from)); }
-  catch { shownIn.delete(post.at); if (loud) say(t('Translation did not work.'), true); }
+  shownIn.set(post.at, WAIT); draw();
+  try { shownIn.set(post.at, await translate(post.text, from)); worked(from, true); }
+  catch { shownIn.delete(post.at); worked(from, false); if (loud) say(BROKEN(), true); }
   draw();
 }
 $('auto').onclick = () => {
@@ -370,9 +394,10 @@ function highlighted() {
   const away = can[from] ? '' : ' · ' + new URL(site('', from)).hostname.replace(/^(www|translate)\./, '') + ' ↗';
   pick.replaceChildren(button('', (from === 'zh' ? '译成英文 · To English' : 'To Chinese · 译成中文') + away, async () => {
     if (!can[from]) { open(site(text, from), '_blank', 'noopener,noreferrer'); pick.hidden = true; return; }
-    pick.replaceChildren(el('p', '', t('Translating…')));
-    try { const out = await translate(text, from); pick.replaceChildren(el('p', '', out), el('small', '', t('Translated on your device'))); }
-    catch { pick.replaceChildren(el('p', '', t('Translation did not work.'))); }
+    const wait = el('p');
+    wait.append(...waiting(text, from)); pick.replaceChildren(wait);
+    try { const out = await translate(text, from); worked(from, true); pick.replaceChildren(el('p', '', out), el('small', '', t('Translated on your device'))); }
+    catch { worked(from, false); pick.replaceChildren(el('p', '', BROKEN())); }
     place(box);
   }));
   place(box);
@@ -390,13 +415,15 @@ log.addEventListener('scroll', () => { pick.hidden = true; }, { passive: true })
 $('tr').onclick = async () => {
   const text = draft.value.trim(), from = languageOf(text);
   if (!from || !can[from]) return;
-  say(t('Translating…'));
+  adding = from; say(waitText(from));
   try {
     const both = text + '\n' + await translate(text, from);
+    worked(from, true);
     if (draft.value.trim() !== text) return say();   // written on meanwhile
     if (!validPost(both)) return say(zh ? '加上译文后太长了。' : 'Too long with the translation added.', true);
     draft.value = both; draft.oninput(); say();
-  } catch { say(t('Translation did not work.'), true); }
+  } catch { worked(from, false); say(BROKEN(), true); }
+  finally { adding = ''; }
 };
 
 // the page's own words, for a Chinese browser
@@ -467,7 +494,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=a3a8b961').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=ca16e453').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.
@@ -561,7 +588,8 @@ function row(post, previous) {
     bubble.append(preview(at, e));
   }
   const translated = shownIn.get(at);
-  if (translated) { const tp = el('p', 'translated', translated); tp.lang = other(languageOf(text) || 'zh') === 'zh' ? 'zh-CN' : 'en'; bubble.append(tp); }
+  if (translated === WAIT) { const tp = el('p', 'translated'); tp.append(...waiting(text, languageOf(text))); bubble.append(tp); }
+  else if (translated) { const tp = el('p', 'translated', translated); tp.lang = other(languageOf(text) || 'zh') === 'zh' ? 'zh-CN' : 'en'; bubble.append(tp); }
   content.append(bubble);
   const link = translation(post);
   if (link) content.append(link);

@@ -6,7 +6,7 @@ import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f
 import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=762f416a';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=dc44852d';
 import { NAMES, shopHref } from '/chat/text.js?cb=d9901350';
-import { t } from '/chat/lang.js?cb=3976f1ab';
+import { t } from '/chat/lang.js?cb=5492a089';
 
 const API = 'https://api.tacit.finance';
 const COLLECTIONS = { zombi: ZOMBI, zorgz: ZORGZ, milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, normies: NORMIES };

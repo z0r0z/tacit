@@ -35,11 +35,15 @@ export async function onDevice(from) {
   try { const a = await globalThis.Translator?.availability(pair(from)); return a && a !== 'unavailable' ? (a === 'available' ? 'available' : 'downloadable') : ''; } catch { return ''; }
 }
 const made = new Map(), done = new Map();
+let told = () => {};
+// how much of a language pack has arrived, 0 to 1: the first one takes minutes
+export const onProgress = (fn) => { told = fn; };
 // from a press the first time, as the browser asks
 export async function translate(text, from) {
   const key = from + '\n' + text;
   if (done.has(key)) return done.get(key);
-  if (!made.has(from)) made.set(from, globalThis.Translator.create(pair(from)).catch((e) => { made.delete(from); throw e; }));
+  const monitor = (m) => m.addEventListener('downloadprogress', (e) => told(from, e.loaded));
+  if (!made.has(from)) made.set(from, globalThis.Translator.create({ ...pair(from), monitor }).catch((e) => { made.delete(from); throw e; }));
   const translator = await made.get(from), lines = [];
   for (const line of text.split('\n')) lines.push(line.trim() ? await translator.translate(line) : '');
   const out = lines.join('\n');
