@@ -3,13 +3,15 @@
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
-  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, planStar, STAR_MOST } from '/shop/vault-core.js?cb=abf1d77e';
+  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=4ab71553';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
 const FRESH = 12e3, WAIT = 1800, ROOM = 60, FEW = 12;      // how old a reading may be (ms), how long a sent call stands (s), how many tiles are drawn at a time, and how many of the vault's beside another task
 const FAR = 0.05, ASK = 0.15;                             // the part of its worth a trade may lose to the fee and the price before it is coloured, and asked about
 const GAS = 2n * 10n ** 15n;                              // what "all my ETH" leaves for the network fee
+const BLOCK = '0x42cbb15c', LOOK = 14400n;                // the block a reading was made at; how many blocks of a pool's trades are read one by one (two days)
+const EASE = 5;                                           // the price is held through a quiet stretch, and curves to a trade over the last five points of 120
 const DAY = 86400, RANGES = [['1D', 1], ['1W', 7], ['1M', 30], ['6W', 42]], ORANGE = '#f7931a';       // (a pool keeps six weeks of its trades)
 const VISITOR = { shares: 0n, tac: 10n ** 30n, eth: 10n ** 30n, lp: 0n, allow: {}, nfts: {} };        // no wallet yet: everything is priced, and nothing is short
 
@@ -21,7 +23,7 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=5aade8c9').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=9f2f535b').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   const starry = () => V.mode === 'buy' && V.star && !!V.terms[V.pay];
   function starRead() {
     if (asking || V.mode !== 'buy' || !V.S?.pool) return;
@@ -78,11 +80,28 @@ export function makeVault(kind, K, D) {
   }
   // The trades the pool itself has on record, read again when it has traded. Anyone can write one bar of it with a trade of dust, so it is only drawn: no price here is taken from it.
   async function readTape(p) {
-    const sig = `${p.address}:${p.r0}:${p.r1}`; if (sig === V.tapeSig) return;
-    const [[T, chart], words] = await Promise.all([lib(), many([300, 14400].map((x) => ({ to: p.address, data: tapeData(x) })))]);
-    if (words.some((x) => !x)) return;
-    const [fine, coarse] = words.map((x, i) => T.decodeTape(wordsIn(x), [300, 14400][i]).map((b) => (p.first ? b : T.invert(b))));
-    V.tape = { fine, coarse }; V.lib = { ...T, ...chart }; V.tapeSig = sig; V.chart ||= chart.mountChart(q('.vt-chart'), (at) => { V.hover = at?.b || null; put(q('.vt-tick'), ticker()); });
+    if (V.tapeSig === `${p.address}:${p.r0}:${p.r1}`) return;
+    const [[T, chart], got] = await Promise.all([lib(), many([...[300, 14400].map((x) => ({ to: p.address, data: tapeData(x) })), ...poolCalls(p.address).slice(0, 2), { to: MULTICALL3, data: BLOCK }])]), [r0, r1] = [num(got[2]), num(got[3])];
+    if (got.slice(0, 4).some((x) => !x)) return;
+    const [fine, old] = got.slice(0, 2).map((x, i) => T.decodeTape(wordsIn(x), [300, 14400][i]).map((b) => (p.first ? b : T.invert(b))));
+    // (the pool adds a five-minute bar to its four-hour ones when the next begins: the newest is not among them yet)
+    const tape = { fine, coarse: T.rollup([...old, ...fine.slice(-1)], 14400) }, head = { r0, r1, fee: p.fee, block: num(got[4]) };
+    // Signed by the reserves read with it: from a node a block behind it does not match, and is read again.
+    const use = (x) => { V.tape = x; V.chartSig = ''; V.lib = { ...T, ...chart }; V.tapeSig = `${p.address}:${r0}:${r1}`; V.chart ||= chart.mountChart(q('.vt-chart'), (at) => { V.hover = at?.b || null; put(q('.vt-tick'), ticker()); }); };
+    const exact = readTrades(p, head, tape, T).catch(() => null);
+    if (V.tape) use((await exact) || tape);
+    else { use(tape); exact.then((x) => { if (x && V.tape === tape) { use(x); D.redraw(); } }); }      // (the first drawing does not wait for them)
+  }
+  // The last two days, from the pool's own events: the price each trade left, where the record has the average it was made at. Asked for once, then only what is new. Null when they and the record do not agree.
+  async function readTrades(p, head, tape, T) {
+    if (!p.plain || !head.block || !tape.fine.length) return null;
+    const had = V.logs?.pool === p.address && V.logs.to <= head.block ? V.logs : null, from = had ? had.to + 1n : head.block - LOOK, ask = (x) => '0x' + x.toString(16);
+    const news = from > head.block ? [] : await rpc('eth_getLogs', [{ address: p.address, topics: [SWAPPED], fromBlock: ask(from), toBlock: ask(head.block) }]), all = [...(had?.all || []), ...news], trades = tradesOf(all, head, p.first), last = tape.fine.at(-1);
+    if (!trades?.length || Math.abs(trades.at(-1).paid / last.close - 1) > 0.001) return null;
+    V.logs = { pool: p.address, to: head.block, all };
+    const start = Math.ceil((had?.start ?? Date.now() / 1000 - Number(LOOK) * 12) / 14400) * 14400, young = tape.coarse[0].n > 0 && tape.coarse.reduce((n, b) => n + b.n, 0) === trades.length, cut = young ? 0 : start; V.logs.start = start;
+    const join = (bars, period) => [...bars.filter((b) => b.t < cut), ...T.rollup(trades.filter((x) => x.t >= cut), period)];
+    return { fine: join(tape.fine, 300), coarse: join(tape.coarse, 14400) };
   }
   // `force`: a reading begun now, not one already under way. What a node does not answer leaves the page as it was, and is asked again.
   async function read(force = false) {
@@ -279,7 +298,7 @@ export function makeVault(kind, K, D) {
     const from = before === null ? Math.max(start, bars[0]?.t ?? now) : start, step = Math.max(1, (Math.max(now, from + 600) - from) / 119);
     out.push(...linePoints(bars, from, Math.max(now, from + 600), before, spot));
     const seen = out.map((b) => b.close), box = q('.vt-chart'); box.classList.toggle('at-hi', Math.max(...seen) <= spot * 1.001); box.classList.toggle('at-lo', Math.min(...seen) >= spot * 0.999); box.style.setProperty('--tag', `${fmt(spot).length * 6 + 11}px`);      // (the highest or lowest that is also the price now is said once)
-    V.chart.update({ series: [{ id: 'price', name: name.symbol, color: ORANGE, kind: 'line', area: true, smooth: true, bars: out.filter((b, i) => !i || i === out.length - 1 || b.n > 0), fmt, tickFmt: (step) => { const d = (String(+step.toPrecision(2)).split('.')[1] || '').length; return (v) => v.toFixed(d); } }], tags: [{ y: spot, label: fmt(spot), color: ORANGE }], period: step, minSpan: 0.04, readout: true, label: `The price of 1 ${name.symbol} in TAC`, empty: 'No trades yet.' });
+    V.chart.update({ series: [{ id: 'price', name: name.symbol, color: ORANGE, kind: 'line', area: true, smooth: true, bars: out.filter((b, i) => !i || i === out.length - 1 || b.n > 0 || (out[i + EASE]?.n > 0 && !out.slice(i + 1, i + EASE).some((x) => x.n > 0))), fmt, tickFmt: (step) => { const d = (String(+step.toPrecision(2)).split('.')[1] || '').length; return (v) => v.toFixed(d); } }], tags: [{ y: spot, label: fmt(spot), color: ORANGE }], period: step, minSpan: 0.04, readout: true, label: `The price of 1 ${name.symbol} in TAC`, empty: 'No trades yet.' });
   }
   const address = (label, key, a) => { const did = V.copied === key; return `<span>${label} <a href="https://etherscan.io/address/${a}" target="_blank" rel="noopener noreferrer" title="${a}">${a.slice(0, 6)}…${a.slice(-4)}</a><button type="button" class="vt-cp" id="vt-copy-${key}" data-vt-copy="${a}" data-v="${key}" aria-label="${did ? 'Copied' : `Copy the ${key}’s address`}" title="${did ? 'Copied' : 'Copy the address'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${did ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 9h11v11H9zM5 15V4h11'}"/></svg></button></span>`; };
   // the low, the high and the trades of the range on show, the price now among the prices

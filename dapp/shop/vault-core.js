@@ -376,6 +376,20 @@ export function planOpen(S, me, { ids, price, deadline, name = VAULTS.habit }) {
 }
 
 // ── the chart ──
+// A pool's trades as the price each one left behind, oldest first. An event says what went in and what came out, so its price is the average the trade was made at, the fee inside: by that a small
+// buy after a big sale reads as one more drop. In a full-range pool the average, the fee taken off, is halfway (by ratio) between the price before and the one after, so each trade's own is had
+// from the price now, newest first; adding and leaving move no price. `head`: { r0, r1, fee } of the pool, read at the last block the events go to; `first`: the shares are its token0.
+export const SWAPPED = '0x2a9237ff5aa599ef4c5ee4b1142b53429d5755e2685fe6288b2e3320202115f5';
+export function tradesOf(logs, head, first) {
+  const keep = 1 - Number(head.fee) / 1e6, out = []; let after = Number(first ? head.r1 : head.r0) / Number(first ? head.r0 : head.r1);
+  const list = logs.map((l) => ({ block: Number(l.blockNumber), i: Number(l.logIndex), t: Number(l.blockTimestamp), buy: same('0x' + l.topics[1].slice(26), TAC), got: Number(word(l.data, 0)), gave: Number(word(l.data, 1)) })).sort((x, y) => y.block - x.block || y.i - x.i);
+  for (const { t, buy, got, gave } of list) {
+    if (!(t > 0 && got > 0 && gave > 0)) return null;
+    const paid = buy ? got / gave : gave / got, mid = buy ? paid * keep : paid / keep, was = (mid * mid) / after, open = buy ? Math.min(was, after) : Math.max(was, after);      // (a trade of dust pays a rounded-up fee: a buy never lowers the price, nor a sale raises it)
+    out.unshift({ t, open, close: after, low: Math.min(open, after), high: Math.max(open, after), vol: (buy ? gave : got) / 1e18, n: 1, paid }); after = open;
+  }
+  return out;
+}
 // The price from `from` to `now` as `n` evenly spaced points, each the last trade's price by then: a pool with a few trades draws across the whole width, not as two dots in the middle.
 // With no price before `from` (`before` null) the line starts at the first trade's opening price. A trade's volume and count sit on the point that first shows it; the last point is the price now.
 export function linePoints(bars, from, now, before, spot, n = 120) {

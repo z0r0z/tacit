@@ -203,6 +203,20 @@ test('the chart fills its width: each point is the last trade by then, and the l
   assert.deepEqual(V.linePoints([], 1000, 1600, null, 3.6), []);
 });
 
+test('a trade’s own price is had from what it paid: the price each left, back from the price now', () => {
+  const fee = 10000n, h = (n) => '0x' + BigInt(n).toString(16), pad = (n) => BigInt(n).toString(16).padStart(64, '0');
+  for (const first of [true, false]) {
+    let s = 100n * E, t = 400n * E, block = 7; const logs = [], left = [];
+    for (const [buy, amount] of [[false, 7n * E], [true, 2n * E], [true, 30n * E], [false, E / 100n]]) {
+      const net = (amount * (1000000n - fee)) / 1000000n, out = buy ? (s * net) / (t + net) : (t * net) / (s + net); if (buy) { t += net; s -= out; } else { s += net; t -= out; }
+      logs.unshift({ blockNumber: h(++block), logIndex: '0x0', blockTimestamp: h(1000 + block), topics: [V.SWAPPED, '0x' + pad(buy ? V.TAC : 5)], data: '0x' + pad(amount) + pad(out) }); left.push([buy, Number(t) / Number(s)]);
+    }
+    const got = V.tradesOf(logs, { r0: first ? s : t, r1: first ? t : s, fee }, first); assert.equal(got.length, 4);
+    got.forEach((x, i) => { assert.ok(Math.abs(x.close / left[i][1] - 1) < 0.001, `${x.close} for ${left[i][1]}`); assert.equal(x.close > x.open, left[i][0], 'a buy raises it, a sale lowers it'); });
+  }
+  assert.deepEqual(V.tradesOf([], { r0: E, r1: E, fee }, true), []);
+});
+
 test('a signature stands in for a token approval: the call that takes it asks for exactly what the approval would have', () => {
   const sig = { v: 27, r: '0x' + '11'.repeat(32), s: '0x' + '22'.repeat(32) }, o = { slip: 10, deadline: 7n };
   const S = live.done.find((x) => x.plan === 'planRemove').S, me = { ...rich, lp: S.pool.supply / 3n, allow: {} };

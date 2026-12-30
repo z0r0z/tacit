@@ -18,18 +18,19 @@ const up4 = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n, deep = (x)
 
 // The chain: the vault, its pools, the TAC/ETH pool, who holds each nun, and one wallet's balances and permissions. What it does not know reverts.
 function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 105, 106, 107, 108], pools = [deep(base.pool)], supply = base.vault.supply, count = base.vault.held } = {}) {
-  const chain = { vault: { supply, held: count }, pools, te: deep(base.te), holder: new Map([...held.map((i) => [i, VAULT]), ...mine.map((i) => [i, ME])]), bal: { [lower(VAULT)]: 0n, [lower(V.TAC)]: 5000n * E }, eth: 5n * E, lp: {}, allow: {}, all: {}, down: false, refuse: null, asked: [], route: [0n, 0n], saved: 0n, trades: null };
+  const chain = { vault: { supply, held: count }, pools, te: deep(base.te), holder: new Map([...held.map((i) => [i, VAULT]), ...mine.map((i) => [i, ME])]), bal: { [lower(VAULT)]: 0n, [lower(V.TAC)]: 5000n * E }, eth: 5n * E, lp: {}, allow: {}, all: {}, down: false, refuse: null, asked: [], route: [0n, 0n], saved: 0n, trades: null, logs: null, block: 30000000 };
   chain.S = () => ({ nft: HABIT, vault: { address: VAULT, ...chain.vault }, pool: V.pickPool(chain.pools), te: chain.te });
   chain.me = () => { const p = chain.S().pool?.address, a = (t, s) => chain.allow[lower(t) + lower(s)] || 0n; return { address: ME, shares: chain.bal[lower(VAULT)], tac: chain.bal[lower(V.TAC)], eth: chain.eth, lp: (p && chain.lp[lower(p)]) || 0n, allow: { sharesSeeder: a(VAULT, V.SEEDER), sharesPool: p ? a(VAULT, p) : 0n, tacSeeder: a(V.TAC, V.SEEDER), lpSeeder: p ? a(p, V.SEEDER) : 0n }, nfts: { vault: !!chain.all[lower(VAULT)], seeder: !!chain.all[lower(V.SEEDER)] } }; };
   const is = (d, like) => sel(d) === sel(like), addr = (d, i) => '0x' + d.slice(10 + 64 * i + 24, 10 + 64 * (i + 1));
   function read(to, d) {
     const t = lower(to), p = [...chain.pools, { ...chain.te, address: V.TAC_ETH }].find((x) => lower(x.address) === t), Z = V.ETH;
     if (p) { const i = V.poolCalls(Z).findIndex((c) => is(d, c.data)); if (i >= 0) return w32([p.r0, p.r1, p.supply, p.fee, p.lo, p.hi, 0n, p.plain === false ? 1n : 0n][i]); if (is(d, V.balanceData(Z))) return w32(lower(addr(d, 0)) === ME ? chain.lp[t] || 0n : 0n);
-      if (is(d, V.tapeData(300)) && chain.trades) { const T = Number(words(d)[0]), l = [0n, ...chain.trades.filter((x) => T > 300 || x.ago < 76800).map((x) => bar(T, x))]; return w32(32) + w32(l.length) + l.map(w32).join(''); } }
+      if (is(d, V.tapeData(300)) && chain.trades) { const T = Number(words(d)[0]), l = [0n, ...chain.trades.filter((x, i, l) => (T > 300 ? i < l.length - 1 : x.ago < 76800)).map((x) => bar(T, x))]; return w32(32) + w32(l.length) + l.map(w32).join(''); } }
     if (t === lower(VAULT)) { if (is(d, V.vaultCalls(Z)[0].data)) return w32(chain.vault.supply); if (is(d, V.vaultCalls(Z)[1].data)) return w32(chain.vault.held); if (is(d, V.balanceData(Z)) && lower(addr(d, 0)) === lower(V.LISTER)) return w32(chain.saved); }
     if (t === lower(V.POOLS) && is(d, V.pairData(Z, Z))) { const l = chain.pools.filter((x) => !x.unlisted); return w32(32) + w32(l.length) + l.map((x) => w32(x.address)).join(''); }
     if (t === lower(V.LISTER) && is(d, V.routeData(Z))) return chain.route.map(w32).join('');
     if (t === lower(MULTICALL3) && is(d, V.ethBalanceData(Z))) return w32(chain.eth);
+    if (t === lower(MULTICALL3) && d === '0x42cbb15c') return w32(chain.block);
     if (is(d, V.ownerData(1n)) && t === lower(HABIT)) return w32(chain.holder.get(Number(words(d)[0])) || OTHER);
     if (is(d, V.allowedAllData(Z, Z))) return w32(t === lower(HABIT) && chain.all[lower(addr(d, 1))] ? 1 : 0);
     if (is(d, V.balanceData(Z))) return t === lower(HABIT) ? w32([...chain.holder.values()].filter((x) => lower(x) === lower(addr(d, 0))).length) : w32(lower(addr(d, 0)) === ME ? chain.bal[t] || 0n : 0n);
@@ -48,7 +49,7 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
     if (method === 'eth_getBalance') return hex(chain.eth);
     if (method === 'eth_getCode') return '0x';
     if (method === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: p, blockNumber: hex(CARDS_V2_FROM_BLOCK + 1000), logs: [] };
-    if (method === 'eth_getLogs') return [];
+    if (method === 'eth_getLogs') return p.topics?.[0] === V.SWAPPED ? (chain.logs || []).filter((l) => BigInt(l.blockNumber) >= BigInt(p.fromBlock) && BigInt(l.blockNumber) <= BigInt(p.toBlock)) : [];
     if (method === 'eth_call' && p.from && [V.SEEDER, V.ZROUTER, VAULT, ...chain.pools.map((x) => x.address)].some((x) => lower(x) === lower(p.to)) && p.data.length > 200) { chain.asked.push(p); if (chain.refuse) throw Object.assign(new Error('execution reverted'), { code: 3, data: chain.refuse }); return '0x'; }     // what is about to be sent, tried first
     if (method === 'eth_call' && lower(p.to) === lower(MULTICALL3) && !is(p.data, V.ethBalanceData(V.ETH))) return batch(p.data);
     if (method === 'eth_call' && is(p.data || '0x', V.noncesData(V.ETH))) return '0x' + w32(0);
@@ -148,6 +149,14 @@ const checks = {
     const line = () => p.page.evaluate(() => document.querySelector('.vt-chart svg polyline.line').getAttribute('points')), week = await line(); await p.press('range-1'); await pressed(p, 'range-1'); assert.notEqual(await line(), week);
     await p.page.locator('.vt-chart svg').scrollIntoViewIfNeeded(); const box = await p.page.locator('.vt-chart svg').boundingBox(), seen = new Set(); for (let i = 1; i < 250; i++) { await p.page.mouse.move(box.x + (box.width * i) / 250, box.y + box.height / 2); const t = (await p.txt('.vt-tick')).match(/^1 vHABIT ([\d.]+) TAC.*?(?:, (\d+) trades?)?(?: 1D.*)?$/); if (t) seen.add(t[1]).add(t[2] && `${t[1]} ${t[2]}`); }
     for (const x of ['80', '90', '90 1', '95', '95 2']) assert.ok(seen.has(x), `${x} under the pointer: ${[...seen]}`); await p.page.mouse.move(2, 2); await p.is('past day', '.vt-tick'); await p.close();
+    // the record has the average a trade was made at; the chart has the price it left: after a big sale a small buy is a rise, and it shows by itself soon after it is made
+    const g = makeChain(), k = g.pools[0], sh = () => (k.first ? 'r0' : 'r1'), q0 = () => (k.first ? 'r1' : 'r0'), px = () => Number(V.priceOf(k)) / 1e18, said = []; g.trades = []; g.logs = [];
+    const deal = (buy, part, ago) => { const inn = k[buy ? q0() : sh()] / part, net = (inn * (1000000n - k.fee)) / 1000000n, a = buy ? q0() : sh(), b = buy ? sh() : q0(), out = (k[b] * net) / (k[a] + net), was = px(); k[a] += net; k[b] -= out; g.block++;
+      g.trades.push({ ago, tac: buy ? Number(inn) / Number(out) : Number(out) / Number(inn) }); g.logs.push({ blockNumber: hex(g.block), logIndex: '0x1', blockTimestamp: hex(Math.floor(Date.now() / 1000 - ago)), topics: [V.SWAPPED, '0x' + w32(buy ? V.TAC : VAULT)], data: '0x' + w32(inn) + w32(out) }); said.push([was, px()]); };
+    deal(false, 10n, 9 * H); deal(true, 200n, 5 * H); const u = await open(g, { connected: false }), ends = () => u.page.evaluate(() => { const l = document.querySelector('.vt-chart svg polyline.line').getAttribute('points').split(' ').map((x) => Number(x.split(',')[1])); return { low: Math.max(...l), last: l.at(-1), n: l.length }; });
+    assert.ok(g.trades[1].tac < g.trades[0].tac && said[1][1] > said[0][1], 'the buy reads lower than the sale on record, and raised the price');
+    await u.page.waitForFunction((v) => Math.abs(Number(/low ([\d.]+)/.exec(document.querySelector('.vt-stats')?.textContent || '')?.[1]) / v - 1) < 0.002, said[0][1], { timeout: 15000 }); const e = await ends(); assert.ok(e.last < e.low - 1, `the line ends above its lowest: ${JSON.stringify(e)}`);
+    deal(true, 20n, 1); await u.page.waitForFunction(() => /3 trades/.test(document.querySelector('.vt-stats')?.textContent || ''), null, { timeout: 25000 }); const e2 = await ends(); assert.ok(e2.low - e2.last > e.low - e.last, `a new buy lifts the end of the line: ${JSON.stringify([e, e2])}`); await u.close();
     // a pool opened an hour ago has one range, and no day to compare with; one whose record cannot be read has a price, and no chart
     const d = makeChain(); d.trades = [{ ago: H, tac: 90 }]; const q = await open(d, { connected: false }); await q.page.waitForSelector('.vt-chart svg polyline.line'); assert.equal(await q.page.locator('.vt-tick .seg').count(), 0); assert.doesNotMatch(await q.txt('.vt-tick'), /past day/); await q.close();
     const f = makeChain(), r = await open(f, { connected: false }); await r.is('TAC', '.vt-tick'); await r.is('In the vault'); assert.equal(await r.page.locator('.vt-chart svg').count(), 0); await r.close();
