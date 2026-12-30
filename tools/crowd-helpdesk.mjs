@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const url = 'https://tacit-helpdesk.onrender.com/helpdesk/credits';
 // Detect accidental cache corruption. Trust still comes from the main-branch workflow.
 const digest = (saved, row) => createHash('sha256').update(JSON.stringify([url, saved, row])).digest('hex');
-const retryable = new Set([408, 429, 500, 502, 503, 504]);
+const retryable = new Set([408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 const valid = (row, day) => row?.day === day && typeof row.over === 'boolean'
   && Array.isArray(row.miners) && row.miners.every(m => typeof m?.miner === 'string'
     && /^0x[0-9a-f]{40}$/i.test(m.miner) && Number.isFinite(m.points) && m.points > 0)

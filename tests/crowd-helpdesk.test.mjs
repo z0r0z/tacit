@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -36,6 +37,16 @@ test('transient failures retry the same day with bounded jitter, then count once
   assert.deepEqual(r.delays, [2500, 4500, 8500, 16500, 200]);
   assert.deepEqual(r.calls.slice(0, 5), Array(5).fill(now));
   assert.equal(r.calls.length, 17);
+});
+test('Cloudflare 520–524 recover on retry and stop after five failures', async () => {
+  for (const code of [520, 521, 522, 523, 524]) {
+    const r = replay((d, i) => i === 1 ? fail(code) : ok(row(d, d === now ? 7 : 0)));
+    assert.deepEqual(await r.run(), new Map([[miner, 7]]));
+    assert.deepEqual(r.calls.slice(0, 2), [now, now]);
+    const outage = replay(() => fail(code));
+    await assert.rejects(outage.run, new RegExp('day=21000.*5 attempt.*HTTP ' + code));
+    assert.equal(outage.calls.length, 5);
+  }
 });
 test('helpdesk 400 is not a retention boundary, permanent errors stop immediately', async () => {
   for (const code of [400, 401, 403, 404]) {
@@ -76,11 +87,23 @@ test('an unusable cache cannot suppress a live failure', async t => {
   const dir = cache(t), file = join(dir, '20999.json');
   await replay(d => ok(row(d, d === now - 1 ? 1 : 0)), dir).run();
   const hit = JSON.parse(readFileSync(file));
-  for (const entry of ['{', ...[{ row: row(now - 1, 99) }, { source: 'other' }, { saved: now + 1 }, { saved: now - 2 },
-    { row: row(now - 2, 1) }, { row: row(now - 1) }, { row: { ...hit.row, over: false } }]
-    .map(change => JSON.stringify({ ...hit, ...change }))]) {
+  // Recompute the checksum for each invalid field so a digest mismatch cannot hide a missing guard.
+  const changed = fields => {
+    const c = { ...hit, ...fields };
+    c.digest = createHash('sha256').update(JSON.stringify([hit.source, c.saved, c.row])).digest('hex');
+    return JSON.stringify(c);
+  };
+  for (const entry of [
+    '{', JSON.stringify({ ...hit, row: row(now - 1, 99) }), // plausible points with the old digest
+    changed({ source: 'other' }), changed({ saved: now + 1 }), changed({ saved: now - 1 }),
+    changed({ saved: now - 0.5 }), changed({ row: row(now - 2, 1) }), changed({ row: row(now - 1) }),
+    changed({ row: { ...hit.row, over: false } }), changed({ row: row(now - 1, -1) }),
+  ]) {
     writeFileSync(file, entry);
-    await assert.rejects(replay(d => d === now ? ok(row(d)) : fail(502), dir).run, /502/);
+    // Only yesterday is unavailable. A bad hit must never pass by failing on a later day.
+    const r = replay(d => d === now - 1 ? fail(502) : ok(row(d)), dir);
+    await assert.rejects(r.run, /day=20999.*HTTP 502/);
+    assert.deepEqual(r.calls, [now, ...Array(5).fill(now - 1)]);
   }
 });
 test('expired records are refreshed and cache I/O failure only costs a read', async t => {
