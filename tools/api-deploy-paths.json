@@ -53,6 +53,8 @@
       "dapp/sp1-stdin.js",
       "dapp/splitter/abi.js",
       "dapp/stats/read.js",
+      "dapp/swap/aggregate.js",
+      "dapp/swap/route.js",
       "dapp/swap/solvers.js",
       "dapp/take-presig.js",
       "dapp/trade/batch.js",
