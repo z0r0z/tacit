@@ -287,6 +287,19 @@ const checks = {
     const w = await open(makeChain(), { early: async (page) => page.evaluate(() => { window.__tacitV2 = { moveFetch: async () => ({ ok: true, status: 200, json: async () => ({ relay: '0x' + '5e'.repeat(20), bounty: String(10n ** 15n), ready: true }) }), routeFetch: async () => ({ ok: false, status: 503 }) }; }) });
     await w.page.waitForSelector('#vt-star'); await w.page.check('#vt-star'); await w.page.waitForSelector('#vt-to'); assert.equal(await w.page.inputValue('#vt-to'), ''); await w.press('all-to'); assert.match(await w.page.inputValue('#vt-to'), /^0x[0-9a-f]{40}$/i); await w.close();
   },
+  async 'a connected wallet can buy the token through Starfish: all the fees are shown, and it goes to another address than its own'() {
+    const early = async (page) => page.evaluate(() => { window.__tacitV2 = { moveFetch: async (url) => ({ ok: true, status: 200, json: async () => (/swap-quote-buy-[12]$/.test(url) ? { relay: '0x' + '5e'.repeat(20), bounty: String(10n ** 15n), ready: true } : {}) }), routeFetch: async () => ({ ok: true, status: 200, json: async () => ({ assets: [{ asset: 1, fee: '300000', depositFee: '100000' }, { asset: 2, fee: '350000000', depositFee: '50000000' }] }) }) }; });
+    const c = makeChain(), p = await open(c, { early, plain: true }); await p.page.waitForSelector('#vt-star'); await p.page.check('#vt-star'); await p.page.waitForSelector('#vt-src-wallet');
+    assert.equal(await p.page.getAttribute('#vt-src-wallet', 'aria-pressed'), 'true', 'the wallet that is connected pays'); assert.equal(await p.page.locator('#vt-all-to').count(), 0, 'its own address is not offered');
+    await p.type('amount', '0.004'); await p.is('less than the fees', '.vt-end'); assert.equal(await p.off(), true);
+    await p.type('amount', '0.06'); await p.is('Buy privately', '#vt-go'); await p.is('0.005 ETH', '.vt-end'); assert.equal(await p.off(), true, 'no address yet');
+    await p.type('to', ME); await p.is('hides nothing', '.vt-end'); assert.equal(await p.off(), true);
+    await p.type('to', '0x' + 'b7'.repeat(20)); assert.equal(await p.off(), false); assert.equal(p.sent.length, 0);
+    await p.press('src-balance'); await p.is('Buy from Starfish', '#vt-go'); await p.close();
+    // one that is on its way is shown again when the page is opened
+    const row = { id: 'h1', owner: lower(ME), stage: 'waiting', from: 1, amount: String(6n * E / 100n), to: '0x' + 'b7'.repeat(20), out: { token: V.VAULTS?.habit?.vault || '0x00000000693fe15869a74b28aeea6baed5a98696', symbol: 'vHABIT', decimals: 18 }, floor: '1', at: Date.now(), depositTx: '0x' + '11'.repeat(32) };
+    const q = await open(makeChain(), { early: async (page) => { await early(page); await page.evaluate((r) => localStorage.setItem('tacit-vault-hops-habit', JSON.stringify([r])), row); } }); await q.is('Waiting for the next Starfish block', '.vt-hops'); await q.close();
+  },
   async 'short of ETH or TAC it says so before the wallet opens, and a declined request is no loss'() {
     const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;
     await p.press('pay-tac'); c.bal[lower(V.TAC)] = E; await p.go(); assert.match(await p.note(), /^You hold 1 TAC, and this takes .* Buy TAC$/); assert.equal(p.sent.length, 0); await p.close();
