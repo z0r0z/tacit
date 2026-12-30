@@ -438,7 +438,8 @@ function profile(account) {
   scan.href = 'https://etherscan.io/address/' + account; scan.target = '_blank'; scan.rel = 'noopener noreferrer';
   const who = el('h2');
   who.append(nameEl(account));
-  d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan, button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
+  d.append(face(account), who, address, el('p', 'tally', tally(account)), copy, scan);
+  if (account !== me()) d.append(button('btn', t('Mention'), () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
   if (account === me()) d.append(button('btn ghost', t('Change picture'), () => { d.close(); changePicture(); }), button('btn ghost', t(weiName(account) ? 'Change .wei name' : 'Set your .wei name'), () => { d.close(); changeName(); }), button('btn ghost', t(showMe() && savedSession(account) ? 'Shown as online · hide me' : 'Hidden from online · show me'), () => { d.close(); if (showMe() && savedSession(account)) { store.set(onlineKey(), '0'); here(true).then(refresh); } else goOnline(); }), button('btn ghost', t('End chat sign-ins'), () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
@@ -841,7 +842,8 @@ draft.onkeydown = (e) => {
     if (e.key === 'Escape') { choices = []; return drawChoices(); }
   }
   if (e.key === 'Escape' && replyTo != null) return answer(null);
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  // On a phone there is no Shift+Enter: Enter starts a new line and the arrow sends.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(hover: none) and (pointer: coarse)').matches) {
     e.preventDefault();
     draft.form.requestSubmit();
   }
