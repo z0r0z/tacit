@@ -1,0 +1,28 @@
+// The wallet, the chat key and the API use the same bytes.
+export const CHAT_LIMIT = 1000;
+export const CHAT_IMAGE_MAX = 1000000;          // bytes of one image
+export const CHAT_SESSION_MS = 7 * 86400000;    // how long one wallet signature lets this browser post
+export const CHAT_REACTIONS_MAX = 12;           // different emoji on one post
+export const CHAT_MODERATOR = '0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20'; // ross.wei
+
+const clean = (text) => !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c]/u.test(text.replaceAll('\n', ''));
+export function validPost(text, hasImage = false) {
+  if (typeof text !== 'string' || text.length > CHAT_LIMIT || text.trim() !== text) return false;
+  return (text.length > 0 || hasImage) && text.split('\n').length <= 12 && clean(text);
+}
+export const validEmoji = (e) => typeof e === 'string' && e.length <= 16 && /^\p{RGI_Emoji}$/v.test(e);
+
+// Signed once by the wallet: it lets `key` (an address whose private key stays in this browser) post for `account` until `expires`.
+export function sessionMessage({ account, key, expires }) {
+  return ['Sign in to https://tacit.finance/chat/', 'Wallet: ' + account, 'Chat key: ' + key,
+    'Expires: ' + new Date(expires).toISOString(), '', 'No transaction and no cost. The key can only post in this chat.'].join('\n');
+}
+// Signed by the chat key for each thing done. `image` is the sha256 of the picture's bytes, or ''.
+export function actionMessage({ type, account, signedAt, text = '', reply = null, image = '', id = null, emoji = '', on = false }) {
+  return 'Tacit chat action\n' + JSON.stringify([type, account, signedAt, text, reply, image, id, emoji, on]);
+}
+// action: remove (target is the post's id), block or unblock (target is a wallet). Always signed by the moderator's wallet.
+export function modMessage({ action, target, signedAt }) {
+  return ['Moderate https://tacit.finance/chat/', 'Action: ' + action, 'Target: ' + target,
+    'Signed at: ' + new Date(signedAt).toISOString()].join('\n');
+}

@@ -9,7 +9,7 @@ const DOWN = 14, UP = 4, MS = 520, EASE = 'cubic-bezier(.3, .7, .2, 1)';
 let opening = location.pathname === '/' && location.hash === '#portfolio' && !root.dataset.view;
 const plain = () => {
   if (opening && (root.dataset.view || location.hash !== '#portfolio')) opening = false;
-  return !opening && location.pathname === '/' && !root.matches('[data-page], [data-view], [data-sec]');
+  return !opening && /^\/(?:swap\/?)?$/.test(location.pathname) && !root.matches('[data-page], [data-view], [data-sec]');
 };
 const set = (top) => { if (top) root.dataset.menu = 'top'; else delete root.dataset.menu; };
 const home = bar?.querySelector('.sn > a[href="/"]'), mark = () => { if (home && home.hasAttribute('aria-current') !== plain()) { if (plain()) home.setAttribute('aria-current', 'page'); else home.removeAttribute('aria-current'); } };

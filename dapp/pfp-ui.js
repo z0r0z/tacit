@@ -7,10 +7,12 @@ import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 
 const API = 'https://api.tacit.finance';
 const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1', ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6', MILADY = '0x5af0d9827e0c53e4799bb226655a1de152a425a5';
+const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c', FACE = '0x000000effdc3c95de4385781007bb89467182050', HABIT = '0xcbd7eee922ae52f536ac0589e0f8d768975e5649', NORMIES = '0x9eb6e2025b64f340691e424b7fe7022ffde12438';
+const NAMES = { [MILADY]: 'Milady', [ZORGZ]: 'zOrg', [AEON]: 'AEON', [FACE]: 'FACE', [HABIT]: 'Bad Habit', [NORMIES]: 'Normie' };
 const lc = (s) => String(s || '').toLowerCase();
 export function cardLabel(c, id) {
   const n = BigInt(id);
-  return lc(c) === MILADY ? `Milady #${n}` : lc(c) === ZORGZ ? `zOrg #${n}` : n >= 1000000n ? `Zorgified #${n - 1000000n}` : `Zombi #${n}`;
+  return NAMES[lc(c)] ? `${NAMES[lc(c)]} #${n}` : n >= 1000000n ? `Zorgified #${n - 1000000n}` : `Zombi #${n}`;
 }
 
 // the face by the wallet chip: the chosen picture, or nothing (the chip is as it was)
@@ -45,7 +47,7 @@ export function openPicker({ W, wallet, onDone = () => {} }) {
   const account = W.account;
   if (!account) return;
   const o = overlay({ title: 'Profile picture', top: true });
-  o.body.innerHTML = '<p class="hint">Finding the Zombis and zOrgz in this wallet…</p>';
+  o.body.innerHTML = '<p class="hint">Finding the NFTs in this wallet…</p>';
   const say = (t, bad = false) => { const n = o.body.querySelector('.pfp-note'); if (n) { n.textContent = t; n.classList.toggle('bad', bad); } };
   let busy = false;
   const choose = async (pic) => {
@@ -61,11 +63,18 @@ export function openPicker({ W, wallet, onDone = () => {} }) {
   };
   (async () => {
     let cards = null, stale = false;
-    try { const j = await (await fetch(`${API}/nft/holdings?owner=${lc(account)}`, { signal: AbortSignal.timeout(15000) })).json(); stale = j?.stale === true; if (j?.ok && Array.isArray(j.cards)) cards = j.cards.filter((c) => [ZOMBI, ZORGZ, MILADY].includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 120); } catch { /* said below */ }
+    const shown = [ZOMBI, ZORGZ, MILADY, AEON, FACE, HABIT];
+    const read = async (path) => { try { return await (await fetch(`${API}${path}`, { signal: AbortSignal.timeout(15000) })).json(); } catch { return null; } };
+    const [held, normies] = await Promise.all([read(`/nft/holdings?owner=${lc(account)}`), read(`/profile/normies?owner=${lc(account)}`)]);
+    stale = held?.stale === true || !normies?.ok;
+    if (held?.ok && Array.isArray(held.cards)) {
+      cards = held.cards.filter((c) => shown.includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId)));
+      cards = [...cards, ...(normies?.ids || []).map((tokenId) => ({ collection: NORMIES, tokenId }))].slice(0, 120);
+    }
     if (o.closed) return;
     if (!cards) { o.body.innerHTML = '<p class="hint">The cards in this wallet could not be read just now. Try again in a moment.</p>'; return; }
     if (!cards.length && stale) { o.body.innerHTML = '<p class="hint">Still catching up on this wallet\'s cards, so it is too soon to say what it holds. Try again in a minute.</p>'; return; }
-    if (!cards.length) { o.body.innerHTML = '<p class="hint">This wallet holds no Zombi, Zorgified Zombi or zOrg. Hold one, and it can be your picture here and across tacit.finance.</p><p class="hint"><a href="/shop/">Browse the shop</a></p>'; return; }
+    if (!cards.length) { o.body.innerHTML = '<p class="hint">This wallet holds no NFT from the shop\'s collections. Hold one, and it can be your picture here and across tacit.finance.</p><p class="hint"><a href="/shop/">Browse the shop</a></p>'; return; }
     const chosen = pfpChoice(account);
     o.body.innerHTML = `<p class="hint">Your picture shows by your address across tacit.finance: next to your wallet, on proposals and votes, on the prover board. It is only ever a card this wallet holds. The first time, your wallet signs a free message to prove it is yours.</p>
       <div class="pfp-grid">${cards.map((c) => `<button type="button" class="pfp-opt${chosen && lc(chosen.c) === lc(c.collection) && String(chosen.id) === String(c.tokenId) ? ' on' : ''}" data-c="${esc(c.collection)}" data-id="${esc(c.tokenId)}" aria-label="${esc(cardLabel(c.collection, c.tokenId))}"><span class="pfp-art wait"></span><small>${esc(cardLabel(c.collection, c.tokenId))}</small></button>`).join('')}</div>

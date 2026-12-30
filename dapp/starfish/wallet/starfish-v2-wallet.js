@@ -3507,14 +3507,15 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
 const ANY_SLIP_BPS = 300n;
 const ANY_FEES = Object.freeze([100n, 500n, 3000n, 10000n]);
 const ANY_TO_WETH = Object.freeze({ 1: [WETH_TOKEN], 2: [WETH_TOKEN], 3: [DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN], 4: [WSTETH_TOKEN, 100n, WETH_TOKEN] });
-// TAC has no Uniswap v3 market: what it buys of ETH is read from the one TAC/ETH band of the Precision pool the app pins (two endpoints agreeing), and the ETH is
-// priced on to the token from there. The route the relay runs may be any that pays at least the floor.
+// TAC has no Uniswap v3 market: a price of it, either way against ETH, is read from the one TAC/ETH band of the Precision pool the app pins (two endpoints
+// agreeing), and the ETH side is priced on to or from the other coin on v3. The route the relay runs may be any that pays at least the floor.
 const ANY_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 const PRECISION_LENS = '0x000000bad3a2fa57ed74fa06000573ccddf6b7fb', PRECISION_TAC_POOL = '0x0155358241411db868ba714ae7c83a27087e3d6e';
 const QUOTE_BEST_SEL = '2adaa389', TOKEN_OF_SEL = 'bae667bc';
-async function tacEthQuote(wei) {
-  // quoteBest(ETH, TAC, sender, tokenIn = TAC, amount, 0, scan): → (pool, amountOut, …)
-  const none = '0x' + '00'.repeat(20), data = `0x${QUOTE_BEST_SEL}${addr(none)}${addr(ANY_TAC)}${addr(none)}${addr(ANY_TAC)}${word(wei)}${word(0)}${word(128)}`;
+const NO_ADDR = '0x' + '00'.repeat(20);
+async function tacPoolQuote(tokenIn, wei) {
+  // quoteBest(ETH, TAC, sender, tokenIn, amount, 0, scan): → (pool, amountOut, …)
+  const data = `0x${QUOTE_BEST_SEL}${addr(NO_ADDR)}${addr(ANY_TAC)}${addr(NO_ADDR)}${addr(tokenIn)}${word(wei)}${word(0)}${word(128)}`;
   const out = (x) => (typeof x === 'string' && x.length >= 130 && sameAddr(`0x${strip(x).slice(24, 64)}`, PRECISION_TAC_POOL) ? BigInt(`0x${strip(x).slice(64, 128)}`) : 0n);
   if (typeof cfg.readEach !== 'function') return out(await read(PRECISION_LENS, data).catch(() => null));
   const all = (await cfg.readEach(PRECISION_LENS, data)).map(out).filter((x) => x > 0n).sort((x, y) => (x < y ? -1 : 1));
@@ -3527,13 +3528,19 @@ const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const anyRoute = () => { const a = String(configuredContracts().liveRoute || '').toLowerCase(); return /^0x[0-9a-f]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? a : ''; };
 /// What `wei` of the withdrawn coin buys of `token` on Uniswap v3: the best of the routes through each fee tier. → bigint (the token's base units)
 async function anyOutQuote(asset, token, wei) {
+  if (Number(asset) !== 2 && sameAddr(token, ANY_TAC)) {
+    // buying TAC: the coin in ETH first (ETH is that already), then what the pool gives for it
+    const eth = Number(asset) === 1 ? BigInt(wei) : await anyOutQuote(asset, WETH_TOKEN, wei);
+    return eth > 0n ? tacPoolQuote(NO_ADDR, eth) : 0n;
+  }
   if (Number(asset) === 2) {
-    const eth = await tacEthQuote(wei);
+    const eth = await tacPoolQuote(ANY_TAC, wei);
     if (eth <= 0n || sameAddr(token, WETH_TOKEN)) return eth;
     wei = eth;
   }
   const head = ANY_TO_WETH[Number(asset)], paths = [];
   for (const f of ANY_FEES) paths.push(uniPath(...head, f, token));
+  if (head.length > 1 && sameAddr(token, WETH_TOKEN)) paths.push(uniPath(...head));   // (the way to WETH itself: what a buy of TAC is first turned into)
   if (Number(asset) === 3) for (const f of [100n, 500n]) paths.push(uniPath(DAI_TOKEN, f, token), uniPath(DAI_TOKEN, 100n, USDC_TOKEN, f, token));
   const got = await Promise.allSettled(paths.map((path) => ethOutQuote({ path }, wei)));
   return got.reduce((best, r) => (r.status === 'fulfilled' && r.value > best ? r.value : best), 0n);

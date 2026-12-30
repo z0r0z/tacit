@@ -5,7 +5,7 @@
 // giving the wallet the note it would bring and letting its waiting row go, and the block that takes the coin out by stubbing the spend and paying
 // the escrow. The Starfish node is answered with the live node's fee and state; nothing is queued on it.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/swap-hop-fork.browser.mjs
-// PAY=TAC pays with TAC instead of ETH (sold on the fork only: TAC is never sold on mainnet by a test).
+// PAY=TAC pays with TAC instead of ETH (sold on the fork only: TAC is never sold on mainnet by a test). OUT=TAC receives TAC instead of USDC (ETH paid).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -161,6 +161,8 @@ async function until(what, fn, timeout = 240_000, page = null) {
 }
 const shot = async (page, name) => { if (SHOTS) await page.locator('#hx-swap').screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', TO = '0x90f79bf6eb2c4f870365e785982e1f101e93b906';
+const OUT = process.env.OUT === 'TAC' ? { sym: 'TAC', at: TAC, unit: 1e18 } : { sym: 'USDC', at: USDC, unit: 1e6 };
+assert.ok(PAY.sym !== OUT.sym, 'a coin is not swapped for itself');
 // the deposit's block, played: the wallet holds the note the deposit would bring, and its waiting row is let go
 async function playLanding(page, shares) {
   await page.evaluate(async ({ url, shares }) => {
@@ -199,6 +201,22 @@ try {
   if (PAY.id === 2) { await setTac(USER, 2n * PAY.wei); assert.equal(await erc(TAC, USER), 2n * PAY.wei, 'TAC balance slot'); }
   browser = await chromium.launch({ channel: 'chrome' });
   const ctx = await context({ phone: process.env.PHONE === '1' });
+  // a link can open the card with "Swap privately" on; the address bar (what the copy button gives) carries it, and drops it when it is switched off
+  {
+    const linked = await context({ phone: process.env.PHONE === '1' });   // (its own storage: what a link opened is remembered)
+    const link = await open(linked, '/swap?private=swap&from=DAI&to=USDC&amt=100');
+    await until('the link turns it on', async () => (await link.locator('#hop-on').getAttribute('aria-checked').catch(() => null)) === 'true', 180_000, link);
+    await until('and keeps it in the address', async () => /private=swap/.test(link.url()) && /from=DAI/.test(link.url()), 60_000, link);
+    await link.click('#hop-on');
+    await until('off, and out of the address', async () => !/private=/.test(link.url()), 60_000, link);
+    await link.close();
+    const other = await open(linked, '/swap?private=swap&from=USDC&to=ETH');
+    await until('a pair that cannot says so', async () => /This pair swaps in public/.test(await txt(other, '#hx-swap')), 180_000, other);
+    assert.equal(await other.locator('#hop-on').isVisible(), false);
+    await other.close();
+    await linked.close();
+    ok('a link opens "Swap privately", and never turns it into a public swap without saying');
+  }
   const page = await open(ctx, '/#/defi/swap');
   await page.waitForSelector('#hx-swap #amt', { timeout: 120_000 });
   await page.fill('#hx-swap #amt', PAY.amt);
@@ -221,16 +239,24 @@ try {
     await page.fill('#hx-swap #amt', PAY.amt);
     await until('the hop is offered for TAC', () => page.locator('#hop-on').isVisible(), 90_000, page);
   }
+  if (OUT.sym === 'TAC') {
+    await page.click('#hx-swap #get-coin');
+    await page.locator('#pk .pk-r', { hasText: 'TAC' }).first().click();
+    await until('the hop is offered for TAC to receive', () => page.locator('#hop-on').isVisible(), 90_000, page);
+  }
   await page.click('#hop-on');
   await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
-  await until('the terms', async () => /At least [\d,.]+ USDC/.test(await txt(page, '#hop-line')), 120_000, page);
-  assert.match(await txt(page, '#hop-line'), new RegExp(`Fees about [\\d.]+ ${PAY.sym}: [\\d.]+ to deposit, [\\d.]+ to send, [\\d.]+ to swap\\.`));
+  await until('the terms', async () => new RegExp(`At least [\\d,.]+ ${OUT.sym}`).test(await txt(page, '#hop-line')), 120_000, page);
+  assert.match(await txt(page, '#hop-fee summary'), new RegExp(`Fees about [\\d.]+ ${PAY.sym}`), 'the fees in one figure');
+  assert.equal(await page.locator('#hop-fee span').isVisible(), false, 'the parts are a press away');
+  await page.click('#hop-fee summary');
+  assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
   // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
-  assert.ok((await txt(page, '#hop-line')).includes(`At least ${await txt(page, '#hx-swap #out')} USDC`), 'To shows the private minimum');
+  assert.ok((await txt(page, '#hop-line')).includes(`At least ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private minimum');
   assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
   // another token to receive keeps the address typed: dropped, the swap would pay the depositing wallet
-  for (const sym of ['WBTC', 'USDC']) {
+  for (const sym of ['WBTC', OUT.sym]) {
     await page.click('#hx-swap #get-coin');
     await page.locator('#pk .pk-r', { hasText: sym }).first().click();
     await until(`the terms in ${sym}`, async () => new RegExp(`At least [\\d,.]+ ${sym}`).test(await txt(page, '#hop-line')), 120_000, page);
@@ -242,7 +268,7 @@ try {
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
   await page.fill('#hx-swap #amt', amt);
-  await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-line')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
+  await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-fee summary')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
   ok(`terms: ${await txt(page, '#hop-line')}`);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
@@ -282,21 +308,22 @@ try {
   // the press shows at once, and offers no second press while the wallet is being read
   await until('the press shows', async () => /Getting ready to send|Preparing the send|The relay swaps/.test(await txt(page, '#hop-rows')) && !(await page.locator('[data-hop-send]').count()), 15_000, page);   // (a quick send is already past the first of these)
   const exit = await until('the spend', async () => exits[0], 240_000, page);
-  assert.match(page.asks.slice(asked)[0], /received as USDC[\s\S]*At least [\d,.]+ USDC/, 'asked with the floor');
+  assert.match(page.asks.slice(asked)[0], new RegExp(`received as ${OUT.sym}[\\s\\S]*At least [\\d,.]+ ${OUT.sym}`), 'asked with the floor');
+  if (OUT.sym === 'TAC') assert.match(page.asks.slice(asked)[0], /the TAC pool and Uniswap quote/, 'says where the price is from');
   const sendFee = BigInt(liveFee.assets.find((a) => a.asset === PAY.id).fee);
   assert.equal(exit.value, BigInt(hop.lands) - sendFee, 'it sends its own deposit less the fee to send, and no more');
   const job = await until('the relay holds it', async () => [...relay.swaps.jobs.values()].find((j) => j.escrow === exit.escrow), 60_000, page);
   const intent = job.intent, floor = BigInt(intent.minOuts[0]);
-  assert.equal(String(intent.outTokens[0]).toLowerCase(), USDC);
+  assert.equal(String(intent.outTokens[0]).toLowerCase(), OUT.at);
   assert.equal(String(intent.to).toLowerCase(), TO, 'it pays the address typed');
-  const had = await erc(USDC, intent.to);
+  const had = await erc(OUT.at, intent.to);
   assert.equal(exit.asset, PAY.id);
   if (PAY.id === 2) await setTac(exit.escrow, intent.amount);
   else await rpc('anvil_setBalance', [exit.escrow, '0x' + BigInt(intent.amount).toString(16)]);   // the block that lands the exit, played
-  await until('done', async () => /Done\. [\d.]+ USDC went to/.test(await txt(page, '#hop-rows')), 420_000, page);
-  const got = await erc(USDC, intent.to) - had;
+  await until('done', async () => new RegExp(`Done\\. [\\d,.]+ ${OUT.sym} went to`).test(await txt(page, '#hop-rows')), 420_000, page);
+  const got = await erc(OUT.at, intent.to) - had;
   assert.ok(got >= floor, `at least the floor: ${got} vs ${floor}`);
-  ok(`sent on: ${Number(got) / 1e6} USDC to ${intent.to} (floor ${Number(floor) / 1e6})`);
+  ok(`sent on: ${Number(got) / OUT.unit} ${OUT.sym} to ${intent.to} (floor ${Number(floor) / OUT.unit})`);
   await shot(page, '4-done');
   assert.deepEqual(page.errors, []);
   console.log('PASS');

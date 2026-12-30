@@ -220,6 +220,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   }
   const nav = sidebar.querySelector('nav');
   const links = new Map();
+  // a row the header has no link for brings its own icon, the front page's for swapping (not every page carries that symbol)
+  const icons = { 'defi/swap': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4"/><path d="M20 16H5l4 4"/></svg>' };
   function add(into, key, title, bare) {
     const [area, view] = key.split('/');
     const route = sections[area]?.[2].find(([id]) => id === view);
@@ -227,7 +229,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     const original = source.querySelector(`a[href="${href}"]`);
     const name = title || route?.[1] || original.title || original.textContent.trim();
     const link = el('a', { href });
-    if (!bare) link.append(original.querySelector('svg').cloneNode(true));
+    if (!bare && original) link.append(original.querySelector('svg').cloneNode(true));
+    else if (!bare) link.insertAdjacentHTML('beforeend', icons[key]);
     link.append(el('span', { textContent: name }));
     into.append(link);
     links.set(key, { link, original, name });
@@ -246,9 +249,9 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     }
     nav.append(section);
   }
-  // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
+  // the header's own (Starfish, its last, has the tile at the foot), and Swap (z, 12-30). The pools, bridging, borrowing and paying are the front page's card (z, 12-24): no row here
   group([
-    ['/'], ['portfolio'], ['tac'],
+    ['/'], ['portfolio'], ['defi/swap'], ['tac'],
     ['rewards'], ['/shop/', null, 'NFT shop'], ['/prove/'],
   ]);
   const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
@@ -304,7 +307,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
     '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
     '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
-    '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/pq/#qday': 'Post-quantum account backup' };
+    '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/chat/': 'One public room', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
@@ -316,7 +319,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
-  const front = () => location.pathname === '/' || location.pathname === '/index.html';
+  const front = () => /^\/(?:index\.html|swap\/?)?$/.test(location.pathname);      // (/swap is the front page on its swap)
   let whole = false;
   const at = () => {
     const p = location.pathname, h = location.hash;
@@ -632,7 +635,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   function syncSidebar() {
     const section = root.dataset.sec;
     const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a[aria-current]');
-    const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    const path = location.pathname === '/' ? '/' + location.hash : /^\/swap\/?$/.test(location.pathname) ? 'defi/swap' : location.pathname;
     // a page or a section with no row here (the bridge, borrowing, the pools) is reached through More, so More is its row: the phone's bar says the same
     const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
       || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'))
@@ -655,6 +658,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
   addEventListener('hashchange', syncSidebar, { signal });
   document.addEventListener('tacit:sec', syncSidebar, { signal });
+  document.addEventListener('tacit:path', syncSidebar, { signal });      // (the front page's address turning to /swap or back)
   syncSidebar();
 
   return () => {

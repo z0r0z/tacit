@@ -84,7 +84,8 @@ try {
   await page.click('.offerhint [data-to="book"]');
   await page.waitForSelector('.offershelf .ofcard', { timeout: 15000 });
   // the ladder: listings above, offers under them, the best of each side by the gap; what each is beside the floor
-  const book = await page.evaluate(() => { const p = (sel) => [...document.querySelectorAll(sel)].map((e) => ({ price: parseFloat(e.querySelector('.p').textContent.replace(/,/g, '')), top: e.getBoundingClientRect().top })); return { asks: p('.bk-r.ask'), bids: p('.bk-r.bid'), gap: document.querySelector('.bk-gap')?.innerText.replace(/\s+/g, ' '), gapTop: document.querySelector('.bk-gap')?.getBoundingClientRect().top }; });
+  const book = await page.evaluate(() => { const p = (sel) => [...document.querySelectorAll(sel)].map((e) => ({ price: parseFloat(e.querySelector('.p').textContent.replace(/,/g, '')), top: e.getBoundingClientRect().top })); return { all: p('.bk-r:not(.h)').map((x) => x.price), sides: [p('.bk-r.ask').map((x) => x.price), p('.bk-r.bid').map((x) => x.price)], asks: p('.bk-r.ask:not(.pool)'), bids: p('.bk-r.bid:not(.pool)'), gap: document.querySelector('.bk-gap')?.innerText.replace(/\s+/g, ' '), gapTop: document.querySelector('.bk-gap')?.getBoundingClientRect().top }; });
+  ok(book.sides.every((l) => l.every((v, i) => !i || v <= l[i - 1])), `every row of a side stands by its price, the vault's among them (${book.all.join(' ')})`);
   ok(book.bids.length === 1 && book.bids[0].price === 9 && book.asks.length > 0 && book.asks.every((a, i) => !i || a.price < book.asks[i - 1].price) && book.asks.every((a) => a.top < book.gapTop) && book.bids[0].top > book.gapTop, `the ladder has the listings above and the 9 TAC offer under them (${book.asks.map((a) => a.price).join(' ')} | ${book.gap} | ${book.bids.map((b) => b.price).join(' ')})`);
   ok(await page.locator('.bk svg.dp path.bl.bid').count() === 1 && await page.locator('.bk svg.dp path.bl:not(.bid)').count() === 1, 'the depth picture draws both sides');
   const shelf = (await page.locator('.bk').innerText()).replace(/\s+/g, ' ');
@@ -95,6 +96,10 @@ try {
   ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell an NFT" button is beside the views, so selling is found without scrolling');
   // the other currency has a book of its own
   if (await page.locator('.bk [data-bk-cur="eth"]').count()) { await page.click('.bk [data-bk-cur="eth"]'); ok(/0\.005/.test(await page.locator('.bk-r.bid').first().innerText()), 'the ETH book shows the ETH offer'); await page.click('.bk [data-bk-cur="tac"]'); }
+  // a link or Back to another collection while an offer is being typed: the new collection's book, and no form left over from the old one
+  { const at = await page.evaluate(() => location.hash); await page.click('.bk [data-offer-open]'); await page.focus('#offerform [name="oprice"]'); await page.keyboard.type('5'); await page.evaluate(() => { location.hash = '#habit/book'; });
+    ok(await page.waitForFunction(() => /^Bad Habits/.test(document.querySelector('.bk h3')?.textContent || ''), null, { timeout: 8000 }).then(() => true, () => false) && await page.locator('#offerform').count() === 0, 'a link pressed while typing an offer shows the other collection, without the old form');
+    await page.evaluate((h) => { location.hash = h; }, at); await page.waitForFunction(() => /Zombi/.test(document.querySelector('.bk h3')?.textContent || ''), null, { timeout: 8000 }).catch(() => {}); }
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/offers-book.png`, fullPage: true });
   await page.click('.panes [data-pane="items"]');
   await page.click('.kcs [data-kind="all"]');
@@ -118,6 +123,26 @@ try {
     await page.waitForSelector('#offerform [name="oup"]');
     await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form-climb.png` });
   }
+  // an offer naming one .wei name, with no offer for any name: it is the best offer of the collection, in what happened, and under the order book
+  const WNS = '0x0000000000696760e15F265e828DB644A0c242EB', named = live.listings.find((l) => l.collection === WNS.toLowerCase());
+  if (named) {
+    bids.push({ id: 3n, bidder: BIDDER, token: WNS, quote: TAC, isNFT: true, startTime: now - 600, duration: 86400, startPrice: 45n * E18, endPrice: 45n * E18, initial: 1n, remaining: 1n, ids: [BigInt(named.tokenId)] });
+    const two = await ctx.newPage(); two.on('pageerror', (e) => errs.push(e.message));
+    await two.goto(`${BASE}/shop/#wns/activity`, { waitUntil: 'commit' });
+    await two.waitForSelector('.feed .fk.offer', { timeout: 60000 }).catch(() => {});
+    const feed = (await two.locator('.feed li:has(.fk.offer)').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    ok(feed.length === 1 && /45 TAC/.test(feed[0]) && /\.wei/.test(feed[0]), `activity lists the offer for the one name (${feed.join(' | ')})`);
+    await two.waitForFunction(() => /Best offer[\s\S]*45[\s\S]*for [^\s]+\.wei/i.test(document.querySelector('.mk-stats')?.innerText || ''), null, { timeout: 30000 }).catch(() => {});
+    const strip = (await two.locator('.mk-stats').innerText()).replace(/\s+/g, ' ');
+    ok(/Best offer.*45.*TAC.*for \S+\.wei/i.test(strip), `the strip's best offer is that one, with its name (${strip.slice(0, 120)})`);
+    if (process.env.SHOTS) await two.screenshot({ path: `${process.env.SHOTS}/offers-named-activity.png`, fullPage: true });
+    await two.click('.panes [data-pane="book"]');
+    await two.waitForSelector('.offershelf .feed li', { timeout: 15000 }).catch(() => {});
+    ok(/Offers for one NFT/i.test(await two.locator('.bk').innerText()) && await two.locator('.offershelf .feed li').count() === 1, 'the order book lists it under the ladder');
+    if (process.env.SHOTS) await two.screenshot({ path: `${process.env.SHOTS}/offers-named-book.png`, fullPage: true });
+    await two.click('.offershelf .feed .fe');
+    ok(await two.waitForSelector('.cm-offers .ofcard', { timeout: 15000 }).then(() => true, () => false), 'and pressing it opens that name, with the offer on its page');
+  } else console.log('skip - no .wei name on the shelf to offer for');
   ok(errs.length === 0, `no page errors ${errs.slice(0, 2).join(' ')}`);
 } finally { await browser.close(); }
 console.log(fails ? `${fails} FAILED` : 'all passed');

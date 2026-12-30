@@ -47,6 +47,7 @@ const UTXOS = [{ txid: 'aa'.repeat(32), vout: 0, value: 250000, status: { confir
 const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1300 }, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
+  await ctx.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (drives the V1 deposit code, which the page's buttons no longer open)
   await ctx.route('**/*', (r) => {
     const u = r.request().url();
     if (u.startsWith(BASE)) return r.continue();

@@ -2,9 +2,9 @@
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
 import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=ee9ed34e';
-import { floorBest } from '/shop/offers.js?cb=d2487613';
+import { floorBest, liveOffers } from '/shop/offers.js?cb=3f9d83af';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver } from '/shop/book-core.js?cb=19c555fb';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=1a90c2a7';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -52,7 +52,7 @@ const CSS = `
 .h-sale .tk { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 `;
 
-export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, nowSec = () => Math.floor(Date.now() / 1000), fetchJson = null, onData = () => {} }) {
+export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, nameOf = (c, id) => `#${id}`, nowSec = () => Math.floor(Date.now() / 1000), fetchJson = null, onData = () => {} }) {
   const get = fetchJson || (async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json());
   const TAC_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>', ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const M = { data: null, at: 0, busy: false, hist: {}, days: 7, strip: null, chart: null, sig: '', csig: '', hover: null, cur: null };
@@ -91,17 +91,22 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   const NONE = `<span class="q">${DASH}</span>`;
   const money = (wei, eth) => `${mark(eth)}${esc(priceText(wei, eth ? 4 : 2))} ${sym(eth)}`;
   const offersOf = (addr) => (C.bids ? floorBest(C.bids, { now: nowSec(), tac, sells })[lc(addr)] || { tac: null, eth: null } : null);
+  // the best offer naming one NFT of a collection (of one of its groups, where it has them): shown where no offer for any of them stands
+  const namedOf = (addr, part) => liveOffers(C.bids, { now: nowSec(), tac, sells }).find((o) => !o.anyId && lc(o.collection) === lc(addr) && (!part || kindOf(o.collection, o.ids[0]) === part)) || null;
+  const forOne = (o) => `<button class="linkbtn" type="button" data-any="${esc(o.collection)}:${esc(String(o.ids[0]))}">for ${esc(nameOf(o.collection, String(o.ids[0])))}</button>`;
   function floorCell(f) {
     const eth = !weiOf(f?.tac) && !!weiOf(f?.eth), v = eth ? f.eth : f?.tac;
     if (!weiOf(v)) return cell('Floor', NONE, 'none listed');
     return cell('Floor', money(v, eth), [usd(v, eth) && esc(usd(v, eth)), !eth && weiOf(f.eth) ? `or ${esc(priceText(f.eth, 4))} ETH` : ''].filter(Boolean).join(' · '));
   }
-  function offerCell(addr, f) {
+  function offerCell(addr, f, part) {
     const o = offersOf(addr), b = o && (o.tac || o.eth);
     if (!o) return cell('Best offer', NONE);
+    const one = b ? null : namedOf(addr, part);
+    if (one) return cell('Best offer', money(one.pays, one.eth), forOne(one));
     if (!b) return cell('Best offer', '<span class="q">None yet</span>', '<button class="linkbtn" type="button" data-pane="book">Be the first</button>');
     const gap = pctOver(b.pays, weiOf(b.eth ? f?.eth : f?.tac));
-    return cell('Best offer', money(b.pays, b.eth), [b.climbs ? 'rising' : '', gap ? `${esc(gap)} to the floor` : ''].filter(Boolean).join(' · ') || (usd(b.pays, b.eth) ? esc(usd(b.pays, b.eth)) : ''));
+    return cell('Best offer', money(b.pays, b.eth), [b.climbs ? 'rising' : '', gap ? esc(underText(b.pays, weiOf(b.eth ? f?.eth : f?.tac))) : ''].filter(Boolean).join(' · ') || (usd(b.pays, b.eth) ? esc(usd(b.pays, b.eth)) : ''));
   }
   function lastCell(row) {
     if (!row.last) return cell('Last sale', NONE, 'none yet');
@@ -132,11 +137,11 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
       const col = COLLECTIONS.concat(WIDE).find((c) => c.key === keyOfKind(kind));
       if (!col) return '';
       const fl = floorsFromList(filterCards(C.list || [], kind))[lc(col.address)] || { tac: null, eth: null, listed: 0 };
-      return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
+      return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl, kind === 'zombi' || kind === 'zorgified' ? kind : null)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
     }
     // the floor and the count are this shelf's own, once it is read
     const mine = C.list ? floorsFromList(filterCards(C.list, kind))[lc(row.c)] || { tac: null, eth: null, listed: 0 } : { ...row.floor, listed: row.listed }, all = windowText(row.salesAll);
-    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
+    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine, row.group)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
   }
 
   // ---- every collection side by side ----
@@ -146,9 +151,9 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const vol = (w) => { const x = windowText(w); return x.none || x.count === DASH ? `<span class="none">${DASH}</span>` : `${esc(x.count)}<small>${esc(volOf(x))}</small>`; };
     const rows = tableRows(d.collections).filter((r) => open(r.c)).sort((a, b) => (b.sales7d?.count || 0) - (a.sales7d?.count || 0) || (b.listed || 0) - (a.listed || 0));
     return `<table class="mk-tab"><caption class="sr">Every collection the shop sells</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Best offer</th><th scope="col">Listed</th><th scope="col" class="opt">Last sale</th><th scope="col">7 days</th><th scope="col" class="opt">All time</th></tr></thead><tbody>${rows.map((r) => {
-      const eth = !r.floor.tac && !!r.floor.eth, f = eth ? r.floor.eth : r.floor.tac, o = offersOf(r.c), b = o && (o.tac || o.eth), none = `<span class="none">${DASH}</span>`;
+      const eth = !r.floor.tac && !!r.floor.eth, f = eth ? r.floor.eth : r.floor.tac, o = offersOf(r.c), b = o && (o.tac || o.eth), one = o && !b ? namedOf(r.c, r.group) : null, none = `<span class="none">${DASH}</span>`;
       return `<tr><td><button type="button" data-mk-kind="${esc(r.key)}">${thumb(r.key)}<span>${esc(r.name)}</span></button></td><td>${f ? `${esc(priceText(f, eth ? 4 : 2))} ${sym(eth)}${usd(f, eth) ? `<small>${esc(usd(f, eth))}</small>` : ''}` : none}</td>
-        <td>${b ? `${esc(priceText(b.pays, b.eth ? 4 : 2))} ${sym(b.eth)}${b.climbs ? '<small>rising</small>' : ''}` : none}</td><td>${r.listed ? esc(String(r.listed)) : none}</td><td class="opt">${r.last ? `${esc(priceText(r.last.price, r.last.eth ? 4 : 2))} ${sym(r.last.eth)}<small>${esc(agoText(r.last.at))}</small>` : none}</td><td>${vol(r.sales7d)}</td><td class="opt">${vol(r.salesAll)}</td></tr>`;
+        <td>${b ? `${esc(priceText(b.pays, b.eth ? 4 : 2))} ${sym(b.eth)}${b.climbs ? '<small>rising</small>' : ''}` : one ? `${esc(priceText(one.pays, one.eth ? 4 : 2))} ${sym(one.eth)}<small>${forOne(one)}</small>` : none}</td><td>${r.listed ? esc(String(r.listed)) : none}</td><td class="opt">${r.last ? `${esc(priceText(r.last.price, r.last.eth ? 4 : 2))} ${sym(r.last.eth)}<small>${esc(agoText(r.last.at))}</small>` : none}</td><td>${vol(r.sales7d)}</td><td class="opt">${vol(r.salesAll)}</td></tr>`;
     }).join('')}</tbody></table>`;
   }
 
@@ -275,7 +280,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const histSig = (d) => (row ? JSON.stringify(M.hist[histKey(row, d)]?.points?.length ?? M.hist[histKey(row, d)]?.state) : '');
     const bid = C.bids ? JSON.stringify(row ? offersOf(row.c) : C.bids.length, (k, v) => (typeof v === 'bigint' ? v.toString() : k === 'bidder' || k === 'ids' ? undefined : v)) : '';
     const base = [kind, M.data?.at, M.data?.collections.length, C.list?.length, prices()?.tacUsd, prices()?.ethUsd, Math.floor(nowSec() / 60)];
-    const sig = [...base, bid, histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');
+    const one = C.bids && row && !offersOf(row.c).tac && !offersOf(row.c).eth ? namedOf(row.c, row.group) : null, named = one ? `${one.id}:${one.pays}:${nameOf(one.collection, String(one.ids[0]))}` : '';
+    const sig = [...base, bid, named, histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');
     if (sig !== M.sig) { M.sig = sig; strip().innerHTML = stripFor(kind); }
     if (C.pane === 'activity' && csig !== M.csig) { M.csig = csig; M.hover = null; chart().innerHTML = row ? chartFor(row) : ''; }
   }

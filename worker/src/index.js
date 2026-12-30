@@ -159,6 +159,7 @@ import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
+import { makeChat } from './chat.js';
 import { cardMeta } from './nft-meta.js';
 import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
@@ -4894,13 +4895,54 @@ function eip191Recover(message, sigHex) {
   const pub = secp.Signature.fromCompact(sig.slice(0, 128)).addRecoveryBit(v).recoverPublicKey(digest).toRawBytes(false).slice(1);
   return '0x' + bytesToHex(keccak_256(pub).slice(12));
 }
+let _chat = null;
+const handleChat = (req, env, url, cors) => (_chat ||= makeChat({
+  recover: eip191Recover, limit: pollRateLimit, lock: withKvKeyLock, read: _readCapped, json: jsonResponse,
+  sha256hex: async (bytes) => bytesToHex(sha256(bytes)),
+}))(req, env, url, cors);
+
+// Normies are not in the holdings index: their owners are read from the contract (ids 0 to 9999 in batches, one read for everyone, kept ten minutes),
+// and the card a picture names is checked on its own.
+const NORMIES = '0x9eb6e2025b64f340691e424b7fe7022ffde12438';
+const pfpSets = () => [...NFT_SETS, { key: 'normies', address: NORMIES, ranges: [[0, 999999]] }];
+const _normieOwners = new Map();
+let _normieAll = null;
+function normieOwners(env) {
+  if (_normieAll && Date.now() - _normieAll.t < 600000) return _normieAll.p;
+  const read = async () => {
+    const { _encodeOwners: encode, _decodeOwners: decode } = nftHoldings(env), out = {};
+    const batch = async (from) => {
+      const ids = Array.from({ length: 500 }, (_, i) => from + i);
+      const got = decode(await nftRpcAny(env, 'eth_call', [{ to: '0xcA11bde05977b3631167028862bE2a173976CA11', data: encode(NORMIES, ids) }, 'latest']), ids.length);
+      ids.forEach((id, i) => { if (got[i]) out[id] = String(got[i]).toLowerCase(); });
+    };
+    for (let from = 0; from < 10000; from += 2000) await Promise.all([0, 500, 1000, 1500].map((k) => batch(from + k)));
+    return out;
+  };
+  const entry = { t: Date.now(), p: read() };
+  entry.p.catch(() => { if (_normieAll === entry) _normieAll = null; });
+  _normieAll = entry;
+  return entry.p;
+}
+async function normieHeld(env, id, who) {
+  let v = _normieOwners.get(String(id));
+  if (!v || Date.now() - v.t > 600000) {
+    try {
+      const r = await nftRpcAny(env, 'eth_call', [{ to: NORMIES, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']);
+      v = { t: Date.now(), owner: '0x' + String(r).slice(-40).toLowerCase() };
+    } catch { return null; }
+    if (_normieOwners.size > 2000) _normieOwners.clear();
+    _normieOwners.set(String(id), v);
+  }
+  return v.owner === String(who).toLowerCase();
+}
 let _pfp = null;
 const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
   kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
-  sets: NFT_SETS,
+  sets: pfpSets(),
   recover: eip191Recover,
   ownerOf: async (c, id) => { const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']); return /^0x[0-9a-f]{64}$/i.test(r) && BigInt(r) !== 0n ? '0x' + r.slice(-40) : null; },
-  heldBy: (c, id, who) => nftHoldings(env).heldBy(c, id, who),
+  heldBy: (c, id, who) => (String(c).toLowerCase() === NORMIES ? normieHeld(env, id, who) : nftHoldings(env).heldBy(c, id, who)),
   sha256hex: async (t) => bytesToHex(sha256(new TextEncoder().encode(t))),
   randomToken: () => bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
 }));
@@ -4922,7 +4964,7 @@ async function handleProfile(req, env, url, cors) {
   if (url.pathname === '/nft/art') {
     if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
     const c = String(url.searchParams.get('c') || '').toLowerCase(), id = String(url.searchParams.get('id') || '');
-    const set = NFT_SETS.find((s) => s.address === c);
+    const set = pfpSets().find((s) => s.address === c);
     if (!set || !/^\d{1,9}$/.test(id) || !set.ranges.some(([a, b]) => Number(id) >= a && Number(id) <= b)) return jsonResponse({ ok: false, error: 'not a card this site shows' }, 400, nostore);
     const key = `${c}:${id}`;
     let meta = artMem.get(key);
@@ -4945,6 +4987,17 @@ async function handleProfile(req, env, url, cors) {
       } catch { return jsonResponse({ ok: false, error: 'the picture could not be read just now' }, 503, nostore); }
     }
     return jsonResponse({ ok: true, ...meta }, 200, { ...cors, 'Cache-Control': 'public, max-age=86400, immutable' });
+  }
+  if (url.pathname === '/profile/normies') {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const owner = String(url.searchParams.get('owner') || '').toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(owner)) return jsonResponse({ ok: false, error: 'owner must be an address' }, 400, nostore);
+    const rl = await proveRateLimit(env, ip, 'normies', 12, 5000);
+    if (!rl.ok) return limited(rl);
+    try {
+      const owners = await normieOwners(env);
+      return jsonResponse({ ok: true, ids: Object.keys(owners).filter((id) => owners[id] === owner).slice(0, 60) }, 200, nostore);
+    } catch { return jsonResponse({ ok: false, error: 'could not be read just now' }, 503, nostore); }
   }
   // POST /profile/pfp
   if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
@@ -31008,9 +31061,10 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/shop/points' || url.pathname === '/shop/points/credits') return handleShopPoints(req, env, url, cors);
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
+    if (url.pathname === '/chat' || url.pathname.startsWith('/chat/')) return handleChat(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
     if (url.pathname === '/nft/history') return handleNftHistory(req, env, url, cors);
-    if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
+    if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/profile/normies' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
     // A page proving with its holder's own prover account passes its program input and the finished proof through here
     // (the network's artifact store sends no CORS headers). These answer their own preflight, which names X-Artifact-Url.
     // The prover board (worker/src/prover-board.js): the relay posts, reads and cancels jobs with the box token; workers claim and

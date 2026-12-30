@@ -50,6 +50,7 @@ const b = await chromium.launch(), p = await (await b.newContext({ viewport: { w
 const NOISE = /CORS policy|ERR_FAILED|Failed to load resource/;
 p.on('pageerror', (e) => bad.push('script error: ' + e.message));
 p.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) bad.push('console: ' + m.text().slice(0, 160)); if (/Content Security Policy/.test(m.text())) bad.push('CSP: ' + m.text().slice(0, 160)); });
+await p.addInitScript(() => { globalThis.__TACIT_V1_DEPOSITS__ = 'on'; });   // (the Shield tab's picker is the V1 deposit card's, which the page's buttons no longer open)
 await openCard(p); await p.goto(BASE + '/', { waitUntil: 'load' });
 await p.waitForSelector('#hx .go', { timeout: 40000 });
 const tab = (name) => p.evaluate((t) => [...document.querySelectorAll('#hx button')].find((e) => e.innerText.trim() === t)?.click(), name);

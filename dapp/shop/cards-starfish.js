@@ -17,7 +17,7 @@ const RECEIPT_MS = 30 * 60_000;
 let lib = null;
 function loadHost(who) {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a58fbaac'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a4f72a16'),
     import('/starfish/wallet/starfish-v2.js?cb=43dc2af1'), import('/private-route.js?cb=015c5669'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, v2, pr, wc]) => {
     // the Starfish node is asked through the private route or not at all
@@ -28,7 +28,7 @@ function loadHost(who) {
     const callData = (to, data) => [{ to, data }, 'latest'];
     try { wc.startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }
     const evm = ew.makeEvmWallet({ secp: d.secp, sha256: d.sha256, hmac: d.hmac, keccak256: d.keccak_256, bytesToHex: d.bytesToHex, hexToBytes: d.hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
-    wm.configureV2Wallet({
+    const mine = {
       chainId: 1,
       owner: who,
       keccak: d.keccak_256,
@@ -49,8 +49,11 @@ function loadHost(who) {
         if (got.includes('mined')) return 'mined';
         return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
       },
-    });
-    return { evm, factory: wm.default, core: v2.V2_CONTRACTS.chain, quote: v2.readV2Fee };
+    };
+    // (a vault's private buy, swap/hop.js, opens the same wallet with its own: each names its own when it opens it)
+    const use = () => wm.configureV2Wallet(mine);
+    use();
+    return { use, evm, factory: wm.default, core: v2.V2_CONTRACTS.chain, quote: v2.readV2Fee };
   }).catch((e) => { lib = null; throw e; }));
 }
 const pickSheet = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
@@ -71,6 +74,7 @@ export function makeStarfishPay({ conn, host = loadHost, kept = recall, keepRoot
   async function open(say) {
     say('Opening your Starfish wallet.', false, 0);
     const h = await made();
+    h.use?.();
     let got = other ? null : await kept(async () => h.evm).catch(() => null);
     if (!got) {
       try {

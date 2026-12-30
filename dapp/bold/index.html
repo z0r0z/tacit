@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<link rel="preload" href="/front-route.js?cb=2735945e" as="script" fetchpriority="high">
+<link rel="preload" href="/front-route.js?cb=c7bd7a41" as="script" fetchpriority="high">
 <script type="module" src="/px-strip.js?cb=390d3995" async fetchpriority="high"></script>
 <link rel="preload" href="/front/wallet.css?cb=88825a7e" as="style">
 <link rel="preload" href="/bold/bold.css?cb=5e4f19fa" as="style">
@@ -38,10 +38,10 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /lander/lander.js /lander/worker.js /front/tile.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
+<link rel="modulepreload" href="/lander/lander.js?cb=bd34023b">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=6a711900">
+<link rel="modulepreload" href="/front/main.js?cb=4e9b0412">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -108,8 +108,8 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/bold/bold.js?cb=a02be2de">
-<link rel="modulepreload" href="/spx/tide.js?cb=11dbfd91">
+<link rel="modulepreload" href="/bold/bold.js?cb=db19fca8">
+<link rel="modulepreload" href="/spx/tide.js?cb=40e1407e">
 <link rel="modulepreload" href="/private-route.js?cb=015c5669">
 <link rel="modulepreload" href="/json-rpc.js?cb=e832415e">
 <link rel="modulepreload" href="/spx/tide-lp.js?cb=699770c1">
@@ -444,10 +444,10 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 /* ── the hero's console: a card that takes a verb, an amount and a way, and hands the rest to the sheet that does it ── */
 .hx { position: relative; width: 100%; max-width: 480px; min-width: 0; margin: 0 auto; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 22px; box-shadow: var(--float), inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent); }
 /* Until the script has taken the card over it holds the height its Deposit side settles at, at each width: what is below it does not move. tests/front-tile-height.mjs measures it. */
-.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
-@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 338px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
-@media (max-width: 330px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 541px; } }
+.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 535px; }
+@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 529px; } }
+@media (max-width: 399px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 544px; } }
+@media (max-width: 337px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 553px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
@@ -2692,11 +2692,11 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 </style>
 <!-- where this address leads, and what the page looks like at its first paint. It blocks, so it is asked for first of all (the top of the head) and stands here, after the
      page's own styles: they are read while it is on its way, where at the top the whole page waited for it. It stays before the two sheets it lets in -->
-<script src="/front-route.js?cb=2735945e"></script>
+<script src="/front-route.js?cb=c7bd7a41"></script>
 <!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
      own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
 <link rel="stylesheet" href="/front/wallet.css?cb=88825a7e" media="print">
-<link rel="stylesheet" href="/swap/card.css?cb=28141b36" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=7e6f92f8" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -3050,7 +3050,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=90e84294"></script>
+<script type="module" src="/chrome.js?cb=0aae2102"></script>
 <!-- chrome:head:end -->
 <link rel="stylesheet" href="/bold/bold.css?cb=5e4f19fa">
 </head>
@@ -3140,6 +3140,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/chat/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/></svg>Chat</a>
             <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
@@ -3644,10 +3645,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=6a711900"></script>
+<script type="module" src="/lander/lander.js?cb=bd34023b"></script>
+<script type="module" src="/front/main.js?cb=4e9b0412"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
-<script type="module" src="/front/menu.js?cb=2519f22d"></script>
+<script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>
 </body>
 </html>

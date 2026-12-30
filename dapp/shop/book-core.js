@@ -32,6 +32,18 @@ export function spreadOf(ask, bid) {
   const wei = ask > bid ? ask - bid : 0n;
   return { wei, pct: Number((wei * 1000n) / ask) / 10 };
 }
+// an offer under half the cheapest listing is one no holder should be steered to; and how far under it is, in words
+export const isLow = (pays, floor) => floor != null && floor > 0n && pays * 2n < floor;
+export const underText = (pays, floor) => { const t = pctOver(pays, floor); return !t ? 'at the floor' : `${t.replace(/^[-+]/, '')} ${t.startsWith('-') ? 'under' : 'over'} the floor`; };
+// What any one of a collection can be had for right now, in the currency asked for: its cheapest listing in that currency, its cheapest in the other, or the vault (priced in TAC),
+// whichever is least. An offer for any card is measured against this: one above it would be filled at once with an NFT bought for less. `rate`: ETH for one TAC, null while unknown.
+export function cheapestWay({ tac = null, eth = null, vault = null, cur = 'tac', rate = null }) {
+  const own = cur === 'eth' ? eth : tac, other = cur === 'eth' ? tac : eth, e9 = 10n ** 9n, r = rate > 0 ? BigInt(Math.round(rate * 1e18)) : 0n;
+  const over = (v) => (v == null || r === 0n ? null : cur === 'eth' ? (v * r) / (e9 * e9) : (v * e9 * e9) / r);
+  let best = own == null ? null : { price: own, by: 'floor' };
+  for (const [v, by] of [[over(other), 'other'], [cur === 'eth' ? over(vault) : vault, 'vault']]) if (v != null && v > 0n && (!best || v < best.price)) best = { price: v, by };
+  return best;
+}
 // a price against another, in whole percent (one decimal under ten): '+12%', '-4.5%', or '' when they are the same or there is nothing to compare with
 export function pctOver(price, ref) {
   if (price == null || ref == null || ref <= 0n) return '';
@@ -147,10 +159,16 @@ export function facetsOf(rows, cur = 'tac') {
 // `picked`: { trait: [values] }: one of the values of each trait picked
 export const passTraits = (attributes, picked) => Object.entries(picked || {}).every(([t, vs]) => !vs.length || (attributes || []).some((a) => String(a.trait_type) === t && vs.includes(String(a.value))));
 
-export const SORTS = [['cheap', 'Price: low to high'], ['dear', 'Price: high to low'], ['rare', 'Rarest first'], ['num', 'Number'], ['new', 'Newest first'], ['soon', 'Ending soon']];
+export const SORTS = [['mix', 'A mix of collections'], ['cheap', 'Price: low to high'], ['dear', 'Price: high to low'], ['rare', 'Rarest first'], ['num', 'Number'], ['new', 'Newest first'], ['soon', 'Ending soon']];
 // `list` arrives cheapest first (cards.js sortCards, which knows how a TAC price and an ETH price compare); each order keeps that among equals
-export function sortBy(list, how, { share = () => Infinity } = {}) {
+export function sortBy(list, how, { share = () => Infinity, kind = () => '' } = {}) {
   const a = [...list];
+  if (how === 'mix') {                                       // one of each collection in turn, each from its cheapest up; the collection with most for sale begins
+    const by = new Map(); for (const x of a) { const k = kind(x); by.set(k, [...(by.get(k) || []), x]); }
+    const rows = [...by.values()].sort((x, y) => y.length - x.length), out = [];
+    for (let i = 0; out.length < a.length; i++) for (const r of rows) if (i < r.length) out.push(r[i]);
+    return out;
+  }
   if (how === 'dear') return a.reverse();
   if (how === 'rare') return a.sort((x, y) => { const p = share(x), q = share(y); return p === q ? 0 : p - q; });
   if (how === 'new') return a.sort((x, y) => (y.block || 0) - (x.block || 0));

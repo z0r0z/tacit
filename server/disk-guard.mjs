@@ -19,7 +19,7 @@ export const GROWTH = [
   ['POST', /^\/ceremony\//], ['POST', /^\/pin(-[a-z-]+)?$/], ['POST', /^\/drip$/],
   ['POST', /^\/assets\/[^/]+\/(listings|listings-range|atomic-intents|preauth-sales|bid-intents|bids|attest|mints)(\/|$)/],
   ['POST', /^\/shop\/(order|listings)$/], ['POST', /^\/gas\/order$/], ['POST', /^\/profile\/pfp$/], ['POST', /^\/governance\//],
-  ['POST', /^\/watchtower\//], ['POST', /^\/crossout\/relay$/], ['POST', /^\/take-presig$/], ['POST', /^\/(bugs\/report|mod\/flag|metrics\/event)$/],
+  ['POST', /^\/watchtower\//], ['POST', /^\/crossout\/relay$/], ['POST', /^\/take-presig$/], ['POST', /^\/chat$/], ['POST', /^\/(bugs\/report|mod\/flag|metrics\/event)$/],
   ['POST', /^\/drops(\/|$)/], ['POST', /^\/airdrops?(\/|$)/], ['POST', /^\/asset-book$/],
 ];
 // what must keep working when the disk is nearly full: funds in flight, proofs, relays, operator routes
