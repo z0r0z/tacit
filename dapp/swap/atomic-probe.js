@@ -8,6 +8,8 @@
 //
 //   probeAtomic({ fetchImpl, lists, now })  ->  Promise<boolean>        never rejects: a read that fails is a no
 
+import { swapSetup } from '/pool-v2/swap-providers.js';
+
 export const SATS_ASSET_ID = '0'.repeat(64);
 export const ETH_ASSET_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';      // the pool's ETH (fastbridge-pair.js ETH_ASSET)
 // An ad or a provider's terms for this pair: plain sats on the Bitcoin side and the pool's ETH on the other (sats against another token is not this lane's)
@@ -15,8 +17,10 @@ const ofPair = (x) => !!x && typeof x === 'object' && plainHex(x.btcAsset) === S
 const plainHex = (v) => String(v || '').replace(/^0x/, '').toLowerCase();
 const onlyHttps = (b) => typeof b === 'string' && /^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(b);
 
-export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000 } = {}) {
+export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000, v2 = swapSetup() } = {}) {
   try {
+    // over pool v2 the provider is the one configured (pool-v2/swap-providers.js), not a board's
+    if (v2) return true;
     const l = lists || (await fetchImpl('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({})));
     const boards = (Array.isArray(l?.boards) ? l.boards : []).filter(onlyHttps).slice(0, 4);
     const servers = (Array.isArray(l?.providers) ? l.providers : []).map((p) => p && p.base).filter(onlyHttps).slice(0, 4);

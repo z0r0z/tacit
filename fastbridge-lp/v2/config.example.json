@@ -1,0 +1,17 @@
+{
+  "chainId": 1,
+  "pool": "<ShieldedPoolV2 address>",
+  "escrow": "<SwapEscrow address>",
+  "deployBlock": "<the pool's first block>",
+  "ethRpcs": ["<your own node>", "<a second node>"],
+  "btcBases": ["https://mempool.space/api", "https://blockstream.info/api"],
+  "prover": { "wasm": "<path to transact.wasm>", "zkey": "<path to the circuit's proving key>" },
+  "layout": "dual",
+  "host": "127.0.0.1",
+  "port": 8788,
+  "origins": ["https://tacit.finance"],
+  "tickSecs": 20,
+  "dataDir": "fastbridge-lp/v2/data",
+  "maxFeeCapWei": "200000000000",
+  "policy": { "spreadBps": 50, "minSats": 10000, "maxUnits": 25000000, "maxOpen": 5 }
+}
