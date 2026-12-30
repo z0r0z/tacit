@@ -3,7 +3,7 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, listedAgain, noDearer, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
+import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZORGZ, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, listedAgain, noDearer, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=ee9ed34e';
 
@@ -1635,13 +1635,18 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const one = (a) => { const t = String(a.trait_type ?? ''), v = String(a.value), in2 = `<small>${esc((t || 'Trait').slice(0, 40))}</small><b>${esc(v)}</b>`; return t ? `<button class="tr" type="button" data-trait="${esc(t)}" data-tv="${esc(v)}" title="Cards for sale with this trait">${in2}</button>` : `<div class="tr">${in2}</div>`; };
     return `${attrs.length ? `<h4>Traits</h4><div class="cm-traits">${attrs.map(one).join('')}</div>` : ''}${desc}`;
   }
+  // "Share in chat": the card's picture and number under a post (chat/text.js reads "/zombi/884")
+  function chatLink(collection, id) {
+    const word = [[ZOMBI, 'zombi'], [ZORGZ, 'zorgz'], [MILADY, 'milady'], [AEON, 'aeon'], [FACE, 'face'], [HABIT, 'habit'], [NORMIES, 'normies']].find(([a]) => sameAddress(a, collection))?.[1];
+    return word ? `<p class="cm-meta"><a href="/chat/?share=/${word}/${BigInt(id)}">Share in chat</a></p>` : '';
+  }
   function headHtml(collection, id, extra = '') {
     const k = rankOf(collection, id), kind = kindOf(collection, id);
     return `<div class="cm-top"><button class="cm-x" type="button" id="cmclose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${extra}
       <div class="cm-art"><button class="cm-zoom" type="button" data-zoom="1" aria-label="See it large" title="See it large">${artSlot(collection, id)}<i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></i></button></div>
       <div class="cm-body">
         <p class="cm-kind">${esc(KIND_LABEL[kind] || collectionOf(collection)?.name || '')}</p>
-        <h3 id="cm-title">${esc(cardName(collection, id))}</h3>
+        <h3 id="cm-title">${esc(cardName(collection, id))}</h3>${chatLink(collection, id)}
         ${k ? `<p class="cm-rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest"><b>Rank ${k.r.toLocaleString('en-US')}</b> of ${k.n.toLocaleString('en-US')}<span>top ${esc(topShare(k.r, k.n))}</span></p>` : ''}
         ${transmutedLine(collection, id)}`;
   }

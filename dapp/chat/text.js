@@ -8,7 +8,7 @@ const HASH = { bridge: '/#/chains', portfolio: '/#portfolio' };
 // The shop's collections by the word used for them, and those with a vault: "/vault/zombi" is a vault, "/zombi/884" one NFT.
 export const NAMES = { zombi: 'Zombi', zorgz: 'zOrgz', milady: 'Milady', aeon: 'AEON', face: 'FACE', habit: 'Bad Habits', normies: 'Normies' };
 export const VAULT_NAMES = ['zombi', 'zorgz', 'milady', 'aeon', 'habit'];
-export const shopHref = (e) => (e.type === 'vault' ? `/shop/#${e.kind}/vault` : `/shop/#${e.kind}/${e.id}`);
+export const shopHref = (e) => (e.type === 'tac' ? '/trade/tac/' : e.type === 'vault' ? `/shop/#${e.kind}/vault` : `/shop/#${e.kind}/${e.id}`);
 function shopPath(path) {
   let m = /^\/vault\/([a-z]+)$/.exec(path);
   if (m) return VAULT_NAMES.includes(m[1]) ? { type: 'vault', kind: m[1] } : null;
@@ -28,13 +28,14 @@ export function sectionHref(word) {
   if (HASH[first]) return rest.length ? '' : HASH[first];
   return path + '/';
 }
-// the vaults and NFTs a post links to, each once, two at most
+// the vaults, NFTs and TAC price a post links to, each once, two at most. TAC's price shows for a link to its page, or a post that is just "$TAC".
 export function embedsOf(text) {
-  const out = new Map();
+  const out = new Map(), tac = { type: 'tac' };
+  if (/^\$tac$/i.test(text.trim())) return [tac];
   for (const [kind, v] of tokens(text)) {
     let e = null;
-    if (kind === 'path') e = shopPath(v.toLowerCase().replace(/\/$/, ''));
-    else if (kind === 'url') { try { e = shopLink(new URL(v)); } catch { e = null; } }
+    if (kind === 'path') e = /^\/trade\/tac\/?$/i.test(v) ? tac : shopPath(v.toLowerCase().replace(/\/$/, ''));
+    else if (kind === 'url') { try { const u = new URL(v); e = /^https:\/\/tacit\.finance\/trade\/tac\/?$/.test(u.href) ? tac : shopLink(u); } catch { e = null; } }
     if (e && out.size < 2) out.set(shopHref(e), e);
   }
   return [...out.values()];

@@ -280,6 +280,8 @@ assert.deepEqual(paths('a/swap and/or /etc/passwd /bridge 1/2 https://x.y/swap /
 {
   const { embedsOf, sectionHref: href } = await import('../dapp/chat/text.js');
   const got = (text) => embedsOf(text).map((e) => href(e.type === 'vault' ? '/vault/' + e.kind : `/${e.kind}/${e.id}`));
+  assert.deepEqual([embedsOf(' $tac '), embedsOf('price https://tacit.finance/trade/tac/'), embedsOf('/trade/tac')].map((e) => e.map((x) => x.type)), [['tac'], ['tac'], ['tac']]);
+  assert.deepEqual(embedsOf('$TAC to $100, see https://tacit.finance/trade/tac/?x=1'), []);
   assert.deepEqual(got('look /vault/zombi and https://tacit.finance/shop/#habit/12'), ['/shop/#zombi/vault', '/shop/#habit/12']);
   assert.deepEqual(got('/vault/zombi https://tacit.finance/shop/#zombi/vault /vault/aeon /vault/habit'), ['/shop/#zombi/vault', '/shop/#aeon/vault']);
   assert.deepEqual(got('/vault /vault/face /swap/1 https://evil.example/shop/#zombi/vault https://tacit.finance/shop/?x=1#zombi/vault http://tacit.finance/shop/#zombi/1 https://tacit.finance/shop/#zombi/vault/buy/1'), []);

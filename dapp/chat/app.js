@@ -1,8 +1,8 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=fce51624';
 import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=5d5173cb';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=e45f89af';
 import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
-import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=2ae79bc4';
+import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, site } from '/chat/lang.js?cb=0b309dd0';
 import { watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=3f26764f';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=2d28dd31';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
@@ -464,7 +464,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=7ba918e9').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=b73d9cc8').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 const snippet = (p) => (p.text || t('Picture')).replaceAll('\n', ' ').slice(0, 90);
 function jump(at) {
@@ -737,7 +737,7 @@ function suggest() {
   const path = /(?:^|\s)\/([a-z0-9]{0,12}(?:\/[a-z0-9]{0,8})?)$/i.exec(before);
   if (path) {
     const typed = path[1].toLowerCase();
-    const all = [...Object.entries(SECTIONS), ...VAULT_NAMES.map((k) => ['vault/' + k, NAMES[k] + ' vault'])];
+    const all = [...Object.entries(SECTIONS), ['trade/tac', 'TAC price'], ...VAULT_NAMES.map((k) => ['vault/' + k, NAMES[k] + ' vault'])];
     const found = all.filter(([k]) => k.startsWith(typed) && k !== typed);
     // a whole word already typed is left alone, unless there is more under it
     choices = (Object.hasOwn(SECTIONS, typed) && !found.some(([k]) => k.startsWith(typed + '/')) ? [] : found).slice(0, 8)

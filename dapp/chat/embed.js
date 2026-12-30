@@ -3,10 +3,10 @@
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f0';
-import { VAULTS, readVaults, tapeData, wordsIn, priceOf } from '/shop/vault-core.js?cb=a49f8be1';
+import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=a49f8be1';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=ee9ed34e';
-import { NAMES, shopHref } from '/chat/text.js?cb=5d5173cb';
-import { t } from '/chat/lang.js?cb=2ae79bc4';
+import { NAMES, shopHref } from '/chat/text.js?cb=e45f89af';
+import { t } from '/chat/lang.js?cb=0b309dd0';
 
 const API = 'https://api.tacit.finance';
 const COLLECTIONS = { zombi: ZOMBI, zorgz: ZORGZ, milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, normies: NORMIES };
@@ -40,28 +40,47 @@ function picture(address, id) {
 
 const amount = (v) => { const n = Number(v) / 1e18; return n >= 1000 ? Math.round(n).toLocaleString('en-US') : n >= 100 ? n.toFixed(1) : n >= 1 ? n.toFixed(2) : n.toPrecision(3); };
 
+// a week of a pool's own record as [time, price], ending at the price now. `flip`: the record prices its first token in its second, and the other way is wanted.
+// A pool younger than a week is drawn from its first trade (`whole` false, and the card says so); one whose record cannot be read has no line.
+async function week(pool, flip, spot) {
+  try {
+    const got = await many([300, 14400].map((s) => ({ to: pool, data: tapeData(s) })));
+    const [fine, old] = got.map((x, i) => decodeTape(wordsIn(x), [300, 14400][i]).map((b) => (flip ? invert(b) : b)));
+    const bars = chartBars({ fine, coarse: rollup([...old, ...fine.slice(-1)], 14400) }, 14400), now = Date.now() / 1000, since = now - 7 * 86400;
+    const before = bars.filter((b) => b.t < since).at(-1), line = bars.filter((b) => b.t >= since).map((b) => [b.t, b.close]);
+    if (before) line.unshift([since, before.close]);
+    line.push([now, spot]);
+    return { line, whole: !!before };
+  } catch { return { line: [], whole: false }; }
+}
+
+// what 1 TAC costs, in ETH from the TAC/ETH pool, and what an ETH is worth in dollars by Chainlink (null if that is more than two hours old)
+const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
+const tacNow = () => cached('tac', 60000, async () => {
+  const got = await many([...poolCalls(TAC_ETH), { to: ETH_USD, data: '0xfeaf968c' }]);
+  const pool = poolFrom(TAC_ETH, false, got.slice(0, 8)), round = String(got[8] || '').replace(/^0x/, '');
+  if (!pool || pool.r0 <= 0n || pool.r1 <= 0n) throw new Error('unread');
+  const at = (i) => Number(BigInt('0x' + (round.slice(64 * i, 64 * (i + 1)) || '0')));
+  const eth = Number(ethPerTac(pool)) / 1e18, ethUsd = at(1) > 0 && Date.now() / 1000 - at(3) < 7200 ? at(1) / 1e8 : null;
+  return { eth, usd: ethUsd && eth * ethUsd };
+});
+const dollars = (v) => '$' + (v >= 1000 ? Math.round(v).toLocaleString('en-US') : v >= 1 ? v.toFixed(2) : v.toPrecision(3));
+
+async function readTac() {
+  const now = await tacNow().p;
+  return { ...now, ...await week(TAC_ETH, true, now.eth) };
+}
+
 async function readVault(kind) {
-  const [all, held] = await Promise.all([
+  const [all, held, tac] = await Promise.all([
     readVaults(many, [kind]),
     getJson(`${API}/nft/holdings?owner=${VAULTS[kind].vault.toLowerCase()}`).then((j) => (Array.isArray(j?.cards) ? j.cards.filter((c) => /^0x[0-9a-fA-F]{40}$/.test(c.collection) && /^\d{1,9}$/.test(String(c.tokenId))) : null), () => null),
+    tacNow().p.catch(() => null),
   ]);
   const v = all[kind];
   if (!v) throw new Error('unread');
-  // a week of the pool's own record, as [time, price]; a vault with no pool, or one that cannot be read, has no line
-  let line = [], whole = false;
-  if (v.pool) {
-    try {
-      const got = await many([300, 14400].map((s) => ({ to: v.pool.address, data: tapeData(s) })));
-      const [fine, old] = got.map((x, i) => decodeTape(wordsIn(x), [300, 14400][i]).map((b) => (v.pool.first ? b : invert(b))));
-      const bars = chartBars({ fine, coarse: rollup([...old, ...fine.slice(-1)], 14400) }, 14400), now = Date.now() / 1000, since = now - 7 * 86400;
-      const before = bars.filter((b) => b.t < since).at(-1);
-      whole = !!before;      // (a pool younger than a week is drawn from its first trade, and says so)
-      line = bars.filter((b) => b.t >= since).map((b) => [b.t, b.close]);
-      if (before) line.unshift([since, before.close]);
-      line.push([now, Number(priceOf(v.pool)) / 1e18]);
-    } catch { line = []; }
-  }
-  return { held: v.held, price: v.price, cards: held, line, whole };
+  const past = v.pool ? await week(v.pool.address, !v.pool.first, Number(priceOf(v.pool)) / 1e18) : { line: [], whole: false };
+  return { held: v.held, price: v.price, usd: v.price !== null && tac?.usd ? (Number(v.price) / 1e18) * tac.usd : null, cards: held, ...past };
 }
 
 // time runs across, so a quiet stretch takes its own width
@@ -74,15 +93,25 @@ function spark(points) {
   return svg;
 }
 
+// the week's line and how far the price moved over it
+function history(d, unit) {
+  if (d.line.length < 2) return [];
+  const change = d.line.at(-1)[1] / d.line[0][1] - 1, foot = el('div', 'em-foot');
+  foot.append(el('span', '', `${unit} · ${t(d.whole ? '7 days' : 'since its first trade')}`), el('span', change < 0 ? 'down' : 'up', `${change < 0 ? '−' : '+'}${Math.abs(100 * change).toFixed(1)}%`));
+  return [spark(d.line), foot];
+}
+
+function paintTac(box, d) {
+  const head = el('div', 'em-head'), eth = d.eth.toPrecision(3) + ' ETH';
+  head.append(el('b', '', '$TAC'), el('span', '', d.usd ? `${dollars(d.usd)} · ${eth}` : eth));
+  box.replaceChildren(head, ...history(d, t('in ETH')), el('div', 'em-foot go', t('Trade TAC') + ' →'));
+}
+
 function paintVault(box, kind, d) {
   const n = VAULTS[kind], head = el('div', 'em-head');
-  head.append(el('b', '', NAMES[kind] + ' ' + t('vault')), el('span', '', d.price === null ? t('No pool yet') : `1 ${n.one} ≈ ${amount(d.price)} TAC`));
+  head.append(el('b', '', NAMES[kind] + ' ' + t('vault')), el('span', '', d.price === null ? t('No pool yet') : `1 ${n.one} ≈ ${amount(d.price)} TAC${d.usd ? ' · ' + dollars(d.usd) : ''}`));
   const parts = [head];
-  if (d.line.length > 1) {
-    const change = d.line.at(-1)[1] / d.line[0][1] - 1, foot = el('div', 'em-foot');
-    foot.append(el('span', '', `${n.symbol} · ${t(d.whole ? '7 days' : 'since its first trade')}`), el('span', change < 0 ? 'down' : 'up', `${change < 0 ? '−' : '+'}${Math.abs(100 * change).toFixed(1)}%`));
-    parts.push(spark(d.line), foot);
-  }
+  parts.push(...history(d, n.symbol));
   if (d.cards?.length) {
     const row = el('div', 'em-nfts');
     row.append(...d.cards.slice(0, SHOWN).map((c) => picture(c.collection, String(c.tokenId))));
@@ -98,14 +127,16 @@ function paintNft(box, kind, id) {
   box.replaceChildren(picture(COLLECTIONS[kind], id), words);
 }
 
-// `e` as text.js embedsOf makes it: { type: 'vault', kind } or { type: 'nft', kind, id }. `grown` is called when the card changes height.
+// `e` as text.js embedsOf makes it: { type: 'vault', kind }, { type: 'nft', kind, id } or { type: 'tac' }. `grown` is called when the card changes height.
 export function card(e, grown = () => {}) {
   const box = el('a', 'embed ' + e.type);
   box.href = shopHref(e); box.target = '_blank'; box.rel = 'noopener';
   if (e.type === 'nft') { paintNft(box, e.kind, e.id); return box; }
-  const v = cached('vault:' + e.kind, 60000, () => readVault(e.kind));
-  if (v.data) paintVault(box, e.kind, v.data);
-  else box.replaceChildren(el('div', 'em-head', NAMES[e.kind] + ' ' + t('vault') + '…'));
-  if (!v.data) v.p.then((d) => { paintVault(box, e.kind, d); grown(); }, () => box.replaceChildren(el('div', 'em-head', NAMES[e.kind] + ' ' + t('vault') + ' →')));
+  const [key, title, read, paint] = e.type === 'tac' ? ['tac-card', '$TAC', readTac, paintTac]
+    : ['vault:' + e.kind, NAMES[e.kind] + ' ' + t('vault'), () => readVault(e.kind), (b, d) => paintVault(b, e.kind, d)];
+  const v = cached(key, 60000, read);
+  if (v.data) { paint(box, v.data); return box; }
+  box.replaceChildren(el('div', 'em-head', title + '…'));
+  v.p.then((d) => { paint(box, d); grown(); }, () => box.replaceChildren(el('div', 'em-head', title + ' →')));
   return box;
 }
