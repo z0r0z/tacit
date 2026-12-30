@@ -1677,7 +1677,7 @@ const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod:
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=fdf4bd08').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=09ab691d').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 function hopPrice() {
@@ -1692,6 +1692,7 @@ function paintHop() {
   const el = $('#hop'), able = hopAble();
   el.hidden = !able;
   ROOT.classList.toggle('hopping', hopActive());
+  hopIdle();
   if (!able) return;
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
@@ -1718,8 +1719,10 @@ function paintHop() {
 }
 function paintHopRows() {
   const el = $('#hop-rows');
-  hopLoad().then((h) => { const html = W.account ? h.html() : ''; el.hidden = !html; setHtml(el, html); });
+  hopLoad().then((h) => { const html = W.account ? h.html() : ''; el.hidden = !html; setHtml(el, html); hopIdle(); });
 }
+// With a swap under way and nothing typed for another, its row says the steps: the switch does not repeat them above it.
+const hopIdle = () => ROOT.classList.toggle('hop-idle', hopActive() && !hopUnits() && !$('#hop-rows').hidden);
 // The wallet's code and the coin's terms are fetched as the switch is reached for, so the figures are there when it is pressed.
 let hopWarmedAt = 0;
 function hopWarm() {
@@ -1752,7 +1755,7 @@ async function hopGo() {
     say('Sign the Starfish message if your wallet asks, then confirm the deposit.');
     await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor });
     S.amt = ''; S.q = null; S.seq++; S.busy = false; HOP.asked = ''; changed(); paint();
-    say('<span class="ok">Deposit sent.</span> Its progress is below; you can leave and come back.', '', true);
+    say('<span class="ok">Deposit sent.</span> Follow it above; you can leave and come back.', '', true);
     paintHopRows();
   } catch (e) {
     say(`<span class="err">${esc(/reject|denied|cancel/i.test(e?.message || '') ? 'Cancelled. Nothing was sent.' : e?.message || String(e)).slice(0, 300)}</span>`, '', true);
