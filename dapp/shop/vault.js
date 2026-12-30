@@ -29,7 +29,7 @@ export function makeVault(kind, K, D) {
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
   let hp = null, hpLoad = null, hopAt = 0;
   const askYes = (text, opts) => import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts));
-  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=09c98705')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
+  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=1c3ad448')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
     desk: x.hopDesk({ kind, name, slip: () => V.starSlip, state: async () => { const S = await readChain(null); if (!S.pool) throw new Error('There is no pool to buy from right now.'); return S; } }) })), (e) => { hpLoad = null; throw e; }));
   // each hop on its way is moved on while the page is looked at: found in its block, then bought with (which this page starts by itself if it was here when the coin went in)
   function hopTick(sign = false) {

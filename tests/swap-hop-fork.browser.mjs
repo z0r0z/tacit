@@ -245,9 +245,13 @@ try {
     await until('the hop is offered for TAC to receive', () => page.locator('#hop-on').isVisible(), 90_000, page);
   }
   await page.click('#hop-on');
-  await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
+  await page.fill('#hx-swap #to-in', TO.slice(0, 8));      // (turning it on shows the address box)
+  assert.equal(await txt(page, '#hx-swap #to-note'), '', 'half an address is not wrong yet');
+  await page.locator('#hx-swap #to-in').blur();
+  await until('left half typed, it says so', async () => /Paste a full 0x address/.test(await txt(page, '#hx-swap #to-note')), 30_000, page);
+  await page.fill('#hx-swap #to-in', TO);
   await until('the terms', async () => new RegExp(`About [\\d,.]+ ${OUT.sym} at current fees`).test(await txt(page, '#hop-line')), 120_000, page);
-  assert.match(await txt(page, '#hop-fee summary'), new RegExp(`Fees about [\\d.]+ ${PAY.sym}`), 'the fees in one figure');
+  assert.match(await txt(page, '#hop-fee summary'), new RegExp(`Fees about [\\d.]+ ${PAY.sym} \\(\\$[\\d,.]+\\)`), 'the fees in one figure, and in dollars');
   assert.equal(await page.locator('#hop-fee span').isVisible(), false, 'the parts are a press away');
   await page.click('#hop-fee summary');
   assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
@@ -283,6 +287,7 @@ try {
   await until('about again', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 30_000, page);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
+  assert.match(await txt(page, '#hop ol.st'), /the relay takes the best of six aggregators/, 'who fills it is said');
   await shot(page, '1-terms');
 
   // the press: two signatures (the Starfish wallet), one real deposit into the live core

@@ -338,7 +338,7 @@ export function makeHops(env) {
         : locked && !FINAL.includes(r.stage) ? '<button type="button" class="btn" data-hop-sign>Sign in to carry on</button>' : '';
       const end = r.stage === 'done' ? `Done. ${r.got ? `${amount(r.got, r.out.decimals)} ${esc(r.out.symbol)}` : 'It'} went to ${short(r.to)}.${tx(r.runTx)}`
         : r.stage === 'returned' ? `The ${desk ? 'buy' : 'swap'} did not run in time, so the ${SYM[r.from]} went to ${short(r.to)} instead.${tx(r.runTx)}`
-        : r.stage === 'waiting' ? 'Waiting for the next Starfish block, usually 20 to 60 minutes. You can leave and come back.'
+        : r.stage === 'waiting' ? `Waiting for the next Starfish block, usually 20 to 60 minutes.${Date.now() - r.at >= 120_000 ? ` ${Math.floor((Date.now() - r.at) / 60_000)} minutes so far.` : ''} You can leave and come back.`
         : r.stage === 'unsent' ? `The send never left your private balance, so nothing was swapped. Send it again from Starfish. If it does land late, the ${SYM[r.from]} goes to ${short(r.to)}.`
         : r.stage === 'proving' ? 'Preparing the send. Keep this page open.'
         : r.stage === 'sending' ? `The relay ${desk ? 'buys' : 'swaps'} once the next block lands. You can close the page.`

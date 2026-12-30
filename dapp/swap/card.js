@@ -925,7 +925,10 @@ function paintSides() {
     $('#to-note').textContent = S.toTacitBad || (S.toTacitBusy ? 'Looking it up…' : S.toTacit ? (S.toTacit.name ? `Sent to ${S.toTacit.name}: they claim it in their Tacit wallet` : 'They claim it in their Tacit wallet') : '');
     $('#to-note').className = S.toTacitBad ? 'err' : '';
   } else {
-    $('#to-note').textContent = S.toBad || (S.toBusy ? 'Looking it up…' : to && $('#to-in').value.trim() !== checksum(to) ? checksum(to) : ''); $('#to-note').className = S.toBad ? 'err' : '';
+    // (an address half typed is not yet wrong: it is said once the box is left, or it can no longer become one)
+    const typing = document.activeElement === $('#to-in') && /^0(x[0-9a-fA-F]{0,39})?$/i.test($('#to-in').value.trim()), bad = typing ? '' : S.toBad;
+    if (typing) $('#to-in').setAttribute('aria-invalid', 'false');
+    $('#to-note').textContent = bad || (S.toBusy ? 'Looking it up…' : to && $('#to-in').value.trim() !== checksum(to) ? checksum(to) : ''); $('#to-note').className = bad ? 'err' : '';
   }
   const a = $('#amt'), fixed = !!(moveOf() && S.mq?.fixed), shown = fixed ? '' : S.amt; if (a.value !== shown) a.value = shown;
   const ph = fixed ? (S.mq?.all ? 'All' : '—') : '0';
@@ -1692,7 +1695,7 @@ const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod:
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=09c98705').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=1c3ad448').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 function hopPrice() {
@@ -1735,17 +1738,19 @@ function paintHop() {
     el.dataset.k = k;
     el.classList.toggle('on', on);
     el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}">${STARFISH_MARK}<span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
-      + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above</span></li></ol>`
+      + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above. When it’s sent, the relay takes the best of six aggregators.</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
   setHtml($('#hop-line'), line);
+  const auto = el.querySelector('.hop-auto'); if (auto) auto.hidden = !hopUnits();
   // the fees in one figure, each part of it a press away
   const fee = $('#hop-fee');
   if (fee) {
     fee.hidden = !q || !!q.err || !hopUnits();
     if (!fee.hidden) {
       const two = (u) => String(Number((Number(u) / 1e8).toPrecision(2)));
-      setHtml(fee.querySelector('summary'), `Fees about <b>${two(q.depositFee + q.sendFee + q.bounty)} ${esc(pay)}</b>`);
+      const all = q.depositFee + q.sendFee + q.bounty, worth = usdOf(S.pay, all * 10n ** 10n);
+      setHtml(fee.querySelector('summary'), `Fees about <b>${two(all)} ${esc(pay)}</b>${worth >= 0.01 ? ` (${usd(worth)})` : ''}`);
       setHtml(fee.querySelector('span'), `${two(q.depositFee)} to deposit, ${two(q.sendFee)} to send, ${two(q.bounty)} to swap.`);
     }
   }
@@ -3479,6 +3484,7 @@ function wire() {
   });
   $('#get-where').addEventListener('click', () => { S.toOpen = !S.toOpen; paintSides(); if (S.toOpen) $('#to-in').focus(); });
   let tacitT = 0;
+  $('#to-in').addEventListener('blur', () => paint());
   $('#to-in').addEventListener('input', (e) => {
     S.note = '';
     const raw = e.target.value.trim();
