@@ -9,7 +9,7 @@
 //   orders: false when the entries are levels of a pool's curve and not orders, so none are counted
 //   onPick(level, side) is called with the order a click lands on.
 
-import { niceTicks } from '/trade/chart.js?cb=4ed6626f';
+import { niceTicks } from '/trade/chart.js?cb=e5459ce5';
 import { cumulative } from '/trade/book.js?cb=577d1f94';
 
 const NS = 'http://www.w3.org/2000/svg';

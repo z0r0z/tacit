@@ -133,7 +133,7 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
       if (!tags.some((tg, i) => Math.abs(Y(tg.y) - Y(v)) < 15 || Math.abs(tagY[i] - Y(v)) < 15)) svg.append(el('text', { x: W - m.r + 6, y: Y(v) + 4, class: 'axis' }, tickF(v)));
     }
     const days = (t1 - t0) > 2 * 86400, step = Math.max(1, Math.ceil((t1 - t0) / (pw / 110)));
-    const tick = (t, label) => svg.append(el('line', { x1: X(t), x2: X(t), y1: m.t, y2: H - m.b, class: 'grid v' }), el('text', { x: X(t), y: H - 6, class: 'axis mid' }, label));
+    const tick = (t, label) => svg.append(el('line', { x1: X(t), x2: X(t), y1: m.t, y2: H - m.b, class: 'grid v' }), el('text', { x: Math.max(X(t), label.length * 3.4), y: H - 6, class: 'axis mid' }, label));
     if (days) {
       const each = Math.max(1, Math.ceil(step / 86400));
       for (const d = new Date(t0 * 1000); ; d.setDate(d.getDate() + each)) {

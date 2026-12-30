@@ -326,6 +326,13 @@ const checks = {
     const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;
     await p.press('pay-tac'); c.bal[lower(V.TAC)] = E; await p.go(); assert.match(await p.note(), /^You hold 1 TAC, and this takes .* Buy TAC$/); assert.equal(p.sent.length, 0); await p.close();
   },
+  async 'taking one out of an empty vault shows no form or button of its own, and putting one in brings them back'() {
+    for (const connected of [false, true]) {
+      const c = makeChain({ held: [], count: 0n, supply: 0n, pools: [] });
+      const p = await open(c, { connected }); await p.press('do-out'); await p.is('The vault is open, and empty.'); assert.equal(await p.page.isVisible('#vt-go'), false); assert.equal(await p.page.isVisible('.vt-act'), false);
+      await p.page.getByRole('button', { name: /^Put the first/ }).click(); await p.page.waitForSelector('#vt-go', { state: 'visible' }); await p.close();
+    }
+  },
   async 'an empty vault opens on Sell; a small pool is not traded in, though what is in it can be taken out; the first pool is opened at the price named'() {
     const dust = { ...deep(base.pool), address: '0x' + 'd0'.repeat(20), r0: E / 100n, r1: E, supply: E / 10n }, c = makeChain({ held: [], count: 0n, supply: 0n, pools: [dust] }); c.lp[lower(dust.address)] = E / 20n; const p = await open(c); await p.is('One nun in gives you 1 vHABIT'); await pressed(p, 'mode-sell');
     assert.equal(await p.page.locator('#vt-get-tac').count(), 0, 'nothing to sell into'); await p.press('mode-pool'); await p.is('There is no pool yet.'); await p.press('pool-left'); await p.is('a pool this page does not trade in'); await p.go(); assert.match(await p.note(), /^Taken out\./);
