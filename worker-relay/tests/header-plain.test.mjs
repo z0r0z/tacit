@@ -29,6 +29,20 @@ test('plan: nothing waits for a batch, for gas or for staleness', () => {
   assert.deepEqual(p, { action: 'advance', from: 1001, to: 1001 });
 });
 
+test('plan: a held batch goes when it is full, or when fed time gets low', () => {
+  const at = (pending, fedMinutes, extra = {}) => planPlainAdvance({ base: 1000, btcTip: 1000 + pending, maxBatch: 16, holdBatch: 6, fedMinutes, ...extra });
+  assert.deepEqual(at(1, 180), { action: 'hold', pending: 1, want: 6 });
+  assert.deepEqual(at(5, 91), { action: 'hold', pending: 5, want: 6 });
+  assert.deepEqual(at(6, 180), { action: 'advance', from: 1001, to: 1006 });
+  assert.deepEqual(at(1, 90), { action: 'advance', from: 1001, to: 1001 }, 'at the floor nothing is held');
+  assert.deepEqual(at(2, -5), { action: 'advance', from: 1001, to: 1002 }, 'nor after it has run out');
+  assert.deepEqual(at(1, undefined), { action: 'advance', from: 1001, to: 1001 }, 'nor when fed time is unknown');
+  assert.equal(at(1, 61, { floorMin: 0 }).action, 'hold');
+  assert.equal(at(1, 60, { floorMin: 0 }).action, 'advance', 'the floor is never under the alert');
+  assert.equal(at(3, 180, { maxBatch: 3 }).action, 'advance', 'a batch is never larger than one transaction takes');
+  assert.deepEqual(at(0, 10), { action: 'idle' });
+});
+
 test('fed time: fine at an hour or more, an alert under it, another once it has run out', () => {
   const at = (minutes, q = 0) => fedHealth({ fedUntil: 1_000_000n + BigInt(Math.round(minutes * 60)), quarantineEnd: q ? 5_000n + BigInt(q) : 0n, blockTime: 1_000_000n, blockNumber: 5_000n });
   assert.equal(FED_LOW_MIN, 60);

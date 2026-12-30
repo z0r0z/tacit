@@ -435,7 +435,8 @@ async function plainCycle() {
   // Someone else fed a block the explorers have not shown yet (anyone may call advanceTip): nothing to send until they do.
   if (rtip > btip) { say(`ahead:${rtip}`, `relay is ahead of the explorers (${where}) — waiting for them`); return false; }
   const { height: base } = await resumeHeight(rtip, btip, btip);
-  const plan = planPlainAdvance({ base, btcTip: btip, maxBatch: CFG.headerMaxBatch });
+  const plan = planPlainAdvance({ base, btcTip: btip, maxBatch: CFG.headerMaxBatch, holdBatch: CFG.headerPlainBatch, fedMinutes: fed.minutes, floorMin: CFG.headerPlainFloorMin });
+  if (plan.action === 'hold') { say(`hold:${plan.pending}`, `holding ${plan.pending} of ${plan.want} headers (${where})`); return false; }
   if (plan.action !== 'advance') { say(`current:${rtip}`, `relay current (${where})`); return false; }
   let sent;
   try { sent = await submitAdvance(plan.from, plan.to, { ctx: where }); }

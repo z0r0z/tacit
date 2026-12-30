@@ -139,6 +139,9 @@ export const CFG = {
   // Headers per advanceTip tx. 16 keeps a batch well under the 16,777,216 gas one transaction may use, also once a new storage
   // slot costs 97,920 gas (Glamsterdam); header-relay.js halves a batch whose estimate comes too close to that anyway.
   headerMaxBatch: num('HEADER_RELAY_MAX_BATCH', 16),
+  // Plain mode only (lib/header-plain.js): headers to gather before sending, and the fed minutes left at which they go regardless.
+  headerPlainBatch: num('HEADER_PLAIN_BATCH', 1),
+  headerPlainFloorMin: num('HEADER_PLAIN_FLOOR_MIN', 90),
   // Submit only once this many headers are pending, so a quiet lane pays one transaction for a batch instead of one per
   // block. 1 (default) is the original behaviour: submit as soon as any block exists.
   headerMinBatch: num('HEADER_RELAY_MIN_BATCH', 1),

@@ -2,8 +2,10 @@
 //
 // It is for a relay that counts its own feeding (BitcoinHeaderRelay: fedUntil, quarantineEnd). Each block that relay's tip gains is
 // worth 30 minutes of fed time, it holds at most 3 hours ahead, and a block counts only while the new tip is near Bitcoin's present.
-// A tip change that comes after the fed time has run out starts a quarantine of 7,200 Ethereum blocks. So a header goes as soon as it
-// exists: nothing waits for a batch, for cheaper gas or for another service. Pure, so the rules are testable without a chain.
+// A tip change that comes after the fed time has run out starts a quarantine of 7,200 Ethereum blocks. Nothing waits for cheaper gas
+// or for another service. By default a header goes as soon as it exists. With `holdBatch` above 1 headers are kept until that many
+// are waiting, which spreads a transaction's fixed cost over them, but only while more than `floorMin` minutes of fed time are left.
+// Pure, so the rules are testable without a chain.
 
 import { planHeaderAdvance } from './header-plan.js';
 import { raised } from './patient-send.js';
@@ -12,14 +14,22 @@ import { raised } from './patient-send.js';
 // The target is the tip itself, with no blocks held back. The relay keeps every valid branch and follows the one with the most work,
 // so a tip block that Bitcoin drops costs one header's gas and the relay leaves it with the next block. Holding blocks back would date
 // every block later for whoever waits on it and would make no gap in the feeding shorter.
-// → { action: 'idle' } | { action: 'advance', from, to }
-export function planPlainAdvance({ base, btcTip, maxBatch }) {
-  const plan = planHeaderAdvance({ base, to: btcTip, maxBatch: Math.max(1, Math.floor(Number(maxBatch)) || 1) });
-  return plan.action === 'advance' ? { action: 'advance', from: plan.from, to: plan.to } : { action: 'idle' };
+// → { action: 'idle' } | { action: 'hold', pending, want } | { action: 'advance', from, to }
+// A fed time that is not a number never holds anything back.
+export function planPlainAdvance({ base, btcTip, maxBatch, holdBatch = 1, fedMinutes, floorMin = PLAIN_FLOOR_MIN }) {
+  const max = Math.max(1, Math.floor(Number(maxBatch)) || 1);
+  const plan = planHeaderAdvance({ base, to: btcTip, maxBatch: max });
+  if (plan.action !== 'advance') return { action: 'idle' };
+  const want = Math.min(max, Math.max(1, Math.floor(Number(holdBatch)) || 1));
+  const pending = Number(btcTip) - Number(base);
+  if (pending < want && Number(fedMinutes) > Math.max(FED_LOW_MIN, Number(floorMin) || 0)) return { action: 'hold', pending, want };
+  return { action: 'advance', from: plan.from, to: plan.to };
 }
 
 // Under this much fed time the feeder raises its alert.
 export const FED_LOW_MIN = 60;
+// The fed time at or under which a held batch goes anyway: half an hour above the alert, the time to get it landed.
+export const PLAIN_FLOOR_MIN = 90;
 
 // Where the relay's fed time stands, from its `fedUntil` (Unix seconds) and `quarantineEnd` (an Ethereum block number) against the
 // latest Ethereum block.
