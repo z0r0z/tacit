@@ -244,6 +244,9 @@ const checks = {
     assert.match(await p.txt('.vt-end'), /You get #11/); assert.match(await p.txt('.vt-end'), /goes to the address above/);
     await p.press('pay-tac'); await p.is('TAC', '.vt-end'); await p.is('3.5 TAC', '.vt-end'); assert.equal(await p.page.locator('#vt-all-amount').count(), 0); assert.equal(p.sent.length, 0); await p.close();
     const q = await open(makeChain()); await q.page.waitForTimeout(400); assert.equal(await q.page.locator('#vt-star').count(), 0, 'no relay, no offer'); await q.close();
+    // with a wallet connected its address is not filled in unasked: that would tie the buy to it
+    const w = await open(makeChain(), { early: async (page) => page.evaluate(() => { window.__tacitV2 = { moveFetch: async () => ({ ok: true, status: 200, json: async () => ({ relay: '0x' + '5e'.repeat(20), bounty: String(10n ** 15n), ready: true }) }), routeFetch: async () => ({ ok: false, status: 503 }) }; }) });
+    await w.page.waitForSelector('#vt-star'); await w.page.check('#vt-star'); await w.page.waitForSelector('#vt-to'); assert.equal(await w.page.inputValue('#vt-to'), ''); await w.press('all-to'); assert.match(await w.page.inputValue('#vt-to'), /^0x[0-9a-f]{40}$/i); await w.close();
   },
   async 'short of ETH or TAC it says so before the wallet opens, and a declined request is no loss'() {
     const c = makeChain(), p = await open(c); await p.pick(11); await p.is('Buy 1 nun'); c.eth = E / 1000n; await p.go(); assert.match(await p.note(), /^You hold 0\.001 ETH\. This takes/); c.eth = 5n * E; p.W.refuse = () => true; await p.go(); assert.match(await p.note(), /declined|rejected|cancel/i); p.W.refuse = null;

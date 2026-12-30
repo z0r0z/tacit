@@ -170,6 +170,7 @@ export function makeVault(kind, K, D) {
   }
 
   // ── drawing ──
+  const SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>';      // what is paid privately
   const seg = (key, label, opts) => `<div class="seg wide" role="group" aria-label="${label}">${opts.filter(Boolean).map(([v, t]) => `<button type="button" id="vt-${key}-${v}" data-vt="${key}" data-v="${v}" aria-pressed="${String(V[key]) === String(v)}">${t}</button>`).join('')}</div>`;
   const part = (label, html) => `<div class="fld"><p class="sf-label">${label}</p>${html}</div>`;
   const field = (key, label, mark, sym, all = null) => `<div class="fld"><p class="sf-label">${label}${all ? `<button class="linkbtn" type="button" id="vt-all-${key}" data-vt-fill="${key}" data-v="${all[0]}">${all[1]}</button>` : ''}</p><label class="pricein">${mark ? `<span class="pfx">${mark}</span>` : ''}<input id="vt-${key}" data-vt-in="${key}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${esc(V[key])}"><span class="sfx">${sym}</span></label></div>`;
@@ -182,9 +183,9 @@ export function makeVault(kind, K, D) {
     const S = V.S, m = me(), out = [], T = D.marks.tac, E = D.marks.eth, both = [['nft', Many], ['token', name.symbol]];
     if (V.mode === 'buy') {
       if (S.pool) out.push(`<div class="fld2">${part('What', seg('what', 'What to buy', both))}${part('Pay with', seg('pay', 'Pay with', [['eth', `${E}ETH`], ['tac', `${T}TAC`]]))}</div>`);
-      if (S.pool && V.terms[V.pay]) out.push(tick('star', 'Pay from my Starfish balance, so nothing ties it to me'));
+      if (S.pool && V.terms[V.pay]) out.push(`<label class="vt-priv">${SHIELD}<span><b>Pay from my Starfish balance</b><small>So nothing ties it to me</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''}></label>`);
       if (V.what === 'token') out.push(V.pay === 'eth' ? field('amount', 'Amount', E, 'ETH', !starry() && have(m.eth, 'ETH', GAS)) : field('amount', 'Amount', T, 'TAC', !starry() && have(m.tac, 'TAC')));
-      if (starry()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">My wallet</button>` : ''}</p><label class="pricein"><input id="vt-to" data-vt-in="to" autocomplete="off" spellcheck="false" placeholder="0x…" aria-label="Send it to" value="${esc(V.to)}"></label></div>`);
+      if (starry()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">Use my wallet</button>` : ''}</p><label class="pricein vt-addr"><textarea id="vt-to" data-vt-in="to" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="A fresh address, 0x…" aria-label="Send it to">${esc(V.to)}</textarea></label></div>`);
       else if (V.what !== 'token' && m.shares > 0n && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
     } else if (V.mode === 'sell') {
       if (S.pool) out.push(`<div class="fld2">${part('What', seg('what', 'What to sell', both))}${V.what === 'nft' ? part('For', seg('get', 'What you get', [['tac', `${T}TAC`], ['token', name.symbol]])) : ''}</div>`);
@@ -335,6 +336,7 @@ export function makeVault(kind, K, D) {
   }
   // what is typed redraws only what it comes to
   function paintSum() {
+    const to = q('#vt-to'); if (to?.scrollHeight) { to.style.height = 'auto'; to.style.height = `${to.scrollHeight}px`; }      // the whole address shows, on as many lines as it takes
     for (const s of ['.vt-how', '.vt-top', '.vt-shelf', '.vt-in']) q(s).inert = !!C.busy; root.classList.toggle('busy', !!C.busy);
     const p = V.shown = plan(), bad = p.error === undefined ? p.lost || 0 : 0, no = bad >= never(), ask = bad >= ASK && !no, off = !!C.busy || ((!!W.account || starry()) && (p.error !== undefined || no || (ask && !V.ok) || (starry() && !/^0x[0-9a-f]{40}$/i.test(V.to))));
     const signed = !!W.account || starry();      // (a buy from Starfish needs no wallet connected: Starfish opens its own)
@@ -474,7 +476,7 @@ export function makeVault(kind, K, D) {
       else return;
       V.ok = false; paint(true);
     });
-    root.addEventListener('input', (e) => { const k = e.target.dataset.vtIn; if (k) { V.want = null; V[k] = e.target.value; V.ok = false; paintSum(); } });
+    root.addEventListener('input', (e) => { const k = e.target.dataset.vtIn; if (k) { V.want = null; V[k] = k === 'to' ? e.target.value.replace(/\s/g, '') : e.target.value; V.ok = false; paintSum(); } });
     // (leaving a field redraws the words beside the others, once the press that left it has ended and the next field has the focus: neither a button nor a field is taken away in between)
     const after = () => setTimeout(() => D.redraw());
     root.addEventListener('change', (e) => {
@@ -482,10 +484,10 @@ export function makeVault(kind, K, D) {
       if (d.vtIn) { after(); return; }
       if (d.vtCount) { V.want = null; count(shelf(), Number(e.target.value.replace(/\D/g, '').slice(0, 4))); V.ok = false; q('.vt-shelf')._sig = null; after(); return; }
       if (d.vtChk) V[d.vtChk] = e.target.checked; else if (e.target.id === 'vt-slip') V[starry() ? 'starSlip' : 'slip'] = Number(e.target.value);
-      if (d.vtChk === 'star' && V.star) { V.to ||= W.account || ''; while (V.picks.in.size > STAR_MOST) V.picks.in.delete([...V.picks.in].pop()); }
+      if (d.vtChk === 'star' && V.star) { while (V.picks.in.size > STAR_MOST) V.picks.in.delete([...V.picks.in].pop()); }
       paint(true);
     });
-    root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input:not([type="checkbox"])')) { e.preventDefault(); e.target.blur(); } });
+    root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input:not([type="checkbox"]), textarea')) { e.preventDefault(); e.target.blur(); } });
   }
   function draw(view, force = false) {
     if (!root) {
