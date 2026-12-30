@@ -34,7 +34,7 @@ function world() {
     const key = hex(root);
     if (!wallets.has(key)) {
       const w = {
-        key, held: {}, coming: [], sends: [], noteList: [], scanned: 0, refuse: false, failWith: null, onlyTwo: 0, readFails: 0,
+        key, held: {}, coming: [], sends: [], noteList: [], scanned: 0, refuse: false, failWith: null, onlyTwo: 0, readFails: 0, incomingFails: false,
         address: async () => `tacit2:${key}`,
         shortAddress: async () => `tacit2:${key.slice(0, 16)}`,
         // a balance is what an EXIT would pay: 10 bps under the notes' worth, which is what `held` is here
@@ -48,7 +48,10 @@ function world() {
           return { send: two > FEE ? two - FEE : 0n, gross, partial: notes.length > 2 };
         },
         notes: async () => w.noteList,
-        pendingIncoming: async () => w.coming.map((x) => ({ asset: x.asset, value: String(x.value) })),
+        pendingIncoming: async () => {
+          if (w.incomingFails) throw new Error('Starfish did not answer.');
+          return w.coming.map((x) => ({ asset: x.asset, value: String(x.value) }));
+        },
         send: async (asset, amount, to, options = {}) => {
           options.onStage?.('sending', {});
           if (w.failWith) { const e = w.failWith; w.failWith = null; throw e; }
@@ -279,6 +282,23 @@ await check('sender: a fee that moved past the margin is asked about, in words, 
   assert.equal(w.sender.sends.length, 0);
 });
 
+await check('sender: Check does not say a gift was claimed when what is on its way could not be read', async () => {
+  const { w, env, root } = setup();
+  UI.mountMakeGift(root, env);
+  type(root.querySelector('input.sfg-amt'), '1');
+  click(root.querySelector('.sfg-go'));
+  await until(() => !root.querySelector('.sfg-made').hidden, 'the made box');
+  const { adapter } = await giftAt({ wallet: () => w.sender, root: () => ROOT, factory: w.factory }, 0, true);
+  adapter.coming = [{ asset: 1, value: E8 }];
+  adapter.incomingFails = true;
+  click(btn(root, 'Check'));
+  await until(() => /could not be read/.test(text(root)), 'unread');
+  assert.doesNotMatch(text(root), /Nothing is left here/);
+  adapter.incomingFails = false;
+  click(btn(root, 'Check'));
+  await until(() => /On its way\. It lands in a block/.test(text(root)), 'on its way');
+});
+
 await check('sender: the list shows the link again from the keys, checks the gift, and takes it back to the sender', async () => {
   const { w, env, root } = setup();
   UI.mountMakeGift(root, env);
@@ -464,6 +484,21 @@ await check('claimer: a PIN link asks for the PIN, a wrong one shows nothing, th
   const open = btn(root, 'Open the gift') || await until(() => btn(root, 'Open the gift'), 'the open button');
   click(open);
   await until(() => root.querySelector('.sfg-big')?.textContent === '2 ETH', 'the gift with the right PIN');
+});
+
+await check('claimer: when what is on its way could not be read, the gift is not called claimed or unsent, and the next read answers', async () => {
+  for (const pinned of [false, true]) {
+    const { w, env, root } = setup({ connected: false });
+    const { gift, hash } = await giftLink(w, { land: false, pinned });
+    gift.adapter.incomingFails = true;
+    const m = UI.mountClaimGift(root, env, hash);
+    if (pinned) { type(root.querySelector('input.sfg-pin'), gift.pin); click(btn(root, 'Open the gift')); }
+    await until(() => /This page tries again by itself/.test(text(root)), 'the neutral line');
+    assert.doesNotMatch(text(root), /already claimed|has not been sent/);
+    gift.adapter.incomingFails = false;
+    await m.look(true);
+    await until(() => /A gift is on its way to this link/.test(text(root)), 'on its way');
+  }
 });
 
 await check('claimer: a gift still on its way says so, and shows the gift once its block lands', async () => {

@@ -241,7 +241,9 @@ test('what the one-time wallet holds and what is on its way, by asset', async ()
   // what the notes are worth (not the balance, which is 10 bps less), and what one spend can move of it
   assert.deepEqual(await giftContents(g), { have: { 1: 5_000_000n, 3: 7n }, send: { 1: 4_950_000n, 3: 0n }, partial: { 1: false, 3: false }, coming: { 4: 20n } });
   g.pendingIncoming = async () => { throw new Error('node down'); };
-  assert.deepEqual((await giftContents(g)).coming, {}, 'a failed read of what is coming is not a failed read of what is held');
+  const missed = await giftContents(g);
+  assert.deepEqual(missed.coming, {}, 'a failed read of what is coming is not a failed read of what is held');
+  assert.equal(missed.unread, true, 'and it is said to be unread, not passed off as nothing coming');
 });
 
 test('a sweep moves what the gift\'s notes are worth less the fee (not its balance less the fee), and comes down in growing steps when the rate moved', async () => {

@@ -2034,7 +2034,7 @@ async function scanOnce(wallet, live = null) {
     const fresh = newLeaves(notes.leaves, mine.leaves, short ? readRows(activityStore(), short) : []);
     try { if (fresh.length) incoming = json(wallet.pendingNotes(concat(...fresh.map((i) => bytes(notes.leaves[i]))), concat(...fresh.map((i) => bytes(notes.memos[i]))))); } catch {}
   }
-  return { state, incoming };
+  return { state, incoming, unread: !notes };
 }
 // The page around the wallet may show what the last scan reached (the one-file wallet's badge does): an event, never anything of the keys.
 const scanned = (detail) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-scan', { detail })); } catch { /* no events here */ } };
@@ -2092,8 +2092,10 @@ function scanFromEthereum(wallet, core, chainId, options = {}) {
   mine.turn = run.then(() => {}, () => {});
   return run;
 }
+// A leader that did not say what it holds is an error here, never an empty list: "nothing is coming" is an answer a gift link acts on.
 async function pendingIncoming(wallet) {
-  const { incoming } = await scanWallet(wallet);
+  const { incoming, unread } = await scanWallet(wallet);
+  if (unread) throw new Error('Starfish did not answer, so what is on its way could not be read.');
   const pools = await Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false)));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));

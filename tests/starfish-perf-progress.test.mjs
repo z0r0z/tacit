@@ -188,6 +188,16 @@ test('balances and what is arriving, asked for together, read the chain once for
   assert.deepEqual(i, []);
 });
 
+test('what is arriving is an error when the leader did not say, and the balances still read', async () => {
+  W.configureV2Wallet({ readEach: async () => { const a = `0x${word(345678901234n)}${word(300000000000n)}`; return [a, a]; }, read: async () => `0x${word(1n)}` });
+  answers = { '/state': { height: 0 }, '/deposits': { deposits: [] }, '/pending-notes': () => reply(503, {}) };
+  const wallet = { ...fakeWallet(), balance: () => 0n };
+  const [b, i] = await Promise.allSettled([P.balances(wallet), P.pendingIncoming(wallet)]);
+  assert.equal(b.status, 'fulfilled');
+  assert.equal(i.status, 'rejected');
+  assert.match(i.reason.message, /did not answer/);
+});
+
 // ---- the card's polling ----------------------------------------------------------------------------------------------------------------------
 test('the card reads by itself every 30 s while a spend waits for its block, and not while the tab is hidden or when nothing waits', () => {
   assert.equal(U.pollDelayMs({ waiting: true }), 30_000);
