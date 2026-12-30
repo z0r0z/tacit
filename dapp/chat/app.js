@@ -1,5 +1,5 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
-import { CHAT_LIMIT, chatMessage, validPost } from '/chat/message.js?cb=e864e5c6';
+import { CHAT_LIMIT, CHAT_MODERATOR, chatMessage, modMessage, validPost } from '/chat/message.js?cb=69872994';
 
 const API = 'https://api.tacit.finance/chat';
 const $ = id => document.getElementById(id);
@@ -7,7 +7,7 @@ const draft = $('draft'), send = $('send'), log = $('posts');
 let busy = false, version = '', timer, poll;
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
-  busy: () => busy, say, onChange: () => { say(); compose(); },
+  busy: () => busy, say, onChange: () => { say(); compose(); mark(); },
 });
 
 function say(message = 'No gas fees.', bad = false) {
@@ -19,6 +19,42 @@ function compose() {
   send.disabled = busy || (!!W.account && !draft.value.trim());
   $('count').textContent = draft.value ? draft.value.length + '/' + CHAT_LIMIT : '';
   draft.readOnly = busy;
+}
+const isMod = () => W.account?.toLowerCase() === CHAT_MODERATOR;
+// The controls are drawn for everyone and shown to the moderator; the server checks the signature.
+function mark() {
+  log.classList.toggle('mod', isMod());
+  $('blocked').hidden = !isMod() || !$('blocked').firstChild;
+}
+function tool(label, action, target) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.onclick = () => moderate(action, target);
+  return button;
+}
+async function moderate(action, target) {
+  if (busy) return;
+  const request = { action, target, signedAt: Date.now() };
+  busy = true;
+  compose();
+  try {
+    say('Confirm in your wallet.');
+    const signature = await wallet.signMessage(modMessage(request), W.account);
+    const res = await fetch(API + '/mod', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) return say(data?.error || 'That did not work. Try again.', true);
+    say('Done.');
+    refresh();
+  } catch (err) {
+    say(err instanceof UserStopped ? 'Signature canceled.' : err.message || 'That did not work.', true);
+  } finally {
+    busy = false;
+    compose();
+  }
 }
 draft.maxLength = CHAT_LIMIT;
 draft.oninput = compose;
@@ -65,7 +101,11 @@ function row({ account, text, at }) {
   const body = document.createElement('p');
   body.dir = 'auto';
   body.textContent = text;
-  content.append(meta, body);
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  tools.append(tool('Remove', 'remove', String(at)));
+  if (account !== CHAT_MODERATOR) tools.append(tool('Block wallet', 'block', account));
+  content.append(meta, body, tools);
   article.append(avatar(account), content);
   return article;
 }
@@ -73,13 +113,15 @@ const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 32;
 const latest = () => { log.scrollTop = log.scrollHeight; $('latest').hidden = true; };
 $('latest').onclick = latest;
 log.onscroll = () => { $('latest').hidden = atEnd(); };
-function render(posts) {
+function render(posts, blocked = []) {
   const following = atEnd();
-  const first = posts[0]?.at;
-  while (log.firstChild && (!first || Number(log.firstChild.dataset.at) < first)) log.firstChild.remove();
+  const kept = new Set(posts.map(post => String(post.at)));
+  for (const article of [...log.children]) if (!kept.has(article.dataset.at)) article.remove();
   const last = Number(log.lastChild?.dataset.at || 0);
   for (const post of posts) if (post.at > last) log.append(row(post));
   $('empty').hidden = posts.length > 0;
+  $('blocked').replaceChildren(...blocked.map(account => tool('Unblock ' + account.slice(0, 8) + '…' + account.slice(-6), 'unblock', account)));
+  mark();
   if (following) latest();
 }
 
@@ -95,7 +137,7 @@ async function refresh() {
     if (!res.ok) throw new Error();
     const data = await res.json();
     if (current.signal.aborted) return;
-    if (data.posts) render(data.posts);
+    if (data.posts) render(data.posts, data.blocked);
     version = data.version;
     $('state').textContent = 'Live';
     $('state').classList.add('live');

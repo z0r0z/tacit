@@ -159,7 +159,7 @@ import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
-import { chatMessage, validPost } from '../../dapp/chat/message.js';
+import { CHAT_MODERATOR, chatMessage, modMessage, validPost } from '../../dapp/chat/message.js';
 import { cardMeta } from './nft-meta.js';
 import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
@@ -4906,21 +4906,52 @@ async function handleChat(req, env, url, cors) {
   const kv = env.REGISTRY_KV;
   if (!kv) return fail('Chat is unavailable.', 503);
   const ip = req.headers.get('CF-Connecting-IP');
-  const rl = reading ? pollRateLimit(env, ip, 'chat-read', 30, 1000) : pollRateLimit(env, ip, 'chat-post', 6, 5000);
+  const moderating = url.pathname === '/chat/mod';
+  if (moderating && reading) return fail('Method not allowed.', 405);
+  const rl = reading ? pollRateLimit(env, ip, 'chat-read', 30, 1000)
+    : moderating ? pollRateLimit(env, ip, 'chat-mod', 30, 1000) : pollRateLimit(env, ip, 'chat-post', 6, 5000);
   if (!rl.ok) return jsonResponse({ error: 'Too many requests. Try again shortly.' }, 429, { ...headers, 'Retry-After': String(rl.retryAfter) });
 
   const key = 'chat:public:v1', day = 86400, windowMs = 120000, skew = 30000;
   const load = async () => JSON.parse((await kv.get(key)) || '[]').filter(p => p.at > Date.now() - day * 1000);
+  const modKey = 'chat:public:mod:v1'; // kept without expiry, unlike the posts
+  const loadMod = async () => JSON.parse((await kv.get(modKey)) || 'null') || { blocked: [], signedAt: 0, rev: 0 };
   if (reading) {
-    const posts = await load();
-    const version = posts.length ? posts[0].at + '.' + posts.at(-1).at : 'empty';
-    return jsonResponse(url.searchParams.get('v') === version ? { version } : { version, posts }, 200, headers);
+    const posts = await load(), { blocked, rev } = await loadMod();
+    // The count and revision change when a post is taken out of the middle.
+    const version = (posts.length ? posts[0].at + '.' + posts.at(-1).at + '.' + posts.length : 'empty') + '.' + rev;
+    return jsonResponse(url.searchParams.get('v') === version ? { version } : { version, posts, blocked }, 200, headers);
   }
 
   const body = await _readCapped(req, 4096);
   if (body === null) return fail('Post too large.', 413);
   let post;
   try { post = JSON.parse(body); } catch { return fail('Invalid JSON.'); }
+  if (moderating) {
+    const { action, target, signedAt, signature } = post || {};
+    const moderator = env.CHAT_MODERATOR || CHAT_MODERATOR;
+    if (!['remove', 'block', 'unblock'].includes(action) || typeof target !== 'string'
+        || !(action === 'remove' ? /^[0-9]{1,16}$/ : /^0x[0-9a-f]{40}$/).test(target)
+        || !Number.isSafeInteger(signedAt) || typeof signature !== 'string') return fail('Invalid request.');
+    const age = Date.now() - signedAt;
+    if (age > windowMs || age < -skew) return fail('Check your clock and sign again.');
+    let signer;
+    try { signer = eip191Recover(modMessage(post), signature); } catch { /* invalid signature */ }
+    if (signer !== moderator) return fail('Only the moderator can do that.', 403);
+    if (action === 'block' && target === moderator) return fail('The moderator cannot be blocked.');
+    return withKvKeyLock(key, async () => {
+      const mod = await loadMod();
+      if (signedAt <= mod.signedAt) return fail('Already done.', 409);
+      const others = mod.blocked.filter(a => a !== target);
+      const blocked = action === 'block' ? [...others, target] : action === 'unblock' ? others : mod.blocked;
+      await kv.put(modKey, JSON.stringify({ blocked, signedAt, rev: mod.rev + 1 }));
+      if (action !== 'unblock') {
+        const posts = (await load()).filter(p => action === 'remove' ? String(p.at) !== target : p.account !== target);
+        await kv.put(key, JSON.stringify(posts), { expirationTtl: day });
+      }
+      return jsonResponse({ ok: true }, 200, headers);
+    });
+  }
   const { account, text, signedAt, signature } = post || {};
   if (typeof account !== 'string' || !/^0x[0-9a-f]{40}$/.test(account) || !validPost(text)
       || !Number.isSafeInteger(signedAt) || typeof signature !== 'string') return fail('Invalid post.');
@@ -4934,6 +4965,7 @@ async function handleChat(req, env, url, cors) {
     const posts = await load();
     const now = Date.now();
     if (now - signedAt > windowMs) return fail('Signature expired. Sign again.');
+    if ((await loadMod()).blocked.includes(account)) return fail('This wallet cannot post here.', 403);
     const at = Math.max(now, (posts.at(-1)?.at || 0) + 1);
     if (posts.some(p => p.account === account && p.signedAt === signedAt)) return fail('Already posted.', 409);
     if (posts.some(p => p.account === account && at - p.at < 2000)) return fail('Wait two seconds between posts.', 429);
@@ -31059,7 +31091,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/shop/points' || url.pathname === '/shop/points/credits') return handleShopPoints(req, env, url, cors);
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
-    if (url.pathname === '/chat') return handleChat(req, env, url, cors);
+    if (url.pathname === '/chat' || url.pathname === '/chat/mod') return handleChat(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
     if (url.pathname === '/nft/history') return handleNftHistory(req, env, url, cors);
     if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
