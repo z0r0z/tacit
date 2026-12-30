@@ -996,8 +996,8 @@ if (!process.env.SKIP_GASRELAY) {
   await until(page, () => [...document.querySelectorAll('#pk .pk-r b')].some((b) => b.textContent === 'LUSD'), null, 30000);
   const groups = await page.$$eval('#pk .pk-l > *', (els) => { const out = []; for (const e of els) { if (e.classList.contains('pk-g')) out.push([e.textContent, []]); else if (e.classList.contains('pk-r') && out.length) out[out.length - 1][1].push(e.querySelector('b').textContent); } return out; });
   const pooledG = groups.find(([h]) => h === 'Wallet')?.[1] || [], anyG = groups.find(([h]) => h === 'More tokens')?.[1] || [];
-  ok(pooledG.join() === 'ETH,TAC,tacUSD,tacBTC,USDC,USDT' && anyG.length >= 10 && !anyG.includes('USDC'),
-    `the picker leads with the wallet's coins that have private pools, USDC and USDT among them, then the list's tokens (${pooledG.join(' ')} | ${anyG.slice(0, 4).join(' ')})`);
+  ok([...pooledG].sort().join() === 'BOLD,DAI,ETH,TAC,wstETH' && anyG.length >= 10 && anyG.includes('USDC') && anyG.includes('USDT'),
+    `the picker leads with the coins Starfish holds, then every other token under More tokens (${pooledG.join(' ')} | ${anyG.slice(0, 4).join(' ')})`);
   ok(!asked.length, `and nothing asks the registry for it (${asked.length})`);
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();

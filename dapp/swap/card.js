@@ -2909,6 +2909,8 @@ async function pinGo(r) {
   }
 }
 
+// ETH, TAC, wstETH, DAI and BOLD (the last through Tide Pool)
+const STARFISH_COINS = [R.ZERO, R.TAC, '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', '0x6B175474E89094C44Da98b954EedeAC495271d0F', '0x6440f144b7e50D6a8439336510312d2F54beB01D'].map(lc);
 let pkClose = null, pkIO = null, pkOpener = null, pkDrawer = null;
 const ATK = /^@(pay|btc|defi|wallet|chain):(.+)$/;
 let PKKIND = null;
@@ -2929,7 +2931,10 @@ function openPicker(side, again = false, trigger = null, animate = false) {
     }, 0);
   });
   const pk = $('#pk'), at = atOf(side), cur = side === 'pay' ? S.pay : S.get;
-  const wl = held(listed().map((t) => t.addr)), top = wl.filter((k) => tacitPooled(k) || S.bal[k] > 0n), rest = wl.filter((k) => !top.includes(k));
+  // The coins Starfish holds lead, then anything else the wallet holds; the rest is under More tokens (z, 12-30). A card held to one flow keeps its own order.
+  const wl = held(listed().map((t) => t.addr)), ours = (k) => (FLOW ? tacitPooled(k) : STARFISH_COINS.includes(k));
+  const lead = FLOW ? wl.filter(ours) : STARFISH_COINS.filter((k) => wl.includes(k)).sort((a, b) => (S.bal[b] > 0n) - (S.bal[a] > 0n));
+  const top = [...lead, ...wl.filter((k) => !ours(k) && S.bal[k] > 0n)], rest = wl.filter((k) => !top.includes(k));
   const ONLY = H.moves?.only?.(FLOW, side) ?? null;
   const groups = [['Wallet', top, 'wallet', 'wallet'], ['Private', [...POOL_COINS.map((k) => `@defi:${k}`), ...ownHeld().map((k) => `@defi:${k}`), ...(moving() ? placeCoins(side, 'pay').map((k) => `@pay:${k}`) : []), ...placeCoins(side, 'chain').map((k) => `@chain:${k}`)], 'private', 'defi'],
     ...(moving() ? [['Bitcoin', placeCoins(side, 'btc').map((k) => `@btc:${k}`), 'bitcoin', 'btc']] : []),
