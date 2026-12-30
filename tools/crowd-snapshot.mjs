@@ -17,11 +17,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { helpdeskCredits } from './crowd-helpdesk.mjs';
 import { makeNftHoldings } from '../worker/src/nft-holdings.js';
 
 const REPO = 'z0r0z/tacit';
 const AUTOMATED = new Set(['codex', 'claude']);      // accounts GitHub calls users that are tools; its own bots are left out by their type
-const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', HELP = 'https://tacit-helpdesk.onrender.com';
+const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com';
 const PRAXIS = 'https://tacit-praxis-ceremony.onrender.com/api/transcript';
 const ROUTESCAN = 'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
 const GATEWAY = 'https://ipfs.filebase.io/ipfs';
@@ -157,7 +158,7 @@ async function code() {
 
 // ── swarm ──
 async function swarm() {
-  const feeds = [`${API}/prover/pool/credits`, `${API}/prover/board/credits`, `${API}/prover/salt/credits`, `${HELP}/helpdesk/credits`];
+  const feeds = [`${API}/prover/pool/credits`, `${API}/prover/board/credits`, `${API}/prover/salt/credits`];
   const today = Math.floor(Date.now() / 86400000), points = new Map();
   for (const url of feeds) {
     // back from today until the feed has been quiet for twelve days running
@@ -171,6 +172,7 @@ async function swarm() {
       await sleep(200);
     }
   }
+  for (const [a, n] of await helpdeskCredits(today)) points.set(a, (points.get(a) || 0) + n);
   const all = [...points].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   if (!all.length) throw new Error('no provers in any feed');
   for (const [a] of all) joins(a);
