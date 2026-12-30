@@ -246,20 +246,20 @@ try {
   }
   await page.click('#hop-on');
   await page.fill('#hx-swap #to-in', TO);      // (turning it on shows the address box)
-  await until('the terms', async () => new RegExp(`At least [\\d,.]+ ${OUT.sym}`).test(await txt(page, '#hop-line')), 120_000, page);
+  await until('the terms', async () => new RegExp(`About [\\d,.]+ ${OUT.sym} at current fees`).test(await txt(page, '#hop-line')), 120_000, page);
   assert.match(await txt(page, '#hop-fee summary'), new RegExp(`Fees about [\\d.]+ ${PAY.sym}`), 'the fees in one figure');
   assert.equal(await page.locator('#hop-fee span').isVisible(), false, 'the parts are a press away');
   await page.click('#hop-fee summary');
   assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
   // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
-  assert.ok((await txt(page, '#hop-line')).includes(`At least ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private minimum');
+  assert.ok((await txt(page, '#hop-line')).includes(`About ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private minimum');
   assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
   // another token to receive keeps the address typed: dropped, the swap would pay the depositing wallet
   for (const sym of ['WBTC', OUT.sym]) {
     await page.click('#hx-swap #get-coin');
     await page.locator('#pk .pk-r', { hasText: sym }).first().click();
-    await until(`the terms in ${sym}`, async () => new RegExp(`At least [\\d,.]+ ${sym}`).test(await txt(page, '#hop-line')), 120_000, page);
+    await until(`the terms in ${sym}`, async () => new RegExp(`About [\\d,.]+ ${sym}`).test(await txt(page, '#hop-line')), 120_000, page);
     assert.equal((await page.inputValue('#hx-swap #to-in')).toLowerCase(), TO.toLowerCase(), `the address is kept on ${sym}`);
   }
   const amt = await page.inputValue('#hx-swap #amt');
@@ -272,6 +272,15 @@ try {
   await page.fill('#hx-swap #amt', amt);
   await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-fee summary')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
   ok(`terms: ${await txt(page, '#hop-line')}`);
+  await until('the figure', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 120_000, page);
+  // set to go by itself, the line says the least it will send for (2% under), and goes back when unset
+  const about = Number((await txt(page, '#hop-line')).match(/About ([\d,.]+)/)[1].replace(/,/g, ''));
+  await page.click('#hop-auto');
+  await until('the least it goes by itself for', async () => /At least [\d,.]+ .*or it waits for you to confirm/.test(await txt(page, '#hop-line')), 30_000, page);
+  const least = Number((await txt(page, '#hop-line')).match(/At least ([\d,.]+)/)[1].replace(/,/g, ''));
+  assert.ok(least < about && least >= about * 0.975, `2% under: ${least} of ${about}`);
+  await page.click('#hop-auto');
+  await until('about again', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 30_000, page);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);
   assert.equal(await page.locator('#hx-swap #later').isVisible(), false, 'the Pay pool switch stands aside');
   await shot(page, '1-terms');

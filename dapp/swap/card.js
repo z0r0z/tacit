@@ -1727,7 +1727,9 @@ function paintHop() {
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
-      : `At least <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at today’s price. ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` Fees are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+      // (the send pays the fee of that day, so the figure is not a promise: by itself it goes down to 2% under it, by a press it is asked again)
+      : `${HOP.auto ? `At least <b>${esc(HOP.mod.amount(q.floor * 98n / 100n, tokenOf(S.get).dec))} ${esc(get)}</b>, or it waits for you to confirm.`
+        : `About <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at current fees. Fees can change while you wait: you confirm the final minimum before it’s sent.`} ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` Fees are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
@@ -3424,7 +3426,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
 
 function wire() {
   $('#hop').addEventListener('click', (e) => { if (e.target.closest('#hop-on')) hopSetOn(!HOP.on); });
-  $('#hop').addEventListener('change', (e) => { if (e.target.id === 'hop-auto') HOP.auto = e.target.checked; });
+  $('#hop').addEventListener('change', (e) => { if (e.target.id === 'hop-auto') { HOP.auto = e.target.checked; paintHop(); } });
   for (const near of ['pointerover', 'focusin']) $('#hop').addEventListener(near, hopWarm);
   $('#hop-rows').addEventListener('click', (e) => {
     const send = e.target.closest('[data-hop-send]'), rm = e.target.closest('[data-hop-drop]');
