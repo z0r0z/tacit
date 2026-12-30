@@ -222,23 +222,27 @@ export function makeVault(kind, K, D) {
   const field = (key, label, mark, sym, all = null) => `<div class="fld"><p class="sf-label">${label}${all ? `<button class="linkbtn" type="button" id="vt-all-${key}" data-vt-fill="${key}" data-v="${all[0]}">${all[1]}</button>` : ''}</p><label class="pricein">${mark ? `<span class="pfx">${mark}</span>` : ''}<input id="vt-${key}" data-vt-in="${key}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${esc(V[key])}"><span class="sfx">${sym}</span></label></div>`;
   const tick = (key, words, cls = '') => `<label class="vt-chk ${cls}"><input type="checkbox" id="vt-${key}" data-vt-chk="${key}" ${V[key] ? 'checked' : ''}><span>${words}</span></label>`;
   const tidy = (v) => ((v + 10n ** 14n - 1n) / 10n ** 14n) * 10n ** 14n;       // up to four decimals: what is over comes back
-  const plain = (v) => text(v, 18).replace(/,/g, ''), have = (v, sym, spare = 0n) => (V.me && v > spare ? [plain(v - spare), `You have ${text(v)} ${sym}`] : null);
-  // an amount with the coin it is paid in beside it, and the usual sizes under it
-  const swap = (key, label, all, coins, mark, sizes) => `<div class="fld"><p class="sf-label">${label}${all ? `<button class="linkbtn" type="button" id="vt-all-${key}" data-vt-fill="${key}" data-v="${all[0]}">${all[1]}</button>` : ''}</p><div class="vt-swap"><label class="pricein"><span class="pfx">${mark}</span><input id="vt-${key}" data-vt-in="${key}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${esc(V[key])}"></label>${coins}</div><div class="vt-sizes">${sizes.map((x) => `<button type="button" id="vt-size-${x.replace('.', '_')}" data-vt-fill="${key}" data-v="${x}" aria-pressed="${V[key] === x}">${x}</button>`).join('')}</div></div>`;
+  const plain = (v) => text(v, 18).replace(/,/g, ''), have = (v, sym, spare = 0n) => (V.me && v > spare ? [plain(v - spare), `You have ${text(v)} ${sym}`, v - spare] : null);
+  // the two halves of a trade: what goes, with its coin beside it and parts of what the wallet holds under it (or the usual sizes, before that is known), and what comes back
+  const coin = (face, sym) => `<span class="vt-coin">${face}${sym}</span>`;
+  const swap = (label, all, coins, sizes) => { const v = all ? all[2] : 0n, cut = (n) => plain(((v * n) / 100n / 10n ** 12n) * 10n ** 12n), list = v >= 10n ** 14n ? [['25', '25%', cut(25n)], ['50', '50%', cut(50n)], ['max', 'Max', all[0]]] : sizes.map((x) => [x.replace('.', '_'), x, x]);
+    return `<div class="vt-box"><p><label for="vt-amount">${label}</label>${list.length ? `<span class="vt-sizes">${list.map(([id, words, x]) => `<button type="button" id="vt-size-${id}" data-vt-fill="amount" data-v="${x}" aria-pressed="${V.amount === x}">${words}</button>`).join('')}</span>` : ''}</p><div class="vt-swap"><input id="vt-amount" data-vt-in="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(V.amount)}">${coins}</div>${all ? `<p><button class="linkbtn" type="button" id="vt-all-amount" data-vt-fill="amount" data-v="${all[0]}">${all[1]}</button></p>` : ''}</div>`; };
+  const comes = (coins) => `<div class="vt-box get"><p><span>You get about</span><span class="vt-note"></span></p><div class="vt-swap">${OUT}${coins}</div></div>`;
   // the TAC that goes in beside the picked ones, or the token, without moving the price
   const matching = () => { const n = picked().length; return tidy((((n ? sharesFor(V.S.vault, n) : 0n) + given('shares')) * priceOf(V.S.pool)) / E18); };
   // what the amount comes to, right under it (paintSum fills it in as one types), and what the token is
   const OUT = '<div class="vt-out"></div>';
   function comesTo(p) {
-    const buy = V.mode === 'buy', got = p.error === undefined && (buy ? `about ${tok(p.got)}` : paid(p));
-    return `${got ? `<p><span>You get</span><b>${got}</b></p>` : ''}${buy && !got ? `<p class="hint">${name.symbol} is a share of the ${name.many} in this vault. ${tok(costOf(two(), 1))} gets you any one of them.</p>` : ''}`;
+    const one1 = costOf(two(), 1), buy = V.mode === 'buy', got = p.error === undefined && (buy ? p.got : V.get === 'eth' ? p.eth : p.tac), whole = buy && got ? coveredBy(V.S.vault, got) : 0;
+    return [`<b${got ? '' : ' class="none"'}>${!got ? '0' : text(got, got >= E18 ? 4 : 5)}</b>${got && !buy ? worth(got, V.get) : ''}`,
+!buy ? '' : !got ? `1 ${name.one} = ${tok(one1)}` : whole ? `Enough for ${whole} ${one(whole)}` : `${percent(Number((got * 10000n) / one1) / 1e4)} of ${name.a || 'a'} ${name.one}`];
   }
   function form() {
     const S = V.S, m = me(), out = [], T = D.marks.tac, E = D.marks.eth;
     const token = V.what === 'token';
     const paySeg = () => seg('pay', 'Pay with', [['eth', `${E}ETH`], ['tac', `${T}TAC`]]);
     if (V.mode === 'buy') {
-      if (token) out.push(swap('amount', 'You pay', V.pay === 'eth' ? !starry() && have(m.eth, 'ETH', GAS) : !starry() && have(m.tac, 'TAC'), paySeg(), V.pay === 'eth' ? E : T, V.pay === 'eth' ? ['0.01', '0.05', '0.1'] : ['25', '100', '500']), OUT);
+      if (token) out.push(swap('You pay', starry() ? null : V.pay === 'eth' ? have(m.eth, 'ETH', GAS) : have(m.tac, 'TAC'), paySeg(), V.pay === 'eth' ? ['0.01', '0.05', '0.1'] : ['25', '100', '500']), comes(coin(face('tok'), name.symbol)));
       else if (S.pool) out.push(part('Pay with', paySeg()), picked().length ? '' : `<p class="hint">Pick the ${name.one} you want from the pictures. ${each('buy') || `The ${tok(costOf(two(), 1))} it takes is bought for you.`}</p>`);
       if (S.pool && V.terms[V.pay]) out.push(`<label class="vt-priv">${SHIELD}<span><b>${token ? 'Buy privately' : 'Pay from my Starfish balance'}</b><small>${token ? 'Through Starfish, to a fresh address' : 'So nothing ties it to me'}</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''}></label>`);
       if (priv() && token) out.push(part('Pay from', `<div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'This wallet'], ['balance', 'Starfish balance']].map(([v, t]) => `<button type="button" id="vt-src-${v}" data-vt="src" data-v="${v}" aria-pressed="${src() === v}">${t}</button>`).join('')}</div>`));
@@ -246,7 +250,7 @@ export function makeVault(kind, K, D) {
       else if (!token && spare(m.shares) && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
     } else if (V.mode === 'sell') {
       const coins = [['tac', `${T}TAC`], ['eth', `${E}ETH`]];
-      if (token) out.push(field('amount', 'You sell', '', name.symbol, have(m.shares, name.symbol)), part('For', seg('get', 'What you get', coins)), OUT);
+      if (token) out.push(swap('You sell', have(m.shares, name.symbol), coin(face('tok'), name.symbol), []), comes(seg('get', 'What you get', coins)));
       else {
         if (S.pool) out.push(part('You get', seg('get', 'What you get', [['token', name.symbol], ...coins])));
         if (V.get === 'token') out.push(`<p class="hint">One ${name.one} in gives you ${tok(sharesFor(S.vault, 1))}: a token you can ${S.pool ? 'trade, add to the pool' : 'pair with TAC'} or put towards any ${name.one} in the vault.</p>`);
@@ -334,7 +338,7 @@ export function makeVault(kind, K, D) {
   }
   function where() {
     const p = V.S.pool, [s, t] = p.first ? [p.r0, p.r1] : [p.r1, p.r0];
-    return `${stats()}${address('Pool', 'pool', same(p.address, name.pool) ? name.pool : p.address)}${address(name.symbol, 'token', name.vault)}<span>${text(s, s >= 100n * E18 ? 0 : 2)} ${name.symbol} and ${text(t, t >= 100n * E18 ? 0 : 2)} TAC inside</span><span><a href="/chat/?share=/vault/${kind}">Share in chat</a></span>`;
+    return `${stats()}<span><a href="/chat/?share=/vault/${kind}">Share in chat</a></span>${address('Pool', 'pool', same(p.address, name.pool) ? name.pool : p.address)}${address(name.symbol, 'token', name.vault)}<span>${text(s, s >= 100n * E18 ? 0 : 2)} ${name.symbol} and ${text(t, t >= 100n * E18 ? 0 : 2)} TAC inside</span>`;
   }
   // one picture: a press picks it, or, beside another task, goes to taking it out
   const tile = (id, press) => { const t = `${press ? '' : 'Buy '}${esc(D.nameOf(K.address, id))}`, on = V.picks[press]?.has(id); return `<li class="card${on ? ' on' : ''}"><button class="artlink" type="button" id="vt-n${id}" ${press ? `data-vt-id="${id}" aria-pressed="${!!on}"` : `data-vt-take="${id}"`} aria-label="${t}" title="${t}">${D.artSlot(K.address, id)}<span class="ctag" aria-hidden="true">#${id}</span></button></li>`; };
@@ -416,7 +420,8 @@ export function makeVault(kind, K, D) {
     const to = q('#vt-to'); if (to?.scrollHeight) { to.style.height = 'auto'; to.style.height = `${to.scrollHeight}px`; }      // the whole address shows, on as many lines as it takes
     for (const s of ['.vt-how', '.vt-top', '.vt-shelf', '.vt-in']) q(s).inert = !!C.busy; root.classList.toggle('busy', !!C.busy);
     const p = V.shown = plan(), bad = p.error === undefined ? p.lost || 0 : 0, no = bad >= never(), ask = bad >= ASK && !no, off = !!C.busy || ((!!W.account || starry()) && (p.error !== undefined || no || (ask && !V.ok) || (priv() && !/^0x[0-9a-f]{40}$/i.test(V.to)) || (hopping() && !!W.account && same(V.to, W.account))));
-    const out = q('.vt-out'); if (out) put(out, comesTo(p));
+    q('.vt-swap input')?.classList.toggle('long', V.amount.length > 9);      // (all of a balance can be 18 decimals long)
+    const out = q('.vt-out'); if (out) { const [sum, about] = comesTo(p); put(out, sum); put(q('.vt-note'), about); }
     const signed = !!W.account || starry();      // (a buy from Starfish needs no wallet connected: Starfish opens its own)
     const few = scarce(), none = !few && signed && !picked().length && !!shelf() && /^Pick /.test(p.error || '') && most(shelf()) > 0;      // nothing picked yet: the button picks the next one
     const keep = no && V.mode === 'sell' && V.what === 'nft';      // the pool is too small for it: the token is offered, to sell or use later
