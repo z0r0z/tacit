@@ -15922,7 +15922,7 @@ const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
 const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
 // New Bitcoin and ETH swaps wait for Tacit V2 (swap/atomic.js PAUSED, the same switch): until then the card does not open on that swap for a newcomer.
 const HX_PAIR_ON = globalThis.__TACIT_PAIR_SWAPS__ === 'on';
-const hxPromoOk = () => HX_PAIR_ON && !SPXP && !TACP.on && !SWC.url && (HX.tab === 'swap' || HX.tab === 'starfish') && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
+const hxPromoOk = () => HX_PAIR_ON && !SPXP && !TACP.on && !SWC.url && (HX.tab === 'swap' || HX.tab === 'starfish') && frontPath() && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
 function hxPromoStart() {
   if (!hxPromoOk()) { if (document.documentElement.dataset.hxFirst === 'lane') delete document.documentElement.dataset.hxFirst; return; }
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
@@ -15981,8 +15981,16 @@ function hxAskFromUrl() {
     if (!SPXP) p.set('ext', '1');
   } catch { }
 }
+// The front page, under either of its addresses: / and, while the card is on a swap asked for by address, /swap (z, 12-30)
+const SWAP_PATH = /^\/swap\/?$/, frontPath = () => location.pathname === '/' || SWAP_PATH.test(location.pathname);
+// (a link to another part of the front page from /swap stays on this document: the address is made / before the browser follows it)
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !SWAP_PATH.test(location.pathname)) return;
+  if (e.target.closest?.('a[href^="/#"]:not([target])')) history.replaceState(history.state, '', '/');
+}, true);
 function hxUrl() {
   if (!history.replaceState) return;
+  if (HX.routed && (HX.tab !== 'swap' || HX.flow) && SWAP_PATH.test(location.pathname)) { history.replaceState(history.state, '', '/' + location.search + location.hash); document.dispatchEvent(new CustomEvent('tacit:path')); }
   const u = new URLSearchParams(location.search), amt = u.get('amt');
   for (const k of HX_QK) u.delete(k);
   if (HX.tab === 'swap' && amt && (SWC.touched || SWC.url)) u.set('amt', amt);
@@ -16206,7 +16214,7 @@ function hxSwap() {
 }
 
 const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balancePub: null, balanceHidden: false };
-const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
+const hxHomePhone = () => HMH.home && HMH.phone.matches && frontPath() && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
 const hxHomeOn = () => hxHomePhone() && !!S.key;
 const transactionDialog = $('#mobile-transaction');
 const homeLauncher = $('#mh-action-menu');
@@ -17355,7 +17363,9 @@ const route = () => {
   }
   const card = h.match(/^card=(shield:0x[0-9a-fA-F]{40}|shield:ether:0x[0-9a-fA-F]{40}|earn:(?:ether|eth):0x[0-9a-fA-F]{40}|[a-z]+:[a-z]+:[a-z]+\d{0,4}|borrow:[a-z]+|bridge:x[wb]0x[0-9a-fA-F]{40}|bridge(?::[a-z]+)?|swap|earn|borrow|shield|withdraw|more)(?::(public|private))?(?:&amt=([^&]*))?(?:&lp=(1))?(?:&back=([^&]*))?$/);
   if (card) {
-    history.replaceState(null, '', location.pathname + location.search);
+    // (the swap asked for by address reads /swap, not /#card=swap: tacit.finance/swap forwards here. hxUrl gives the address back once the card leaves the swap.)
+    history.replaceState(null, '', (card[1] === 'swap' && location.pathname === '/' && !SPXP ? '/swap' : location.pathname) + location.search);
+    if (card[1] === 'swap') document.dispatchEvent(new CustomEvent('tacit:path'));
     if (card[5]) farmBackSet(card[5]);
     const amt = /^\d{0,12}(?:\.\d{1,18})?$/.test(card[3] || '') ? card[3] || '' : '';
     const later = chainWantLater(card[1], amt);

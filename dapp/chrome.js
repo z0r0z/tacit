@@ -319,7 +319,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
-  const front = () => location.pathname === '/' || location.pathname === '/index.html';
+  const front = () => /^\/(?:index\.html|swap\/?)?$/.test(location.pathname);      // (/swap is the front page on its swap)
   let whole = false;
   const at = () => {
     const p = location.pathname, h = location.hash;
@@ -635,7 +635,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   function syncSidebar() {
     const section = root.dataset.sec;
     const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a[aria-current]');
-    const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    const path = location.pathname === '/' ? '/' + location.hash : /^\/swap\/?$/.test(location.pathname) ? 'defi/swap' : location.pathname;
     // a page or a section with no row here (the bridge, borrowing, the pools) is reached through More, so More is its row: the phone's bar says the same
     const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
       || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'))
@@ -658,6 +658,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
   addEventListener('hashchange', syncSidebar, { signal });
   document.addEventListener('tacit:sec', syncSidebar, { signal });
+  document.addEventListener('tacit:path', syncSidebar, { signal });      // (the front page's address turning to /swap or back)
   syncSidebar();
 
   return () => {

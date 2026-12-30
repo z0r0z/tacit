@@ -147,7 +147,7 @@ if (band && canvas && steps.length) {
   for (const b of hero?.querySelectorAll('.hero-go [data-hx]') || []) b.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
   const back = () => (history.state?.hx ? history.back() : shut());
   addEventListener('popstate', () => {
-    const top = location.pathname === '/' && !location.hash, now = !!history.state?.hx;
+    const top = /^\/(?:swap\/?)?$/.test(location.pathname) && !location.hash, now = !!history.state?.hx;
     if (top && now) root.classList.add('hx-on'); else if (top && mine && opened()) shut();
     if (top) mine = now;
   });
