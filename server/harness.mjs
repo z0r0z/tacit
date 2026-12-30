@@ -193,7 +193,7 @@ export function maxRequestBytes(env, nodeReq) {
   if (PIN_PATH.test(nodeReq.url || '')) return Math.min(full, sizeEnv(env, 'MAX_BYTES', 2 * 1024 * 1024) + 1024 * 1024);
   if (PIN_SNAPSHOT_PATH.test(nodeReq.url || '')) return Math.min(full, sizeEnv(env, 'MAX_PIN_SNAPSHOT_REQUEST_BYTES', PIN_SNAPSHOT_MAX_BYTES));
   if (PROVER_UPLOAD_PATH.test(nodeReq.url || '')) return Math.min(full, PROVER_UPLOAD_MAX_BYTES);
-  if (CHAT_PATH.test(nodeReq.url || '')) return Math.min(full, 2 * 1024 * 1024);
+  if (CHAT_PATH.test(nodeReq.url || '')) return Math.min(full, 6 * 1024 * 1024);   // a 4 MB GIF, as base64
   if (BURNDEP_PATH.test(nodeReq.url || '')) return Math.min(full, sizeEnv(env, 'MAX_BURNDEP_REQUEST_BYTES', BURNDEP_MAX_BYTES));
   if (PROVER_RESULT_PATH.test(nodeReq.url || '')) return Math.min(full, PROVER_RESULT_MAX_BYTES);
   return Math.min(full, sizeEnv(env, 'MAX_ANON_REQUEST_BYTES', DEFAULT_MAX_ANON_REQUEST_BYTES));

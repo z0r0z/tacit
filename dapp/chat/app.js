@@ -1,7 +1,7 @@
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
-import { CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=7c8ce15c';
-import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=f0a84dcc';
-import { QUICK, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=0cdc6305';
+import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
+import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
+import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
 import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
 import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
@@ -507,7 +507,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=04fd32dc').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=fe185724').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.
@@ -580,7 +580,7 @@ function row(post, previous) {
     const p = el('p');
     p.dir = 'auto';
     if (languageOf(text) === 'zh') p.lang = 'zh-CN';   // Chinese letterforms, not Japanese ones
-    p.append(...richText(text, { mention }));
+    p.append(...richText(text, { mention, glyph: glyphNode }));
     if (/^(?:\p{RGI_Emoji}){1,3}$/v.test(text)) p.classList.add('big');
     if (p.classList.contains('big') && post.reply == null && !post.img) bubble.classList.add('bare');
     bubble.append(p);
@@ -616,7 +616,8 @@ function row(post, previous) {
   if (reactions.length) {
     const bar = el('div', 'reactions');
     for (const [emoji, who] of reactions) {
-      const chip = button('chip-r' + (who.includes(me()) ? ' on' : ''), `${emoji} ${who.length}`);
+      const chip = button('chip-r' + (who.includes(me()) ? ' on' : ''), '');
+      chip.append(glyphNode(emoji), ' ' + who.length);
       chip.title = who.map((a) => weiName(a) || short(a)).join(', ');
       // held down (or the menu button of a mouse), it says who
       let hold = null, held = false;
@@ -631,7 +632,11 @@ function row(post, previous) {
   }
   if (!post.pending) {
     const tools = el('div', 'tools');
-    for (const emoji of QUICK.slice(0, 3)) tools.append(button('', emoji, () => react(post, emoji), 'React ' + emoji));
+    for (const emoji of [TAC_EMOJI, ...QUICK.slice(0, 3)]) {
+      const b = button('', '', () => react(post, emoji), 'React ' + emoji);
+      b.append(glyphNode(emoji));
+      tools.append(b);
+    }
     const more = icon('plus', () => openEmoji(more, (e) => react(post, e)), t('React with another emoji'));
     tools.append(more, icon('reply', () => answer(post), t('Reply')));
     if (reactions.length) tools.append(icon('people', () => reactors(post), t('Who reacted')));
@@ -666,7 +671,10 @@ new ResizeObserver(() => { if (following) log.scrollTop = log.scrollHeight; }).o
 let lastTop = 0;
 // Safari does not keep the reader's place by itself when something above the view grows, so it is done here for it
 const heights = new WeakMap();
-const sizes = globalThis.CSS?.supports('overflow-anchor', 'auto') ? null : new ResizeObserver((entries) => {
+const anchors = !!globalThis.CSS?.supports('overflow-anchor', 'auto');
+const sizes = new ResizeObserver((entries) => {
+  if (following) { log.scrollTop = log.scrollHeight; return; }   // a row that grew late does not push the newest out of view
+  if (anchors) return;
   for (const { target } of entries) {
     if (!target.isConnected) continue;   // redrawn or dropped: its height of 0 is no change to the view
     const h = target.offsetHeight, was = heights.get(target);
@@ -677,7 +685,8 @@ const sizes = globalThis.CSS?.supports('overflow-anchor', 'auto') ? null : new R
 log.onscroll = () => {
   // the newest post is followed from the end only: a first nudge upward lets go of it
   const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
-  following = gap < 4 || (atEnd() && log.scrollTop >= lastTop);
+  // Only the reader moving up lets go of the newest. A scroll event that finds the room grown (a late picture, a name) is not that.
+  if (gap < 4) following = true; else if (log.scrollTop < lastTop - 1) following = false; else if (atEnd()) following = true;
   lastTop = log.scrollTop;
   // away from the newest, what is held stays held; back there, the older pages are let go with the next change
   if (following) from = 0; else from ||= posts[0]?.at || 0;
@@ -703,8 +712,8 @@ function draw(all = false) {
       // (one's own already arrived as the faint copy)
       if (!node && primed && (post.pending || post.account !== me())) fresh.classList.add('fresh');
       if (node) { if (node.classList.contains('open')) fresh.classList.add('open'); if (place === node) place = fresh; node.replaceWith(fresh); }
-      if (node) sizes?.unobserve(node);   // the move a redraw causes is put right below, not by the watcher as well
-      sizes?.observe(fresh);
+      if (node) sizes.unobserve(node);   // the move a redraw causes is put right below, not by the watcher as well
+      sizes.observe(fresh);
       node = fresh;
     }
     old.delete(String(post.at));
@@ -712,7 +721,7 @@ function draw(all = false) {
     else log.insertBefore(node, place);
     previous = post;
   }
-  for (const node of old.values()) { sizes?.unobserve(node); node.remove(); }
+  for (const node of old.values()) { sizes.unobserve(node); node.remove(); }
   for (const [key, holder] of previews) if (!holder.isConnected) { near.unobserve(holder); previews.delete(key); }
   $('empty').hidden = posts.length > 0 || !!sending;
   $('blocked').hidden = !isMod() || !blocked.length;
@@ -781,7 +790,7 @@ const base64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 3
 async function prepare(file) {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error('Choose a PNG, JPEG, GIF or WebP picture.');
   if (file.type === 'image/gif') {
-    if (file.size > CHAT_IMAGE_MAX) throw new Error('That GIF is over 1 MB.');
+    if (file.size > CHAT_GIF_MAX) throw new Error('That GIF is over 4 MB.');
     return new Uint8Array(await file.arrayBuffer());
   }
   const bitmap = await createImageBitmap(file);
@@ -840,7 +849,7 @@ function suggest() {
   const before = draft.value.slice(0, draft.selectionStart);
   const m = /(?:^|\s)([:@])([\w.-]{1,30})$/.exec(before);
   choices = [];
-  if (m?.[1] === ':' && m[2].length > 1) choices = findEmoji(m[2].toLowerCase()).map((e) => ({ label: `${e.glyph} :${e.names[0]}:`, put: e.glyph + ' ', from: before.length - m[2].length - 1 }));
+  if (m?.[1] === ':' && m[2].length > 1) choices = findEmoji(m[2].toLowerCase()).map((e) => ({ label: e.glyph === TAC_EMOJI ? e.glyph : `${e.glyph} :${e.names[0]}:`, put: e.glyph + ' ', from: before.length - m[2].length - 1 }));
   if (m?.[1] === '@') {
     const room = [...new Set([...online, ...posts.map((p) => p.account)])].filter((a) => a !== me());
     choices = room.map((a) => weiName(a) || a).filter((n) => n.startsWith(m[2].toLowerCase())).slice(0, 6).map((n) => ({ label: n.startsWith('0x') ? short(n) : n, put: '@' + n + ' ', from: before.length - m[2].length - 1 }));

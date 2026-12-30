@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /chat/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/chat/app.js?cb=42df38fd">
+<link rel="modulepreload" href="/chat/app.js?cb=26fe84a8">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -27,9 +27,9 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
-<link rel="modulepreload" href="/chat/message.js?cb=7c8ce15c">
-<link rel="modulepreload" href="/chat/text.js?cb=f0a84dcc">
-<link rel="modulepreload" href="/chat/emoji.js?cb=0cdc6305">
+<link rel="modulepreload" href="/chat/message.js?cb=b7ac00b8">
+<link rel="modulepreload" href="/chat/text.js?cb=c1bd9980">
+<link rel="modulepreload" href="/chat/emoji.js?cb=16e6b41f">
 <link rel="modulepreload" href="/chat/lang.js?cb=483db3c4">
 <link rel="modulepreload" href="/chat/tip.js?cb=417a924f">
 <link rel="modulepreload" href="/wei-names.js?cb=d0bff2f7">
@@ -96,7 +96,7 @@ button { cursor: pointer; }
 .btn:hover:enabled { background: var(--field); color: var(--ink); border-color: var(--ink); }
 .btn:disabled { opacity: .48; cursor: default; }
 main { --bottom: 16px; max-width: 860px; margin: 8px auto 0; display: flex; flex-direction: column;
-  height: calc(100dvh - 82px - var(--bottom)); min-height: 440px; }
+  height: calc(100vh - 82px - var(--bottom)); height: calc(100dvh - 82px - var(--bottom)); min-height: 240px; }   /* never taller than the screen: the newest post and the box stay in view */
 .row, .meta { display: flex; align-items: center; gap: 8px; }
 p { margin: 0; }
 .wrap { flex: 1; min-height: 0; display: flex; gap: 14px; }
@@ -310,6 +310,12 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
 .embed-at.tac, .bubble a.embed.tac { min-height: 138px; align-content: start; }
 .embed-at.nft { min-height: 112px; }
 .embed-at.x { min-height: 110px; }
+.embed-at.gif { min-height: 150px; }
+.bubble a.embed.gif { padding: 0; overflow: hidden; border: 0; background: none; justify-self: start; }
+.embed.gif img { display: block; max-width: 100%; max-height: 260px; border-radius: 12px; }
+.tac-emoji { width: 1.25em; height: 1.25em; vertical-align: -0.25em; border-radius: 50%; }
+.tools .tac-emoji, .chip-r .tac-emoji { width: 16px; height: 16px; vertical-align: -3px; }
+.emoji-list .tac-emoji { width: 23px; height: 23px; }
 .bubble a.embed.x { gap: 6px; align-content: start; }
 .embed.x .em-head small { font-weight: 400; color: var(--mute); }
 .embed.x .em-words { margin: 0; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; }
@@ -495,6 +501,6 @@ dialog.lightbox { padding: 0; border: 0; background: none; max-width: 96vw; max-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/chat/app.js?cb=42df38fd"></script>
+<script type="module" src="/chat/app.js?cb=26fe84a8"></script>
 </body>
 </html>

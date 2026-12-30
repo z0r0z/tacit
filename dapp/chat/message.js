@@ -1,6 +1,7 @@
 // The wallet, the chat key and the API use the same bytes.
 export const CHAT_LIMIT = 1000;
 export const CHAT_IMAGE_MAX = 1000000;          // bytes of one image
+export const CHAT_GIF_MAX = 4000000;            // and of one GIF, which cannot be made smaller and keep moving
 export const CHAT_SESSION_MS = 7 * 86400000;    // how long one wallet signature lets this browser post
 export const CHAT_MOD_SESSION_MS = CHAT_SESSION_MS;   // the moderator's too; removing and blocking take the wallet each time
 export const CHAT_REACTIONS_MAX = 12;           // different emoji on one post
@@ -14,7 +15,7 @@ export function validPost(text, hasImage = false) {
   if (typeof text !== 'string' || text.length > CHAT_LIMIT || text.trim() !== text) return false;
   return (text.length > 0 || hasImage) && text.split('\n').length <= 12 && clean(text);
 }
-export const validEmoji = (e) => typeof e === 'string' && e.length <= 16 && /^\p{RGI_Emoji}$/v.test(e);
+export const validEmoji = (e) => e === ':tac:' || (typeof e === 'string' && e.length <= 16 && /^\p{RGI_Emoji}$/v.test(e));   // ':tac:' is our own mark
 
 // Signed once by the wallet: it lets `key` (an address whose private key stays in this browser) post for `account` until `expires`.
 // Laid out as Sign-In with Ethereum (EIP-4361), so a wallet can warn when a page other than tacit.finance asks for it. `nonce` comes

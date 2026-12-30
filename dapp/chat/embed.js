@@ -5,7 +5,7 @@ import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f0';
 import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=762f416a';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=dc44852d';
-import { NAMES, shopHref } from '/chat/text.js?cb=f0a84dcc';
+import { NAMES, shopHref } from '/chat/text.js?cb=c1bd9980';
 import { t } from '/chat/lang.js?cb=483db3c4';
 
 const API = 'https://api.tacit.finance';
@@ -153,6 +153,14 @@ export function card(e, grown = () => {}) {
   const box = el('a', 'embed ' + e.type);
   box.href = shopHref(e); box.target = '_blank'; box.rel = 'noopener';
   if (e.type === 'x') { box.rel = 'noopener noreferrer'; paintX(box, e, grown); return box; }
+  if (e.type === 'gif') {
+    box.rel = 'noopener noreferrer';
+    const img = el('img');
+    img.alt = 'GIF'; img.onload = () => grown(); img.onerror = () => { box.replaceChildren(el('div', 'em-head', 'GIF ↗')); grown(); };
+    img.src = `${API}/chat/gif/${e.id}`;
+    box.append(img);
+    return box;
+  }
   if (e.type === 'nft') { paintNft(box, e.kind, e.id); return box; }
   const [key, title, read, paint] = e.type === 'tac' ? ['tac-card', '$TAC', readTac, paintTac]
     : ['vault:' + e.kind, NAMES[e.kind] + ' ' + t('vault'), () => readVault(e.kind), (b, d) => paintVault(b, e.kind, d)];

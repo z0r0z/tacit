@@ -1,7 +1,7 @@
 // One public room on the same single-process API as the order board. Every change is made under one lock. A wallet signs once to let a
 // browser key post for it (dapp/chat/message.js sessionMessage); each post, reaction and delete is signed by that key. Signatures and IPs
 // are not stored. Reading is open to all; posting and reacting take a holding (`eligible`). Pictures are kept apart from the room, by the hash of their bytes, and go when no post shows them.
-import { CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_MOD_SESSION_MS, CHAT_REACTIONS_MAX, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validEmoji, validPost } from '../../dapp/chat/message.js';
+import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_MODERATOR, CHAT_MOD_SESSION_MS, CHAT_REACTIONS_MAX, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validEmoji, validPost } from '../../dapp/chat/message.js';
 
 const KEY = 'chat:public:v1', MOD_KEY = 'chat:public:mod:v1', IMG = 'chat:img:', LINK = 'chat:link:', LINK_OF = 'chat:linkof:';
 const LINK_DAYS = 30, LINKS = 8, REVOKED = 'chat:revoked:', NONCE_SECRET = 'chat:nonce-secret';
@@ -29,7 +29,16 @@ export function xPost(answer) {
 export const NOT_HOLDING = 'Posting takes 1 TAC or an NFT from the shop.';
 const DAY = 86400, WINDOW = 120000, SKEW = 30000, ROOM = 1000;
 // a page is sent the newest hundred, and more only to a reader who scrolls back; pictures take disk, so fewer of them are kept
-const PAGE = 100, PICTURES = 150;
+const PAGE = 100, PICTURES = 150, PICTURE_BYTES = 200000000;
+// GIF links: only these two hosts, only these shapes of path, and no more than this many bytes passed on
+const GIF_LINK = /^g\/([A-Za-z0-9]{5,40})$|^t\/([\w-]{6,40})\/([\w%.-]{1,80}\.gif)$/, GIF_LINK_MAX = 8000000;
+async function upTo(res, max) {
+  const parts = []; let size = 0;
+  for await (const part of res.body) { size += part.length; if (size > max) return null; parts.push(part); }
+  const all = new Uint8Array(size);
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return all;
+}
 const isAddr = (a) => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a);
 
 // the kind of picture these bytes are, by their first bytes; no SVG, which can carry script
@@ -230,6 +239,22 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       }
       return post.gone ? fail('No such post.', 404) : json(post, 200, { ...headers, 'Cache-Control': 'public, max-age=600' });
     }
+    if (reading && url.pathname.startsWith('/chat/gif/')) {
+      const m = GIF_LINK.exec(url.pathname.slice('/chat/gif/'.length));
+      if (!m) return fail('No such picture.', 404);
+      const limited = slow('chat-gif', 60, 300);
+      if (limited) return limited;
+      let bytes = null;
+      try {
+        const res = await (env.CHAT_FETCH || fetch)(m[1] ? `https://i.giphy.com/media/${m[1]}/giphy.gif` : `https://media.tenor.com/${m[2]}/${m[3]}`, { signal: AbortSignal.timeout(10000) });
+        const from = res.url ? new URL(res.url).hostname : '';
+        if (res.ok && (!from || /(^|\.)(giphy|tenor)\.com$/.test(from))) bytes = await upTo(res, GIF_LINK_MAX);
+      } catch { bytes = null; }
+      const type = bytes && imageType(bytes);
+      if (!type) return fail('That GIF could not be fetched.', 502);
+      return new Response(bytes, { headers: { ...cors, 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'",
+        'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=86400' } });
+    }
     if (reading && url.pathname.startsWith('/chat/img/')) {
       const id = url.pathname.slice('/chat/img/'.length);
       const limited = slow('chat-img', 200, 100);
@@ -272,7 +297,7 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
     if (!moderating && url.pathname !== '/chat') return fail('Method not allowed.', 405);
     const limited = moderating ? slow('chat-mod', 30, 1000) : slow('chat-write', 30, 1000);
     if (limited) return limited;
-    const raw = await read(req, moderating ? 4096 : Math.ceil(CHAT_IMAGE_MAX * 4 / 3) + 8192);
+    const raw = await read(req, moderating ? 4096 : Math.ceil(CHAT_GIF_MAX * 4 / 3) + 8192);
     if (raw === null) return fail('Too large.', 413);
     let body;
     try { body = JSON.parse(raw) || {}; } catch { return fail('Invalid JSON.'); }
@@ -317,12 +342,12 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       if (image !== null) {
         if (typeof image !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) return fail('That picture could not be read.');
         try { bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0)); } catch { return fail('That picture could not be read.'); }
-        if (bytes.length > CHAT_IMAGE_MAX) return fail('Picture too large.', 413);
         const kind = imageType(bytes);
+        if (bytes.length > (kind === 'image/gif' ? CHAT_GIF_MAX : CHAT_IMAGE_MAX)) return fail('Picture too large.', 413);
         if (!kind) return fail('Only PNG, JPEG, GIF or WebP pictures.');
         const size = imageSize(bytes, kind);
         if (!size || !size[0] || !size[1] || size[0] > PICTURE_SIDE || size[1] > PICTURE_SIDE) return fail('That picture could not be read, or is too large in pixels.');
-        picture = { id: await sha256hex(bytes), type: kind, w: size[0], h: size[1] };   // the size lets a page hold its place
+        picture = { id: await sha256hex(bytes), type: kind, w: size[0], h: size[1], n: bytes.length };   // the size lets a page hold its place
       }
       if (!validPost(text, !!picture) || !(reply === null || Number.isSafeInteger(reply))) return fail('Invalid post.');
     } else if (!Number.isSafeInteger(id) || (type === 'react' && (!validEmoji(emoji) || typeof on !== 'boolean'))) return fail('Invalid request.');
@@ -374,7 +399,10 @@ export function makeChat({ recover, limit, lock, read, json, sha256hex, eligible
       if (account !== moderator && own.length >= SHARE) { const i = room.posts.indexOf(own[0]); gone.push(...room.posts.splice(i, 1)); }
       gone.push(...room.posts.splice(0, Math.max(0, room.posts.length - ROOM)));
       if (picture) {
-        const drop = new Set(room.posts.filter((p) => p.img).slice(0, -PICTURES));
+        // the newest pictures are kept, up to a count and a total size
+        const held = room.posts.filter((p) => p.img).reverse();
+        let total = 0;
+        const drop = new Set(held.filter((p, i) => (total += p.img.n || CHAT_IMAGE_MAX) > PICTURE_BYTES || i >= PICTURES));
         if (drop.size) { gone.push(...drop); room.posts = room.posts.filter((p) => !drop.has(p)); }
       }
       await save(room, gone);

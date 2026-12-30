@@ -54,7 +54,7 @@ assert.equal((await call('', { method: 'OPTIONS' })).status, 204);
 assert.equal((await call('', { method: 'DELETE' })).status, 405);
 assert.deepEqual((await read()).posts, []);
 assert.equal((await send('{')).status, 400);
-assert.equal((await send('x'.repeat(2e6))).status, 413);
+assert.equal((await send('x'.repeat(6e6))).status, 413);
 
 // signing in: only the wallet can name a key, only that key can act, and it runs out
 const alice = await user(1n), bob = await user(2n), carol = await user(3n);
@@ -264,6 +264,29 @@ assert.equal((await read()).online, undefined);
   assert.equal(asked.length, 1, 'kept, not asked twice');
   assert.match(asked[0], /^https:\/\/publish\.x\.com\/oembed\?url=https%3A%2F%2Ftwitter\.com%2Fi%2Fstatus%2F2138333464416174125&/);
   assert.equal((await call('/x/abc')).status, 404);
+  delete env.CHAT_FETCH;
+}
+// every emoji the picker offers can be posted as a reaction, our own mark among them
+{
+  const { EMOJI } = await import('../dapp/chat/emoji.js');
+  const { validEmoji } = await import('../dapp/chat/message.js');
+  const bad = EMOJI.flatMap(([, l]) => l).filter((e) => !validEmoji(e.glyph)).map((e) => e.glyph + ' ' + e.names[0]);
+  assert.deepEqual(bad, []);
+  assert.equal(validEmoji(':other:'), false);
+}
+// GIF links: two hosts, fixed shapes, and only a picture comes back
+{
+  const { embedsOf } = await import('../dapp/chat/text.js');
+  for (const [link, id] of [['https://giphy.com/gifs/cat-funny-3oriO0OEd9QIDdllqo', 'g/3oriO0OEd9QIDdllqo'], ['https://media1.giphy.com/media/v1.Y2lk/abcDE12345/giphy.gif?cid=1', 'g/abcDE12345'],
+    ['https://media.tenor.com/AbC123xyz_AAAAC/gm-coffee.gif', 't/AbC123xyz_AAAAC/gm-coffee.gif']]) assert.deepEqual(embedsOf(link), [{ type: 'gif', id }], link);
+  for (const no of ['https://giphy.com.evil.example/gifs/abcde', 'https://evil.example/a.gif', 'https://media.tenor.com/a/b.mp4']) assert.deepEqual(embedsOf(no), [], no);
+  const asked = [];
+  const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(20)]);
+  env.CHAT_FETCH = async (u) => { asked.push(u); return new Response(u.includes('nope') ? '<html>' : gif); };
+  const got = await call('/gif/g/abcDE12345');
+  assert.deepEqual([got.status, got.headers.get('content-type'), asked[0]], [200, 'image/gif', 'https://i.giphy.com/media/abcDE12345/giphy.gif']);
+  assert.equal((await call('/gif/g/nopenope')).status, 502);
+  for (const no of ['/gif/g/a', '/gif/x/abcde', '/gif/t/abcdef/..%2F..%2Fx.html']) assert.equal((await call(no)).status, 404, no);
   delete env.CHAT_FETCH;
 }
 console.log('chat: sign-in, posts, pictures, reactions, deletes, moderation, limits, the holding gate and expiry passed');
