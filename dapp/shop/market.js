@@ -4,7 +4,7 @@
 import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=ee9ed34e';
 import { floorBest } from '/shop/offers.js?cb=d2487613';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver } from '/shop/book-core.js?cb=19c555fb';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=2a56c2c6';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -101,7 +101,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (!o) return cell('Best offer', NONE);
     if (!b) return cell('Best offer', '<span class="q">None yet</span>', '<button class="linkbtn" type="button" data-pane="book">Be the first</button>');
     const gap = pctOver(b.pays, weiOf(b.eth ? f?.eth : f?.tac));
-    return cell('Best offer', money(b.pays, b.eth), [b.climbs ? 'rising' : '', gap ? `${esc(gap)} to the floor` : ''].filter(Boolean).join(' · ') || (usd(b.pays, b.eth) ? esc(usd(b.pays, b.eth)) : ''));
+    return cell('Best offer', money(b.pays, b.eth), [b.climbs ? 'rising' : '', gap ? esc(underText(b.pays, weiOf(b.eth ? f?.eth : f?.tac))) : ''].filter(Boolean).join(' · ') || (usd(b.pays, b.eth) ? esc(usd(b.pays, b.eth)) : ''));
   }
   function lastCell(row) {
     if (!row.last) return cell('Last sale', NONE, 'none yet');

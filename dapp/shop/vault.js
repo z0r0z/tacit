@@ -16,7 +16,7 @@ const VISITOR = { shares: 0n, tac: 10n ** 30n, eth: 10n ** 30n, lp: 0n, allow: {
 // kind: the collection's, as in vault-core.js VAULTS; K: { address, ids (every id it has) }; D: the page's own helpers (shop/cards-app.js drawVault)
 export function makeVault(kind, K, D) {
   const { conn, rpc, esc, put, state: C } = D, W = conn.W, name = VAULTS[kind];
-  const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'token', pay: 'eth', get: 'eth', more: false, pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
+  const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'token', pay: 'eth', get: 'tac', more: false, pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
     amount: '', price: '', tac: '', eth: '', shares: '', ok: false, star: false, starSlip: 50, to: '', terms: {}, sent: [], picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null, want: null, early: null };
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
@@ -203,7 +203,7 @@ export function makeVault(kind, K, D) {
       if (starry()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">Use my wallet</button>` : ''}</p><label class="pricein vt-addr"><textarea id="vt-to" data-vt-in="to" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="A fresh address, 0x…" aria-label="Send it to">${esc(V.to)}</textarea></label></div>`);
       else if (!token && m.shares > 0n && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
     } else if (V.mode === 'sell') {
-      const coins = [['eth', `${E}ETH`], ['tac', `${T}TAC`]];
+      const coins = [['tac', `${T}TAC`], ['eth', `${E}ETH`]];
       if (token) out.push(field('amount', 'You sell', '', name.symbol, have(m.shares, name.symbol)), part('For', seg('get', 'What you get', coins)), OUT);
       else {
         if (S.pool) out.push(part('You get', seg('get', 'What you get', [['token', name.symbol], ...coins])));
@@ -327,7 +327,7 @@ export function makeVault(kind, K, D) {
     const began = !w.begun;      // (a wallet already read is filled in on the same pass)
     if (began) {
       w.begun = true; V.picks.in.clear(); V.picks.my.clear(); V.tac = V.eth = V.shares = V.price = ''; V.ok = false;
-      if (w.mode) { start(w.mode === 'buy' ? { mode: 'buy', what: 'nft', pay: 'tac' } : { mode: 'sell', what: 'nft', get: 'eth' }); if (!w.n) { V.want = null; return true; } }
+      if (w.mode) { start(w.mode === 'buy' ? { mode: 'buy', what: 'nft', pay: 'tac' } : { mode: 'sell', what: 'nft', get: 'tac' }); if (!w.n) { V.want = null; return true; } }
       else {
         start({ mode: 'pool', pool: 'add', add: w.add === 'token' ? 'eth' : w.add });
         if (w.add === 'eth' || w.add === 'tac') { V[w.add] = w.n; V.want = null; return true; }
@@ -352,7 +352,7 @@ export function makeVault(kind, K, D) {
     }
     if (fill()) force = true;
     if (V.mode === 'pool' && ((V.pool === 'out' && !(me().lp > 0n)) || (V.pool === 'left' && !V.S.left))) V.pool = 'add';
-    if (!V.S.pool) V.what = 'nft'; if (V.what === 'token' && V.get === 'token') V.get = 'eth';
+    if (!V.S.pool) V.what = 'nft'; if (V.what === 'token' && V.get === 'token') V.get = 'tac';
     const side = shelf(), at = root.contains(document.activeElement) ? document.activeElement.dataset : {};
     root.classList.remove('solo', 'wait');
     const was = q('.vt-steps'), at0 = was?.scrollLeft || 0; put(q('.vt-how'), steps()); put(q('.vt-goal'), goal());

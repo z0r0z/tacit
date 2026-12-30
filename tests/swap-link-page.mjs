@@ -103,6 +103,18 @@ for (const [link, pay, payAt, get, getAt, amt] of CASES) {
   await again.close();
 }
 
+// a public pair link: both coins named at the swap's own address, with or without an amount, and no recipient
+{
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__copied = []; navigator.clipboard.writeText = async (t) => { window.__copied.push(t); }; });
+  await page.goto(base + '/?from=ETH&to=TAC', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#hx-swap #copy') && !document.querySelector('#hx-swap #copy').hidden, null, { timeout: 30000 }).catch(() => {});
+  await page.click('#hx-swap #copy').catch(() => {});
+  const link = new URL((await page.evaluate(() => window.__copied)).at(-1) || 'http://x/');
+  ok(link.pathname === '/swap' && link.searchParams.get('from') === 'ETH' && link.searchParams.get('to') === 'TAC' && !link.searchParams.has('amt'), `a pair with no amount is shared whole (${link.pathname}${link.search})`);
+  await page.close();
+}
+
 await browser.close();
 server.close();
 console.log(`\n${pass} passed, ${fail} failed.`);

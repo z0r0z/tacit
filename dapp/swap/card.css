@@ -626,6 +626,10 @@ html:not([data-page="spx"]) {
 .swc.hopping #rows, .swc.hopping #rcpt, .swc.hopping .sw-foot { display: none; }
 .swc.hop-idle #hop .st { display: none; }
 .swc .later .st { margin-top: 12px; }
+.swc .hop-fee { margin: 8px 2px 0; font-size: 12.5px; color: var(--mute); }
+.swc .hop-fee summary { cursor: pointer; padding: 4px 0; }
+.swc .hop-fee summary b { font-weight: 500; color: var(--ink); }
+.swc .hop-fee span { display: block; padding: 2px 0 0; }
 .swc .hop-auto { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--mute); margin: 12px 0 0; }
 .swc #hop-rows .plan { margin: 10px 2px 0; padding: 12px 14px; background: var(--field); border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 16px; }
 .swc #hop-rows header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 12px; }
