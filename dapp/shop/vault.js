@@ -3,7 +3,7 @@
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
-  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, planStar, STAR_MOST } from '/shop/vault-core.js?cb=007d3e98';
+  sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, planStar, STAR_MOST } from '/shop/vault-core.js?cb=abf1d77e';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -16,12 +16,12 @@ const VISITOR = { shares: 0n, tac: 10n ** 30n, eth: 10n ** 30n, lp: 0n, allow: {
 // kind: the collection's, as in vault-core.js VAULTS; K: { address, ids (every id it has) }; D: the page's own helpers (shop/cards-app.js drawVault)
 export function makeVault(kind, K, D) {
   const { conn, rpc, esc, put, state: C } = D, W = conn.W, name = VAULTS[kind];
-  const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'token', pay: 'eth', get: 'tac', pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
+  const V = { S: null, me: null, at: 0, bad: false, inside: null, sig: '', tape: null, tapeSig: '', lib: null, chart: null, chartSig: '', hover: null, range: null, few: FEW, copied: null, mode: 'buy', what: 'token', pay: 'eth', get: 'eth', more: false, pool: 'add', add: 'eth', side: 'both', nfts: false, own: true, slip: 10, pc: 100,
     amount: '', price: '', tac: '', eth: '', shares: '', ok: false, star: false, starSlip: 50, to: '', terms: {}, sent: [], picks: { in: new Set(), my: new Set() }, room: ROOM, who: null, opened: false, shown: null, want: null, early: null };
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=c7705cf2').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=53e3eb70').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   const starry = () => V.mode === 'buy' && V.star && !!V.terms[V.pay];
   function starRead() {
     if (asking || V.mode !== 'buy' || !V.S?.pool) return;
@@ -60,8 +60,8 @@ export function makeVault(kind, K, D) {
   async function readMe(S, who) {
     const p = S.pool?.address || ETH, l = S.left?.address || ETH, v = S.vault.address, o = (await many([{ to: v, data: balanceData(who) }, { to: TAC, data: balanceData(who) }, { to: MULTICALL3, data: ethBalanceData(who) },
       { to: v, data: allowanceData(who, SEEDER) }, { to: v, data: allowanceData(who, p) }, { to: TAC, data: allowanceData(who, SEEDER) }, { to: p, data: allowanceData(who, SEEDER) }, { to: l, data: allowanceData(who, SEEDER) },
-      { to: K.address, data: allowedAllData(who, v) }, { to: K.address, data: allowedAllData(who, SEEDER) }])).map((x) => num(x) ?? 0n);
-    return { address: who, shares: o[0], tac: o[1], eth: o[2], lp: S.pool?.mine || 0n, allow: { sharesSeeder: o[3], sharesPool: o[4], tacSeeder: o[5], lpSeeder: o[6], leftSeeder: o[7] }, nfts: { vault: o[8] === 1n, seeder: o[9] === 1n } };
+      { to: K.address, data: allowedAllData(who, v) }, { to: K.address, data: allowedAllData(who, SEEDER) }, { to: v, data: allowanceData(who, ZROUTER) }])).map((x) => num(x) ?? 0n);
+    return { address: who, shares: o[0], tac: o[1], eth: o[2], lp: S.pool?.mine || 0n, allow: { sharesSeeder: o[3], sharesPool: o[4], tacSeeder: o[5], lpSeeder: o[6], leftSeeder: o[7], sharesRouter: o[10] }, nfts: { vault: o[8] === 1n, seeder: o[9] === 1n } };
   }
   const indexed = async () => (await D.holdings(name.vault, K.address))?.map((c) => String(c.tokenId)) ?? null;
   // which NFTs are inside: our node's index (it agrees with the collection, or it is not used), otherwise every id is asked who holds it. Read again only when the vault has changed.
@@ -95,7 +95,7 @@ export function makeVault(kind, K, D) {
         const S = await readChain(who), ours = soon && S.pool && same(S.pool.address, name.pool) && !S.left ? await soon : null, me = !who ? null : ours ? { ...ours, lp: S.pool.mine } : await readMe(S, who);
         if (who !== W.account) return;
         V.S = S; V.me = me; V.at = Date.now(); V.bad = false;
-        if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) V.mode = 'sell'; if (!S.pool) V.get = 'token'; }        // nothing to take out yet: it opens on selling
+        if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) { V.mode = 'sell'; V.what = 'nft'; } if (!S.pool) V.get = 'token'; }        // nothing to take out yet: it opens on selling
         D.redraw();
         await Promise.all([readInside(S, early).then(() => D.redraw()), S.pool && readTape(S.pool).then(() => D.redraw(), () => {})]);      // (each is shown as it comes; without its chart the page is whole)
       } catch { V.at = Date.now(); V.bad = !V.S; }
@@ -123,7 +123,7 @@ export function makeVault(kind, K, D) {
     if ((V.mode !== 'pool' ? (V.what === 'token' ? ['amount'] : []) : leaving() ? [] : S.pool ? adding() : ['price']).some((k) => V[k].trim() && parseUnits(V[k]) === null)) return { error: 'That amount cannot be read. Write it like 1000 or 0.5.' };
     if (starry()) return planStar(S, { what: V.what, pay: V.pay, ids, amount: amount('amount'), slip: V.starSlip, name });
     if (V.mode === 'buy') return V.what === 'nft' ? planTake(S, m, { ids, pay: V.pay, own: V.own, ...o }) : planBuyShares(S, m, { amount: amount('amount'), pay: V.pay, ...o });
-    if (V.mode === 'sell') return V.what === 'nft' ? planPut(S, m, { ids, sell: V.get === 'tac', ...o }) : planSellShares(S, m, { amount: amount('amount'), fresh: !V.me, ...o });
+    if (V.mode === 'sell') return V.what === 'nft' ? planPut(S, m, { ids, sell: V.get !== 'token', pay: V.get, ...o }) : planSellShares(S, m, { amount: amount('amount'), pay: V.get, fresh: !V.me, ...o });
     if (leaving()) return from() ? planRemove({ ...S, pool: from() }, { ...m, lp: from().mine, allow: { lpSeeder: V.pool === 'left' ? m.allow.leftSeeder : m.allow.lpSeeder } }, { lp: lpOut(), side: sideOut(), ids, ...o }) : { error: 'Nothing of yours is in that pool.' };
     if (S.pool && !ids.length && adding().every((k) => !V[k].trim())) return { error: V.add === 'nft' ? `Pick ${name.a || 'a'} ${name.one} to add.` : 'Name an amount.' };
     return S.pool ? planAdd(S, m, { ids, shares: given('shares'), tac: given('tac'), eth: given('eth'), ...o }) : planOpen(S, m, { ids, price: amount('price'), ...o });
@@ -137,6 +137,10 @@ export function makeVault(kind, K, D) {
   // the picked ones by name, each the way to its own page
   const names = (ids, link = false) => (ids.length > 6 ? `${ids.length} ${name.many}` : ids.map((x) => (link ? `<button class="linkbtn" type="button" id="vt-see${x}" data-any="${esc(K.address)}:${x}">#${x}</button>` : `#${x}`)).join(', '));
   const inside = (p, exit = false) => { const l = [exit ? '5% vault' : '', p.lost >= 0.001 ? `<span class="${p.lost >= FAR ? 'far' : ''}">${percent(p.lost)}${exit ? ' trading' : ''}</span>` : ''].filter(Boolean); return l.length ? ['Fees and price move', l.join(', ')] : null; };
+  // what a sale pays, in the coin asked for; selling for ETH goes through TAC, and the little that is over comes back as TAC
+  const paid = (p) => `about ${V.get === 'eth' ? inEth(p.eth) + worth(p.eth, 'eth') : inTac(p.tac) + worth(p.tac, 'tac')}`, floor = (p) => (V.get === 'eth' ? inEth(p.leastEth) : inTac(p.least)), over = (p) => (V.get === 'eth' && p.tac > 10n ** 14n ? ['And back to you', `about ${inTac(p.tac)}`] : null);
+  // for an amount of the token the cost is one line, and what is behind it a press away
+  const folded = (p, l) => `<button class="vt-more" type="button" id="vt-more" data-vt-more="1" aria-expanded="${V.more}"><span>Fees and price move</span><span class="${p.lost >= FAR ? 'far' : ''}">${percent(p.lost)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></button>${V.more ? rows(l, 'even') : ''}`;
   // the same thing for less on the shelf, said where it is bought here
   function cheaper(p, n) {
     const f = D.floor(), rate = ethPerTac(V.S.te), here = (p.eth ? (p.eth * E18) / rate : p.tac) / BigInt(n), there = f && (f.eth ? (f.price * E18) / rate : f.price);
@@ -151,8 +155,8 @@ export function makeVault(kind, K, D) {
         + `<p class="hint">It takes a Starfish block or two, often 20 to 60 minutes, and you can close the page. If it cannot be bought within 2 hours, what was paid goes to the address above.</p>`;
     }
     if (V.mode === 'buy' && V.what === 'nft') out.push(rows([p.eth ? ['You pay', inEth(p.eth) + worth(p.eth, 'eth')] : p.tac ? ['You pay', inTac(p.tac) + worth(p.tac, 'tac')] : null, p.use ? [p.need ? 'And' : 'You pay', tok(p.use)] : null, ['You get', names(ids, true)], p.over > 0n ? ['Back to you', `about ${tok(p.over)}`] : null, inside(p, true)]), p.need && !p.use ? cheaper(p, n) : '');
-    else if (V.mode === 'buy') out.push(rows([['At least', tok(p.least)], inside(p)], 'even'));
-    else if (V.mode === 'sell' && (V.what === 'token' || V.get === 'tac')) out.push(V.what === 'token' ? rows([['At least', inTac(p.least)], inside(p)], 'even') : rows([['You get', `about ${inTac(p.tac)}${worth(p.tac, 'tac')}`], ['At least', inTac(p.least)], inside(p)]));
+    else if (V.mode === 'buy') out.push(folded(p, [['At least', tok(p.least)]]));
+    else if (V.mode === 'sell' && (V.what === 'token' || V.get !== 'token')) out.push(V.what === 'token' ? folded(p, [['At least', floor(p)], over(p)]) : rows([['You get', paid(p)], over(p), ['At least', floor(p)], inside(p)]));
     else if (V.mode === 'sell') out.push(rows([['You get', tok(p.shares)], ['To take one out again', tok(costOf({ supply: 2n * (S.vault.supply + p.shares), held: 2n * (S.vault.held + BigInt(n)) }, 1))]]));
     else if (leaving()) out.push(rows([['You get', [n ? names(ids, true) : '', p.shares > 0n ? `about ${tok(p.shares)}` : '', p.tac > 0n ? `about ${inTac(p.tac)}${worth(p.tac, 'tac')}` : ''].filter(Boolean).join('<br>')], inside(p, n > 0)]));
     else if (!S.pool) out.push(rows([['Goes in', `${names(ids)}<br>${inTac(p.tac)}${worth(p.tac, 'tac')}`], [`One ${name.one}`, `${inTac(amount('price'))}<br>${inEth((amount('price') * ethPerTac(S.te)) / E18)}${worth(amount('price'), 'tac')}`], ['The pool charges', '1% a trade, for whoever is in it']]));
@@ -166,7 +170,7 @@ export function makeVault(kind, K, D) {
     const n = picked().length, some = n ? ` ${n} ${one(n)}` : '';
     if (V.mode !== 'pool' && V.what === 'token' && !V.amount.trim()) return 'Enter an amount';
     if (V.mode === 'buy') return V.what === 'token' ? `Buy ${name.symbol}` : p.error === undefined && !p.need ? `Take out${some}` : `Buy${some}`;
-    if (V.mode === 'sell') return V.what === 'token' ? `Sell ${name.symbol}` : `${V.get === 'tac' ? 'Sell' : 'Put in'}${some}`;
+    if (V.mode === 'sell') return V.what === 'token' ? `Sell ${name.symbol}` : `${V.get === 'token' ? 'Put in' : 'Sell'}${some}`;
     return leaving() ? 'Take out' : V.S.pool ? 'Add to the pool' : 'Open the pool';
   }
 
@@ -185,26 +189,26 @@ export function makeVault(kind, K, D) {
   // what the amount comes to, right under it (paintSum fills it in as one types), and what the token is
   const OUT = '<div class="vt-out"></div>';
   function comesTo(p) {
-    const buy = V.mode === 'buy', got = p.error === undefined && (buy ? `about ${tok(p.got)}` : `about ${inTac(p.tac)}${worth(p.tac, 'tac')}`);
-    return `${got ? `<p><span>You get</span><b>${got}</b></p>` : ''}<p class="hint">${buy ? `${name.symbol} is a share of the ${name.many} in this vault. ${tok(costOf(two(), 1))} gets you any one of them.` : got ? '' : 'You get TAC.'}</p>`.replace('<p class="hint"></p>', '');
+    const buy = V.mode === 'buy', got = p.error === undefined && (buy ? `about ${tok(p.got)}` : paid(p));
+    return `${got ? `<p><span>You get</span><b>${got}</b></p>` : ''}${buy && !got ? `<p class="hint">${name.symbol} is a share of the ${name.many} in this vault. ${tok(costOf(two(), 1))} gets you any one of them.</p>` : ''}`;
   }
   function form() {
     const S = V.S, m = me(), out = [], T = D.marks.tac, E = D.marks.eth;
-    const token = V.what === 'token', other = (v, words) => (S.pool ? `<button class="linkbtn vt-alt" type="button" id="vt-what-${v}" data-vt="what" data-v="${v}">${words}</button>` : '');
+    const token = V.what === 'token';
     const paySeg = () => seg('pay', 'Pay with', [['eth', `${E}ETH`], ['tac', `${T}TAC`]]);
     if (V.mode === 'buy') {
       if (token) out.push(swap('amount', 'You pay', V.pay === 'eth' ? !starry() && have(m.eth, 'ETH', GAS) : !starry() && have(m.tac, 'TAC'), paySeg(), V.pay === 'eth' ? E : T, V.pay === 'eth' ? ['0.01', '0.05', '0.1'] : ['25', '100', '500']), OUT);
-      else if (S.pool) out.push(part('Pay with', paySeg()), picked().length ? '' : `<p class="hint">Pick the ${name.one} you want from the pictures. The ${tok(costOf(two(), 1))} it takes is bought for you.</p>`);
+      else if (S.pool) out.push(part('Pay with', paySeg()), picked().length ? '' : `<p class="hint">Pick the ${name.one} you want from the pictures. ${each('buy') || `The ${tok(costOf(two(), 1))} it takes is bought for you.`}</p>`);
       if (S.pool && V.terms[V.pay]) out.push(`<label class="vt-priv">${SHIELD}<span><b>Pay from my Starfish balance</b><small>So nothing ties it to me</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''}></label>`);
       if (starry()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">Use my wallet</button>` : ''}</p><label class="pricein vt-addr"><textarea id="vt-to" data-vt-in="to" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="A fresh address, 0x…" aria-label="Send it to">${esc(V.to)}</textarea></label></div>`);
       else if (!token && m.shares > 0n && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
-      out.push(token ? other('nft', `Buy a specific ${name.one} instead`) : other('token', `Just buy ${name.symbol}`));
     } else if (V.mode === 'sell') {
-      if (token) out.push(field('amount', 'You sell', '', name.symbol, have(m.shares, name.symbol)), OUT, other('nft', `Sell ${name.a || 'a'} ${name.one} instead`));
+      const coins = [['eth', `${E}ETH`], ['tac', `${T}TAC`]];
+      if (token) out.push(field('amount', 'You sell', '', name.symbol, have(m.shares, name.symbol)), part('For', seg('get', 'What you get', coins)), OUT);
       else {
-        if (S.pool) out.push(part('You get', seg('get', 'What you get', [['tac', `${T}TAC`], ['token', name.symbol]])));
+        if (S.pool) out.push(part('You get', seg('get', 'What you get', [['token', name.symbol], ...coins])));
         if (V.get === 'token') out.push(`<p class="hint">One ${name.one} in gives you ${tok(sharesFor(S.vault, 1))}: a token you can ${S.pool ? 'trade, add to the pool' : 'pair with TAC'} or put towards any ${name.one} in the vault.</p>`);
-        out.push(other('token', `Sell ${name.symbol} instead`));
+        else if (!picked().length && each('sell')) out.push(`<p class="hint">${each('sell')}</p>`);
       }
     } else {
       const ways = [['add', S.pool ? 'Add' : 'Open'], S.pool && m.lp > 0n && ['out', 'Take out'], S.left && ['left', 'Other pool']].filter(Boolean);
@@ -220,7 +224,7 @@ export function makeVault(kind, K, D) {
           has('eth') ? field('eth', V.add === 'eth' ? 'Amount' : 'Or ETH, which buys the TAC', E, 'ETH', have(m.eth, 'ETH', GAS)) : '', V.add === 'token' && V.me && !m.shares ? `<p class="hint">This wallet holds no ${name.symbol}. <button class="linkbtn" type="button" id="vt-getsome" data-vt-do="trade">Buy some</button>, or add with ${Many}.</p>` : '', `<p class="hint">${V.add === 'eth' || V.add === 'tac' ? `Part of it buys ${name.symbol}, and both go in. ` : V.add === 'token' ? `Part of it is traded for TAC, and both go in. ` : ''}You earn from every trade, and can take it out any time.</p>`);
       }
     }
-    return `${seg('mode', 'What to do', tabs())}<div class="vt-form">${out.filter(Boolean).join('')}${chosen()}</div>`;
+    return `${token && V.mode !== 'pool' ? seg('mode', 'Buy or sell', [['buy', 'Buy'], ['sell', 'Sell']]) : ''}<div class="vt-form">${out.filter(Boolean).join('')}${chosen()}</div>`;
   }
   // the picked ones, beside what they come to; a press lets one go (on a phone the pictures themselves are right there)
   function chosen() {
@@ -232,11 +236,12 @@ export function makeVault(kind, K, D) {
     const S = V.S, p = S.pool; if (V.mode !== 'buy' || V.what !== 'nft' || !p || S.vault.held <= 1n || (W.account && !V.me)) return false;
     return costOf(S.vault, 1) - (V.own && !starry() ? me().shares : 0n) >= (p.first ? p.r0 : p.r1);
   }
-  // The tabs say what one costs and sells for through the pool, every fee in it. Not while the pool is so small that a whole one moves the price as far as the page asks about: that is no price.
-  function tabs() {
-    const S = V.S, o = { slip: 0, deadline: 0n, name }, buy = planTake(S, VISITOR, { ids: [1n], pay: 'eth', ...o }), sell = planPut(S, VISITOR, { ids: [1n], sell: true, ...o });
-    const each = (p, t) => (V.what === 'nft' && S.pool && p.error === undefined && p.lost < ASK ? `<small>${t(p)} ${name.a || 'a'} ${name.one}</small>` : '');
-    return [['buy', `Buy${each(buy, (p) => `${text(nearest(p.eth, 4), 4)} ETH`)}`], ['sell', `Sell${each(sell, (p) => `${text(nearest(p.tac, 1), 1)} TAC`)}`], ['pool', 'Pool']];
+  // What one costs or sells for through the pool, every fee in it. Not while the pool is so small that a whole one moves the price as far as the page asks about: that is no price.
+  function each(way) {
+    const S = V.S, o = { slip: 0, deadline: 0n, name, ids: [1n] }; if (!S.pool) return '';
+    const p = way === 'buy' ? planTake(S, VISITOR, { pay: V.pay, ...o }) : planPut(S, VISITOR, { sell: true, pay: V.get, ...o }); if (p.error !== undefined || p.lost >= ASK) return '';
+    const v = (way === 'buy' ? V.pay : V.get) === 'eth' ? `${text(nearest(p.eth, 4), 4)} ETH` : `${text(nearest(p.tac, 1), 1)} TAC`;
+    return way === 'buy' ? `Each is about ${v}, every fee in it.` : `${name.a === 'an' ? 'An' : 'A'} ${name.one} sells for about ${v}, every fee taken off.`;
   }
   // (the last one never leaves: with one or none inside, taking one out is priced as if there were two)
   const two = () => { const v = V.S.vault; return v.held > 1n ? v : { supply: v.held ? 2n * v.supply : 2n * E18, held: 2n }; };
@@ -246,7 +251,7 @@ export function makeVault(kind, K, D) {
     const to = arrow('M4 12h15M13 6l6 6-6 6'), both = arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4');
     const step = (key, pic, title, words, on) => `<li><button type="button" id="vt-do-${key}" data-vt-do="${key}" aria-current="${!!on}"><span class="vt-p" aria-hidden="true">${pic}</span><span class="vt-w"><b>${title}</b><span>${words}</span></span></button></li>`;
     const pool = !!V.S.pool, token = V.what === 'token';
-    return `<ol class="vt-steps">${step('trade', tacMark + both + face('tok'), pool ? `Buy ${name.symbol}` : 'Open the pool', pool ? 'With ETH or TAC' : 'No pool yet', V.mode === 'buy' && token)}${pool ? step('earn', tacMark + to + face('tok'), 'Earn fees', 'Share 1% of every trade', V.mode === 'pool') : ''}${step('in', face('nft') + to + face('tok'), `Put ${name.a || 'a'} ${name.one} in`, `Get ${tok(sharesFor(V.S.vault, 1))}`, V.mode === 'sell' && !token)}${step('out', face('tok') + to + face('nft'), `Take any ${name.one} out`, pool ? `ETH, TAC or ${name.symbol}` : `For ${tok(costOf(two(), 1))}`, V.mode === 'buy' && !token)}</ol>`;
+    return `<ol class="vt-steps">${step('trade', tacMark + both + face('tok'), pool ? 'Buy or sell' : 'Open the pool', pool ? `${name.symbol} for ETH or TAC` : 'No pool yet', pool ? token && V.mode !== 'pool' : V.mode === 'pool')}${pool ? step('earn', tacMark + to + face('tok'), 'Earn fees', 'Share 1% of every trade', V.mode === 'pool') : ''}${step('in', face('nft') + to + face('tok'), `Put ${name.a || 'a'} ${name.one} in`, pool ? `For ${name.symbol}, ETH or TAC` : `Get ${tok(sharesFor(V.S.vault, 1))}`, V.mode === 'sell' && !token)}${step('out', face('tok') + to + face('nft'), `Take any ${name.one} out`, pool ? `ETH, TAC or ${name.symbol}` : `For ${tok(costOf(two(), 1))}`, V.mode === 'buy' && !token)}</ol>`;
   }
   // how far the fees are from the next buyback
   function goal() {
@@ -322,7 +327,7 @@ export function makeVault(kind, K, D) {
     const began = !w.begun;      // (a wallet already read is filled in on the same pass)
     if (began) {
       w.begun = true; V.picks.in.clear(); V.picks.my.clear(); V.tac = V.eth = V.shares = V.price = ''; V.ok = false;
-      if (w.mode) { start(w.mode === 'buy' ? { mode: 'buy', what: 'nft', pay: 'tac' } : { mode: 'sell', what: 'nft', get: 'tac' }); if (!w.n) { V.want = null; return true; } }
+      if (w.mode) { start(w.mode === 'buy' ? { mode: 'buy', what: 'nft', pay: 'tac' } : { mode: 'sell', what: 'nft', get: 'eth' }); if (!w.n) { V.want = null; return true; } }
       else {
         start({ mode: 'pool', pool: 'add', add: w.add === 'token' ? 'eth' : w.add });
         if (w.add === 'eth' || w.add === 'tac') { V[w.add] = w.n; V.want = null; return true; }
@@ -347,10 +352,13 @@ export function makeVault(kind, K, D) {
     }
     if (fill()) force = true;
     if (V.mode === 'pool' && ((V.pool === 'out' && !(me().lp > 0n)) || (V.pool === 'left' && !V.S.left))) V.pool = 'add';
-    if (!V.S.pool) V.what = 'nft';
+    if (!V.S.pool) V.what = 'nft'; if (V.what === 'token' && V.get === 'token') V.get = 'eth';
     const side = shelf(), at = root.contains(document.activeElement) ? document.activeElement.dataset : {};
     root.classList.remove('solo', 'wait');
-    put(q('.vt-how'), steps()); put(q('.vt-goal'), goal());
+    const was = q('.vt-steps'), at0 = was?.scrollLeft || 0; put(q('.vt-how'), steps()); put(q('.vt-goal'), goal());
+    const strip = q('.vt-steps'), on = strip.querySelector('[aria-current="true"]');
+    if (strip !== was) strip.scrollLeft = at0;      // (drawn again, it stays where it was moved to)
+    if (on && on.id !== V.card) { V.card = on.id; const x = on.parentElement.getBoundingClientRect(), y = strip.getBoundingClientRect(); if (x.left < y.left || x.right > y.right) strip.scrollLeft += x.left - y.left - (y.width - x.width) / 2; }
     q('.vt-px').hidden = !V.S.pool;
     if (V.S.pool) { put(q('.vt-tick'), ticker()); put(q('.vt-at'), where()); drawChart(); }
     if (force || !at.vtIn) put(q('.vt-top'), form());
@@ -369,7 +377,7 @@ export function makeVault(kind, K, D) {
     const few = scarce(), none = !few && signed && !picked().length && !!shelf() && /^Pick /.test(p.error || '') && most(shelf()) > 0;      // nothing picked yet: the button picks the next one
     const keep = no && V.mode === 'sell' && V.what === 'nft';      // the pool is too small for it: the token is offered, to sell or use later
     const act = keep && W.account ? ['data-vt="get" data-v="token"', `Take ${name.symbol} instead`] : few && W.account ? ['data-vt="what" data-v="token"', `Buy ${name.symbol} instead`] : none ? ['data-vt-step="1"', esc(p.error.replace(/\.$/, ''))] : ['data-vt-go="1"', esc(goText(p))];
-    const trades = V.S.pool && p.error === undefined && (V.mode === 'buy' ? V.what === 'token' || p.need > 0n : V.mode === 'sell' ? V.what === 'token' || V.get === 'tac' : true);
+    const trades = V.S.pool && p.error === undefined && (V.mode === 'buy' ? V.what === 'token' || p.need > 0n : V.mode === 'sell' ? V.what === 'token' || V.get !== 'token' : true) && (V.what !== 'token' || V.mode === 'pool' || V.more || starry());
     put(q('.vt-end'), `${!W.account && V.want?.n && V.want.add === 'nft' ? `<p class="hint">Connect your wallet, and ${V.want.n === '1' ? `${name.a || 'a'} ${name.one}` : `${V.want.n} ${name.many}`} and the TAC to match are filled in.</p>` : few ? `<p class="hint">The pool holds less than a whole ${name.one} right now. You can still buy part of one, as ${name.symbol}.</p>` : none ? '' : summary(p)}${no ? `<p class="hint warn">The change in price would take ${percent(bad)} of it. ${keep ? `Put ${picked().length === 1 ? 'it' : 'them'} in for ${name.symbol}, and sell when the pool is bigger.` : V.mode !== 'pool' ? 'Try less.' : leaving() ? 'Take out both, or less at a time.' : 'Add both sides, or less.'}</p>` : ''}${ask ? tick('ok', `Go ahead, and lose ${percent(bad)} to the change in price`, 'warn') : ''}
       ${trades ? `<p class="vt-slip"><label for="vt-slip">Slippage allowed</label><span class="sel"><select id="vt-slip">${(starry() ? [30, 50, 100] : [5, 10, 30]).map((s) => `<option value="${s}" ${(starry() ? V.starSlip : V.slip) === s ? 'selected' : ''}>${s / 10}%</option>`).join('')}</select></span></p>` : ''}
       <button class="btn${C.busy === 'vault' ? ' working' : ''}" type="button" id="vt-go" ${C.busy === 'vault' ? 'aria-busy="true" ' : ''}${act[0]} ${(few || none || keep ? !!C.busy : off) ? 'disabled' : ''}>${act[1]}</button>${C.noteAt === 'vault' ? D.NOTE : ''}${sentHtml()}`);
@@ -428,12 +436,12 @@ export function makeVault(kind, K, D) {
       if (p.error !== undefined) throw stop(esc(p.error));
       if (p.lost >= never() || (p.lost >= ASK && !V.ok)) throw stop('The price has moved. Look at it again.');
       const few = short(p, m); if (few) throw stop(few);
-      const calls = p.calls.map((c, i) => ({ ...c, check: c.step ? null : () => tryFirst(c, who, i ? 4 : 1) })), put1 = at.mode === 'sell' && at.what === 'nft' && at.get === 'tac' && calls.find((c) => !c.step);
+      const calls = p.calls.map((c, i) => ({ ...c, check: c.step ? null : () => tryFirst(c, who, i ? 4 : 1) })), put1 = at.mode === 'sell' && at.what === 'nft' && at.get !== 'token' && calls.find((c) => !c.step);
       if (put1) put1.done = () => { went = p.shares; D.moved(K.address, ids, false); };      // (in, and not sold yet: said if the sale then does not go through)
       hash = await D.sendAll(await signed(calls, who), who);
       if (ids.length) D.moved(K.address, ids, side === 'in');
       const is = ids.length === 1 ? 'is' : 'are';
-      D.say(`<b>${at.leaving ? 'Taken out.' : at.mode === 'pool' ? (at.open ? 'The pool is open.' : 'Added. Your part of the fees starts now.') : at.mode === 'buy' ? (at.what === 'nft' ? `${names(ids)} ${is} yours.` : `Bought about ${tok(p.got)}.`) : at.what === 'nft' && at.get === 'token' ? `${names(ids)} ${is} in the vault, and you hold ${tok(p.shares)} for ${ids.length === 1 ? 'it' : 'them'}.` : `Sold for about ${text(p.tac)} TAC.`}</b>${D.txLink(hash)}`);
+      D.say(`<b>${at.leaving ? 'Taken out.' : at.mode === 'pool' ? (at.open ? 'The pool is open.' : 'Added. Your part of the fees starts now.') : at.mode === 'buy' ? (at.what === 'nft' ? `${names(ids)} ${is} yours.` : `Bought about ${tok(p.got)}.`) : at.what === 'nft' && at.get === 'token' ? `${names(ids)} ${is} in the vault, and you hold ${tok(p.shares)} for ${ids.length === 1 ? 'it' : 'them'}.` : `Sold for about ${at.get === 'eth' ? `${text(p.eth, 5)} ETH` : `${text(p.tac)} TAC`}.`}</b>${D.txLink(hash)}`);
       went = null; V.picks.in.clear(); V.picks.my.clear(); V.amount = V.tac = V.eth = V.shares = V.price = ''; V.ok = false;
     } catch (e) {
       const why = e?.shown ? e.message : hash && !e?.replaced ? `Sent, not confirmed yet.${D.txLink(hash)} Check it there before trying again.` : esc(e?.message || 'It did not go through.');
@@ -479,6 +487,7 @@ export function makeVault(kind, K, D) {
       if (d.vtGo) { go(); return; }
       if (d.vtAgain === 'mine') { D.scan(); return; }
       if (d.vtAgain) { V.at = 0; V.bad = false; read(); paint(true); return; }
+      if (d.vtMore) { V.more = !V.more; paintSum(); return; }
       if (d.vtCopy) { copy(d.vtCopy, d.v); return; }
       if (d.vtForget) { sf.forget(d.vtForget); V.sent = sf.rows(kind); paint(true); return; }
       if (d.vt === 'range') { V.range = Number(d.v); V.hover = null; paint(); return; }

@@ -66,7 +66,7 @@ function makeChain({ held = [11, 22, 33, 44, 55], mine = [101, 102, 103, 104, 10
 }
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
-const inMode = (p, what) => p.page.waitForSelector(`#vt-what-${what === 'nft' ? 'token' : 'nft'}`, { timeout: 10000 });
+const inMode = (p, what) => p.page.waitForSelector(`#vt-do-trade[aria-current="${what !== 'nft'}"]`, { timeout: 10000 });
 async function open(chain, { plain = false, connected = true, batch = false, index = true, width = 1280, wallet = true, signs = null, at = '', lag = 0, early = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = (await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost' }), await ctx.newPage()), errors = [], sent = [], batches = [], asked = [], W = { refuse: null };
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -98,13 +98,13 @@ async function open(chain, { plain = false, connected = true, batch = false, ind
   });
   await page.goto(`http://localhost/shop/#habit/vault${at}`, { waitUntil: 'domcontentloaded' });
   const txt = async (s) => (await page.evaluate((x) => [...document.querySelectorAll(x)].map((e) => e.innerText).join(' | '), s)).replace(/\s+/g, ' ').trim(), is = (words, s = '.vt') => page.waitForFunction(([t, x]) => (document.querySelector(x)?.innerText || '').replace(/\s+/g, ' ').includes(t), [words, s], { timeout: 15000, polling: 60 }).catch(async () => { throw new Error(`never said "${words}" in ${s}: ${(await txt(s)).slice(0, 700)}`); });
-  const go = () => page.click('#vt-go'), press = (id) => page.click(`#vt-${id}`), pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
+  const go = () => page.click('#vt-go'), press = async (id) => { for (const x of await ways(page, id)) await page.click(`#vt-${x}`); }, pick = (id) => page.click(`[data-vt-id="${id}"]`), type = async (key, v) => { await page.fill(`#vt-${key}`, v); await page.waitForTimeout(40); }, off = () => page.isDisabled('#vt-go');
   const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking|Sign in your wallet)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
   const connect = async () => { await go(); const b = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([b.waitFor({ timeout: 12000 }).then(() => b.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 })]).catch(() => {}); await page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 }); };
   if (early) await early(page);
-  await page.waitForSelector('.vt .seg, .vt [data-vt-again]', { timeout: 30000 });
+  await page.waitForSelector('.vt-steps button, .vt [data-vt-again]', { timeout: 30000 });
   // (buying and selling open on the token; these checks start from whole NFTs unless one asks for the page as it opens)
-  if (!plain && !at && await page.locator('#vt-what-nft').count()) await page.click('#vt-what-nft');
+  if (!plain && !at && !await page.locator('#vt-do-in[aria-current="true"]').count() && await page.locator('#vt-mode-buy').count()) await page.click('#vt-do-out');
   if (connected) await connect();
   return { page, ctx, errors, sent, batches, asked, W, txt, is, go, press, pick, type, off, note, connect, close: async () => { await ctx.close(); assert.deepEqual(errors, []); } };
 }
@@ -117,14 +117,23 @@ function sentIs(got, plan, last) {
     x.forEach((v, k) => (k === n ? assert.ok(v > BigInt(Math.floor(Date.now() / 1000) + 1700) && v < BigInt(Math.floor(Date.now() / 1000) + 1900), 'the deadline') : assert.equal(v, y[k], `call ${i}, word ${k}`)));
   });
 }
-const near = (v, dp) => V.text(v + 5n * 10n ** BigInt(17 - dp), dp), pressed = async (p, ...ids) => { for (const id of ids) assert.equal(await p.page.getAttribute(`#vt-${id}`, 'aria-pressed'), 'true', id); };
+// The cards choose the task, and Buy or Sell is asked only for the token: a check says which of the four it wants, and this is the way there from wherever the page is.
+async function ways(page, id) {
+  const on = (await page.locator('.vt-steps [aria-current="true"]').getAttribute('id').catch(() => '')) || '', sells = on === 'vt-do-in' || await page.locator('#vt-mode-sell[aria-pressed="true"]').count() > 0, sell = await page.locator('#vt-do-earn').count() ? ['do-in', 'get-tac'] : ['do-in'];
+  if (id === 'mode-pool') return [await page.locator('#vt-do-earn').count() ? 'do-earn' : 'do-trade'];
+  if (id === 'what-nft') return sells ? sell : ['do-out'];
+  if (id === 'what-token') return sells ? ['do-trade', 'mode-sell', 'get-tac'] : ['do-trade'];
+  if (on === 'vt-do-trade') return [id];
+  return id === 'mode-sell' ? sell : id === 'mode-buy' ? ['do-out'] : [id];
+}
+const near = (v, dp) => V.text(v + 5n * 10n ** BigInt(17 - dp), dp), pressed = async (p, ...ids) => { for (const id of ids) { const card = !await p.page.locator(`#vt-${id}`).count() && { 'mode-buy': 'out', 'mode-sell': 'in', 'mode-pool': await p.page.locator('#vt-do-earn').count() ? 'earn' : 'trade' }[id]; assert.equal(await p.page.getAttribute(card ? `#vt-do-${card}` : `#vt-${id}`, card ? 'aria-current' : 'aria-pressed'), 'true', id); } };
 const checks = {
   async 'how it works is told in this vault’s own figures, each step opens its task, and the bar fills as the fees come in'() {
     const v = { supply: 9n * E, held: 10n }, due = V.toSell(v);
     for (const [saved, now, said] of [[0n, '0', /^Next TAC buyback Every nun taken out adds to it\.$/], [due / 4n + 1n, '25', /^Next TAC buyback 25% Every nun/], [due - 1n, '99', /^Next TAC buyback \d+(\.\d+)?% Every nun/], [due, '100', /^Next TAC buyback 100% A nun goes on sale next, and the ETH buys TAC\.$/]]) {
       const c = makeChain({ supply: v.supply, count: v.held }); c.saved = saved; const p = await open(c, { connected: false }), bar1 = p.page.locator('.vt-bar'); assert.equal(await bar1.getAttribute('aria-valuenow'), now); assert.match(await p.txt('.vt-goal'), said); assert.equal(await p.page.locator('.vt-goal svg.tk').count(), 1, 'the TAC mark at its end');
       const full = await bar1.evaluate((e) => (e.firstElementChild?.getBoundingClientRect().width || 0) / e.clientWidth); assert.ok(Math.abs(full - Number(saved) / Number(due)) < 0.02, `${full} of the bar`);
-      if (!saved) { const t = await p.txt('.vt-steps'); assert.ok(t.includes(`Put a nun in Get ${V.text(V.sharesFor(v, 1))} vHABIT`) && t.includes('Take any nun out ETH, TAC or vHABIT'), t); assert.equal(await p.page.isVisible('.vt-foot ul'), false, 'the rest is folded away'); await p.page.click('.vt-foot summary'); assert.match(await p.txt('.vt-foot'), /4% goes to everyone who holds vHABIT.*1% is saved\. Once it adds up to a whole nun, that one is sold and the ETH buys TAC\./); assert.match(await p.txt('.vt-foot'), /1 vHABIT is 1\.111 nuns now/); await p.press('do-in'); await inMode(p, 'nft'); await pressed(p, 'mode-sell', 'get-token'); await p.press('do-trade'); await inMode(p, 'token'); await pressed(p, 'mode-buy'); await p.press('do-out'); await inMode(p, 'nft'); await pressed(p, 'mode-buy'); assert.equal(p.sent.length, 0); }
+      if (!saved) { const t = await p.txt('.vt-steps'); assert.ok(t.includes('Buy or sell vHABIT for ETH or TAC') && t.includes('Put a nun in For vHABIT, ETH or TAC') && t.includes('Take any nun out ETH, TAC or vHABIT'), t); assert.equal(await p.page.isVisible('.vt-foot ul'), false, 'the rest is folded away'); await p.page.click('.vt-foot summary'); assert.match(await p.txt('.vt-foot'), /4% goes to everyone who holds vHABIT.*1% is saved\. Once it adds up to a whole nun, that one is sold and the ETH buys TAC\./); assert.match(await p.txt('.vt-foot'), /1 vHABIT is 1\.111 nuns now/); await p.press('do-in'); await inMode(p, 'nft'); await pressed(p, 'mode-sell', 'get-token'); assert.ok((await p.txt('.vt-top')).includes(`One nun in gives you ${V.text(V.sharesFor(v, 1))} vHABIT`)); await p.press('do-trade'); await inMode(p, 'token'); await pressed(p, 'mode-buy'); await p.press('do-out'); await inMode(p, 'nft'); await pressed(p, 'mode-buy'); assert.equal(p.sent.length, 0); }
       await p.close();
     }
     const c = makeChain({ pools: [] }), p = await open(c, { connected: false }); await p.is('No pool yet', '.vt-steps'); assert.equal(await p.page.isVisible('.vt-px'), false, 'no pool, no price'); await p.press('do-trade'); await pressed(p, 'mode-pool'); await p.close();
@@ -145,7 +154,7 @@ const checks = {
   },
   async 'the pool and the token are named by address, to be copied whole; a pool too thin for one nun puts no price on the tabs'() {
     const c = makeChain({ pools: [{ ...deep(base.pool), r0: base.pool.r0 / 10n, r1: base.pool.r1 / 10n, supply: base.pool.supply / 10n }] }), p = await open(c, { connected: false }), S = c.S(), cut = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, at = await p.txt('.vt-at'); assert.ok(at.includes(`Pool ${cut(POOL)}`) && at.includes(`vHABIT ${cut(VAULT)}`), at);
-    assert.ok(at.includes(`${V.text(S.pool.r0, 2)} vHABIT and ${V.text(S.pool.r1, S.pool.r1 >= 100n * E ? 0 : 2)} TAC inside`), at); assert.equal(await p.txt('.vt-top [aria-label="What to do"]'), 'Buy Sell Pool'); await p.page.bringToFront();
+    assert.ok(at.includes(`${V.text(S.pool.r0, 2)} vHABIT and ${V.text(S.pool.r1, S.pool.r1 >= 100n * E ? 0 : 2)} TAC inside`), at); assert.doesNotMatch(await p.txt('.vt-top'), /Each is about/); await p.page.bringToFront();
     for (const [key, a] of [['pool', POOL], ['token', VAULT]]) { await p.press(`copy-${key}`); await p.page.waitForSelector(`#vt-copy-${key}[aria-label="Copied"]`); assert.equal(lower(await p.page.evaluate(() => navigator.clipboard.readText())), lower(a)); } await p.page.waitForSelector('#vt-copy-token[aria-label^="Copy"]'); await p.close();
   },
   async 'what is inside is on show beside every task, a dozen at first; a press goes to taking that one out'() {
@@ -154,15 +163,15 @@ const checks = {
     await p.page.click('.vt-in [data-vt-take="213"]'); await inMode(p, 'nft'); await pressed(p, 'mode-buy'); assert.equal(await p.page.getAttribute('[data-vt-id="213"]', 'aria-pressed'), 'true'); assert.match(await p.txt('.vt-end'), /You get #213/); assert.equal(await p.txt('.vt-in'), ''); assert.equal(p.sent.length, 0); await p.close();
   },
   async 'a visitor sees what one costs and what one sells for, and is asked for nothing'() {
-    const c = makeChain(), p = await open(c, { connected: false }); await p.is('In the vault'); assert.equal(await p.page.isVisible('.privsw'), false, 'nothing here is paid privately'); const S = c.S(), buy = V.planTake(S, { ...c.me(), shares: 0n }, { ids: [1n], pay: 'eth', slip: 0, deadline: 0n }), sell = V.planPut(S, c.me(), { ids: [1n], sell: true, slip: 0 });
-    assert.equal(await p.txt('#vt-mode-buy'), `Buy ${near(buy.eth, 4)} ETH a nun`); assert.equal(await p.txt('#vt-mode-sell'), `Sell ${near(sell.tac, 1)} TAC a nun`); assert.ok((await p.txt('.vt-tick')).startsWith(`1 vHABIT ${near(V.priceOf(S.pool), 2)} TAC`), await p.txt('.vt-tick')); assert.equal(await p.page.getAttribute('#vt-mode-buy', 'aria-pressed'), 'true');
+    const c = makeChain(), p = await open(c, { connected: false }); await p.is('In the vault'); assert.equal(await p.page.isVisible('.privsw'), false, 'nothing here is paid privately'); const S = c.S(), buy = V.planTake(S, { ...c.me(), shares: 0n }, { ids: [1n], pay: 'eth', slip: 0, deadline: 0n }), sell = V.planPut(S, c.me(), { ids: [1n], sell: true, slip: 0 }), sellEth = V.planPut(S, c.me(), { ids: [1n], sell: true, pay: 'eth', slip: 0 });
+    await p.is(`Each is about ${near(buy.eth, 4)} ETH, every fee in it.`, '.vt-top'); await p.press('do-in'); await p.press('get-tac'); await p.is(`A nun sells for about ${near(sell.tac, 1)} TAC, every fee taken off.`, '.vt-top'); await p.press('get-eth'); await p.is(`A nun sells for about ${near(sellEth.eth, 4)} ETH, every fee taken off.`, '.vt-top'); await p.press('do-out'); assert.ok((await p.txt('.vt-tick')).startsWith(`1 vHABIT ${near(V.priceOf(S.pool), 2)} TAC`), await p.txt('.vt-tick')); await pressed(p, 'mode-buy');
     await p.pick(33); await p.is('You pay'); assert.match(await p.txt('.vt-end'), /You get #33/); assert.match(await p.txt('#vt-go'), /Connect a wallet/); await p.press('mode-sell'); await p.is('Your nuns show here.'); assert.doesNotMatch(await p.txt('.vt-end'), /Pick a nun/); assert.equal(p.sent.length, 0); await p.close();
   },
   async 'nothing picked: the button picks one, and a press on its picture lets it go; a pool with less than a whole nun says so at once, and offers the token'() {
     const c = makeChain(), p = await open(c); assert.equal(await p.txt('#vt-go'), 'Pick a nun'); assert.equal(await p.page.locator('.vt-got').count(), 0); await p.go(); await p.is('Buy 1 nun'); assert.equal(await p.page.getAttribute('[data-vt-id="11"]', 'aria-pressed'), 'true');
     await p.page.click('[data-vt-step="1"]'); await p.is('Buy 2 nuns'); assert.equal(await p.page.locator('.vt-got button').count(), 2); await p.press('drop11'); await p.is('Buy 1 nun'); assert.match(await p.txt('.vt-end'), /You get #22/); await p.press('drop22'); await p.is('Pick a nun'); assert.equal(p.sent.length, 0); await p.close();
     const thin = { ...deep(base.pool), address: V.VAULTS.habit.pool, r0: (9n * E) / 10n, r1: 100n * E, supply: base.pool.supply / 60n }, d = makeChain({ pools: [thin] }), q = await open(d, { connected: false, plain: true }); await inMode(q, 'token'); await pressed(q, 'mode-buy'); await q.press('what-nft'); await q.is('The pool holds less than a whole nun right now.'); assert.equal(await q.txt('#vt-go'), 'Connect a wallet');
-    await q.connect(); await q.is('Buy vHABIT instead'); await q.pick(33); await q.is('Buy vHABIT instead'); await q.go(); await inMode(q, 'token'); await pressed(q, 'mode-buy'); await q.is('Buy vHABIT'); assert.equal(q.sent.length, 0);
+    await q.connect(); await q.is('Buy vHABIT instead'); await q.pick(33); await q.is('Buy vHABIT instead'); await q.go(); await inMode(q, 'token'); await pressed(q, 'mode-buy'); await q.is('Enter an amount', '#vt-go'); assert.equal(q.sent.length, 0);
     await q.press('mode-sell'); await q.press('what-nft'); await q.pick(101); await q.is('Put it in for vHABIT, and sell when the pool is bigger.'); assert.equal(await q.txt('#vt-go'), 'Take vHABIT instead'); await q.go(); await inMode(q, 'nft'); await pressed(q, 'mode-sell', 'get-token'); await q.is('Put in 1 nun'); assert.equal(q.sent.length, 0);
     d.bal[lower(VAULT)] = 2n * E; const r = await open(d); await r.is('Pick a nun', '#vt-go'); assert.equal(await r.txt('#vt-go'), 'Pick a nun', 'enough of one’s own needs no pool'); await r.close(); await q.close();
   },
@@ -219,7 +228,7 @@ const checks = {
     await p.press('mode-pool'); await p.page.waitForTimeout(300); await pressed(p, 'mode-pool'); await p.page.waitForTimeout(3500); await pressed(p, 'mode-pool'); await p.close();
   },
   async 'at any width nothing runs off the page, or out of its own box in the strip'() {
-    const c = makeChain({ count: 5n, supply: (5n * 928256n * E) / 1000000n }), p = await open(c, { connected: false }); await p.is('0.9282 vHABIT', '.vt-steps'); for (const width of [320, 340, 360, 390, 640, 700, 760, 850, 880, 900, 940, 1100, 1280]) { await p.page.setViewportSize({ width, height: 900 }); await p.page.waitForTimeout(80); for (const m of ['buy', 'sell', 'pool']) { await p.press('mode-' + m);
+    const c = makeChain({ count: 5n, supply: (5n * 928256n * E) / 1000000n }), p = await open(c, { connected: false }); await p.is('Buy or sell', '.vt-steps'); for (const width of [320, 340, 360, 390, 640, 700, 760, 850, 880, 900, 940, 1100, 1280]) { await p.page.setViewportSize({ width, height: 900 }); await p.page.waitForTimeout(80); for (const m of ['do-trade', 'mode-sell', 'do-earn', 'do-in', 'do-out']) { await p.press(m);
       const over = await p.page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth, ...[...document.querySelectorAll('.vt-steps button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector('.vt-w')); return Math.ceil(r.getBoundingClientRect().right - b.getBoundingClientRect().right + 4); })]); assert.ok(over.every((x) => x <= 0), `${width} ${m}: ${over}`); } } await p.close();
   },
   async 'a link opens the pool form filled in: nuns with their TAC once the wallet is read, or one amount alone; it sends nothing itself, and a press is not overruled'() {
@@ -242,11 +251,17 @@ const checks = {
   },
   async 'it opens on buying the token: an amount first, the usual sizes a press away, whole NFTs one press further'() {
     const c = makeChain(), p = await open(c, { plain: true });
-    assert.equal(await p.txt('#vt-go'), 'Enter an amount'); assert.equal(await p.off(), true); assert.equal(await p.page.locator('.vt-end .hint').count(), 0); assert.doesNotMatch(await p.txt('#vt-mode-sell'), /a nun/);
-    await p.press('size-0_05'); await pressed(p, 'size-0_05'); assert.equal(await p.page.inputValue('#vt-amount'), '0.05'); await p.is('You get', '.vt-out'); assert.match(await p.txt('.vt-out'), /You get about [\d.]+ vHABIT vHABIT is a share of the nuns in this vault\. [\d.]+ vHABIT gets you any one of them\./); assert.match(await p.txt('.vt-end'), /At least [\d.]+ vHABIT/); assert.equal(await p.txt('#vt-go'), 'Buy vHABIT');
+    assert.equal(await p.txt('#vt-go'), 'Enter an amount'); assert.equal(await p.off(), true); assert.match(await p.txt('.vt-out'), /^vHABIT is a share of the nuns in this vault\. [\d.]+ vHABIT gets you any one of them\.$/); assert.equal(await p.page.locator('.vt-end .hint').count(), 0); assert.doesNotMatch(await p.txt('#vt-mode-sell'), /a nun/);
+    await p.press('size-0_05'); await pressed(p, 'size-0_05'); assert.equal(await p.page.inputValue('#vt-amount'), '0.05'); await p.is('You get', '.vt-out'); assert.match(await p.txt('.vt-out'), /^You get about [\d.]+ vHABIT$/); assert.equal(await p.page.locator('#vt-slip').count(), 0); await p.press('more'); await p.is('Slippage allowed'); assert.match(await p.txt('.vt-end'), /Fees and price move [\d.]+% At least [\d.]+ vHABIT/); assert.equal(await p.txt('#vt-go'), 'Buy vHABIT');
     await p.press('pay-tac'); await p.is('500', '.vt-sizes');
-    await p.press('what-nft'); await p.is('Just buy vHABIT'); await p.is('Pick the nun you want from the pictures.', '.vt-top'); await p.is('a nun', '#vt-mode-sell'); await p.press('what-token');
+    await p.press('what-nft'); await inMode(p, 'nft'); assert.equal(await p.page.locator('#vt-mode-buy').count(), 0, 'one menu, not two'); await p.is('Pick the nun you want from the pictures.', '.vt-top'); await p.is('a nun', '#vt-mode-sell'); await p.press('what-token');
     await p.page.click('#vt-do-earn'); await p.is('Add with'); await pressed(p, 'add-eth'); assert.equal(await p.sent.length, 0); await p.close();
+  },
+  async 'the token and a nun sell for ETH: one approval and one call, the ETH and its floor as the page said, and one signature in place of the approval'() {
+    const c = makeChain(); c.bal[lower(VAULT)] = 2n * E; const p = await open(c, { plain: true }); await p.page.click('#vt-mode-sell'); await pressed(p, 'mode-sell', 'get-eth'); await p.type('amount', '0.5'); const plan = V.planSellShares(c.S(), c.me(), { amount: E / 2n, pay: 'eth', slip: 10 });
+    await p.is(`${V.text(plan.eth, plan.eth >= E ? 4 : 5)} ETH`, '.vt-out'); await p.press('more'); await p.is('At least'); assert.match(await p.txt('.vt-end'), /And back to you about [\d.]+ TAC/); await p.go(); assert.match(await p.note(), /Sold for about [\d.]+ ETH/); sentIs(p.sent, plan, null); assert.equal(lower(p.sent[1].to), lower(V.ZROUTER)); await p.close();
+    const d = makeChain(); d.bal[lower(VAULT)] = 2n * E; const q = await open(d, { plain: true, signs: 'yes' }); await q.page.click('#vt-mode-sell'); await q.type('amount', '0.5'); await q.is('You get', '.vt-out'); await q.go(); await q.note(); assert.equal(q.sent.length, 1); assert.equal(sel(q.sent[0].data), '0xac9650d8'); assert.ok(q.sent[0].data.includes('7ac2ff7b')); await q.close();
+    const e = makeChain(), r = await open(e); await r.press('do-in'); await r.press('get-eth'); await r.pick(101); await r.is('Sell 1 nun'); const put = V.planPut(e.S(), e.me(), { ids: [101n], sell: true, pay: 'eth', slip: 10 }); assert.ok((await r.txt('.vt-end')).includes(`${V.text(put.eth, put.eth >= E ? 4 : 5)} ETH`)); await r.go(); assert.match(await r.note(), /Sold for about [\d.]+ ETH/); assert.equal(r.sent.length, put.calls.length); await r.close();
   },
   async 'the token alone can be added, and the choice is there for a wallet that holds none'() {
     const c = makeChain(); c.bal[lower(VAULT)] = 0n; const p = await open(c); await p.press('mode-pool'); await pressed(p, 'add-eth'); await p.press('add-token'); await p.is('This wallet holds no vHABIT.'); await p.press('getsome'); await p.is('You pay'); await p.is('Enter an amount', '#vt-go'); assert.equal(p.sent.length, 0); await p.close();

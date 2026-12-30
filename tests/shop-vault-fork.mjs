@@ -29,10 +29,19 @@ async function state() {
 }
 async function wallet(a, S = null) {
   const p = (S || await state()).pool?.address || V.ETH, o = (await many([{ to: VAULT, data: V.balanceData(a) }, { to: V.TAC, data: V.balanceData(a) }, { to: MULTICALL3, data: V.ethBalanceData(a) }, { to: p, data: V.balanceData(a) }, { to: NFT, data: V.balanceData(a) }, { to: VAULT, data: V.allowanceData(a, V.SEEDER) }, { to: VAULT, data: V.allowanceData(a, p) },
-    { to: V.TAC, data: V.allowanceData(a, V.SEEDER) }, { to: p, data: V.allowanceData(a, V.SEEDER) }, { to: NFT, data: V.allowedAllData(a, VAULT) }, { to: NFT, data: V.allowedAllData(a, V.SEEDER) }])).map((x) => V.num(x) ?? 0n);
-  return { address: a, shares: o[0], tac: o[1], eth: o[2], lp: o[3], nuns: o[4], allow: { sharesSeeder: o[5], sharesPool: o[6], tacSeeder: o[7], lpSeeder: o[8] }, nfts: { vault: o[9] === 1n, seeder: o[10] === 1n } };
+    { to: V.TAC, data: V.allowanceData(a, V.SEEDER) }, { to: p, data: V.allowanceData(a, V.SEEDER) }, { to: NFT, data: V.allowedAllData(a, VAULT) }, { to: NFT, data: V.allowedAllData(a, V.SEEDER) }, { to: VAULT, data: V.allowanceData(a, V.ZROUTER) }])).map((x) => V.num(x) ?? 0n);
+  return { address: a, shares: o[0], tac: o[1], eth: o[2], lp: o[3], nuns: o[4], allow: { sharesSeeder: o[5], sharesPool: o[6], tacSeeder: o[7], lpSeeder: o[8], sharesRouter: o[11] }, nfts: { vault: o[9] === 1n, seeder: o[10] === 1n } };
 }
 
+// the cards choose the task, and Buy or Sell is asked only for the token: the way to what a journey wants, from wherever the page is
+async function ways(page, id) {
+  const on = (await page.locator('.vt-steps [aria-current="true"]').getAttribute('id').catch(() => '')) || '', sells = on === 'vt-do-in' || await page.locator('#vt-mode-sell[aria-pressed="true"]').count() > 0, sell = await page.locator('#vt-do-earn').count() ? ['do-in', 'get-tac'] : ['do-in'];
+  if (id === 'mode-pool') return [await page.locator('#vt-do-earn').count() ? 'do-earn' : 'do-trade'];
+  if (id === 'what-nft') return sells ? sell : ['do-out'];
+  if (id === 'what-token') return sells ? ['do-trade', 'mode-sell', 'get-tac'] : ['do-trade'];
+  if (on === 'vt-do-trade') return [id];
+  return id === 'mode-sell' ? sell : id === 'mode-buy' ? ['do-out'] : [id];
+}
 // The page, its every question answered by the fork (a shelf with nothing on it: old logs are not asked for), and a wallet that sends on it. `batch`: one that sends several calls together.
 async function open(a, { batch = false, width = 1280 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errors = [], sent = [], asking = new Map(), W = { refuse: null, before: null, batch: null };
@@ -67,12 +76,12 @@ async function open(a, { batch = false, width = 1280 } = {}) {
   });
   await page.goto('http://localhost/shop/#habit/vault', { waitUntil: 'domcontentloaded' });
   const txt = async (s) => (await page.evaluate((x) => document.querySelector(x)?.innerText || '', s)).replace(/\s+/g, ' ').trim(), settle = () => page.waitForTimeout(120);
-  const click = async (s) => { await page.click(s); await settle(); }, press = (...l) => l.reduce((p, x) => p.then(() => click(`#vt-${x}`)), Promise.resolve()), type = async (k, v) => { await page.fill(`#vt-${k}`, v); if (k === 'count') await page.press('#vt-count', 'Enter'); await settle(); };
+  const click = async (s) => { await page.click(s); await settle(); }, press = async (...l) => { for (const x of l) for (const y of await ways(page, x)) await click(`#vt-${y}`); }, type = async (k, v) => { await page.fill(`#vt-${k}`, v); if (k === 'count') await page.press('#vt-count', 'Enter'); await settle(); };
   // a fork fetches what it has not seen from a public node, slot by slot, so a wait here is long; one that runs out says what the page was showing, and which question was still open
   const until = (f, what) => page.waitForFunction(f, null, { polling: 80, timeout: 60000 }).catch(async (e) => { throw new Error(`${what}: ${String(e.message).split('\n')[0]} The page says "${await txt('#cnote')}", its button "${await txt('#vt-go')}"; ${sent.length} sent; open: ${[...asking.values()].map((x) => `${x.what} ${((Date.now() - x.at) / 1000).toFixed(0)}s`).join(', ') || 'nothing'}`); });
   // the button pressed (and a loss it asks about, accepted), and what the page says when it is over
   const go = async () => { if (await page.locator('#vt-ok').count() && !await page.isChecked('#vt-ok')) await click('#vt-ok'); await page.click('#vt-go'); await until(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking)/.test(n); }, 'pressed'); await page.waitForTimeout(400); return txt('#cnote'); };
-  await page.waitForSelector('.vt .seg'); await page.click('#vt-go'); const pick = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([pick.waitFor().then(() => pick.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'))]).catch(() => {});
+  await page.waitForSelector('.vt-steps button'); if (await page.locator('#vt-mode-buy').count()) await click('#vt-do-out'); await page.click('#vt-go'); const pick = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([pick.waitFor().then(() => pick.click()), page.waitForFunction(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'))]).catch(() => {});
   await until(() => !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), 'connecting');
   return { page, sent, W, txt, click, press, type, go, pick: (n) => click(`[data-vt-id="${n}"]`), sum: () => txt('.vt-end'), close: async () => { ok('no page errors', !errors.length, errors.join(' ')); await ctx.close(); } };
 }
@@ -86,7 +95,7 @@ async function scene(a, { nuns = 12, give = 5, tacs = 0n, eths = 1 } = {}) {
 const journeys = {
   // the founder: one nun in for the token, then the pool, at the price named
   async open() {
-    for (const x of [FOUNDER, OPS]) await eth(x, 9); await tac(FOUNDER, 9000n * E); const b = await wallet(FOUNDER), p = await open(FOUNDER); ok('an empty vault opens on Sell', await p.page.getAttribute('#vt-mode-sell', 'aria-pressed') === 'true');
+    for (const x of [FOUNDER, OPS]) await eth(x, 9); await tac(FOUNDER, 9000n * E); const b = await wallet(FOUNDER), p = await open(FOUNDER); ok('an empty vault opens on Sell', await p.page.getAttribute('#vt-do-in', 'aria-current') === 'true');
     await p.click('[data-vt-step="1"]'); let said = await p.go(), a = await wallet(FOUNDER); ok('one in for one vHABIT', a.shares === E && a.nuns === b.nuns - 1n, said);
     await p.press('mode-pool'); await p.type('count', '100'); await p.type('price', '96.5'); const words = await p.sum(); said = await p.go(); const S = await state(); a = await wallet(FOUNDER); ok('a hundred nuns and 9,650 TAC open it at 96.5', /9,650 TAC/.test(words) && near(V.priceOf(S.pool), (965n * E) / 10n) && near(b.tac - a.tac, 9650n * E) && S.vault.held === 101n && a.lp > 0n, said); await p.close();
   },
@@ -101,7 +110,9 @@ const journeys = {
     const B = who(0xb2), { mine } = await scene(B), p = await open(B, { width: 390 }); await p.press('mode-sell'); await p.pick(mine[0]); let S = await state(), b = await wallet(B, S); const plan = V.planPut(S, b, { ids: [mine[0]], sell: true }); let said = await p.go(), a = await wallet(B); ok('a nun sold for exactly what it said', a.tac === plan.tac && a.nuns === 4n && a.shares === 0n && p.sent.length === 4, said);
     await p.press('get-token'); await p.click('[data-vt-step="1"]'); said = await p.go(); b = await wallet(B); ok('one put in, for the token', b.shares > 0n && p.sent.length === 5, said);
     await p.press('what-token'); await p.type('amount', '0.5'); said = await p.go(); a = await wallet(B); ok('half of it sold', b.shares - a.shares === E / 2n && a.tac > b.tac, said); await p.click('#vt-all-amount'); ok('all of it is every unit', V.text(a.shares, 18).replace(/,/g, '') === await p.page.inputValue('#vt-amount'));
-    await p.press('what-nft', 'get-tac'); await p.click('[data-vt-step="1"]'); p.W.refuse = (t) => t.data.startsWith('0xa6220b66'); said = await p.go(); b = await wallet(B); ok('a sale declined after the nun went in is said', /went in, but the sale did not/.test(said) && b.nuns === a.nuns - 1n && b.shares > a.shares, said); p.W.refuse = null; said = await p.go(); a = await wallet(B); ok('and sells next', a.tac > b.tac && a.shares < b.shares, said); await p.close();
+    await p.press('what-nft', 'get-tac'); await p.click('[data-vt-step="1"]'); p.W.refuse = (t) => t.data.startsWith('0xa6220b66'); said = await p.go(); b = await wallet(B); ok('a sale declined after the nun went in is said', /went in, but the sale did not/.test(said) && b.nuns === a.nuns - 1n && b.shares > a.shares, said); p.W.refuse = null; said = await p.go(); a = await wallet(B); ok('and sells next', a.tac > b.tac && a.shares < b.shares, said);
+    await p.press('do-in', 'get-token'); await p.click('[data-vt-step="1"]'); await p.go(); await p.click('#vt-do-trade'); await p.click('#vt-mode-sell'); await p.click('#vt-get-eth'); await p.type('amount', '0.4'); S = await state(); b = await wallet(B, S); const was = p.sent.length, q = V.planSellShares(S, b, { amount: (4n * E) / 10n, pay: 'eth' }); said = await p.go(); a = await wallet(B);
+    ok('vHABIT sold for ETH: one approval, one call', p.sent.length === was + 2 && b.shares - a.shares === (4n * E) / 10n && a.eth > b.eth && /Sold for about [\d.]+ ETH/.test(said), said); ok('the TAC over is exactly what it said, and the ETH too but for the gas', a.tac - b.tac === q.tac && b.eth + q.eth - a.eth < E / 100n && b.eth + q.eth > a.eth, `${V.text(q.eth, 5)} ETH, ${V.text(q.tac)} TAC`); await p.close();
   },
   async pool() {
     const C = who(0xc3); await scene(C, { give: 8, tacs: 3000n * E, eths: 2 }); const p = await open(C); await p.press('mode-pool', 'add-nft'); await p.type('count', '4'); await p.click('#vt-beside'); let S = await state(), b = await wallet(C, S), said = await p.go(), a = await wallet(C), S2 = await state(); ok('four nuns and their TAC, the price as it was', a.nuns === 4n && a.lp > 0n && near(V.priceOf(S2.pool), V.priceOf(S.pool)) && near(b.tac - a.tac, 386n * E), said);
