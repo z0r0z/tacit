@@ -42,7 +42,7 @@ export function makeHops(env) {
   function load() {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
-      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a58fbaac'),
+      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=a4f72a16'),
       import('/starfish/wallet/starfish-v2.js?cb=43dc2af1'), import('/starfish/wallet/swap.js?cb=5c607ed9'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
@@ -229,7 +229,7 @@ export function makeHops(env) {
                 else if (code.codeNote) held = 'The address has code on it. Check it and send it yourself.';
                 return !held;
               }
-              return env.askYes([`Send ${fig(value)} ${SYM[r.from]} on, received as ${r.out.symbol}`, `Token contract: ${r.out.token}`, `Paid to ${r.to}.`, `At least ${amount(info.swap.floor, r.out.decimals)} ${r.out.symbol}; ${r.from === 2 ? 'the TAC pool and Uniswap quote' : 'Uniswap quotes'} ${amount(info.swap.quoted, r.out.decimals)} now.`, '',
+              return env.askYes([`Send ${fig(value)} ${SYM[r.from]} on, received as ${r.out.symbol}`, `Token contract: ${r.out.token}`, `Paid to ${r.to}.`, `At least ${amount(info.swap.floor, r.out.decimals)} ${r.out.symbol}; ${r.from === 2 || r.out.token.toLowerCase() === '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' ? 'the TAC pool and Uniswap quote' : 'Uniswap quotes'} ${amount(info.swap.quoted, r.out.decimals)} now.`, '',
                 'The relay runs the swap once the block has landed. If it has not run in 2 hours, your coin goes to that address instead.', 'This swap is public on Ethereum.', ...(code.codeNote ? ['', code.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Send' });
             },
             // (called just before the spend is posted: from here the row follows the relay, and is never sent a second time by itself)
