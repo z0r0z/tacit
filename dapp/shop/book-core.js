@@ -35,6 +35,15 @@ export function spreadOf(ask, bid) {
 // an offer under half the cheapest listing is one no holder should be steered to; and how far under it is, in words
 export const isLow = (pays, floor) => floor != null && floor > 0n && pays * 2n < floor;
 export const underText = (pays, floor) => { const t = pctOver(pays, floor); return !t ? 'at the floor' : `${t.replace(/^[-+]/, '')} ${t.startsWith('-') ? 'under' : 'over'} the floor`; };
+// What any one of a collection can be had for right now, in the currency asked for: its cheapest listing in that currency, its cheapest in the other, or the vault (priced in TAC),
+// whichever is least. An offer for any card is measured against this: one above it would be filled at once with an NFT bought for less. `rate`: ETH for one TAC, null while unknown.
+export function cheapestWay({ tac = null, eth = null, vault = null, cur = 'tac', rate = null }) {
+  const own = cur === 'eth' ? eth : tac, other = cur === 'eth' ? tac : eth, e9 = 10n ** 9n, r = rate > 0 ? BigInt(Math.round(rate * 1e18)) : 0n;
+  const over = (v) => (v == null || r === 0n ? null : cur === 'eth' ? (v * r) / (e9 * e9) : (v * e9 * e9) / r);
+  let best = own == null ? null : { price: own, by: 'floor' };
+  for (const [v, by] of [[over(other), 'other'], [cur === 'eth' ? over(vault) : vault, 'vault']]) if (v != null && v > 0n && (!best || v < best.price)) best = { price: v, by };
+  return best;
+}
 // a price against another, in whole percent (one decimal under ten): '+12%', '-4.5%', or '' when they are the same or there is nothing to compare with
 export function pctOver(price, ref) {
   if (price == null || ref == null || ref <= 0n) return '';

@@ -4,7 +4,7 @@
 import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=ee9ed34e';
 import { floorBest } from '/shop/offers.js?cb=d2487613';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=2a56c2c6';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=1a90c2a7';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================

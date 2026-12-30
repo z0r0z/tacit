@@ -96,6 +96,10 @@ try {
   ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell an NFT" button is beside the views, so selling is found without scrolling');
   // the other currency has a book of its own
   if (await page.locator('.bk [data-bk-cur="eth"]').count()) { await page.click('.bk [data-bk-cur="eth"]'); ok(/0\.005/.test(await page.locator('.bk-r.bid').first().innerText()), 'the ETH book shows the ETH offer'); await page.click('.bk [data-bk-cur="tac"]'); }
+  // a link or Back to another collection while an offer is being typed: the new collection's book, and no form left over from the old one
+  { const at = await page.evaluate(() => location.hash); await page.click('.bk [data-offer-open]'); await page.focus('#offerform [name="oprice"]'); await page.keyboard.type('5'); await page.evaluate(() => { location.hash = '#habit/book'; });
+    ok(await page.waitForFunction(() => /^Bad Habits/.test(document.querySelector('.bk h3')?.textContent || ''), null, { timeout: 8000 }).then(() => true, () => false) && await page.locator('#offerform').count() === 0, 'a link pressed while typing an offer shows the other collection, without the old form');
+    await page.evaluate((h) => { location.hash = h; }, at); await page.waitForFunction(() => /Zombi/.test(document.querySelector('.bk h3')?.textContent || ''), null, { timeout: 8000 }).catch(() => {}); }
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/offers-book.png`, fullPage: true });
   await page.click('.panes [data-pane="items"]');
   await page.click('.kcs [data-kind="all"]');

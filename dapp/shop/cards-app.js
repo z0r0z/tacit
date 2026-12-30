@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=f2b75fd1';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=2a56c2c6';
+import { mountMarket } from '/shop/market.js?cb=04b8fb6e';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=1a90c2a7';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -74,7 +74,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // (#zombi/884), so any of them can be linked to and the Back button closes a card (shop/book-core.js routeOf and hashOf). #zombi/all is every card of a collection.
   const KIND_KEYS = KINDS.map(([k]) => k), here = () => location.pathname + location.search;
   const tabOfHash = () => (/^#(addresses|vanity|address)$/i.test(location.hash) ? 'addresses' : 'cards');
-  function show(tab, push = true) {
+  function show(tab, push = true, force = false) {
     C.tab = tab === 'cards' ? 'cards' : 'addresses';
     addresses.hidden = C.tab !== 'addresses';
     cardsEl.hidden = C.tab !== 'cards';
@@ -85,16 +85,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (push) history.replaceState(null, '', C.tab === 'cards' ? here() + hashOf(C) : '#addresses');
     if (C.tab !== 'cards' && C.view) { C.view = null; C.pick = null; renderModal(); }
     document.dispatchEvent(new CustomEvent('shop-tab', { detail: C.tab }));   // the Addresses tab's shelf is read only once it is shown (shop/app.js)
-    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readEarn(); readRanks(); readBids(); readColSales(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
+    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readEarn(); readRanks(); readBids(); readColSales(); render(force); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
   }
   // what the address asks for, at the first look and when Back or Forward is pressed
   function route() {
     const tab = tabOfHash();
     if (tab !== 'cards') { show(tab, false); return; }
-    const r = routeOf(location.hash, KIND_KEYS), col = r.id !== null ? colOfKind(r.kind) : null;
+    const r = routeOf(location.hash, KIND_KEYS), col = r.id !== null ? colOfKind(r.kind) : null, was = `${C.kind}/${C.pane}`;
     if (r.id === null && C.view && !C.busy) { C.view = null; C.pick = null; }
-    if (!C.view || col) { if (r.id === null) C.wantWhole = r.whole; const whole = C.wantWhole && canWhole(r.kind); if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); } if (r.kind !== C.kind || r.pane !== C.pane || whole !== C.whole) C.room = STEP; C.kind = r.kind; C.pane = r.pane; C.whole = whole; C.ask = r.ask || null; }
-    show('cards', false);
+    if (!C.view || col) { if (r.id === null) C.wantWhole = r.whole; const whole = C.wantWhole && canWhole(r.kind); if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); C.sellTo = null; if (C.offer?.where === 'shelf' && !C.busy) C.offer = null; } if (r.kind !== C.kind || r.pane !== C.pane || whole !== C.whole) C.room = STEP; C.kind = r.kind; C.pane = r.pane; C.whole = whole; C.ask = r.ask || null; }
+    show('cards', false, was !== `${C.kind}/${C.pane}`);       // (another view is drawn at once, though a field of the one left still has the keyboard)
     if (C.pane === 'book' && C.kind !== 'all') book();
     if (col) openAny(col.address, r.id, 'keep');
   }
@@ -282,7 +282,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // over the tiles, one line: the best offer standing for any card of the collection (or of each that has one), and the way to its order book; with neither, what just sold
   const FLOOR_OF = { zombi: 'zombi', zorgified: 'zombi' };
   // an offer for any card at under half the cheapest listing: it stays in the order book, and nothing on the page pushes a holder towards it
-  const lowOffer = (o) => { const f = o.anyId ? floorIn(o.collection, o.eth ? 'eth' : 'tac') : null; return f !== null && isLow(o.pays, f); };
+  const lowOffer = (o) => { const f = o.anyId ? floorIn(o.collection, o.eth ? 'eth' : 'tac') : null; return f !== null && isLow(o.pays, anyFor(o.collection, o.eth ? 'eth' : 'tac').price); };
   function floorLine() {
     const best = C.bids ? floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere }) : {}, one = C.kind === 'all' ? null : colOfKind(C.kind);
     const rows = (one ? [one] : COLLECTIONS.concat(WIDE)).map((col) => { const f = best[lcAddr(col.address)], o = f && [f.tac, f.eth].find((x) => x && !lowOffer(x)); return o ? { col, o } : null; }).filter(Boolean).slice(0, 3);
@@ -329,13 +329,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // the cheapest listing of a collection in one currency
   const floorIn = (collection, cur) => { let f = null; for (const x of C.list) { const p = sameAddress(x.listing.collection, collection) ? askIn(x, cur) : null; if (p !== null && (f === null || p < f)) f = p; } return f; };
   const fillText = (wei) => amountText(wei, 8).replace(/,/g, '');
+  const anyFor = (c, cur) => { const k = COLLECTIONS.concat(WIDE).find((x) => sameAddress(x.address, c))?.key; if (VAULT_KINDS.includes(k)) readPrices(); return cheapestWay({ tac: floorIn(c, 'tac'), eth: floorIn(c, 'eth'), vault: C.vaults?.[k]?.buy ?? null, cur, rate: tacUsd() && ethUsd() ? tacUsd() / ethUsd() : null }); };
+  const REF_WORD = { floor: 'Floor', vault: 'The vault sells one for', other: 'Cheapest now, about' };
   // what an offer is measured against: the card's own price when it is for this card and it has one, otherwise the collection's floor
   function offerRef() {
     const O = C.offer; if (!O) return null;
     const a = O.tokenId !== null ? askingOf(O.collection, O.tokenId) : null, p = a ? (O.cur === 'eth' ? a.priceEth : a.priceTac) : 0n;
     if (p > 0n) return { price: p, card: true };
-    const f = floorIn(O.collection, O.cur);
-    return f ? { price: f, card: false } : null;
+    const f = anyFor(O.collection, O.cur);
+    return f ? { price: f.price, card: false, by: f.by } : null;
   }
   const shareOfPrice = (price, pc) => { const v = (price * BigInt(pc)) / 100n; return v - (v % 10n ** 10n); };
   function offerForm() {
@@ -344,16 +346,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const target = O.cardToken !== null ? `<div class="fld"><p class="sf-label">Offer for</p>${seg('otarget', 'What the offer is for', [['card', 'This card', O.tokenId !== null], ['floor', `Any ${esc(colOf(O.collection))} card`, O.tokenId === null]])}</div>` : '';
     const chips = (attr, list, label) => (ref ? `<div class="kcs guidefill" role="group" aria-label="${label}">${list.map(([pc, t]) => `<button class="kc" type="button" ${attr}="${pc}">${t} <small>${esc(amountSafe(shareOfPrice(ref.price, pc), eth ? 5 : 2))}</small></button>`).join('')}</div>` : '');
     const field = (name, label, value) => `<label class="pricein"><span class="pfx">${mark}</span><input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${esc(value)}"><span class="sfx">${sym}</span></label>`;
-    const goal = ref?.card ? 'its price' : 'the floor';
+    const goal = ref?.card ? 'its price' : ref?.by === 'vault' ? 'the vault’s price' : ref?.by === 'other' ? 'the cheapest one' : 'the floor';
     return `<form class="sellform offerform" id="offerform" novalidate>
       <h3>${O.tokenId === null ? `Offer for any ${esc(colOf(O.collection))} card` : 'Make an offer'}</h3>
       ${target}
       <div class="fld2"><div class="fld"><p class="sf-label">Pay with</p>${seg('ocur', 'Pay with', [['tac', `${TAC_MARK}TAC`, !eth], ['eth', `${ETH_MARK}ETH`, eth]])}</div>
         <div class="fld"><p class="sf-label">Price</p>${seg('okind', 'Fixed or rising', [['fixed', 'Fixed', !O.up], ['rising', '▲ Rising', O.up]])}</div></div>
-      <div class="fld"><p class="sf-label">${O.up ? 'Starts at' : 'Your price'}${ref ? `<small>${ref.card ? 'Listed at' : 'Floor'} ${esc(amountSafe(ref.price, eth ? 5 : 2))} ${sym}</small>` : ''}</p>
+      <div class="fld"><p class="sf-label">${O.up ? 'Starts at' : 'Your price'}${ref ? `<small>${ref.card ? 'Listed at' : REF_WORD[ref.by]} ${esc(amountSafe(ref.price, eth ? 5 : 2))} ${sym}</small>` : ''}</p>
         ${field('oprice', O.up ? 'Starting price' : 'Your price', O.price)}
         ${chips('data-ofill', O.up ? [[60, '60%'], [70, '70%'], [80, '80%']] : [[70, '70%'], [80, '80%'], [90, '90%']], `A share of ${goal}`)}</div>
-      ${O.up ? `<div class="fld"><p class="sf-label">Climbs to at most</p>${field('oup', 'The most it climbs to', O.climb)}${chips('data-oufill', [[90, '90%'], [95, '95%'], [100, ref?.card ? 'Its price' : 'The floor']], `A share of ${goal}`)}</div>` : ''}
+      ${O.up ? `<div class="fld"><p class="sf-label">Climbs to at most</p>${field('oup', 'The most it climbs to', O.climb)}${chips('data-oufill', [[90, '90%'], [95, '95%'], [100, `${goal[0].toUpperCase()}${goal.slice(1)}`]], `A share of ${goal}`)}</div>` : ''}
       <label class="to"><span class="sf-label">${O.up ? 'Climbs over' : 'Stands for'}</span><span class="sel"><select name="odays">${OFFER_LASTS.map(([d, t]) => `<option value="${d}" ${Number(O.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
       <div class="ofprev" id="ofprev" aria-live="polite"></div>
       <p class="hint" id="ohint">${offerHintText()}</p>
@@ -366,7 +368,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const el = $('#ofprev'), O = C.offer;
     if (!el || !O || !BK) return;
     const sp = parsePrice(O.price), ep = O.up ? parsePrice(O.climb) : sp, ref = offerRef();
-    el.innerHTML = sp && ep ? BK.preview({ offers: O.tokenId === null ? floorOffersOf(O.collection) : offersOfCard(O.collection, O.tokenId), ask: ref?.price ?? null, cur: O.cur, start: sp, end: ep, seconds: Number(O.days) * 86400, forCard: !!ref?.card }) : '';
+    el.innerHTML = sp && ep ? BK.preview({ offers: O.tokenId === null ? floorOffersOf(O.collection) : offersOfCard(O.collection, O.tokenId), ask: ref?.price ?? null, cur: O.cur, start: sp, end: ep, seconds: Number(O.days) * 86400, forCard: !!ref?.card, by: ref?.by }) : '';
   }
   // one confirmation where the wallet sends calls together, one after another otherwise: the calls are { to, data, value, what }, and sent one by one also { check, done }: `check` is run
   // before the wallet is asked for that call (it throws what to say instead), `done` once it is confirmed
@@ -1173,7 +1175,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=43f95b16').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=97fda377').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1197,7 +1199,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const after = cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '';
     const pooled = VAULT_KINDS.includes(C.kind), v = pooled ? C.vaults?.[C.kind] : null; if (pooled) readPrices();
     const inVault = v && v.price !== null && cur === 'tac' ? { kind: C.kind, price: v.price, buy: v.buy, sell: v.sell } : null;
-    if (put(el, BK.html({ vault: inVault, name: C.kind === 'zorgified' ? 'Zorgified Zombi' : col.name, list, offers, cur, near: C.bookNear, can, holds, solo, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
+    if (put(el, BK.html({ vault: inVault, any: anyFor(col.address, cur)?.price ?? null, name: C.kind === 'zorgified' ? 'Zorgified Zombi' : col.name, list, offers, cur, near: C.bookNear, can, holds, solo, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
   }
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──

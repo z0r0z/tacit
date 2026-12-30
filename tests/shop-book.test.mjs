@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, isLow, underText, SORTS, wholeRows, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
+import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, cheapestWay, isLow, underText, SORTS, wholeRows, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
 import { floorOffers, priceAt } from '../dapp/shop/offers.js';
 
 const E = 10n ** 18n, T = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n, NOW = 1_800_000_000;
@@ -153,6 +153,14 @@ test('the floor offers of one collection: live, for any card of it, in TAC or ET
 test('the mix: one of each collection in turn, each from its cheapest up, the fullest first, none lost and the list untouched', () => {
   const l = ['a1', 'b1', 'a2', 'a3', 'c1', 'b2'], got = sortBy(l, 'mix', { kind: (x) => x[0] });
   assert.deepEqual(got, ['a1', 'b1', 'c1', 'a2', 'b2', 'a3']); assert.deepEqual(l, ['a1', 'b1', 'a2', 'a3', 'c1', 'b2']); assert.deepEqual(sortBy([], 'mix'), []);
+});
+
+test('an offer for any card is measured against the cheapest way to get one: a listing in either currency, or the vault', () => {
+  const E = 10n ** 18n, rate = 0.0005;
+  assert.deepEqual(cheapestWay({ tac: 65n * E, vault: 96564n * 10n ** 14n, rate }), { price: 96564n * 10n ** 14n, by: 'vault' });
+  assert.deepEqual(cheapestWay({ tac: 65n * E, eth: E / 100n, rate }), { price: 20n * E, by: 'other' }); assert.deepEqual(cheapestWay({ tac: 4n * E, eth: E / 100n, vault: 2n * E, cur: 'eth', rate }), { price: E / 1000n, by: 'vault' });
+  assert.deepEqual(cheapestWay({ tac: 5n * E, eth: E, vault: 9n * E, rate }), { price: 5n * E, by: 'floor' });
+  assert.deepEqual(cheapestWay({ tac: 5n * E, eth: 1n, vault: 4n * E }), { price: 4n * E, by: 'vault' }, 'no rate yet: only what is priced in this currency'); assert.equal(cheapestWay({}), null); assert.deepEqual(cheapestWay({ eth: E, vault: E, cur: 'eth' }), { price: E, by: 'floor' });
 });
 
 test('an offer under half the floor is a low one, and what is said of it', () => {
