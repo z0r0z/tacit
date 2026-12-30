@@ -6,7 +6,7 @@ import { makeStarfishPay } from '/shop/cards-starfish.js?cb=d7031a58';
 import { relayFetch } from '/starfish/wallet/move.js?cb=220bc3ff';
 import { swapAsk } from '/starfish/wallet/swap.js?cb=5c607ed9';
 import { apiFetch } from '/private-route.js?cb=015c5669';
-import { starCalls } from '/shop/vault-core.js?cb=4ab71553';
+import { starCalls, planStar } from '/shop/vault-core.js?cb=4ab71553';
 import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 
 export const UNIT = 10n ** 10n;                          // wei of a coin to one unit in Starfish
@@ -22,18 +22,52 @@ export async function starQuote(pay, fetch = relayFetch) {
   } catch { return null; }
 }
 /// Starfish's own fee for an exit right now, in wei of each coin, which the wallet pays from the balance on top of what leaves: { eth, tac }, null where it is
-/// not said. It moves with gas.
+/// not said. It moves with gas. `into`: the same for putting coin in, taken out of what is deposited.
 export async function starFees(read = readV2Fee) {
   // the Starfish node is asked through the private route or not at all, and no Starfish wallet need be open to ask
   (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering.')), ask: () => false });
   let q = null;
   try { q = await read(); } catch { /* not said */ }
-  const of = (asset) => { const f = q?.assets?.find((x) => Number(x.asset) === asset)?.fee; return /^\d+$/.test(String(f)) ? BigInt(f) * UNIT : null; };
-  return { eth: of(ASSET.eth), tac: of(ASSET.tac) };
+  const of = (asset, key) => { const f = q?.assets?.find((x) => Number(x.asset) === asset)?.[key]; return /^\d+$/.test(String(f)) ? BigInt(f) * UNIT : null; }, both = (key) => ({ eth: of(ASSET.eth, key), tac: of(ASSET.tac, key) });
+  return { ...both('fee'), into: both('depositFee') };
 }
 /// What leaves Starfish for plan `p`, in units: its price and the relay's fee, with a hundredth over for the pool's rate between now and the exit's block. What is
 /// over comes back: beyond what the exit is asked for, to the address named; within it, as shares.
 export const starValue = (p, bounty) => ((p.spend + bounty) * 101n / 100n + UNIT - 1n) / UNIT;
+
+/// What a hop from an ordinary wallet buys: `amount` wei leaves it for Starfish, and what is left after the fee to go in, the fee to leave and the relay's is spent on shares, half a percent held
+/// back for Starfish's rate. A plan as planStar's, with `fees` (wei, all three) beside it. What is sent is priced again by the hop itself (swap/hop.js).
+export function planHop(S, { pay, amount, slip, name, terms, fees }) {
+  if (!(amount > 0n)) return { error: 'Name an amount.' };
+  const into = fees?.into?.[pay], out = fees?.[pay];
+  if (into == null || out == null || !terms) return { error: 'Starfish’s fees could not be read just now. Try again in a minute.' };
+  const spend = ((amount - into - out) * 994n) / 1000n - terms.bounty, all = into + out + terms.bounty;
+  if (spend <= 0n) return { error: 'That is less than the fees right now. Try more.', fees: all };
+  const p = planStar(S, { what: 'token', pay, amount: spend, slip, name });
+  return p.error !== undefined ? { ...p, fees: all } : { ...p, fees: all, least: (p.least * 994n) / 1000n };
+}
+/// The last step of such a hop, for swap/hop.js: the coin leaves Starfish to buy `kind`'s shares for the address named. `state()` reads the vault and its pool as they stand.
+export function hopDesk({ kind, name, state, slip, fetch = relayFetch, now = () => Date.now() }) {
+  const payOf = (asset) => (asset === ASSET.eth ? 'eth' : 'tac'), planOf = (S, from, wei) => { const p = planStar(S, { what: 'token', pay: payOf(from), amount: wei, slip: slip(), name }); if (p.error !== undefined) throw new Error(p.error); return p; };
+  return {
+    key: `tacit-vault-hops-${kind}`, verb: `Buy ${name.symbol} and send`, said: 'the pool quotes',
+    terms: async (from) => { const t = await starQuote(payOf(from), fetch); if (!t) throw new Error('The relay is not taking buys right now. Try again in a little while. Nothing was sent.'); return t; },
+    price: async (from, wei) => {
+      const S = await state(), p = planOf(S, from, wei);
+      if (p.lost >= 0.5) throw new Error('The pool is too small for this much. Try less.');
+      return { floor: p.least, quoted: p.got, S };
+    },
+    fields: ({ from, terms, to, priced }) => {
+      const deadline = BigInt(Math.floor(now() / 1000) + DEADLINE_SECS);
+      return { bounty: terms.bounty, calls: [], outTokens: [], minOuts: [], deadline, note: 'Buy from a vault',
+        plan: async (wei) => {
+          const p = wei > terms.bounty ? planOf(priced.S, from, wei - terms.bounty) : null;
+          if (!p || p.least * 1000n < priced.floor * 990n) throw new Error('Starfish would pay out less than this buy was agreed for. Nothing was sent: try again.');
+          return { calls: starCalls(priced.S, { ...p, least: p.least > priced.floor ? p.least : priced.floor }, { wei: wei - terms.bounty, to, deadline }) };
+        } };
+    },
+  };
+}
 
 async function hand(intent, fetch) {
   let r, j;
