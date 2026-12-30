@@ -84,4 +84,16 @@ await t('no source sends the file: one error naming each; the loader tries again
   assert.equal(await load(), b, 'fetched once');
 });
 
+await t('a source that sends more than the size limit is dropped as it streams, and the next one serves', async () => {
+  const caches = makeCaches();
+  const { fetchImpl, asked } = makeFetch({ 'ipfs.filebase.io': 'ok', 'ipfs.orbitor.dev': 'ok' });
+  const big = async (url, o) => (new URL(url).host === 'ipfs.filebase.io'
+    ? new Response(new ReadableStream({ start(c) { for (let i = 0; i < 10; i++) c.enqueue(new Uint8Array(100_000)); c.close(); } }))
+    : fetchImpl(url, o));
+  const b = await fetchPinned(URL0, SHA, { fetchImpl: big, caches, maxBytes: file.length + 1000 });
+  assert.equal(createHash('sha256').update(b).digest('hex'), SHA);
+  const lie = async () => new Response(new Uint8Array(10), { headers: { 'content-length': '999999999999' } });
+  await assert.rejects(fetchPinned(URL0, SHA, { fetchImpl: lie, caches: makeCaches(), maxBytes: 1000 }), /larger than the allowed size/);
+});
+
 console.log(`pool-v2 artifacts: ${n} checks passed`);

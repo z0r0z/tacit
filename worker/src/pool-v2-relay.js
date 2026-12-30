@@ -6,27 +6,48 @@
 // writes what it has (its address, contracts, gas price and fee terms) for the API to quote from. The API holds no key.
 //
 //   GET  /pool-v2/relay/info?chain=<id>                -> the sender's terms, and whether it is ready
-//   POST /pool-v2/relay/quote  { chainId, to, asset, outs? } -> { relayer, fee, fees, until, gas }  fee in the asset's units, for a proof
-//                                                       made now with `outs` (0-2, default 2) notes out; `fees[k]` for k notes out
-//   POST /pool-v2/relay/submit { chainId, to, data }   -> { id, state }                    data: transact / run / lock / redeem / crossOut calldata
+//   POST /pool-v2/relay/quote  { chainId, to, asset, outs?, mode?, exitBytes? } -> { relayer, fee, fees, until, gas }  fee in the asset's
+//                                                       units, for a proof made now with `outs` (0-2, default 2) notes out; `fees[k]` for
+//                                                       k notes out; `mode` 'bls' (the default), 'fast', 'alone' or 'slow' (below)
+//   POST /pool-v2/relay/submit { chainId, to, data }   -> { id, state }                    data: transact / run / lock / redeemToBitcoin / redeem / crossOut calldata
 //   GET  /pool-v2/relay/status?chain=<id>&id=<id>      -> { id, state, txHash?, error? }
 //
 // A submission's id is keccak256(data): the same calldata sent twice is one job. A spend is checked before it is kept: the contract and the
-// function it calls (the pool's `transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`, the bridge gate's `crossOut`), that it pays this relayer at least
+// function it calls (the pool's `transact`, a router's `run`, the escrow's `lock`, the txBTC adapter's `redeemToBitcoin` (or the first adapter's `redeem`), the bridge gate's `crossOut`), that it pays this relayer at least
 // the fee its gas costs now, that an ETH exit goes to an account without code, and an eth_call from the relayer's address at the fees it
 // signs with (a spend that would revert is refused, not queued). Its nullifiers are held while it is open, so a second spend of the same note
 // is refused until the first is settled; a note whose spend reverted on chain is refused for HELD_S after.
 //
-// Fees. A spend's gas is priced by its shape (the contract kind, and how many notes it makes: gasOf), with a gas limit LIMIT_BPS over it.
+// Fees. A spend's gas is priced by its shape (the contract kind, how many notes it makes: gasOf, and its proof's mode: limitFor), with a
+// margin of LIMIT_BPS on what it may vary by.
 // The sender's terms carry three prices per gas from the base fee b and its tip t: the quote's, b x 1.125^3 + t (three full blocks of rise);
 // the least a fee must pay per gas of its limit when the spend is checked and sent, b x 1.125^2 + t (needPriceWei); and the most it signs
 // with, 2b + t (maxFeeWei). A spend is signed with maxFeePerGas = min(maxFeeWei, its fee in wei / its gas limit) (budgetWei), so what the
 // chain takes for it, gas used x a price at most maxFeePerGas, is never more than its fee: gas used <= gas limit. A replacement at the same
 // nonce stays within the same budget; a cancel (21,000 gas) is the one cost a fee does not pay (fulfiller/pool-v2-relay.mjs).
 //
+//
+// Proof modes (dapp/pool-v2/dualmode.js proofShape, read off the proof's bytes). 'bls': the bare 512-byte proof of a pool whose verifier is
+// the BLS verifier itself (the DEV previews): gasOf is that spend's whole-transaction gas and the limit is it x 1.2, as it always was.
+// 'fast', 'alone' and 'slow': a pool behind DualMode. 'fast' is 0x00 || the BLS proof || the garnish packet, 'slow' 0x01 || a batch branch,
+// and 'alone' 0x02 || the packet by itself, which DualMode takes only once its fastOff switch is thrown (from then on it takes no fast
+// proof). Execution is gasOf (a bound for it: measured with the BLS-only verifier, it also holds that
+// transaction's 21,000 and calldata) + VERIFY_EXTRA[mode]; the transaction pays 21,000 + max(4 x tokens + execution, 10 x tokens) (EIP-7623,
+// tokens = zero calldata bytes + 4 x the others), and its limit is 21,000 + max(4 x tokens + execution x 1.2, 10 x tokens): the margin is
+// on execution only, as the calldata's cost is exact. A quote is made before the proof exists, so it prices the most tokens the mode can
+// carry (every byte non-zero, the largest packet, two memos, the exitData length the wallet names); a submission is checked with its own.
+//
+// A quote names a mode and binds nothing: a submission carries no quote, and is priced by what its own proof bytes are (checkSubmit reads
+// the mode off them, never from the caller). So a fee quoted for one mode pays for a spend in another only when it covers that spend's own
+// gas: a fast spend under an 'alone' or a 'slow' quote's fee is refused when that fee is short for a fast one (402), and a packet sent
+// alone with a fast quote's fee is taken (it costs less: 512 bytes fewer and no BLS check; the wallet does this when the switch is thrown
+// between its quote and its proof). The relayer does not read the switch: a spend in the form the pool does not take now reverts in the
+// simulation and is refused before it is kept.
+//
 // Shared by the API and the sender, so both check a spend the same way.
 import { keccak_256, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
 import { decodeTxCall } from '../../dapp/pool-v2/abi.js';
+import { proofShape, calldataTokens, maxTokens, txGasLimit, txGasUsed, MAX_CALLDATA, TX_GAS, STANDARD_TOKEN_GAS, FLOOR_TOKEN_GAS } from '../../dapp/pool-v2/dualmode.js';
 
 export const jobKey = (chainId, id) => `pool-v2-relay:${chainId}:${id}`;
 export const jobPrefix = (chainId) => `pool-v2-relay:${chainId}:`;
@@ -51,16 +72,29 @@ export const ETH_ASSET = '274681904341910891223978597159193057223960351444196269
 /** A job record's KV options: kept JOB_TTL_S, its state and time as metadata (so the sender lists open jobs without reading every record). */
 export const jobPutOpts = (rec, nowMs = Date.now()) => ({ expiration: Math.floor(nowMs / 1e3) + JOB_TTL_S, metadata: { state: rec.state, at: rec.at } });
 export const INFO_FRESH_MS = 2 * 60e3;
-export const MAX_DATA = 16_384; // bytes of calldata: a spend with two memos and a 352-byte exitData is about 3.6 KB
+// bytes of calldata: geth's txpool limit on a whole transaction (128 KiB) less 256 bytes for the rest of its envelope. A fast spend at the
+// largest packet with two memos and no exitData is 127,428 bytes (dualmode.js txCallBytes), which leaves 3,388 for exitData; a slow or
+// BLS-only spend with two memos and a 352-byte exitData is about 3.6 KB.
+export const MAX_DATA = MAX_CALLDATA;
 
-// What each contract kind takes.
-export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: 'redeem', gate: 'crossOut' });
+// What each contract kind takes. An adapter takes `redeemToBitcoin` (TaxisV2Adapter: the txBTC exit, which burns a lock for the key the wallet
+// names) or `redeem` (TaxisAdapter, the first generation's, as on the Sepolia preview). A sender lists one adapter for its chain, and a call
+// that adapter does not have reverts in the simulation, so it is refused before it is kept.
+export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: Object.freeze(['redeemToBitcoin', 'redeem']), gate: 'crossOut' });
+/** The functions a contract of `kind` takes. */
+export const fnsOf = (kind) => [].concat(KIND_FN[kind] ?? []);
 // Gas to price a quote with, before the proof exists: each kind's spend with no notes out, and OUT_GAS more for one or two notes out (one pair
 // inserted in the tree and a memo each). A pool spend's table is set by Sepolia, whose new storage slots cost more than mainnet's today: a
 // withdrawal with change measured 1,010,779 there and a two-note send 1,125,985 (on anvil, mainnet's schedule: 2 in 0 out 0.39M, 2 in 1 out
 // 0.80M, 1 in 2 out 0.91M; a router's swap and shield 1.35M; design sections 5.3 and 12.4). A sender's `gas` ({ pool, ..., out: [0, a, b] })
 // replaces any of them for its chain.
-export const DEFAULT_GAS = Object.freeze({ pool: 550_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000, gate: 900_000 });
+// The adapter's is the txBTC exit through TaxisV2Adapter over the seat gate: the pool's figure, and what the exit costs beyond the same spend
+// sent to the pool (148,162: 254,784 against 106,622, each as its own transaction: `test_gas_*` in contracts/poolv2/test/TaxisWeLifecycle.t.sol
+// under `forge test --isolate`), with room for a fee paid in the token and for the gate's fork check on Ethereum. On a fork of Ethereum with
+// the pinned verifier stack, a relayed exit with one note out and a fast proof metered 2,484,545 of execution against the 2,733,624 this
+// table prices it at, and one from the person's own account with no note out 1,998,327 against 2,233,624 (the wallet review's run,
+// 2026-12-26). A sender whose adapter is the first generation's may name less.
+export const DEFAULT_GAS = Object.freeze({ pool: 550_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 800_000, gate: 900_000 });
 export const OUT_GAS = Object.freeze([0, 500_000, 600_000]);
 export const LIMIT_BPS = 12_000n; // a spend's gas limit: its gas (the table's, or the sender's estimate) x 1.2
 const BPS = 10_000n;
@@ -68,6 +102,42 @@ const BPS = 10_000n;
 export const gasOf = (info, kind, outs = 2) => Number(info?.gas?.[kind] ?? DEFAULT_GAS[kind]) + Number((info?.gas?.out ?? OUT_GAS)[outs]);
 /** The gas limit for `gas`. */
 export const limitOf = (gas) => (BigInt(gas) * LIMIT_BPS + BPS - 1n) / BPS;
+// What DualMode's check costs over the BLS-only verifier's, in execution gas, by mode: T1 (1 note in, 2 out, an ETH exit and a fee) on
+// anvil --hardfork osaka, metered in a fresh frame (tests/pool-v2-dualmode-anvil.test.mjs, which checks these again): BLS-only 830,425; fast
+// with the real 119,456-byte packet 2,264,049 (DualMode's call 1,618,509; Prague 2,220,459); slow with its BLS proof behind the branch (fast
+// mode on: the contract checks it), in a batch of 256, 848,767 (n = 3: 842,570). Once fast mode is off a slow spend carries no proof and costs
+// less, and is priced the same. The same T1 with that packet alone (fast mode off: 0x02 || the packet, 122,436 bytes of calldata, no BLS
+// check) 2,025,598, so 1,195,173 over the BLS-only spend; its transaction uses the calldata floor, 4,888,260, as a fast one does.
+// A larger packet costs a little more to check: the 1.2 margin on execution (about 520,000 gas on a fast pool
+// spend, 470,000 on one sent alone) covers it.
+export const VERIFY_EXTRA = Object.freeze({ bls: 0, fast: 1_433_624, alone: 1_195_173, slow: 18_342 });
+export const MODES = Object.freeze(['bls', 'fast', 'alone', 'slow']);
+// the modes of a pool behind DualMode: priced by their calldata's tokens and their execution (limitFor)
+const DUAL_MODES = Object.freeze(['fast', 'alone', 'slow']);
+const NO_MODE = 'mode is bls, fast, alone or slow';
+/** Execution gas a spend of `kind` with `outs` notes out and a `mode` proof is priced at (the sender's `verifyExtra` replaces the table's). */
+export const execOf = (info, kind, outs, mode) => {
+  const x = BigInt(gasOf(info, kind, outs)) + BigInt(info?.verifyExtra?.[mode] ?? VERIFY_EXTRA[mode]);
+  return x > 0n ? x : 0n;
+};
+/**
+ * The gas limit of a spend: `tokens` its calldata's (else the most a `mode` spend with `exitBytes` of exitData carries) and `estimate` the
+ * sender's eth_estimateGas, when it has one. 'bls': the estimate (else the table) x 1.2. A DualMode spend: when the estimate is over the
+ * floor, execution binds and is the estimate less 21,000 and 4 x tokens; when the floor binds the estimate says only that execution is at most
+ * that, so the table's figure stands unless it is more.
+ */
+export function limitFor(info, kind, outs, mode, { tokens = null, exitBytes = 0, estimate = null } = {}) {
+  if (mode === 'bls') return limitOf(estimate ?? gasOf(info, kind, outs));
+  if (!DUAL_MODES.includes(mode)) throw new RelayError(400, NO_MODE);
+  const t = BigInt(tokens ?? maxTokens(mode, exitBytes));
+  let exec = execOf(info, kind, outs, mode);
+  if (estimate != null) {
+    const e = BigInt(estimate), room = e - BigInt(TX_GAS) - BigInt(STANDARD_TOKEN_GAS) * t;
+    exec = e > BigInt(TX_GAS) + BigInt(FLOOR_TOKEN_GAS) * t ? room : (room < exec ? room : exec);
+    if (exec < 0n) exec = 0n;
+  }
+  return txGasLimit(t, exec, LIMIT_BPS);
+}
 /** The three prices per gas (see the top of this file) from a base fee and a tip, in wei. */
 export const pricesOf = (baseFee, tip) => {
   const b = BigInt(baseFee), t = BigInt(tip);
@@ -76,6 +146,17 @@ export const pricesOf = (baseFee, tip) => {
 const outsOf = (v) => {
   if (v == null) return 2;
   if (!/^[012]$/.test(String(v))) throw new RelayError(400, 'outs is 0, 1 or 2');
+  return Number(v);
+};
+// a quote without a mode is for the bare BLS proof (what a wallet that names none sends)
+const modeOf = (v) => {
+  if (v == null) return 'bls';
+  if (!MODES.includes(String(v))) throw new RelayError(400, NO_MODE);
+  return String(v);
+};
+const exitBytesOf = (v) => {
+  if (v == null) return 0;
+  if (!/^\d{1,6}$/.test(String(v)) || Number(v) > MAX_DATA) throw new RelayError(400, `exitBytes is 0 to ${MAX_DATA}`);
   return Number(v);
 };
 
@@ -133,23 +214,30 @@ export function bumpFees({ maxFee, lastTip, baseFee, tip, budget }) {
   return fee >= needFee && fee >= newTip && fee > b ? { replace: { maxFeePerGas: fee, maxPriorityFeePerGas: newTip } } : { cancel };
 }
 
-/** A quote for a spend sent to `to` paying in `asset` with `outs` notes out: what the wallet binds into its proof. */
-export function quoteOf(info, { to, asset, outs }, now = Date.now()) {
+/**
+ * A quote for a spend sent to `to` paying in `asset` with `outs` notes out, its proof in `mode` (default 'bls') and `exitBytes` of exitData
+ * (default 0; DualMode modes only): what the wallet binds into its proof. `gas` is what the shape uses at most before the margin.
+ */
+export function quoteOf(info, { to, asset, outs, mode, exitBytes }, now = Date.now()) {
   const kind = kindOf(info, to);
   if (!kind) throw new RelayError(400, 'not a pool v2 contract this relayer sends to');
-  const k = outsOf(outs);
-  const fees = [0, 1, 2].map((o) => feeFor(info, asset, limitOf(gasOf(info, kind, o)), info.quoteMarginBps ?? 12_500, info.gasPriceWei));
+  const k = outsOf(outs), m = modeOf(mode), x = exitBytesOf(exitBytes);
+  const fees = [0, 1, 2].map((o) => feeFor(info, asset, limitFor(info, kind, o, m, { exitBytes: x }), info.quoteMarginBps ?? 12_500, info.gasPriceWei));
   if (fees[0] === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
+  const gas = m === 'bls' ? gasOf(info, kind, k) : Number(txGasUsed(maxTokens(m, x), execOf(info, kind, k, m)));
   return {
-    relayer: info.address, fee: String(fees[k]), fees: fees.map(String), outs: k, gas: gasOf(info, kind, k),
+    relayer: info.address, fee: String(fees[k]), fees: fees.map(String), outs: k, mode: m, gas,
     until: now + Number(info.quoteTtlMs ?? 10 * 60e3), chainId: info.chainId,
   };
 }
 
 /**
  * The checks the API makes before it keeps a submission (and the sender makes again before it signs): returns { id, kind, to, data, tx,
- * nfs, fee, asset, outs, gasLimit, budgetWei, plain }, or throws RelayError. `gasLimit`, when given, is this very spend's (the sender's
- * estimate, x 1.2), else the table's for its shape. budgetWei: its fee in wei over its gas limit, the most it is ever signed with per gas.
+ * nfs, fee, asset, outs, mode, tokens, gasLimit, budgetWei, plain }, or throws RelayError. `gasLimit`, when given, is this very spend's (the
+ * sender's, from its estimate: limitFor), else the one for its shape, mode and calldata. budgetWei: its fee in wei over its gas limit, the
+ * most it is ever signed with per gas. A proof that is neither a fast proof, a packet alone, a slow nor a bare BLS proof by its bytes is
+ * refused here. `mode` is read off the proof's bytes (dualmode.js proofShape) and nothing the caller says changes it: the fee is held to
+ * the gas of the spend as it is, whatever mode it was quoted for.
  */
 export function checkSubmit(info, body, { gasLimit = null } = {}) {
   if (!body || typeof body !== 'object') throw new RelayError(400, 'a body is { chainId, to, data }');
@@ -159,7 +247,7 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
   const kind = kindOf(info, body.to);
   if (!kind) throw new RelayError(400, 'not a pool v2 contract this relayer sends to');
   const call = decodeTxCall(data);
-  if (!call || call.fn !== KIND_FN[kind]) throw new RelayError(400, `a ${kind} takes ${KIND_FN[kind]}, in its canonical encoding`);
+  if (!call || !fnsOf(kind).includes(call.fn)) throw new RelayError(400, `a ${kind} takes ${fnsOf(kind).join(' or ')}, in its canonical encoding`);
   const { tx } = call;
   if (lower(tx.relayer) !== lower(info.address)) throw new RelayError(400, 'the spend does not pay this relayer');
   const to = lower(body.to);
@@ -178,8 +266,11 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
     const out = assetOutOf(tx.exitData);
     if (out === null || !(info.swapOut ?? Object.keys(info.assets || {})).some((a) => String(a) === String(out))) throw new RelayError(400, 'this relayer swaps only into the assets it lists');
   }
+  const shape = proofShape(tx.proof);
+  if (!shape || !MODES.includes(shape.mode)) throw new RelayError(400, 'the proof is not a fast proof, a packet alone, a slow or a BLS-only proof (dapp/pool-v2/dualmode.js)');
+  const mode = shape.mode, tokens = calldataTokens(data);
   const outs = tx.out.filter((x) => x !== 0n).length;
-  const limit = BigInt(gasLimit ?? limitOf(gasOf(info, kind, outs)));
+  const limit = BigInt(gasLimit ?? limitFor(info, kind, outs, mode, { tokens }));
   const need = feeFor(info, tx.asset, limit, info.acceptMarginBps ?? 10_000, needPrice(info));
   if (need === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
   if (tx.fee < need) throw new RelayError(402, 'the fee no longer covers the gas: quote again and prove again', { needFee: String(need) });
@@ -190,7 +281,7 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
   const plain = kind === 'pool' && String(tx.asset) === String(info.ethAsset ?? ETH_ASSET) && tx.exit > 0n && !kindOf(info, tx.recipient) ? [lower(tx.recipient)] : [];
   return {
     id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset), plain,
-    outs, gasLimit: limit, budgetWei,
+    outs, mode, tokens, gasLimit: limit, budgetWei,
   };
 }
 
@@ -212,8 +303,14 @@ export function assetOutOf(exitData) {
 }
 
 const q = (n) => '0x' + BigInt(n).toString(16);
-/** Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its shape, and half again. */
-export const simGas = (info, kind, outs = 2) => Math.ceil(gasOf(info, kind, outs) * 1.5);
+/**
+ * Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its shape, and half again; for a DualMode
+ * spend half again on execution, and never under the calldata floor (a call below it is refused before it runs). `tokens`: its calldata's,
+ * else the most the mode carries.
+ */
+export const simGas = (info, kind, outs = 2, mode = 'bls', tokens = null) => (mode === 'bls'
+  ? Math.ceil(gasOf(info, kind, outs) * 1.5)
+  : Number(txGasLimit(tokens ?? maxTokens(mode), execOf(info, kind, outs, mode), 15_000)));
 /**
  * The call a spend is simulated with (eth_call, eth_estimateGas): from the relayer, at the fees it signs with, so the code sees the gas price
  * it will see on chain (a call with no fee fields runs at a gas price of 0). `gas`: the gas limit (left out for an estimate).
@@ -237,8 +334,12 @@ export const publicInfo = (info, now = Date.now()) => info ? ({
 }) : null;
 
 /** A revert as a short reason for the wallet (the error name when the node gives the revert data and it is one the pool or a router uses). */
-const ERRORS = ['Spent()', 'UnknownRoot()', 'InvalidProof()', 'DuplicateNullifier()', 'NotCaller()', 'BadMemo()', 'DeadEnd()', 'OverCap()', 'NotField()', 'NoInput()',
-  'UnknownAsset()', 'WrongValue()', 'BadKind()', 'BadTerms()', 'WrongAmount()', 'WrongAsset()', 'ShortArrival()', 'NotForThisRouter()', 'NotForThisEscrow()', 'InputLeft()'];
+const ERRORS = ['Spent()', 'UnknownRoot()', 'InvalidProof()', 'DuplicateNullifier()', 'NotCaller()', 'BadMemo()', 'DeadEnd()', 'NotField()', 'NoInput()',
+  'UnknownAsset()', 'WrongValue()', 'BadKind()', 'BadTerms()', 'WrongAmount()', 'WrongAsset()', 'ShortArrival()', 'NotForThisRouter()', 'NotForThisEscrow()', 'InputLeft()',
+  // the txBTC exit (TaxisV2Adapter, and the gate it burns the lock at)
+  'NotForThisAdapter()', 'WrongClass()', 'WrongExit()', 'NotEscrowed()', 'WrongBurn()', 'NotRedeemed()', 'InvalidOpening()',
+  // a cross-out at the bridge gate (LaneStale: the lane to Bitcoin is not live, and the gate takes no cross-out)
+  'NotForThisGate()', 'LaneStale()', 'ZeroUnits()', 'BadDestination()'];
 const SELECTORS = Object.fromEntries(ERRORS.map((e) => [bytesToHex(keccak_256(new TextEncoder().encode(e))).slice(0, 8), e.slice(0, -2)]));
 export function revertReason(err) {
   const s = String(err?.data ?? err?.rpc?.data ?? err?.message ?? err ?? '');
