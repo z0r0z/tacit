@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
+} from '/starfish/wallet/starfish-v2.js?cb=b6556537';
 import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -2686,15 +2686,23 @@ async function resolveWeiName(name) {
     }
   }
   if (!short) throw new Error(`${name} has not added a Starfish address yet.`);
-  const got = await v2Fetch(`/address/${pathPart(short)}`);
+  const got = await wholeAddressAt(short, name);
   if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error(`The Starfish address on ${name} could not be checked.`);
   return got.address;
+}
+// The whole address behind a short one, from the leader's address book. `who` is how the reader named the payee.
+async function wholeAddressAt(short, who) {
+  try { return await v2Fetch(`/address/${pathPart(short)}`); } catch (e) {
+    if (e?.status !== 404) throw e;
+    if (/no address with that hash/i.test(String(e.nodeReason || ''))) throw said(`Starfish does not have the full address for ${who} yet. Ask them to publish it again, or paste their whole tacit2: address. Nothing was sent.`);
+    throw said('Starfish is not answering right now. Try again in a minute. Nothing was sent.');
+  }
 }
 async function resolveRecipient(raw) {
   const s = String(raw || '').trim();
   if (WEI_NAME.test(s.toLowerCase())) return resolveWeiName(s.toLowerCase());
   if (/^tacit2:/i.test(s) && s.length <= 72) {
-    const got = await v2Fetch(`/address/${pathPart(s)}`);
+    const got = await wholeAddressAt(s, 'this short address');
     if (!got?.address || !shortAddressMatches(s, got.address)) throw new Error('That short Starfish address did not match the whole address returned by the node.');
     return got.address;
   }
@@ -2706,7 +2714,7 @@ async function resolveRecipient(raw) {
     const hash = (await readWordQuorum(c.registry, `${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`)).slice(-64);
     if (!hash || /^0+$/.test(hash)) throw new Error('That tacit1 address has not registered a Starfish address.');
     const short = `tacit2:${hash}`;
-    const got = await v2Fetch(`/address/${pathPart(short)}`);
+    const got = await wholeAddressAt(short, 'this recipient');
     if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error('The registered Starfish address did not match its short address.');
     return got.address;
   }

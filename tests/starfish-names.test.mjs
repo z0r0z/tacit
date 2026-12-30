@@ -17,7 +17,8 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
 const asked = [];
-(globalThis.__tacitV2 ||= {}).routeFetch = async (url) => { asked.push(String(url)); return { ok: true, status: 200, json: async () => ({ address: 'tacit2:not-the-whole-one' }) }; };
+let missing = null;   // the body of a 404 the node answers with, when set
+(globalThis.__tacitV2 ||= {}).routeFetch = async (url) => { asked.push(String(url)); if (missing) return { ok: false, status: 404, json: async () => missing }; return { ok: true, status: 200, json: async () => ({ address: 'tacit2:not-the-whole-one' }) }; };
 const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
 const WNS = '0x0000000000696760e15f265e828db644a0c242eb', GNS = '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6', ENS = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', RESOLVER = '0x' + '4b'.repeat(20);
@@ -101,4 +102,15 @@ test('the address a name points to is the one most endpoints give: two that agre
   // an even split is no answer
   T.configure({ readEach: async () => [theirs, theirs, mine, mine] });
   await assert.rejects(T.resolveNameAddress('pay.wei'), /could not be checked on two Ethereum endpoints/);
+});
+
+test('a short address the leader does not hold is said in words, and a host that is not there is not blamed on the payee', async () => {
+  T.configure({ readEach: async (to, data) => { const r = records[`${to.toLowerCase()} ${data.slice(2, 10)}`]; return [r ?? null, r ?? null]; } });
+  reset({ [`${WNS} 59d1d43c`]: text(SHORT) });
+  missing = { error: 'no address with that hash here' };
+  await assert.rejects(T.resolveRecipient('alice.wei'), /does not have the full address for alice\.wei yet.*Nothing was sent/);
+  await assert.rejects(T.resolveRecipient(SHORT), /full address for this short address/);
+  missing = {};
+  await assert.rejects(T.resolveRecipient('alice.wei'), /is not answering right now.*Nothing was sent/);
+  missing = null;
 });

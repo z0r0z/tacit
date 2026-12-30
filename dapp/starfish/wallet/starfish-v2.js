@@ -130,6 +130,9 @@ export async function v2Fetch(path, init = {}) {
     error.status = Number(res?.status || 0);
     if ((path === '/forced' || path === '/spend') && error.status === 400) {
       try { error.nodeReason = (await res.json())?.error; } catch { /* still require confirmation */ }
+    } else if (error.status === 404 && String(path).startsWith('/address/')) {
+      // the node's own words tell an address it does not hold from a host that is not there
+      try { error.nodeReason = (await res.json())?.error; } catch { /* no body */ }
     } else if (error.status === 502 || error.status === 503 || error.status === 429) {
       // a leader that is starting answers 503 {"error":"starting","retryAfter":10}; the proxy drops the Retry-After header, so the body carries it
       try {
