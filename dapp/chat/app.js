@@ -9,7 +9,7 @@ import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/
 const API = location.hostname === '127.0.0.1' ? '/chat' : 'https://api.tacit.finance/chat';
 const $ = (id) => document.getElementById(id);
 const draft = $('draft'), send = $('send'), log = $('posts');
-let busy = false, version = '', timer, poll, posts = [], blocked = [], replyTo = null, picture = null, unread = 0;
+let busy = false, version = '', stirred = Date.now(), timer, poll, posts = [], blocked = [], replyTo = null, picture = null, unread = 0;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* a convenience */ } } };
 const { wallet, W, connect } = makeConnect({
   name: 'tacit chat', describe: 'Post to the public Tacit chat', rewards: false,
@@ -165,6 +165,11 @@ function profile(account) {
   const who = el('h2');
   who.append(nameEl(account));
   d.append(face(account), who, address, copy, scan, button('btn', 'Mention', () => { d.close(); insert('@' + (weiName(account) || account) + ' '); }));
+  if (account === me() && !weiName(account)) {
+    const get = el('a', 'btn ghost', 'Set a .wei name');
+    get.href = 'https://wei.domains'; get.target = '_blank'; get.rel = 'noopener noreferrer';
+    d.append(get);
+  }
   if (account === me()) d.append(button('btn ghost', 'Change picture', () => { d.close(); changePicture(); }), button('btn ghost', 'End chat sign-ins', () => { d.close(); endSessions(); }, 'End chat sign-ins on every device'));
   d.showModal();
 }
@@ -205,13 +210,14 @@ function row(post, previous) {
   const parent = post.reply != null ? posts.find((p) => p.at === post.reply) : null;
   const follows = previous && previous.account === account && at - previous.at < 300000 && post.reply == null
     && new Date(previous.at).toDateString() === date.toDateString();
-  const article = el('article', follows ? 'follows' : '');
+  const article = el('article', (follows ? 'follows' : '') + (account === me() ? ' own' : ''));
+  article.style.setProperty('--h', parseInt(account.slice(2, 6), 16) % 360);   // the hue of the wallet's pattern, for its name
   article.dataset.id = String(at);
   if (!previous || new Date(previous.at).toDateString() !== date.toDateString()) article.append(el('div', 'day', day));
   const side = el('div', 'side'), content = el('div', 'content');
   const time = el('time', '', date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   time.dateTime = date.toISOString(); time.title = date.toLocaleString();
-  if (follows) side.append(time);
+  if (follows) { time.textContent = time.textContent.replace(/\s?[AP]\.?M\.?$/i, ''); side.append(time); }   // the narrow column under a face
   else {
     const open = button('who', '', () => profile(account), 'Wallet ' + account);
     open.append(face(account));
@@ -223,28 +229,32 @@ function row(post, previous) {
     meta.append(time);
     content.append(meta);
   }
+  const bubble = el('div', 'bubble');
   if (post.reply != null) {
     const quote = button('quote', '', () => jump(post.reply));
     if (parent) quote.append(nameEl(parent.account), el('span', '', snippet(parent)));
     else quote.append(el('span', '', 'A post that is gone'));
-    content.append(quote);
+    bubble.append(quote);
   }
   if (text) {
     const p = el('p');
     p.dir = 'auto';
     p.append(...richText(text, { mention }));
     if (/^(?:\p{RGI_Emoji}){1,3}$/v.test(text)) p.classList.add('big');
-    content.append(p);
+    if (p.classList.contains('big') && post.reply == null && !post.img) bubble.classList.add('bare');
+    bubble.append(p);
   }
   if (post.img && /^[0-9a-f]{64}$/.test(post.img.id)) {
     const src = API + '/img/' + post.img.id;
     const shot = button('shot', '', () => { const d = dialog('lightbox', 'Picture'), big = el('img'); big.src = src; big.alt = ''; big.onclick = () => d.close(); d.append(big); d.showModal(); }, 'Open picture');
     const img = el('img');
-    img.src = src; img.alt = 'Picture from ' + (weiName(account) || short(account)); img.loading = 'lazy';
+    img.src = src; img.alt = 'Picture from ' + (weiName(account) || short(account)); img.loading = 'lazy'; img.decoding = 'async';
     img.onload = () => { if (following) latest(); };
     shot.append(img);
-    content.append(shot);
+    bubble.classList.add('picture');
+    bubble.append(shot);
   }
+  content.append(bubble);
   const reactions = Object.entries(post.re || {});
   if (reactions.length) {
     const bar = el('div', 'reactions');
@@ -270,7 +280,10 @@ function row(post, previous) {
 let following = true;
 const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 48;
 const latest = () => { log.scrollTop = log.scrollHeight; following = true; unread = 0; $('latest').hidden = true; title(); };
-const title = () => { document.title = unread ? `(${unread}) tacit chat` : 'tacit chat'; };
+const title = () => {
+  document.title = unread ? `(${unread}) tacit chat` : 'tacit chat';
+  $('latest').textContent = unread ? `${unread} new ↓` : 'Latest ↓';
+};
 $('latest').onclick = latest;
 log.onscroll = () => { following = atEnd(); if (following && !document.hidden) latest(); else $('latest').hidden = following; };
 
@@ -307,7 +320,9 @@ async function refresh() {
   clearTimeout(timer);
   poll?.abort();
   const current = poll = new AbortController();
-  let delay = document.hidden ? 20000 : 3000;
+  // every few seconds while the room is busy, less often once it has been quiet a while
+  const quiet = Date.now() - stirred;
+  let delay = document.hidden ? 30000 : quiet > 600000 ? 10000 : quiet > 120000 ? 6000 : 3000;
   try {
     const res = await fetch(API + '?v=' + version, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(10000)]) });
     if (!res.ok) throw new Error();
@@ -317,6 +332,7 @@ async function refresh() {
       const seen = posts.at(-1)?.at;
       if (seen && (document.hidden || !atEnd())) unread += data.posts.filter((p) => p.at > seen && p.account !== me()).length;
       posts = data.posts; blocked = data.blocked || [];
+      stirred = Date.now();
       draw();
       title();
     }
@@ -332,7 +348,7 @@ async function refresh() {
     if (!current.signal.aborted) timer = setTimeout(refresh, delay);
   }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && following) latest(); refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { stirred = Date.now(); if (following) latest(); } refresh(); });
 
 // ---- writing ----
 
@@ -419,15 +435,25 @@ function choose(c) {
   draft.focus(); draft.oninput();
 }
 
+// the box is as tall as what is written in it, up to its limit
+function grow() {
+  draft.style.height = '42px';
+  if (draft.value) draft.style.height = Math.min(160, draft.scrollHeight) + 'px';
+}
 function compose() {
-  send.textContent = busy ? 'Waiting…' : !W.account ? 'Connect wallet' : savedSession(me()) ? 'Send' : 'Sign in & send';
+  send.textContent = busy ? 'Waiting…' : W.account ? 'Send' : 'Connect wallet to chat';   // the first post asks for the sign-in, and says so
+  const go = !!W.account;
+  send.classList.toggle('go', go);
+  if (go) send.setAttribute('aria-label', 'Send'); else send.removeAttribute('aria-label');
+  send.form.classList.toggle('out', !W.account);
   send.disabled = busy || (!!W.account && !draft.value.trim() && !picture);
+  grow();
   $('count').textContent = draft.value.length > CHAT_LIMIT * .8 ? draft.value.length + '/' + CHAT_LIMIT : '';
   draft.readOnly = busy;
 }
 draft.maxLength = CHAT_LIMIT;
 draft.value = store.get('tacit-chat-draft') || '';
-draft.oninput = () => { store.set('tacit-chat-draft', draft.value || null); suggest(); compose(); };
+draft.oninput = () => { stirred = Date.now(); store.set('tacit-chat-draft', draft.value || null); suggest(); compose(); };
 draft.onkeydown = (e) => {
   if (choices.length) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); chosen = (chosen + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length; return drawChoices(); }
