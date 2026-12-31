@@ -22,7 +22,7 @@ const moduleSource = `export function create(env) {
 }`;
 const { create } = await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'));
 
-async function open(t, { reserved = [], blocked = false, boxes = [], logged = false, waits = true, unavailable = false } = {}) {
+async function open(t, { earlyInbox = false, reserved = [], blocked = false, boxes = [], logged = false, waits = true, unavailable = false } = {}) {
   const { window } = new JSDOM('<body><div></div></body>', { url: 'https://example.test/', pretendToBeVisual: true });
   const { document, localStorage } = window;
   const root = document.querySelector('div');
@@ -71,7 +71,7 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
   };
   t.after(() => { window.close(); assert.deepEqual(state.errors, []); });
   const mod = create(env);
-  const wallet = { depositSeen: async body => { state.scans.push(body); if (state.scanFailed) throw new Error("scan offline"); return body === state.credit; }, shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
+  const wallet = { depositSeen: async body => { state.scans.push(body); if (state.delay) await state.delay; if (state.scanFailed) throw new Error("scan offline"); return body === state.credit; }, shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
   const m = mod.mountTornado(root, { wallet: () => wallet, address: () => null });
   async function idle() {
     for (let i = 0; i < 50; i++) {
@@ -80,8 +80,9 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
     }
     assert.fail('panel did not settle');
   }
+  if (earlyInbox) [...root.querySelectorAll('button')].find(b => b.textContent.includes("Withdraw from Tornado’s own site")).click();
   await idle();
-  return { state, root, idle, poll: async () => { await m.look(); await idle(); }, text: () => root.textContent, refresh: async () => { await m.look(true); await idle(); } };
+  return { state, root, idle, look: m.look, poll: async () => { await m.look(); await idle(); }, text: () => root.textContent, refresh: async () => { await m.look(true); await idle(); } };
 }
 
 const funded = { balance: eth, created: false };
@@ -302,3 +303,51 @@ test('a scan failure does not block another reserved box funded later', async t 
   assert.deepEqual(page.state.calls, [box(1)]);
   assert.doesNotMatch(page.text(), success);
 });
+
+test('an inbox requested before the first account read survives a refresh without storage', async t => {
+  const page = await open(t, { blocked: true, earlyInbox: true });
+  await page.refresh();
+  assert.equal(page.root.querySelector('code')?.textContent, box(0));
+  page.state.boxes.set(box(0), funded);
+  await page.poll();
+  assert.match(page.text(), holding);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('a pending wallet scan does not prevent a later poll completing a reserved box', async t => {
+  const page = await open(t, { reserved: [0, 1], boxes: [[box(0), emptied]], logged: true });
+  let release;
+  page.state.delay = new Promise(resolve => { release = resolve; });
+  page.state.waits = false;
+  const slow = page.look(true);
+  try {
+    await page.idle();
+    assert.equal(page.state.scans.length, 1);
+    page.state.boxes.set(box(1), funded);
+    const next = page.look(true);
+    await page.idle();
+    assert.deepEqual(page.state.calls, [box(1)]);
+    release();
+    await next;
+  } finally { release(); await slow; }
+  assert.doesNotMatch(page.text(), success);
+});
+
+for (const ambiguous of [false, true]) {
+  test('lost reply after refund requires a unique fresh settled body, ambiguous=' + ambiguous, async t => {
+    const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
+    page.state.waits = false;
+    page.state.boxes.set(box(0), { created: true, balance: eth });
+    await page.refresh();
+    assert.match(page.text(), holding);
+    Object.assign(page.state, { bodies: ambiguous ? [7, 8, 9] : [7, 8], lost: true, credit: '0x' + word(7) });
+    page.root.querySelector('button.sfm-go').click();
+    await page.idle();
+    assert.doesNotMatch(page.text(), success);
+    page.state.credit = '0x' + word(8);
+    await page.refresh();
+    if (ambiguous) assert.doesNotMatch(page.text(), success);
+    else assert.match(page.text(), success);
+    assert.deepEqual(page.state.calls, [box(0)]);
+  });
+}

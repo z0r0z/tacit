@@ -251,5 +251,34 @@ for (const refused of [false, true]) {
     root.remove();
   });
 }
+await check('switching during a slow scan cannot lend a confirmation or reservation to another account', async () => {
+  world();
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.completed.length && !m.state.busy, 'submission');
+  T.credits = new Set(['0x' + w64(7)]);
+  await m.look(true);
+  assert.match(text(root), /Moved\./);
+  let release;
+  T.w = { ...wallet, depositSeen: () => new Promise(resolve => { release = resolve; }) };
+  const old = m.look(true);
+  await until(() => release, 'old scan');
+  T.w = null;
+  await m.look(true);
+  T.w = { ...wallet, shortAddress: async () => 'other', boxAt: async i => box(20 + i - M.TORNADO_BASE) };
+  T.fail = [{ wait: true, message: 'Not confirmed yet. The withdrawal may still go through.' }];
+  paste(root, note('1', 'b'));
+  await until(() => !go(root).disabled, 'second account ready');
+  go(root).click();
+  await until(() => T.withdrawals.length === 2 && !m.state.busy, 'late withdrawal');
+  release(true);
+  await old;
+  assert.equal(M.readRecs('other').length, 1);
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.doesNotMatch(text(root), /Moved\.|This deposit is private/);
+  root.remove();
+});
 console.log(`${n} checks passed`);
 process.exit(0);

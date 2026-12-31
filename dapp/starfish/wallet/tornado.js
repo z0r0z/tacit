@@ -260,8 +260,15 @@ export function mountTornado(root, env) {
   const S = { short: null, tracking: new Map(), confirmed: new Set(), discoveredAt: 0, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, done: false, painted: null, inbox: null, inboxIndex: null, earn: false };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
+  // An action or wallet switch supersedes any box read still in flight.
+  let generation = 0, readingWallet = null;
+  function invalidate() {
+    generation++;
+    S.looking = S.again = false;
+  }
   const act = async (f) => {
     if (S.busy) return;
+    invalidate();
     S.busy = true; say(''); paint();
     try { await f(m.env.wallet()); } catch (e) { say(e?.message || String(e)); }
     S.busy = false; paint(); look(true);
@@ -301,37 +308,54 @@ export function mountTornado(root, env) {
     S.done = false;
     m.env.landed?.();
   }
-  async function credited(w) {
+  const scans = new Map();
+  async function credited(w, current) {
     const confirmed = new Set();
-    for (const [n, { body }] of S.tracking) {
+    for (const [n, { body, prior }] of S.tracking) {
+      if (!current()) break;
       const b = S.used.find((x) => x.n === n);
       if (!b?.created || S.deposits.some(d => d.refund === b.address)) continue;
       // A receipt can name the exact body even when the log provider is far behind.
       // Only infer it for a restored box with one unambiguous deposit.
-      const rows = body ? [] : [...seenLogs.rows.values()].filter(r => r.refund === b.address);
+      const rows = body ? [] : [...seenLogs.rows.values()].filter(r => r.refund === b.address && !prior?.has(r.body));
       const target = body || (rows.length === 1 && rows[0].body);
       if (!target || (b.held >= DUST && !isChange(b) && !(body && remainder(b)))) continue;
       try {
-        if (await w.depositSeen(target)) confirmed.add(n);
+        // Share an outstanding scan across polls, but keep polling other boxes.
+        if (!scans.has(target)) {
+          const scan = Promise.resolve(w.depositSeen(target)).finally(() => {
+            if (scans.get(target) === scan) scans.delete(target);
+          });
+          scans.set(target, scan);
+        }
+        if (await scans.get(target)) confirmed.add(n);
       } catch { /* Retry this deposit without blocking other boxes. */ }
     }
     return confirmed;
   }
   function resetAccount(short) {
-    Object.assign(S, { short, run: [], scanned: false, discoveredAt: 0, tracking: new Map(), confirmed: new Set(), used: [], deposits: [], recs: [], inbox: null, inboxIndex: null, done: false });
+    scans.clear();
+    Object.assign(S, { short, autoAt: 0, run: [], scanned: false, discoveredAt: 0, tracking: new Map(), confirmed: new Set(), used: [], deposits: [], recs: [], inbox: null, inboxIndex: null, done: false });
   }
   async function look(now = false) {
     if (root.hidden || document.hidden || S.busy) return;
+    const w = m.env.wallet();
+    if (w !== readingWallet) {
+      invalidate();
+      readingWallet = w;
+      now = true;
+    }
     if (S.looking) { S.again ||= now; return; }
     prices().catch(() => {});
-    const w = m.env.wallet();
     if (!w) { resetAccount(null); paint(); return; }
     // with nothing on its way there is nothing to follow every few seconds
     if (!now && S.scanned && !S.inbox && (!S.tracking.size || S.done) && !S.recs.length && !S.deposits.length && !S.used.some(waiting) && Date.now() - S.lookedAt < 60e3) return;
+    const id = ++generation;
+    const current = () => generation === id && m.env.wallet() === w;
     S.looking = true;
     try {
       const short = await w.shortAddress();
-      if (S.busy) return;
+      if (!current()) return;
       if (short !== S.short) resetAccount(short);
       S.recs = readRecs(short);
       paint();
@@ -339,7 +363,9 @@ export function mountTornado(root, env) {
       // indices beyond the scan gap and watch empty boxes while a refund is possible.
       if (!S.scanned || now || Date.now() - S.discoveredAt >= 60e3) {
         const indices = [...S.recs, ...S.used].map((r) => r.n);
-        S.used = (await scanBoxes(w, indices)).used;
+        const { used } = await scanBoxes(w, indices);
+        if (!current()) return;
+        S.used = used;
         S.discoveredAt = Date.now();
         S.scanned = true;
       } else {
@@ -348,9 +374,12 @@ export function mountTornado(root, env) {
         if (S.inbox && !known.some(b => b.address === S.inbox)) known.push({ n: S.inboxIndex - TORNADO_BASE, address: S.inbox });
         const watched = new Set([...S.recs.map((r) => r.n), ...S.tracking.keys()]);
         const fresh = await Promise.all(known.filter((b) => b.held !== 0n || watched.has(b.n) || S.deposits.some((d) => d.refund === b.address)).map(async (b) => ({ n: b.n, ...await boxState(b.address) })));
+        if (!current()) return;
         S.used = known.map((b) => fresh.find((x) => x.n === b.n) || b).filter((b) => b.used);
       }
-      S.deposits = await pendingDeposits(S.used);
+      const deposits = await pendingDeposits(S.used);
+      if (!current()) return;
+      S.deposits = deposits;
       const restored = [];
       for (const r of S.recs) {
         const b = S.used.find((x) => x.n === r.n);
@@ -367,8 +396,13 @@ export function mountTornado(root, env) {
         if (b) S.tracking.set(b.n, { body: d.body, units: d.units });
       }
       if (S.inbox && S.used.some((b) => b.address === S.inbox)) S.inbox = null;
-      const confirmed = await credited(w);
-      if (short !== S.short) return;
+      // A deployed box may contain a returned deposit. Require a new user choice.
+      const ready = S.used.filter((b) => !b.created && waiting(b) && S.recs.some((r) => r.n === b.n));
+      if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); return; }
+      S.looking = false;
+      if (S.again) { S.again = false; return look(true); }
+      const confirmed = await credited(w, current);
+      if (!current()) return;
       const changed = [...confirmed].some(n => !S.confirmed.has(n));
       S.confirmed = confirmed;
       S.done = !S.busy && confirmed.size > 0 && confirmed.size === S.tracking.size;
@@ -376,21 +410,36 @@ export function mountTornado(root, env) {
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       S.lookedAt = Date.now();
       paint();
-      // A deployed box may contain a returned deposit. Require a new user choice.
-      const ready = S.used.filter((b) => !b.created && waiting(b) && S.recs.some((r) => r.n === b.n));
-      if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
     } catch {
+      if (!current()) return;
       S.done = false;
       S.confirmed.clear();
       if (!S.msg) S.msg = 'Having trouble reading your boxes right now. This keeps retrying.';
       paint();
-    } finally { S.looking = false; if (S.again) { S.again = false; look(true); } }
+    } finally {
+      if (generation === id) {
+        S.looking = false;
+        if (S.again) { S.again = false; look(true); }
+      }
+    }
   }
   const agreed = (n) => { const v = readRecs(S.short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
   function finish(boxes, { self = false, auto = false } = {}) {
     act((w) => alone(async () => {
+      await checkOwner(w);
       let bad = null;
       for (const b of boxes) {
+        // A retry may settle before the next poll even if the relay reply is lost.
+        // Never use the returned deposit as evidence for its replacement.
+        if (b.created && waiting(b)) {
+          const prior = new Set([...seenLogs.rows.values()].filter(r => r.refund === b.address).map(r => r.body));
+          const previous = S.tracking.get(b.n);
+          for (const body of previous?.prior || []) prior.add(body);
+          if (previous?.body) prior.add(previous.body);
+          S.tracking.set(b.n, { prior });
+          S.confirmed.delete(b.n);
+          S.done = false;
+        }
         try {
           const result = await completeFromBox(w, b, { say, confirm: askYes, self, auto, maxFee: agreed(b.n) });
           dropRec(S.short, b.n);
@@ -452,10 +501,19 @@ export function mountTornado(root, env) {
       c.back >= CHANGE_SEEN ? row('Unused, back to your box after', `about ${show(c.back)} ETH`) : '')];
   };
 
+  async function checkOwner(w) {
+    if (!w || await w.shortAddress() !== S.short || w !== m.env.wallet()) throw said('The wallet changed. Check your boxes again.');
+  }
+  async function selectAccount(w) {
+    const short = await w.shortAddress();
+    if (w !== m.env.wallet()) throw said('The wallet changed. Try again.');
+    if (short !== S.short) resetAccount(short);
+    return short;
+  }
   // ---- the move
   const start = () => act(async (w) => {
     if (!w) throw said('Sign in to open your Starfish wallet first.');
-    S.short ||= await w.shortAddress();
+    await selectAccount(w);
     return alone(() => run(w));
   });
   async function run(w) {
@@ -537,7 +595,7 @@ export function mountTornado(root, env) {
   }
   // an address to withdraw to from Tornado's own page: the box is watched like any other and completed when the ETH lands
   const inbox = () => act(async (w) => {
-    const short = S.short || await w.shortAddress();
+    const short = await selectAccount(w);
     const had = readRecs(short).filter((r) => r.inbox).at(-1);
     let n = had?.n, address = n == null ? null : lc(await w.boxAt(TORNADO_BASE + n, ETH));
     if (address && (await boxState(address)).used) address = null;
@@ -551,6 +609,7 @@ export function mountTornado(root, env) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!m.env.address()) throw said('Connect an Ethereum wallet to send this.');
       if (!(await askYes(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`))) throw said('');
+      await checkOwner(w);
       await w.reclaimBox(TORNADO_BASE + b.n, ETH, to, { read });
       if (!S.confirmed.has(b.n)) S.tracking.delete(b.n);
       S.done = false;
