@@ -70,7 +70,7 @@ try {
     assert.equal(a.wallet.balance(ETH), q.units);
     ok(`b2e: ${q.sats} sats became ${q.units} units of private ETH`);
     const lock = await lockOf(r.lockId);
-    const logs = await S.rpc('eth_getLogs', [{ address: S.escrow, fromBlock: '0x0', toBlock: 'latest', topics: [ESCROW.Claimed, lock.lockId] }]);
+    const logs = await S.rpc('eth_getLogs', [{ address: S.escrow, fromBlock: '0x' + BigInt(S.deployBlock).toString(16), toBlock: 'latest', topics: [ESCROW.Claimed, lock.lockId] }]);
     const tx = await S.rpc('eth_getTransactionByHash', [logs[0].transactionHash]);
     assert.equal(tx.from.toLowerCase(), a.client.gasAddressOf(r));
     assert.equal(tx.from.toLowerCase(), lock.terms.claimFallback);
@@ -190,7 +190,8 @@ try {
     await (await c.client.fundGas(t.id)).settled({ everyMs: 300, timeoutMs: 120_000 });
     r3 = await until(c, t.id, 'refunded', { provider: false, btcBlocks: 0 });
     await c.wallet.sync();
-    assert.ok(c.wallet.balance(ETH) > 29_000_000n, String(c.wallet.balance(ETH)));
+    // (on the fork the two relayed spends pay DualMode gas out of the same balance)
+    assert.ok(c.wallet.balance(ETH) > (S.fork ? 28_000_000n : 29_000_000n), String(c.wallet.balance(ETH)));
     ok('provider gone in ETH -> BTC: after the deadline the ETH returns to the private balance');
   });
 
