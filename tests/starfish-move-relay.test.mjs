@@ -27,7 +27,7 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
     if (method === 'eth_getTransactionCount') return '0x0';
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
     if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
-    if (method === 'eth_getTransactionReceipt') return null;
+    if (method === 'eth_getTransactionReceipt') return s.receipt || null;
     if (method === 'eth_call') { const r = s.reads?.[params[0].to.toLowerCase()]; if (r) return r; throw new Error('no read'); }
     throw new Error(method);
   };
@@ -182,6 +182,19 @@ await check('a day’s gas is capped, and an empty key sends nothing', async () 
   const b = setup({ balance: 0n });
   assert.equal((await b.post(call())).status, 503);
   assert.equal(a.sent.length + b.sent.length, 0);
+});
+await check('an ETH completion that landed gives its reservation back to the day; one that reverted, or paid in TAC, does not', async () => {
+  const wait = () => new Promise((ok) => setTimeout(ok, 40)), env = { STARFISH_MOVE_DAILY_WEI: String(10n ** 15n) };   // room for one or two at a time
+  const many = async (receipt, over) => {
+    const s = setup({ pollMs: 5, env }); s.receipt = receipt;
+    let took = 0;
+    for (let i = 0; i < 6; i++) { if ((await s.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24), ...over }))).status === 200) took++; await wait(); }
+    return took;
+  };
+  assert.equal(await many({ status: '0x1' }, { asset: 1, tip: 10n ** 15n }), 6);
+  assert.ok(await many({ status: '0x0' }, { asset: 1, tip: 10n ** 15n }) < 6);
+  assert.ok(await many({ status: '0x1' }, { asset: 2, tip: 100n * TAC }) < 6);
+  assert.ok(await many(null, { asset: 1, tip: 10n ** 15n }) < 6);
 });
 await check('a configured ceiling on TAC’s price holds against a pumped read', async () => {
   const s = setup({ env: { STARFISH_MOVE_MAX_WEI_PER_TAC: '1000000' } });

@@ -267,7 +267,12 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           const r = await call('eth_getTransactionReceipt', [h]);
           if (!r) continue;
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
-          else if (r.status === '0x1') job.state = 'mined';
+          else if (r.status === '0x1') {
+            job.state = 'mined';
+            // an ETH completion that landed (this relay's asset 1; a relay with prices of its own, as the Tide Pool's, has another token there) paid the relay its tip in the same call, and the tip covers the most its gas could cost (checked when it was signed): it cost the day nothing,
+            // so what was set aside for it is given back. The day's cap then bounds what is in flight and what was lost, not how many people can move in
+            if (job.paid) { today(); if (job.paid.day === day) reserved -= job.paid.cost; job.paid = null; }
+          }
           // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
           else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim' && !job.aside && !job.desk) reverts++; }
           return;
@@ -358,6 +363,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         if (before) await before();
         if (!own) clients.add(client);
         reserved += cost;
+        if (c.asset === 1n && !weiPerOf && !gift) job.paid = { day, cost };
         Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase(), ...(own ? { stopAt: now() + OWN_SEND_MS } : {}) });
         const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: boxes, data: data.toLowerCase() });
         job.txHash = tx.txHash;
