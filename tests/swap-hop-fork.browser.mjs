@@ -255,7 +255,7 @@ try {
   assert.equal(await page.locator('#hop-fee span').isVisible(), false, 'the parts are a press away');
   await page.click('#hop-fee summary');
   assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
-  assert.doesNotMatch(await txt(page, '#hop-line'), /mostly flat/, 'no note where the fees are a small part');
+  assert.equal(await page.locator('#hop-high').isVisible(), false, 'no note where the fees are a small part');
   // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
   assert.ok((await txt(page, '#hop-line')).includes(`About ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private minimum');
   assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
@@ -268,13 +268,13 @@ try {
   }
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', PAY.small);
-  await until('fees over a tenth of it are called out', async () => /Fees are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-line')), 120_000, page);
+  await until('fees over a tenth of it are called out', async () => /Fees are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-high')), 120_000, page);
   { const num = (t) => Number(String(t).replace(/[^\d.]/g, '')), got = num(await txt(page, '#out')), worth = num(await txt(page, '#get-usd'));
     assert.ok(worth > 0 && Math.abs(worth - got) / got < 0.05, `the dollar figure under the output is the output's (${worth} for ${got} USDC)`); }
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
   await page.fill('#hx-swap #amt', amt);
-  await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-fee summary')) && !/mostly flat/.test(await txt(page, '#hop-line')), 120_000, page);
+  await until('the terms of the first amount again', async () => /Fees about/.test(await txt(page, '#hop-fee summary')) && !(await page.locator('#hop-high').isVisible()), 120_000, page);
   ok(`terms: ${await txt(page, '#hop-line')}`);
   await until('the figure', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 120_000, page);
   // set to go by itself, the line says the least it will send for (2% under), and goes back when unset

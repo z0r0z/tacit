@@ -1732,17 +1732,28 @@ function paintHop() {
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
       // (the send pays the fee of that day, so the figure is not a promise: by itself it goes down to 2% under it, by a press it is asked again)
       : `${HOP.auto ? `At least <b>${esc(HOP.mod.amount(q.floor * 98n / 100n, tokenOf(S.get).dec))} ${esc(get)}</b>, or it waits for you to confirm.`
-        : `About <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at current fees. Fees can change while you wait: you confirm the final minimum before it’s sent.`} ${(q.depositFee + q.sendFee + q.bounty) * 10n >= hopUnits() ? ` Fees are mostly flat: ${(q.depositFee + q.sendFee + q.bounty) * 100n / hopUnits()}% of this amount, less on a larger one.` : ''}${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+        : `About <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at current fees. Fees can change while you wait: you confirm the final minimum before it’s sent.`} ${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', on);
     el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}">${STARFISH_MARK}<span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
+      + (on ? `<div class="hop-high" id="hop-high" role="status" hidden><p></p><button type="button" id="hop-off">Swap publicly instead</button></div>` : '')
       + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above. When it’s sent, the relay takes the best of six aggregators and our onchain quoter.</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');
   }
   setHtml($('#hop-line'), line);
   const auto = el.querySelector('.hop-auto'); if (auto) auto.hidden = !hopUnits();
+  // Fees of a tenth or more are called out where they are seen: the figure above is what arrives after them, which reads like a bad price.
+  const high = $('#hop-high');
+  if (high) {
+    const all = q && !q.err ? q.depositFee + q.sendFee + q.bounty : 0n, units = hopUnits();
+    high.hidden = !units || all * 10n < units;
+    if (!high.hidden) {
+      const worth = usdOf(S.pay, all * 10n ** 10n);
+      setHtml(high.querySelector('p'), `<b>Fees are mostly flat: ${all * 100n / units}% of this amount.</b> The private way costs ${worth >= 0.01 ? `about ${usd(worth)}` : 'a set fee'} whatever you swap, so a small swap receives much less. This is not price slippage.`);
+    }
+  }
   // the fees in one figure, each part of it a press away
   const fee = $('#hop-fee');
   if (fee) {
@@ -3092,7 +3103,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
       const kc = $('#pk-kind'); if (kc) kc.hidden = on;
       if (!on) applyKind(kind);
       l.querySelector('[data-add]')?.remove();
-      $('#pk-n').textContent = on && words.every(({ b }) => b.hidden) ? `Nothing matches “${v.slice(0, 24)}”. Paste a token’s address to add it.` : /^0x/i.test(v) && !/^0x[0-9a-fA-F]{40}$/.test(v) ? 'Paste the whole address: 0x and 40 characters.' : '';
+      $('#pk-n').textContent = on ? (words.every(({ b }) => b.hidden) ? `Nothing matches “${v.slice(0, 24)}”. Not every token is listed: paste its contract address (0x…) above to add it.` : 'Not the one? Paste its contract address (0x…) above to add it.') : /^0x/i.test(v) && !/^0x[0-9a-fA-F]{40}$/.test(v) ? 'Paste the whole address: 0x and 40 characters.' : '';
       if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return;
       const k = lc(v);
       if (tokenOf(k)) { l.querySelectorAll('.pk-r').forEach((b) => { b.hidden = b.dataset.k !== k; }); return; }
@@ -3441,7 +3452,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
   <div class="pk" id="pk" hidden></div>`;
 
 function wire() {
-  $('#hop').addEventListener('click', (e) => { if (e.target.closest('#hop-on')) hopSetOn(!HOP.on); });
+  $('#hop').addEventListener('click', (e) => { if (e.target.closest('#hop-on')) hopSetOn(!HOP.on); else if (e.target.closest('#hop-off')) hopSetOn(false); });
   $('#hop').addEventListener('change', (e) => { if (e.target.id === 'hop-auto') { HOP.auto = e.target.checked; paintHop(); } });
   for (const near of ['pointerover', 'focusin']) $('#hop').addEventListener(near, hopWarm);
   $('#hop-rows').addEventListener('click', (e) => {
