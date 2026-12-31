@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bech32 } from '../dapp/vendor/tacit-deps.min.js';
 
 export async function startRegtest({ rpcPort = 18443, port = 18999 } = {}) {
   const bin = process.env.BITCOIND;
@@ -28,7 +29,13 @@ export async function startRegtest({ rpcPort = 18443, port = 18999 } = {}) {
   const miner = await call('getnewaddress', [], 'miner');
   const mine = (n = 1) => call('generatetoaddress', [n, miner]);
   await mine(101);
-  const pay = async (address, sats) => { await call('sendtoaddress', [address, (sats / 1e8).toFixed(8)], 'miner'); await mine(1); };
+  const known = new Map();
+  async function regtestOf(address) {
+    if (!address.startsWith('bc1')) return address;
+    if (!known.has(address)) known.set(address, bech32.encode('bcrt', bech32.decode(address).words)); // p2wpkh: the page's own address
+    return known.get(address);
+  }
+  const pay = async (address, sats) => { await call('sendtoaddress', [await regtestOf(address), (sats / 1e8).toFixed(8)], 'miner'); await mine(1); };
 
   // the index: every transaction in a block or the mempool, in esplora's shape
   const txs = new Map();
@@ -60,7 +67,9 @@ export async function startRegtest({ rpcPort = 18443, port = 18999 } = {}) {
     req.on('data', (c) => { data += c; });
     req.on('end', () => {
       chain = chain.then(async () => {
-        const p = req.url.split('?')[0];
+        let p = req.url.split('?')[0];
+        const asked = /^\/address\/(bc1[0-9a-z]+)/.exec(p);
+        if (asked) p = p.replace(asked[1], await regtestOf(asked[1]));
         let m;
         if (req.method === 'POST' && p === '/tx') {
           try { return out(200, await call('sendrawtransaction', [data.trim()])); } catch (e) { return out(400, `sendrawtransaction RPC error: ${e.message}`); }

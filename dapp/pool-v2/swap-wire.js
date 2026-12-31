@@ -170,14 +170,14 @@ const namesSwap = (body) => {
  * priv: the Bitcoin wallet's key; T: tacit.js, for the coins it finds notes on; older: the pre-v2 pair or null.
  */
 export async function openSwapPair({ setup, root, priv, T = null, older = null, fetchImpl = (...a) => fetch(...a), bases, hrp = setup.hrp ?? 'bc', storage = globalThis.localStorage, market: marketO = null }) {
-  if (!root) throw new Error('This sign-in gives no v2 key yet. Unlock pool v2 first, with a synced passkey or an Ethereum wallet, then come back to this swap.');
+  if (!root) throw new Error('This sign-in gives no v2 key. The swap needs a Tacit wallet opened with a synced passkey.');
   const config = setup.deployment;
   const [{ makeBtcWallet }, { makeAdaptorBtcTx, tacitKit }, { makeEsploraBtcChain }] = await Promise.all([
     import('../bitcoin-taproot-wallet.js'), import('../adaptor-btc-tx.js'), import('../fastbridge-btc.js'),
   ]);
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (T && prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
-  const onPage = hrp === 'bc';
+  const onPage = hrp === 'bc' && !setup.btcBases; // a local stack names its own explorer
   const explorers = setup.btcBases ?? bases ?? (await import('../fast/wire.js')).EXPLORERS;
   const btc = makeEsploraBtcChain({ bases: explorers, prims, builder: makeAdaptorBtcTx({ prims, kit: T ? tacitKit(T) : undefined }), fetchImpl, route: onPage ? (await import('../esplora-route.js')).esploraBtcRoute : null, feeTarget: '1', minFeeRate: 2 });
 

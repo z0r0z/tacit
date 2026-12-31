@@ -2,10 +2,15 @@
 // swap provider (fastbridge-lp/v2) on its own HTTP port, and a person (pool wallet, Bitcoin wallet, swap client) as the page builds
 // them. Contract artifacts come from POOL_V2_CONTRACTS_OUT (a forge out/ directory, not part of this repository), the circuit's
 // proving files from POOL_V2_E2E_BUILD, and the verifier in that out/ must be the pair of that key.
+//
+// POOL_V2_FORK_RPC=<a mainnet node> runs the same against the DEPLOYED contracts on an anvil fork of it, nothing deployed: the pool's
+// DualMode verifier, so fast proofs (the sealed key's, from POOL_V2_KEYS = a directory with transact.wasm and transact_final.zkey, plus
+// the garnish packet of dapp/pool-v2/garnish). Bitcoin stays the regtest node. Nothing is sent to mainnet: every write goes to anvil.
 import { spawn } from 'node:child_process';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import * as snarkjs from 'snarkjs';
 import { startRegtest } from './pool-v2-swap-regtest.mjs';
 import { secp, sha256, hmac, keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
@@ -20,21 +25,38 @@ import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx } from '../dapp/adaptor-btc-tx.js';
 import { makeEsploraBtcChain } from '../dapp/fastbridge-btc.js';
 import { startProvider } from '../fastbridge-lp/v2/server.mjs';
+import { loadGarnish } from '../dapp/pool-v2/garnish-loader.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 export const UNIT = 10n ** 10n;
 export const RATE = { num: 30n, den: 1n }; // 30 ETH per BTC: pool units per satoshi
 
 const OUT = process.env.POOL_V2_CONTRACTS_OUT, BUILD = process.env.POOL_V2_E2E_BUILD;
-export const missing = () => [['POOL_V2_CONTRACTS_OUT', OUT], ['POOL_V2_E2E_BUILD', BUILD], ['BITCOIND', process.env.BITCOIND]].filter(([, v]) => !v).map(([k]) => k);
+const FORK = process.env.POOL_V2_FORK_RPC || null, KEYS = process.env.POOL_V2_KEYS;
+// mainnet, 2026-12-31 (the deploy's record)
+const MAINNET = { pool: '0x0000000000001a8f284750553c1c010e80aa98f8', escrow: '0x0000000000021c969e574cda4fa00f87fc397774', deployBlock: 26745214n };
+export const missing = () => (FORK ? [['POOL_V2_KEYS', KEYS]] : [['POOL_V2_CONTRACTS_OUT', OUT], ['POOL_V2_E2E_BUILD', BUILD]]).concat([['BITCOIND', process.env.BITCOIND]]).filter(([, v]) => !v).map(([k]) => k);
+// the key files are the sealed ones, or nothing runs
+const SEALED = { 'transact.wasm': '8d473e20a0df75d4afc32db3a6ec0def283f11ab3d7aaeb98587bed38ed6c01e', 'transact_final.zkey': '4a126477b0c8d3d49dd6959738146ea05de0488c8bed21820117cf8815bde9e7' };
+const sealedFile = (n) => {
+  if (createHash('sha256').update(readFileSync(join(KEYS, n))).digest('hex') !== SEALED[n]) throw new Error(`${n} is not the sealed file`);
+  return join(KEYS, n);
+};
+const nodeGarnish = () => {
+  const base = new URL('../dapp/pool-v2/garnish/', import.meta.url);
+  let g = null;
+  return { prove: async (...a) => (g ??= await loadGarnish({ fetchBytes: async (n) => new Uint8Array(readFileSync(new URL(n, base))), threads: 1 })).prove(...a) };
+};
 
 export async function startStack({ port = 18561 } = {}) {
-  const anvil = spawn(join(homedir(), '.foundry/bin/anvil'), ['--hardfork', 'prague', '--block-base-fee-per-gas', '200000000', '--port', String(port), '--silent'], { stdio: 'ignore' });
+  const anvil = spawn(join(homedir(), '.foundry/bin/anvil'), [...(FORK ? ['--fork-url', FORK, '--hardfork', 'osaka'] : ['--hardfork', 'prague']), '--block-base-fee-per-gas', '200000000', '--port', String(port), '--silent'], { stdio: 'ignore' });
   process.on('exit', () => { try { anvil.kill(); } catch {} });
   const url = `http://127.0.0.1:${port}`;
   const rpc = makeRpc(url, (u, i) => fetch(u, i));
-  for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch { if (i > 50) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 200)); } }
-  const accounts = await rpc('eth_accounts');
+  for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch { if (i > (FORK ? 300 : 50)) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 200)); } }
+  // (on a fork, anvil's own accounts carry whatever mainnet put on them: fresh ones are used)
+  const accounts = FORK ? [1, 2, 3, 4].map(() => '0x' + bytesToHex(secp.utils.randomPrivateKey().slice(0, 20))) : await rpc('eth_accounts');
+  if (FORK) for (const a of accounts) { await rpc('anvil_impersonateAccount', [a]); await rpc('anvil_setBalance', [a, '0x' + (1000n * 10n ** 18n).toString(16)]); }
   const chainId = BigInt(await rpc('eth_chainId'));
   const receipt = async (hash) => {
     for (let i = 0; ; i++) {
@@ -45,19 +67,24 @@ export async function startStack({ port = 18561 } = {}) {
     }
   };
   async function send(from, to, data, value = 0n) {
-    const r = await receipt(await rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, value: '0x' + BigInt(value).toString(16), gas: '0x1c9c380' }]));
+    const r = await receipt(await rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, value: '0x' + BigInt(value).toString(16), gas: FORK ? '0xf42400' : '0x1c9c380' }]));
     if (r.status !== '0x1') throw new Error(`transaction ${r.transactionHash} reverted`);
     return r;
   }
   const code = (file, name) => JSON.parse(readFileSync(join(OUT, file, `${name}.json`), 'utf8')).bytecode.object;
   const deploy = async (file, name, args = '') => (await send(accounts[0], null, code(file, name) + args)).contractAddress.toLowerCase();
-  const parts = [];
-  for (const name of ['Poseidon2H2', 'Poseidon2H3', 'Poseidon2Climb']) parts.push(await deploy('Poseidon2Parts.sol', name));
-  const hasher = await deploy('Poseidon2Hasher.sol', 'Poseidon2Hasher', parts.map(word).join(''));
-  const verifier = await deploy('TransactVerifierDEV.sol', 'TransactVerifierDEV');
-  const pool = await deploy('ShieldedPoolV2.sol', 'ShieldedPoolV2', word(verifier) + word(hasher) + word(96) + word(1) + [ASSET.ETH, 0n, UNIT].map(word).join(''));
-  const escrow = await deploy('SwapEscrow.sol', 'SwapEscrow', word(pool));
-  const deployBlock = BigInt(await rpc('eth_blockNumber'));
+  const local = async () => {
+    const parts = [];
+    for (const name of ['Poseidon2H2', 'Poseidon2H3', 'Poseidon2Climb']) parts.push(await deploy('Poseidon2Parts.sol', name));
+    const hasher = await deploy('Poseidon2Hasher.sol', 'Poseidon2Hasher', parts.map(word).join(''));
+    const verifier = await deploy('TransactVerifierDEV.sol', 'TransactVerifierDEV');
+    const pool = await deploy('ShieldedPoolV2.sol', 'ShieldedPoolV2', word(verifier) + word(hasher) + word(96) + word(1) + [ASSET.ETH, 0n, UNIT].map(word).join(''));
+    const escrow = await deploy('SwapEscrow.sol', 'SwapEscrow', word(pool));
+    return { pool, escrow, deployBlock: BigInt(await rpc('eth_blockNumber')) };
+  };
+  const { pool, escrow, deployBlock } = FORK ? MAINNET : await local();
+  const layout = FORK ? 'dual' : 'bls';
+  for (const c of [pool, escrow]) if ((await rpc('eth_getCode', [c, 'latest'])).length <= 2) throw new Error(`no code at ${c}`);
   const balanceOf = async (a) => BigInt(await rpc('eth_getBalance', [a, 'latest']));
 
   // one clock for the page, the provider and both chains, moved forward by `advance`
@@ -67,7 +94,7 @@ export async function startStack({ port = 18561 } = {}) {
   const finalize = () => rpc('anvil_mine', ['0x42']);
 
   const btc = await startRegtest();
-  const prove = makeProver({ snarkjs, wasm: join(BUILD, 'transact_js/transact.wasm'), zkey: join(BUILD, 'transact_dev.zkey') });
+  const prove = makeProver(FORK ? { snarkjs, wasm: sealedFile('transact.wasm'), zkey: sealedFile('transact_final.zkey') } : { snarkjs, wasm: join(BUILD, 'transact_js/transact.wasm'), zkey: join(BUILD, 'transact_dev.zkey') });
 
   // the relayer: the real API on a local port and the real sender
   const { createMemDriver } = await import('../server/driver-mem.mjs');
@@ -97,7 +124,7 @@ export async function startStack({ port = 18561 } = {}) {
   const provider = async ({ key = new Uint8Array(32).fill(7), port: p = 0, policy = {}, origins = [] } = {}) => {
     const dataDir = mkdtempSync(join(tmpdir(), 'swap-provider-'));
     dirs.push(dataDir);
-    const C = { chainId: Number(chainId), pool, escrow, deployBlock: Number(deployBlock), ethRpcs: [url], btcBases: btc.bases, dataDir, port: p, tickSecs: 0, layout: 'bls', policy, origins };
+    const C = { chainId: Number(chainId), pool, escrow, deployBlock: Number(deployBlock), ethRpcs: [url], btcBases: btc.bases, dataDir, port: p, tickSecs: 0, layout, policy, origins, btcHrp: 'bcrt' };
     const P = await startProvider({ key, config: C, extra: { prove, rate: () => RATE, now } });
     await send(accounts[0], P.eth.address, '0x', 10n ** 19n);
     await P.wallet.sync();
@@ -111,7 +138,7 @@ export async function startStack({ port = 18561 } = {}) {
   /** A person: `root` is their sign-in, `btcKey` their Bitcoin wallet, `storage` this device. */
   function person({ root, btcKey, storage = memStorage(), providerUrl }) {
     const kept = new Map();
-    const wallet = createPoolV2Wallet({ root, chainId, pool, deployBlock, rpc, relay, prove, layout: 'bls', store: { get: (k) => kept.get(k), set: (k, v) => kept.set(k, v) } });
+    const wallet = createPoolV2Wallet({ root, chainId, pool, deployBlock, rpc, relay, prove, layout, garnish: FORK ? nodeGarnish() : null, store: { get: (k) => kept.get(k), set: (k, v) => kept.set(k, v) } });
     const { prims } = makeBtcWallet({ priv: btcKey, hrp: 'bcrt', fetchUtxos: async () => [], broadcastTx: async () => {}, fetchFeeRate: async () => 1 });
     const chain = makeEsploraBtcChain({ bases: btc.bases, prims, builder: makeAdaptorBtcTx({ prims }), feeTarget: '1', minFeeRate: 2, feeFreshMs: 0 });
     const client = makeSwapClient({ wallet, rpc, rpcs: [rpc], escrow, chainId, pool, deployBlock, btc: chain, provider: makeProviderApi({ base: providerUrl }), storage, market: () => RATE, now });
@@ -123,5 +150,5 @@ export async function startStack({ port = 18561 } = {}) {
     await btc.stop(); anvil.kill();
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
-  return { url, relayApi, rpc, send, receipt, accounts, chainId, pool, escrow, deployBlock, balanceOf, now, advance, finalize, btc, provider, person, memStorage, stop };
+  return { fork: !!FORK, url, relayApi, rpc, send, receipt, accounts, chainId, pool, escrow, deployBlock, balanceOf, now, advance, finalize, btc, provider, person, memStorage, stop };
 }
