@@ -52,3 +52,17 @@ test('the live strip shows no note count standing at an ellipsis before the trac
   assert.match(tracker, /\.then\(\(\) => root\.classList\.add\('sft-near'\)\);/);
   assert.doesNotMatch(tracker, /getElementById\('sf-live'\)/);      // the strip coming on the screen starts no read
 });
+
+test('on a light page the starfish is drawn in light-page inks, with no filter over its canvas', async () => {
+  // WebKit inverts a half covered pixel as if it were a full one: under invert(1) the drawing came out white in Safari's engine
+  assert.doesNotMatch(read('/starfish/index.html'), /#sf-hero\s*\{[^}]*filter/);
+  const src = read('/starfish/glyph/engine.js'), from = src.indexOf('export function onLight'), { onLight } = await import('data:text/javascript,' + encodeURIComponent(src.slice(from, src.indexOf('\n}\n', from) + 3)));
+  assert.equal(onLight('255,255,255'), '0,0,0');
+  assert.equal(onLight('0,0,0'), '255,255,255');
+  const [r, g, b] = onLight('155,208,176').split(',').map(Number);
+  assert.ok(g > r && g > b, 'the sage stays green');
+  assert.ok(r + g + b < 300, 'and is dark enough to read on a light page');
+  const glyphs = read('/starfish/glyphs.js');
+  assert.match(glyphs, /light: !!pic\.auto && DAY\.matches/);
+  assert.match(glyphs, /DAY\.addEventListener\('change'/);
+});

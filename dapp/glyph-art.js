@@ -3,8 +3,8 @@
 // What a picture needs of the page comes as messages:
 //   { id, add: { kind, canvas, width, ratio, ... } }    { id, set: { ... } }    { id, drop: true }    { page: { hidden, still } }
 // and { shown: id } goes back with its first frame. Only what is `on` (seen) is drawn, each no more often than it moves, and between frames nothing runs.
-import { createStage, mul, rotX, rotY } from '/starfish/glyph/engine.js?cb=22321540';
-import { createStarfish, starView } from '/starfish/glyph/starfish.js?cb=4866ea7d';
+import { createStage, mul, rotX, rotY } from '/starfish/glyph/engine.js?cb=f8e63795';
+import { createStarfish, starView } from '/starfish/glyph/starfish.js?cb=a3bfa6bd';
 import { coinSolid } from '/lander/coin-solid.js?cb=0e2f3ed0';
 
 const TAU = Math.PI * 2;

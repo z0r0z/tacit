@@ -11,8 +11,9 @@
 import { ageText } from '/starfish/tracker-core.js?cb=aae28498';
 import { CHAPTERS, STILLS } from '/starfish/glyph/chapters.js?cb=b73306a4';
 
-const WORKER = '/starfish/glyph/worker.js?cb=a15b91d2', PLAYER = '/starfish/glyph/player.js?cb=6191f7f8';
+const WORKER = '/starfish/glyph/worker.js?cb=eaa67b5d', PLAYER = '/starfish/glyph/player.js?cb=cfbc39c2';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DAY = matchMedia('(prefers-color-scheme: light)');   // the starfish at the top stands on the page itself, so it is drawn in the page's own light or dark; the story's band is dark in both
 const tracker = document.getElementById('sf-tracker');
 const offPage = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;
 
@@ -62,7 +63,7 @@ function add(pic) {
   pic.place.then((p) => {
     const surface = p.surface(pic.canvas);
     if (pic.clip === 'story') p.send({ type: 'opts', clip: 'story', opts: { n: blockNumber } });
-    p.send({ type: 'add', id: pic.id, canvas: surface, clip: pic.clip, auto: !!pic.auto, at: pic.at, width: widthOf(pic.canvas), ratio: ratio(), wide: wideOf(pic.canvas) }, surface === pic.canvas ? [] : [surface]);
+    p.send({ type: 'add', id: pic.id, canvas: surface, clip: pic.clip, auto: !!pic.auto, light: !!pic.auto && DAY.matches, at: pic.at, width: widthOf(pic.canvas), ratio: ratio(), wide: wideOf(pic.canvas) }, surface === pic.canvas ? [] : [surface]);
   });
 }
 const of = (target) => pics.find((pic) => pic.canvas === target);
@@ -80,6 +81,7 @@ const sized = () => { for (const pic of pics) if (pic.added) tell(pic, { type: '
 const resized = new ResizeObserver(sized);
 for (const pic of pics) { nearby.observe(pic.canvas); resized.observe(pic.canvas); }
 addEventListener('resize', sized);
+DAY.addEventListener('change', () => { for (const pic of pics) if (pic.auto && pic.added) tell(pic, { type: 'light', light: DAY.matches }); });
 document.addEventListener('visibilitychange', () => { for (const place of places) if (place) place.then((p) => p.send({ type: 'hidden', hidden: document.hidden })); });
 
 /* ---- the story: the scroll is its clock ---- */

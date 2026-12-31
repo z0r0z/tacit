@@ -75,15 +75,23 @@ const makeCanvas = (w, h) => {
   return c;
 };
 
+/** An ink as a light page shows it: light and dark swapped, the hue kept (what the CSS filter invert(1) hue-rotate(180deg) makes of it). The glyphs are laid in this colour
+ *  and the canvas is not filtered: WebKit inverts a half covered pixel as if it were a full one, and the drawing came out white there. */
+export function onLight(rgb) {
+  const [r, g, b] = rgb.split(",").map((v) => 255 - v), to = (v) => Math.round(Math.min(255, Math.max(0, v)));
+  return `${to(-0.574 * r + 1.43 * g + 0.144 * b)},${to(0.426 * r + 0.43 * g + 0.144 * b)},${to(0.426 * r + 1.43 * g - 0.856 * b)}`;
+}
 /**
  *   crop   [x, y, w, h] of the 960 x 540 box this canvas shows; the canvas takes that shape
  *   clear  true: nothing is painted behind the glyphs
  *   grid   the glyph cell, in fine cells: 1 is the cell the clips were drawn for, 2 is twice as wide and as tall
  *   weave  true: a solid is traced in every other cell, and a cell between is given its four neighbours' light when they agree (an edge never
  *          does, and is traced): about half the work, for a stage with a fine grid
+ *   light  true: the inks are laid as a light page shows them (onLight)
  *   cull   false: a solid is traced in every cell it could reach, hull or no hull (to check a hull against)
  */
-export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid = 1, weave = false, cull = true } = {}) {
+export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid = 1, weave = false, cull = true, light: day = false } = {}) {
+  const shade = day ? onLight : (rgb) => rgb;
   const ctx = canvas.getContext("2d");
   const [KX, KY, KW, KH] = crop;
   const gw = CW * grid, gh = CH * grid, gfont = FONT * grid;
@@ -171,7 +179,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
       if (!sctx) { sctx = makeCanvas(tw, th).getContext("2d", { willReadFrequently: true }); }
       sctx.clearRect(0, 0, tw, th);
       sctx.font = `${size * k}px ${MONO}`; sctx.textAlign = "center"; sctx.textBaseline = "middle";
-      sctx.fillStyle = `rgb(${inks[ink]})`;
+      sctx.fillStyle = `rgb(${inks[ink]})`;   // (measured in the ink itself, laid in its shade: macOS draws dark letters thinner than light ones)
       sctx.fillText(RAMP[g], ox + sx / 4, oy + sy / 4);
       const d = sctx.getImageData(0, 0, tw, th).data;
       let n = 0, x0 = tw, y0 = th, x1 = -1, y1 = -1;
@@ -182,7 +190,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         at[j] = (y - oy) * pw + x - ox; cov[j] = d[i + 3] / 255; j++;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
-      const [r, gg, b] = inks[ink].split(",").map(Number);
+      const [r, gg, b] = shade(inks[ink]).split(",").map(Number);
       const t = { at, cov, n, r, g: gg, b, x0: x0 - ox, y0: y0 - oy, x1: x1 - ox, y1: y1 - oy, ready: new Array(strengths.length).fill(null) };
       tiles.push(t);
       slot[key] = tiles.length;
@@ -670,7 +678,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
       if (alpha <= 0.01) continue;
       ctx.font = `${weight} ${size}px ${MONO}`;
       ctx.textAlign = align;
-      ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${shade(rgb)},${alpha.toFixed(3)})`;
       ctx.fillText(str, x, y);
     }
   }

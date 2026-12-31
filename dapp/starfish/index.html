@@ -96,7 +96,6 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
 #sf-hero { width: clamp(260px, 28vw, 380px); aspect-ratio: 468 / 432; }
 .gl { display: block; width: 100%; height: auto; }
 /* the art is drawn in light on dark: on a light page its light and dark change places, and its colours stay */
-@media (prefers-color-scheme: light) { #sf-hero { filter: invert(1) hue-rotate(180deg); } }
 /* with no tile (the alpha), the art stands beside the words */
 .lead:has(> .sfc[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .lead:has(> .sfc[hidden]) .hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 48px; }
@@ -488,7 +487,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=4a94ffc5">
 <link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=b75e7d3b">
 <link rel="modulepreload" href="/starfish/wallet/code-note.js?cb=30b6a216">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=16a0542e">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=8c99bb85">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -680,7 +679,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Old version (alpha)</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/glyphs.js?cb=16a0542e" async></script>
+<script type="module" src="/starfish/glyphs.js?cb=8c99bb85" async></script>
 <script type="module" src="/starfish/tracker.js?cb=6636d9f2"></script>
 <script type="module" src="/starfish/card.js?cb=cb5ead42"></script>
 </body>

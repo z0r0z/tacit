@@ -13,9 +13,9 @@
 // Every clip is drawn exactly as in the film, on the fine glyph cell it was made for, on every
 // machine: the glyphs are never widened to save work. A clip that takes too long for 60 frames a
 // second here is drawn 30 times a second instead.
-import { createStage } from "/starfish/glyph/engine.js?cb=22321540";
-import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=e3ea7a56";
-import { story } from "/starfish/glyph/story.js?cb=67f4aba3";
+import { createStage } from "/starfish/glyph/engine.js?cb=f8e63795";
+import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=7877b7a3";
+import { story } from "/starfish/glyph/story.js?cb=83b48d00";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen
@@ -46,7 +46,7 @@ export function handle(msg) {
   const p = msg.id === undefined ? null : pics.get(msg.id);
   if (msg.type === "set") still = !!msg.still;
   else if (msg.type === "add" && CLIPS[msg.clip] && !p) {
-    const pic = { id: msg.id, canvas: msg.canvas, name: "", clip: null, width: msg.width, ratio: msg.ratio, wide: !!msg.wide, auto: !!msg.auto, stage: null, scene: null, T: 1, phase: 0, to: msg.at || 0, snap: true, near: false, stale: true, changed: false, frames: 0, pace: 0, drawn: 0 };
+    const pic = { id: msg.id, canvas: msg.canvas, name: "", clip: null, width: msg.width, ratio: msg.ratio, wide: !!msg.wide, light: !!msg.light, auto: !!msg.auto, stage: null, scene: null, T: 1, phase: 0, to: msg.at || 0, snap: true, near: false, stale: true, changed: false, frames: 0, pace: 0, drawn: 0 };
     pics.set(msg.id, pic);
     wear(pic, msg.clip);
   }
@@ -54,6 +54,7 @@ export function handle(msg) {
   else if (msg.type === "hidden") { hidden = !!msg.hidden; lastMs = 0; }
   else if (!p) return;
   else if (msg.type === "size") { if (msg.width !== p.width || msg.ratio !== p.ratio || !!msg.wide !== p.wide) { p.width = msg.width; p.ratio = msg.ratio; p.wide = !!msg.wide; p.stale = true; } }
+  else if (msg.type === "light") { if (!!msg.light !== p.light) { p.light = !!msg.light; p.stale = true; } }
   else if (msg.type === "near") { if (msg.near && !p.near) p.snap = true; p.near = !!msg.near; }   // back from off the screen: straight to where the reader is, not played back to it
   else if (msg.type === "at") p.to = Math.min(1, Math.max(0, +msg.at || 0));
   else if (msg.type === "clip" && CLIPS[msg.clip]) { if (msg.clip !== p.name) wear(p, msg.clip); p.to = Math.min(1, Math.max(0, +msg.at || 0)); p.snap = true; p.changed = true; }
@@ -73,7 +74,7 @@ function goal(p) {
 }
 function build(p) {
   const crop = p.wide && p.clip.crop === CARD ? FULL : p.clip.crop;
-  p.stage = createStage(p.canvas, { crop, clear: true, grid: p.clip.grid || 1 });
+  p.stage = createStage(p.canvas, { crop, clear: true, grid: p.clip.grid || 1, light: p.light });
   p.scene = p.clip.make({ inkId: (rgb) => p.stage.inkId(rgb) }, ACCENT, options[p.name] || {});
   p.T = p.scene.T;
   // the hero on a phone is drawn finer than the screen and scaled down to it: at twice its small size the gap between two rows of glyphs is under a pixel, and shows as
