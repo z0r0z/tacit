@@ -58,6 +58,19 @@ await test('a reverted broadcast leaves the failure standing and activates nothi
   assert.equal(r.abandoned.size(), 0);
 });
 
+await test('one reverted hash does not discard a later successful replacement', async () => {
+  const receipts = { [H('a')]: { status: 'reverted' } };
+  const r = rig({ receipts });
+  r.abandoned.remember({ jobId: 'late' }, [H('a'), H('b')]);
+  await r.abandoned.sweep();
+  assert.equal(r.abandoned.size(), 1);
+  receipts[H('b')] = { status: 'success' };
+  await r.abandoned.sweep();
+  await r.abandoned.sweep();
+  assert.deepEqual(r.t.acks, [{ jobId: 'late', txHash: H('b') }]);
+  assert.equal(r.abandoned.size(), 0);
+});
+
 await test('a broadcast with no receipt yet is kept and looked at again, and any one of several landing counts', async () => {
   const receipts = { [H('a')]: 'down' };
   const r = rig({ receipts });

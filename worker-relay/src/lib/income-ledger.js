@@ -3,12 +3,12 @@
 // with the heartbeat, so the public page can show it without anyone reading the chain job by job.
 //
 // It counts what a job's own fee leg says it paid, never the wallet's balance: a top-up from the owner is not income and must not be
-// taxed for the buyback. A restart starts the books again (`since` says from when), and the buyback owed is the only carry-over the
-// replenish pass needs, which is kept here too.
+// taxed for the buyback. A restart takes back the private books, including the receipts that still need checking.
 //
 // Nothing here throws or waits: it is called from the settle path and must never be the reason a settle does not go out.
 
 import { burnFromBooks } from './treasury-plan.js';
+import { makeReceiptBook } from './settle-receipts.js';
 
 export const ETH = '0x0000000000000000000000000000000000000000';
 const lc = (a) => String(a || '').toLowerCase();
@@ -40,8 +40,10 @@ export function makeLedger({ now = () => Date.now(), keepDays = 8, converted = [
   const bucket = (t = now()) => {
     const k = day(t);
     if (!days.has(k)) {
-      days.set(k, blank());
+      const b = blank();
+      days.set(k, b);
       prune();
+      return b;  // A delayed fee can predate the display window and still count toward the buyback.
     }
     return days.get(k);
   };
@@ -49,23 +51,38 @@ export function makeLedger({ now = () => Date.now(), keepDays = 8, converted = [
   const eth = (wei) => Number(BigInt(wei) / 10n ** 9n) / 1e9;
   const safe = (fn) => (...a) => { try { return fn(...a); } catch { return undefined; } };
   const prune = () => { for (const old of [...days.keys()].sort().slice(0, -keepDays)) days.delete(old); };
+  const summarize = (jobs) => {
+    const feeUsd = blank().feeUsd, ids = new Set();
+    let settled = 0, priced = 0;
+    for (const job of jobs) {
+      if (job?.jobId && ids.has(job.jobId)) continue;
+      if (job?.jobId) ids.add(job.jobId);
+      settled++;
+      const usd = num(job?.feeUsd);
+      if (!usd) continue;
+      const kind = classifyFeeAsset(job.feeToken ?? job.feeAsset, { converted, tac });
+      feeUsd[kind === 'none' ? 'other' : kind] += usd;
+      priced++;
+    }
+    return { at: now(), settled, priced, feeUsd };
+  };
+  const apply = ({ at, settled, priced, feeUsd }, gas) => {
+    const cost = eth(gas), b = bucket(at);
+    b.settled += settled;
+    b.priced += priced;
+    b.unpriced += settled - priced;
+    for (const k of Object.keys(b.feeUsd)) b.feeUsd[k] += feeUsd[k];
+    b.gasEth += cost;
+    pendingUsd += feeUsd.eth + feeUsd.converted;
+  };
+  const receipts = makeReceiptBook({ summarize, apply, now });
 
   return {
     // Which ERC-20s count as converted, and which is TAC: set once the process knows its configuration.
     configure: safe((o = {}) => { if (Array.isArray(o.converted)) converted = o.converted; if (o.tac !== undefined) tac = o.tac; }),
     // A job the relay settled on chain: its fee, and its share of the settle's gas (wei).
-    settled: safe((job, { txCostWei = 0n } = {}) => {
-      const b = bucket(), usd = num(job?.feeUsd), kind = classifyFeeAsset(job?.feeToken ?? job?.feeAsset, { converted, tac });
-      b.settled++;
-      if (job?.feeUsd == null || !(usd > 0)) b.unpriced++;
-      else {
-        b.priced++;
-        const k = kind === 'none' ? 'other' : kind;
-        b.feeUsd[k] += usd;
-        if (k === 'eth' || k === 'converted') pendingUsd += usd;
-      }
-      b.gasEth += eth(txCostWei);
-    }),
+    settled: safe((job, { txCostWei = 0n } = {}) => apply(summarize([job]), txCostWei)),
+    receipts,
     // A job the relay only proved: the holder sends the settle, so there is no fee and no gas, only the proof.
     provedOnly: safe(() => { bucket().proveOnly++; }),
     // PROVE the relay's wallet put into the prover vApp (whole PROVE).
@@ -100,6 +117,7 @@ export function makeLedger({ now = () => Date.now(), keepDays = 8, converted = [
         add[k] = r;
       }
       const owed = /^\d{1,30}$/.test(String(snap.owedWei ?? '')) ? BigInt(snap.owedWei) : 0n, pending = num(snap.pendingUsd), from = Date.parse(snap.since);
+      if (snap.receipts !== undefined && !receipts.restore(snap)) return false;
       restored = true;
       for (const [k, r] of Object.entries(add)) {
         if (!days.has(k)) days.set(k, blank());
@@ -116,6 +134,7 @@ export function makeLedger({ now = () => Date.now(), keepDays = 8, converted = [
     // A plain object for the heartbeat: whole numbers and short decimals only, newest day last.
     snapshot: () => ({
       since: new Date(since).toISOString(),
+      receipts: receipts.snapshot(),
       cfg,
       ...(runway ? { runway } : {}),
       owedEth: eth(owedWei),

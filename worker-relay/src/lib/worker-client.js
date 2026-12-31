@@ -190,7 +190,7 @@ export async function reflectionEthStateClear() {
 export async function relayBooks() {
   try {
     const res = await fetch(`${CFG.workerBase}/confidential/ledger?network=${encodeURIComponent(CFG.network)}`, { headers: auth(), signal: AbortSignal.timeout(8000) });
-    if (res.status === 404) return {};                 // a worker from before this route: nothing to take back
+    // The worker also returns 404 for a refused read. Only an authenticated empty reply means no books.
     if (!res.ok) return null;
     return await res.json();
   } catch { return null; }
