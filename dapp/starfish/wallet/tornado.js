@@ -223,6 +223,22 @@ export function readRecs(short) {
 function writeRecs(short, boxes) { try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { /* the keys still find the box */ } }
 const addRec = (short, rec) => writeRecs(short, [...readRecs(short).filter((r) => r.n !== rec.n), rec]);
 const dropRec = (short, n) => writeRecs(short, readRecs(short).filter((r) => r.n !== n));
+// Keep box numbers reserved on this page even when browser storage fails.
+// These exclusions never authorize automatic completion or store a note.
+const pageBoxes = new Map();
+function reservedOnPage(short) {
+  if (!pageBoxes.has(short)) pageBoxes.set(short, new Set());
+  return pageBoxes.get(short);
+}
+async function reserveBox(w, short) {
+  const reserved = reservedOnPage(short);
+  for (;;) {
+    const { next } = await scanBoxes(w, [...reserved, ...readRecs(short).map(r => r.n)]);
+    if (reserved.has(next.n)) continue;   // another panel picked it during the scan
+    reserved.add(next.n);
+    return next;
+  }
+}
 const FORGET_MS = 14 * 24 * 3600e3;   // an address nothing came to in two weeks is no longer watched here (the keys still find it)
 
 const el = (tag, props = {}, ...kids) => {
@@ -371,7 +387,8 @@ export function mountTornado(root, env) {
       // Rediscover boxes even if this device never had a reservation. Keep known
       // indices beyond the scan gap and watch empty boxes while a refund is possible.
       if (!S.scanned || now || Date.now() - S.discoveredAt >= 60e3) {
-        const indices = [...S.recs, ...S.used].map((r) => r.n);
+        const indices = [...S.recs, ...S.used].map(r => r.n);
+        indices.push(...reservedOnPage(short));
         const { used } = await scanBoxes(w, indices);
         if (!current()) return;
         S.used = used;
@@ -607,8 +624,7 @@ export function mountTornado(root, env) {
           }
           if (stopped) throw said('Not moved. Your note is untouched.');
           tell('Preparing your box…');
-          const { next } = await scanBoxes(w, readRecs(short).map((r) => r.n));
-          ({ n, address } = next);
+          ({ n, address } = await reserveBox(w, short));
           // linked before the box is funded, and before the note is spent: a refusal here costs nothing
           if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box: address, wallet: w, index: TORNADO_BASE + n, asset: ETH });
           row.n = n;
@@ -619,6 +635,7 @@ export function mountTornado(root, env) {
           // the box is forgotten only when nothing can be on its way to it: a send whose answer was lost, or that is slow, may still land
           if (n != null && !e?.maybeSent) {
             dropRec(short, n);
+            reservedOnPage(short).delete(n);
             delete row.n;   // the next note may reuse this number
           }
           if (/^Gas is high right now/.test(e?.message || '')) dear = x.den;   // the notes of this size and under are not made to wait it out again
@@ -663,7 +680,8 @@ export function mountTornado(root, env) {
     const had = readRecs(short).filter((r) => r.inbox).at(-1);
     let n = had?.n, address = n == null ? null : lc(await w.boxAt(TORNADO_BASE + n, ETH));
     if (address && (await boxState(address)).used) address = null;
-    if (!address) ({ n, address } = (await scanBoxes(w, readRecs(short).map((r) => r.n))).next);
+    if (!address) ({ n, address } = await reserveBox(w, short));
+    else reservedOnPage(short).add(n);
     addRec(short, { n, at: Date.now(), inbox: true });
     S.recs = readRecs(short);
     Object.assign(S, { done: false, inbox: address, inboxIndex: TORNADO_BASE + n });

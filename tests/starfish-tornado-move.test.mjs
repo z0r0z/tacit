@@ -395,7 +395,8 @@ await check('overlapping withdrawals keep a late row separate from its credited 
   await m.look(true);
   const rows = [...root.querySelectorAll('.sft-run')].map(text);
   assert.match(rows[0], /Moved\./);
-  assert.match(rows[1], /Not confirmed yet/);
+  assert.equal(root.querySelectorAll('.sft-run')[1].querySelector('small').textContent, 'Not confirmed yet');
+  assert.doesNotMatch(rows[1], /Not moved/);
   assert.doesNotMatch(rows[1], /Moved\./);
   assert.match(rows[2], /Moved\./);
   root.remove();
@@ -414,5 +415,46 @@ await check('gas too high for a small note is said before the press; the larger 
   assert.deepEqual(M.readRecs('acct'), []);
   root.remove();
 });
+for (const storage of ['blocked', 'full']) {
+  for (const mode of ['overlap', 'late', 'second press']) {
+    await check(storage + ' storage keeps boxes separate across ' + mode, async () => {
+      const account = { ...wallet, shortAddress: async () => storage + mode };
+      world({ w: account, slow: true, fail: mode === 'overlap' ? [] : [{ wait: true, message: 'Response delayed.' }] });
+      const saved = globalThis.localStorage;
+      const fail = () => { throw new Error(storage); };
+      globalThis.localStorage = { getItem: storage === 'blocked' ? fail : () => null, setItem: fail, removeItem: fail };
+      const { root, m } = mount();
+      try {
+        const send = async (letters, count) => {
+          paste(root, letters.map(c => note('1', c)).join(' '));
+          await until(() => !go(root).disabled, 'ready');
+          go(root).click();
+          await until(() => T.withdrawals.length === count && !m.state.busy && !m.state.looking, 'withdrawals');
+        };
+        if (mode === 'second press') {
+          await send(['a'], 1);
+          T.w = null;
+          await m.look(true);
+          T.w = account;
+          await m.look(true);
+          await send(['b', 'c'], 3);
+        } else await send(['a', 'b', 'c'], 3);
+        const recipients = T.withdrawals.map(x => x.recipient);
+        assert.equal(new Set(recipients).size, 3);
+        assert.ok(T.peak > 1);
+        T.credits = new Set(['0x' + w64(7)]);
+        await m.look(true);
+        if (mode === 'late') {
+          const rows = root.querySelectorAll('.sft-run');
+          assert.equal(rows[0].querySelector('small').textContent, 'Not confirmed yet');
+          assert.equal([...rows].filter(r => /Moved\./.test(text(r))).length, 1);
+        } else assert.doesNotMatch(text(root), /Moved\./);
+        [...root.querySelectorAll('button')].find(b => b.textContent.includes("Withdraw from Tornado’s own site")).click();
+        await until(() => root.querySelector('code') && !m.state.busy, 'inbox');
+        assert.ok(!recipients.includes(root.querySelector('code').textContent));
+      } finally { globalThis.localStorage = saved; root.remove(); }
+    });
+  }
+}
 console.log(`${n} checks passed`);
 process.exit(0);
