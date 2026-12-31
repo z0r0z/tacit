@@ -230,7 +230,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   };
   function dropPair() {
     gen++;
-    pair = null; pairP = null; pairKey = null; opened = null; began = null; recovered = false; recovering = null; lookFailed = false; reading = null;
+    L.openErr = null; pair = null; pairP = null; pairKey = null; opened = null; began = null; recovered = false; recovering = null; lookFailed = false; reading = null;
     clearInterval(refreshTimer); clearTimeout(poll); clearTimeout(qTimer);
     seq++; known.clear();
     L.bal = { sats: null, eth: null, ethHeld: null, pending: 0n }; L.pub = null; L.recs = []; L.q = null; L.qErr = ''; L.unread = null; L.fits = null; L.terms = null; L.busy = false; L.chain = null;
@@ -310,6 +310,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         if (!L.sticky) say('');
         await getPair();
         if (g !== gen) return;
+        L.openErr = null;
         L.unlocked = true;
         paint(); readMe(); requote(true);
         const k0 = shield && D.key ? D.key() : null;
@@ -322,7 +323,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         clearInterval(refreshTimer);
         refreshTimer = setInterval(() => { if (!document.hidden && L.open) { readMe(true); payDue(); if (!recovered) findPast(); if (L.q && !L.busy && !L.chain && L.q.expiresAt - now() < RENEW_SECS) requote(true, true); } }, REFRESH_MS);
         if (recovered) follow(1000); else await findPast();
-      } catch (e) { if (g === gen) say(esc(plainError(e)), 'err'); }
+      } catch (e) { if (g === gen) { if (!pair) L.openErr = plainError(e); say(esc(plainError(e)), 'err'); paint(); } }
       finally { if (g === gen) began = null; }
     })());
   }
@@ -387,7 +388,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       if (t0 && a0 && a0 < t0.min) return { label: `Sign in · at least ${fmt(t0.min)} ${sym}`, act: 'unlock' };
       return { label: 'Sign in to swap', act: 'unlock' };
     }
-    if (!pair) return { label: 'Loading…', off: true };
+    if (!pair) return L.openErr ? { label: 'Try again', act: 'reopen' } : { label: 'Loading…', off: true }; // never a dead "Loading…": the reason is under the button
     if (bal == null) return L.unread?.[pk] ? { label: 'Read the balance again', act: 'reread' } : { label: 'Reading your balance…', off: true };
     if (L.adding && L.dir === 'e2b') return { label: 'Adding ETH…', off: true };
     if (!L.amt) return L.dir === 'b2e' && L.bal.sats === 0n && !(L.bal.pending > 0n) ? { label: 'Add BTC', act: 'fund', fund: {} } : { label: 'Enter an amount', off: true };
@@ -656,6 +657,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (L.awaitIn && (L.dir !== 'b2e' || amountBase() !== L.awaitIn.amount)) L.awaitIn = null;
     else if (L.awaitIn && gt.act === 'swap' && !L.busy) { L.awaitIn = null; L.sticky = false; setTimeout(() => swap(), 0); }
     if (L.chain) { }
+    else if (!pair && L.openErr) say(esc(L.openErr), 'err'); // kept under "Try again", whatever cleared the line since
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
     else if (gt.short && !L.busy) say(`${esc(gt.short)}${gt.alt ? ` <button class="link" type="button" data-src="${esc(gt.alt.src)}">${esc(gt.alt.text)}</button>` : ''}`, 'warn');
@@ -1132,7 +1134,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const dm = t.closest('[data-dismiss]');
     if (dm) { dismiss(dm.dataset.dismiss); return; }
     const qk = t.closest('[data-quick]'); if (qk && !L.chain && !qk.disabled) { $('a-amt').value = qk.dataset.quick; fit($('a-amt')); setAmt(qk.dataset.quick); return; }
-    if (t.closest('#a-go')) { const a = $('a-go').dataset.act; if (a === 'unlock') unlock(); else if (a === 'fund') D.fund(fundAsk || {}); else if (a === 'oneclick') oneClick(addAsk); else if (a === 'bpress') oneClickBtc(fundAsk); else if (a === 'chainGo') acceptPress(); else if (a === 'swap') swap(); else if (a === 'retry') { L.qTry = 0; requote(true); } else if (a === 'reread') { L.unread = null; paint(); readMe(); } else if (a === 'accept' && L.q) { L.q = { ...L.q, renewed: null }; L.sticky = false; say(''); paint(); } else if (a === 'acceptFee' && L.q) { L.q = { ...L.q, feeAccepted: true }; say(''); paint(); } }
+    if (t.closest('#a-go')) { const a = $('a-go').dataset.act; if (a === 'unlock') unlock(); else if (a === 'fund') D.fund(fundAsk || {}); else if (a === 'oneclick') oneClick(addAsk); else if (a === 'bpress') oneClickBtc(fundAsk); else if (a === 'reopen') { begin(); paint(); } else if (a === 'chainGo') acceptPress(); else if (a === 'swap') swap(); else if (a === 'retry') { L.qTry = 0; requote(true); } else if (a === 'reread') { L.unread = null; paint(); readMe(); } else if (a === 'accept' && L.q) { L.q = { ...L.q, renewed: null }; L.sticky = false; say(''); paint(); } else if (a === 'acceptFee' && L.q) { L.q = { ...L.q, feeAccepted: true }; say(''); paint(); } }
   });
   recsHost?.addEventListener('click', (e) => {
     const dm = e.target.closest('[data-dismiss]'); if (dm) { dismiss(dm.dataset.dismiss); return; }

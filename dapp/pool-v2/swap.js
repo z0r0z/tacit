@@ -25,6 +25,9 @@ import { ASSET, ETH_UNIT, innerOf } from './model.js';
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 
 /** The page's limit on one swap (0.25 ETH in pool units). The contracts have no limit. */
+/** How long a claim waits for the provider's gas before the person is asked to pay it (seconds). */
+const GAS_WAIT_SECS = 120;
+
 export const PAGE_MAX_UNITS = 25_000_000n;
 const LOCK_GAS = 4_900_000n; // what a DualMode escrow lock takes (mainnet fork: 4,900,200, the calldata floor), for the price check
 export const MAX_CSV = 1008;
@@ -277,8 +280,12 @@ export function makeSwapClient(cfg) {
       }
       const gas = gasOf(rec);
       try { await sendClaim(rec, lock, gas); } catch (e) {
-        if (e.needGas) return step(rec, 'need-gas', { needGas: { address: e.address, wei: String(e.need) } });
-        throw e;
+        if (!e.needGas) throw e;
+        // the provider puts the gas there after its lock, in a transaction of its own: give it time before the person is asked to pay
+        // for it (not when the deadline is near, where the claim cannot wait)
+        const since = rec.gasWait ?? now();
+        if (now() - since < GAS_WAIT_SECS && lock.terms.deadline - t > 2 * GAS_WAIT_SECS) return step(rec, 'eth-locked', { gasWait: since, note: 'waiting for the provider’s gas' });
+        return step(rec, 'need-gas', { gasWait: since, needGas: { address: e.address, wei: String(e.need) } });
       }
       return step(rec, 'claiming');
     }

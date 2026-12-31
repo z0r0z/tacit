@@ -163,6 +163,9 @@ try {
     await S.btc.mine(2); await P.service.tick(); // locks ETH; no second pass, so no gas
     await S.finalize();
     let r2 = await turn(b, s.id, { provider: false });
+    assert.equal(r2.status, 'eth-locked', `the provider's gas is waited for first: ${r2.status} ${r2.error}`);
+    await S.advance(150);
+    r2 = await turn(b, s.id, { provider: false });
     assert.equal(r2.status, 'need-gas', `${r2.status} ${r2.note} ${r2.error}`);
     assert.equal(await S.balanceOf(r2.needGas.address), 0n);
     ok('provider gone after its ETH lock: the person is told the gas key needs ETH, and t stays unsent');
