@@ -205,8 +205,8 @@ await check('a client that keeps failing is stopped, and so is one that keeps se
   for (let i = 0; i < 8; i++) assert.equal((await a.post(call({ body: i + 1 }))).status, 400);
   assert.equal((await a.post(call({ body: 99 }))).status, 429);
   a.tick(11 * 60e3);
-  const b = setup();
-  for (let i = 0; i < 12; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
+  const b = setup({ env: { STARFISH_MOVE_DAILY_WEI: String(10n ** 18n) } });
+  for (let i = 0; i < 30; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
   assert.equal((await b.post(call({ body: 99, owner: '0x' + '55'.repeat(20) }))).status, 429);
 });
 await check('forty completions may be in flight at once and no more, and one read of the chain a round answers for all of them', async () => {

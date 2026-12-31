@@ -73,12 +73,12 @@ try {
     return false;
   };
   const noteLine = async () => ({ bal: await txt('#sfc-bal'), combine: (await page.$('#sfc-combine:not([hidden])')) ? await txt('#sfc-combine') : '(hidden)' });
-  const four = await refresh(async () => /4 notes/.test(await txt('#sfc-bal')));
+  const four = await refresh(async () => /4 private notes/.test(await txt('#sfc-bal')));
   check('where nothing is spent, the control is not shown', (await noteLine()).combine === '(hidden)');
   await page.click('[data-tab="withdraw"]');
   const before = await noteLine();
   out(`[${el()}] BEFORE`, before);
-  check('the card shows 4 notes next to the balance', four && /4 notes/.test(before.bal), before.bal);
+  check('the card shows 4 notes next to the balance', four && /4 private notes/.test(before.bal), before.bal);
   check('on Withdraw the quiet control is shown with the split', /4 ETH notes: .*\+ 1 smaller\. One payment uses up to two\.\s*Combine notes$/.test(before.combine), before.combine);
   await page.screenshot({ path: K.W + '/combine-before.png', fullPage: true });
   const num = (s) => Number((s.match(/([\d.]+)\s*ETH/) || [])[1]);
@@ -105,7 +105,7 @@ try {
   await fx.advance(1300); await S.skew(1300);   // the next block is outside the turn leader's WINDOW, as in a live chain after a quiet spell
   await landed(3);
   const mid = await noteLine(); out(`[${el()}] AFTER 1`, mid);
-  check('after the first merge: 3 notes and the control stays', /3 notes/.test(mid.bal) && /3 ETH notes/.test(mid.combine), JSON.stringify(mid));
+  check('after the first merge: 3 notes and the control stays', /3 private notes/.test(mid.bal) && /3 ETH notes/.test(mid.combine), JSON.stringify(mid));
   const balMid = num(mid.bal);
   check('balance preserved less the fee', Math.abs((balBefore - fee1) - balMid) < 0.0000015, `before ${balBefore} - fee ${fee1} = ${balBefore - fee1}, shown ${balMid}`);
 
@@ -118,7 +118,7 @@ try {
   await fx.advance(1300); await S.skew(1300);
   await landed(2);
   const after = await noteLine(); out(`[${el()}] AFTER 2`, after);
-  check('after the second merge: 2 notes and the control is gone', /2 notes/.test(after.bal) && after.combine === '(hidden)', JSON.stringify(after));
+  check('after the second merge: 2 notes and the control is gone', /2 private notes/.test(after.bal) && after.combine === '(hidden)', JSON.stringify(after));
   check('balance preserved less both fees', Math.abs((balBefore - fee1 - fee2) - num(after.bal)) < 0.000003, `before ${balBefore} - ${fee1} - ${fee2}, shown ${num(after.bal)}`);
   await page.screenshot({ path: K.W + '/combine-after.png', fullPage: true });
   out('activity rows:', await txt('#sfc-acts'));

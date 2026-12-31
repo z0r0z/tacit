@@ -320,7 +320,7 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
 .sfc-prog i { display: block; height: 100%; border-radius: 999px; background: var(--kem); transform-origin: left; transform: scaleX(.04); transition: transform 1s linear; }
 .sfc-prog[data-done] i { transform: none; }
 .sfc-acts .sfc-prog p { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0 0; }
-.sfc-prog em { font-style: normal; font-variant-numeric: tabular-nums; }
+.sfc-prog em { flex: none; white-space: nowrap; font-style: normal; font-variant-numeric: tabular-nums; }
 .sfc-prog[data-done] span { color: var(--kem); }
 .sfc-prog[data-busy] i { width: 38%; transition: none; animation: sfc-busy 1.2s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes sfc-busy { from { transform: translateX(-100%); } to { transform: translateX(264%); } }
@@ -477,7 +477,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=aae28498">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=1c28a7ce">
+<link rel="modulepreload" href="/starfish/card.js?cb=2ee72e52">
 <link rel="modulepreload" href="/private-route.js?cb=015c5669">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -681,6 +681,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=fd05a66b" async></script>
 <script type="module" src="/starfish/tracker.js?cb=6636d9f2"></script>
-<script type="module" src="/starfish/card.js?cb=1c28a7ce"></script>
+<script type="module" src="/starfish/card.js?cb=2ee72e52"></script>
 </body>
 </html>
