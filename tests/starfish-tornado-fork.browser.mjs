@@ -169,6 +169,7 @@ const depositsOf = async (from) => (await rpc('eth_getLogs', [{ address: CHAIN, 
 try {
   for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch (e) { if (i > 60) throw e; await pause(1000); } }
   born = BigInt(await rpc('eth_blockNumber'));
+  await rpc('anvil_setNextBlockBaseFeePerGas', ['0x5f5e100']);   // 0.1 gwei: on a day of dear gas a 0.01 ETH note rightly waits for it to come down
   relay = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC }, pollMs: 700, log: (m) => console.log(`  relay: ${m}`), send: (raw) => rpc('eth_sendRawTransaction', [raw]),
     rpc: (m, p) => (m === 'eth_maxPriorityFeePerGas' ? Promise.resolve('0x989680') : rpc(m, p)) });   // (mainnet's tip: anvil's own suggestion is a hundred times it)
   for (const a of [relay.relay, USER, BENEFICIARY]) { await rpc('anvil_setCode', [a, '0x']); await rpc('anvil_setBalance', [a, '0x56bc75e2d63100000']); }
@@ -194,6 +195,10 @@ try {
   ok('two notes pasted at once are listed before signing in, and are still there after');
   await pause(Number(process.env.READ_MS || 25_000));   // a person reads the figures; the tree is made meanwhile
   await shot(page, '#sf-card', 'phone-3-ready');
+  if (process.env.SPREAD) {   // SPREAD=1: spaced out, with a short wait in place of the 10 to 40 minutes
+    await page.evaluate(() => { (globalThis.__tacitV2 ||= {}).tornadoGap = [45_000, 45_000]; });
+    await page.check('#sfc-tornado input[name=spread]');
+  }
   const t1 = Date.now();
   await page.click('#sfc-tornado .sfm-go >> nth=-1');
   await page.waitForSelector('.sft-run');
@@ -201,6 +206,15 @@ try {
   await shot(page, '#sf-card', 'phone-4-moving');
   await noOverflow(page, 'moving');
   while (sends < 1) { await pause(100); if (Date.now() - t1 > 240_000) throw new Error('no withdrawal: ' + await page.locator('#sfc-tornado').innerText()); }
+  if (process.env.SPREAD) {
+    await page.waitForSelector('.sft-gap', { timeout: 60_000 });
+    while ((await depositsOf(from)).length < 1) await pause(300);
+    assert.equal(await notes[1].spent(), false);
+    await pause(1000);
+    await shot(page, '#sf-card', 'phone-4b-spaced');
+    await noOverflow(page, 'spaced out');
+    ok('spaced out: the first note is in Starfish while the second, untouched, waits its turn');
+  }
   console.log(`  from Move to the first withdrawal sent: ${((Date.now() - t1) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(0)} s after the note went in)`);
   for (;;) { if ((await depositsOf(from)).length >= 2) break; if (Date.now() - t1 > 300_000) throw new Error('not completed: ' + await page.locator('#sfc-tornado').innerText()); await pause(500); }
   console.log(`  from Move to both notes in Starfish: ${((Date.now() - t1) / 1000).toFixed(1)} s`);
@@ -219,7 +233,7 @@ try {
   if (process.env.SMALL) { await page.waitForSelector('#sfc-tornado .sfm-go', { timeout: 60_000 }); await page.click('#sfc-tornado .sfm-go'); await page.waitForFunction(() => /^Move/.test([...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1)?.textContent || ''), null, { timeout: 90_000 }); }
   await page.fill('#sfc-tornado input[name="note"]', notes[2].text);
   await page.click('#sfc-tornado .sfm-go >> nth=-1');
-  await page.waitForFunction(() => /Nothing was sent/.test(document.querySelector('#sfc-tornado').textContent), null, { timeout: 120_000 });
+  await page.waitForFunction(() => /Nothing was sent/.test(document.querySelector('#sfc-tornado').textContent), null, { timeout: 120_000 }).catch(async (e) => { throw new Error(`${e.message}\n${await page.locator('#sfc-tornado').innerText()}`); });
   assert.equal(await notes[2].spent(), false);
   await shot(page, '#sf-card', 'phone-6-refused');
   await page.waitForFunction(() => { const b = [...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1); return b && !b.disabled && /^Move 0.01 ETH/.test(b.textContent); }, null, { timeout: 60_000 });

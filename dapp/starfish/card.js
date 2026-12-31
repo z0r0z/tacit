@@ -313,11 +313,22 @@ async function take(w, id) {
 const ACT_STEPS = ['Proof', 'Wallet', 'Ethereum', 'Block'];
 const stepAt = (r) => (r.state === 'flight' ? Math.max(0, ACT_STEPS.indexOf(r.step)) : r.state === 'sent' || r.state === 'open' ? 2 : 3);
 const flightRow = (f) => ({ id: f.id ?? f.key, key: f.key, kind: 'deposit', asset: f.asset, units: f.units, state: !f.sent ? 'flight' : f.mined ? 'waiting' : 'sent', at: f.sent, txHash: f.txHash, step: f.step, label: f.label });
+// Deposits of one coin that stand at the same point (several boxes moved in one go) are one row, in the place and the element of the first: `all` holds them.
+function together(rows) {
+  const out = [], at = new Map();
+  for (const r of rows) {
+    const k = r.kind === 'deposit' && (r.state === 'waiting' || r.state === 'landed') && r.units != null ? `${r.asset}:${r.state}` : null, first = k && at.get(k);
+    if (!first) { if (k) at.set(k, out.length + 1); out.push(r); continue; }
+    const g = out[first - 1], all = [...(g.all || [g]), r];
+    out[first - 1] = { ...g, all, units: String(all.reduce((t, x) => t + BigInt(x.units), 0n)) };
+  }
+  return out;
+}
 function shownRows() {
   if (!S.root) return [];
   // a private swap is one row (`psParts`): the wallet's own rows for its legs (the spend that takes the coin out, the deposit that brings the other in) are not shown beside it
   const swaps = psRows(), held = psOn()?.covered() || null, fresh = swaps.some((x) => !x.exitId && x.phase === 'leaving');
-  return [...(S.view?.rows || []).filter((r) => !(held?.has(String(r.id)) || (fresh && r.kind === 'swap'))), ...(S.flights || []).filter((f) => !f.seen).map(flightRow),
+  return [...together((S.view?.rows || []).filter((r) => !(held?.has(String(r.id)) || (fresh && r.kind === 'swap')))), ...(S.flights || []).filter((f) => !f.seen).map(flightRow),
     ...swaps.map((x) => ({ id: `ps:${x.escrow}`, key: `ps:${x.escrow}`, kind: 'ps', state: x.phase === 'done' || x.phase === 'back' ? 'landed' : 'swap', ps: x }))];
 }
 // The wallet has read these rows: a deposit under way that is among them is the wallet's row from now on.
@@ -331,16 +342,17 @@ function actParts(r) {
   const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
-  const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${rowId(r)}" aria-label="Dismiss">\u00d7</button>`;
-  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
+  const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${(r.all || [r]).map(rowId).join(' ')}" aria-label="Dismiss">\u00d7</button>`;
+  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: Math.min(...(r.all || [r]).map(since)), sent: r.state === 'sent' };
   const at = stepAt(r);
   const steps = r.kind === 'deposit' && prog && !prog.done ? ACT_STEPS.map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('') : '';
   // Box deposits can name the box itself as the refund address.
   const change = r.kind === 'deposit' && r.state === 'landed'
-    ? `<p>A small ${a.symbol} payment can be change from this deposit. Starfish returns any amount above the final cost to the refund address, or records a credit there.</p>` : '';
-  const tx = /^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? `<p><a href="https://etherscan.io/tx/${r.txHash}" target="_blank" rel="noopener noreferrer">View transaction</a></p>` : '';
+    ? '<p>Anything unused goes back to the refund address, or is kept there as a credit.</p>' : '';
+  const link = (h, t) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${t}</a>`, txs = (r.all || [r]).map((x) => x.txHash).filter((h) => /^0x[0-9a-f]{64}$/i.test(h || ''));
+  const tx = !txs.length ? '' : r.all ? `<p>Transactions: ${txs.map((h, i) => link(h, i + 1)).join(' \u00b7 ')}</p>` : `<p>${link(txs[0], 'View transaction')}</p>`;
   const ended = typeof ENDED[r.state] === 'function' ? ENDED[r.state](r) : ENDED[r.state];
-  return { head: `<span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}`, steps, prog, more: (ended ? `<p data-bad>${ended}</p>` : calmLine(r)) + change + tx };
+  return { head: `<span>${r.all ? `${r.all.length} deposits` : KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}`, steps, prog, more: (ended ? `<p data-bad>${ended}</p>` : calmLine(r)) + change + tx };
 }
 const BAR = '<b><i></i></b><p><span></span><em></em></p>';
 // Writes a row into its element, each part only when it changed: a list rewritten whole swallowed clicks on its buttons and started every bar again.
@@ -566,8 +578,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=88acb997'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d34f2d10').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=0d589b16'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=ccc3eed6').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1444,7 +1456,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=79803ccd').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=e8fa4897').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1713,12 +1725,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d34f2d10')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=ccc3eed6')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=88acb997')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=0d589b16')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -2339,7 +2351,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
       li?.setAttribute('data-gone', '');
       const back = () => { li?.removeAttribute('data-gone'); };
       const w = wallet();
-      if (!w) back(); else if (gone.dataset.dismiss.startsWith('ps:')) psDismiss(gone.dataset.dismiss.slice(3)).then(balances, back); else w.dismiss(gone.dataset.dismiss).then(balances, back);
+      if (!w) back(); else if (gone.dataset.dismiss.startsWith('ps:')) psDismiss(gone.dataset.dismiss.slice(3)).then(balances, back); else (async () => { for (const id of gone.dataset.dismiss.split(' ')) await w.dismiss(id); })().then(balances, back);
     }
     if (S.lock && (tab || chip || pay || smode)) return;
     if (pay) { payWith(pay.dataset.pay === 'eth'); settle(); }

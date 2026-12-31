@@ -31,12 +31,12 @@ const stubs = {
   jsonRpc: () => async () => { throw new Error('unused'); },
   V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
   relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
-  relaySubmit: async () => '0x', injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
+  relaySubmit: async () => { throw Object.assign(new Error('The relay answered: busy. Press again in a minute.'), { definite: true, busy: true }); }, injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
   parseNoteString: (t) => { const m = /^tornado-eth-([\d.]+)-(\d+)-0x([0-9a-f]{124})$/.exec(t); if (!m) throw new Error('bad'); return { chainId: Number(m[2]), amount: m[1], nullifierHash: m[3][0] }; },
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
   MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
-  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); return { pending: { reclaim: { amount: '100000000', body: '0x' + w64(6 + T.completed.length) } } }; },
+  completeEthBox: async ({ address, maxFee, submit }) => { if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); return { pending: { reclaim: { amount: '100000000', body: '0x' + w64(6 + T.completed.length) } } }; },
 };
 globalThis.__tornadoStubs = stubs;
 const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -45,7 +45,7 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getCode') return T.box.get(p[0])?.code || '0x';
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
-  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(i + 7) + w64(box) })); }
+  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units, block = 26_600_000 }, i) => ({ blockNumber: '0x' + block.toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(i + 7) + w64(box) })); }
   if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : p[0].data.startsWith('0x1808eeb8') && T.pending ? w64(1) : w64(0));
   throw new Error(m);
 } };
@@ -279,6 +279,93 @@ await check('switching during a slow scan cannot lend a confirmation or reservat
   assert.deepEqual(M.readRecs('acct'), []);
   assert.doesNotMatch(text(root), /Moved\.|This deposit is private/);
   root.remove();
+});
+await check('overlapping polls consume each completed scan in a three-note batch', async () => {
+  world();
+  const { root, m } = mount();
+  paste(root, ['a', 'b', 'c'].map(c => note('1', c)).join(' '));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.completed.length === 3 && !m.state.busy && !m.state.looking, 'three submissions');
+  const bodies = [], polls = [];
+  let release;
+  T.w = { ...wallet, depositSeen: body => new Promise(resolve => { bodies.push(body); release = resolve; }) };
+  polls.push(m.look(true));
+  for (let i = 0; i < 3; i++) {
+    await until(() => release, 'next wallet scan');
+    assert.doesNotMatch(text(root), /Moved\./);
+    // A new poll begins while the previous scan is finishing.
+    polls.push(m.look());
+    release(true);
+    release = null;
+  }
+  await until(() => /Moved\./.test(text(root)) || bodies.length > 3, 'batch result');
+  assert.deepEqual(bodies, [7, 8, 9].map(n => '0x' + w64(n)));
+  await Promise.all(polls);
+  assert.match(text(root), /Moved\./);
+  T.w = wallet;
+  await m.look(true);
+  assert.doesNotMatch(text(root), /Moved\./, 'a later full scan can withdraw confirmation');
+  root.remove();
+});
+await check('a relay that is busy: the ETH is said to be safe and to be tried again by itself, and it is', async () => {
+  world({ busy: 1 });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => /The relay is busy/.test(text(root)) && !m.state.busy, 'the wait');
+  assert.match(text(root), /tries again by itself/);
+  assert.doesNotMatch(text(root), /Needs a look|press again/i);
+  assert.equal(M.readRecs('acct').length, 1);
+  m.state.autoAt = 0;
+  await until(() => { m.look(true); return T.completed.length === 1; }, 'the second try');
+  await until(() => !m.state.busy, 'submitted');
+  assert.doesNotMatch(text(root), /Moved\./);
+  T.credits = new Set(['0x' + w64(7)]);
+  await m.look(true);
+  await until(() => !m.state.run.length && /Moved\./.test(text(root)), 'the end');
+  root.remove();
+});
+await check('spaced out: offered for several notes, the second waits its turn and can be sent at once or left untouched', async () => {
+  for (const way of ['go', 'stop', 'time']) {
+    world();
+    globalThis.__tacitV2.tornadoGap = way === 'time' ? [30, 60] : [6e5, 6e5];
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    assert.equal(root.querySelector('input[name=spread]'), null);
+    paste(root, note('1', 'b') + note('1', 'c'));
+    root.querySelector('input[name=spread]').click();
+    await until(() => !go(root).disabled, 'ready');
+    go(root).click();
+    if (way !== 'time') {
+      await until(() => /Leaves in about 10 min/.test(text(root)) && T.completed.length === 1, 'the wait');
+      assert.equal(T.withdrawals.length, 1);
+      [...root.querySelectorAll('.sft-gap button')][way === 'go' ? 0 : 1].click();
+    }
+    await until(() => !m.state.busy, 'the end');
+    assert.equal(T.withdrawals.length, way === 'stop' ? 1 : 3);
+    assert.equal(root.querySelectorAll('.sft-note').length, way === 'stop' ? 2 : 0);
+    assert.equal(M.readRecs('acct').length, 0);
+    root.remove();
+  }
+  delete globalThis.__tacitV2.tornadoGap;
+});
+await check('a page opened again after the block took the deposit in says the move is over, for a day, and not while new notes are listed', async () => {
+  // (the test above has read the deposits up to the head: these come after)
+  for (const [block, over] of [[26_649_990, true], [26_649_990 - 7300, false]]) {
+    world({ made: [{ box: box(over ? 3 : 4), units: 77n + BigInt(block), block }] });
+    T.box.set(box(over ? 3 : 4), { code: '0x01', bal: 0n });
+    const { root, m } = mount();
+    await until(() => m.state.lookedAt, 'the read');
+    assert.doesNotMatch(text(root), /Moved\./);
+    T.credits = new Set(['0x' + w64(7)]);
+    await m.look(true);
+    assert.equal(/Moved\. Your ETH is private/.test(text(root)), over);
+    paste(root, note('1', 'a'));
+    assert.doesNotMatch(text(root), /Moved\./);
+    root.remove();
+  }
 });
 console.log(`${n} checks passed`);
 process.exit(0);
