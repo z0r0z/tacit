@@ -256,7 +256,8 @@ export function mountPoolV2Card(el, host = {}) {
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
 <form data-pv2="send"><label for="pv2-to">Send privately to a pool v2 address</label><textarea id="pv2-to" name="to" placeholder="tacitp2:…"></textarea><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to send in ETH"><button>Send</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
 <form data-pv2="withdraw"><label for="pv2-wd">Withdraw to an Ethereum address</label><input id="pv2-wd" name="to" placeholder="0x…" autocomplete="off"><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to withdraw in ETH"><button>Withdraw</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
-<div class="pv2-st" data-pv2="status" role="status"></div>`;
+<div class="pv2-st" data-pv2="status" role="status"></div>
+<div data-pv2="damaged" hidden><p>This browser's record of your payments cannot be read. Before starting a new one, check that earlier payments arrived: a payment still on its way is no longer tracked here, so sending it again could pay twice.</p><button type="button" data-pv2="restart">Start a new payment record</button></div>`;
   const $ = (k) => card.querySelector(`[data-pv2="${k}"]`);
   let busy = false;
   const status = (text, err = false) => { const s = $('status'); s.textContent = text; s.classList.toggle('err', err); };
@@ -276,7 +277,7 @@ export function mountPoolV2Card(el, host = {}) {
         return;
       }
       status(done);
-    } catch (e) { status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true); } finally {
+    } catch (e) { status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true); if (e?.journalBlocked && w.paymentHistoryDamaged()) $('damaged').hidden = false; } finally {
       busy = false; card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
     }
   };
@@ -385,6 +386,12 @@ export function mountPoolV2Card(el, host = {}) {
     if (!accounts?.some((a) => a.toLowerCase() === prior.from)) throw new Error('Reconnect the original Ethereum account to check this shield.');
     return finishShield(eth, prior, $('shield'));
   })));
+  $('restart').addEventListener('click', run('Starting a new payment record…', async () => {
+    if (!globalThis.confirm?.('Have you checked that your earlier payments arrived?')) return '';
+    await w.resetPaymentHistory();
+    $('damaged').hidden = true;
+    return 'A new payment record was started.';
+  }));
   $('keep').addEventListener('click', cancelDecision);
   $('ack').addEventListener('click', run('Checking shield history…', exclusive(async (_, prior) => {
     if (!prior) return 'No pending shield.';

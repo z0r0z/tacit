@@ -408,6 +408,24 @@ await t('an unreadable journal or silently discarded write blocks handoff but le
   }
 });
 
+await t('a damaged payment history can be started again, and only a damaged one', async () => {
+  for (const bad of [new Uint8Array(48), 'not bytes']) {
+    const chain = threeNotes(), scanStore = memStore(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
+    const first = open(ROOT, chain, relay, { scanStore });
+    await first.sync();
+    await big(first);
+    const name = [...scanStore.m.keys()].find((k) => k.startsWith('pool-v2-tied:'));
+    scanStore.m.set(name, bad);
+    const w = open(ROOT, chain, relay, { scanStore });
+    await assert.rejects(big(w), { journalBlocked: true });
+    assert.equal(w.paymentHistoryDamaged(), true);
+    await w.resetPaymentHistory();
+    assert.equal(w.paymentHistoryDamaged(), false);
+    await big(w);
+    await assert.rejects(w.resetPaymentHistory(), /not damaged/);
+  }
+});
+
 await t('a late unsent release cannot erase a peer payment, and a stale self-send returns no call', async () => {
   const chain = threeNotes(), scanStore = memStore(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
   const wallet = () => open(ROOT, chain, relay, { scanStore });

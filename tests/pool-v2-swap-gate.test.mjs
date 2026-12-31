@@ -16,9 +16,9 @@ const mainnet = {
 const providers = [{ base: SWAP_LP_BASE, name: 'lp' }];
 const at = (entry, p = providers) => swapSetup({ deployments: { 1: entry }, providers: p, override: null });
 
-test('as shipped the swap is off: no mainnet deployment and no provider', () => {
+test('as shipped the swap is off: the mainnet deployment is listed and no provider is', () => {
   assert.equal(SWAP_PROVIDERS.length, 0);
-  assert.equal(POOL_V2_DEPLOYMENTS['1'], undefined);
+  assert.ok(POOL_V2_DEPLOYMENTS['1'].contracts.escrow);
   assert.equal(swapSetup({ override: null }), null);
 });
 test('a pinned mainnet deployment with its escrow and a provider behind the private route turns it on', () => {

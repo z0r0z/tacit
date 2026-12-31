@@ -30,6 +30,21 @@
 //   memoRho                       'unbound' for the first Sepolia preview alone: its notes' rho was made from the memo with no pool in it
 //                                 (memo.js). Omitted everywhere else, and never set for a new pool: a note's rho names its chain and pool
 export const POOL_V2_DEPLOYMENTS = Object.freeze({
+  // Ethereum mainnet (alpha): the ceremony verifier behind DualMode. Read back from the chain by tools/pool-v2/deployment-entry.mjs.
+  // txBTC is not attached yet (no adapter, no asset id).
+  1: Object.freeze({
+    chainId: 1, deployBlock: 26745274, verifier: 'ceremony', layout: 'dual', saltTag: 'v1', deployer: '0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7', taxisGate: null,
+    contracts: Object.freeze({
+      pool: '0x0000000000001A8F284750553C1c010E80aa98f8', hasher: '0x34290Cf5101B013033dc6F3CA77B2241dF618C56', verifier: '0xE87b7838848Eb3bFd470e89cCA7cc761f7C33F53',
+      escrow: '0x0000000000021c969E574cDA4fa00f87fc397774', swapRouter: '0x0000000000021d938503f04F03736214D9065abD', boxes: '0x00000000000240d3F7d301C84010aeEDe2b9eaB5',
+      adapter: null, v2Router: '0x000000000002409b44B5C28F738c6A7A81732D0D',
+    }),
+    rpc: 'https://ethereum-rpc.publicnode.com', keeper: 'https://tacit-evm-pool-keepers.onrender.com/1/evm-pool/keeper', api: 'https://api.tacit.finance',
+    relayers: Object.freeze(['0xa1b410038BEF70dBFCabf27Da221d030A301A34B']),
+    // pinned on Filebase (read back through the gateway and checked against these sha256s)
+    wasm: 'https://ipfs.filebase.io/ipfs/QmZDS9ErcTbjM8DF59mXm7fFVtLtduKEqQN1GiGf5XhiST', wasmSha256: '8d473e20a0df75d4afc32db3a6ec0def283f11ab3d7aaeb98587bed38ed6c01e',
+    zkey: 'https://ipfs.filebase.io/ipfs/QmTQVRRaNL6NhHe41jdKuZ7n9CXAMEy9A6BHnN4ok8Xmw5', zkeySha256: '4a126477b0c8d3d49dd6959738146ea05de0488c8bed21820117cf8815bde9e7',
+  }),
   // Sepolia preview (DEV verifier, salt tag dev1; the ceremony deploy keeps tag v1). Read back from the broadcast record by
   // tools/pool-v2/deployment-entry.mjs: caps 1000000000 ETH units and 50000000 txBTC units (txBTC = 0x595a87f1d67b0399dc5e11d8e1e6f16e53a620db).
   11155111: Object.freeze({
@@ -46,8 +61,8 @@ export const POOL_V2_DEPLOYMENTS = Object.freeze({
   }),
 });
 
-// The chain the card shows when nothing else is configured: Sepolia while pool v2 is a preview.
-export const POOL_V2_CHAIN = 11155111;
+// The chain the card shows when nothing else is configured.
+export const POOL_V2_CHAIN = 1;
 
 /**
  * What an entry that is not a dev preview lacks before the card may use it: the sha256 of the circuit and of the proving key (without

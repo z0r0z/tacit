@@ -302,12 +302,14 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const keptTied = scanStore && keys.cache ? {
     name: 'pool-v2-tied:' + bytesToHex(prf(keys.cache, 'tacit-pool-v2-tied-name')).slice(0, 32),
     key: crypto.subtle.importKey('raw', prf(keys.cache, 'tacit-pool-v2-tied-seal'), 'AES-GCM', false, ['encrypt', 'decrypt']),
-    opening: null, previous: null, blocked: false,
+    opening: null, previous: null, blocked: false, damaged: false,
   } : null;
   async function openTied() {
+    let held = false; // a record is there: if it then cannot be read, it is damaged and the person may start it again
     try {
       const b = await scanStore.get(keptTied.name);
       if (b == null) return;
+      held = true;
       if (!(b instanceof Uint8Array) || b.length < 29) throw journalError();
       keptTied.previous = b.slice();
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, await keptTied.key, b.subarray(12));
@@ -320,15 +322,26 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
         tied.push(t);
         if (t.until > Date.now()) for (const nf of t.nfs) pending.add(nf); // still held: `synced` frees them when the hold ends
       }
-    } catch { keptTied.blocked = true; } // reads remain available, spending needs a clean reload
+    } catch { keptTied.blocked = true; keptTied.damaged = held; } // reads remain available, spending needs a clean reload
   }
-  async function keepTied() {
+  const historyDamaged = () => !!keptTied?.damaged;
+  // Replace a payment history that cannot be read with an empty one. What it held is lost: a payment made before may still be on its way,
+  // so this is only for a person who has checked their earlier payments (the card asks).
+  async function resetPaymentHistory() {
+    if (keptTied) await (keptTied.opening ??= openTied());
+    if (!keptTied?.damaged) throw new Error('pool-v2: the payment history is not damaged');
+    keptTied.blocked = false;
+    await keepTied(true);
+    if (keptTied.blocked) throw journalError();
+    keptTied.damaged = false;
+  }
+  async function keepTied(replace = false) { // replace: over a damaged record, which cannot be compared
     if (!keptTied) return;
-    if (keptTied.blocked) return;
+    if (keptTied.blocked && !replace) return;
     try {
       await journalWrite(async () => {
         const old = keptTied.previous, current = await scanStore.get(keptTied.name);
-        if (keptTied.blocked || !sameRecord(old, current)) throw journalError();
+        if (!replace && (keptTied.blocked || !sameRecord(old, current))) throw journalError();
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const text = JSON.stringify({ v: 1, tied: tied.map((g) => ({ nfs: [...g.nfs].map(String), until: g.until, paid: g.paid })) });
         const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keptTied.key, new TextEncoder().encode(text)));
@@ -630,6 +643,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   }
 
   return {
+    paymentHistoryDamaged: historyDamaged, resetPaymentHistory,
     shieldHistory,
     address: keys.address,
     short: keys.short,
