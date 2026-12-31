@@ -9,9 +9,15 @@
 // Randomness is one 32-byte entropy: the ephemeral key is prf64(entropy, "tacit-v2-memo-eph") mod (n − 1) + 1, the encapsulation's m is
 // prf(entropy, "tacit-v2-memo-kem"), the pad prf(entropy, "tacit-v2-memo-pad")[0..7].
 //
-// Only the note's rho differs from V2, by its own label and field: rho = prf64(s, "tacit-pool-v2-rho") as a 512-bit big-endian number mod r
-// (BLS12-381's scalar field), where V2 takes six KoalaBear elements from "tacit-v2-rho". The asset is not in the memo: a Transacted event
-// names it, and the recipient recomputes the leaf with it.
+// Only the note's rho differs from V2, by its own label and field: rho = prf64(s, "tacit-pool-v2-rho-at" ‖ chain id (32 bytes) ‖ pool (20
+// bytes)) as a 512-bit big-endian number mod r (BLS12-381's scalar field), where V2 takes six KoalaBear elements from "tacit-v2-rho". The
+// asset is not in the memo: a Transacted event names it, and the recipient recomputes the leaf with it.
+//
+// The rho names the pool because nothing else of a note does: the memo opens for its recipient wherever it is posted, and the nullifier is
+// h3(NF; nk, leaf, index) with one nk for every pool. With a rho made from s alone, the leaf beside a memo would be the recipient's note in
+// any pool it was copied to, at the same index with the same nullifier, and spending the copy would show which spend spent the first. The
+// first Sepolia preview's notes were made that way (rho = prf64(s, "tacit-pool-v2-rho")); its entry says so (deployments.js `memoRho`), and
+// no other pool reads a note by that rule.
 //
 // A memo for a note made by `shield` (direct, a box, the adapter, the escrow) does not carry the value: the event shows the units, and one box
 // intent may complete several times with the same memo. Its value field is sealed as 0 and ignored when read.
@@ -37,8 +43,15 @@ export const felt = (wide) => big(wide) % R;
 const sharedSecret = (kem, ecdh, epk, scan, ct) => sha256(concatBytes(te.encode('tacit-v2-shared-secret'), kem, ecdh, epk, scan, ct));
 const tagOf = (s, memo) => prf(s, 'tacit-v2-memo-tag', memo.subarray(0, AT_TAG), memo.subarray(AT_PAD)).subarray(0, 16);
 
-/** The note's rho from its memo's shared secret. */
-export const rhoOf = (s) => felt(prf64(s, 'tacit-pool-v2-rho'));
+/**
+ * The note's rho from its memo's shared secret, in the pool `at` (keys.js deploymentBytes: chain id ‖ pool, 52 bytes). `at` null is the
+ * first preview's rule, which names no pool; a caller says which it means.
+ */
+export const rhoOf = (s, at) => {
+  if (at === null) return felt(prf64(s, 'tacit-pool-v2-rho'));
+  if (!(at instanceof Uint8Array) || at.length !== 52) throw new Error("pool-v2: a note's rho is for one pool: its chain id and address");
+  return felt(prf64(s, 'tacit-pool-v2-rho-at', at));
+};
 
 /**
  * Seals a note of `value` units to `to` ({ scan: 33 bytes, ek: 1,184 bytes }) with the 32-byte `entropy`: { memo, s }.

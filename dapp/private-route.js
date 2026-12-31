@@ -261,6 +261,7 @@ const routedSealed = (name) => (routedMade[name] ||= sealedModule()
 // `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.
 // `readWait`: how long a read is waited on before it counts as the road not answering. `restOnSlow: false`: a read slower than that fails without leaving the road alone for a minute (a slow explorer
 // behind the road is not a road that failed), so one slow read does not switch off every other.
+// The fetch it returns has `carries(url, init)`: whether that request is one of the carried ones, for a caller that sends nothing the road does not carry (dapp/pool-v2/relay.js).
 function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true } = {}) {
   let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
   const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
@@ -278,13 +279,18 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
       decision.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
     });
   };
-  return async (url, init = {}) => {
+  // the carried path's entry, or null for another host, another path, or a page with no road
+  const carried = (url, init = {}) => {
+    const u = String(url), base = ROUTE[name]?.url;
+    if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return null;
+    const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
+    return paths.find(([m, re]) => m === method && re.test(path)) ?? null;
+  };
+  return Object.assign(async (url, init = {}) => {
     init.signal?.throwIfAborted();
     const direct = () => fetchImpl(url, init);
-    const u = String(url), base = ROUTE[name]?.url;
-    if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
-    const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
-    const hit = paths.find(([m, re]) => m === method && re.test(path));
+    const u = String(url), method = String(init.method || 'GET').toUpperCase();
+    const hit = carried(url, init);
     if (!hit) return direct();
     // a POST that only reads (an entry marked 'read') is a read: it is waited on, and when the road fails it fails, not asks (its optional fourth member is how long it is waited on).
     // A read marked 'named' names what the person does: it is waited on like a read, but when the road fails the person is asked, as for a write.
@@ -314,12 +320,12 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     }
     init.signal?.throwIfAborted();
     return direct();
-  };
+  }, { carries: (url, init) => !!carried(url, init) });
 }
 // A Bitcoin read (/chain/main/...) is esploraFetch's, never this one's: it is refused here, so it cannot be sent straight to the API when the road fails.
 export const apiFetch = (opts) => {
   const f = routedFetch('api', API_PATHS, opts);
-  return (url, init) => (ROUTE.api?.url && String(url).startsWith(`${ROUTE.api.url}/chain/main/`) ? Promise.reject(new Error('A Bitcoin read goes through esploraFetch.')) : f(url, init));
+  return Object.assign((url, init) => (ROUTE.api?.url && String(url).startsWith(`${ROUTE.api.url}/chain/main/`) ? Promise.reject(new Error('A Bitcoin read goes through esploraFetch.')) : f(url, init)), { carries: f.carries });
 };
 
 // A read of the person's own Bitcoin script, address or transaction (dapp/esplora-route.js): the relay's /chain reads, carried by the same gateway, so the explorer behind them sees the relay and the relay

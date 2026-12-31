@@ -24,12 +24,28 @@ export const SEL = Object.freeze({
   transact: selector(`transact(${TX})`),
   run: selector(`run(${TX})`), // SwapShieldRouter, V2DepositRouter
   lock: selector(`lock(${TX})`), // SwapEscrow
-  redeem: selector(`redeem(${TX})`), // PraxisAdapter
+  redeem: selector(`redeem(${TX})`), // TaxisAdapter
+  redeemToBitcoin: selector(`redeemToBitcoin(${TX})`), // TaxisV2Adapter, the txBTC exit
   crossOut: selector(`crossOut(${TX})`), // BridgeGate
   shield: selector('shield(uint256,uint64,uint256,bytes)'),
-  root: selector('root()'), nextIndex: selector('nextIndex()'), unitOf: selector('unitOf(uint256)'),
+  root: selector('root()'), nextIndex: selector('nextIndex()'), unitOf: selector('unitOf(uint256)'), tokenOf: selector('tokenOf(uint256)'),
   spent: selector('spent(uint256)'), knownRoot: selector('knownRoot(uint256)'),
   register: selector('register(address)'), assetOfToken: selector('assetOfToken(address)'), // the open ERC-20 registry
+});
+/** Reads of the contracts an exit goes through (wallet.js crossOut, redeemToBitcoin): the bridge gate, the txBTC adapter, its lock NFT and its gate. */
+export const VIEW = Object.freeze({
+  bridgeIdFor: selector('bridgeIdFor(address)'), // BridgeGate: its bridge id for a token (the zero address is ETH)
+  headerRelay: selector('HEADER_RELAY()'), lastReflectionBlockHash: selector('lastReflectionBlockHash()'), // BridgeGate
+  canonicalSince: selector('canonicalSince(bytes32)'), // BitcoinHeaderRelay: 0 once the block has left its chain
+  gate: selector('gate()'), lockNft: selector('lock()'), commits: selector('commits()'), // TaxisV2Adapter
+  asset: selector('asset()'), classId: selector('classId()'), vault: selector('vault()'),
+  escrowed: selector('escrowed(uint256)'), // TaxisVault: whether it holds the lock's receipt
+  redeemKeyOf: selector('redeemKeyOf(bytes32)'), // the gate: the key a lock was redeemed for, by seed
+  record: selector('record(uint256)'), // TaxisLock: (txid, vout, sats, matureAt, seed, outputKey, commitment, classId)
+  gateValues: selector('gateValues(bytes32)'), // the gate: the lock's statement S
+  v2: selector('v2()'), // V2DepositRouter: the Starfish V2 it deposits into
+  pending: selector('pending(bytes32)'), // TacitBlocksV2: (refund, madeAt, forced) of a pending deposit, by its key
+  decimals: selector('decimals()'), // an ERC-20
 });
 export const TOPIC = Object.freeze({
   Shielded: topicOf('Shielded(uint256,address,uint256,uint256,uint64,uint256,bytes)'),
@@ -48,7 +64,7 @@ export function encodeTx(t) {
     + addr(t.recipient) + word(t.exit) + addr(t.relayer) + word(t.fee) + addr(t.caller)
     + word(off[1]) + word(off[2]) + word(off[3]) + dyn.join('');
 }
-/** Calldata for a function taking one Transaction (`transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`, the gate's `crossOut`). */
+/** Calldata for a function taking one Transaction (`transact`, a router's `run`, the escrow's `lock`, the adapters' `redeem` and `redeemToBitcoin`, the gate's `crossOut`). */
 export const txCall = (fn, t) => '0x' + SEL[fn] + word(32) + encodeTx(t);
 export const shieldCall = (asset, units, inner, memo = new Uint8Array()) =>
   '0x' + SEL.shield + word(asset) + word(units) + word(inner) + word(128) + tail(memo);
@@ -60,7 +76,7 @@ export const shieldCall = (asset, units, inner, memo = new Uint8Array()) =>
 export function decodeTxCall(data) {
   const h = strip(data);
   if (!/^[0-9a-f]*$/.test(h) || h.length % 64 !== 8 || h.length < 8 + 64 * 16) return null;
-  const fn = ['transact', 'run', 'lock', 'redeem', 'crossOut'].find((k) => SEL[k] === h.slice(0, 8));
+  const fn = ['transact', 'run', 'lock', 'redeem', 'redeemToBitcoin', 'crossOut'].find((k) => SEL[k] === h.slice(0, 8));
   if (!fn || BigInt('0x' + h.slice(8, 72)) !== 32n) return null;
   const b = h.slice(72), w = (i) => BigInt('0x' + b.slice(64 * i, 64 * i + 64));
   const a = (i) => { const v = w(i); if (v >> 160n) throw new Error('abi: not an address'); return '0x' + v.toString(16).padStart(40, '0'); };
@@ -69,7 +85,7 @@ export function decodeTxCall(data) {
     const o = w(i);
     if (o !== prev || o % 32n) throw new Error('abi: not the canonical layout');
     const n = BigInt('0x' + b.slice(Number(o) * 2, Number(o) * 2 + 64));
-    if (n > 65_536n) throw new Error('abi: bytes too long');
+    if (n > 131_072n) throw new Error('abi: bytes too long'); // a fast proof is up to 124,477 bytes; a transaction at most 128 KiB
     const end = Number(o) * 2 + 64 + Number(n) * 2;
     if (end > b.length) throw new Error('abi: bytes run past the end');
     return { v: hexToBytes(b.slice(Number(o) * 2 + 64, end)), next: o + 32n + ((n + 31n) / 32n) * 32n };
@@ -91,12 +107,39 @@ export const exitData = Object.freeze({
   v2Deposit: ({ v2Asset, shareCount, amount, body, refund }) => hexToBytes(word(3) + word(v2Asset) + word(shareCount) + word(amount) + word(body) + addr(refund)),
   /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 12 words (adaptor point and hashlock: exactly one is set; the other is zero). */
   escrowLock: (x) => hexToBytes(word(4) + escrowTerms(x)),
-  /** BridgeGate.crossOut: abi.encode(bytes32 destCommitment), the Bitcoin-side destination the proof binds (non-zero). */
+  /** TaxisV2Adapter.redeemToBitcoin: abi.encode(uint256 nftId, bytes32 K, uint64 expiry, bytes32 rx, bytes32 s): the lock that is redeemed, the key the gate
+   *  records for it (once, for good), and when the call expires. What K, rx and s are depends on the gate, and a wrong K on a kind 2 gate leaves the lock
+   *  unopenable: K is there the hash of the redeemer's secret, never a Bitcoin key (exits.js taxisRedeemExit builds and checks it; this only encodes).
+   *  A kind 2 gate reads no rx and s (the wallet writes zero for both). A kind 1 gate takes a BIP-340 key as K and its signature (rx, s) over
+   *  TaxisGate.ownerMessage, which it checks. */
+  taxisRedeem: ({ nftId, K, expiry, rx, s }) => hexToBytes(word(nftId) + word(K) + word(expiry) + word(rx) + word(s)),
+  /** BridgeGate.crossOut: abi.encode(bytes32 destCommitment). The destination is not a Bitcoin key or address: it is the leaf of the note the mint makes
+   *  (btc-envelopes.js crossoutDest builds it; wallet.js crossOut checks it against the gate). This only encodes it (non-zero). */
   crossOut: (dest) => {
     if (BigInt(dest) === 0n) throw new Error('abi: a cross-out destination commitment is non-zero');
     return hexToBytes(word(dest));
   },
 });
+// ── reading a router's exit data back, at the offsets its abi.decode reads ──
+const wordAt = (h, byte) => (byte >= 0 && 2 * (byte + 32) <= h.length ? BigInt('0x' + h.slice(2 * byte, 2 * byte + 64)) : null);
+/** SwapShieldRouter's exitData, abi.encode(uint8(1), Swap(venue, venueCall, assetOut, minOut, deadline, innerOut, memoOut)), or null when it is not that. */
+export function decodeSwapShield(b) {
+  const h = bytesToHex(b), s = wordAt(h, 32);
+  if (wordAt(h, 0) !== 1n || s === null || s > BigInt(b.length)) return null;
+  const [assetOut, minOut, deadline, innerOut, memoAt] = [2, 3, 4, 5, 6].map((i) => wordAt(h, Number(s) + 32 * i));
+  if ([assetOut, minOut, deadline, innerOut, memoAt].includes(null) || memoAt > BigInt(b.length)) return null;
+  const at = Number(s + memoAt), len = wordAt(h, at);
+  if (len === null || len > BigInt(b.length) || at + 32 + Number(len) > b.length) return null;
+  return { assetOut, minOut, deadline, innerOut, memoOut: b.slice(at + 32, at + 32 + Number(len)) };
+}
+/** V2DepositRouter's exitData, abi.encode(uint8(3), bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund), or null. */
+export function decodeV2Deposit(b) {
+  const h = bytesToHex(b);
+  if (b.length !== 192 || wordAt(h, 0) !== 3n) return null;
+  const [v2Asset, shareCount, amount, body, refund] = [1, 2, 3, 4, 5].map((i) => wordAt(h, 32 * i));
+  return { v2Asset, shareCount, amount, body, refund };
+}
+
 /** adaptorX / adaptorOdd: the x coordinate and the y parity (0 or 1) of the adaptor point T; both zero for a hash lock. */
 export const escrowTerms = ({ asset, units, adaptorX = 0n, adaptorOdd = 0, hashlock = 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
   word(asset) + word(units) + word(adaptorX) + word(adaptorOdd) + word(hashlock) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)

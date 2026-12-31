@@ -139,7 +139,7 @@ const job = async (id) => kv.get(jobKey(CHAIN, id), 'json');
 let nfNext = 1000n;
 const newNf = () => ++nfNext;
 function spend({ fn = 'transact', nf = newNf(), asset = ETH, exit = 5_000n, recipient = PLAIN, fee = 1_000_000n, caller = ZERO, xd = exitData.none(), salt = 0 } = {}) {
-  const proof = new Uint8Array(512); proof[0] = salt;
+  const proof = new Uint8Array(512); proof[511] = salt; // a bare proof starts with a coordinate's zero padding (a first byte 2 is the packet alone)
   return txCall(fn, {
     proof, root: 1n, asset, nf: [nf, 0n], out: [3n, 4n], recipient, exit, relayer, fee, caller,
     memo0: new Uint8Array(1152), memo1: new Uint8Array(1152), exitData: xd,
