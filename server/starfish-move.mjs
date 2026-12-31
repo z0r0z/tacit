@@ -56,6 +56,7 @@ const MAX_OPEN = 12;                 // completions in flight at once
 const STARFISH_MAX_OPEN = 40;        // and the Starfish relay's, where many move in on the same day
 const MAX_REVERTS = 6;
 const PER_CLIENT = { max: 12, ms: 10 * 60e3 };
+const STARFISH_PER_CLIENT = { max: 30, ms: 10 * 60e3 };   // one person may move many Tornado notes in one go
 const FAILS_PER_CLIENT = { max: 8, ms: 10 * 60e3 };
 const ALL_CHECKS = { max: 240, ms: 10 * 60e3 };
 const OWED_ASKS = { max: 120, ms: 10 * 60e3 };
@@ -67,6 +68,7 @@ const PUBLIC_MS = 180e3;             // and one that still simulates is offered 
 const OWN_AHEAD_SECS = 4n * 3600n;   // the furthest end of a completion the swap desk holds for a swap: signed when the swap was made, sent after it ran
 const OWN_SEND_MS = 240e3;           // and how long a send of one is left unmined before its nonce is taken back: its signature lasts hours, and every send behind it waits
 const REOFFER_MS = 20e3;             // a send not mined yet is handed to its endpoints again this often: one that missed it the first time gets it the next
+const APART_MS = 30 * 60e3;           // after a send that went out behind completions and did not land, how long the relay's own wait for them all again
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 // For a send whose contents must not be seen before it lands (a swap's run): Flashbots Protect sharing only the hash, and MEV Blocker's endpoint that shares the
 // transaction with no searcher. Both leave out a transaction that would revert.
@@ -112,7 +114,7 @@ function bucket({ max, ms }, now) {
 }
 
 export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null } = {}) {
-  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN });
+  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN, perClient: STARFISH_PER_CLIENT });
 }
 
 /// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
@@ -125,7 +127,7 @@ const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
 /// does not cover the gas is refused unless `free.owed` says yes, and GET <prefix>/owed-<asset>/<box> answers { owed } before anything is signed.
 export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
   envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
-  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null, maxOpen = MAX_OPEN } = {}) {
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null, maxOpen = MAX_OPEN, perClient = PER_CLIENT } = {}) {
   const E = (k) => env[`${envPrefix}_${k}`];
   const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
@@ -188,8 +190,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
   const jobs = new Map();
   const prices = [];
-  const clients = bucket(PER_CLIENT, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now), asks = bucket(OWED_ASKS, now);
-  let day = '', reserved = 0n, asideReserved = 0n, reverts = 0;
+  const clients = bucket(perClient, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now), asks = bucket(OWED_ASKS, now);
+  let day = '', reserved = 0n, asideReserved = 0n, reverts = 0, apartUntil = 0;
   const today = () => {
     const d = new Date(now()).toISOString().slice(0, 10);
     if (d !== day) { day = d; reserved = 0n; asideReserved = 0n; reverts = 0; }
@@ -270,6 +272,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     return counting;
   };
   async function watch(job) {
+    await follow(job);
+    if (job.behind && job.state === 'dropped') apartUntil = now() + APART_MS;
+  }
+  async function follow(job) {
     for (;;) {
       await new Promise((ok) => { const t = setTimeout(ok, pollMs); t.unref?.(); });
       try {
@@ -402,14 +408,22 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   // such sends (`asideDailyWei`), not the completions'. `sealed`: its contents are shown to no searcher and to no ordinary node before it lands: sent only
   // through `sealedUrls`, simulated only there, and never offered publicly (it is `quiet` too, whatever was asked).
   // `gasCap`: the most gas this one send may be limited to, when its caller allows more than a completion needs (a swap along an aggregator's route).
-  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false, sealed = false, gasCap = maxGas }) {
+  // `beside`: it may go out behind completions in flight, in the one nonce order (the swap desk's: on a day when many move in there is always one). Only while they
+  // move: behind one that is not mined after STALL_MS, or is being taken back, it would run out of its own time. One of these at a time; and once one that went
+  // out behind others did not land, all wait for an empty relay for APART_MS, as every completion after it waited on its nonce. `job.behind`: how many it followed.
+  async function sendOwn({ to, data, until, label = 'own', quiet = false, aside = false, sealed = false, gasCap = maxGas, beside = false }) {
     to = String(to || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
-    const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
-    if (open.length) throw new Refusal(409, 'the relay has sends in flight');
+    const ahead = () => {
+      const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
+      if (open.length && (!beside || now() < apartUntil || open.some((j) => j.owner.startsWith('own:') || j.dead || j.hashes.length > 1 || now() - (j.sentAt ?? j.at) >= STALL_MS))) throw new Refusal(409, 'the relay has sends in flight');
+      return open.length;
+    };
+    ahead();
     const id = idOf(data);
     const job = { id, state: 'queued', owner: `own:${label}`, validUntil: BigInt(until), at: now(), hashes: [], to, quiet: !!quiet || !!sealed, aside: !!aside, sealed: !!sealed };
     await inTurn(async () => {
+      if (beside) job.behind = ahead();   // (asked again: others may have been taken in while this one waited its turn)
       today();
       const cap = aside ? asideDailyWei : dailyWei, used = () => (aside ? asideReserved : reserved);
       if (reverts >= MAX_REVERTS || used() >= cap) throw new Refusal(503, 'the relay is not sending just now');

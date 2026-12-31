@@ -87,6 +87,8 @@ const server = http.createServer((req, res) => {
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!existsSync(file)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  // a read that names one of the wallet's boxes goes by the private route or not at all: that route cannot see a fork, so here the fork answers it like any other
+  if (file.endsWith('/dapp/private-route.js')) { const src = readFileSync(file, 'utf8'), held = 'const hold = post && !local && ('; assert.ok(src.includes(held)); return res.end(src.replace(held, 'const hold = false && (')); }
   if (helper && file.endsWith('/starfish/wallet/starfish-v2.js')) return res.end(readFileSync(file, 'utf8').replace(/liveRoute: '[^']*'/, `liveRoute: '${helper}'`));
   res.end(readFileSync(file));
 }).listen(PORT);

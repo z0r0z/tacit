@@ -24,10 +24,10 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
     if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); if (!ownSends) assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
     if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
-    if (method === 'eth_getTransactionCount') return s.receipt && params[1] === 'latest' ? '0xffff' : '0x0';   // (a chain that has a receipt has counted its transaction)
+    if (method === 'eth_getTransactionCount') return (s.receipt || s.receiptFor) && params[1] === 'latest' ? '0xffff' : '0x0';   // (a chain that has a receipt has counted its transaction)
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
     if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
-    if (method === 'eth_getTransactionReceipt') return s.receipt || null;
+    if (method === 'eth_getTransactionReceipt') return s.receiptFor ? s.receiptFor(params[0]) : s.receipt || null;
     if (method === 'eth_call') { const r = s.reads?.[params[0].to.toLowerCase()]; if (r) return r; throw new Error('no read'); }
     throw new Error(method);
   };
@@ -205,8 +205,8 @@ await check('a client that keeps failing is stopped, and so is one that keeps se
   for (let i = 0; i < 8; i++) assert.equal((await a.post(call({ body: i + 1 }))).status, 400);
   assert.equal((await a.post(call({ body: 99 }))).status, 429);
   a.tick(11 * 60e3);
-  const b = setup();
-  for (let i = 0; i < 12; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
+  const b = setup({ env: { STARFISH_MOVE_DAILY_WEI: String(10n ** 18n) } });
+  for (let i = 0; i < 30; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
   assert.equal((await b.post(call({ body: 99, owner: '0x' + '55'.repeat(20) }))).status, 429);
 });
 await check('forty completions may be in flight at once and no more, and one read of the chain a round answers for all of them', async () => {
@@ -219,6 +219,38 @@ await check('forty completions may be in flight at once and no more, and one rea
   const counts = s.asked.filter((m) => m === 'eth_getTransactionCount').length;
   assert.ok(counts >= 2 && counts <= 10, `${counts} reads for forty jobs`);
   assert.ok(!s.asked.includes('eth_getTransactionReceipt'), 'no receipt is asked for while no nonce is used');
+});
+await check('a send of the relay’s own goes behind completions in flight when its caller says so: one at a time, never behind one that is stuck, and not after one that did not land', async () => {
+  const OTHER = '0x' + '77'.repeat(20), box = (i) => call({ body: i, owner: '0x' + w(i).slice(24) }), wait = () => new Promise((ok) => setTimeout(ok, 60));
+  const own = (s, data, over = {}) => s.own.send({ to: OTHER, data, until: BigInt(SECS + 100), label: 'swap', aside: true, sealed: true, beside: true, ...over });
+  const s = setup({ ownSends: true });
+  for (let i = 1; i <= 3; i++) assert.equal((await s.post(box(i))).status, 200);
+  await assert.rejects(own(s, '0x10', { beside: false }), (e) => e.status === 409);
+  const j = await own(s, '0x11');
+  assert.deepEqual([j.state, j.nonce, j.behind], ['sent', 3n, 3]);
+  await assert.rejects(own(s, '0x12'), (e) => e.status === 409, 'one at a time');
+  assert.equal((await s.post(box(4))).status, 200, 'completions go on behind it');
+  // two asked for at the same moment: one goes
+  const t = setup({ ownSends: true }); await t.post(box(1));
+  assert.deepEqual((await Promise.allSettled([own(t, '0x11'), own(t, '0x12')])).map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const u = setup({ ownSends: true }); await u.post(box(1)); u.tick(76e3);
+  await assert.rejects(own(u, '0x11'), (e) => e.status === 409, 'behind one that is stuck it would run out of its own time');
+  // one that went out behind others and was taken back: the next waits for an empty relay, for half an hour
+  const v = setup({ ownSends: true, pollMs: 5 }); await v.post(box(1));
+  const lost = await own(v, '0x11');
+  v.tick(131e3); await wait();
+  assert.ok(v.open.length >= 1, 'its nonce is taken back');
+  const cancels = new Set(lost.hashes.slice(1)); v.receiptFor = (h) => (h === lost.txHash ? null : { status: '0x1', cancel: cancels.has(h) });
+  await wait();
+  assert.equal(lost.state, 'dropped');
+  v.receiptFor = () => null;
+  await v.post(box(2));
+  await assert.rejects(own(v, '0x12'), (e) => e.status === 409);
+  v.tick(31 * 60e3); await v.post(box(3)).catch(() => {});
+  v.receiptFor = () => ({ status: '0x1' }); await wait(); v.receiptFor = () => null;
+  assert.equal((await v.post(box(4))).status, 400, 'its signature is over by now');
+  assert.equal((await v.post(call({ body: 5, validUntil: SECS + 31 * 60 + 1000 }))).status, 200);
+  assert.equal((await own(v, '0x13', { until: BigInt(SECS + 4000) })).behind, 1, 'and after that it may again');
 });
 await check('a send whose answer is lost stays a sent job', async () => {
   const s = setup({ sendFails: true }), r = await s.post(call());

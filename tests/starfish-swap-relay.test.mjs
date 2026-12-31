@@ -75,8 +75,8 @@ function world() {
     weiPer: async (asset) => w.weiPer[Number(asset)],
     ready: () => w.ready,
     send: async (o) => {
-      // as the relay's own send: one at a time
-      if (w.busy || [...w.jobs.values()].some((j) => j.state === 'sent' || j.state === 'queued')) throw new Refusal(409, 'the relay has sends in flight');
+      // as the relay's own send: one of its own at a time, and behind completions in flight (they name a box's owner) when it says so
+      if (w.busy || [...w.jobs.values()].some((j) => (j.state === 'sent' || j.state === 'queued') && !(o.beside && j.owner))) throw new Refusal(409, 'the relay has sends in flight');
       if (o.label === 'swap-announce') { const a = { id: 'an' + w.announces.length, state: w.announceState, txHash: '0x' + 'a'.repeat(64) }; w.announces.push(o); w.jobs.set(a.id, a); return a; }
       if (w.refuse) throw w.refuse;
       const id = 'id' + w.sends.length, job = { id, state: 'sent', txHash: '0x' + (w.sends.length + 1).toString(16).padStart(64, '0') };
@@ -380,6 +380,19 @@ await check('a day has its count of returns, and one swap its tries', async () =
   w2.t += 86400e3;
   await d2.pass();
   assert.equal(w2.sends.length, 3); assert.equal(w2.sends[2].label, 'swap-return');
+});
+
+await check('a swap goes out behind deposits in flight, and one that ran out of time behind them has lost none of its tries', async () => {
+  const w = world(), d = w.desk(), x = intent(w);
+  await d.submit({ intent: x }, 'c'); fund(w, x);
+  w.jobs.set('dep', { id: 'dep', state: 'sent', owner: '0x' + '99'.repeat(20) });   // someone moving in
+  for (let k = 0; k < 8; k++) { await d.pass(); assert.equal(w.sends.length, k + 1); assert.equal(w.sends[k].beside, true); w.jobs.get('id' + k).behind = 1; mine(w, k, 'dropped'); }
+  assert.ok(w.sends.every((s) => s.label === 'swap'));
+  assert.equal(d.jobs.get(w.escrowOf(x)).sends, 1);
+  // dropped with nothing ahead of it, it is counted as ever
+  for (let k = 8; k < 20; k++) { await d.pass(); if (w.sends.length > k) mine(w, k, 'dropped'); }
+  assert.equal(w.sends.length, 13);
+  assert.match(d.jobs.get(w.escrowOf(x)).why, /its owner can/);
 });
 
 await check('a swap first handed over at its deadline takes no more than half the day\'s returns', async () => {

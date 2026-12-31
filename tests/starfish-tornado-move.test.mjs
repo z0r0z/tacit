@@ -23,6 +23,7 @@ const flow = {
     const f = T.fail?.shift?.();
     if (f) { if (f.wait) onStep({ step: 'wait' }); throw new Error(f.message); }
     onStep({ step: 'wait' });
+    if (T.slow) { T.peak = Math.max(T.peak || 0, ++T.out || (T.out = 1)); await new Promise((r) => setTimeout(r, 40)); T.out--; }
     T.box.set(recipient, { code: '0x', bal: E });
   },
 };
@@ -31,12 +32,12 @@ const stubs = {
   jsonRpc: () => async () => { throw new Error('unused'); },
   V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
   relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
-  relaySubmit: async () => '0x', injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
+  relaySubmit: async () => { throw Object.assign(new Error('The relay answered: busy. Press again in a minute.'), { definite: true, busy: true }); }, injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
   parseNoteString: (t) => { const m = /^tornado-eth-([\d.]+)-(\d+)-0x([0-9a-f]{124})$/.exec(t); if (!m) throw new Error('bad'); return { chainId: Number(m[2]), amount: m[1], nullifierHash: m[3][0] }; },
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
-  MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
+  MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => T.gas || 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
-  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
+  completeEthBox: async ({ address, maxFee, submit }) => { if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
 };
 globalThis.__tornadoStubs = stubs;
 const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -45,8 +46,8 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getCode') return T.box.get(p[0])?.code || '0x';
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
-  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(7) + w64(box) })); }
-  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
+  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units, block = 26_600_000 }, i) => ({ blockNumber: '0x' + block.toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(7) + w64(box) })); }
+  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : p[0].data.startsWith('0x1808eeb8') && T.pending ? w64(1) : w64(0));
   throw new Error(m);
 } };
 const box = (i) => '0x' + (0x20 + i).toString(16).repeat(20);
@@ -184,6 +185,14 @@ await check('what a deposit did not use is told apart from ETH that waits for a 
   assert.equal(m.state.used.length, 2);
   root.remove();
 });
+await check('deposits waiting for a block are said to be on their way with no amount of their own: the balance above says what arrives', async () => {
+  world({ made: [{ box: box(0), units: 9_944_355n }], pending: true });
+  T.box.set(box(0), { code: '0x01', bal: 0n });
+  const { root } = mount();
+  await until(() => /Your ETH is on its way in/.test(text(root)), 'the tile');
+  assert.doesNotMatch(text(root), /0\.09\d* ETH/);
+  root.remove();
+});
 await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 ETH note, 0.098669 arrived) is within a tenth of a percent of the note', async () => {
   // its figures: 0.0998587 reached the box, the relay took 0.00008333, the fee was 0.00086 ETH
   world({ sfFee: 86_200n });
@@ -194,6 +203,85 @@ await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 
   const got = Number(/about ([\d.]+) ETH/.exec(root.querySelector('.sft-sum').textContent)[1]);
   assert.ok(Math.abs(got - 0.098669) < 0.0001, String(got));
   assert.match(root.querySelector('.sft-sum').textContent, /back to your box afterabout 0\.0002 ETH/);
+  root.remove();
+});
+await check('a relay that is busy: the ETH is said to be safe and to be tried again by itself, and it is', async () => {
+  world({ busy: 1 });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => /The relay is busy/.test(text(root)) && !m.state.busy, 'the wait');
+  assert.match(text(root), /tries again by itself/);
+  assert.doesNotMatch(text(root), /Needs a look|press again/i);
+  assert.equal(M.readRecs('acct').length, 1);
+  m.state.autoAt = 0;
+  await until(() => { m.look(true); return T.completed.length === 1; }, 'the second try');
+  await until(() => !m.state.run.length && /Moved\./.test(text(root)), 'the end');
+  root.remove();
+});
+await check('spaced out: offered for several notes, the second waits its turn and can be sent at once or left untouched', async () => {
+  for (const way of ['go', 'stop', 'time']) {
+    world();
+    globalThis.__tacitV2.tornadoGap = way === 'time' ? [30, 60] : [6e5, 6e5];
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    assert.equal(root.querySelector('input[name=spread]'), null);
+    paste(root, note('1', 'b') + note('1', 'c'));
+    root.querySelector('input[name=spread]').click();
+    await until(() => !go(root).disabled, 'ready');
+    go(root).click();
+    if (way !== 'time') {
+      await until(() => /Leaves in about 10 min/.test(text(root)) && T.completed.length === 1, 'the wait');
+      assert.equal(T.withdrawals.length, 1);
+      [...root.querySelectorAll('.sft-gap button')][way === 'go' ? 0 : 1].click();
+    }
+    await until(() => !m.state.busy, 'the end');
+    assert.equal(T.withdrawals.length, way === 'stop' ? 1 : 3);
+    assert.equal(root.querySelectorAll('.sft-note').length, way === 'stop' ? 2 : 0);
+    assert.equal(M.readRecs('acct').length, 0);
+    root.remove();
+  }
+  delete globalThis.__tacitV2.tornadoGap;
+});
+await check('a page opened again after the block took the deposit in says the move is over, for a day, and not while new notes are listed', async () => {
+  // (the test above has read the deposits up to the head: these come after)
+  for (const [block, over] of [[26_649_990, true], [26_649_990 - 7300, false]]) {
+    world({ made: [{ box: box(over ? 3 : 4), units: 77n + BigInt(block), block }] });
+    T.box.set(box(over ? 3 : 4), { code: '0x01', bal: 0n });
+    const { root, m } = mount();
+    await until(() => m.state.lookedAt, 'the read');
+    assert.equal(/Moved\. Your ETH is private/.test(text(root)), over);
+    paste(root, note('1', 'a'));
+    assert.doesNotMatch(text(root), /Moved\./);
+    root.remove();
+  }
+});
+await check('the next note is proved while the one before it confirms, never beside its proof; each still gets a box of its own and all are completed', async () => {
+  world({ slow: true });
+  const { root, m } = mount();
+  paste(root, note('1', 'a') + note('1', 'b') + note('1', 'c'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.completed.length === 3 && !m.state.busy, 'three completions');
+  assert.ok(T.peak > 1, `only ${T.peak} on its way at once`);
+  assert.equal(new Set(T.withdrawals.map((x) => x.recipient)).size, 3);
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.equal(m.state.run.length, 0);
+  root.remove();
+});
+await check('gas too high for a small note is said before the press; the larger notes go first, and the small ones are not each made to wait it out', async () => {
+  world({ gas: 4n * E / 1000n, fail: [null, { message: 'Gas is high right now: the fee could come to over 3% of the note. Nothing was sent; try again in a few minutes.' }] });
+  const { root, m } = mount();
+  paste(root, note('0.1', 'a') + note('0.1', 'b') + note('1', 'c'));
+  await until(() => /Gas is high for a 0\.1 ETH note right now/.test(text(root)), 'the warning');
+  go(root).click();
+  await until(() => T.completed.length === 1 && !m.state.busy, 'the large one');
+  assert.match(T.withdrawals[0].noteText, /eth-1-/);
+  assert.equal(T.withdrawals.length, 2);   // the second small note is not tried
+  assert.equal((text(root).match(/Not moved/g) || []).length, 2);
+  assert.equal(root.querySelectorAll('.sft-note').length, 2);
+  assert.deepEqual(M.readRecs('acct'), []);
   root.remove();
 });
 console.log(`${n} checks passed`);
