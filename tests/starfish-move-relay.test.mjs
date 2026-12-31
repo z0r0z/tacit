@@ -24,7 +24,7 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
     if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); if (!ownSends) assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
     if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
-    if (method === 'eth_getTransactionCount') return '0x0';
+    if (method === 'eth_getTransactionCount') return s.receipt && params[1] === 'latest' ? '0xffff' : '0x0';   // (a chain that has a receipt has counted its transaction)
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
     if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
     if (method === 'eth_getTransactionReceipt') return s.receipt || null;
@@ -208,6 +208,17 @@ await check('a client that keeps failing is stopped, and so is one that keeps se
   const b = setup();
   for (let i = 0; i < 12; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
   assert.equal((await b.post(call({ body: 99, owner: '0x' + '55'.repeat(20) }))).status, 429);
+});
+await check('forty completions may be in flight at once and no more, and one read of the chain a round answers for all of them', async () => {
+  const s = setup({ pollMs: 100, env: { STARFISH_MOVE_DAILY_WEI: String(10n ** 18n) } }), one = (i) => s.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }), `10.0.1.${i}`);
+  const got = await Promise.all(Array.from({ length: 41 }, (_, i) => one(i)));
+  assert.deepEqual([got.filter((r) => r.status === 200).length, got.filter((r) => r.status === 429 && /busy/.test(r.body.error)).length], [40, 1]);
+  assert.equal(new Set(got.filter((r) => r.status === 200).map((r) => r.body.txHash)).size, 40, 'a nonce each');
+  s.asked.length = 0;
+  await new Promise((ok) => setTimeout(ok, 450));
+  const counts = s.asked.filter((m) => m === 'eth_getTransactionCount').length;
+  assert.ok(counts >= 2 && counts <= 10, `${counts} reads for forty jobs`);
+  assert.ok(!s.asked.includes('eth_getTransactionReceipt'), 'no receipt is asked for while no nonce is used');
 });
 await check('a send whose answer is lost stays a sent job', async () => {
   const s = setup({ sendFails: true }), r = await s.post(call());

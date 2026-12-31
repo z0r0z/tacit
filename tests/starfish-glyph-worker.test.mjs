@@ -66,3 +66,15 @@ test('on a light page the starfish is drawn in light-page inks, with no filter o
   assert.match(glyphs, /light: !!pic\.auto && DAY\.matches/);
   assert.match(glyphs, /DAY\.addEventListener\('change'/);
 });
+
+test('the front page\'s coins and story, and the Tide Pool pages\' coins, are laid in light-page inks the same way', async () => {
+  for (const p of ['/index.html', '/spx/index.html', '/swap/index.html', '/tac/index.html', '/tac/tide/index.html', '/bold/index.html', '/pepe/index.html', '/tac/tide/tide.css', '/bold/bold.css', '/pepe/pepe.css']) assert.doesNotMatch(read(p), /filter:\s*invert\(/, `${p} filters no canvas`);
+  const src = read('/starfish/glyph/engine.js'), from = src.indexOf('export function onLight'), { onLight } = await import('data:text/javascript,' + encodeURIComponent(src.slice(from, src.indexOf('\n}\n', from) + 3)));
+  // what Chrome makes of these two colours under the filters that stood here, measured
+  assert.equal(onLight('247,147,26'), '183,83,0');
+  assert.equal(onLight('247,147,26', true), '162,54,0');
+  assert.match(read('/front/coins.js'), /mark: strike\(canvas\), light: LIGHT\.matches/);
+  assert.match(read('/lander/lander.js'), /light: DAY\.matches, near/);
+  // a coin's stage is replaced when the page's light changes, so the player keeps the coin itself and not a copy of what it was made with
+  assert.match(read('/glyph-art.js'), /Object\.assign\(KINDS\[add\.kind\]\(add\)/);
+});

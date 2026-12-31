@@ -76,10 +76,14 @@ const makeCanvas = (w, h) => {
 };
 
 /** An ink as a light page shows it: light and dark swapped, the hue kept (what the CSS filter invert(1) hue-rotate(180deg) makes of it). The glyphs are laid in this colour
- *  and the canvas is not filtered: WebKit inverts a half covered pixel as if it were a full one, and the drawing came out white there. */
-export function onLight(rgb) {
+ *  and the canvas is not filtered: WebKit inverts a half covered pixel as if it were a full one, and the drawing came out white there. `deep`, for the small coins: stronger
+ *  and darker still (that filter with saturate(1.5) brightness(.72) after it). */
+export function onLight(rgb, deep = false) {
   const [r, g, b] = rgb.split(",").map((v) => 255 - v), to = (v) => Math.round(Math.min(255, Math.max(0, v)));
-  return `${to(-0.574 * r + 1.43 * g + 0.144 * b)},${to(0.426 * r + 0.43 * g + 0.144 * b)},${to(0.426 * r + 1.43 * g - 0.856 * b)}`;
+  const turned = [to(-0.574 * r + 1.43 * g + 0.144 * b), to(0.426 * r + 0.43 * g + 0.144 * b), to(0.426 * r + 1.43 * g - 0.856 * b)];
+  if (!deep) return turned.join();
+  const grey = 0.213 * turned[0] + 0.715 * turned[1] + 0.072 * turned[2];
+  return turned.map((v) => to(0.72 * to(grey + 1.5 * (v - grey)))).join();
 }
 /**
  *   crop   [x, y, w, h] of the 960 x 540 box this canvas shows; the canvas takes that shape
@@ -87,11 +91,11 @@ export function onLight(rgb) {
  *   grid   the glyph cell, in fine cells: 1 is the cell the clips were drawn for, 2 is twice as wide and as tall
  *   weave  true: a solid is traced in every other cell, and a cell between is given its four neighbours' light when they agree (an edge never
  *          does, and is traced): about half the work, for a stage with a fine grid
- *   light  true: the inks are laid as a light page shows them (onLight)
+ *   light  true: the inks are laid as a light page shows them (onLight); "deep": as its small coins are
  *   cull   false: a solid is traced in every cell it could reach, hull or no hull (to check a hull against)
  */
 export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid = 1, weave = false, cull = true, light: day = false } = {}) {
-  const shade = day ? onLight : (rgb) => rgb;
+  const shade = day ? (rgb) => onLight(rgb, day === "deep") : (rgb) => rgb;
   const ctx = canvas.getContext("2d");
   const [KX, KY, KW, KH] = crop;
   const gw = CW * grid, gh = CH * grid, gfont = FONT * grid;

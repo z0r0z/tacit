@@ -51,7 +51,6 @@ html[data-page="pepe"] .tt-figs { grid-area: apr; min-width: 0; }
 html[data-page="pepe"] .tt-art { grid-area: art; align-self: center; display: grid; place-items: center; margin: 0; padding: 0; list-style: none; }
 html[data-page="pepe"] .tt-art li { width: 100%; }
 html[data-page="pepe"] .tt-c { display: block; width: min(100%, 236px); aspect-ratio: 1; margin: 0 auto; }
-@media (prefers-color-scheme: light) { html[data-page="pepe"] .tt-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
 html[data-page="pepe"] .tt-pts { grid-area: pts; align-self: start; display: grid; margin: 0; padding: 0; list-style: none; }
 html[data-page="pepe"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }
 html[data-page="pepe"] .tt-pts li:last-child { border-bottom: 1px solid var(--hair-2); }

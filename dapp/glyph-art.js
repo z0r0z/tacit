@@ -3,8 +3,8 @@
 // What a picture needs of the page comes as messages:
 //   { id, add: { kind, canvas, width, ratio, ... } }    { id, set: { ... } }    { id, drop: true }    { page: { hidden, still } }
 // and { shown: id } goes back with its first frame. Only what is `on` (seen) is drawn, each no more often than it moves, and between frames nothing runs.
-import { createStage, mul, rotX, rotY } from '/starfish/glyph/engine.js?cb=f8e63795';
-import { createStarfish, starView } from '/starfish/glyph/starfish.js?cb=a3bfa6bd';
+import { createStage, mul, rotX, rotY } from '/starfish/glyph/engine.js?cb=a031f1ae';
+import { createStarfish, starView } from '/starfish/glyph/starfish.js?cb=bdfbe27c';
 import { coinSolid } from '/lander/coin-solid.js?cb=0e2f3ed0';
 
 const TAU = Math.PI * 2;
@@ -45,8 +45,9 @@ function star({ canvas }) {
 const TURN = 1500;
 const ease = (v) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2);
 function coin({ canvas, grid = 1.5, place = 0 }) {
-  const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid });
-  let body = null, from = 0, now = 0;
+  let stage = null, light = null, mark = null, body = null, from = 0, now = 0;
+  // on a light page it is laid in light-page inks: a stage of its own, and the coin struck on it again
+  const lay = (on) => { light = on; stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid, light: on && 'deep' }); if (mark) body = coinSolid(stage, mark); };
   const turning = () => from > 0 && now - from < TURN;
   const scene = { T: 1, draw(frame) {
     frame.fieldLevel = 0;
@@ -54,10 +55,11 @@ function coin({ canvas, grid = 1.5, place = 0 }) {
     frame.solid({ ...body, view: { m: mul(rotX(-0.12 + 0.04 * Math.sin(t * 0.7 + place)), rotY(TAU * (ease(v) - 1) + 0.3 * Math.sin(t * 0.55 + place * 0.9))), cx: 480, cy: 270, scale: 1 }, fade: 1 });
   } };
   return {
-    stage,
+    get stage() { return stage; },
     every: () => (turning() ? 0 : 60),
     set(s) {
-      if (s.mark) body = coinSolid(stage, s.mark);
+      if (s.mark) mark = s.mark;
+      if (!stage || ('light' in s && !!s.light !== light)) lay(!!s.light); else if (s.mark) body = coinSolid(stage, mark);
       if (s.spin !== undefined) { now = performance.now(); if (!turning()) from = now + s.spin; }
     },
     draw(ms, s, still) { now = still ? 0 : ms; stage.render(scene, 0); },
@@ -94,14 +96,14 @@ function wake(due = 0) {
 
 export function handle({ id, add, set, drop, page: now }) {
   if (now) { Object.assign(page, now); for (const p of pieces.values()) p.due = 0; }
-  if (add) pieces.set(id, { ...KINDS[add.kind](add), state: {}, due: 0, shown: false });
+  if (add) pieces.set(id, Object.assign(KINDS[add.kind](add), { state: {}, due: 0, shown: false }));      // (the picture itself, not a copy: a coin's stage is another one when the page's light changes)
   const p = pieces.get(id), news = add || set;
   if (drop) pieces.delete(id);
   else if (p && news) {
     Object.assign(p.state, news);
     p.set?.(news);
-    if (news.width) p.stage.fit(news.width, p.state.ratio);
-    if (!page.still || 'width' in news || 'mark' in news || 'low' in news || (news.on && !p.shown)) p.due = 0;      // with motion reduced a picture is drawn again only when it is another picture
+    if (p.state.width && ('width' in news || 'light' in news)) p.stage.fit(p.state.width, p.state.ratio);
+    if (!page.still || 'width' in news || 'mark' in news || 'light' in news || 'low' in news || (news.on && !p.shown)) p.due = 0;      // with motion reduced a picture is drawn again only when it is another picture
   }
   wake();
 }
