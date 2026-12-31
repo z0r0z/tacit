@@ -45,12 +45,12 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getCode') return T.box.get(p[0])?.code || '0x';
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
-  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(7) + w64(box) })); }
+  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(i + 7) + w64(box) })); }
   if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
   throw new Error(m);
 } };
 const box = (i) => '0x' + (0x20 + i).toString(16).repeat(20);
-const wallet = { shortAddress: async () => 'acct', boxAt: async (i) => box(i - M.TORNADO_BASE) };
+const wallet = { depositSeen: async body => T.credits?.has(body), shortAddress: async () => 'acct', boxAt: async (i) => box(i - M.TORNADO_BASE) };
 const world = (o = {}) => { localStorage.clear(); T = { spent: new Set(), warmed: [], withdrawals: [], completed: [], asked: [], box: new Map(), logs: 0, provers: 0, fee: 10n ** 14n, sfFee: 10n ** 4n, cap: 10n ** 12n, w: wallet, ...o }; };
 const mount = () => { const root = document.createElement('div'); document.body.append(root); const m = M.mountTornado(root, { wallet: () => T.w, address: () => '0x' + '99'.repeat(20), provider: () => null, connect: () => { T.connects = (T.connects || 0) + 1; } }); return { root, m }; };
 const until = async (f, what) => { const end = Date.now() + 5000; while (Date.now() < end) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`never: ${what}`); };
@@ -75,7 +75,7 @@ await check('signed out: a note is taken, its pool is warmed, and the button ope
 });
 await check('several notes pasted as one run of text move in one press, each to a box of its own', async () => {
   world();
-  const { root } = mount();
+  const { root, m } = mount();
   paste(root, note('1', 'a') + note('0.1', 'b') + '\n' + note('1', 'c'));
   assert.equal(root.querySelectorAll('.sft-note').length, 3);
   await until(() => /You get, private/.test(text(root)), 'the costs');
@@ -84,7 +84,15 @@ await check('several notes pasted as one run of text move in one press, each to 
   await until(() => T.completed.length === 3, 'three completions');
   assert.equal(new Set(T.withdrawals.map((x) => x.recipient)).size, 3);
   assert.deepEqual([...T.completed].sort(), T.withdrawals.map((x) => x.recipient).sort());
-  await until(() => /Moved\./.test(text(root)), 'the end');
+  await until(() => !m.state.busy && !m.state.looking, 'the deposits');
+  assert.doesNotMatch(text(root), /Moved\./);
+  T.made = T.completed.map(box => ({ box, units: 10n ** 8n }));
+  T.credits = new Set(['0x' + w64(7), '0x' + w64(8)]);
+  await m.look(true);
+  assert.doesNotMatch(text(root), /Moved\./, 'one deposit still missing');
+  T.credits.add('0x' + w64(9));
+  await m.look(true);
+  assert.match(text(root), /Moved\./);
   assert.deepEqual(M.readRecs('acct'), []);
   assert.equal(T.asked.length, 0);
   root.remove();

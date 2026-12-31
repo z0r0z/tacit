@@ -26,13 +26,13 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
   const { window } = new JSDOM('<body><div></div></body>', { url: 'https://example.test/', pretendToBeVisual: true });
   const { document, localStorage } = window;
   const root = document.querySelector('div');
-  const state = { boxes: new Map(boxes), logged, waits, unavailable, calls: [], pendingReads: 0, errors: [] };
+  const state = { boxes: new Map(boxes), logged, waits, unavailable, calls: [], pendingReads: 0, head: 26750504, scans: [], errors: [] };
   if (reserved.length) localStorage.setItem(key, JSON.stringify({ boxes: reserved.map(n => ({ n, at: Date.now() })) }));
   const rpc = async (method, args) => {
     const b = state.boxes.get(args[0]);
     if (method === 'eth_getBalance') return '0x' + (b?.balance ?? 0n).toString(16);
     if (method === 'eth_getCode') return b?.created ? '0x60' : '0x';
-    if (method === 'eth_blockNumber') return '0x' + (26750504).toString(16);
+    if (method === 'eth_blockNumber') return '0x' + state.head.toString(16);
     if (method === 'eth_getLogs') {
       if (state.unavailable) throw new Error('history temporarily unavailable');
       const height = 26750503n;
@@ -63,12 +63,12 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
     completeEthBox: async ({ address }) => {
       state.calls.push(address);
       state.boxes.set(address, { created: true, balance: 0n });
-      return { receipt: { status: 'waiting' } };
+      return { pending: { reclaim: { body: '0x' + word(7) } }, receipt: { status: 'waiting' } };
     },
   };
   t.after(() => { window.close(); assert.deepEqual(state.errors, []); });
   const mod = create(env);
-  const wallet = { shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
+  const wallet = { depositSeen: async body => { state.scans.push(body); return body === state.credit; }, shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
   const m = mod.mountTornado(root, { wallet: () => wallet, address: () => null });
   async function idle() {
     for (let i = 0; i < 50; i++) {
@@ -78,7 +78,7 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
     assert.fail('panel did not settle');
   }
   await idle();
-  return { state, text: () => root.textContent, refresh: async () => { await m.look(true); await idle(); } };
+  return { state, root, idle, poll: async () => { await m.look(); await idle(); }, text: () => root.textContent, refresh: async () => { await m.look(true); await idle(); } };
 }
 
 const funded = { balance: eth, created: false };
@@ -139,9 +139,10 @@ test('a pending deposit and another funded box remain distinct', async t => {
 test('a returned deposit reappears even when its box was previously empty', async t => {
   const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
   assert.match(page.text(), pending);
+  // A stale, over-cap or frozen deposit can return immediately. Exercise the next timer tick.
   page.state.waits = false;
   page.state.boxes.set(box(0), { created: true, balance: eth });
-  await page.refresh();
+  await page.poll();
   assert.ok(page.state.pendingReads >= 2);
   assert.doesNotMatch(page.text(), pending);
   assert.deepEqual(page.state.calls, []);
@@ -167,4 +168,64 @@ test('an unavailable deposit history after relay submission must not announce cr
   assert.match(page.text(), pending);
   assert.doesNotMatch(page.text(), success);
   assert.doesNotMatch(duringFailure, success);
+});
+
+test('only the scanned deposit body confirms credit after pending clears', async t => {
+  const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), funded]] });
+  assert.match(page.text(), pending);
+  page.state.waits = false;
+  page.state.head += 21;
+  page.state.credit = '0x' + word(8);
+  await page.refresh();
+  assert.doesNotMatch(page.text(), success);
+  assert.deepEqual(page.state.scans, ['0x' + word(7)]);
+  page.state.credit = '0x' + word(7);
+  await page.refresh();
+  assert.match(page.text(), success);
+  assert.deepEqual(page.state.calls, [box(0)]);
+});
+
+test('blocked storage: an inbox opened from the panel still discovers a late transfer', async t => {
+  const page = await open(t, { blocked: true });
+  const button = [...page.root.querySelectorAll('button')].find(b => b.textContent.includes("Withdraw from Tornado’s own site"));
+  assert.ok(button);
+  button.click();
+  await page.idle();
+  assert.equal(page.root.querySelector('code').textContent, box(0));
+  assert.doesNotMatch(page.text(), /moves in by itself/);
+  page.state.boxes.set(box(0), funded);
+  await page.poll();
+  assert.match(page.text(), holding);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('a deposit returned after seven days is available for manual recovery', async t => {
+  const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
+  assert.match(page.text(), pending);
+  page.state.head += 50500;
+  page.state.waits = false;
+  page.state.boxes.set(box(0), { created: true, balance: eth });
+  await page.refresh();
+  assert.match(page.text(), holding);
+  assert.doesNotMatch(page.text(), success);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('a fresh page follows a pending deposit through wallet inclusion without submitting', async t => {
+  const page = await open(t, { logged: true, boxes: [[box(0), emptied]] });
+  assert.match(page.text(), pending);
+  page.state.waits = false;
+  await page.poll();
+  assert.doesNotMatch(page.text(), success);
+  page.state.credit = '0x' + word(7);
+  await page.poll();
+  assert.match(page.text(), success);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('a returned deposit with a stale reservation is not submitted again', async t => {
+  const page = await open(t, { logged: true, waits: false, reserved: [0], boxes: [[box(0), { created: true, balance: eth }]] });
+  assert.match(page.text(), holding);
+  assert.deepEqual(page.state.calls, []);
+  assert.doesNotMatch(page.text(), success);
 });
