@@ -90,7 +90,11 @@ if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tid
 // The Tide Pool's node, under /tide/, off until TIDE_NODE_URL names it (same proxy secret and client header; peers: TIDE_PEER_NODES).
 const tideNode = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.TIDE_NODE_URL, prefix: '/tide', env: { ...env, V2_PEER_NODES: process.env.TIDE_PEER_NODES || '' } });
 if (tideNode) console.log('[tacit-api] the Tide Pool node is served under /tide/');
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move, tide, tideNode });
+// The pool v2 swap provider (fastbridge-lp/v2), under /swap-lp/, off until SWAP_LP_URL names it. A page reaches it through the private route, so the provider sees this service. It takes the
+// caller's address in x-tacit-v2-client (its config's `clientIp`), and SWAP_LP_PROXY_SECRET (its FB2_LP_PROXY_SECRET), never the v2 node's.
+const swapLp = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.SWAP_LP_URL, prefix: '/swap-lp', carried: (await import('./sealed-api.mjs')).SWAP_LP_CARRIED, what: 'the swap provider', peers: [], env: { ...env, TACIT_NODE_PROXY_SECRET: process.env.SWAP_LP_PROXY_SECRET || '' } });
+if (swapLp) console.log('[tacit-api] the swap provider is served under /swap-lp/');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move, tide, tideNode, swapLp });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));

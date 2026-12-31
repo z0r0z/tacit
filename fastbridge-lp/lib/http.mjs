@@ -74,7 +74,7 @@ export function clientOf(req, rule) {
   return i >= 0 && ipNum(list[i]) ? ipKey(list[i]) : direct;
 }
 
-export function makeHttpServer({ handle, origins = [], maxBody = 65536, limits = { default: [60, 60], offer: [6, 60] }, trustProxy = false, clientIp = null, kindOf = (method, path) => (path === '/offer' ? 'offer' : 'default'), log = null }) {
+export function makeHttpServer({ handle, origins = [], maxBody = 65536, limits = { default: [60, 60], offer: [6, 60] }, trustProxy = false, clientIp = null, kindOf = (method, path) => (path === '/offer' ? 'offer' : 'default'), log = null, proxySecret = '' }) {
   const rule = clientRule({ trustProxy, clientIp });
   // every answer a page may read carries these, an error's included: one without them reaches a browser as a blocked request, not as the error it was
   const corsOf = (req) => {
@@ -97,6 +97,8 @@ export function makeHttpServer({ handle, origins = [], maxBody = 65536, limits =
     const cors = corsOf(req);
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors }); res.end(JSON.stringify(body)); };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    // with a proxy secret, only the proxy that holds it is served (so only it can name the client the limits count)
+    if (proxySecret && req.headers['x-tacit-proxy'] !== proxySecret) return send(403, { error: 'not reached this way' });
     const ip = clientOf(req, rule);
     let url;
     try { url = new URL(req.url, 'http://x'); } catch { return send(400, { error: 'bad request' }); }

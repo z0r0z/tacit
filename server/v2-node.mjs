@@ -55,7 +55,7 @@ export function makeV2NodePoster({ url, env = {}, fetchImpl = (u, i) => fetch(u,
   };
 }
 
-export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : prefix === '/tide' ? TIDE_NODE_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
+export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : prefix === '/tide' ? TIDE_NODE_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000, what = 'the v2 node' }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
   if (!base) return null;
   return async (nodeReq, nodeRes) => {
@@ -83,7 +83,7 @@ export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefi
         for (const peer of peers) fetchImpl(`${peer}/spend`, { method: 'POST', body, signal: AbortSignal.timeout(peerTimeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', [V2_CLIENT_HEADER]: client } }).then((x) => x.arrayBuffer(), () => {}).catch(() => {});
       }
     } catch {
-      json(nodeRes, 502, { error: 'the v2 node did not answer' });
+      json(nodeRes, 502, { error: `${what} did not answer` });
     }
   };
 }

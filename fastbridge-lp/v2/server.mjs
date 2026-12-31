@@ -3,6 +3,7 @@
 //
 //   FB2_LP_KEY=<64 hex>    the provider's key. Env only. Its pool wallet, Ethereum account and Bitcoin wallet all come from it;
 //                          it is not the v1 provider's key (server.mjs beside this), and must not be shared with anything.
+//   FB2_LP_PROXY_SECRET    the relay API's SWAP_LP_PROXY_SECRET: set, only requests carrying it are served
 //   FB2_LP_CONFIG=<path>   the config file (default fastbridge-lp/v2/config.json; config.example.json beside this)
 //   node fastbridge-lp/v2/server.mjs          (Node 22, from the repository root)
 //
@@ -76,7 +77,7 @@ export async function startProvider({ key, config: C, extra = {} }) {
     stores: { swaps: data('swaps'), quotes: data('quotes'), meta }, finality: C.finality !== false, log,
     alert: (o) => log(o), ...(extra.now ? { now: extra.now } : {}),
   });
-  const server = makeHttpServer({ handle: service.handle, origins: C.origins || [], trustProxy: !!C.trustProxy, limits: { default: [120, 60] }, log });
+  const server = makeHttpServer({ handle: service.handle, origins: C.origins || [], trustProxy: !!C.trustProxy, clientIp: C.clientIp ?? null, proxySecret: extra.proxySecret ?? process.env.FB2_LP_PROXY_SECRET ?? '', limits: { default: [120, 60] }, log });
   await new Promise((ok) => server.listen(C.port ?? 8788, C.host ?? '127.0.0.1', ok));
   let busy = false;
   const timer = C.tickSecs === 0 ? null : setInterval(async () => { if (busy) return; busy = true; try { await service.tick(); } catch (e) { log({ level: 'error', msg: 'tick failed', error: String(e.message || e).slice(0, 200) }); } finally { busy = false; } }, (C.tickSecs ?? 15) * 1000);

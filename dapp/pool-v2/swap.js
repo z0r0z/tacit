@@ -198,7 +198,7 @@ export function makeSwapClient(cfg) {
       return { id, settled: sent.settled, fee: sent.fee };
     } catch (e) {
       // surely never left: the record goes. Otherwise it stays, and the chain says whether the lock landed
-      if (e.cancelled || e.unsent || e.offRoute || e.rejected) { await store.del(id); wallet.releaseDeposit(reserved.deposit); }
+      if (e.cancelled || e.unsent || e.offRoute || e.rejected || e.journalBlocked || e.paymentSettling || e.missingPaymentInputs) { await store.del(id); wallet.releaseDeposit(reserved.deposit); }
       throw e;
     }
   }

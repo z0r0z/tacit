@@ -355,3 +355,17 @@ export const esploraFetch = ({ allowDirect = false, ...opts } = {}) => routedFet
 // quote or a submission holds the exit script and the spend, so a write is asked about before it is ever sent straight. A payload submitted twice is one (its id is a hash of what it holds).
 const BTC_POOL_PATHS = [['GET', /^\/btc-pool\/relay\/info$/], ['POST', /^\/btc-pool\/relay\/(quote|submit)$/], ['GET', /^\/btc-pool\/relay\/status\/[0-9a-f]{32}$/]];
 export const btcPoolFetch = (opts) => routedFetch('btcPool', BTC_POOL_PATHS, opts);
+
+// The pool v2 swap provider (fastbridge-lp/v2), which the relay's API carries under /swap-lp/ (server/index.mjs, off until SWAP_LP_URL names it): the provider sees the API, the API a
+// forwarder. A request names the person's swap (its amounts, its Bitcoin lock, its escrow lock), so none ever goes straight: when the road fails it fails, and so does a request for
+// any other host or path. The same list is in server/sealed-api.mjs (tests/route-api.test.mjs checks the two together).
+export const SWAP_LP_BASE = `${ROUTE.api.url}/swap-lp`;
+const SWAP_LP_PATHS = [
+  ['GET', /^\/swap-lp\/v2\/info$/, 'named'], ['POST', /^\/swap-lp\/v2\/(quote|swaps)$/, 'named'],
+  ['GET', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})$/, 'named'], ['POST', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})\/(nonce|sign|refund)$/, 'named']];
+export const SWAP_LP_DOWN = 'The private route to the swap provider is not answering, so nothing was sent to it. Try again in a minute.';
+export function swapLpFetch(opts = {}) {
+  const refuse = () => Promise.reject(Object.assign(new Error(SWAP_LP_DOWN), { routeDown: true }));
+  const f = routedFetch('api', SWAP_LP_PATHS, { ...opts, fetchImpl: refuse, ask: () => false });
+  return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
+}

@@ -9,8 +9,9 @@ import { memoRhoOf } from './deployments.js';
 import { pinnedLoader } from './artifacts.js';
 import { lazyGarnish } from './garnish-loader.js';
 import { ASSET } from './model.js';
-import { namesOwn } from './card.js';
+import { namesOwn, idbStore } from './card.js';
 import { ESCROW } from './escrow.js';
+import { onThisMachine } from './swap-providers.js';
 import { makeSwapClient, makeProviderApi, PAGE_MAX_UNITS, confsForSats } from './swap.js';
 
 const STEPS = { b2e: ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'], e2b: ['You send ETH', 'They send BTC', 'You get BTC', 'They get ETH'] };
@@ -147,6 +148,7 @@ async function walletFor(config, root, { fetchRpc, confirm, snarkjs }) {
   const wallet = createPoolV2Wallet({
     root, chainId: BigInt(config.chainId), pool: config.pool, deployBlock: BigInt(config.deployBlock ?? 0), rpc,
     relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, relayers: config.relayers ?? null, confirm,
+    scanStore: idbStore('tacit-pool-v2', 'scan'), // the card's own: one payment journal for every tab and both panels (wallet.js)
     store: { get: (k) => ls((s) => s?.getItem(k)), set: (k, v) => ls((s) => s?.setItem(k, v)), remove: (k) => ls((s) => s?.removeItem(k)) },
     layout: config.layout ?? 'dual', garnish: (config.layout ?? 'dual') === 'dual' ? lazyGarnish() : null, memoRho: memoRhoOf(config),
   });
@@ -196,7 +198,8 @@ export async function openSwapPair({ setup, root, priv, T = null, older = null, 
     market = feed.rate;
   }
   const escrow = config.escrow;
-  const api = makeProviderApi({ base: setup.provider.base, fetchImpl });
+  // the provider is asked over the private route alone; a local test stack's provider (swap-providers.js takes one only on this machine) is asked as it is
+  const api = makeProviderApi({ base: setup.provider.base, fetchImpl: onThisMachine(setup.provider.base) ? fetchImpl : (await import('../private-route.js')).swapLpFetch(), timeoutMs: 30_000 });
   const holdings = T && typeof T.scanHoldings === 'function'
     ? async () => { const { noteOutpoints } = await import('../fastbridge-pair.js'); return noteOutpoints(await T.scanHoldings()); } : null;
   const relay = makeRelay({ api: config.api, chainId: Number(config.chainId) });
