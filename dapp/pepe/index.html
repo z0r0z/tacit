@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=9df4dcb2">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=af0196aa">
+<link rel="modulepreload" href="/front/main.js?cb=a3a0889d">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1426,14 +1426,14 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 @media (scripting: none) { .ld, .ld-in { position: static; height: auto; } .ld-c { display: none; } .ld-steps { gap: 40px; } .ld-step, .ld-step > * { grid-area: auto; opacity: 1; transform: none; } }
 
 /* ── TAC's page (/tac/): this page drawn as TAC's own, the landing's sections out of the way while it shows ── */
-html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
+html[data-page="tac"] :is(.hero, #dash, #pool-v2, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
 .tpg { max-width: 600px; margin: 0 auto; padding: 36px 0 8px; }
 /* ── the Portfolio as a page (/#portfolio): what is held, by asset, the landing's sections out of the way while it shows. Two columns: the total and
    the assets, then what waits on the holder, their positions and what they have earned. On a narrow window the columns fold into one, in that order. ── */
 html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
 /* ── a section's view of this page (chrome.js marks <html data-sec>): the card held to one thing, its own tabs and the landing around it out of the way;
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
-html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
+html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #pool-v2, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
 /* (beside the Bridge section's own tabs: the line over the card and the links to Bitcoin notes and to providing say again what the head and the tabs say) */
 html[data-sec="chains/bridge"] #hx :is(#hx-lead, #hx-brl a[href="/tac/#notes"], #hx-lp-br) { display: none; }
 html:is([data-sec="chains/bridge"], [data-sec="tac/bridge"]) #hx .hx-more, html[data-sec="menu/"] .hero { display: none !important; }
@@ -3666,7 +3666,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=9df4dcb2"></script>
-<script type="module" src="/front/main.js?cb=af0196aa"></script>
+<script type="module" src="/front/main.js?cb=a3a0889d"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>

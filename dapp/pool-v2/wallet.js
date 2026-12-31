@@ -505,7 +505,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const mode = await proofMode();
     let q;
     try { q = await relay.quote({ to, asset, ...(mode ? { mode, exitBytes } : {}) }); } catch (e) {
-      throw mode === 'alone' && noAloneRelay(e) ? ownAccountOnly() : e;
+      if (mode === 'alone' && noAloneRelay(e)) throw ownAccountOnly();
+      // a quote sends nothing: a relay that is down or not ready is said so, never as the browser's own "Failed to fetch"
+      if (!e?.unsent && !e?.offRoute && (!e?.status || e.status === 503)) {
+        throw Object.assign(new Error(`The relayer ${e?.status ? 'is not sending for this pool right now' : 'could not be reached'}. Nothing was sent.`), { ownAccount: true, status: e?.status, cause: e });
+      }
+      throw e;
     }
     const exclude = open.size ? new Set([...pending].filter((nf) => !open.has(nf))) : pending;
     const pick = { exclude, first: first(), must };

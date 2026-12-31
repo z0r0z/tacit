@@ -17392,11 +17392,13 @@ if (poolV2Enabled()) {
     sec.setAttribute('aria-label', 'Private pool v2');
     const at = $('#dash');
     if (at) at.after(sec); else document.body.append(sec);
-    const host = { getRoot: () => r.v2RootOf(S.key, cr.keptRoot), getProvider: () => window.ethereum ?? null, resign: v2Resign, canResign: v2CanResign };
+    const host = { getRoot: () => r.v2RootOf(S.key, cr.keptRoot), getProvider: () => window.ethereum ?? null, resign: v2Resign, canResign: v2CanResign, signedIn: () => !!S.key, signIn: () => $('#wallet')?.click() };
     let shownFor;
     // again only when the sign-in, or whether it gives a root, has changed
     PV2.remount = () => { const k = `${S.key?.pubHex ?? ''}:${r.v2RootOf(S.key, cr.keptRoot) ? 1 : 0}`; if (k === shownFor) return; shownFor = k; m.mountPoolV2Card(sec, host); };
     PV2.remount();
+    // opened by its own link (?poolv2=1): the card is under the long explainer, so go to it, unless the reader already went somewhere
+    if (new URLSearchParams(location.search).get('poolv2') === '1' && !location.hash && !scrollY) sec.scrollIntoView();
   }).catch(() => {});
 }
 // The Tide Pool (/spx/tide.js, /spx/ only, and only once it is on mainnet or this browser has localStorage "tacit-tide" = "1"): SPX in the V1 pool,

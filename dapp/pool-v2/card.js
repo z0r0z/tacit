@@ -143,11 +143,31 @@ export function notLanded(st) {
 export const OWN_HINT = ' Tick “Send it from my own Ethereum wallet” and send again.';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const CSS = `.pv2{border:1px solid var(--line,#ddd);border-radius:12px;padding:16px;display:grid;gap:12px;max-width:560px}
+const CSS = `.pv2{border:1px solid var(--line,#ddd);border-radius:12px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:560px;margin:24px auto;overflow-wrap:anywhere}
 .pv2 h2{margin:0;font-size:1.1rem}.pv2 .pv2-bal{font-size:1.4rem;font-variant-numeric:tabular-nums}
 .pv2 form{display:grid;gap:6px}.pv2 label{font-size:.85rem}.pv2 input,.pv2 textarea{font:inherit;padding:6px 8px;width:100%;box-sizing:border-box}
+.pv2 input[type=checkbox]{width:auto;margin:0 6px 0 0;padding:0}.pv2 .pv2-self{display:flex;align-items:baseline}
 .pv2 textarea{height:3.2em;font-family:ui-monospace,monospace;font-size:.75rem;resize:none}.pv2 .pv2-row{display:flex;gap:8px}
 .pv2 .pv2-st{min-height:1.3em;font-size:.85rem}.pv2 .pv2-st.err{color:#b3261e}`;
+
+/** `fetchRpc` with an end: a read that fails or says nothing for `waitMs` is asked once more, then said in words. Without this a node that
+ *  never answers leaves the card at "Reading pool v2…" with every button off. A refusal the route words itself passes through as it is. */
+export function boundedFetch(fetchRpc, waitMs = 30_000) {
+  return async (url, init) => {
+    for (let n = 0; ; n++) {
+      let timer;
+      try {
+        const r = await Promise.race([fetchRpc(url, init), new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('no answer'), { name: 'TimeoutError' })), waitMs); })]);
+        if (r.status === 429 || r.status >= 500) throw Object.assign(new Error(`answered ${r.status}`), { name: 'TimeoutError' });
+        const j = await r.json(); // the body too is inside the wait's retry: a gateway's error page is not JSON
+        return { status: r.status, json: async () => j };
+      } catch (e) {
+        if (!(e instanceof TypeError || e instanceof SyntaxError || e?.name === 'TimeoutError' || e?.name === 'AbortError')) throw e;
+        if (n) throw new Error('Ethereum could not be read just now. Check your connection, then press Refresh.', { cause: e });
+      } finally { clearTimeout(timer); }
+    }
+  };
+}
 
 /**
  * Mounts the card in `el`. host: { getRoot() -> Uint8Array(32) | null, getProvider() -> EIP-1193 | null, resign?({ onStep }) and canResign?()
@@ -167,6 +187,11 @@ export function mountPoolV2Card(el, host = {}) {
   if (!root) {
     // a sign-in that can give the v2 root asks for it here (host.resign: the page's v2Resign): one signature of the v2 message (two the first time on a device), or a passkey touch
     const can = typeof host.resign === 'function' && !!host.canResign?.();
+    if (host.signedIn && !host.signedIn()) {
+      card.innerHTML = '<h2 id="pv2-h">Private pool v2</h2><p>Sign in to use pool v2, with a synced passkey or an Ethereum wallet.</p><button type="button" data-pv2="signin">Sign in</button>';
+      card.querySelector('[data-pv2="signin"]').addEventListener('click', () => host.signIn?.());
+      return { refresh: async () => {}, wallet: () => null };
+    }
     card.innerHTML = can
       ? '<h2 id="pv2-h">Private pool v2</h2><p>Pool v2 needs your v2 key. An Ethereum wallet signs one message for it, which is not the sign-in message, and signs it twice the first time on this device; a passkey asks for one more touch. The key stays in this tab and is not saved.</p><button type="button" data-pv2="unlock">Unlock pool v2</button><div class="pv2-st" data-pv2="unlock-st" aria-live="polite"></div>'
       : '<h2 id="pv2-h">Private pool v2</h2><p>This sign-in gives no v2 key. Sign in with a synced passkey or an Ethereum wallet to use pool v2.</p>';
@@ -178,7 +203,11 @@ export function mountPoolV2Card(el, host = {}) {
           btn.disabled = false; st.className = 'pv2-st err'; st.textContent = e?.code === 4001 ? 'Cancelled.' : String(e?.message || e);
           return;
         }
-        if (card.isConnected) mountPoolV2Card(el, host); // a passkey's new sign-in has mounted the card again already
+        if (!card.isConnected) return; // a passkey's new sign-in has mounted the card again already
+        if (host.getRoot?.()) { mountPoolV2Card(el, host); return; }
+        // signed, and still no key: a passkey that is not backed up gives none (losing the device would lose the funds)
+        btn.disabled = false; st.className = 'pv2-st err';
+        st.textContent = 'That gave no v2 key. A passkey gives one only when it is synced (backed up) and supports it: use one that is, or sign in with an Ethereum wallet.';
       });
     }
     return { refresh: async () => {}, wallet: () => null };
@@ -186,7 +215,7 @@ export function mountPoolV2Card(el, host = {}) {
 
   let routed = null;
   const fetchRpc = host.fetchRpc ?? (async (u, i) => (routed ||= await import('../private-route.js').then((m) => m.rpcFetch(config.keeper ?? null, { sensitive: namesOwn })))(u, i));
-  const rpc = makeRpc(config.rpc, fetchRpc);
+  const rpc = makeRpc(config.rpc, boundedFetch(fetchRpc));
   const snark = host.snarkjs ? Promise.resolve(host.snarkjs) : import('../vendor/tacit-mixer.min.js').then((m) => m.snarkjs);
   // the circuit and proving key: with a sha256 in the config (wasmSha256, zkeySha256: what dapp/pool-v2/deployments.js pins) the bytes come
   // from this device's cache or the first gateway that sends them whole (artifacts.js), checked before any proof is made with them, and are
@@ -228,8 +257,9 @@ export function mountPoolV2Card(el, host = {}) {
     s.querySelector('[data-pv2="fee-no"]').addEventListener('click', done(false), { once: true });
     s.querySelector('[data-pv2="fee-ok"]').focus();
   });
+  const relay = makeRelay({ api: config.api, chainId: Number(config.chainId) });
   const w = createPoolV2Wallet({ root, chainId: BigInt(config.chainId), pool: config.pool, deployBlock: BigInt(config.deployBlock ?? 0), rpc,
-    relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, scanStore, relayers: config.relayers ?? null, confirm: host.confirmFee ?? confirmFee,
+    relay, prove, store, scanStore, relayers: config.relayers ?? null, confirm: host.confirmFee ?? confirmFee,
     // a DualMode pool's fast spends carry a garnish packet beside the BLS proof: the host page may bring its own prover, else the one
     // the dapp serves (garnish-loader.js), loaded at the first fast spend
     layout: config.layout ?? 'dual', garnish: host.garnish ?? ((config.layout ?? 'dual') === 'dual' ? lazyGarnish() : null),
@@ -247,6 +277,7 @@ export function mountPoolV2Card(el, host = {}) {
   const alpha = Number(config.chainId) === 1 && !config.custom;
   const limits = alpha ? '<p data-pv2="alpha">Alpha: new code holding real ETH. This page shields up to 0.25 ETH at a time, and pauses new shields while the pool holds 5 ETH.</p>' : '';
   card.innerHTML = `<h2 id="pv2-h">Private pool v2${alpha ? ' · alpha' : ''}</h2>${limits}${config.verifier === 'dev' ? `<p>A ${esc(chainName(config.chainId))} preview: its proofs use a test key, so hold nothing of value here.</p>` : ''}${custom}
+<p data-pv2="norelay" hidden>No relayer is sending for this pool right now. To send or withdraw, tick “Send it from my own Ethereum wallet”.</p>
 <div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH in pool v2</div></div>
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
@@ -488,5 +519,7 @@ export function mountPoolV2Card(el, host = {}) {
     return `Withdrawn. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
   run('Reading pool v2…', async () => '')();
+  // said before anything is filled in, only when the relay itself answers that it is not ready: a route that does not answer says nothing
+  Promise.resolve().then(() => relay.info()).then((i) => { if (i?.ready === false) $('norelay').hidden = false; }).catch(() => {});
   return { refresh, wallet: () => w };
 }
