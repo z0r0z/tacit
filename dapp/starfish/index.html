@@ -475,7 +475,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=aae28498">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=120b6fe6">
+<link rel="modulepreload" href="/starfish/card.js?cb=ded62706">
 <link rel="modulepreload" href="/private-route.js?cb=015c5669">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -523,6 +523,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
       <div class="sfc-ff"><span id="sfc-usd"></span><span class="sfc-pcts" id="sfc-pct" hidden><button type="button" data-pct="25">25%</button><button type="button" data-pct="50">50%</button><button type="button" data-pct="75">75%</button><button type="button" data-pct="100">Max</button></span></div>
     </div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" enterkeyhint="go" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <div class="sfc-self" id="sfc-flip" role="status" hidden><span id="sfc-flip-say"></span><button type="button" id="sfc-flip-go"></button></div>
     <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
     <div class="sfc-row" id="sfc-pay"><span id="sfc-pay-h">Pay with</span><div class="sfc-pick" id="sfc-pick"><button type="button" class="sfc-coin" id="sfc-coin" aria-haspopup="listbox" aria-expanded="false" aria-controls="sfc-menu" aria-labelledby="sfc-pay-h sfc-pay-name"><svg aria-hidden="true"><use id="sfc-pay-use" href="#tk-eth"/></svg><b id="sfc-pay-name">ETH</b><i aria-hidden="true"></i></button>
       <div class="sfc-menu" id="sfc-menu" role="listbox" aria-labelledby="sfc-pay-h" hidden><button type="button" role="option" tabindex="-1" data-pay="token" aria-selected="true"><svg aria-hidden="true"><use id="sfc-own-use" href="#tk-eth"/></svg><span><b id="sfc-own">ETH</b><small>From your wallet</small></span></button><button type="button" role="option" tabindex="-1" data-pay="eth" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH</b><small id="sfc-pay-eth">Swapped in the same transaction</small></span></button><button type="button" role="option" tabindex="-1" data-asset="usdc" data-stable aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-usdc"/></svg><span><b>USDC</b><small>Zapped into DAI</small></span></button><button type="button" role="option" tabindex="-1" data-asset="usdt" data-stable aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-usdt"/></svg><span><b>USDT</b><small>Zapped into DAI</small></span></button><button type="button" role="option" tabindex="-1" data-asset="usds" data-stable aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-usds"/></svg><span><b>USDS</b><small>Zapped into DAI</small></span></button><button type="button" role="option" tabindex="-1" data-asset="usde" data-stable aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-usde"/></svg><span><b>USDe</b><small>Zapped into DAI</small></span></button><button type="button" role="option" tabindex="-1" data-asset="bold" data-stable aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-bold"/></svg><span><b>BOLD</b><small>Zapped into DAI</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac-v1" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC from Tacit V1</b><small>Your V1 balance or DeFi pool</small></span></button><button type="button" role="option" tabindex="-1" data-asset="eth-tornado" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>Tornado Cash note</b><small>Paste a note</small></span></button></div></div></div>
@@ -678,6 +679,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=70f590f5" async></script>
 <script type="module" src="/starfish/tracker.js?cb=ea5409cc"></script>
-<script type="module" src="/starfish/card.js?cb=120b6fe6"></script>
+<script type="module" src="/starfish/card.js?cb=ded62706"></script>
 </body>
 </html>

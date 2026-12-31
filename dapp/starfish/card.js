@@ -1417,6 +1417,21 @@ function feeStop() {
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
 
+// More than there is to take it from: the button says so, and there is nothing to press, prove or sign. Said only from a balance that has been read. A Max send or
+// withdraw is left to the press, which holds it to the most that goes at that moment (`go`).
+const maxedNow = () => S.maxed?.tab === S.tab && S.maxed.asset === S.asset.id && S.maxed.value === $('sfc-amt').value;
+function shortStop() {
+  const n = typed(), have = available(), p = stablePay();
+  if (!n || have == null || swapping()) return null;
+  if (S.tab === 'deposit') {
+    const q = p && !S.stableIn && S.stable?.key === stableKey() ? S.stable.q : null;
+    const pays = p && !S.stableIn ? (q?.pay ? q.pay * 100_000_000n / 10n ** BigInt(p.decimals) : 0n) : n;
+    return pays > have ? `Not enough ${p?.symbol || S.asset.symbol} in your wallet` : null;
+  }
+  const v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'send');
+  return v != null && n + v > have && !maxedNow() ? `Not enough ${S.asset.symbol}` : null;
+}
+
 // ───────────── Swap: one of the pool's coins for another, in private ─────────────
 // The coin held leaves to a one-time swap address, a relay runs the swap on Uniswap for a fee the swap itself pays, and the bought coin comes back in through a
 // one-time deposit address of this wallet's own keys (the wallet: `swapPrivate`; the page's runner: /starfish/wallet/swap.js; the relay: server/starfish-swap.mjs).
@@ -1779,6 +1794,20 @@ function paintPay() {
   $('sfc-amt-label').textContent = sides ? (paySide() ? 'You pay' : 'You get') : swapping() ? 'You get' : 'You deposit';
   if (sp) priceStable();
 }
+// An address that belongs on the other tab is said as soon as it is in the field, with the way there: an Ethereum address is paid by a withdrawal, a Starfish address by a
+// private send. Pressed, it goes there with the address and the amount as typed.
+const flipTo = () => {
+  if (S.tab !== 'send' && S.tab !== 'withdraw') return null;
+  const { kind } = classifyRecipient($('sfc-to').value);
+  return S.tab === 'send' && kind === 'ethereum' ? 'withdraw' : S.tab === 'withdraw' && /^v2-/.test(kind) ? 'send' : null;
+};
+function paintFlip() {
+  const to = flipTo();
+  $('sfc-flip').hidden = !to;
+  if (!to) return;
+  $('sfc-flip-say').textContent = to === 'withdraw' ? 'An 0x address is paid publicly.' : 'A Starfish address is paid privately.';
+  $('sfc-flip-go').textContent = to === 'withdraw' ? 'Withdraw to it' : 'Send to it';
+}
 // The reads of a visit answer one after the other: those that land close together are painted once, in the next frame.
 let painting = 0;
 const paintSoon = () => { painting ||= requestAnimationFrame(() => { painting = 0; paint(); }); };
@@ -1826,6 +1855,7 @@ function paint() {
   $('sfc-to-label').textContent = t === 'withdraw' ? 'To Ethereum address or name' : 'To';
   $('sfc-to').placeholder = t === 'withdraw' ? '0x… or name.wei' : 'name.wei or tacit2:…';
   $('sfc-self').hidden = t !== 'withdraw';
+  paintFlip();
   const outs = t === 'withdraw' && (S.asset.id === 3 || S.asset.id === 4 || anyKeys(S.asset.id).length > 0) && V2_CONTRACTS.calls;
   $('sfc-out').hidden = !outs;
   if (outs) {
@@ -1848,9 +1878,9 @@ function paint() {
   const go = $('sfc-go');
   go.disabled = S.busy || (S.opening && !S.root);
   $('sfc-direct').hidden = !(S.root && directOn());
-  $('sfc-direct').disabled = S.busy || !!(S.root && (capStop() || feeStop()));
+  $('sfc-direct').disabled = S.busy || !!(S.root && (capStop() || shortStop() || feeStop()));
   go.textContent = !S.root ? (S.opening || S.busy ? 'Opening…' : S.address ? 'Sign to open' : 'Connect wallet') : S.busy && S.flight?.button ? S.flight.button : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'swap' ? (S.busy ? 'Starting your swap\u2026' : `Swap to ${psCoin(psTo()).symbol}`) : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
-  const stop = S.root && !S.busy ? capStop() || feeStop() || psStop() : null;
+  const stop = S.root && !S.busy ? capStop() || shortStop() || feeStop() || psStop() : null;
   if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   paintBal(bal);
@@ -2067,6 +2097,8 @@ function pastedAmount(v) {
   if (/^\D*[1-9]\d{0,2}(\.\d{3})+,\d*[^\d,.]*$/.test(s)) return s.replace(/\./g, '').replace(',', '.');
   return /\d[.,]\d*[.,]\d/.test(s) ? null : v;
 }
+// A refusal that is about one field carries it, and the cursor goes there once it is said.
+const inField = (id, text) => Object.assign(new Error(text), { field: id });
 function amountError() {
   const s = $('sfc-amt').value.trim();
   if (!s || typed() != null) return 'Enter an amount.';
@@ -2102,18 +2134,18 @@ async function go(direct = false) {
     const t = S.tab;
     if (t === 'receive') { await goReceive(); return; }
     let amount = typed();
-    if (!amount) throw new Error(amountError());
+    if (!amount) throw inField('sfc-amt', amountError());
     const to = $('sfc-to').value.trim();
-    if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address or name to withdraw to.');
+    if (t === 'withdraw' && !to) throw inField('sfc-to', 'Enter the Ethereum address or name to withdraw to.');
     // a .wei, .gwei or .eth name stands for the Ethereum address it points to: the wallet reads it, and the confirmation shows both
-    if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw new Error('Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
-    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
+    if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw inField('sfc-to', 'Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
+    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw inField('sfc-to', classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
     // a coin a swap bought is being brought in right now (a proof is being made on this device): this one waits its turn
     for (let i = 0; psOn()?.busy() && i < 360 && mine === flow; i++) { if (!i) say('Finishing a step of your swap first\u2026'); await new Promise((ok) => setTimeout(ok, 500)); }
     if (mine !== flow) return;
     // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
-    if (t !== 'deposit' && S.maxed?.tab === t && S.maxed.asset === S.asset.id && S.maxed.value === $('sfc-amt').value) {
+    if (t !== 'deposit' && maxedNow()) {
       const m = await Promise.resolve(w.sendable?.(S.asset.id)).catch(() => null);
       if (mine !== flow) return;
       if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
@@ -2272,6 +2304,7 @@ async function go(direct = false) {
     // "no two notes cover this" with more than two notes held: the fix is one click away
     const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);
     say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null, pair: !!e?.pair });
+    if (e?.field) { free(); $(e.field).focus({ preventScroll: true }); }
   } finally { free(); }
 }
 
@@ -2328,6 +2361,11 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
       $('sfc-to').value = '';
       settle();
     }
+    if (e.target.closest('#sfc-flip-go') && !S.lock && flipTo()) {
+      const to = $('sfc-to').value;
+      card.querySelector(`[data-tab="${flipTo()}"]`).click();
+      $('sfc-to').value = to; paint(); owedFetch();
+    }
     if (e.target.closest('#sfc-giftlink') && !S.lock) { S.gift = 'make'; say(''); paint(); }
     // a kept wallet the account could not open again: the Withdraw tab, as its own tab opens it, with the note left in place
     if (e.target.closest('[data-move-out]') && !S.lock) { S.tab = 'withdraw'; S.payStable = null; if (S.gift === 'make') S.gift = null; $('sfc-to').value = ''; paint(); $('sfc-to')?.focus(); }
@@ -2379,7 +2417,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   $('sfc-any-in')?.addEventListener('focus', (e) => { if (!e.target.value.trim()) anyType(''); });
   $('sfc-any-in')?.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || $('sfc-any-hits').hidden) return; e.preventDefault(); const first = $('sfc-any-hits').querySelector('[data-token]'); if (first) anyChoose(first.dataset.token); });
   $('sfc-any-hits')?.addEventListener('click', (e) => { const b = e.target.closest('[data-token]'); if (b) anyChoose(b.dataset.token); });
-  $('sfc-to')?.addEventListener('input', () => { clearTimeout(owedTimer); owedTimer = setTimeout(owedFetch, 400); });
+  $('sfc-to')?.addEventListener('input', () => { paintFlip(); clearTimeout(owedTimer); owedTimer = setTimeout(owedFetch, 400); });
   let t = null;
   $('sfc-amt').addEventListener('input', (e) => {
     // Digits and one decimal point: a comma becomes the point, anything else is dropped as it is typed. A figure that arrives whole (a paste) is read
@@ -2397,7 +2435,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   $('sfc-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (S.root && (feeStop() || psStop())) { paint(); return; }
+    if (S.root && !S.busy && (shortStop() || feeStop() || psStop())) { paint(); return; }
     go();
   });
   $('sfc-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); publishName(); } });
@@ -2410,7 +2448,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     letGo();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && S.root && S.tab === 'deposit') { pubAt = 0; readPub(); }   // back from topping the wallet up: what it holds is read again at once
+    if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
   rowMenu($('sfc-pick')); rowMenu($('sfc-out-pick')); rowMenu($('sfc-ps-pick'));
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
@@ -2451,6 +2491,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   rate().then(paintSoon, () => {});
   tacSwitch();
   setInterval(() => { if (document.hidden) return; fee(); balances(); swapsFetch(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
+  setInterval(() => { if (!document.hidden && S.root && S.tab === 'deposit' && shortStop()) readPub(); }, 5_000);   // (readPub keeps its own pace)
   setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
   // A swap on its way is looked at every few seconds, in a tab left in the background too (its runner asks Ethereum far less often than that, and goes on by itself);
   // with none on its way, once a minute. On the Swap tab the price shown is read again as it ages.

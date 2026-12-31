@@ -373,6 +373,49 @@ test('Max of the ETH paid for wstETH leaves room for what the swap may pay over 
   type('');
 });
 
+test('more than the wallet or the private balance holds: the button says so and nothing is asked of the wallet', async () => {
+  const tab = (t) => click(document.querySelector(`#sf-card [data-tab="${t}"]`)), go = $('sfc-go');
+  asked.length = 0;
+  type('100.5');
+  await eventually(() => assert.equal(go.textContent, 'Not enough ETH in your wallet'));
+  assert.equal(go.disabled, true);
+  press(); await sleep(30);
+  assert.equal(asked.length, 0);
+  type('99');
+  assert.deepEqual([go.textContent, go.disabled], ['Deposit', false]);
+  // private: the fee comes on top, and Max is never called short
+  tab('withdraw'); type('9999');
+  assert.deepEqual([go.textContent, go.disabled], ['Not enough ETH', true]);
+  click(document.querySelector('#sf-card [data-pct="100"]'));
+  assert.deepEqual([go.textContent, go.disabled], ['Withdraw', false]);
+  tab('deposit'); type('');
+});
+
+test('an address for the other tab is said while it is typed, and goes there with the amount', async () => {
+  const tab = (t) => click(document.querySelector(`#sf-card [data-tab="${t}"]`)), to = (v) => { $('sfc-to').value = v; $('sfc-to').dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const at = () => [document.querySelector('#sfc-tabs [aria-selected="true"]').dataset.tab, $('sfc-to').value, $('sfc-amt').value];
+  const eth = '0x' + 'ab'.repeat(20), star = 'tacit2:' + 'ab'.repeat(32);
+  tab('send'); type('0.1');
+  assert.equal($('sfc-flip').hidden, true);
+  to('alice.wei'); assert.equal($('sfc-flip').hidden, true, 'a name can be paid either way');
+  to(eth); assert.equal($('sfc-flip').hidden, false);
+  click($('sfc-flip-go'));
+  assert.deepEqual(at(), ['withdraw', eth, '0.1']);
+  assert.equal($('sfc-flip').hidden, true);
+  to(star); click($('sfc-flip-go'));
+  assert.deepEqual(at(), ['send', star, '0.1']);
+  tab('deposit'); type('');
+});
+
+test('a missing amount or address puts the cursor in its field', async () => {
+  const tab = (t) => click(document.querySelector(`#sf-card [data-tab="${t}"]`));
+  press(); await eventually(() => assert.equal(document.activeElement.id, 'sfc-amt'));
+  tab('withdraw'); type('0.01'); press();
+  await eventually(() => assert.equal(document.activeElement.id, 'sfc-to'));
+  assert.equal($('sfc-go').disabled, false);
+  tab('deposit'); type('');
+});
+
 test('a wallet left on another network is switched to Ethereum before it signs a permit, not only before it sends', async () => {
   const spent = { payload: () => new Uint8Array(400), body: () => new Uint8Array(32), depositShares: () => 1000n, depositAmount: () => 100000000n };
   const proving = { shortAddress: () => 'beef', counters: () => [0n, 0n], deposit: () => spent };

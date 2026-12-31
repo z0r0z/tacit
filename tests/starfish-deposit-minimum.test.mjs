@@ -29,6 +29,7 @@ const { paint, depositEstimate } = runInNewContext(
     $, S, VIRTUAL, feeShown, formatValue, directOn: () => false, capStop: () => cap, go: () => calls++,
     typed: () => amount, zapping: () => S.yield, swapping: () => S.swap,
     landing: () => S.yield ? V2_ASSETS[3] : S.asset,
+    available: () => null, stablePay: () => null,   // no balance read: only the minimum speaks here
   });
 
 function check(n, disabled) {
