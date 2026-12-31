@@ -46,7 +46,7 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
   if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(7) + w64(box) })); }
-  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
+  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : p[0].data.startsWith('0x1808eeb8') && T.pending ? w64(1) : w64(0));
   throw new Error(m);
 } };
 const box = (i) => '0x' + (0x20 + i).toString(16).repeat(20);
@@ -182,6 +182,14 @@ await check('what a deposit did not use is told apart from ETH that waits for a 
   assert.match(text(root), /1 ETH in your box/);
   assert.match(root.querySelector('details[data-k=change]').textContent, /Add it to Starfish/);   // a cost of 0.0002 ETH
   assert.equal(m.state.used.length, 2);
+  root.remove();
+});
+await check('deposits waiting for a block are said to be on their way with no amount of their own: the balance above says what arrives', async () => {
+  world({ made: [{ box: box(0), units: 9_944_355n }], pending: true });
+  T.box.set(box(0), { code: '0x01', bal: 0n });
+  const { root } = mount();
+  await until(() => /Your ETH is on its way in/.test(text(root)), 'the tile');
+  assert.doesNotMatch(text(root), /0\.09\d* ETH/);
   root.remove();
 });
 await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 ETH note, 0.098669 arrived) is within a tenth of a percent of the note', async () => {

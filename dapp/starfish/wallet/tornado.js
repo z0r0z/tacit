@@ -564,8 +564,8 @@ export function mountTornado(root, env) {
     }
     if (w && !moving) {
       if (S.deposits.length) {
-        const sum = S.deposits.reduce((t, d) => t + d.units, 0n);
-        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${formatValue(sum, 4)} ETH on its way in`), steps(2),
+        // no amount here: the balance above says what is arriving, and what the deposits carry (their fee and their room in it) is more than that
+        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Your ETH is on its way in'), steps(2),
           el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
       } else if (S.done && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved. Your ETH is private in Starfish.'), steps(3)));
     }
