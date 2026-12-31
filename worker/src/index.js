@@ -19000,7 +19000,7 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
       for (const a of job.plain) {
         if (poolV2Relay.hasCode(await poolV2Rpc(env, chainId, 'eth_getCode', [a, 'latest']))) throw new poolV2Relay.RelayError(400, 'this relayer pays ETH out only to an account without code');
       }
-      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind, job.outs)), 'latest']);
+      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind, job.outs, job.mode, job.tokens)), 'latest']);
     } catch (e) {
       if (e instanceof poolV2Relay.RelayError) { await poolV2Failed(req, env); throw e; }
       if (e.revert) { await poolV2Failed(req, env); throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`); }
