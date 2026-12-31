@@ -241,12 +241,12 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
   let image = null, under = null, lastBox = [0, 0, 0, 0];
 
   let scale = 1, dpr = 1;
-  /** width: the canvas's width on the page in CSS pixels; ratio: the screen's device pixels to one of them. */
-  function fit(width, ratio) {
+  /** width: the canvas's width on the page in CSS pixels; ratio: the screen's device pixels to one of them; most: how fine it may be drawn at all. */
+  function fit(width, ratio, most = 2) {
     const w = width || (canvas.getBoundingClientRect ? canvas.getBoundingClientRect().width : 0);
     if (!w) return false;
     scale = w / KW;
-    dpr = Math.min(2, ratio || (typeof devicePixelRatio === "number" ? devicePixelRatio : 1));
+    dpr = Math.min(most, ratio || (typeof devicePixelRatio === "number" ? devicePixelRatio : 1));
     const cw = Math.round(w * dpr), ch = Math.round(((w * KH) / KW) * dpr);
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     return true;

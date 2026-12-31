@@ -371,9 +371,12 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
 .sfc .sfg .sfg-big { font: 400 40px/1.05 var(--serif); letter-spacing: -.02em; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (max-width: 440px) {
-  .sfc-tabs button { min-height: 54px; font-size: 18px; } .sfc-b { padding: 14px 12px 18px; }
-  .sfc-coins svg { width: 32px; height: 32px; } .sfc-coins b { font-size: 13px; } .sfc-coins small { font-size: 11px; }
-  .sfc-tile { padding: 12px 14px 10px; } .sfc input.amt { font-size: 34px; } .sfc input.amt[data-len="long"] { font-size: 25px; } .sfc input.amt[data-len="longer"] { font-size: 19px; }
+  /* a phone: the same card, closer set, so that the amount and the button come up toward the first screen */
+  .sfc-tabs button { min-height: 48px; font-size: 18px; } .sfc-b { padding: 12px 12px 18px; } .sfc-top { margin-bottom: 10px; }
+  .sfc-coins { margin-bottom: 8px; } .sfc-coins button { padding: 9px 2px 7px; border-radius: 14px; } .sfc-coins svg { width: 28px; height: 28px; } .sfc-coins b { margin-top: 5px; font-size: 13px; } .sfc-coins small { font-size: 11px; }
+  .sfc-fm { min-height: 46px; margin: 0; } .sfc-ff:has(> .sfc-pcts[hidden]) { min-height: 20px; }
+  .sfc-row { margin-top: 2px; } .sfc-r > div { padding: 7px 2px; } .sfc-line { min-height: 104px; } .sfc-line[data-rows="4"] { min-height: 139px; } .sfc-go { margin-top: 8px; }
+  .sfc-tile { padding: 10px 14px 8px; } .sfc input.amt { font-size: 34px; } .sfc input.amt[data-len="long"] { font-size: 25px; } .sfc input.amt[data-len="longer"] { font-size: 19px; }
 }
 @media (max-width: 350px) { .sfc-tabs button { font-size: 16px; } .sfc-coins { gap: 2px; } .sfc-coins b { font-size: 12px; } }
 /* How it is built: one story, told with the scroll. A dark band the width of the screen; the picture
@@ -448,7 +451,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .lead, .lead:has(> .sfc[hidden]) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: end; }
   .hero, .hero-copy, .lead:has(> .sfc[hidden]) .hero { display: contents; }
   .name { grid-area: 1 / 1; gap: 4px 12px; } .tag { grid-area: 2 / 1; margin-top: 6px; } .hero-art { grid-area: 1 / 2 / 3 / 3; margin: 0 -6px 0 0; }
-  .sfc { grid-area: 3 / 1 / 4 / 3; margin-top: 22px; } .root { grid-area: 4 / 1 / 5 / 3; margin-top: 32px; } .hero .to { grid-area: 5 / 1 / 6 / 3; margin-top: 6px; }
+  .sfc { grid-area: 3 / 1 / 4 / 3; margin-top: 16px; } .root { grid-area: 4 / 1 / 5 / 3; margin-top: 32px; } .hero .to { grid-area: 5 / 1 / 6 / 3; margin-top: 6px; }
   h1 { font-size: clamp(56px, 17vw, 84px); } .tag { font-size: clamp(26px, 7.6vw, 38px); } .root { font-size: 17px; }
   #sf-hero { width: clamp(88px, 27vw, 190px); }
   .pqpoints { grid-template-columns: minmax(0, 1fr); border-top: 0; }
@@ -485,7 +488,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b6556537">
 <link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=b75e7d3b">
 <link rel="modulepreload" href="/starfish/wallet/code-note.js?cb=30b6a216">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=70f590f5">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=16a0542e">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -677,7 +680,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Old version (alpha)</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/glyphs.js?cb=70f590f5" async></script>
+<script type="module" src="/starfish/glyphs.js?cb=16a0542e" async></script>
 <script type="module" src="/starfish/tracker.js?cb=ea5409cc"></script>
 <script type="module" src="/starfish/card.js?cb=ded62706"></script>
 </body>

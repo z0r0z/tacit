@@ -11,7 +11,7 @@
 import { ageText } from '/starfish/tracker-core.js?cb=aae28498';
 import { CHAPTERS, STILLS } from '/starfish/glyph/chapters.js?cb=b73306a4';
 
-const WORKER = '/starfish/glyph/worker.js?cb=91c07b20', PLAYER = '/starfish/glyph/player.js?cb=de1a0251';
+const WORKER = '/starfish/glyph/worker.js?cb=a15b91d2', PLAYER = '/starfish/glyph/player.js?cb=6191f7f8';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tracker = document.getElementById('sf-tracker');
 const offPage = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;

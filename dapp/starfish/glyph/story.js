@@ -24,12 +24,12 @@
 // It is one function of the story's clock, like every clip. Everything after the announcement runs
 // on a clock H seconds behind (the numbers below from DUST on are on that clock).
 
-import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=4917db72";
-import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=fc332d02";
-import { curve as curveClip } from "/starfish/glyph/curve.js?cb=23a109cc";
-import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=da96fa97";
+import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=22321540";
+import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=4866ea7d";
+import { curve as curveClip } from "/starfish/glyph/curve.js?cb=46dd17dd";
+import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=d0ce3490";
 import { coinSprite, logoSprite, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
-import { water } from "/starfish/glyph/water.js?cb=42bd5e32";
+import { water } from "/starfish/glyph/water.js?cb=0ab3c8c6";
 // the story's timing that the page itself needs (which stretch is which part), kept where the page can read it alone
 import { H, DUST, LEAVE, DIVE, OUT, LAND, CRUMBLE, GROW, SINK, PAYS, PAYS_T, END, CHAPTERS, STILLS } from "/starfish/glyph/chapters.js?cb=b73306a4";
 

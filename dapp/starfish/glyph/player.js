@@ -13,9 +13,9 @@
 // Every clip is drawn exactly as in the film, on the fine glyph cell it was made for, on every
 // machine: the glyphs are never widened to save work. A clip that takes too long for 60 frames a
 // second here is drawn 30 times a second instead.
-import { createStage } from "/starfish/glyph/engine.js?cb=4917db72";
-import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=d1f2fb18";
-import { story } from "/starfish/glyph/story.js?cb=a781e8d5";
+import { createStage } from "/starfish/glyph/engine.js?cb=22321540";
+import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=e3ea7a56";
+import { story } from "/starfish/glyph/story.js?cb=67f4aba3";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen
@@ -76,7 +76,10 @@ function build(p) {
   p.stage = createStage(p.canvas, { crop, clear: true, grid: p.clip.grid || 1 });
   p.scene = p.clip.make({ inkId: (rgb) => p.stage.inkId(rgb) }, ACCENT, options[p.name] || {});
   p.T = p.scene.T;
-  p.stage.fit(p.width, p.ratio);
+  // the hero on a phone is drawn finer than the screen and scaled down to it: at twice its small size the gap between two rows of glyphs is under a pixel, and shows as
+  // bright lines across the starfish wherever it falls on one
+  if (p.auto && p.width < 200) p.stage.fit(p.width, 420 / p.width, 4);
+  else p.stage.fit(p.width, p.ratio);
   p.stale = false; p.frames = 0; p.drawn = 0;
   if (p.snap) { p.phase = p.auto && !still ? 0 : goal(p); p.snap = false; }
 }

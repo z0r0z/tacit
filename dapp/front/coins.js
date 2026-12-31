@@ -78,7 +78,7 @@ const strike = ({ dataset }) => {
 };
 
 async function start() {
-  const { draw } = await import('/glyph-art-start.js?cb=701805f7');
+  const { draw } = await import('/glyph-art-start.js?cb=e99b43fb');
   await Promise.all([...new Set(boxes.filter((c) => 'logo' in c.dataset).map((c) => c.dataset.coin))].map(async (id) => {
     const href = document.getElementById(`tk-${id}`)?.querySelector('image')?.getAttribute('href');
     if (!href) return;
