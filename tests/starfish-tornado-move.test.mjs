@@ -23,6 +23,7 @@ const flow = {
     const f = T.fail?.shift?.();
     if (f) { if (f.wait) onStep({ step: 'wait' }); throw new Error(f.message); }
     onStep({ step: 'wait' });
+    if (T.slow) { T.peak = Math.max(T.peak || 0, ++T.out || (T.out = 1)); await new Promise((r) => setTimeout(r, 40)); T.out--; }
     T.box.set(recipient, { code: '0x', bal: E });
   },
 };
@@ -34,7 +35,7 @@ const stubs = {
   relaySubmit: async () => { throw Object.assign(new Error('The relay answered: busy. Press again in a minute.'), { definite: true, busy: true }); }, injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
   parseNoteString: (t) => { const m = /^tornado-eth-([\d.]+)-(\d+)-0x([0-9a-f]{124})$/.exec(t); if (!m) throw new Error('bad'); return { chainId: Number(m[2]), amount: m[1], nullifierHash: m[3][0] }; },
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
-  MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
+  MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => T.gas || 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
   completeEthBox: async ({ address, maxFee, submit }) => { if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
 };
@@ -255,6 +256,33 @@ await check('a page opened again after the block took the deposit in says the mo
     assert.doesNotMatch(text(root), /Moved\./);
     root.remove();
   }
+});
+await check('the next note is proved while the one before it confirms, never beside its proof; each still gets a box of its own and all are completed', async () => {
+  world({ slow: true });
+  const { root, m } = mount();
+  paste(root, note('1', 'a') + note('1', 'b') + note('1', 'c'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.completed.length === 3 && !m.state.busy, 'three completions');
+  assert.ok(T.peak > 1, `only ${T.peak} on its way at once`);
+  assert.equal(new Set(T.withdrawals.map((x) => x.recipient)).size, 3);
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.equal(m.state.run.length, 0);
+  root.remove();
+});
+await check('gas too high for a small note is said before the press; the larger notes go first, and the small ones are not each made to wait it out', async () => {
+  world({ gas: 4n * E / 1000n, fail: [null, { message: 'Gas is high right now: the fee could come to over 3% of the note. Nothing was sent; try again in a few minutes.' }] });
+  const { root, m } = mount();
+  paste(root, note('0.1', 'a') + note('0.1', 'b') + note('1', 'c'));
+  await until(() => /Gas is high for a 0\.1 ETH note right now/.test(text(root)), 'the warning');
+  go(root).click();
+  await until(() => T.completed.length === 1 && !m.state.busy, 'the large one');
+  assert.match(T.withdrawals[0].noteText, /eth-1-/);
+  assert.equal(T.withdrawals.length, 2);   // the second small note is not tried
+  assert.equal((text(root).match(/Not moved/g) || []).length, 2);
+  assert.equal(root.querySelectorAll('.sft-note').length, 2);
+  assert.deepEqual(M.readRecs('acct'), []);
+  root.remove();
 });
 console.log(`${n} checks passed`);
 process.exit(0);

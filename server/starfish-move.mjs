@@ -56,6 +56,7 @@ const MAX_OPEN = 12;                 // completions in flight at once
 const STARFISH_MAX_OPEN = 40;        // and the Starfish relay's, where many move in on the same day
 const MAX_REVERTS = 6;
 const PER_CLIENT = { max: 12, ms: 10 * 60e3 };
+const STARFISH_PER_CLIENT = { max: 30, ms: 10 * 60e3 };   // one person may move many Tornado notes in one go
 const FAILS_PER_CLIENT = { max: 8, ms: 10 * 60e3 };
 const ALL_CHECKS = { max: 240, ms: 10 * 60e3 };
 const OWED_ASKS = { max: 120, ms: 10 * 60e3 };
@@ -113,7 +114,7 @@ function bucket({ max, ms }, now) {
 }
 
 export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null } = {}) {
-  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN });
+  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN, perClient: STARFISH_PER_CLIENT });
 }
 
 /// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
@@ -126,7 +127,7 @@ const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
 /// does not cover the gas is refused unless `free.owed` says yes, and GET <prefix>/owed-<asset>/<box> answers { owed } before anything is signed.
 export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
   envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
-  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null, maxOpen = MAX_OPEN } = {}) {
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null, maxOpen = MAX_OPEN, perClient = PER_CLIENT } = {}) {
   const E = (k) => env[`${envPrefix}_${k}`];
   const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
@@ -189,7 +190,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
   const jobs = new Map();
   const prices = [];
-  const clients = bucket(PER_CLIENT, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now), asks = bucket(OWED_ASKS, now);
+  const clients = bucket(perClient, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now), asks = bucket(OWED_ASKS, now);
   let day = '', reserved = 0n, asideReserved = 0n, reverts = 0, apartUntil = 0;
   const today = () => {
     const d = new Date(now()).toISOString().slice(0, 10);

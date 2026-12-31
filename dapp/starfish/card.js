@@ -409,7 +409,7 @@ function actsHtml(rows) {
 function balanceRow(a) {
   const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [], coming = landingOf(a.id);
   const nl = notesSplit(S.view?.noteSplit?.[a.id]);
-  if (nl.count) small.push(`<small>${nl.count}</small>`);
+  if (nl.count) small.push(`<small>${nl.count.replace(' note', ' private note')}</small>`);
   // what is on its way in is in the figure from the moment it is sent, and named beside it until its block is scanned: the figure does not jump when it lands
   if (coming > 0n) small.push(`<small data-arriving>${fmt(coming)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
@@ -579,7 +579,7 @@ async function goReceive() {
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
     const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=0d589b16'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=3d27afc2').then((t) => t.ethRoom()).catch(() => null) : null;
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=a49c0d27').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1725,7 +1725,7 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=3d27afc2')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=a49c0d27')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;

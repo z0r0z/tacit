@@ -136,13 +136,14 @@ const noOverflow = async (page, what) => assert.ok(await page.evaluate(() => doc
 const history = poolHistory(1);
 const ops = new Map(), BENEFICIARY = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
 let sends = 0, refuse = 0;
+const BLOCK_MS = Number(process.env.BLOCK_MS || 0);   // how long a withdrawal takes to confirm (BLOCK_MS=12000: as on mainnet; TIMED=1 stops after the first move)
 async function bundler({ id, method, params }) {
   const out = (result) => ({ jsonrpc: '2.0', id, result }), err = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
   const base = BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).baseFeePerGas);
   if (method === 'pimlico_getUserOperationGasPrice') return out({ standard: { maxFeePerGas: '0x' + (base * 3n / 2n + 1_000_000n).toString(16), maxPriorityFeePerGas: '0xf4240' } });
   if (method === 'eth_estimateUserOperationGas') return err(-32603, 'Unknown error, could not parse simulate validation result.');
   if (method === 'eth_getUserOperationByHash') return out(null);
-  if (method === 'eth_getUserOperationReceipt') return out(ops.get(params[0]) || null);
+  if (method === 'eth_getUserOperationReceipt') { const got = ops.get(params[0]); return out(got && Date.now() - got.at >= BLOCK_MS ? got : null); }
   if (method !== 'eth_sendUserOperation') return err(-32601, 'unsupported method');
   if (refuse > 0) { refuse--; return err(-32000, 'refused by the test'); }
   const op = params[0], pair = (a, b) => '0x' + BigInt(a).toString(16).padStart(32, '0') + BigInt(b).toString(16).padStart(32, '0');
@@ -152,7 +153,7 @@ async function bundler({ id, method, params }) {
     `[(${op.sender},0,0x,0x,${pair(op.verificationGasLimit, op.callGasLimit)},${BigInt(op.preVerificationGas)},${pair(op.maxPriorityFeePerGas, op.maxFeePerGas)},${pm},${op.signature})]`, BENEFICIARY);
   const hash = '0x' + Buffer.from(userOpDigest(op, 1)).toString('hex');
   const r = await send(BENEFICIARY, ENTRY_POINT, data);
-  ops.set(hash, { success: true, receipt: { transactionHash: r.transactionHash } });
+  ops.set(hash, { success: true, at: Date.now(), receipt: { transactionHash: r.transactionHash } });
   sends++;
   return out(hash);
 }
@@ -228,6 +229,7 @@ try {
   await shot(page, '#sf-card', 'phone-5-done');
 
   }
+  if (!process.env.TIMED) {
   // a refused operation sends nothing and keeps the note; pressing again moves it
   refuse = 1;
   if (process.env.SMALL) { await page.waitForSelector('#sfc-tornado .sfm-go', { timeout: 60_000 }); await page.click('#sfc-tornado .sfm-go'); await page.waitForFunction(() => /^Move/.test([...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1)?.textContent || ''), null, { timeout: 90_000 }); }
@@ -249,6 +251,7 @@ try {
   for (const until = Date.now() + 180_000; (await depositsOf(from)).length < (process.env.SMALL ? 1 : 3); await pause(700)) if (Date.now() > until) throw new Error('not picked up: ' + await again.locator('#sfc-tornado').innerText());
   ok('a 0.01 ETH note, whose fee is asked about first, is kept when its operation is refused, and a page closed after the withdrawal finishes the move when it is opened again');
   assert.deepEqual([...page.errors, ...again.errors], []);
+  }
   console.log('starfish tornado move on a fork: passed');
 } finally {
   await browser?.close().catch(() => {});
