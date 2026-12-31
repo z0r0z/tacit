@@ -2,10 +2,10 @@
 // `buy`, paid to the address the buyer names; the relay runs it once the exit has landed, and returns the money to that same address if it cannot run in time.
 // So no Ethereum account sends anything, and nothing ties the buy to the buyer's Starfish wallet. The amount, what is bought and the address it goes to are public.
 // (the wallet is opened as the shop's card buys open it: cards-starfish.js. The relay's side: server/starfish-swap.mjs)
-import { makeStarfishPay } from '/shop/cards-starfish.js?cb=3f76953d';
-import { relayFetch } from '/starfish/wallet/move.js?cb=220bc3ff';
-import { swapAsk } from '/starfish/wallet/swap.js?cb=5c607ed9';
-import { apiFetch } from '/private-route.js?cb=015c5669';
+import { makeStarfishPay } from '/shop/cards-starfish.js?cb=c3b45deb';
+import { relayFetch } from '/starfish/wallet/move.js?cb=f790ec8a';
+import { swapAsk } from '/starfish/wallet/swap.js?cb=cb070e38';
+import { apiFetch } from '/private-route.js?cb=7506dcc8';
 import { starCalls, planStar } from '/shop/vault-core.js?cb=a49f8be1';
 import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=43dc2af1';
 
