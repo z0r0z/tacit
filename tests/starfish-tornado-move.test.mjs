@@ -36,7 +36,7 @@ const stubs = {
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
   MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
-  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
+  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); return { pending: { reclaim: { body: '0x' + w64(6 + T.completed.length) } } }; },
 };
 globalThis.__tornadoStubs = stubs;
 const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -46,7 +46,7 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
   if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(i + 7) + w64(box) })); }
-  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
+  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : p[0].data.startsWith('0x1808eeb8') && T.pending ? w64(1) : w64(0));
   throw new Error(m);
 } };
 const box = (i) => '0x' + (0x20 + i).toString(16).repeat(20);
@@ -192,6 +192,14 @@ await check('what a deposit did not use is told apart from ETH that waits for a 
   assert.equal(m.state.used.length, 2);
   root.remove();
 });
+await check('deposits waiting for a block are said to be on their way with no amount of their own: the balance above says what arrives', async () => {
+  world({ made: [{ box: box(0), units: 9_944_355n }], pending: true });
+  T.box.set(box(0), { code: '0x01', bal: 0n });
+  const { root } = mount();
+  await until(() => /Your ETH is on its way in/.test(text(root)), 'the tile');
+  assert.doesNotMatch(text(root), /0\.09\d* ETH/);
+  root.remove();
+});
 await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 ETH note, 0.098669 arrived) is within a tenth of a percent of the note', async () => {
   // its figures: 0.0998587 reached the box, the relay took 0.00008333, the fee was 0.00086 ETH
   world({ sfFee: 86_200n });
@@ -204,5 +212,29 @@ await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 
   assert.match(root.querySelector('.sft-sum').textContent, /back to your box afterabout 0\.0002 ETH/);
   root.remove();
 });
+for (const refused of [false, true]) {
+  await check(refused ? 'a reused box credits only the successful row of a partial run' : 'an unchecked note does not hide confirmation', async () => {
+    world({ fail: refused ? [{ message: 'Nothing was sent.' }] : [] });
+    const { root, m } = mount();
+    paste(root, note('1', 'a') + ' ' + note('1', 'b'));
+    await until(() => !go(root).disabled, 'ready');
+    if (!refused) root.querySelector('.sft-note input').click();
+    go(root).click();
+    await until(() => T.completed.length === 1 && !m.state.busy && !m.state.looking, 'one submission');
+    assert.equal(T.withdrawals.length, refused ? 2 : 1);
+    assert.doesNotMatch(text(root), /Moved\./);
+    T.credits = new Set(['0x' + w64(7)]);
+    await m.look(true);
+    assert.match(text(root), /Moved\./);
+    assert.equal(root.querySelectorAll('.sft-note').length, 1);
+    if (refused) {
+      const rows = root.querySelectorAll('.sft-run');
+      assert.match(text(rows[0]), /Nothing was sent/);
+      assert.doesNotMatch(text(rows[0]), /Moved\./);
+      assert.match(text(rows[1]), /This deposit is private/);
+    }
+    root.remove();
+  });
+}
 console.log(`${n} checks passed`);
 process.exit(0);

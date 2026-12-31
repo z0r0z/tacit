@@ -12,7 +12,7 @@ const box = n => '0x' + word(n + 1).slice(-40);
 const key = 'tacit-starfish-tornado-v1:acct';
 const success = /Moved\. Your ETH is private in Starfish/;
 const holding = /1 ETH in your box/;
-const pending = /1 ETH on its way in/;
+const pending = /Your ETH is on its way in/;
 const moduleSource = `export function create(env) {
   const { document, localStorage, globalThis, setInterval, injectCss, keccak_256, hexToBytes, bytesToHex,
     V2_CONTRACTS, formatValue, readV2Fee, feeShown, relayQuote, readFallbackGasPrice, worstCaseFee,
@@ -37,12 +37,14 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
       if (state.unavailable) throw new Error('history temporarily unavailable');
       const height = 26750503n;
       if (!state.logged || BigInt(args[0].fromBlock) > height || (args[0].toBlock !== 'latest' && BigInt(args[0].toBlock) < height)) return [];
-      return [{ blockNumber: '0x' + height.toString(16), data: '0x' + [1, 100000000, 7, box(0)].map(word).join('') }];
+      return (state.bodies || [7]).map(body => ({ blockNumber: '0x' + height.toString(16), data: '0x' + [1, 100000000, body, box(0)].map(word).join('') }));
     }
     if (method === 'eth_call') {
       const selector = args[0].data.slice(0, 10);
       if (selector === '0x1808eeb8') {
         state.pendingReads++;
+        if (state.malformed) return '0x';
+        if (state.bodies) return '0x' + word(args[0].data.includes(word(state.waitingBody || 999)) ? 1 : 0);
         return '0x' + word(state.waits ? 1 : 0);
       }
       if (selector === '0x6cc6a48c') return '0x' + word(10n ** 12n);
@@ -63,6 +65,7 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
     completeEthBox: async ({ address }) => {
       state.calls.push(address);
       state.boxes.set(address, { created: true, balance: 0n });
+      if (state.lost) throw new Error('relay reply lost');
       return { pending: { reclaim: { body: '0x' + word(7) } }, receipt: { status: 'waiting' } };
     },
   };
@@ -227,5 +230,55 @@ test('a returned deposit with a stale reservation is not submitted again', async
   const page = await open(t, { logged: true, waits: false, reserved: [0], boxes: [[box(0), { created: true, balance: eth }]] });
   assert.match(page.text(), holding);
   assert.deepEqual(page.state.calls, []);
+  assert.doesNotMatch(page.text(), success);
+});
+
+test('unused inbox reservation does not mask a separate credited deposit', async t => {
+  const page = await open(t, { reserved: [0, 1], boxes: [[box(0), funded]] });
+  page.state.credit = '0x' + word(7);
+  await page.refresh();
+  assert.match(page.text(), /Moved\. Confirmed deposits/);
+  assert.deepEqual(page.state.calls, [box(0)]);
+});
+
+test('a known body can be credited even when its log missed the overlap window', async t => {
+  const page = await open(t, { reserved: [0], boxes: [[box(0), funded]] });
+  page.state.head += 30;
+  await page.refresh();
+  assert.doesNotMatch(page.text(), success);
+  page.state.logged = true;
+  page.state.credit = '0x' + word(7);
+  await page.refresh();
+  assert.equal(page.state.pendingReads, 0);
+  assert.match(page.text(), success);
+});
+
+test('after a refund and lost relay response, follow the new pending body in the same box', async t => {
+  const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
+  assert.match(page.text(), pending);
+  page.state.waits = false;
+  page.state.boxes.set(box(0), { created: true, balance: eth });
+  await page.refresh();
+  assert.match(page.text(), holding);
+  Object.assign(page.state, { bodies: [7, 8], waitingBody: 8, lost: true });
+  page.root.querySelector('button.sfm-go').click();
+  await page.idle();
+  assert.deepEqual(page.state.calls, [box(0)]);
+  assert.match(page.text(), pending);
+  page.state.waitingBody = null;
+  page.state.credit = '0x' + word(7);
+  await page.refresh();
+  assert.doesNotMatch(page.text(), success);
+  assert.equal(page.state.scans.at(-1), '0x' + word(8));
+  page.state.credit = '0x' + word(8);
+  await page.refresh();
+  assert.match(page.text(), success);
+});
+
+test('a malformed pending answer cannot confirm a deposit', async t => {
+  const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
+  Object.assign(page.state, { malformed: true, credit: '0x' + word(7) });
+  await page.refresh();
+  assert.match(page.text(), /Having trouble reading/);
   assert.doesNotMatch(page.text(), success);
 });
