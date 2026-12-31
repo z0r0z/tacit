@@ -50,12 +50,15 @@ export async function startPool({ port = 18547, gate = false } = {}) {
   const code = (file, name) => JSON.parse(readFileSync(join(OUT, file, `${name}.json`), 'utf8')).bytecode.object;
   const codeAt = (path) => JSON.parse(readFileSync(path, 'utf8')).bytecode.object;
   const deploy = async (file, name, args = '') => (await send(accounts[0], null, code(file, name) + args)).contractAddress.toLowerCase();
-  const hasher = await deploy('Poseidon2Hasher.sol', 'Poseidon2Hasher');
+  // the hasher is its own contract over three parts (two-input hash, three-input hash, the climb of a leaf pair)
+  const parts = [];
+  for (const name of ['Poseidon2H2', 'Poseidon2H3', 'Poseidon2Climb']) parts.push(await deploy('Poseidon2Parts.sol', name));
+  const hasher = await deploy('Poseidon2Hasher.sol', 'Poseidon2Hasher', parts.map(word).join(''));
   const verifier = VERIFIER_ARTIFACT
     ? (await send(accounts[0], null, codeAt(VERIFIER_ARTIFACT))).contractAddress.toLowerCase()
     : await deploy('TransactVerifierDEV.sol', 'TransactVerifierDEV');
   const pool = await deploy('ShieldedPoolV2.sol', 'ShieldedPoolV2', word(verifier) + word(hasher) + word(96) + word(1) + [ASSET.ETH, 0n, UNIT].map(word).join(''));
-  const escrow = await deploy('SwapEscrow.sol', 'SwapEscrow', word(pool) + word(accounts[0]));
+  const escrow = await deploy('SwapEscrow.sol', 'SwapEscrow', word(pool));
   const balanceOf = async (a) => BigInt(await rpc('eth_getBalance', [a, 'latest']));
 
   let bridge = null;
@@ -66,7 +69,8 @@ export async function startPool({ port = 18547, gate = false } = {}) {
     const relayKey = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('e2e relay vkey')));
     const mintKey = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('e2e mint vkey')));
     const digest = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('e2e genesis digest')));
-    const addr = await deploy('BridgeGate.sol', 'BridgeGate', [pool, sp1, relayKey, mintKey, headers, 6n, anchor, digest].map(word).join(''));
+    const walker = await deploy('GateAncestry.sol', 'GateAncestry');
+    const addr = await deploy('BridgeGate.sol', 'BridgeGate', [pool, sp1, relayKey, mintKey, headers, 6n, anchor, digest, walker].map(word).join(''));
     bridge = { gate: addr, sp1, headers, anchor, relayKey, mintKey, digest };
   }
   const deployBlock = BigInt(await rpc('eth_blockNumber'));

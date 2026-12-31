@@ -127,7 +127,7 @@ try {
   const relay = makeRelay({ api: R.api, chainId: CHAIN, fetchImpl: (u, i) => fetch(u, i) });
   const prove = makeProver({ snarkjs, wasm: WASM, zkey: ZKEY, singleThread: true });
   const memStore = () => { const m = new Map(); return { get: (k) => m.get(k), set: (k, v) => m.set(k, v) }; };
-  const make = (root) => createPoolV2Wallet({ root: Uint8Array.from(Buffer.from(root, 'hex')), chainId: String(CHAIN), pool: D.contracts.pool, deployBlock: BigInt(D.deployBlock), rpc, relay, prove, store: memStore() });
+  const make = (root) => createPoolV2Wallet({ root: Uint8Array.from(Buffer.from(root, 'hex')), chainId: String(CHAIN), pool: D.contracts.pool, deployBlock: BigInt(D.deployBlock), rpc, relay, prove, store: memStore(), memoRho: D.memoRho ?? 'bound', layout: D.layout ?? 'dual' });
   const alice = make(state.rootA), bob = make(state.rootB);
   await alice.sync(); await bob.sync();
   const a0 = alice.balance(ETH), b0 = bob.balance(ETH);

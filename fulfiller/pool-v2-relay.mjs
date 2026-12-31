@@ -21,12 +21,13 @@
 // sender prices a sat in wei from an off-chain BTC/ETH feed (`rates`: the fast-bridge provider's feed, dapp/fastbridge-rate.js, built by
 // btcRateFeed with fastbridge-lp's defaults). While the sources disagree, too few answer, or the last good read is stale, the asset is
 // left out of the terms: the API quotes no fee in it, and a queued spend in it is refused (the wallet quotes again later).
+import { forkOf } from '../dapp/pool-v2/dualmode.js';
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeRateFeed, chainlinkEthBtc, coinbaseEthBtc, krakenEthBtc } from '../dapp/fastbridge-rate.js';
 import { hmac, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import {
   jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, heldAddrKey, OPEN, HELD_S, DEFAULT_GAS, ETH_ASSET, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
-  limitOf, pricesOf, simGas, signFees, bumpFees,
+  limitFor, pricesOf, simGas, signFees, bumpFees,
 } from '../worker/src/pool-v2-relay.js';
 
 const STUCK_MS = 3 * 60e3;        // a sent spend not mined after this is broadcast again, or replaced when its price no longer gets it in
@@ -102,9 +103,12 @@ export function makePoolV2Relay({
       chainId: String(chainId), address, contracts, venues: venues.map((v) => String(v).toLowerCase()), assets: await pricedAssets(), gas, ethAsset: String(ethAsset),
       quoteMarginBps, acceptMarginBps, quoteTtlMs, gasPriceWei: String(gasPriceWei), needPriceWei: String(needPriceWei), maxFeeWei: String(maxFeeWei),
       baseFee: String(baseFee), tip: String(prio), balanceWei: String(balance), at: now(),
+      fork: forkOf(block), // which gas rules the chain runs: quotes, checks and limits price by them
     };
-    // ready while it can pay for a two-note pool spend at the most it signs with (a simulation at those fees needs the balance too)
-    info.ready = balance > 0n && balance >= BigInt(simGas(info, 'pool', 2)) * maxFeeWei && maxFeeWei <= maxGasPriceWei;
+    // ready while it can pay for a two-note pool spend at the most it signs with (a simulation at those fees needs the balance too): a fast
+    // one, the costliest of the modes (the packet alone is the same spend less its BLS proof and that check; a relayer for a BLS-only pool
+    // asks the same, so one balance rule holds for every pool)
+    info.ready = balance > 0n && balance >= BigInt(simGas(info, 'pool', 2, 'fast')) * maxFeeWei && maxFeeWei <= maxGasPriceWei;
     await kv.put(infoKey(chainId), JSON.stringify(info), { expiration: Math.floor(now() / 1e3) + 3600 });
     return info;
   }
@@ -247,8 +251,9 @@ export function makePoolV2Relay({
     }
     let gasLimit, fees;
     try {
-      checkSubmit(info, { chainId: rec.chainId, to: rec.to, data: rec.data }); // the checks that need no chain read, before any is made
-      gasLimit = limitOf(big(await rpc('eth_estimateGas', [simCall(info, rec)])));
+      const shape = checkSubmit(info, { chainId: rec.chainId, to: rec.to, data: rec.data }); // the checks that need no chain read, before any is made
+      // its limit from the node's estimate: x 1.2, and for a DualMode spend the margin on execution only (limitFor)
+      gasLimit = limitFor(info, shape.kind, shape.outs, shape.mode, { tokens: shape.tokens, bytes: (shape.data.length - 2) / 2, estimate: big(await rpc('eth_estimateGas', [simCall(info, rec)])) });
       // the most it is signed with per gas: 2b + t, and never more than its fee over its gas limit
       const { budgetWei } = checkSubmit(info, { chainId: rec.chainId, to: rec.to, data: rec.data }, { gasLimit });
       fees = { ...signFees(info, budgetWei), budgetWei };
