@@ -11,7 +11,7 @@
 // each buy pro rata to its part of the contract's ETH then) are kept and shown.
 //
 //   planBuyback({ owed, ethFree, targetEth, aboveTarget, dayRouted, cfg, quiet }) -> { amount } | { skip }
-//   attributeBuys({ events, pending, balanceBefore }) -> { tac, used, pending }
+//   attributeBuys({ events, pending, balanceBefore }) -> { tac, used, pending, incomplete? }. Never commit an incomplete range.
 
 export const TAC_BUYBACK = '0x6919cbef0e70affa02ae02c86c532a137154f250';      // contracts/deployments/1.json tacBuyback
 export const BUYBACK_DEFAULTS = Object.freeze({ enabled: false, everySecs: 1800, minSendEth: '0.01', maxPerSendEth: '0.25', maxPerDayEth: '0.5', scanSecs: 3600 });
@@ -54,15 +54,18 @@ export function planBuyback({ owed, ethFree, targetEth, aboveTarget, dayRouted =
 
 // The TAC bought with the provider's ETH. The contract's ETH is one pot: at each buy (in order), the provider's part of it is what it sent and has not yet been
 // counted spent, over the contract's ETH just before the buy (`balanceBefore(ev)` -> wei, read at the block before). Its share of the buy's ETH, and of the TAC, follow.
-export async function attributeBuys({ events, pending, balanceBefore }) {
-  let p = BigInt(pending), tac = 0n, used = 0n;
+export async function attributeBuys({ events, pending, deposits = [], balanceBefore }) {
+  let p = BigInt(pending), tac = 0n, used = 0n, i = 0;
   for (const ev of events) {
-    if (p <= 0n) break;
+    // The denominator is the previous block's balance. Include exactly the deposits it can contain.
+    while (i < deposits.length && deposits[i].block < ev.block) p += BigInt(deposits[i++].amount) * 10n ** 10n;
+    if (p <= 0n) continue;
     const ethIn = BigInt(ev.ethIn), tacOut = BigInt(ev.tacOut);
     if (ethIn <= 0n) continue;
     let bal = null;
     try { bal = BigInt(await balanceBefore(ev)); } catch { bal = null; }
-    if (bal == null || bal <= 0n) continue;                          // (a balance that cannot be read: that buy is not counted, so the TAC shown is never more than bought)
+    if (bal == null) return { tac, used, pending: p, incomplete: true };
+    if (bal <= 0n) continue;
     if (bal < p) bal = p;
     let mine = (ethIn * p) / bal;
     if (mine > p) mine = p;

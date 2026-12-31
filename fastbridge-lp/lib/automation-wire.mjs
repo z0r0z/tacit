@@ -67,8 +67,12 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     if (lc(to) !== cfg.buyback.to) throw new Error('the buyback address is not the fixed one: nothing sent');
     const r = await ux.sendUnwrap({ note, walletPriv: key, recipient: cfg.buyback.to, amount });
     notesLast = null;
-    const block = await ux.rpc('eth_blockNumber', []).then((h) => Number(BigInt(h)), () => null);
-    return { fee: r && r.fee != null ? BigInt(r.fee) : 0n, txHash: (r && r.txHash) || null, block };
+    return { fee: r && r.fee != null ? BigInt(r.fee) : 0n, txHash: (r && r.txHash) || null };
+  };
+  const depositBlock = async (tx) => {
+    const receipt = await ux.rpc('eth_getTransactionReceipt', [tx]);
+    if (receipt?.status !== '0x1' || lc(receipt.transactionHash) !== lc(tx)) return null;
+    return Number(BigInt(receipt.blockNumber));
   };
   const topic = buybackTopic(keccak256);
   const readBought = async (fromBlock) => {
@@ -76,8 +80,9 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     const latest = Number(BigInt(await ux.rpc('eth_blockNumber', [])));
     if (latest < fromBlock) return null;
     const to = Math.min(latest, fromBlock + 9999);
-    const logs = await ux.rpc('eth_getLogs', [{ address: cfg.buyback.to, topics: [topic], fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + to.toString(16) }]);
-    const events = (logs || []).map((l) => ({ block: Number(BigInt(l.blockNumber)), index: Number(BigInt(l.logIndex || '0x0')), tx: l.transactionHash, ethIn: BigInt('0x' + l.data.slice(2, 66)), tacOut: BigInt('0x' + l.data.slice(66, 130)) }))
+    const logs = await ux.rpc('eth_getLogs', [{ address: cfg.buyback.to, topics: [topic], fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + to.toString(16) }]).catch(() => null);
+    if (!Array.isArray(logs)) return { events: null, toBlock: to };
+    const events = logs.map((l) => ({ block: Number(BigInt(l.blockNumber)), index: Number(BigInt(l.logIndex || '0x0')), tx: l.transactionHash, ethIn: BigInt('0x' + l.data.slice(2, 66)), tacOut: BigInt('0x' + l.data.slice(66, 130)) }))
       .sort((a, b) => a.block - b.block || a.index - b.index);
     return { events, toBlock: to };
   };
@@ -90,6 +95,7 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     ethFree: () => service.free(), ethNotes, btcSats: rside ? async () => (await rside.btc.satsUtxos()).reduce((s, c) => s + BigInt(c.value), 0n) : async () => null,
     txFee: async (txid) => { const t = await btc.fetchTx(txid).catch(() => null); return t && t.status && t.status.confirmed && Number.isFinite(t.fee) ? t.fee : null; },
     relayFee: () => evm.cutReserve(10n ** 10n), quiet, gate: poolTurn, merge, sendBuyback, readBought, balanceAt, recycler,
+    depositBlock,
     feeAtMin: { fwd: feeAtMinBps(C.quote.minAmount, C.quote.feeBps, C.quote.flatFee), rev: R.enabled ? feeAtMinBps(R.minAmount, R.feeBps, R.flatFee) : Infinity },
     log, alert,
   });
