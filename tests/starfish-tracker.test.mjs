@@ -580,9 +580,10 @@ async function bootTracker(kept, opts = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-live"></section><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
   const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
   const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
+  if (opts.shown) Object.defineProperty(dom.window.document, 'hidden', { value: false, configurable: true });      // (jsdom's page is a hidden tab, where the rounds are a minute apart)
   set('document', dom.window.document); set('location', dom.window.location); set('Event', dom.window.Event);
   if (opts.io) set('IntersectionObserver', class { constructor(cb, o) { this.cb = cb; this.o = o || {}; } observe(e) { opts.io(this, e); } disconnect() {} });
-  set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) });
+  set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { mem.set(k, String(v)); opts.saved?.(String(v)); }, removeItem: (k) => mem.delete(k) });
   const realInterval = globalThis.setInterval, realTimeout = globalThis.setTimeout;
   let over = false;
   const loose = (start) => (...a) => { if (over) return null; const t = start(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
@@ -643,7 +644,11 @@ test('the cached tracker labels inputs and the recipient subset without claiming
 });
 
 // Multicall3's answer to `aggregate3`: (bool success, bytes returnData)[], each answer one word.
-const aggAnswer = (words) => '0x' + w(0x20) + w(words.length) + words.map((_, i) => w(words.length * 32 + i * 128)).join('') + words.map((x) => w(1) + w(0x40) + w(32) + x).join('');
+const aggAnswer = (datas) => {      // (each answer one word or more)
+  let off = datas.length * 32, heads = '';
+  for (const d of datas) { heads += w(off); off += 96 + d.length / 2; }
+  return '0x' + w(0x20) + w(datas.length) + heads + datas.map((d) => w(1) + w(0x40) + w(d.length / 2) + d).join('');
+};
 
 test('a first visit with the tracker far from the screen reads the two headline figures in one call, and no history', async () => {
   // nothing kept, and the tracker and the live strip are both off the screen: the page's "live" mark and its strip read the height and the last landing from the
@@ -708,6 +713,38 @@ test('the whole read waits for the tracker itself to be near, and then needs no 
   assert.equal(asked[0], 'eth_blockNumber', 'the round of whole reads began');
   assert.ok(!asked.includes('eth_call'), 'and the headline call was not sent beside it');
   assert.equal(views.length, 1);
+});
+
+test('a first visit draws the newest blocks from the newest range alone, then reads the whole history, and keeps nothing of a scan that is not whole', async () => {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const H = 60, head = TRACKER.startBlock + 60_000, chain = TRACKER.chain.toLowerCase(), pvOf = (h) => pubWords({ 12: BigInt(1_798_000_000 + h * 1000) });
+  const at = (h) => TRACKER.startBlock + h * 990, hx = (n) => '0x' + n.toString(16), L = lists(2, 1, 0);
+  const run = async (heights) => {
+    const ranges = [], saved = [], events = [];
+    const inRange = (f) => heights.filter((h) => at(h) >= Number(f.fromBlock) && at(h) <= Number(f.toBlock));
+    const { root } = await bootTracker(null, { views: 2, shown: true, saved: (v) => { saved.push(JSON.parse(v).landed.length); events.push('save'); }, rpc: async (method, params) => {
+      if (method === 'eth_blockNumber') { events.push('round'); return hx(head); }
+      if (method === 'eth_getCode') return '0x60';
+      if (method === 'eth_getLogs') { ranges.push(Number(params[0].fromBlock) - TRACKER.startBlock); return inRange(params[0]).map((h) => landLog(h, pvOf(h), hx(at(h)))); }
+      if (method === 'eth_getTransactionReceipt') { const h = Number(BigInt(params[0])) - 1000; return { gasUsed: '0x10', logs: [{ ...pubLog(h, pvOf(h), L, hx(at(h))), address: chain, blockTimestamp: hx(1_798_000_000 + h * 1000) }] }; }
+      if (method === 'eth_call') {
+        const legs = Object.keys(TRACKER.legs).length;
+        return aggAnswer([w(H), w(1_798_060_000), w(0), w(0), w(0), w(0), w(0), w(0), w(5), ...C.ASSETS.flatMap(() => [w(1), w(1) + w(1), w(0)]), w(3600), w(legs), ...Array.from({ length: legs }, (_, i) => w(i + 1))].slice(0, Number(BigInt('0x' + params[0].data.slice(74, 138)))));      // (as many as were asked for: what never changes is asked once)
+      }
+      throw new Error(method);
+    } });
+    return { ranges, saved, events, root };
+  };
+  const all = Array.from({ length: H }, (_, i) => i + 1), a = await run(all);
+  assert.deepEqual(a.ranges.slice(0, 1), [40_001], 'the newest 20,000 blocks alone, first');
+  assert.deepEqual(a.ranges.slice(1, 5), [0, 20_000, 40_000, 60_000], 'then every range, from the start');
+  assert.deepEqual(a.events.slice(0, 3), ['round', 'round', 'save'], 'the first round keeps nothing');
+  assert.equal(a.saved[0], H, 'and what is kept is the whole scan');
+  assert.match(a.root.textContent, /of 60 blocks read/);
+  // too few landings in the newest range to fill the strip: the rest is read in the same round, and the scan is whole
+  const b = await run(all.filter((h) => h < 41 || h > 55));
+  assert.deepEqual(b.ranges.slice(0, 4), [40_001, 0, 20_000, 40_000]);
+  assert.equal(b.events[1], 'save');
 });
 
 test('the asset rows show only what each pool holds: no cap text and no cap bar, whatever the caps are', async () => {

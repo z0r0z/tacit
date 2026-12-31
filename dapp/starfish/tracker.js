@@ -252,7 +252,7 @@ async function reader() {
   const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=015c5669'), import('/json-rpc.js?cb=e832415e')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
-const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
+const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, partial: false, backfill: null };
 
 // ---- what this browser has read before (tracker-store.js: IndexedDB, one record per block). A landed block deeper than SAFE Ethereum blocks cannot change, so its
 // landing, its checked lists, its time and its gas are kept and not asked for again, however long the history; the next visit reads only what landed since,
@@ -276,9 +276,10 @@ async function restore() {
 }
 function keep(B, state) { store.save(S, B - SAFE, state).catch(() => {}); }
 
+const RANGE = 20000;
 async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
   const parts = [];
-  for (let a = from; a <= to; a += 20000) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + 19999)) }]));
+  for (let a = from; a <= to; a += RANGE) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + RANGE - 1)) }]));
   return (await Promise.all(parts)).flat();
 }
 
@@ -287,8 +288,16 @@ async function logs(r, topics, from, to) {     // the ranges side by side, so a 
 // its Published log, and a time a log did not carry from its block, as before.
 const FIRST = TRACKER.strip + 1, CHUNK = 32;
 async function history(r, B) {
-  for (const l of await logs(r, [TOPIC.Landed], TRACKER.startBlock ? scanFrom(S.landed, S.scanned, TRACKER.startBlock) : Math.max(S.scanned + 1, B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); }
-  S.scanned = B;
+  const from = TRACKER.startBlock ? scanFrom(S.landed, S.scanned, TRACKER.startBlock) : Math.max(S.scanned + 1, B - 50000);
+  const scan = async (a, b) => { for (const l of await logs(r, [TOPIC.Landed], a, b)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); } };
+  // a browser that has read nothing yet reads the newest range alone and draws it: the first picture is of the newest blocks, and the weeks before them were most of its
+  // wait. The scan is not counted as done (`partial`, and `scanned` stays where it was), so the next round, a moment later, reads all of it as ever, and nothing is kept
+  // for another visit until it has.
+  const recent = B - RANGE + 1;
+  S.partial = !S.landed.size && recent > from;
+  await scan(S.partial ? recent : from, B);
+  if (S.partial && S.landed.size < FIRST) { await scan(from, recent - 1); S.partial = false; }
+  if (!S.partial) S.scanned = B;
   const want = [...S.landed.keys()].sort((a, b) => b - a).filter((h) => !S.published.has(h));
   const take = want.slice(0, S.backfill == null ? FIRST : CHUNK);
   S.backfill = true;
@@ -379,7 +388,7 @@ async function round() {
   const t = totals(known), missingOlder = S.landed.size - known.length;
   const state = { atBlock: B, chainAddr: TRACKER.chain, height: H, lastLanded: n(lastLanded), window: FIXED.window, queued: n(queued), queueDone: n(queueDone), disabled: n(disabled), frozen: BigInt(frozen) !== 0n,
     successor: '0x' + successor.slice(26), dropping: false, legs: legsStatus(n(disabled), FIXED.legs, TRACKER.legs), assets, tacPot };
-  keep(B, state);
+  if (!S.partial) keep(B, state);      // (a partial scan kept as a whole one would lose the blocks before it at the next visit)
   return { ...state, now, rows: known, totals: t, indexing: missingOlder > 0 || S.landed.size < H ? `${known.length} of ${H} blocks read` : '', live: liveness({ now, lastLanded: n(lastLanded), window: FIXED.window, height: H }) };
 }
 
@@ -421,7 +430,7 @@ const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
 async function go() {
   // while history comes in, the next chunk is read in a moment rather than at the next poll; a round that read nothing new waits for the poll
-  try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(last.indexing && S.gained > 0 ? CATCH_UP_MS : TRACKER.pollMs); }
+  try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(S.partial ? 100 : last.indexing && S.gained > 0 ? CATCH_UP_MS : TRACKER.pollMs); }
   catch {
     if (last && !last.notLive) { last.error = true; view(last); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
     schedule(TRACKER.pollMs * 2);
