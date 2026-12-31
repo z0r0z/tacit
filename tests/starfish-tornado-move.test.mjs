@@ -36,7 +36,7 @@ const stubs = {
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
   MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
-  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); return { pending: { reclaim: { body: '0x' + w64(6 + T.completed.length) } } }; },
+  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); return { pending: { reclaim: { amount: '100000000', body: '0x' + w64(6 + T.completed.length) } } }; },
 };
 globalThis.__tornadoStubs = stubs;
 const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -232,6 +232,21 @@ for (const refused of [false, true]) {
       assert.match(text(rows[0]), /Nothing was sent/);
       assert.doesNotMatch(text(rows[0]), /Moved\./);
       assert.match(text(rows[1]), /This deposit is private/);
+      T.box.get(T.completed[0]).bal = E / 400n;
+      T.yes = true;
+      T.w = { ...wallet, reclaimBox: async () => { T.box.get(T.completed[0]).bal = 0n; } };
+      await m.look(true);
+      root.querySelector('[data-k="change"] input').value = box(30);
+      [...root.querySelectorAll('button')].find(b => b.textContent === 'Send it there').click();
+      await until(() => !m.state.busy && !m.state.looking, 'unused ETH sent');
+      assert.equal(T.box.get(T.completed[0]).bal, 0n);
+      assert.match(text(root.querySelectorAll('.sft-run')[1]), /This deposit is private/);
+      T.w = null;
+      await m.look(true);
+      assert.equal(root.querySelectorAll('.sft-run').length, 0);
+      T.w = { ...wallet, shortAddress: async () => 'other', boxAt: async i => box(20 + i - M.TORNADO_BASE) };
+      await m.look(true);
+      assert.doesNotMatch(text(root), /Moved\.|Nothing was sent/);
     }
     root.remove();
   });

@@ -66,12 +66,12 @@ async function open(t, { reserved = [], blocked = false, boxes = [], logged = fa
       state.calls.push(address);
       state.boxes.set(address, { created: true, balance: 0n });
       if (state.lost) throw new Error('relay reply lost');
-      return { pending: { reclaim: { body: '0x' + word(7) } }, receipt: { status: 'waiting' } };
+      return { pending: { reclaim: { amount: '100000000', body: '0x' + word(7) } }, receipt: { status: 'waiting' } };
     },
   };
   t.after(() => { window.close(); assert.deepEqual(state.errors, []); });
   const mod = create(env);
-  const wallet = { depositSeen: async body => { state.scans.push(body); return body === state.credit; }, shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
+  const wallet = { depositSeen: async body => { state.scans.push(body); if (state.scanFailed) throw new Error("scan offline"); return body === state.credit; }, shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
   const m = mod.mountTornado(root, { wallet: () => wallet, address: () => null });
   async function idle() {
     for (let i = 0; i < 50; i++) {
@@ -251,6 +251,16 @@ test('a known body can be credited even when its log missed the overlap window',
   await page.refresh();
   assert.equal(page.state.pendingReads, 0);
   assert.match(page.text(), success);
+  page.state.boxes.set(box(0), { created: true, balance: eth * 25n / 10000n });
+  await page.refresh();
+  assert.match(page.text(), success);
+  assert.match(page.text(), /0\.0025 ETH unused/);
+  assert.doesNotMatch(page.text(), /ETH in your box/);
+  page.state.boxes.set(box(0), { created: true, balance: eth });
+  await page.refresh();
+  assert.match(page.text(), holding);
+  assert.doesNotMatch(page.text(), success);
+  assert.deepEqual(page.state.calls, [box(0)]);
 });
 
 test('after a refund and lost relay response, follow the new pending body in the same box', async t => {
@@ -280,5 +290,15 @@ test('a malformed pending answer cannot confirm a deposit', async t => {
   Object.assign(page.state, { malformed: true, credit: '0x' + word(7) });
   await page.refresh();
   assert.match(page.text(), /Having trouble reading/);
+  assert.doesNotMatch(page.text(), success);
+});
+
+test('a scan failure does not block another reserved box funded later', async t => {
+  const page = await open(t, { reserved: [0, 1], boxes: [[box(0), emptied]], logged: true });
+  Object.assign(page.state, { waits: false, scanFailed: true });
+  page.state.boxes.set(box(1), funded);
+  await page.refresh();
+  assert.ok(page.state.scans.length);
+  assert.deepEqual(page.state.calls, [box(1)]);
   assert.doesNotMatch(page.text(), success);
 });

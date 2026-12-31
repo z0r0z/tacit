@@ -272,7 +272,10 @@ export function mountTornado(root, env) {
     return navigator.locks.request(`tacit-starfish-tornado:${S.short}`, { ifAvailable: true }, (lock) => { if (lock) return f(); if (!quiet) throw said('Another tab is already moving your notes. Follow it there.'); });
   };
   // a box with ETH that is to be moved: not one that holds only its deposit's change, and not one that cannot be told yet
-  const waiting = (b) => b.held >= DUST && isChange(b) === false;
+  // When logs lag, use the receipt amount only after the wallet sees that body.
+  const remainder = (b) => b.created && b.held > 0n && b.held < (S.tracking.get(b.n)?.units || 0n) * UNIT / 100n;
+  const changeFor = (b) => (S.confirmed.has(b.n) && remainder(b)) || isChange(b);
+  const waiting = (b) => b.held >= DUST && changeFor(b) === false;
   const picked = () => S.notes.filter((x) => x.on && !x.spent);
   // what a move costs, for the line under the notes. Read when the panel opens and once a minute after
   async function prices() {
@@ -293,35 +296,43 @@ export function mountTornado(root, env) {
   // session. A restored reservation can recover the body from its box's deposit log.
   function submitted(n, result) {
     S.confirmed.delete(n);
-    S.tracking.set(n, result?.pending?.reclaim?.body?.toLowerCase() || null);
+    const receipt = result?.pending?.reclaim;
+    S.tracking.set(n, { body: receipt?.body?.toLowerCase(), units: BigInt(receipt?.amount || 0) });
     S.done = false;
     m.env.landed?.();
   }
   async function credited(w) {
     const confirmed = new Set();
-    for (const [n, body] of S.tracking) {
+    for (const [n, { body }] of S.tracking) {
       const b = S.used.find((x) => x.n === n);
-      if (!b?.created || waiting(b) || S.deposits.some(d => d.refund === b.address)) continue;
+      if (!b?.created || S.deposits.some(d => d.refund === b.address)) continue;
       // A receipt can name the exact body even when the log provider is far behind.
       // Only infer it for a restored box with one unambiguous deposit.
       const rows = body ? [] : [...seenLogs.rows.values()].filter(r => r.refund === b.address);
       const target = body || (rows.length === 1 && rows[0].body);
-      if (target && await w.depositSeen(target)) confirmed.add(n);
+      if (!target || (b.held >= DUST && !isChange(b) && !(body && remainder(b)))) continue;
+      try {
+        if (await w.depositSeen(target)) confirmed.add(n);
+      } catch { /* Retry this deposit without blocking other boxes. */ }
     }
     return confirmed;
   }
+  function resetAccount(short) {
+    Object.assign(S, { short, run: [], scanned: false, discoveredAt: 0, tracking: new Map(), confirmed: new Set(), used: [], deposits: [], recs: [], inbox: null, inboxIndex: null, done: false });
+  }
   async function look(now = false) {
-    if (root.hidden || document.hidden) return;
+    if (root.hidden || document.hidden || S.busy) return;
     if (S.looking) { S.again ||= now; return; }
     prices().catch(() => {});
     const w = m.env.wallet();
-    if (!w) { S.short = null; S.done = false; S.scanned = false; paint(); return; }
+    if (!w) { resetAccount(null); paint(); return; }
     // with nothing on its way there is nothing to follow every few seconds
     if (!now && S.scanned && !S.inbox && (!S.tracking.size || S.done) && !S.recs.length && !S.deposits.length && !S.used.some(waiting) && Date.now() - S.lookedAt < 60e3) return;
     S.looking = true;
     try {
       const short = await w.shortAddress();
-      if (short !== S.short) Object.assign(S, { short, scanned: false, discoveredAt: 0, tracking: new Map(), confirmed: new Set(), used: [], deposits: [], recs: [], inbox: null, inboxIndex: null, done: false });
+      if (S.busy) return;
+      if (short !== S.short) resetAccount(short);
       S.recs = readRecs(short);
       paint();
       // Rediscover boxes even if this device never had a reservation. Keep known
@@ -353,7 +364,7 @@ export function mountTornado(root, env) {
       // A fresh device may first see an already pending deposit, without a reservation.
       for (const d of S.deposits) {
         const b = S.used.find((x) => x.address === d.refund);
-        if (b) S.tracking.set(b.n, d.body);
+        if (b) S.tracking.set(b.n, { body: d.body, units: d.units });
       }
       if (S.inbox && S.used.some((b) => b.address === S.inbox)) S.inbox = null;
       const confirmed = await credited(w);
@@ -541,7 +552,7 @@ export function mountTornado(root, env) {
       if (!m.env.address()) throw said('Connect an Ethereum wallet to send this.');
       if (!(await askYes(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`))) throw said('');
       await w.reclaimBox(TORNADO_BASE + b.n, ETH, to, { read });
-      S.tracking.delete(b.n);
+      if (!S.confirmed.has(b.n)) S.tracking.delete(b.n);
       S.done = false;
       say('Sent.');
       S.scanned = false;
@@ -608,7 +619,7 @@ export function mountTornado(root, env) {
     const focus = root.contains(document.activeElement) ? document.activeElement.name : null;
     const out = [], moving = S.busy && S.run.length;
     if (S.run.length) out.push(runTile());
-    const holding = !w || moving ? [] : S.used.filter(waiting), change = !w || moving ? [] : S.used.filter((b) => b.held >= CHANGE_SEEN && isChange(b) === true);
+    const holding = !w || moving ? [] : S.used.filter(waiting), change = !w || moving ? [] : S.used.filter((b) => b.held >= CHANGE_SEEN && changeFor(b) === true);
     for (const b of holding) {
       out.push(el('div', { class: 'sfm-tile' },
         el('b', {}, `${show(b.held)} ETH in your box`), steps(1),
