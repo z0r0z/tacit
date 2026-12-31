@@ -104,6 +104,7 @@ step('a private send lands through the API and the sender', `${Date.now() - t0} 
 //    Alice withdraws too (queued); then the loop runs and both go out together on consecutive nonces
 await R.pause();
 const payee = '0x00000000000000000000000000000000000b0b03';
+await rpc('anvil_mine', ['0x42']); await R.tick(); await R.tick();
 const s3 = await bob.withdraw({ recipient: payee, asset: ETH, units: 300_000n });
 assert.equal(s3.state, 'queued');
 const bob2 = make(rootB);
@@ -134,6 +135,7 @@ step('a second spend of a note being sent is refused; two queued spends go out o
 await alice.sync();
 const before6 = alice.balance(ETH);
 await R.pause();
+await rpc('anvil_mine', ['0x42']); await R.tick(); await R.tick();
 const s6 = await alice.withdraw({ recipient: payee, asset: ETH, units: 100_000n });
 assert.equal(s6.state, 'queued');
 assert.equal(alice.balance(ETH) < before6, true, 'its notes are held while it is open');
