@@ -27,6 +27,8 @@ async function mount(page) {
       async request({ method, params }) {
         if (method === 'eth_chainId') return '0x1';
         if (method === 'eth_accounts' || method === 'eth_requestAccounts') return [from];
+        // the alpha card reads the pool balance before a mainnet shield: an empty pool
+        if (method === 'eth_getBalance') return '0x0';
         const reserved = method === 'eth_sendTransaction' && !!localStorage.getItem(window.journal);
         const mode = await window.providerCall(method, params, reserved);
         if (method === 'eth_sendTransaction') {
@@ -95,7 +97,7 @@ async function scenario(name, test) {
       const url = new URL(route.request().url());
       const path = url.pathname;
       if (url.origin === origin && path === '/') return route.fulfill({ contentType: 'text/html', body: html });
-      if (url.origin === origin && /^\/(dapp\/pool-v2\/[\w-]+\.js|dapp\/vendor\/tacit-(deps|pq)\.min\.js|tests\/wallet-audit\/harness\.mjs)$/.test(path)) {
+      if (url.origin === origin && /^\/(dapp\/pool-v2\/[\w-]+\.js|dapp\/evm-tx\.js|dapp\/vendor\/tacit-(deps|pq)\.min\.js|tests\/wallet-audit\/harness\.mjs)$/.test(path)) {
         return route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('..' + path, import.meta.url)) });
       }
       errors.push(url.href);

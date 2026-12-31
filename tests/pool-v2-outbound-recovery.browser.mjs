@@ -123,7 +123,7 @@ async function scenario(name, run) {
       if (url.origin === origin && url.pathname === '/') {
         return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>offline</title>' });
       }
-      if (url.origin === origin && /^\/(dapp\/pool-v2\/[\w-]+\.js|dapp\/vendor\/tacit-(deps|pq)\.min\.js|tests\/wallet-audit\/harness\.mjs)$/.test(url.pathname)) {
+      if (url.origin === origin && /^\/(dapp\/pool-v2\/[\w-]+\.js|dapp\/evm-tx\.js|dapp\/vendor\/tacit-(deps|pq)\.min\.js|tests\/wallet-audit\/harness\.mjs)$/.test(url.pathname)) {
         return route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('..' + url.pathname, import.meta.url)) });
       }
       errors.push('unexpected request');

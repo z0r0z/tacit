@@ -145,7 +145,19 @@ export async function startStack({ port = 18561 } = {}) {
     return { wallet, btc: chain, client, storage };
   }
 
+  // SWAP_GAS=1: the gas of every transaction the run sent, by who it went to (measured on the fork: the deployed contracts)
+  const started = BigInt(await rpc('eth_blockNumber'));
+  async function gasTable() {
+    const head = BigInt(await rpc('eth_blockNumber')), names = { [pool]: 'pool', [escrow]: 'escrow' };
+    for (let n = started + 1n; n <= head; n++) {
+      for (const t of (await rpc('eth_getBlockByNumber', ['0x' + n.toString(16), true])).transactions) {
+        const r = await rpc('eth_getTransactionReceipt', [t.hash]);
+        console.log('GAS', names[t.to] ?? (t.input === '0x' ? 'transfer' : t.to), t.input.slice(0, 10), Number(r.gasUsed), 'calldata', (t.input.length - 2) / 2, 'status', Number(r.status));
+      }
+    }
+  }
   async function stop() {
+    if (process.env.SWAP_GAS) await gasTable();
     clearInterval(relayTimer); await relaying; api.close();
     await btc.stop(); anvil.kill();
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
