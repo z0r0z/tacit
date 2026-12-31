@@ -29,6 +29,27 @@ export async function keep(address, root) {
   } catch { /* remembering is a convenience */ }
 }
 
+// What the open wallet held when it was last read, sealed beside it with the same key: the next visit shows it at once, marked as the last one seen, while the blocks are
+// scanned. It lives and goes with the wallet it belongs to (forget, another account, KEEP_MS), and it is for showing only: nothing is ever spent or checked against it.
+const seenData = (address) => new TextEncoder().encode(`${lc(address)}|seen`);
+export async function saw(address, held) {
+  try {
+    const r = await read();
+    if (!r || r.address !== lc(address)) return;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: seenData(address) }, r.key, new TextEncoder().encode(JSON.stringify(held)));
+    // (written only into the record it was sealed for: a disconnect or another wallet kept meanwhile leaves nothing of this one behind)
+    await tx('readwrite', (s) => {
+      const now = s.get(ID);
+      now.onsuccess = () => { const k = now.result; if (k?.address === r.address && String(k.iv) === String(r.iv)) s.put({ ...k, seen: { iv, box } }, ID); };
+      return now;
+    });
+  } catch { /* showing it sooner is a convenience */ }
+}
+async function lastSeen(r) {
+  try { return r.seen ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.seen.iv, additionalData: seenData(r.address) }, r.key, r.seen.box))) : null; } catch { return null; }
+}
+
 export async function forget() {
   try { await tx('readwrite', (s) => s.delete(ID)); } catch { /* nothing kept */ }
 }
@@ -46,7 +67,7 @@ async function read() {
   } catch { return null; }
 }
 
-// -> { address, root } for the account the wallet gives this site without asking, or null. `evm` is loaded only when something is kept.
+// -> { address, root, seen } (`seen`: what `saw` kept, or null) for the account the wallet gives this site without asking, or null. `evm` is loaded only when something is kept.
 export async function recall(getEvm) {
   const r = await read();
   if (!r) return null;
@@ -59,6 +80,6 @@ export async function recall(getEvm) {
     const additionalData = new TextEncoder().encode(address);
     const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv, additionalData }, r.key, r.box));
     tx('readwrite', (s) => s.put({ ...r, at: Date.now() }, ID)).catch(() => {});
-    return { address, root: r.text ? new TextDecoder().decode(plain) : plain };
+    return { address, root: r.text ? new TextDecoder().decode(plain) : plain, seen: await lastSeen(r) };
   } catch { await forget(); return null; }
 }

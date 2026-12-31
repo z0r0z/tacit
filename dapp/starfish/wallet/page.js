@@ -1,6 +1,6 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
-import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
+import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';

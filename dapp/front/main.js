@@ -3234,7 +3234,7 @@ function pvAsk(c, chain, root) {
   });
 }
 async function pvRoots() {
-  const [{ v2RootOf }, { keptRoot }, { recall }] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/starfish/wallet/remember.js?cb=a3fe7d9a')]);
+  const [{ v2RootOf }, { keptRoot }, { recall }] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/starfish/wallet/remember.js?cb=e111c505')]);
   const wallet = (S.wallet || '').toLowerCase(), kept = wallet ? await recall(async () => evm).catch(() => null) : null, by = new Map();
   for (const r of [v2RootOf(S.key, keptRoot), kept?.address === wallet ? kept.root : null, PV.extra?.wallet === wallet ? PV.extra.root : null]) {
     if (r) by.set(typeof r === 'string' ? r : bytesToHex(r), typeof r === 'string' ? r : Uint8Array.from(r));
@@ -16088,7 +16088,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=eefd3b66').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=fe04116e').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

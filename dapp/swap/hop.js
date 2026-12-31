@@ -3,7 +3,7 @@
 // may pay). Each hop has a row kept on this device, so it is followed across a reload. Its money is never held here: a deposit is in the
 // Starfish wallet, which /starfish/ opens too, and a swap on its way out is in an escrow that only its own intent can pay out of.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=015c5669';
-import { keep, recall } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
+import { keep, recall } from '/starfish/wallet/remember.js?cb=e111c505';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const KEY = 'tacit-swap-hops';

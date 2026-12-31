@@ -4,7 +4,7 @@
 // the price (a plain send pays 10 bps under it), and the send. The order, its box and what becomes of it are cards-private.js's.
 //
 // What is loaded or reached is passed in, so a test can stand in for it.
-import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=e111c505';
 
 export const TAC_ASSET = 2;
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];

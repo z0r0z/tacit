@@ -186,6 +186,7 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
 .sfc-bal b.sfc-load { position: relative; overflow: hidden; display: inline-block; width: 58px; height: 10px; vertical-align: -1px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .sfc-bal b.sfc-load::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--ink) 11%, transparent) 50%, transparent 70%); animation: sfc-load 1.25s linear infinite; }
 @keyframes sfc-load { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.sfc-bal b[data-last] { color: var(--mute); }
 .sfc-bal b[data-moved] { animation: sfc-moved 1.1s ease-out; }
 @keyframes sfc-moved { from { color: var(--kem); } }
 #sfc-card-note-read { flex-basis: 100%; order: 9; }
@@ -474,13 +475,13 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=aae28498">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=af591942">
+<link rel="modulepreload" href="/starfish/card.js?cb=120b6fe6">
 <link rel="modulepreload" href="/private-route.js?cb=015c5669">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
-<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=a3fe7d9a">
+<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=e111c505">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b6556537">
 <link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=b75e7d3b">
 <link rel="modulepreload" href="/starfish/wallet/code-note.js?cb=30b6a216">
@@ -677,6 +678,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=70f590f5" async></script>
 <script type="module" src="/starfish/tracker.js?cb=ea5409cc"></script>
-<script type="module" src="/starfish/card.js?cb=af591942"></script>
+<script type="module" src="/starfish/card.js?cb=120b6fe6"></script>
 </body>
 </html>

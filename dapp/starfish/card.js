@@ -4,7 +4,7 @@ import { walletRpcFetch, apiFetch } from '/private-route.js?cb=015c5669';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
-import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
+import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=b6556537';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=30b6a216';
@@ -113,6 +113,14 @@ function warmWasm() {
   warmed = true;
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
+// The wallet's own code (about 250 kB) is fetched, not run, at the first sign that the card is about to be used, so that a press of Connect finds it here.
+const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=384d79e9', '/starfish/wallet/wc.js?cb=ce260420'];
+let fetched = false;
+function warmCode() {
+  if (fetched || lib) return;
+  fetched = true;
+  for (const href of WALLET_CODE) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href }));
+}
 let viaPair = false;   // the next connect is WalletConnect's, by the button above
 async function connect() {
   warmWasm();
@@ -157,6 +165,7 @@ async function resume() {
   S.address = got.address;
   S.provider = evm.provider();
   S.root = got.root;
+  S.last = got.seen?.balances || null;   // shown, muted, until this visit's own scan has the figures
   paint();
   balances();
   // weighed after it is open, never before: whatever this says, the kept wallet stays open here
@@ -192,6 +201,15 @@ let reading = false, again = false, readAt = 0;
 let readFails = 0;
 const clearReadNote = () => { readFails = 0; $('sfc-card-note-read')?.remove(); };      // the note is about the wallet that failed to read: it goes when that wallet does
 const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
+let seenText = '';
+function keepSeen(held) {
+  const at = S.address, balances = Object.fromEntries(Object.entries(held || {}).map(([id, n]) => [id, String(n)])), text = `${at}|${JSON.stringify(balances)}`;
+  if (!at || text === seenText) return;
+  seenText = text;
+  saw(at, { balances });
+}
+// The figure of the last visit for a coin, while this visit's is still being read: for showing only (`available` never takes it).
+const lastHeld = (id) => (S.balances || !S.last || !/^\d+$/.test(S.last[id] ?? '') ? null : BigInt(S.last[id]));
 async function balances() {
   const w = wallet();
   if (!w) return;
@@ -199,7 +217,7 @@ async function balances() {
   reading = true;
   try {
     const v = await w.view();
-    if (w === wallet()) { S.view = v; S.balances = v.balances; settleFlights(v.rows || []); psWake().then(psKick, () => {}); }
+    if (w === wallet()) { S.view = v; S.balances = v.balances; S.last = null; keepSeen(v.balances); settleFlights(v.rows || []); psWake().then(psKick, () => {}); }
     if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
     readFails = 0;
   } catch {
@@ -388,7 +406,9 @@ function balanceRow(a) {
   if (swap > 0n) small.push(`<small data-arriving>\u2248 ${about(swap)} from a swap</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
   const have = S.balances?.[a.id] != null ? BigInt(S.balances[a.id]) : S.balances ? 0n : null;
-  return `<li data-bal="${a.id}"><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${have != null ? `<b>${have + coming > 0n ? fmt(have + coming) : '0'}</b>` : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.map((x) => ` ${x}`).join('')}</span></li>`;
+  const last = have == null ? lastHeld(a.id) : null;
+  if (last != null) small.push('<small>last seen, updating</small>');
+  return `<li data-bal="${a.id}"><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${have != null ? `<b>${have + coming > 0n ? fmt(have + coming) : '0'}</b>` : last != null ? `<b data-last>${last > 0n ? fmt(last) : '0'}</b>` : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.map((x) => ` ${x}`).join('')}</span></li>`;
 }
 // What is on its way in for an asset, in value units: the wallet's own count, and a deposit whose transaction is out but which the wallet has not read back yet.
 function landingOf(id) {
@@ -580,7 +600,7 @@ function paintCoins() {
   for (const a of V2_ASSETS) {
     const b = $('sfc-coins').querySelector(`[data-asset="${a.key}"]`), small = b.querySelector('small');
     const have = S.balances?.[a.id] != null ? BigInt(S.balances[a.id]) : S.balances ? 0n : null;
-    const text = S.root ? (have == null ? '\u2026' : brief(have + landingOf(a.id))) : gainOf(a)?.gain || '';
+    const text = S.root ? (have != null ? brief(have + landingOf(a.id)) : lastHeld(a.id) != null ? brief(lastHeld(a.id)) : '\u2026') : gainOf(a)?.gain || '';
     b.setAttribute('aria-checked', String(a.id === landing().id));
     if (small.textContent !== text) small.textContent = text;
   }
@@ -2063,8 +2083,8 @@ function directOn() { return !S.move && directAvailable({ mode: (S.tab === 'send
 function letGo() {
   flow++; holding = false;
   S.busy = false; S.lock = false; S.opening = false; S.taking = null;
-  S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; S.owed = []; S.owedWatch = []; S.held = []; S.swaps = [];
-  swapsAt = 0; owedAt = 0;
+  S.address = null; S.provider = null; S.root = null; S.balances = null; S.last = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; S.owed = []; S.owedWatch = []; S.held = []; S.swaps = [];
+  swapsAt = 0; owedAt = 0; seenText = '';
   clearReadNote(); say('');
   ps = null; psFor = null; S.psQ = null; psSeen.clear();   // (a swap under way is the wallet's own record: it goes on when that wallet opens again)
   paint();
@@ -2345,6 +2365,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
       settle();
     }
   });
+  for (const sign of ['pointerover', 'pointerdown', 'focusin']) card.addEventListener(sign, warmCode, { once: true, passive: true });
   // the tabs and the coins move with the arrow keys, as their roles say
   card.addEventListener('keydown', (e) => {
     const on = e.target.closest('.sfc-tabs > button, .sfc-coins > button'), step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
