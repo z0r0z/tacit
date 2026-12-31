@@ -117,7 +117,10 @@ export async function startStack({ port = 18561 } = {}) {
   let relaying = null;
   const relayTimer = setInterval(() => { relaying ||= sender.tick().catch((e) => console.log(`  relay: ${e.message}`)).finally(() => { relaying = null; }); }, 300);
   await sender.tick();
-  const relay = makeRelay({ api: relayApi, chainId: Number(chainId), fetchImpl: (u, i) => fetch(u, i) });
+  // On a fork the first simulation of a spend reads cold state through the upstream node and can pass the relayer's 10 s: anvil keeps what
+  // it fetched, so the same submit is asked again. A live node is not asked twice here.
+  const relayAsk = async (u, i) => { for (let n = 0; ; n++) { const r = await fetch(u, i); if (!FORK || r.status !== 503 || n === 8) return r; await new Promise((ok) => setTimeout(ok, 3000)); } };
+  const relay = makeRelay({ api: relayApi, chainId: Number(chainId), fetchImpl: relayAsk });
 
   // the provider: an ETH account, a pool balance and sats
   const dirs = [];
