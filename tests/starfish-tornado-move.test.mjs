@@ -24,7 +24,7 @@ const POOLS = FIXED_POOLS[1];
 const note = (amount, c) => `tornado-eth-${amount}-1-0x${c.repeat(124)}`;
 let T;   // this test's world
 const flow = {
-  spent: async (_p, h) => T.spent.has(h),
+  spent: async (_p, h) => T.checking ?? T.spent.has(h),
   warmPool: async ({ pool }) => { T.warmed.push(pool.address); },
   withdrawSponsored: async ({ noteText, recipient, confirm, onStep }) => {
     T.withdrawals.push({ noteText, recipient });
@@ -166,6 +166,44 @@ await check('real flow rejects missing and malformed spent replies, retries only
     assert.equal(T.withdrawals.length, 0);
   } finally { globalThis.__tacitV2.tornadoRpc = rpc; root.remove(); }
 });
+for (const stage of ['ready', 'file', 'check']) {
+  await check(`an old sign-in click cannot move notes when the wallet opens before repaint (${stage})`, async () => {
+    world({ w: null });
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    await until(() => m.state.notes[0].spent === false, 'first note checked');
+    let finish;
+    if (stage === 'file') upload(root, { text: () => new Promise(resolve => { finish = resolve; }) });
+    if (stage === 'check') {
+      T.checking = new Promise(resolve => { finish = resolve; });
+      paste(root, note('1', 'b'));
+    }
+    const sign = go(root);
+    assert.equal(sign.textContent, 'Sign to open Starfish');
+    T.w = wallet;
+    sign.click();
+    assert.equal(m.state.busy, false);
+    assert.equal(T.connects || 0, 0);
+    assert.notEqual(go(root), sign);
+    if (stage !== 'ready') {
+      assert.ok(go(root).disabled);
+      // Exercise the action guard independently of the disabled attribute.
+      go(root).disabled = false;
+      go(root).click();
+      assert.equal(m.state.busy, false);
+      finish(stage === 'file' ? note('1', 'b') : false);
+    }
+    const count = stage === 'ready' ? 1 : 2;
+    await until(() => !go(root).disabled && go(root).textContent === `Move ${count} ETH to Starfish`, 'fresh move');
+    sign.click();
+    assert.equal(m.state.busy, false);
+    assert.equal(T.withdrawals.length, 0);
+    go(root).click();
+    await until(() => T.completed.length === count && !m.state.busy, 'explicit move');
+    assert.equal(T.withdrawals.length, count);
+    root.remove();
+  });
+}
 await check('signed out: a note is taken, its pool is warmed, and the button opens the wallet; the note is still there after signing in', async () => {
   world({ w: null });
   const { root, m } = mount();

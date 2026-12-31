@@ -458,11 +458,19 @@ export function mountTornado(root, env) {
   };
 
   // ---- the move
-  const start = () => act(async (w) => {
-    if (!w) throw said('Sign in to open your Starfish wallet first.');
-    S.short ||= await w.shortAddress();
-    return alone(() => run(w));
-  });
+  const moveReady = () => !S.reading && !S.notes.some((x) => x.spent === null) && picked().length > 0;
+  function start(event, signedIn) {
+    if (S.busy || !root.contains(event.currentTarget)) return;
+    // A wallet may open before the sign-in button is redrawn. Require a fresh click on Move.
+    if (signedIn !== !!m.env.wallet()) { paint(); return; }
+    if (!signedIn) return m.env.connect();
+    if (!moveReady()) return;
+    return act(async (w) => {
+      if (!w) throw said('Sign in to open your Starfish wallet first.');
+      S.short ||= await w.shortAddress();
+      return alone(() => run(w));
+    });
+  }
   // Several notes that leave together are easy to tie to one another by the time alone. Asked for, each one after the first waits its turn; nothing of it is spent until then.
   async function gapBefore(row, left) {
     const [low, high] = globalThis.__tacitV2?.tornadoGap || [10 * 60e3, 40 * 60e3];
@@ -608,11 +616,11 @@ export function mountTornado(root, env) {
     el('span', { class: 'sft-bar', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { 'data-on': i < r.step || r.step === 2, 'data-now': i === r.step && r.step < 2 && !r.bad && !r.late && !r.held && !NOT_YET.test(r.text) }))))),
     S.gap ? el('div', { class: 'sft-gap' }, el('button', { type: 'button', onclick: S.gap.go }, S.gap.left > 1 ? 'Move the rest now' : 'Move it now'), el('button', { type: 'button', onclick: S.gap.stop }, 'Stop here')) : null);
   function paintRun() { const t = root.querySelector('.sft-runs'); if (t) t.replaceWith(runTile()); else paint(); }
-  function goLabel() {
+  function goLabel(w) {
     const c = cost();
     if (S.busy) return S.run.length ? 'Moving…' : 'One moment…';
-    if (m.env.wallet() && S.reading) return 'Reading backup…';
-    if (!m.env.wallet()) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
+    if (w && S.reading) return 'Reading backup…';
+    if (!w) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
     return c.n ? `Move ${show(c.total)} ETH to Starfish` : 'Move to Starfish';
   }
   // what deposits did not use, folded under the form: it is not a move that is waiting, and most often it is worth less than moving it costs
@@ -639,7 +647,7 @@ export function mountTornado(root, env) {
       picked().length > 1 ? el('div', { class: 'sft-spread' }, el('label', {}, el('input', { type: 'checkbox', name: 'spread', checked: S.spread, disabled: S.busy, onchange: (e) => { S.spread = e.target.checked; } }), 'Space them out, 10 to 40 minutes apart'),
         el('p', {}, 'Notes moved together are easy to link by their timing. To space them out, keep this page open until the last one leaves.')) : null,
       w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null));
-    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && (S.reading || !picked().length || S.notes.some((x) => x.spent === null))), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()));
+    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !moveReady()), onclick: (e) => start(e, !!w) }, goLabel(w)));
     out.push(el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.'));
     if (!w) return out;
     out.push(S.inbox
