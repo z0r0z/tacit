@@ -19,6 +19,8 @@ import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=58f2353e';
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
 export const DUST = 2n * 10n ** 15n;
+// A deposit is made with a little room for the pool's rate to rise before its block lands (starfish-v2-wallet.js DEPOSIT_ROOM_BPS). The block that takes it in pays what was not used back to the box.
+const ROOM_BPS = 25n, CHANGE_SEEN = 10n ** 14n;
 const BETA = '0x000000000000001a8f86d612db457d7c0252a282';
 const SEL = { pending: '1808eeb8', reclaim: '1daa57fb', cap: '6cc6a48c', inChain: '72245946', waiting: '8e9f8087' };
 const DEPOSITED = '0x6d416aa11f7b944874fb73a05959b85779562f9bec1bcfe93dfa8ad5ad743c37';
@@ -67,6 +69,15 @@ export async function ethRoom() {
 }
 // The deposits boxes have made, read once and then only from where the last read ended (a few blocks over, for a block that was replaced).
 const seenLogs = { next: BORN, rows: new Map() };
+/// Whether what box `b` holds is what its deposit did not use: the box has made a deposit, and this is under a hundredth of it (one that was sent back is all of it).
+/// null while the deposits have not been read.
+export function isChange(b) {
+  if (!b.created || b.held <= 0n) return false;
+  if (seenLogs.next === BORN) return null;
+  let made = 0n;
+  for (const r of seenLogs.rows.values()) if (r.refund === b.address && r.units > made) made = r.units;
+  return b.held < made * UNIT / 100n;
+}
 async function pendingDeposits(boxes) {
   const mine = new Set(boxes.filter((b) => b.created).map((b) => b.address));
   if (!mine.size) return [];
@@ -259,6 +270,8 @@ export function mountTornado(root, env) {
     if (!globalThis.navigator?.locks) return f();
     return navigator.locks.request(`tacit-starfish-tornado:${S.short}`, { ifAvailable: true }, (lock) => { if (lock) return f(); if (!quiet) throw said('Another tab is already moving your notes. Follow it there.'); });
   };
+  // a box with ETH that is to be moved: not one that holds only its deposit's change, and not one that cannot be told yet
+  const waiting = (b) => b.held >= DUST && isChange(b) === false;
   const picked = () => S.notes.filter((x) => x.on && !x.spent);
   // what a move costs, for the line under the notes. Read when the panel opens and once a minute after
   async function prices() {
@@ -282,7 +295,7 @@ export function mountTornado(root, env) {
     const w = m.env.wallet();
     if (!w) { S.short = null; paint(); return; }
     // with nothing on its way there is nothing to follow every few seconds
-    if (!now && S.scanned && !S.recs.length && !S.deposits.length && !S.used.some((b) => b.held >= DUST) && Date.now() - S.lookedAt < 60e3) return;
+    if (!now && S.scanned && !S.recs.length && !S.deposits.length && !S.used.some(waiting) && Date.now() - S.lookedAt < 60e3) return;
     S.looking = true;
     try {
       const short = await w.shortAddress();
@@ -303,14 +316,14 @@ export function mountTornado(root, env) {
       let landed = false;
       for (const r of S.recs) {
         const b = S.used.find((x) => x.n === r.n);
-        if (b ? b.created && b.held < DUST : Date.now() - (r.at || 0) > FORGET_MS) { dropRec(short, r.n); landed ||= !!b; }
+        if (b ? b.created && !waiting(b) : Date.now() - (r.at || 0) > FORGET_MS) { dropRec(short, r.n); landed ||= !!b; }
       }
       S.recs = readRecs(short);
       if (landed) { S.done = true; m.env.landed?.(); }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       S.lookedAt = Date.now();
       paint();
-      const ready = S.used.filter((b) => b.held >= DUST && S.recs.some((r) => r.n === b.n));
+      const ready = S.used.filter((b) => waiting(b) && S.recs.some((r) => r.n === b.n));
       if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your boxes right now. This keeps retrying.';
@@ -365,14 +378,17 @@ export function mountTornado(root, env) {
     const fee = starfishFee(S.fee) * UNIT;
     if (!n || !S.quote || !fee || !S.gas) return { total, n };
     const gas = list.reduce((t, x) => { const top = x.den * MAX_FEE_PERCENT / 100n; return t + (S.gas < top ? S.gas : top); }, 0n);
-    return { total, n, gas, relay: S.quote.tip * n, fee: fee * n, get: total - gas - (S.quote.tip + fee) * n };
+    // the figures of the deposit itself (completeBox): the room is a share of what reaches it, and Starfish's fee comes out of the rest
+    const back = (total - gas - S.quote.tip * n) * ROOM_BPS / 10_000n;
+    return { total, n, gas, back, relay: S.quote.tip * n, fee: fee * n, get: total - gas - back - (S.quote.tip + fee) * n };
   };
   const costs = () => {
     const c = cost();
     if (!c.n) return [el('p', {}, 'No ETH needed. Gas comes out of the note.')];
     if (c.get == null) return [el('p', {}, `${show(c.total)} ETH. Gas and fees come out of the note.`)];
     const row = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
-    return [el('dl', { class: 'sft-sum' }, row('You get, private', `about ${show(c.get)} ETH`), row('Withdrawal gas, at most', `${formatValue(c.gas / UNIT, 6)} ETH`), row('Relay and Starfish', `${formatValue((c.relay + c.fee) / UNIT, 6)} ETH`))];
+    return [el('dl', { class: 'sft-sum' }, row('You get, private', `about ${show(c.get)} ETH`), row('Withdrawal gas, at most', `${formatValue(c.gas / UNIT, 6)} ETH`), row('Relay and Starfish', `${formatValue((c.relay + c.fee) / UNIT, 6)} ETH`),
+      c.back >= CHANGE_SEEN ? row('Unused, back to your box after', `about ${show(c.back)} ETH`) : '')];
   };
 
   // ---- the move
@@ -493,6 +509,16 @@ export function mountTornado(root, env) {
     if (!m.env.wallet()) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
     return c.n ? `Move ${show(c.total)} ETH to Starfish` : 'Move to Starfish';
   }
+  // what deposits did not use, folded under the form: it is not a move that is waiting, and most often it is worth less than moving it costs
+  function changeBox(boxes, open, kept) {
+    const sum = boxes.reduce((t, b) => t + b.held, 0n), cost = S.quote ? S.quote.tip + starfishFee(S.fee) * UNIT : null;
+    return el('details', { 'data-k': 'change', open: open.has('change') }, el('summary', {}, `${show(sum)} ETH unused from your move`),
+      el('p', {}, 'A deposit carries a little extra in case the rate moves before its block. This is what it did not need, back in a box only you control. Your move is complete, and you can leave it here.'),
+      ...boxes.map((b) => el('div', { class: 'sfm-tile' }, el('b', {}, `${show(b.held)} ETH`),
+        cost != null && starfishFee(S.fee) > 0n && b.held >= cost * 5n ? el('button', { type: 'button', disabled: S.busy, onclick: () => finish([b]) }, `Add it to Starfish (costs about ${show(cost)} ETH)`) : null,
+        el('label', {}, 'Send it to an Ethereum address', el('input', { name: `to${b.n}`, placeholder: '0x…', autocomplete: 'off', spellcheck: 'false', value: kept[`to${b.n}`] || '' })),
+        el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
+  }
   function form(w) {
     const out = [], spent = S.notes.filter((x) => x.spent).length;
     const file = el('input', { type: 'file', name: 'backup', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
@@ -526,7 +552,7 @@ export function mountTornado(root, env) {
     const focus = root.contains(document.activeElement) ? document.activeElement.name : null;
     const out = [], moving = S.busy && S.run.length;
     if (S.run.length) out.push(runTile());
-    const holding = !w || moving ? [] : S.used.filter((b) => b.held >= DUST);
+    const holding = !w || moving ? [] : S.used.filter(waiting), change = !w || moving ? [] : S.used.filter((b) => b.held >= CHANGE_SEEN && isChange(b) === true);
     for (const b of holding) {
       out.push(el('div', { class: 'sfm-tile' },
         el('b', {}, `${show(b.held)} ETH in your box`), steps(1),
@@ -545,6 +571,7 @@ export function mountTornado(root, env) {
     }
     if (moving) out.push(S.sayEl, el('p', {}, 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.'));
     else out.push(...form(w));
+    if (change.length) out.push(changeBox(change, open, kept));
     if (w && !holding.length && !moving) out.push(claimControl(el, say));
     root.replaceChildren(...out);
     if (focus) root.querySelector(`input[name="${focus.replace(/["\\]/g, "")}"]`)?.focus({ preventScroll: true });

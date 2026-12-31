@@ -27,7 +27,7 @@ const flow = {
   },
 };
 const stubs = {
-  keccak_256: () => new Uint8Array(32), bytesToHex: () => '', hexToBytes: () => new Uint8Array(), walletRpcFetch: () => null, bundlerFetch: () => null, poolHistory: () => null,
+  keccak_256: (x) => x, bytesToHex: (x) => String(x), hexToBytes: (x) => x, walletRpcFetch: () => null, bundlerFetch: () => null, poolHistory: () => null,
   jsonRpc: () => async () => { throw new Error('unused'); },
   V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
   relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
@@ -45,7 +45,7 @@ globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
   if (m === 'eth_getCode') return T.box.get(p[0])?.code || '0x';
   if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
   if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
-  if (m === 'eth_getLogs') { T.logs++; return []; }
+  if (m === 'eth_getLogs') { T.logs++; return (T.made || []).map(({ box, units }, i) => ({ blockNumber: '0x' + (26_600_000).toString(16), data: '0x' + w64(i + 1) + w64(units) + w64(7) + w64(box) })); }
   if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
   throw new Error(m);
 } };
@@ -166,6 +166,34 @@ await check('a move begun before this version (one box on record) is picked up',
   T.box.set(box(0), { code: '0x', bal: E });
   const { root } = mount();
   await until(() => T.completed.includes(box(0)), 'the completion');
+  root.remove();
+});
+await check('what a deposit did not use is told apart from ETH that waits for a move: it is folded away, never moved by itself, and the move is complete', async () => {
+  world({ made: [{ box: box(0), units: 10n ** 8n }, { box: box(1), units: 10n ** 8n }] });
+  localStorage.setItem('tacit-starfish-tornado-v1:acct', JSON.stringify({ boxes: [{ n: 0, at: Date.now() }] }));   // the page was closed before it saw the end
+  T.box.set(box(0), { code: '0x60', bal: 25n * E / 10_000n });   // 1 ETH went in, 0.0025 came back
+  T.box.set(box(1), { code: '0x60', bal: E });                   // and here a whole deposit was sent back: that does wait for a move
+  const { root, m } = mount();
+  await until(() => /0\.0025 ETH unused from your move/.test(text(root)), 'the change');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(T.completed.length, 0);
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.equal((text(root).match(/ETH in your box/g) || []).length, 1);
+  assert.match(text(root), /1 ETH in your box/);
+  assert.match(root.querySelector('details[data-k=change]').textContent, /Add it to Starfish/);   // a cost of 0.0002 ETH
+  assert.equal(m.state.used.length, 2);
+  root.remove();
+});
+await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 ETH note, 0.098669 arrived) is within a tenth of a percent of the note', async () => {
+  // its figures: 0.0998587 reached the box, the relay took 0.00008333, the fee was 0.00086 ETH
+  world({ sfFee: 86_200n });
+  const { root, m } = mount();
+  await until(() => m.state.quote && m.state.gas, 'the prices');
+  m.state.quote = { relay: '0x', tip: 83_326_031_335_830n }; m.state.gas = 141_303_968_664_170n;
+  paste(root, note('0.1', 'a'));
+  const got = Number(/about ([\d.]+) ETH/.exec(root.querySelector('.sft-sum').textContent)[1]);
+  assert.ok(Math.abs(got - 0.098669) < 0.0001, String(got));
+  assert.match(root.querySelector('.sft-sum').textContent, /back to your box afterabout 0\.0002 ETH/);
   root.remove();
 });
 console.log(`${n} checks passed`);
