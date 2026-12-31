@@ -52,6 +52,7 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const config = {
   chainId: String(P.chainId), pool: P.pool, deployBlock: String(P.deployBlock), rpc: `${ORIGIN}/rpc`, api: ORIGIN,
   wasm: '/circuits/pool-v2/build/transact_js/transact.wasm', zkey: '/circuits/pool-v2/build/transact_dev.zkey', singleThread: true,
+  layout: 'bls', // the DEV verifier is the pool's verifier (tests/pool-v2-anvil.mjs)
 };
 const [, aliceEoa, bobEoa] = P.accounts;
 const ROOT_A = 'a1'.repeat(32), ROOT_B = 'b0'.repeat(32);
