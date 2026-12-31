@@ -52,7 +52,8 @@ export const WSTETH = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
 const FEED_MAX_AGE_S = 3 * 3600;
 const QUOTE_GAS = 650_000n;          // a first completion (the box is created in it) with its padding
 const MAX_GAS = 1_200_000n;
-const MAX_OPEN = 12;
+const MAX_OPEN = 12;                 // completions in flight at once
+const STARFISH_MAX_OPEN = 40;        // and the Starfish relay's, where many move in on the same day
 const MAX_REVERTS = 6;
 const PER_CLIENT = { max: 12, ms: 10 * 60e3 };
 const FAILS_PER_CLIENT = { max: 8, ms: 10 * 60e3 };
@@ -111,7 +112,7 @@ function bucket({ max, ms }, now) {
 }
 
 export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null } = {}) {
-  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice });
+  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN });
 }
 
 /// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
@@ -124,7 +125,7 @@ const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
 /// does not cover the gas is refused unless `free.owed` says yes, and GET <prefix>/owed-<asset>/<box> answers { owed } before anything is signed.
 export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
   envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
-  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null } = {}) {
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true, free = null, maxOpen = MAX_OPEN } = {}) {
   const E = (k) => env[`${envPrefix}_${k}`];
   const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
@@ -259,11 +260,22 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   async function broadcast(raw) {
     try { await call('eth_sendRawTransaction', [raw]); } catch (e) { if (!/already known/i.test(e.message || '')) throw e; }
   }
+  // How many of the relay's transactions are mined: every job in flight asks this at about the same time, so one read answers them all
+  let counting = null;
+  const minedCount = () => {
+    if (!counting) {
+      const p = counting = Promise.resolve(call('eth_getTransactionCount', [relay, 'latest'])).then(BigInt);
+      const t = setTimeout(() => { if (counting === p) counting = null; }, pollMs / 2); t.unref?.();
+    }
+    return counting;
+  };
   async function watch(job) {
     for (;;) {
       await new Promise((ok) => { const t = setTimeout(ok, pollMs); t.unref?.(); });
       try {
-        for (const h of job.hashes) {
+        // no receipt is asked for before the job's nonce is used: forty in flight then cost the nodes one read a round, not forty
+        const used = await minedCount();
+        if (used > job.nonce) for (const h of job.hashes) {
           const r = await call('eth_getTransactionReceipt', [h]);
           if (!r) continue;
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
@@ -278,7 +290,6 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
-        const used = BigInt(await call('eth_getTransactionCount', [relay, 'latest']));
         job.gone = used > job.nonce ? (job.gone || 0) + 1 : 0;
         if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
         if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
@@ -326,7 +337,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
     if (!own && (clients.full(client) || fails.full(client) || checks.full('all'))) throw new Refusal(429, 'too many requests: try again in a few minutes');
     const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
-    if (open.length >= MAX_OPEN) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
+    if (open.length >= maxOpen) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
     if (open.some((j) => j.owner === c.owner)) throw new Refusal(409, 'a completion of this box is already being sent');
     checks.add('all');
     const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [], ...(own ? { desk: true } : {}) };
