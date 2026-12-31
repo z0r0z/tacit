@@ -79,6 +79,7 @@
 .v2-token b { font: 500 13px var(--mono); }
 .v2-token small, .v2-muted { color: var(--mute); font-size: 10px; }
 .v2-account-value { align-self: center; font: 14px var(--mono); }
+.v2-account-value[data-last] { color: var(--mute); }
 .v2-account-actions:empty { display: none; }
 .v2-account-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; color: var(--mute); font-size: 11px; }
 .v2-account-actions .v2-earlier { margin-right: auto; }

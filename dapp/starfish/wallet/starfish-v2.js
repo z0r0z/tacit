@@ -555,9 +555,9 @@ function confirmV2Spend(i) {
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
-export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null, lastSeen = () => null, onBalances = () => {} } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
-  let readPromise = null;
+  let readPromise = null, readFor = '', readTurn = 0;   // the read in flight, the wallet it is for, and which read is the newest
   let progressTimer = null;
   let retryTimer = null, retries = 0;
   // What an action has just said (a refusal, a result) is kept for a minute or until the visitor's next action: the card's own refresh, which writes its
@@ -630,7 +630,12 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     render();
   };
   const refresh = () => {
-    if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
+    // The gate holds for one wallet: a wallet opened while the signed-out card's read is in flight, or just after it, is read at once, and that older read then speaks
+    // for the node only. (Compared by content: a host may hand out a fresh copy of the root each time.)
+    const whose = String(getWallet?.()?.v2Root || '');
+    if (!enabled() || (whose === readFor && (readPromise || Date.now() - ui.readAt < 10_000))) return readPromise;
+    readFor = whose;
+    const turn = ++readTurn, newest = () => turn === readTurn;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding();
@@ -647,7 +652,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     stateRead.then((v) => { if (readPromise && !ui.state) { ui.state = v; render(); } }, () => {});
     const balancesRead = Promise.resolve(wallet?.balances?.());
     // (and so does the first balance: it is the wallet's own scan, shown when the scan has it and not when the last of the other reads is back)
-    balancesRead.then((v) => { if (readPromise && v && !ui.balances) { ui.balances = v; render(); } }, () => {});
+    balancesRead.then((v) => { if (readPromise && newest() && v && !ui.balances) { ui.balances = v; onBalances(v); render(); } }, () => {});
     // whether the chain is frozen, asked at most once a minute: the card must not offer a spend no block will take
     if (!V2_ALPHA && wallet?.frozen && Date.now() - (ui.frozenAt || 0) > 60_000) {
       ui.frozenAt = Date.now();
@@ -656,7 +661,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     readPromise = Promise.allSettled([feeRead, stateRead, balancesRead, Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
-      if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
+      if (!newest()) { render(); return; }
+      if (balances.status === 'fulfilled' && balances.value) { ui.balances = balances.value; onBalances(ui.balances); }
       if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
@@ -696,7 +702,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         retryTimer?.unref?.();
       } else { retries = 0; ui.readAt = Date.now(); }
       render();
-    }).finally(() => { readPromise = null; });
+    }).finally(() => { if (newest()) readPromise = null; });
     return readPromise;
   };
   const setStatus = (text, bad = false) => { ui.status = `${bad ? 'error' : 'info'}:${text}`; keepStatus(); render(); };
@@ -794,14 +800,18 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const host = accountHost();
     if (!host) return;
     syncOld();
+    // until the first scan is back, what the host last saw here ({ [asset id]: value units as text }), marked as such. For showing only: `available` reads ui.balances alone.
+    const seen = !ui.balances && hasRoot() ? lastSeen() : null;
+    const lastOf = (id) => (/^\d+$/.test(seen?.[id] ?? '') ? BigInt(seen[id]) : null);
+    const anyLast = V2_ASSETS.some((a) => lastOf(a.id) != null);
     const rows = V2_ASSETS.map((a) => {
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
-      const bal = readNum(ui.balances?.[a.id]);
+      const last = lastOf(a.id), bal = last ?? readNum(ui.balances?.[a.id]);
       const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, not final until it lands (~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min) · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
-      return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
+      return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value"${last == null ? '' : ' data-last'}>${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${refundPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">${anyLast ? 'Last seen, updating…' : 'Account'}</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${refundPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
     loadExodus();
     loadRefunds();

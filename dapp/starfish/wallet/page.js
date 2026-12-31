@@ -1,17 +1,17 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
-import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
+import { keep, saw, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=015c5669';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=b6556537';
-import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=384d79e9';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
+import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=7ec72a21';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 // preload-later:begin
-for (const u of ["/starfish/wallet/move.js?cb=27e67cf0","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/starfish/wallet/move.js?cb=88acb997","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
@@ -56,7 +56,7 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
-const S = { key: null, address: null, provider: null };
+const S = { key: null, address: null, provider: null, last: null, keeping: null };   // last: the balances this device last saw, for showing only
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
 const pick = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
@@ -109,7 +109,17 @@ async function open({ signal, onStep } = {}) {
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
-  keep(S.address, root);
+  S.keeping = keep(S.address, root);
+}
+// What the wallet holds, sealed beside the kept wallet for the next visit. The alpha is another chain, so its balances are neither kept nor shown from there.
+let seenText = '';
+function keepSeen(held) {
+  const at = S.address;
+  if (V2_ALPHA || !at || !S.key?.v2Root) return;
+  const balances = Object.fromEntries(Object.entries(held || {}).map(([id, n]) => [id, String(n)])), text = `${at}|${JSON.stringify(balances)}`;
+  if (text === seenText) return;
+  seenText = text;
+  Promise.resolve(S.keeping).then(() => saw(at, { balances }));
 }
 async function connect(wc = false) {
   say('');
@@ -144,6 +154,8 @@ const ui = createV2Ui({
   notify: say,
   resign: async (o) => { await open(o); paint(); },
   canResign: () => !!S.address,
+  lastSeen: () => S.last,
+  onBalances: keepSeen,
 });
 // A tip link from the chat (/starfish/wallet/#tip=name&amount=10) fills in Send, and nothing else: the reader checks it and presses the button.
 (() => {
@@ -165,7 +177,7 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   $('move').hidden = V2_ALPHA || !moveOpen();
   if (!$('move').hidden) {
-    (moveMod ||= import('/starfish/wallet/move.js?cb=27e67cf0')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=88acb997')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
@@ -193,6 +205,7 @@ const resume = () => recall(async () => evm).then(async (got) => {
   S.address = got.address;
   S.provider = evm.provider();
   S.key = { mode: 'eth', v2Root: got.root };
+  if (!V2_ALPHA) S.last = got.seen?.balances || null;
   paint();
   // weighed after it is open, never before: whatever this says, the kept wallet stays open here
   const weighed = await evm.keptV2Root?.({ address: got.address, root: got.root, provider: S.provider }).catch(() => null);
