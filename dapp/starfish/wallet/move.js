@@ -144,8 +144,9 @@ export async function relayQuote(path = '/starfish-move/quote') {
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking moves right now. Try again in a little while.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
 }
-/// Hands a signed completion to the relay and waits for it on Ethereum: its transaction hash. An error marked `ambiguous` may still have been sent.
-export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3 } = {}) {
+/// Hands a signed completion to the relay and waits for it on Ethereum: its transaction hash. An error marked `ambiguous` may still have been sent; one marked `busy` was turned away for now.
+/// `next`: what the person is told to do about a refusal (a caller that tries again by itself says so).
+export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3, next = null } = {}) {
   const id = bytesToHex(keccak_256(hexToBytes(data.replace(/^0x/, ''))));
   let job = null;
   try {
@@ -153,7 +154,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
     const j = await r.json().catch(() => null);
     if (r.ok && j?.state) job = j;
     else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
-      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your funds are in your box; press again.' : `The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`, { definite: true });
+      throw said(r.status === 402 ? `Gas moved while this was being prepared. Your funds are in your box; ${next || 'press again.'}` : `The relay answered: ${j.error}. Your funds are in your box; ${next || 'press again in a minute.'}`, { definite: true, busy: r.status === 429 || r.status === 503 });
     }
   } catch (e) {
     if (e?.definite) throw e;
@@ -163,7 +164,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
   for (;;) {
     if (job?.txHash && !told) { told = true; onSent(job.txHash); }
     if (job?.state === 'mined') return job.txHash;
-    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
+    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said(`Ethereum did not take that completion. Your funds are in your box; ${next || 'press again.'}`);
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     await pause(pollMs);
     try {

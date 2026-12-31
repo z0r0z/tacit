@@ -89,7 +89,24 @@ for (const [kind, state] of [['deposit', 'landed'], ['deposit', 'waiting'], ['de
   S.view = { rows: [{ id: 'x', asset: 2, units: '1', kind, state }] };
   paintActs();
   if (kind === 'deposit' && state === 'landed') {
-    assert.match(list.textContent, /Done.*TAC payment can be change.*refund address.*records a credit there/);
+    assert.match(list.textContent, /Done.*Anything unused goes back to the refund address, or is kept there as a credit/);
     assert.doesNotMatch(list.textContent, /your Ethereum address/);
   } else assert.doesNotMatch(list.textContent, /refund address/);
 }
+
+// Several deposits of one coin at the same point are one row; one at another point, or of another coin, keeps its own. The row stays in its element as they land.
+const dep = (id, state, units, asset = 1) => ({ id, asset, units, kind: 'deposit', state, at: 1, txHash: '0x' + id.repeat(64) });
+S.view = { rows: [dep('a', 'waiting', '9900000'), dep('b', 'waiting', '9950000'), dep('c', 'sent', '9950000'), dep('d', 'waiting', '100000000', 2)] };
+paintActs();
+assert.equal(list.children.length, 3);
+const joined = list.children[0];
+assert.match(joined.textContent, /2 deposits\+0\.1985 ETH/);
+assert.equal(joined.querySelectorAll('.sfc-more a').length, 2);
+assert.equal(joined.querySelector('[data-dismiss]'), null);
+S.view = { rows: ['a', 'b', 'c'].map((id) => dep(id, 'landed', '9900000')) };
+paintActs();
+assert.equal(list.children.length, 1);
+assert.equal(list.children[0], joined);
+assert.match(joined.textContent, /3 deposits\+0\.297 ETH.*Done/);
+assert.equal(joined.textContent.match(/Anything unused/g).length, 1);
+assert.equal(joined.querySelector('[data-dismiss]').dataset.dismiss, 'a b c');
