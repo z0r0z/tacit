@@ -4,7 +4,9 @@
 //   queue   keeps them all and puts in what it can each block, but never one that would revert: a box emptied under its completion then holds up every nonce behind it
 //   strict  takes only the sender's next nonce and forgets the rest, the worst an endpoint could do
 // Once all are handed in the clock runs SPEED times faster than a wall clock (blocks of 12 s). What this cannot show is which of the two the real endpoints do.
-//   FORK_RPC=https://eth.drpc.org MODE=queue|strict node tests/starfish-move-burst-fork.mjs        Needs anvil. Stops only the anvil it started.
+// SWAP=good (20 boxes, four of them handed in after it) puts a private swap (ETH to DAI, the live router and Uniswap pool, its escrow paid here as the block that lands its exit would) on the same relay once the first sixteen are in
+// flight: it goes out behind them and runs. SWAP=bad empties its escrow the moment it is sent, so it can never land: the deposits behind it must still all go in.
+//   FORK_RPC=https://eth.drpc.org MODE=queue|strict [SWAP=good|bad] node tests/starfish-move-burst-fork.mjs        Needs anvil. Stops only the anvil it started.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -12,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { Readable } from 'node:stream';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
+import { withStarfishSwaps, memSwapStore, CALLS, SWAP_ROUTER02, SWAP_TOKENS, SEL } from '../server/starfish-swap.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
@@ -22,7 +25,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, String(v)); }, removeItem: (k) => { mem.delete(k); }, key: (i) => [...mem.keys()][i] ?? null, get length() { return mem.size; } };
 
-const MODE = process.env.MODE || 'queue', N = Number(process.env.N || 45), SPEED = 12, PORT = 27000 + Math.floor(Math.random() * 900), URL_ = `http://127.0.0.1:${PORT}`;
+const MODE = process.env.MODE || 'queue', SWAP = process.env.SWAP || '', N = Number(process.env.N || (SWAP ? 20 : 45)), LATE = SWAP ? 4 : 0, SPEED = 12, PORT = 27000 + Math.floor(Math.random() * 900), URL_ = `http://127.0.0.1:${PORT}`;
 const CHAIN = '0x000000000000001a8f86d612db457d7c0252a282', BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c', LANDED = '0x6d416aa11f7b944874fb73a05959b85779562f9bec1bcfe93dfa8ad5ad743c37';
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), hx = (x) => '0x' + BigInt(x).toString(16), ok = (m) => console.log(`ok - ${m}`);
 const rpc = async (method, params = []) => {
@@ -53,7 +56,7 @@ const take = async (raw) => {   // a private endpoint
   if (MODE === 'strict' && n !== await mined()) throw new Error('nonce too high');
   if (!waiting.get(n)?.open) waiting.set(n, { raw, open: false });
 };
-const h = makeStarfishMove({
+const h = withStarfishSwaps(makeStarfishMove({
   env: { STARFISH_MOVE_RELAY_KEY: randomBytes(32).toString('hex'), STARFISH_MOVE_DAILY_WEI: String(2n * 10n ** 17n) }, now, pollMs: 4000 / SPEED, log: (m) => { if (process.env.LOG) console.log('  relay:', m); },
   send: take,
   rpc: async (m, p) => {
@@ -62,7 +65,7 @@ const h = makeStarfishMove({
     if (m === 'eth_sendRawTransaction') { publicSends++; waiting.set(nonceOf(p[0]), { raw: p[0], open: true }); return '0x'; }   // the public mempool
     return rpc(m, p);
   },
-});
+}), { env: { STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), now, passMs: 0, node: null, log: (m) => { if (process.env.LOG) console.log('  swaps:', m); } });
 relayAddr = h.relay;
 await rpc('anvil_setBalance', [relayAddr, hx(45n * 10n ** 15n)]);   // what the live one held on the day
 async function block() {
@@ -114,13 +117,32 @@ console.log(`  ${N} real completions signed in ${((Date.now() - tp) / 1000).toFi
 
 const t0 = now(), at = () => ((now() - t0) / 1000).toFixed(0) + ' s';
 reads = 0;
-const first = await Promise.all(boxes.map((b) => ask('POST', '/starfish-move/complete', { data: b.data }, b.ip)));
+const first = await Promise.all(boxes.slice(0, N - LATE).map((b) => ask('POST', '/starfish-move/complete', { data: b.data }, b.ip)));
 const took = first.filter((r) => r.status === 200).length, busy = first.filter((r) => r.status === 429).length;
-console.log(`  all ${N} asked at once: ${took} taken, ${busy} told it is busy, answered after ${at()} of its clock`);
-assert.deepEqual([took, busy], [Math.min(40, N), Math.max(0, N - 40)], JSON.stringify(first.find((r) => ![200, 429].includes(r.status))));
+console.log(`  ${N - LATE} asked at once: ${took} taken, ${busy} told it is busy, answered after ${at()} of its clock`);
+assert.deepEqual([took, busy], [Math.min(40, N - LATE), Math.max(0, N - LATE - 40)], JSON.stringify(first.find((r) => ![200, 429].includes(r.status))));
 first.forEach((r, i) => { boxes[i].id = r.body?.id; boxes[i].again = r.status === 429 ? now() + 30e3 : 0; });
 fastFrom = Date.now();
-const bad = MODE === 'queue' ? boxes.find((b, i) => i >= 5 && b.id) : null;
+for (const b of boxes.slice(N - LATE)) b.again = 1;   // (handed in once the swap is out: they go behind it)
+let swap = null, passAt = 0;
+if (SWAP) {
+  const word = (x) => BigInt(x).toString(16).padStart(64, '0'), DAI = SWAP_TOKENS[3], WETH = 'c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', to = '0x' + randomBytes(20).toString('hex'), refund = '0x' + randomBytes(20).toString('hex');
+  const amount = 10n ** 18n, bounty = 5n * 10n ** 15n, path = `${WETH}000bb8${DAI.slice(2)}`;
+  const data = `0x${SEL.exactInput}${word(32)}${word(128)}${word(to)}${word(amount - bounty)}${word(10n ** 18n)}${word(43)}${path.padEnd(128, '0')}`;
+  const intent = { asset: '0x' + word(1), amount: String(amount), bounty: String(bounty), calls: [{ target: SWAP_ROUTER02, value: String(amount - bounty), token: '0x' + '00'.repeat(20), amount: '0', push: false, data }],
+    outTokens: [], minOuts: [], to, refund, deadline: String(Math.floor(now() / 1000) + 7000), nonce: String(BigInt('0x' + randomBytes(12).toString('hex'))), canceller: relayAddr };
+  swap = await h.swaps.submit({ intent }, 'c');
+  await rpc('anvil_setBalance', [swap.escrow, hx(amount)]);
+  await h.swaps.pass();
+  assert.equal(swap.state, 'sending', swap.why);
+  const sent = h.own.job(swap.sendId);
+  console.log(`  a swap of 1 ETH went out behind ${sent.behind} deposits in flight`);
+  assert.equal(sent.behind, took);
+  if (SWAP === 'bad') await rpc('anvil_setBalance', [swap.escrow, '0x0']);
+  Object.assign(swap, { dai: async () => BigInt(await rpc('eth_call', [{ to: DAI, data: '0x70a08231' + word(to) }, 'latest'])), ranAt: async () => BigInt(await rpc('eth_call', [{ to: CALLS, data: `0x${SEL.ran}${word(swap.escrow)}` }, 'latest'])) !== 0n });
+}
+let ranAt = null;
+const bad = MODE === 'queue' && SWAP !== 'bad' ? boxes.find((b, i) => i >= 5 && b.id) : null;
 if (bad) await rpc('anvil_setBalance', [bad.box, '0x0']);   // its ETH was taken out by its owner after the completion was sent
 const landed = async () => (await rpc('eth_getLogs', [{ address: CHAIN, fromBlock: hx(born), topics: [LANDED] }])).length;
 let halfAt = null, count = 0; const want = N - (bad ? 1 : 0);
@@ -128,13 +150,22 @@ for (; count < want; count = await landed()) {
   assert.ok(now() - t0 < 25 * 60e3, `${count} of ${want} in Starfish after 25 minutes of the relay's clock`);
   await pause(12_000 / SPEED);
   await block();
+  if (swap && now() > passAt) { passAt = now() + 20e3; await h.swaps.pass(); }
   for (const b of boxes) if (b.again && now() > b.again) { const r = await ask('POST', '/starfish-move/complete', { data: b.data }, b.ip); if (r.status === 200) { b.id = r.body.id; b.again = 0; } else { assert.equal(r.status, 429, JSON.stringify(r.body)); b.again = now() + 90e3; } }
+  if (swap && ranAt == null && await swap.ranAt()) ranAt = at();
   if (halfAt == null && await landed() >= want / 2) halfAt = at();
 }
 console.log(`  half in Starfish after ${halfAt}, all ${count} after ${at()} (${blocks} blocks); ${reads} calls to the nodes, ${publicSends} public sends`);
 for (let i = 0; i < 40 && h.own.open(); i++) { await pause(300); await block(); }
+if (SWAP === 'good') {
+  for (let i = 0; i < 200 && !(await swap.ranAt()); i++) { await pause(12_000 / SPEED); await block(); if (now() > passAt) { passAt = now() + 20e3; await h.swaps.pass(); } }
+  ranAt ??= at();
+  assert.ok(await swap.ranAt() && await swap.dai() > 10n ** 18n, `the swap: ${swap.state} ${swap.why}`);
+  ok(`the swap ran after ${ranAt} and paid ${(Number(await swap.dai()) / 1e18).toFixed(2)} DAI, ${swap.sends} tr${swap.sends === 1 ? 'y' : 'ies'} counted`);
+} else if (swap) { assert.equal(await swap.ranAt(), false); ok('the swap that could not land held up none of the deposits for good'); }
 for (const b of boxes) assert.equal((await ask('GET', `/starfish-move/status/${b.id}`)).body.state, b === bad ? 'dropped' : 'mined', b === bad ? 'the emptied box' : 'a good one');
 assert.ok(h.own.ready(), 'the relay goes on taking completions');
+for (let i = 0; i < 40 && h.own.open(); i++) { await pause(300); await block(); }
 const left = BigInt(await rpc('eth_getBalance', [relayAddr, 'latest']));
 assert.ok(left > 45n * 10n ** 15n, `the relay ends with ${left}`);
 ok(`${MODE}: every good box of ${N} is a Starfish deposit${bad ? ', though one was emptied in the middle of the queue' : ''}, and the relay is ${(Number(left - 45n * 10n ** 15n) / 1e18).toFixed(5)} ETH up`);

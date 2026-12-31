@@ -461,7 +461,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (!job.funded && announces >= MAX_ANNOUNCES) return false;
     const data = `0x${SEL.announce}${word(32)}${encodeIntent(job.seal ? carrierOf(job.seal) : parse(job.intent))}`;
     try {
-      const sent = await own.send({ to: CALLS, data, until: secs() + 600n, label: 'swap-announce', aside: true });
+      const sent = await own.send({ to: CALLS, data, until: secs() + 600n, label: 'swap-announce', aside: true, beside: true });
       announces++;
       job.announceId = sent.id;
       await save(job);
@@ -496,7 +496,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     try { est = BigInt(await simulate(data, live)); }
     catch (e) { if (!e?.revert) throw e; return stays(job, 'Ethereum would not return it just now'); }
     if (est * 5n / 4n > MAX_RETURN_GAS) return stays(job, 'returning it takes more gas than this relay sends');
-    return sendOr(job, { to: CALLS, data, until: secs() + 600n, label: 'swap-return', aside: true, ...(live ? { quiet: true, sealed: true } : {}) }, (sent) => {
+    return sendOr(job, { to: CALLS, data, until: secs() + 600n, label: 'swap-return', aside: true, beside: true, ...(live ? { quiet: true, sealed: true } : {}) }, (sent) => {
       freeSent++;
       Object.assign(job, { state: 'returning', sendId: sent.id, txHash: sent.txHash, returns: job.returns + 1, why: '' });
       log(`returning ${job.escrow}: ${sent.txHash}`);
@@ -510,6 +510,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       if (s && (s.state === 'queued' || s.state === 'sent')) return undefined;
       if (s?.state === 'mined') return done(job, job.state === 'sending' ? 'ran' : 'returned', s.txHash);
       if (s?.state === 'reverted' && job.state === 'sending') { today(); reverts++; log(`${job.escrow}: its run was mined and reverted (${reverts} today)`); }
+      // (one that ran out of time behind the completions it followed is not one of the tries counted: nothing was wrong with it)
+      if (s?.state === 'dropped' && s.behind) { if (job.state === 'sending') job.sends = Math.max(0, job.sends - 1); else job.returns = Math.max(0, job.returns - 1); }
       // not landed, or sent before a restart: what the router and the escrow say tells which
       job.state = 'waiting'; delete job.txHash;
       await save(job);
@@ -554,7 +556,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
     // (`sealed`: sent only through endpoints that show a pending transaction's contents to no searcher: a run that is seen before it lands can be copied and run
     // by someone else, inside trades of their own)
-    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true, sealed: true, ...(i.buy ? { gasCap: MAX_BUY_GAS } : {}) }, (sent) => {
+    return sendOr(job, { to: CALLS, data, until, label: 'swap', quiet: true, aside: true, beside: true, sealed: true, ...(i.buy ? { gasCap: MAX_BUY_GAS } : {}) }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       log(`running ${job.escrow}: ${sent.txHash}`);
     });
@@ -604,7 +606,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const worth = i.bounty * v / 10n ** 18n, cost = pick.est * (g.base + g.prio);
     if (worth < (now() - (job.fundedAt || now()) > PATIENT_MS ? cost / 2n : cost)) return later('waiting for cheaper gas');
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
-    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, sealed: true, gasCap: MAX_LIVE_GAS }, (sent) => {
+    return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, beside: true, sealed: true, gasCap: MAX_LIVE_GAS }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });
       delete job.nextAt;
       log(`running ${job.escrow} (${pick.lane}): ${sent.txHash}`);
@@ -731,7 +733,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
         const c = decodeComplete(rung.data);
         // (the send is refused unsent while the pool still takes the deposit)
         try {
-          const sent = await own.send({ to: CORE, data: `0x${SEL.reclaim}${word(c.asset)}${word(c.shares)}${word(c.amount)}${c.body.slice(2)}${addrWord(c.refund)}`, until: secs() + 600n, label: 'swap-reclaim', aside: true });
+          const sent = await own.send({ to: CORE, data: `0x${SEL.reclaim}${word(c.asset)}${word(c.shares)}${word(c.amount)}${c.body.slice(2)}${addrWord(c.refund)}`, until: secs() + 600n, label: 'swap-reclaim', aside: true, beside: true });
           log(`${job.escrow}: sending back a deposit no block takes: ${sent.txHash}`);
         } catch (e) { if (!(e instanceof Refusal)) log(`${job.escrow}: reclaim: ${String(e?.message || e).slice(0, 160)}`); }
         return save(job);
