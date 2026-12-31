@@ -13,7 +13,7 @@ import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef
 import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
-const askYes = (text, opts) => {
+export const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
   return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);

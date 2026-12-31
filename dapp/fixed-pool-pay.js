@@ -18,7 +18,7 @@
 // secrets come from signing the nonce again.
 
 import { planSplit, FIXED_POOLS, DEFAULT_MIN_DENOMINATION, DEFAULT_MAX_NOTES, commitmentBytes32, parseNoteString } from '/fixed-pool-notes.js?cb=82058dec';
-import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.js?cb=585a76b8';
+import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.js?cb=9a63931b';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
 import { PAYMASTERS, MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js?cb=a4e2db72';
 export { MAX_FEE_PERCENT };

@@ -1,0 +1,172 @@
+// The Tornado move (dapp/starfish/wallet/tornado.js) in jsdom, over doubles of the wallet, the node, the relay and the withdrawal: notes are taken before signing in, several move in one
+// press, each to a box of its own, and a box whose withdrawal may still land is never forgotten or handed out again.
+//   node tests/starfish-tornado-move.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const { JSDOM } = await import('./_jsdom.mjs');
+const { window } = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'https://tacit.finance/starfish/', pretendToBeVisual: true });
+Object.assign(globalThis, { document: window.document, localStorage: window.localStorage });
+const every = globalThis.setInterval;
+globalThis.setInterval = (f, ms) => { const t = every(f, ms); t.unref?.(); return t; };
+
+const E = 10n ** 18n, w64 = (x) => BigInt(x).toString(16).padStart(64, '0');
+const POOLS = [['0.1', 1], ['1', 2], ['10', 3]].map(([a, i]) => ({ denomination: BigInt(Math.round(Number(a) * 10)) * E / 10n, address: `0x${String(i).repeat(40)}` }));
+const note = (amount, c) => `tornado-eth-${amount}-1-0x${c.repeat(124)}`;
+let T;   // this test's world
+const flow = {
+  spent: async (_p, h) => T.spent.has(h),
+  warmPool: async ({ pool }) => { T.warmed.push(pool.address); },
+  withdrawSponsored: async ({ noteText, recipient, confirm, onStep }) => {
+    T.withdrawals.push({ noteText, recipient });
+    onStep({ step: 'prove' });
+    if (!(await confirm({ fee: T.fee, denomination: E }))) throw new Error('Cancelled. Nothing was sent.');
+    const f = T.fail?.shift?.();
+    if (f) { if (f.wait) onStep({ step: 'wait' }); throw new Error(f.message); }
+    onStep({ step: 'wait' });
+    T.box.set(recipient, { code: '0x', bal: E });
+  },
+};
+const stubs = {
+  keccak_256: () => new Uint8Array(32), bytesToHex: () => '', hexToBytes: () => new Uint8Array(), walletRpcFetch: () => null, bundlerFetch: () => null, poolHistory: () => null,
+  jsonRpc: () => async () => { throw new Error('unused'); },
+  V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
+  relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
+  relaySubmit: async () => '0x', injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
+  parseNoteString: (t) => { const m = /^tornado-eth-([\d.]+)-(\d+)-0x([0-9a-f]{124})$/.exec(t); if (!m) throw new Error('bad'); return { chainId: Number(m[2]), amount: m[1], nullifierHash: m[3][0] }; },
+  FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
+  MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 10n ** 14n,
+  earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
+  completeEthBox: async ({ address, maxFee }) => { T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
+};
+globalThis.__tornadoStubs = stubs;
+const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
+const M = await import('data:text/javascript;base64,' + Buffer.from(`const { ${Object.keys(stubs).join(', ')} } = globalThis.__tornadoStubs;\n${src}`).toString('base64'));
+globalThis.__tacitV2 = { tornadoRpc: async (m, p) => {
+  if (m === 'eth_getCode') return T.box.get(p[0])?.code || '0x';
+  if (m === 'eth_getBalance') return '0x' + (T.box.get(p[0])?.bal || 0n).toString(16);
+  if (m === 'eth_blockNumber') return '0x' + (26_650_000).toString(16);
+  if (m === 'eth_getLogs') { T.logs++; return []; }
+  if (m === 'eth_call') return '0x' + (p[0].data.startsWith('0x6cc6a48c') ? w64(T.cap) : w64(0));
+  throw new Error(m);
+} };
+const box = (i) => '0x' + (0x20 + i).toString(16).repeat(20);
+const wallet = { shortAddress: async () => 'acct', boxAt: async (i) => box(i - M.TORNADO_BASE) };
+const world = (o = {}) => { localStorage.clear(); T = { spent: new Set(), warmed: [], withdrawals: [], completed: [], asked: [], box: new Map(), logs: 0, provers: 0, fee: 10n ** 14n, sfFee: 10n ** 4n, cap: 10n ** 12n, w: wallet, ...o }; };
+const mount = () => { const root = document.createElement('div'); document.body.append(root); const m = M.mountTornado(root, { wallet: () => T.w, address: () => '0x' + '99'.repeat(20), provider: () => null, connect: () => { T.connects = (T.connects || 0) + 1; } }); return { root, m }; };
+const until = async (f, what) => { const end = Date.now() + 5000; while (Date.now() < end) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`never: ${what}`); };
+const paste = (root, t) => { const i = root.querySelector('input[name="note"]'); i.value = t; i.dispatchEvent(new window.Event('input', { bubbles: true })); };
+const text = (root) => root.textContent.replace(/\s+/g, ' ');
+const go = (root) => [...root.querySelectorAll('button.sfm-go')].at(-1);
+let n = 0;
+const check = async (name, f) => { await f(); n++; console.log(`ok - ${name}`); };
+
+await check('signed out: a note is taken, its pool is warmed, and the button opens the wallet; the note is still there after signing in', async () => {
+  world({ w: null });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  assert.equal(root.querySelectorAll('.sft-note').length, 1);
+  assert.equal(root.querySelector('input[name="note"]').value, '');
+  await until(() => T.warmed.includes(POOLS[1].address), 'the pool to be warmed');
+  go(root).click();
+  assert.equal(T.connects, 1);
+  T.w = wallet; await m.look(true);
+  assert.match(go(root).textContent, /Move 1 ETH to Starfish/);
+  root.remove();
+});
+await check('several notes pasted as one run of text move in one press, each to a box of its own', async () => {
+  world();
+  const { root } = mount();
+  paste(root, note('1', 'a') + note('0.1', 'b') + '\n' + note('1', 'c'));
+  assert.equal(root.querySelectorAll('.sft-note').length, 3);
+  await until(() => /You get, private/.test(text(root)), 'the costs');
+  assert.match(go(root).textContent, /Move 2\.1 ETH/);
+  go(root).click();
+  await until(() => T.completed.length === 3, 'three completions');
+  assert.equal(new Set(T.withdrawals.map((x) => x.recipient)).size, 3);
+  assert.deepEqual([...T.completed].sort(), T.withdrawals.map((x) => x.recipient).sort());
+  await until(() => /Moved\./.test(text(root)), 'the end');
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.equal(T.asked.length, 0);
+  root.remove();
+});
+await check('a note that was already withdrawn is marked and left out', async () => {
+  world({ spent: new Set(['a']) });
+  const { root } = mount();
+  paste(root, note('1', 'a') + ' ' + note('1', 'b'));
+  await until(() => /Already withdrawn/.test(text(root)), 'the mark');
+  assert.match(go(root).textContent, /Move 1 ETH/);
+  root.remove();
+});
+await check('a withdrawal that may still land keeps its box, which no other note is given, and is completed when it lands', async () => {
+  world({ fail: [{ wait: true, message: 'Not confirmed yet. The withdrawal may still go through (operation 0x1); check the pool before trying again.' }] });
+  const { root, m } = mount();
+  paste(root, note('1', 'a') + ' ' + note('1', 'b'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.completed.length === 1 && !m.state.busy, 'the second note');
+  const [first, second] = T.withdrawals.map((x) => x.recipient);
+  assert.notEqual(first, second);
+  assert.deepEqual(M.readRecs('acct').map((r) => box(r.n)), [first]);
+  assert.match(text(root), /carries on by itself/);
+  T.box.set(first, { code: '0x', bal: E });
+  m.state.autoAt = 0;
+  await until(() => { m.look(true); return T.completed.includes(first); }, 'the late box');
+  root.remove();
+});
+await check('a withdrawal that was refused leaves the note in the list and forgets the box', async () => {
+  world({ fail: [{ message: 'The bundler did not accept the withdrawal: no. Nothing was sent.' }] });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.withdrawals.length && !m.state.busy, 'the refusal');
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.equal(root.querySelectorAll('.sft-note').length, 1);
+  assert.match(text(root), /Nothing was sent/);
+  root.remove();
+});
+await check('nothing is withdrawn when the relay is down or Starfish has no room', async () => {
+  for (const [o, re] of [[{ relayDown: true }, /untouched/], [{ cap: 10n ** 7n }, /has room for/]]) {
+    world(o);
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    await until(() => !go(root).disabled, 'ready');
+    go(root).click();
+    await until(() => re.test(text(root)) && !m.state.busy, String(re));
+    assert.equal(T.withdrawals.length, 0);
+    root.remove();
+  }
+});
+await check('a fee far over what was shown is asked about, and a no sends nothing', async () => {
+  world({ fee: 10n ** 16n });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => T.asked.length === 1 && !m.state.busy, 'the question');
+  assert.equal(T.box.size, 0);
+  root.remove();
+});
+await check('a Starfish fee over a twentieth of the note is agreed to before the note is spent, and carried to the completion', async () => {
+  for (const yes of [false, true]) {
+    world({ sfFee: 10n ** 7n, yes });   // 0.1 ETH of a 1 ETH note
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    await until(() => !go(root).disabled, 'ready');
+    go(root).click();
+    await until(() => T.asked.length === 1 && !m.state.busy, 'the question');
+    assert.equal(T.withdrawals.length, yes ? 1 : 0);
+    if (yes) { assert.equal(T.completed.length, 1); assert.equal(T.maxFee, 15n * 10n ** 6n); }
+    root.remove();
+  }
+});
+await check('a move begun before this version (one box on record) is picked up', async () => {
+  world();
+  localStorage.setItem('tacit-starfish-tornado-v1:acct', JSON.stringify({ n: 0, at: Date.now() }));
+  T.box.set(box(0), { code: '0x', bal: E });
+  const { root } = mount();
+  await until(() => T.completed.includes(box(0)), 'the completion');
+  root.remove();
+});
+console.log(`${n} checks passed`);
+process.exit(0);

@@ -8,13 +8,13 @@ import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=015c5669';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=b6556537';
-import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=4e62d032';
-import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
-import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
-import { workerProver } from '/fixed-pool-prover.js';
-import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
+import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=27e67cf0';
+import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js?cb=82058dec';
+import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js?cb=9a63931b';
+import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
+import { MAX_FEE_PERCENT, readFallbackGasPrice, worstCaseFee } from '/fixed-pool-paymaster.js?cb=a4e2db72';
 import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=65fe3a01';
-import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
+import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=58f2353e';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
@@ -42,17 +42,19 @@ export async function boxState(address) {
   const has = BigInt(bal);
   return { address: lc(address), held: has, created: code !== '0x', used: code !== '0x' || has > 0n };
 }
-export async function scanBoxes(w) {
-  const used = [];
+// `reserved`: box numbers this browser has handed to a withdrawal that may still land. They are never handed out again, and are looked at however far they are.
+const GAP = 6;
+export async function scanBoxes(w, reserved = []) {
+  const used = [], held = new Set(reserved);
   let next = null;
-  for (let n = 0, misses = 0; misses < 3 && n < 512;) {
-    const ns = [n, n + 1, n + 2];
-    const states = await Promise.all(ns.map(async (k) => ({ n: k, ...await boxState(await w.boxAt(TORNADO_BASE + k, ETH)) })));
-    for (const s of states) {
-      if (s.used) { used.push(s); misses = 0; } else { if (next == null) next = s; misses++; }
+  const at = async (k) => ({ n: k, ...await boxState(await w.boxAt(TORNADO_BASE + k, ETH)) });
+  let n = 0;
+  for (let misses = 0; (misses < GAP || next == null) && n < 512; n += GAP) {
+    for (const s of await Promise.all(Array.from({ length: GAP }, (_, i) => at(n + i)))) {
+      if (s.used) { used.push(s); misses = 0; } else { if (next == null && !held.has(s.n)) next = s; misses++; }
     }
-    n += 3;
   }
+  for (const s of await Promise.all([...held].filter((k) => k >= n).map(at))) if (s.used) used.push(s);
   if (next == null) throw said('No unused deposit box was found. Try again in a moment.');
   return { used, next };
 }
@@ -63,23 +65,29 @@ export async function ethRoom() {
   const left = cap - inChain - waiting;
   return (left > 0n ? left : 0n) * UNIT;
 }
+// The deposits boxes have made, read once and then only from where the last read ended (a few blocks over, for a block that was replaced).
+const seenLogs = { next: BORN, rows: new Map() };
 async function pendingDeposits(boxes) {
   const mine = new Set(boxes.filter((b) => b.created).map((b) => b.address));
   if (!mine.size) return [];
   const head = BigInt(await node()('eth_blockNumber', [])), asks = [];
-  for (let a = BORN; a <= head; a += 9500n) asks.push(node()('eth_getLogs', [{ address: V2_CONTRACTS.chain, topics: [DEPOSITED, '0x' + word(ETH), '0x' + word(V2_CONTRACTS.boxes)], fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
-  const out = [];
+  for (let a = seenLogs.next; a <= head; a += 9500n) asks.push(node()('eth_getLogs', [{ address: V2_CONTRACTS.chain, topics: [DEPOSITED, '0x' + word(ETH), '0x' + word(V2_CONTRACTS.boxes)], fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
   for (const l of (await Promise.all(asks)).flat()) {
     const d = String(l.data).replace(/^0x/, '');
     if (d.length < 256) continue;
     const at = (i) => d.slice(i * 64, i * 64 + 64);
-    if (!mine.has(lc('0x' + at(3).slice(24)))) continue;
     const key = bytesToHex(keccak_256(hexToBytes(word(ETH) + at(0) + at(2) + at(1) + at(3))));
-    const p = String(await read(V2_CONTRACTS.chain, `0x${SEL.pending}${key}`)).replace(/^0x/, '');
-    if (p.length < 64 || BigInt('0x' + p.slice(0, 64)) === 0n) continue;
-    out.push({ units: BigInt('0x' + at(1)) });
+    if (!seenLogs.rows.has(key)) seenLogs.rows.set(key, { key, refund: lc('0x' + at(3).slice(24)), units: BigInt('0x' + at(1)), block: BigInt(l.blockNumber || 0), settled: false });
   }
-  return out;
+  if (head - 20n > seenLogs.next) seenLogs.next = head - 20n;
+  const open = [...seenLogs.rows.values()].filter((r) => mine.has(r.refund) && !r.settled);
+  const still = await Promise.all(open.map(async (r) => {
+    const p = String(await read(V2_CONTRACTS.chain, `0x${SEL.pending}${r.key}`)).replace(/^0x/, '');
+    const waits = p.length >= 64 && BigInt('0x' + p.slice(0, 64)) !== 0n;
+    if (!waits && r.block + 20n < head) r.settled = true;   // taken in or sent back, and old enough that no block will undo it
+    return waits;
+  }));
+  return open.filter((_, i) => still[i]).map(({ units, refund }) => ({ units, refund }));
 }
 
 /// The note's size in wei, or an error in plain words. Nothing is read or sent.
@@ -104,48 +112,99 @@ export async function findNotes(provider, account, say) {
   const { found } = await flow.scan({ onProbe: (n, signs) => say(signs ? 'Sign in your wallet to look for your notes. Nothing is sent…' : 'Looking for your notes…') });
   return found.filter((f) => !f.spent).map((f) => describeNote(f, 1).text);
 }
-export async function unspentOf(texts) {
-  const flow = makeFlow({ provider: { request: (a) => node()(a.method, a.params || []) }, account: null, chainId: 1 });
-  const out = [];
-  for (const t of texts) {
-    let note; try { noteWei(t); note = parseNoteString(t); } catch { continue; }
-    const pool = FIXED_POOLS[1].find((p) => p.denomination === noteWei(t));
-    if (!(await flow.spent(pool, note.nullifierHash))) out.push(t);
-  }
-  return out;
-}
+const poolOf = (den) => FIXED_POOLS[1].find((p) => p.denomination === den);
+const reader = () => ({ request: ({ method, params = [] }) => node()(method, params) });
+/// Whether the note was withdrawn already.
+export const isSpent = (text) => makeFlow({ provider: reader(), account: null, chainId: 1 }).spent(poolOf(noteWei(text)), parseNoteString(text).nullifierHash);
 
-/// Withdraws the note into `box`, gas paid from the note. Resolves once the withdrawal is sent.
-export async function withdrawToBox(noteText, box, say) {
-  const provider = { request: ({ method, params = [] }) => node()(method, params) };
-  const flow = makeFlow({ provider, account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch() });
-  const prover = workerProver('/fixed-pool-worker.js');
-  const words = { read: 'Reading the Tornado pool…', tree: 'Building the pool’s tree on this device…', prove: 'Proving your withdrawal on this device…' };
+// One prover and one set of pool trees for the page, so what a withdrawal needs is made ready while the person is still pasting and signing in: the prover's download when the panel
+// opens, the pool's deposits and tree when a note is recognized. Neither says anything about the note: the pool's whole history is read, through the private route.
+const SHARED = { prover: null, cache: { pools: new Map(), loaded: null, inflight: new Map(), busy: false } };
+const prover = () => (SHARED.prover ||= workerProver('/fixed-pool-worker.js?cb=2999c092'));
+function dropProver() { try { SHARED.prover?.close(); } catch { /* gone */ } SHARED.prover = null; SHARED.cache.loaded = null; SHARED.cache.inflight.clear(); }
+const poolFlow = () => makeFlow({ provider: reader(), account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch() });
+const failedAt = new Map();
+export function warmProver() { if (!globalThis.navigator?.connection?.saveData) { try { prover(); } catch { /* made when it is needed */ } } }
+/// Reads the pool of a note of `den` wei and builds its tree ahead of the withdrawal. A failure is quiet: the withdrawal does it again.
+export async function warmNotes(den) {
+  const pool = poolOf(den);
+  if (!pool || SHARED.cache.busy || Date.now() - (failedAt.get(den) || 0) < 30e3) return;
+  let at = '';
+  try { await poolFlow().warmPool({ pool, prover: prover(), cache: SHARED.cache, onStep: (s) => { at = s.step; } }); } catch { failedAt.set(den, Date.now()); if (at === 'tree' && !SHARED.cache.busy && !SHARED.cache.inflight.size) dropProver(); }
+}
+/// The pool whose tree is ready, or being made, in wei: its notes go first.
+const warmDen = () => { const at = SHARED.cache.loaded || [...SHARED.cache.inflight.keys()][0]; return FIXED_POOLS[1].find((p) => p.address === at)?.denomination ?? null; };
+
+/// Withdraws the note into `box`, gas paid from the note. Resolves once the withdrawal is mined. An error with `maybeSent` came after the operation was handed over: it may still land.
+/// `gas`: the most gas that was shown, in wei; several times that is asked about.
+export async function withdrawToBox(noteText, box, say, { gas = null, confirm = () => false } = {}) {
+  const words = { read: 'Reading the Tornado pool…', tree: 'Building the pool’s tree on this device…', prove: 'Proving your withdrawal on this device…', price: 'Gas is high. Waiting for it to come down…', reprice: 'Gas moved. Proving again…', wait: 'Sent. Waiting for Ethereum to confirm…' };
+  // a tree being made for another pool is let finish: the prover holds one at a time
+  if (SHARED.cache.inflight.size) { say(words.tree); await Promise.allSettled([...SHARED.cache.inflight.values()]); }
+  SHARED.cache.busy = true;
+  let at = '';
   try {
-    return await flow.withdrawSponsored({
-      noteText: noteText.trim(), recipient: box, prover,
-      confirm: ({ fee, denomination }) => fee * 100n <= denomination * MAX_FEE_PERCENT,
-      onStep: (s) => { if (words[s.step]) say(words[s.step]); else if (s.step === 'quote') say(`Withdrawing to your box. Gas is at most ${show(s.fee)} ETH…`); },
+    return await poolFlow().withdrawSponsored({
+      noteText: noteText.trim(), recipient: box, prover: prover(), cache: SHARED.cache,
+      confirm: async ({ fee, denomination }) => fee * 100n <= denomination * MAX_FEE_PERCENT && (gas == null || fee <= gas * 3n || !!(await confirm(`Gas has risen: withdrawing this note now takes up to ${show(fee)} ETH of it. Continue?`))),
+      onStep: (s) => {
+        at = s.step;
+        if (s.step === 'read' && s.of > 1) say(`Reading the Tornado pool… ${Math.round(100 * s.done / s.of)}%`);
+        else if (words[s.step]) say(words[s.step]);
+        else if (s.step === 'quote') say(`Withdrawing to your box. Gas is at most ${show(s.fee)} ETH…`);
+      },
     });
-  } finally { prover.close(); }
+  } catch (e) {
+    const text = String(e?.message || e);
+    if (at === 'tree' || at === 'prove') dropProver();   // what failed may be the prover itself: the next try gets a new one
+    throw Object.assign(new Error(text), { maybeSent: /may still go through/.test(text) || (at === 'wait' && !/failed on chain/.test(text)) });
+  } finally { SHARED.cache.busy = false; }
+}
+/// Waits for the box to show the ETH a mined withdrawal paid it (a node can be a block behind).
+async function funded(address, tries = 20, every = 3000) {
+  for (let t = 0; t < tries; t++) {
+    if (t) await new Promise((ok) => setTimeout(ok, every));
+    const s = await boxState(address).catch(() => null);
+    if (s?.held >= DUST) return s;
+  }
+  throw said('Withdrawn. Waiting for your box to show it; this carries on by itself.');
 }
 
 /// Completes box `b` into Starfish with what it holds, less the relay's tip.
 /// The relay sends it, with the box as the refund address, so no Ethereum account shows. `self` completes it from the connected wallet instead (asked first: that wallet is then public on the deposit);
 /// `auto` is the page's own retry, which never asks and so never takes that road.
-export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false } = {}) {
-  const [s, room] = await Promise.all([boxState(b.address), ethRoom()]);
+/// `maxFee`: the Starfish fee, in units, that was agreed to when the move began. It is near flat, so on a small note it is past the wallet's share-of-amount limit: it is paid within
+/// what was agreed, or asked about.
+export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false, maxFee = null } = {}) {
+  const [s, room, quoted] = await Promise.all([boxState(b.address), ethRoom(), readV2Fee().catch(() => null)]);
+  const fee = starfishFee(quoted);
+  let cap = null;
+  if (fee * UNIT * 20n > s.held && s.held > 0n) {
+    if (maxFee != null && fee <= maxFee) cap = maxFee;
+    else if (!auto && await confirm(`The Starfish fee is about ${show(fee * UNIT)} ETH of the ${show(s.held)} ETH in your box. Continue?`)) cap = fee * 5n / 4n;
+    else throw said(auto ? `The Starfish fee is ${show(fee * UNIT)} ETH right now, a large part of this box. Your ETH waits there: press Move into Starfish to go on.` : 'Your ETH stays in your box. Press again whenever you like.');
+  }
   return completeEthBox({
-    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, confirm, say, read,
+    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, confirm, say, read, maxFee: cap,
     quote: () => relayQuote('/starfish-move/quote-eth'),
     submit: (data, o) => relaySubmit(data, { pollMs, ...o }),
     onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); },
   });
 }
+const starfishFee = (fee) => BigInt(feeShown(fee?.assets?.find((x) => Number(x.asset) === ETH), 'deposit') ?? 0);
 
+// The boxes this browser is waiting on, per account: { boxes: [{ n, at, inbox? }] }. One written before there could be several is a single { n, at }.
 const recKey = (short) => `tacit-starfish-tornado-v1:${short}`;
-const readRec = (short) => { try { const r = JSON.parse(localStorage.getItem(recKey(short)) || 'null'); return r && Number.isSafeInteger(r.n) && r.n >= 0 ? r : null; } catch { return null; } };
-const writeRec = (short, rec) => { try { if (rec) localStorage.setItem(recKey(short), JSON.stringify(rec)); else localStorage.removeItem(recKey(short)); } catch { /* the keys still find the box */ } };
+export function readRecs(short) {
+  try {
+    const r = JSON.parse(localStorage.getItem(recKey(short)) || 'null');
+    return (Array.isArray(r?.boxes) ? r.boxes : r ? [r] : []).filter((x) => Number.isSafeInteger(x?.n) && x.n >= 0 && x.n < 1e6);
+  } catch { return []; }
+}
+function writeRecs(short, boxes) { try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { /* the keys still find the box */ } }
+const addRec = (short, rec) => writeRecs(short, [...readRecs(short).filter((r) => r.n !== rec.n), rec]);
+const dropRec = (short, n) => writeRecs(short, readRecs(short).filter((r) => r.n !== n));
+const FORGET_MS = 14 * 24 * 3600e3;   // an address nothing came to in two weeks is no longer watched here (the keys still find it)
 
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -155,186 +214,349 @@ const el = (tag, props = {}, ...kids) => {
 };
 const mounted = new WeakMap();
 
-/// Draws the move into `root`. env: { wallet(), connect(), address() }. Called again it repaints; while `root.hidden` it reads nothing.
+const CSS = `
+.sft-in { display: grid; gap: 6px; }
+.sft-list { display: grid; margin: -6px 0; }
+.sfm .sft-list label.sft-note { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; padding: 0; font-size: 14px; color: var(--ink); cursor: pointer; }
+.sfm .sft-note input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--kem); }
+.sft-note b { flex: none; } .sft-note small { min-width: 0; margin-left: auto; font-size: 12px; color: var(--mute); }
+.sfm label.sft-note[data-spent] { opacity: .55; cursor: default; }
+.sft-sum { display: grid; gap: 5px; margin: 0; font-size: 13px; }
+.sft-sum div { display: flex; justify-content: space-between; gap: 12px; color: var(--mute); }
+.sft-sum dt, .sft-sum dd { margin: 0; } .sft-sum dd { text-align: right; }
+.sft-sum div:first-child { font-size: 15px; color: var(--ink); } .sft-sum div:first-child dd { font-weight: 500; }
+.sft-run { display: grid; gap: 3px; } .sft-run + .sft-run { padding-top: 10px; border-top: 1px solid var(--hair); }
+.sft-run > div { display: flex; justify-content: space-between; gap: 12px; } .sft-run small { font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+.sft-run[data-bad] small { color: var(--ink); }
+.sft-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 5px; }
+.sft-bar i { height: 3px; border-radius: 2px; background: var(--hair-2); } .sft-bar i[data-on] { background: var(--kem); }
+.sft-bar i[data-now] { background: var(--kem); animation: sft-now 1.4s ease-in-out infinite; }
+@keyframes sft-now { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .sft-bar i[data-now] { animation: none; opacity: .6; } }
+.sfm p button.sfm-link { display: inline; width: auto; min-height: 0; padding: 0; font-size: inherit; }
+.sfm.sft-drop > .sfm-tile:first-child { outline: 2px dashed var(--kem); outline-offset: 2px; }
+`;
+
+/// Draws the move into `root`. env: { wallet(), connect(), address(), provider(), landed() }. Called again it repaints; while `root.hidden` it reads nothing.
+/// Notes can be added before signing in: they wait here, in memory, while their pool is read and its tree is built.
 export function mountTornado(root, env) {
   let m = mounted.get(root);
-  if (m) { m.env = env; if (!root.hidden && !m.state.busy) m.look(); return m; }
+  if (m) { m.env = env; if (!root.hidden) { if (!m.state.busy) m.look(true); m.warm(); } return m; }
   injectCss();
-  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, quote: null, note: '', busy: false, looking: false, msg: '', scanned: false, autoAt: 0, done: false, painted: null, found: [], inbox: null, earn: false };
+  if (!document.getElementById('sft-css')) document.head.append(el('style', { id: 'sft-css' }, CSS));
+  // notes: [{ text, den, on, spent }]   run: [{ den, step, text, bad }], the notes being moved now
+  const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, done: false, painted: null, inbox: null, inboxIndex: null, earn: false };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
   const act = async (f) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
     try { await f(m.env.wallet()); } catch (e) { say(e?.message || String(e)); }
-    S.busy = false; paint(); look();
+    S.busy = false; paint(); look(true);
   };
-  async function look() {
+  // one tab at a time moves an account's boxes: two would sign for the same one
+  const alone = (f, { quiet = false } = {}) => {
+    if (!globalThis.navigator?.locks) return f();
+    return navigator.locks.request(`tacit-starfish-tornado:${S.short}`, { ifAvailable: true }, (lock) => { if (lock) return f(); if (!quiet) throw said('Another tab is already moving your notes. Follow it there.'); });
+  };
+  const picked = () => S.notes.filter((x) => x.on && !x.spent);
+  // what a move costs, for the line under the notes. Read when the panel opens and once a minute after
+  async function prices() {
+    if (Date.now() - S.pricedAt < 60e3) return;
+    S.pricedAt = Date.now();
+    const [fee, quote, gas] = await Promise.all([readV2Fee().catch(() => null), relayQuote('/starfish-move/quote-eth').catch(() => null), readFallbackGasPrice(reader()).then((p) => worstCaseFee(p.maxFeePerGas), () => null)]);
+    if (fee) S.fee = fee;
+    S.quote = quote; if (gas) S.gas = gas;
+    if (!quote || !gas) S.pricedAt = Date.now() - 45e3;
+    const at = root.querySelector('.sft-cost'); if (at) at.replaceChildren(...costs());
+  }
+  function warm() {
+    warmProver();
+    const first = picked()[0];
+    if (first && !S.busy) warmNotes(first.den);
+  }
+  async function look(now = false) {
+    if (root.hidden || document.hidden) return;
+    if (S.looking) { S.again ||= now; return; }
+    prices().catch(() => {});
     const w = m.env.wallet();
-    if (!w) { paint(); return; }
-    if (root.hidden || S.looking || document.hidden) return;
+    if (!w) { S.short = null; paint(); return; }
+    // with nothing on its way there is nothing to follow every few seconds
+    if (!now && S.scanned && !S.recs.length && !S.deposits.length && !S.used.some((b) => b.held >= DUST) && Date.now() - S.lookedAt < 60e3) return;
     S.looking = true;
     try {
       const short = await w.shortAddress();
-      if (short !== S.short) Object.assign(S, { short, scanned: false, used: [], deposits: [], next: null, done: false });
-      S.rec = readRec(short);
+      if (short !== S.short) Object.assign(S, { short, scanned: false, used: [], deposits: [], recs: [], inbox: null, inboxIndex: null, done: false });
+      S.recs = readRecs(short);
+      paint();
       if (!S.scanned) {
-        const r = await scanBoxes(w);
-        Object.assign(S, { used: r.used, next: r.next, scanned: true });
+        S.used = (await scanBoxes(w, S.recs.map((r) => r.n))).used;
+        S.scanned = true;
       } else {
         const known = [...S.used];
-        if (S.rec && !known.some((b) => b.n === S.rec.n)) known.push({ n: S.rec.n, address: lc(await w.boxAt(TORNADO_BASE + S.rec.n, ETH)) });
-        const fresh = await Promise.all(known.filter((b) => b.held !== 0n || b.n === S.rec?.n).map(async (b) => ({ n: b.n, ...await boxState(b.address) })));
+        for (const r of S.recs) if (!known.some((b) => b.n === r.n)) known.push({ n: r.n, address: lc(await w.boxAt(TORNADO_BASE + r.n, ETH)) });
+        const watched = new Set(S.recs.map((r) => r.n));
+        const fresh = await Promise.all(known.filter((b) => b.held !== 0n || watched.has(b.n)).map(async (b) => ({ n: b.n, ...await boxState(b.address) })));
         S.used = known.map((b) => fresh.find((x) => x.n === b.n) || b).filter((b) => b.used);
       }
       S.deposits = await pendingDeposits(S.used);
-      const [fee, quote] = await Promise.all([readV2Fee().catch(() => null), relayQuote('/starfish-move/quote-eth').catch(() => null)]);
-      S.fee = fee; S.quote = quote;
-      const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
-      if (mine && !(mine.held >= DUST) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
+      let landed = false;
+      for (const r of S.recs) {
+        const b = S.used.find((x) => x.n === r.n);
+        if (b ? b.created && b.held < DUST : Date.now() - (r.at || 0) > FORGET_MS) { dropRec(short, r.n); landed ||= !!b; }
+      }
+      S.recs = readRecs(short);
+      if (landed) { S.done = true; m.env.landed?.(); }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
+      S.lookedAt = Date.now();
       paint();
-      if (mine?.held >= DUST && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine, { auto: true }); }
+      const ready = S.used.filter((b) => b.held >= DUST && S.recs.some((r) => r.n === b.n));
+      if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
     } catch {
-      if (!S.msg) S.msg = 'Having trouble reading your move right now. This keeps retrying.';
+      if (!S.msg) S.msg = 'Having trouble reading your boxes right now. This keeps retrying.';
       paint();
-    } finally { S.looking = false; }
+    } finally { S.looking = false; if (S.again) { S.again = false; look(true); } }
   }
-  function finish(b, { self = false, auto = false } = {}) {
-    const run = () => act(async (w) => {
-      await completeFromBox(w, b, { say, confirm: (t) => globalThis.confirm(t), self, auto });
-      writeRec(S.short, null);
-      Object.assign(S, { rec: null, done: true, scanned: false });
+  const agreed = (n) => { const v = readRecs(S.short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
+  function finish(boxes, { self = false, auto = false } = {}) {
+    act((w) => alone(async () => {
+      let bad = null;
+      for (const b of boxes) {
+        try { await completeFromBox(w, b, { say, confirm: askYes, self, auto, maxFee: agreed(b.n) }); dropRec(S.short, b.n); S.run = S.run.filter((r) => r.n !== b.n); S.done = true; m.env.landed?.(); } catch (e) { bad ||= e; }
+      }
+      S.scanned = false;
+      if (bad) throw bad;
       say('');
-    });
-    if (globalThis.navigator?.locks) navigator.locks.request(`tacit-starfish-tornado:${S.short}`, { ifAvailable: true }, (lock) => (lock ? run() : null));
-    else run();
+    }, { quiet: auto }));
   }
-  const costs = () => {
-    if (!S.note) return 'No ETH needed. Gas comes out of the note.';
-    let den;
-    try { den = noteWei(S.note); } catch (e) { return e.message; }
-    const fee = BigInt(feeShown(S.fee?.assets?.find((x) => Number(x.asset) === ETH), 'deposit') ?? 0) * UNIT;
-    if (!S.quote || !fee) return `${show(den)} ETH note. Gas comes out of the note.`;
-    const take = S.quote.tip + fee;
-    return `${show(den)} ETH note. You get about ${show(den - take)} ETH private, less withdrawal gas (at most ${MAX_FEE_PERCENT}%). Relay ${show(S.quote.tip)}, Starfish ${show(fee)}.`;
-  };
-  const start = () => act(async (w) => {
-    const text = S.note;
-    const den = noteWei(text);
-    const [, r, room] = await Promise.all([relayQuote('/starfish-move/quote-eth'), scanBoxes(w), ethRoom()]);
-    // checked before the note is spent
-    if (den > room) throw said(`Starfish has room for ${show(room)} ETH right now, and this note is ${show(den)}. Your note is untouched.`);
-    const box = r.next.address, rec = { n: r.next.n, at: Date.now() };
-    // linked before the box is funded, and before the note is spent: a refusal here costs nothing
-    if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box, wallet: w, index: TORNADO_BASE + rec.n, asset: ETH });
-    writeRec(S.short, rec);
-    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: null });
-    try { await withdrawToBox(text, box, say); } catch (e) {
-      // a send whose answer was lost may still land: the record goes only if the box is known to be empty
-      if ((await boxState(box).catch(() => null))?.used === false) { writeRec(S.short, null); S.rec = null; }
-      throw e;
-    }
-    S.found = S.found.filter((t) => t !== text);
-    S.note = '';
-    S.autoAt = 0;
-    say('Withdrawn to your box.');
-  });
+
+  // ---- the notes
+  function addNotes(texts) {
+    const fresh = texts.filter((t) => { try { noteWei(t); return !S.notes.some((x) => x.text === t); } catch { return false; } }).map((text) => ({ text, den: noteWei(text), on: true, spent: null }));
+    S.notes.push(...fresh);
+    // said here, not after a proof: a note that is spent is marked and left out
+    for (const x of fresh) isSpent(x.text).then((v) => { x.spent = v; if (v) x.on = false; paint(); }, () => {});
+    if (fresh.length) S.done = false;
+    paint(); warm();
+    return fresh.length;
+  }
+  function typed(input) {
+    S.note = input.value.trim();
+    const all = notesIn(S.note);
+    if (all.length) { S.note = ''; input.value = ''; say(addNotes(all) ? '' : 'That note is already in your list.'); return; }
+    if (S.note.length < 40) { say(''); return; }
+    try { noteWei(S.note); say(''); } catch (e) { say(e.message); }
+  }
   const find = () => act(async () => {
     const list = await findNotes(m.env.provider?.(), m.env.address(), say);
-    S.found = [...new Set([...S.found, ...list])];
-    say(list.length ? '' : 'No unspent notes made with this wallet. You can paste a note, upload your backup, or withdraw to your box below.');
+    addNotes(list);
+    say(list.length ? '' : 'No unspent notes were made with this wallet. Paste a note, or upload your backup.');
   });
-  const upload = (file) => act(async () => {
-    if (!file) return;
-    if (file.size > 5e6) throw said('That file is too large to be a note backup.');
-    const texts = notesIn(await file.text());
-    if (!texts.length) throw said('No Tornado Cash ETH notes were found in that file.');
-    say('Checking which are unspent…');
-    const list = await unspentOf(texts);
-    S.found = [...new Set([...S.found, ...list])];
-    say(list.length ? '' : 'The notes in that file are already spent.');
+  const upload = async (file) => {
+    if (!file || S.busy) return;
+    if (file.size > 5e6) return say('That file is too large to be a note backup.');
+    const texts = notesIn(await file.text().catch(() => ''));
+    if (!texts.length) return say('No Tornado Cash ETH notes were found in that file.');
+    say('');
+    addNotes(texts);
+  };
+  const cost = () => {
+    const list = picked(), n = BigInt(list.length), total = list.reduce((t, x) => t + x.den, 0n);
+    const fee = starfishFee(S.fee) * UNIT;
+    if (!n || !S.quote || !fee || !S.gas) return { total, n };
+    const gas = list.reduce((t, x) => { const top = x.den * MAX_FEE_PERCENT / 100n; return t + (S.gas < top ? S.gas : top); }, 0n);
+    return { total, n, gas, relay: S.quote.tip * n, fee: fee * n, get: total - gas - (S.quote.tip + fee) * n };
+  };
+  const costs = () => {
+    const c = cost();
+    if (!c.n) return [el('p', {}, 'No ETH needed. Gas comes out of the note.')];
+    if (c.get == null) return [el('p', {}, `${show(c.total)} ETH. Gas and fees come out of the note.`)];
+    const row = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
+    return [el('dl', { class: 'sft-sum' }, row('You get, private', `about ${show(c.get)} ETH`), row('Withdrawal gas, at most', `${formatValue(c.gas / UNIT, 6)} ETH`), row('Relay and Starfish', `${formatValue((c.relay + c.fee) / UNIT, 6)} ETH`))];
+  };
+
+  // ---- the move
+  const start = () => act(async (w) => {
+    if (!w) throw said('Sign in to open your Starfish wallet first.');
+    S.short ||= await w.shortAddress();
+    return alone(() => run(w));
   });
+  async function run(w) {
+    const loaded = warmDen();
+    // a pool's notes together, the pool that is ready first: its tree is built once
+    const list = picked().sort((a, b) => (b.den === loaded) - (a.den === loaded) || (a.den < b.den ? -1 : a.den > b.den ? 1 : 0));
+    if (!list.length) throw said('Add a Tornado Cash note first.');
+    // checked before any note is spent
+    const total = list.reduce((t, x) => t + x.den, 0n), short = S.short;
+    say('Checking…');
+    const [quote, room, quoted, gas] = await Promise.all([
+      relayQuote('/starfish-move/quote-eth').catch((e) => { throw said(`${e.message} Your notes are untouched.`); }),
+      ethRoom(), readV2Fee().catch(() => S.fee), readFallbackGasPrice(reader()).then((p) => worstCaseFee(p.maxFeePerGas), () => S.gas),
+    ]);
+    if (total > room) throw said(`Starfish has room for ${show(room)} ETH right now, and ${list.length > 1 ? 'these notes are' : 'this note is'} ${show(total)}. Nothing was moved.`);
+    // a small note can be smaller than its costs are worth: said and agreed to here, since a note that is spent cannot be put back
+    const least = list.reduce((a, x) => (x.den < a ? x.den : a), list[0].den), fee = starfishFee(quoted);
+    if (quote.tip * 20n > least * 97n / 100n) throw said(`Gas is high right now: the relay takes ${show(quote.tip)} ETH for each note. Your notes are untouched. Try again when gas is cheaper.`);
+    let maxFee = null;
+    if (fee * UNIT * 20n > least * 95n / 100n) {
+      if (!(await askYes(`Starfish’s fee is about ${show(fee * UNIT)} ETH for each note right now, ${Number(fee * UNIT * 1000n / least) / 10}% of a ${show(least)} ETH note. It is lower when gas is cheaper.\n\nMove now?`))) throw said('Your notes are untouched. Try again whenever you like.');
+      maxFee = fee * 3n / 2n;
+    }
+    say('');
+    S.done = false; S.inbox = null;
+    S.run = list.map((x) => ({ den: x.den, step: 0, text: 'Next', bad: false }));
+    paint();
+    const leave = (e) => { e.preventDefault(); e.returnValue = ''; };
+    globalThis.addEventListener?.('beforeunload', leave);
+    let awake = null;
+    globalThis.navigator?.wakeLock?.request('screen').then((l) => { awake = l; }, () => {});
+    let after = Promise.resolve(), failed = 0;
+    try {
+      for (const [i, x] of list.entries()) {
+        const row = S.run[i], tell = (t) => { row.text = t; paintRun(); };
+        let n = null, address = null;
+        try {
+          tell('Preparing your box…');
+          const { next } = await scanBoxes(w, readRecs(short).map((r) => r.n));
+          ({ n, address } = next);
+          // linked before the box is funded, and before the note is spent: a refusal here costs nothing
+          if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box: address, wallet: w, index: TORNADO_BASE + n, asset: ETH });
+          row.n = n;
+          addRec(short, { n, at: Date.now(), ...(maxFee == null ? {} : { maxFee: String(maxFee) }) });
+          await withdrawToBox(x.text, address, tell, { gas, confirm: askYes });
+        } catch (e) {
+          failed++;
+          // the box is forgotten only when nothing can be on its way to it: a send whose answer was lost, or that is slow, may still land
+          if (n != null && !e?.maybeSent) dropRec(short, n);
+          Object.assign(row, { bad: true, text: e?.maybeSent ? `${e.message} Your box is watched, and this carries on by itself when it lands.` : e?.message || String(e) });
+          if (e?.maybeSent) S.notes = S.notes.filter((y) => y !== x);
+          paintRun();
+          continue;
+        }
+        S.notes = S.notes.filter((y) => y !== x);
+        row.step = 1; tell('Withdrawn to your box.');
+        // into Starfish while the next note is being proved, one box after another
+        after = after.then(async () => {
+          try {
+            await funded(address);
+            await completeFromBox(w, { n, address }, { say: tell, auto: true, maxFee });
+            dropRec(short, n);
+            S.done = true;
+            Object.assign(row, { step: 2, text: 'In Starfish. A block takes it in, usually in about 20 minutes.' });
+            m.env.landed?.();
+          } catch (e) { failed++; row.bad = true; row.text = e?.message || String(e); }
+          paintRun();
+        });
+      }
+      await after;
+    } finally {
+      globalThis.removeEventListener?.('beforeunload', leave);
+      awake?.release?.().catch?.(() => {});
+    }
+    S.scanned = false; S.autoAt = Date.now() - 60e3;   // a box that did not go through is tried again in half a minute
+    if (!failed) S.run = [];
+  }
   // an address to withdraw to from Tornado's own page: the box is watched like any other and completed when the ETH lands
   const inbox = () => act(async (w) => {
-    const r = await scanBoxes(w);
-    const rec = { n: r.next.n, at: Date.now() };
-    writeRec(S.short, rec);
-    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: r.next.address, inboxIndex: TORNADO_BASE + rec.n });
+    const short = S.short || await w.shortAddress();
+    const had = readRecs(short).filter((r) => r.inbox).at(-1);
+    let n = had?.n, address = n == null ? null : lc(await w.boxAt(TORNADO_BASE + n, ETH));
+    if (address && (await boxState(address)).used) address = null;
+    if (!address) ({ n, address } = (await scanBoxes(w, readRecs(short).map((r) => r.n))).next);
+    addRec(short, { n, at: Date.now(), inbox: true });
+    Object.assign(S, { done: false, inbox: address, inboxIndex: TORNADO_BASE + n });
   });
   function takeOut(b, to) {
     act(async (w) => {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!m.env.address()) throw said('Connect an Ethereum wallet to send this.');
-      if (!globalThis.confirm(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`)) throw said('');
+      if (!(await askYes(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`))) throw said('');
       await w.reclaimBox(TORNADO_BASE + b.n, ETH, to, { read });
       say('Sent.');
       S.scanned = false;
     });
   }
+
+  // ---- drawing
   function steps(at) {
-    const names = ['Your note is withdrawn to a box only you control', 'It moves into Starfish by itself', 'It shows in your private balance'];
+    const names = ['Withdrawn to a box only you control', 'Moves into Starfish by itself', 'Shows in your private balance'];
     return el('ol', {}, ...names.map((t, i) => el('li', { 'data-done': i < at, 'data-now': i === at }, el('i', { 'aria-hidden': 'true' }, i < at ? '✓' : String(i + 1)), el('span', {}, t))));
+  }
+  const runTile = () => el('div', { class: 'sfm-tile sft-runs' }, ...S.run.map((r) => el('div', { class: 'sft-run', 'data-bad': r.bad },
+    el('div', {}, el('b', {}, `${show(r.den)} ETH`), el('small', {}, r.bad ? 'Needs a look' : ['Withdrawing', 'Into Starfish', 'Done'][r.step])),
+    el('small', { role: 'status' }, r.text),
+    el('span', { class: 'sft-bar', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { 'data-on': i < r.step || r.step === 2, 'data-now': i === r.step && r.step < 2 && !r.bad && r.text !== 'Next' }))))));
+  function paintRun() { const t = root.querySelector('.sft-runs'); if (t) t.replaceWith(runTile()); else paint(); }
+  function goLabel() {
+    const c = cost();
+    if (S.busy) return S.run.length ? 'Moving…' : 'One moment…';
+    if (!m.env.wallet()) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
+    return c.n ? `Move ${show(c.total)} ETH to Starfish` : 'Move to Starfish';
+  }
+  function form(w) {
+    const out = [], spent = S.notes.filter((x) => x.spent).length;
+    const file = el('input', { type: 'file', name: 'backup', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
+    out.push(el('div', { class: 'sfm-tile' },
+      S.notes.length ? el('div', { class: 'sft-list' }, ...S.notes.map((x) => el('label', { class: 'sft-note', 'data-spent': !!x.spent },
+        el('input', { type: 'checkbox', checked: x.on, disabled: S.busy || !!x.spent, onchange: (e) => { x.on = e.target.checked; paint(); warm(); } }),
+        el('b', {}, `${show(x.den)} ETH`), el('small', {}, x.spent ? 'Already withdrawn' : `note …${x.text.slice(-6)}`)))) : null,
+      el('label', { class: 'sft-in' }, S.notes.length ? 'Add another note' : 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste tornado-eth-…, one or several', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => typed(e.target) })),
+      el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file,
+      el('div', { class: 'sft-cost', 'aria-live': 'polite' }, ...costs()),
+      w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null));
+    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()));
+    out.push(el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.'));
+    if (!w) return out;
+    out.push(S.inbox
+      ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
+        el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }, () => {}); } }, 'Copy address'),
+        earnControl(m.env, el, { box: S.inbox, index: S.inboxIndex, asset: ETH, say }),
+        el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. It moves in by itself when it lands and this page is open.'))
+      : el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s own site instead'));
+    return out;
   }
   function paint() {
     const w = m.env.wallet();
-    const sayEl = el('p', { class: 'sfm-say', role: 'status' }, S.msg);   // sits above the Move button while one runs, so a phone shows the step it is on
-    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.quote?.tip), S.used.map((b) => [b.n, String(b.held)]), S.deposits.length, S.found.length, S.inbox, !!S.note && S.found.includes(S.note)]);
+    S.sayEl = el('p', { class: 'sfm-say', role: 'status' }, S.msg);   // sits above the Move button, so a phone shows it
+    const key = JSON.stringify([!!w, m.env.address(), S.short, S.busy, S.done, S.run.length, S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => String(d.units)), S.notes.map((x) => [x.text.slice(-6), x.on, x.spent]), S.inbox]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
-    const kept = {}; for (const i of root.querySelectorAll('input[name]')) kept[i.name] = i.value;
+    const kept = {}; for (const i of root.querySelectorAll('input[name]')) if (i.type !== 'file') kept[i.name] = i.value;
     const open = new Set([...root.querySelectorAll('details[open]')].map((d) => d.dataset.k));
-    const out = [], holding0 = (S.used || []).some((b) => b.held >= DUST);
-    if (!w) {
-      out.push(el('p', {}, 'Move a Tornado Cash note into Starfish: private ETH that earns. No ETH needed for gas.'),
-        el('button', { type: 'button', class: 'sfm-go', onclick: () => m.env.connect() }, m.env.address() ? 'Sign to open' : 'Connect wallet'));
-    } else if (!S.scanned && !S.used.length && !S.rec) {
-      out.push(el('p', {}, 'Opening…'));
-    } else {
-      const holding = S.used.filter((b) => b.held >= DUST);
-      for (const b of holding) {
-        out.push(el('div', { class: 'sfm-tile' },
-          el('b', {}, `${show(b.held)} ETH in your box`), steps(1),
-          el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: () => finish(b) }, S.busy ? 'Moving…' : 'Move into Starfish'),
-          el('p', {}, 'The relay sends it, so your wallet stays out of it. If the relay is down, you can ', el('button', { type: 'button', disabled: S.busy, onclick: () => finish(b, { self: true }) }, 'complete it with your wallet'), ' (public on the deposit).'),
-          el('details', { 'data-k': `out${b.n}`, open: open.has(`out${b.n}`) }, el('summary', {}, 'Send it to an Ethereum address instead'),
-            el('label', {}, 'Address', el('input', { name: `to${b.n}`, placeholder: '0x…', autocomplete: 'off', spellcheck: 'false', value: kept[`to${b.n}`] || '' })),
-            el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
-      }
-      for (const d of S.deposits) {
-        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${formatValue(d.units, 4)} ETH`), steps(2),
-          el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
-      }
-      if (S.done && !S.deposits.length && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
-      if (!holding.length) {
-        if (S.found.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Your unspent notes'),
-          ...S.found.map((t) => el('button', { type: 'button', disabled: S.busy, onclick: () => { S.note = t; S.painted = null; paint(); } }, `${show(noteWei(t))} ETH note · …${t.slice(-6)}${t === S.note ? ' ✓' : ''}`))));
-        out.push(el('div', { class: 'sfm-tile' },
-          el('label', {}, 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'tornado-eth-…', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => { S.note = e.target.value.trim(); root.querySelector('.sfm-costs').textContent = costs(); } })),
-          el('p', { class: 'sfm-costs' }, costs()),
-          earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }),
-          el('p', {}, 'Your note stays on this device. Keep this page open until it says withdrawn.')),
-        sayEl,
-        el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: start }, S.busy ? 'Working…' : 'Move to Starfish'));
-        const file = el('input', { type: 'file', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
-        out.push(el('button', { type: 'button', disabled: S.busy, onclick: find }, 'Find my notes with my wallet'),
-          el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a note backup'), file,
-          S.inbox
-            ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
-              el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }); } }, 'Copy address'),
-              earnControl(m.env, el, { box: S.inbox, index: S.inboxIndex, asset: ETH, say }),
-              el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. We watch for it and move it in by itself; you can close this page and come back.'))
-            : el('button', { type: 'button', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s site instead'));
-      }
+    const focus = root.contains(document.activeElement) ? document.activeElement.name : null;
+    const out = [], moving = S.busy && S.run.length;
+    if (S.run.length) out.push(runTile());
+    const holding = !w || moving ? [] : S.used.filter((b) => b.held >= DUST);
+    for (const b of holding) {
+      out.push(el('div', { class: 'sfm-tile' },
+        el('b', {}, `${show(b.held)} ETH in your box`), steps(1),
+        el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: () => finish([b]) }, S.busy ? 'Moving…' : 'Move into Starfish'),
+        el('p', {}, 'The relay sends it, so your wallet stays out of it. If the relay is down, you can ', el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => finish([b], { self: true }) }, 'complete it with your wallet'), ' (public on the deposit).'),
+        el('details', { 'data-k': `out${b.n}`, open: open.has(`out${b.n}`) }, el('summary', {}, 'Send it to an Ethereum address instead'),
+          el('label', {}, 'Address', el('input', { name: `to${b.n}`, placeholder: '0x…', autocomplete: 'off', spellcheck: 'false', value: kept[`to${b.n}`] || '' })),
+          el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
     }
-    if (w && !holding0) out.push(claimControl(el, say));
-    if (!out.includes(sayEl)) out.push(sayEl);
+    if (w && !moving) {
+      if (S.deposits.length) {
+        const sum = S.deposits.reduce((t, d) => t + d.units, 0n);
+        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${formatValue(sum, 4)} ETH on its way in`), steps(2),
+          el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
+      } else if (S.done && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved. Your ETH is private in Starfish.'), steps(3)));
+    }
+    if (moving) out.push(S.sayEl, el('p', {}, 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.'));
+    else out.push(...form(w));
+    if (w && !holding.length && !moving) out.push(claimControl(el, say));
     root.replaceChildren(...out);
+    if (focus) root.querySelector(`input[name="${focus.replace(/["\\]/g, "")}"]`)?.focus({ preventScroll: true });
   }
-  m = { env, paint, look, state: S };
+  root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('sft-drop'); });
+  root.addEventListener('dragleave', () => root.classList.remove('sft-drop'));
+  root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('sft-drop'); upload(e.dataTransfer?.files?.[0]); });
+  m = { env, paint, look, warm, state: S };
   mounted.set(root, m);
   paint();
-  look();
-  setInterval(look, 10_000);
+  warm();
+  look(true);
+  setInterval(() => look(), 10_000);
   return m;
 }

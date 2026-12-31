@@ -10,8 +10,8 @@
 // the swap starts: each is the box's signed `complete` call and its proven spend, for one amount around the quote, and one more for the coin that left. The
 // relay sends the one that fits once the swap has run. When the coin arrives the runner leaves it to the relay for a few minutes, and brings it in itself
 // when the relay has not.
-import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=4e62d032';
-import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
+import { relayFetch, relayQuote, relaySubmit } from '/starfish/wallet/move.js?cb=27e67cf0';
+import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=58f2353e';
 
 export const SWAP_COINS = Object.freeze([1, 3, 4]);
 export const SWAP_SYM = Object.freeze({ 1: 'ETH', 3: 'DAI', 4: 'wstETH' });

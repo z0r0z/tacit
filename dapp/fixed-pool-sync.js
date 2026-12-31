@@ -87,18 +87,22 @@ const fromBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 export async function readHistory({ history, pool, onProgress = () => {} }) {
   const first = await history({ pool: pool.address, from: 0, n: HISTORY_PAGE });
   if (!first || !Number.isInteger(first.total) || first.total < 1 || !Number.isInteger(first.upTo)) throw new Error('the history is not ready');
-  const pages = Math.max(1, Math.ceil(first.total / HISTORY_PAGE)), deposits = [];
-  let page = first, got = 0;
-  for (;;) {
-    const bytes = fromBase64(String(page.leaves || ''));
-    if (page.from !== got || !Number.isInteger(page.n) || page.n < 1 || bytes.length !== page.n * 32) throw new Error('a page of the history is wrong');
-    for (let i = 0; i < page.n; i++) deposits.push({ index: got + i, commitment: '0x' + bytesToHex(bytes.subarray(i * 32, (i + 1) * 32)), block: 0 });
-    got += page.n;
-    onProgress({ done: Math.ceil(got / HISTORY_PAGE), of: pages });
-    if (got >= first.total) break;
-    page = await history({ pool: pool.address, from: got, n: HISTORY_PAGE });
+  const pages = Math.max(1, Math.ceil(first.total / HISTORY_PAGE)), got = new Array(pages);
+  let done = 0, next = 1;
+  const take = (page, i) => {
+    const from = i * HISTORY_PAGE, bytes = page && fromBase64(String(page.leaves || ''));
     if (!page) throw new Error('a page of the history is missing');
-  }
+    if (page.from !== from || !Number.isInteger(page.n) || page.n < Math.min(HISTORY_PAGE, first.total - from) || bytes.length !== page.n * 32) throw new Error('a page of the history is wrong');
+    got[i] = bytes;
+    onProgress({ done: ++done, of: pages });
+  };
+  take(first, 0);
+  // the pages after the first, three at a time: each is a round trip of its own
+  await Promise.all(Array.from({ length: Math.min(3, pages - 1) }, async () => {
+    while (next < pages) { const i = next++; take(await history({ pool: pool.address, from: i * HISTORY_PAGE, n: HISTORY_PAGE }), i); }
+  }));
+  const deposits = [];
+  for (const bytes of got) for (let i = 0; i < bytes.length; i += 32) deposits.push({ index: deposits.length, commitment: '0x' + bytesToHex(bytes.subarray(i, i + 32)), block: 0 });
   return { deposits, upTo: first.upTo };
 }
 

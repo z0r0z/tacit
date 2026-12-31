@@ -45,7 +45,7 @@ export function makeHops(env) {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
       import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=384d79e9'),
-      import('/starfish/wallet/starfish-v2.js?cb=b6556537'), import('/starfish/wallet/swap.js?cb=bf0d1049'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
+      import('/starfish/wallet/starfish-v2.js?cb=b6556537'), import('/starfish/wallet/swap.js?cb=6d061b53'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
       (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent. Try again in a minute.')), ask: () => false });
