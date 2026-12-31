@@ -1,0 +1,170 @@
+// Offline UI regressions. Start after a withdrawal was requested. No notes,
+// signatures, proving or real RPC. A mined deposit alone is not private credit.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from './_jsdom.mjs';
+
+const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
+const eth = 10n ** 18n;
+const word = n => BigInt(n).toString(16).padStart(64, '0');
+const box = n => '0x' + word(n + 1).slice(-40);
+const key = 'tacit-starfish-tornado-v1:acct';
+const success = /Moved\. Your ETH is private in Starfish/;
+const holding = /1 ETH in your box/;
+const pending = /1 ETH on its way in/;
+const moduleSource = `export function create(env) {
+  const { document, localStorage, globalThis, setInterval, injectCss, keccak_256, hexToBytes, bytesToHex,
+    V2_CONTRACTS, formatValue, readV2Fee, feeShown, relayQuote, readFallbackGasPrice, worstCaseFee,
+    earnControl, claimControl, workerProver, askYes, completeEthBox } = env;
+  ${src.replace(/^export /gm, '')}
+  return { mountTornado, TORNADO_BASE };
+}`;
+const { create } = await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'));
+
+async function open(t, { reserved = [], blocked = false, boxes = [], logged = false, waits = true, unavailable = false } = {}) {
+  const { window } = new JSDOM('<body><div></div></body>', { url: 'https://example.test/', pretendToBeVisual: true });
+  const { document, localStorage } = window;
+  const root = document.querySelector('div');
+  const state = { boxes: new Map(boxes), logged, waits, unavailable, calls: [], pendingReads: 0, errors: [] };
+  if (reserved.length) localStorage.setItem(key, JSON.stringify({ boxes: reserved.map(n => ({ n, at: Date.now() })) }));
+  const rpc = async (method, args) => {
+    const b = state.boxes.get(args[0]);
+    if (method === 'eth_getBalance') return '0x' + (b?.balance ?? 0n).toString(16);
+    if (method === 'eth_getCode') return b?.created ? '0x60' : '0x';
+    if (method === 'eth_blockNumber') return '0x' + (26750504).toString(16);
+    if (method === 'eth_getLogs') {
+      if (state.unavailable) throw new Error('history temporarily unavailable');
+      const height = 26750503n;
+      if (!state.logged || BigInt(args[0].fromBlock) > height || (args[0].toBlock !== 'latest' && BigInt(args[0].toBlock) < height)) return [];
+      return [{ blockNumber: '0x' + height.toString(16), data: '0x' + [1, 100000000, 7, box(0)].map(word).join('') }];
+    }
+    if (method === 'eth_call') {
+      const selector = args[0].data.slice(0, 10);
+      if (selector === '0x1808eeb8') {
+        state.pendingReads++;
+        return '0x' + word(state.waits ? 1 : 0);
+      }
+      if (selector === '0x6cc6a48c') return '0x' + word(10n ** 12n);
+      if (['0x72245946', '0x8e9f8087'].includes(selector)) return '0x' + word(0);
+    }
+    state.errors.push(method);
+    throw new Error('unexpected read ' + method);
+  };
+  // Scope the doubles and the module's deposit cache to one simulated page.
+  const env = {
+    document, localStorage: blocked ? { getItem() { throw new Error('blocked'); } } : localStorage,
+    globalThis: { __tacitV2: { tornadoRpc: rpc } }, setInterval: () => {}, injectCss() {},
+    keccak_256: x => x, hexToBytes: x => x, bytesToHex: x => x,
+    V2_CONTRACTS: { chain: box(900), boxes: box(901) }, formatValue: u => String(Number(u) / 1e8),
+    readV2Fee: async () => ({}), feeShown: () => 0, relayQuote: async () => ({ tip: 1n }),
+    readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => 1n,
+    earnControl() {}, claimControl() {}, workerProver: () => ({}), askYes: async () => false,
+    completeEthBox: async ({ address }) => {
+      state.calls.push(address);
+      state.boxes.set(address, { created: true, balance: 0n });
+      return { receipt: { status: 'waiting' } };
+    },
+  };
+  t.after(() => { window.close(); assert.deepEqual(state.errors, []); });
+  const mod = create(env);
+  const wallet = { shortAddress: async () => 'acct', boxAt: async i => box(i - mod.TORNADO_BASE) };
+  const m = mod.mountTornado(root, { wallet: () => wallet, address: () => null });
+  async function idle() {
+    for (let i = 0; i < 50; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (!m.state.looking && !m.state.busy) return;
+    }
+    assert.fail('panel did not settle');
+  }
+  await idle();
+  return { state, text: () => root.textContent, refresh: async () => { await m.look(true); await idle(); } };
+}
+
+const funded = { balance: eth, created: false };
+const emptied = { balance: 0n, created: true };
+
+test('an uncertain withdrawal stays under observation and completes only its own box', async t => {
+  const page = await open(t, { reserved: [0] });
+  assert.deepEqual(page.state.calls, []);
+  assert.doesNotMatch(page.text(), success);
+  page.state.boxes.set(box(0), funded);
+  page.state.logged = true;
+  await page.refresh();
+  await page.refresh();
+  assert.deepEqual(page.state.calls, [box(0)]);
+  assert.match(page.text(), pending);
+  assert.doesNotMatch(page.text(), success);
+});
+
+for (const blocked of [false, true]) {
+  test('funded box is recoverable without automatic submission with ' + (blocked ? 'blocked' : 'empty') + ' storage', async t => {
+    const page = await open(t, { blocked, boxes: [[box(0), funded]] });
+    assert.match(page.text(), holding);
+    assert.match(page.text(), /Move into Starfish/);
+    assert.doesNotMatch(page.text(), success);
+    assert.deepEqual(page.state.calls, []);
+  });
+}
+
+test('a box funded after the initial empty scan is discoverable without a local reservation', async t => {
+  const page = await open(t);
+  assert.doesNotMatch(page.text(), holding);
+  page.state.boxes.set(box(0), funded);
+  await page.refresh();
+  assert.deepEqual(page.state.calls, []);
+  assert.match(page.text(), holding);
+});
+
+test('waiting receipt and delayed deposit logs must not announce private credit', async t => {
+  const page = await open(t, { reserved: [0], boxes: [[box(0), funded]] });
+  assert.deepEqual(page.state.calls, [box(0)]);
+  const beforeLogs = page.text();
+  page.state.logged = true;
+  await page.refresh();
+  assert.ok(page.state.pendingReads > 0);
+  assert.match(page.text(), pending);
+  assert.doesNotMatch(page.text(), success);
+  assert.doesNotMatch(beforeLogs, success);
+});
+
+test('a pending deposit and another funded box remain distinct', async t => {
+  const page = await open(t, { logged: true, boxes: [[box(0), emptied], [box(1), funded]] });
+  assert.match(page.text(), pending);
+  assert.match(page.text(), holding);
+  assert.doesNotMatch(page.text(), success);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('a returned deposit reappears even when its box was previously empty', async t => {
+  const page = await open(t, { logged: true, reserved: [0], boxes: [[box(0), emptied]] });
+  assert.match(page.text(), pending);
+  page.state.waits = false;
+  page.state.boxes.set(box(0), { created: true, balance: eth });
+  await page.refresh();
+  assert.ok(page.state.pendingReads >= 2);
+  assert.doesNotMatch(page.text(), pending);
+  assert.deepEqual(page.state.calls, []);
+  assert.match(page.text(), holding);
+  assert.doesNotMatch(page.text(), success);
+});
+
+test('a full return is visible when opening a fresh page without local records', async t => {
+  const page = await open(t, { logged: true, waits: false, boxes: [[box(0), { created: true, balance: eth }]] });
+  assert.ok(page.state.pendingReads > 0);
+  assert.match(page.text(), holding);
+  assert.doesNotMatch(page.text(), success);
+  assert.deepEqual(page.state.calls, []);
+});
+
+test('an unavailable deposit history after relay submission must not announce credit', async t => {
+  const page = await open(t, { unavailable: true, reserved: [0], boxes: [[box(0), funded]] });
+  assert.deepEqual(page.state.calls, [box(0)]);
+  const duringFailure = page.text();
+  assert.match(duringFailure, /Having trouble reading/);
+  Object.assign(page.state, { unavailable: false, logged: true });
+  await page.refresh();
+  assert.match(page.text(), pending);
+  assert.doesNotMatch(page.text(), success);
+  assert.doesNotMatch(duringFailure, success);
+});
