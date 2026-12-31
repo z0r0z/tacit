@@ -21,6 +21,7 @@ const FORK = 'starts anvil on a live chain, so it needs the internet: run it her
 const LIVE = 'reads live prices or a live pool, with no stand-in for them: run it with --online';
 const SERVED = 'opens dapp/ on a server it expects to find running, and a live shelf';
 const SKIP = new Map(Object.entries({
+  'tests/starfish-tornado-fork.browser.mjs': 'needs anvil on a mainnet fork, and the Tornado pool\'s real deposits from the network',
   'tests/assoc-pool-page.mjs': 'needs the association circuit files (ASSOC_ARTIFACTS), which are not in the repo',
   'tests/bold-page.mjs': 'writes its pictures to a folder on one machine',
   'tests/buy-route-fallback.mjs': LIVE,
