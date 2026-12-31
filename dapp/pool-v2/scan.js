@@ -148,6 +148,7 @@ export class Scanner {
         const n = nf && this.byNf.get(nf);
         if (!n) continue;
         n.spent = true;
+        n.spentAt = e.block;
         // a spend that inserts is in the tree, and the tree answers for it from here on
         if (noOut && e.block !== undefined) this.recent.set(nf, { block: e.block, miss: 0 }); else this.recent.delete(nf);
       }
@@ -234,19 +235,26 @@ export class Scanner {
       if (there.has(nf)) { this.recent.delete(nf); continue; }
       if (++z.miss >= 2) {
         const n = this.byNf.get(nf);
-        if (n) n.spent = false;
+        if (n) { n.spent = false; delete n.spentAt; }
         this.recent.delete(nf);
       } else if (z.block <= to) to = z.block - 1n;
     }
     if (to > this.settled) this.settled = to;
   }
 
+  // A tip observation affects balances immediately, but cannot retire retry
+  // protection until the scanner has settled the block containing the spend.
+  settledSpend(nf) {
+    const n = this.byNf.get(nf);
+    return !!n?.spent && n.spentAt != null && n.spentAt <= this.settled;
+  }
+
   /** What a later visit needs to go on from here (wallet.js keeps it sealed): the block reached, the leaves, the notes, the deposit numbers. */
   snapshot() {
     const leaves = [];
     for (let i = 0n; i < this.tree.next; i++) leaves.push((this.tree.levels[0].get(i) ?? 0n).toString(16));
-    const notes = this.notes.map(({ asset, v, rho, index, leaf, how, deposit, spent }) => ({
-      asset: String(asset), v: String(v), rho: String(rho), index: String(index), leaf: String(leaf), how, ...(deposit !== undefined ? { deposit } : {}), spent,
+    const notes = this.notes.map(({ asset, v, rho, index, leaf, how, deposit, spent, spentAt }) => ({
+      asset: String(asset), v: String(v), rho: String(rho), index: String(index), leaf: String(leaf), how, ...(deposit !== undefined ? { deposit } : {}), spent, ...(spent && spentAt != null ? { spentAt: String(spentAt) } : {}),
     }));
     return {
       v: 3, block: String(this.block), settled: String(this.settled), gap: this.gap, nextDeposit: this.nextDeposit, leaves, notes,
@@ -273,6 +281,9 @@ export class Scanner {
       if (note.index >= s.tree.next || s.tree.levels[0].get(note.index) !== note.leaf) throw new Error('pool-v2 scan: a kept note is not in the kept tree');
       s.add(note);
       note.spent = !!n.spent;
+      // Older v3 snapshots lack the spend height. Their last scanned block
+      // is a conservative upper bound until the next read sees the event.
+      if (note.spent) note.spentAt = BigInt(n.spentAt ?? snap.block);
     }
     s.block = BigInt(snap.block);
     s.settled = BigInt(snap.settled);

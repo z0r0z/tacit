@@ -202,7 +202,8 @@ export function mountPoolV2Card(el, host = {}) {
   const ls = (f) => { try { return f(globalThis.localStorage); } catch { return undefined; } };
   const store = { get: (k) => ls((s) => s?.getItem(k)), set: (k, v) => ls((s) => s?.setItem(k, v)), remove: (k) => ls((s) => s?.removeItem(k)) };
   // the scan kept between visits (sealed by the wallet: wallet.js), in this browser's IndexedDB
-  const scanStore = host.scanStore ?? (globalThis.indexedDB ? idbStore('tacit-pool-v2', 'scan') : null);
+  // Open lazily. Missing IndexedDB must not silently select a memory-only payment journal.
+  const scanStore = host.scanStore ?? idbStore('tacit-pool-v2', 'scan');
   // before anything is proven: where it goes, and the relayer's fee and address, for the person to accept (the wallet has checked the fee
   // against its own ceiling). The destination is the one the wallet is about to prove for, not what a form field holds by then
   const confirmFee = ({ self, fee, relayer, asset, amount, recipient, payee, bitcoinKey, inFlight, refundFallback, assetOut, minOut, refund }) => new Promise((resolve) => {

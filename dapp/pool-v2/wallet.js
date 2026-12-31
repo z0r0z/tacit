@@ -38,6 +38,8 @@
 // (scan.js); it stands only once the pool's root at the block it reached is the scan's (a copy that does not open, does not match, or that
 // no node can check yet is dropped for a scan from the deploy block). A node that leaves the scan far behind the head is an error, and
 // nothing is spent from it.
+// With scanStore, payments also require a readable, writable journal and, in browsers, Web Locks.
+// A stale writer stops until reload. Hosts omitting scanStore have only in-memory protection.
 //
 // Three exits name a value that their contract cannot check and that nothing undoes once it is bound: a cross-out's Bitcoin destination, the
 // key a txBTC lock is redeemed for, and the note an escrow lock refunds to. `crossOut` and `redeemToBitcoin` build the first two here, from the
@@ -62,13 +64,30 @@
 // BLS verifier itself (the DEV previews). `onProgress` gets the garnish's progress.
 import { poolKeys, decodeAddress } from './keys.js';
 import { recoverEscrows } from './escrow-recovery.js';
-import { Scanner } from './scan.js';
+import { Scanner, REORG_DEPTH } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit, forkOf } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
 import { ASSET, ETH_UNIT, R, toBytes, innerOf, leafOf, MAX_UNITS } from './model.js';
 import { keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
 import { prf, open, MEMO_LEN } from './memo.js';
+
+// All cooperating tabs serialize just the journal compare/write. Use a constant
+// lock name so querying Web Locks cannot reveal wallet-specific identifiers.
+// Non-browser hosts without Web Locks can coordinate only within this module.
+let localWrites = Promise.resolve();
+function journalWrite(write) {
+  if (globalThis.navigator?.locks) return navigator.locks.request('tacit-pool-v2-journal', write);
+  if (typeof window !== 'undefined' || typeof self !== 'undefined') throw new Error('Web Locks unavailable');
+  const result = localWrites.then(write);
+  localWrites = result.catch(() => {});
+  return result;
+}
+const sameRecord = (a, b) => a == null ? b == null :
+  b instanceof Uint8Array && a.length === b.length && a.every((v, i) => b[i] === v);
+const journalError = () => Object.assign(new Error(
+  'Payment history changed or could not be saved. This attempt was not sent. Check storage, reload and review earlier payments before retrying.'
+), { journalBlocked: true });
 
 const GWEI = 10n ** 9n;
 const ZERO_ADDR = '0x' + '0'.repeat(40);
@@ -156,7 +175,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const fresh = (gap) => new Scanner(keys, { fromBlock: BigInt(deployBlock), gap, logStep });
   let scanner = fresh();
   const pending = new Set(); // nullifiers of notes in a spend that was sent and is not yet seen on chain
-  // each spend proven and handed on that is not yet seen on chain: { nfs: its notes' nullifiers, until: when a hold on them ends, or 0,
+  // each spend proven and handed on that is not yet settled: { nfs: its notes' nullifiers, until: when a hold on them ends, or 0,
   // paid: marks of whom those spends pay (paidMark) }
   const tied = [];
   const first = () => tied.map((g) => g.nfs);
@@ -281,33 +300,42 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const keptTied = scanStore && keys.cache ? {
     name: 'pool-v2-tied:' + bytesToHex(prf(keys.cache, 'tacit-pool-v2-tied-name')).slice(0, 32),
     key: crypto.subtle.importKey('raw', prf(keys.cache, 'tacit-pool-v2-tied-seal'), 'AES-GCM', false, ['encrypt', 'decrypt']),
-    opened: false,
+    opening: null, previous: null, blocked: false,
   } : null;
   async function openTied() {
-    keptTied.opened = true;
     try {
       const b = await scanStore.get(keptTied.name);
-      if (!(b instanceof Uint8Array) || b.length < 29) return;
+      if (b == null) return;
+      if (!(b instanceof Uint8Array) || b.length < 29) throw journalError();
+      keptTied.previous = b.slice();
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, await keptTied.key, b.subarray(12));
       const j = JSON.parse(new TextDecoder().decode(plain));
-      if (j?.v !== 1 || !Array.isArray(j.tied)) return;
+      if (j?.v !== 1 || !Array.isArray(j.tied)) throw journalError();
       for (const g of j.tied) {
-        if (!Array.isArray(g?.nfs) || (g.nfs.length !== 1 && g.nfs.length !== 2)) continue;
-        const t = { nfs: new Set(g.nfs.map(BigInt)), until: Number(g.until) || 0, paid: Array.isArray(g.paid) ? g.paid.filter((x) => typeof x === 'string') : [] };
+        if (!Array.isArray(g?.nfs) || (g.nfs.length !== 1 && g.nfs.length !== 2)
+          || !Number.isFinite(g.until) || !Array.isArray(g.paid) || !g.paid.every(x => typeof x === 'string')) throw journalError();
+        const t = { nfs: new Set(g.nfs.map(BigInt)), until: g.until, paid: g.paid };
         tied.push(t);
         if (t.until > Date.now()) for (const nf of t.nfs) pending.add(nf); // still held: `synced` frees them when the hold ends
       }
-    } catch { /* a copy that does not open is dropped */ }
+    } catch { keptTied.blocked = true; } // reads remain available, spending needs a clean reload
   }
   async function keepTied() {
     if (!keptTied) return;
+    if (keptTied.blocked) return;
     try {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const text = JSON.stringify({ v: 1, tied: tied.map((g) => ({ nfs: [...g.nfs].map(String), until: g.until, paid: g.paid })) });
-      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keptTied.key, new TextEncoder().encode(text)));
-      const b = new Uint8Array(12 + ct.length); b.set(iv); b.set(ct, 12);
-      await scanStore.set(keptTied.name, b);
-    } catch { /* not kept: a reload forgets the spends on their way */ }
+      await journalWrite(async () => {
+        const old = keptTied.previous, current = await scanStore.get(keptTied.name);
+        if (keptTied.blocked || !sameRecord(old, current)) throw journalError();
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const text = JSON.stringify({ v: 1, tied: tied.map((g) => ({ nfs: [...g.nfs].map(String), until: g.until, paid: g.paid })) });
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keptTied.key, new TextEncoder().encode(text)));
+        const b = new Uint8Array(12 + ct.length); b.set(iv); b.set(ct, 12);
+        await scanStore.set(keptTied.name, b);
+        if (!sameRecord(b, await scanStore.get(keptTied.name))) throw journalError();
+        keptTied.previous = b;
+      });
+    } catch { keptTied.blocked = true; }
   }
   // the notes held now because the chain reverted their relayed spend (the relayer sends no spend of them until the hold ends)
   const heldNow = () => { const s = new Set(); for (const g of tied) if (g.until > Date.now()) for (const nf of g.nfs) s.add(nf); return s; };
@@ -331,7 +359,9 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     if (made) tied.push(g = { nfs, until: 0, paid: [] });
     if (added) g.paid.push(paid);
     const seq = g.seq = ++ties;
-    if (made || added) await keepTied();
+    // Even a repeat using identical notes must check the latest stored version.
+    await keepTied();
+    if (keptTied?.blocked) throw journalError();
     const undo = async () => {
       if (g.seq !== seq || !(made || added)) return;
       if (made) { const i = tied.indexOf(g); if (i >= 0) tied.splice(i, 1); } else g.paid.splice(g.paid.indexOf(paid), 1);
@@ -343,7 +373,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const holdNotes = (inputs) => { const added = inputs.map((n) => n.nf).filter((nf) => !pending.has(nf)); for (const n of inputs) pending.add(n.nf); return added; };
   async function synced() {
     if (kept && !kept.opened) await openKept();
-    if (keptTied && !keptTied.opened) await openTied();
+    if (keptTied) await (keptTied.opening ??= openTied());
     let confirmed = false;
     for (let attempt = 0; ; attempt++) {
       let ok;
@@ -363,11 +393,15 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       scanner = fresh(scanner.gap);
     }
     for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
-    // a spend one of whose notes is spent cannot land any more (it did, or another spend of that note); nor can one whose notes are not on
-    // this chain. It holds nothing from then on: a note of it that the other spend did not take is offered again
-    const live = tied.filter((g) => [...g.nfs].some((nf) => scanner.byNf.has(nf)) && ![...g.nfs].some((nf) => scanner.byNf.get(nf)?.spent));
+    // A tip spend can disappear. Free the remaining notes for other payments
+    // as before, but retain the recipient constraint until a spend settles.
+    for (const g of tied) {
+      const observed = [...g.nfs].some(nf => scanner.byNf.get(nf)?.spent);
+      if (observed && !g.observed) for (const nf of g.nfs) pending.delete(nf);
+      g.observed = observed;
+    }
+    const live = tied.filter(g => ![...g.nfs].some(nf => scanner.settledSpend(nf)));
     let changed = live.length !== tied.length;
-    for (const g of tied) if (!live.includes(g)) for (const nf of g.nfs) pending.delete(nf);
     tied.splice(0, tied.length, ...live);
     // a hold that has ended: its notes are offered again, and the next spend takes one of them
     for (const g of tied) if (g.until && g.until <= Date.now()) { g.until = 0; for (const nf of g.nfs) pending.delete(nf); changed = true; }
@@ -388,13 +422,32 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
    * It may take the notes of a spend the chain reverted, which a relayed spend may not for HELD_MS: that hold is the relayer's rule (it
    * will not send them), nothing on chain keeps them, and the person's own account is the way to move them before the hold ends.
    */
-  async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null, self = null, payee = null, show = null }) {
+  let spending = false;
+  async function spend(options) {
+    if (spending) throw new Error('Another payment is in progress. Review it before continuing.');
+    spending = true;
+    try { return await prepareSpend(options); } finally { spending = false; }
+  }
+  async function prepareSpend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null, self = null, payee = null, show = null }) {
     await synced();
+    if (keptTied?.blocked) throw journalError();
     const amount = pay.reduce((a, p) => a + BigInt(p.v), 0n) + BigInt(exit);
     // a relayed spend that reverted on chain stays good (no deadline, its root stays known, anyone may send it) and its notes are held
     // out of relayed spends, so a second payment to the same one through the relayer would not exclude the first
     const paid = paidMark({ asset, fn, exit, recipient, payee, exitData, show });
     const same = paid == null ? [] : tied.filter((g) => g.paid.includes(paid));
+    if (same.some(g => g.observed)) {
+      throw Object.assign(new Error(
+        'Nothing was sent this time. The wallet is still checking an earlier payment to this recipient. ' +
+        `This check takes at least ${REORG_DEPTH} blocks from the recorded spend (about ${Math.round(Number(REORG_DEPTH) * 12 / 60)} minutes on Ethereum). ` +
+        'Check the earlier payment before trying again.'
+      ), { paymentSettling: true });
+    }
+    // Do not substitute unrelated funds when no input of a prior payment is
+    // visible. Keep other recipients usable while the scan catches up.
+    if (same.some(g => ![...g.nfs].some(nf => scanner.byNf.has(nf)))) {
+      throw Object.assign(new Error('This scan is missing the notes of an earlier payment to this recipient. Check that payment and scan again with an up-to-date node. Nothing was sent this time.'), { missingPaymentInputs: true });
+    }
     const reverted = same.find((g) => g.until > Date.now());
     // the earlier ones this spend must take a note of, so that both cannot land: reverted, of unknown fate, or with a note free again. All of
     // them: a spend takes two notes, so where no two touch every one, nothing is proven. One on its way is left to land, and the person is
@@ -415,8 +468,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       const mode = await proofMode();
       await ask({ self: true, fee: 0n, relayer: self.from, asset: BigInt(asset), amount, fn, recipient: BigInt(exit) > 0n ? String(recipient) : null, payee, ...(inFlight ? { inFlight } : {}), ...(show ?? {}) });
       const { tx, inputs } = await proveSpend({ keys, scanner, chainId, pool, asset, pay, exit, recipient, fee: 0n, relayer: self.from, caller, exitData, ...pick }, mode);
-      const added = holdNotes(inputs);
       const { undo } = await tie(inputs, paid);
+      const added = holdNotes(inputs);
       // a note that was held stays held if this spend is given up: only a relayed spend's hold ending, or the chain showing it spent, frees
       // it. A spend that surely never left is forgotten, so the next one need not use its notes
       const release = ({ unsent = false } = {}) => {
@@ -456,8 +509,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     // that finds it short refuses the spend, which frees its notes, and the next try is quoted alone
     const built = await proveSpend({ keys, scanner, chainId, pool, asset, pay, exit, recipient, fee, relayer: q.relayer, caller, exitData, ...pick }, mode);
     const { tx, inputs } = built;
-    const added = holdNotes(inputs);
     const { group, undo } = await tie(inputs, paid);
+    const added = holdNotes(inputs);
     try {
       const sent = await relay.submit({ to, data: txCall(fn, tx) });
       // the relayer keeps it and sends it on its next round: `settled()` follows it until it is mined, fails or is refused (those free its
