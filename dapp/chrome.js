@@ -495,7 +495,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   let fish, asked = false, visible = false, tile = null;
   const swims = () => visible && root.dataset.sidebar !== 'icon';
   async function swim() {
-    const { draw } = await import('/glyph-art-start.js?cb=ab2f2035');
+    const { draw } = await import('/glyph-art-start.js?cb=bfcf940b');
     if (signal.aborted) return;
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');

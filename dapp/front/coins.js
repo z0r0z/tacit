@@ -8,9 +8,9 @@ const bright = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i
 /** The mark's strokes, off the symbol, on the coin's face: the symbol's ring is the coin's own rim, so it is left out. */
 const hex6 = (h) => (h.length === 4 ? `#${[...h.slice(1)].map((c) => c + c).join('')}` : h);
 const NAMED = { black: '#000000', white: '#ffffff' };
-/* On a light page a coin's canvas is shown through the sheets' filter (invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72): the hue kept, light and dark swapped), so a
-   mark in one colour reads as ink on paper. A logo has lights and darks of its own, which that would swap: there each of its colours is painted as the colour the filter
-   turns into it (`before`), deepened a little because glyphs cover only part of a cell. The numbers are that filter's: change them together. */
+/* On a light page a coin's inks are laid as invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72) makes them (engine.js, onLight: the hue kept, light and dark swapped), so a
+   mark in one colour reads as ink on paper. A logo has lights and darks of its own, which that would swap: there each of its colours is painted as the colour that is
+   turned into it (`before`), deepened a little because glyphs cover only part of a cell. The numbers are onLight's: change them together. */
 const LIGHT = matchMedia('(prefers-color-scheme: light)'), DEEP = 0.5;
 const HUE = [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]], UNSAT = ((k) => [[0.213 + 0.787 * k, 0.715 - 0.715 * k, 0.072 - 0.072 * k], [0.213 - 0.213 * k, 0.715 + 0.285 * k, 0.072 - 0.072 * k], [0.213 - 0.213 * k, 0.715 - 0.715 * k, 0.072 + 0.928 * k]])(1 / 1.5);
 const by = (m, [r, g, b]) => m.map((row) => row[0] * r + row[1] * g + row[2] * b);
@@ -39,7 +39,7 @@ const painter = (id, logo) => (ctx, size) => {
   if (logo && pics.has(id)) return picture(ctx, size, pics.get(id));
   // data-logo: the coin is struck with the asset's own logo, the filled shapes of its #tk- symbol, inside the rim and each in its own colour.
   // What the logo draws in black is cut out of the rest, so its lines read as the coin's dark ground. On a light page the ground is the paper: there what the logo
-  // draws in white is cut out, and its black lines are struck (in the white the page's filter turns to black)
+  // draws in white is cut out, and its black lines are struck (in the white that is laid as black)
   const own = logo && document.getElementById(`tk-${id}`);
   if (own && own.querySelector('path[fill], circle[fill]')) {
     // the symbol's own box (32 wide, or 24) is laid across the face; a disc counts as a shape; a near-black fill (BOLD's navy) is a dark as black is
@@ -78,19 +78,19 @@ const strike = ({ dataset }) => {
 };
 
 async function start() {
-  const { draw } = await import('/glyph-art-start.js?cb=ab2f2035');
+  const { draw } = await import('/glyph-art-start.js?cb=bfcf940b');
   await Promise.all([...new Set(boxes.filter((c) => 'logo' in c.dataset).map((c) => c.dataset.coin))].map(async (id) => {
     const href = document.getElementById(`tk-${id}`)?.querySelector('image')?.getAttribute('href');
     if (!href) return;
     const img = new Image(); img.src = href;
     try { await img.decode(); pics.set(id, img); } catch { /* the coin keeps its drawn mark */ }
   }));
-  const coins = new Map(await Promise.all(boxes.map(async (canvas, place) => [canvas, { place, seen: false, ...await draw(canvas, { kind: 'coin', place, grid: Number(canvas.dataset.grid) || 1.5, mark: strike(canvas) }) }])));
+  const coins = new Map(await Promise.all(boxes.map(async (canvas, place) => [canvas, { place, seen: false, ...await draw(canvas, { kind: 'coin', place, grid: Number(canvas.dataset.grid) || 1.5, mark: strike(canvas), light: LIGHT.matches }) }])));
   const sized = new ResizeObserver((es) => { for (const e of es) coins.get(e.target).set({ width: e.contentRect.width, ratio: devicePixelRatio }); });
   const near = new IntersectionObserver((es) => { for (const { target, isIntersecting: on } of es) { const c = coins.get(target); if (on !== c.seen) c.set(on ? { on, spin: c.place * 110 } : { on }); c.seen = on; } });
   for (const [canvas, c] of coins) { sized.observe(canvas); near.observe(canvas); canvas.closest('li, .vb-c').addEventListener('pointerenter', () => c.set({ spin: 0 })); }
   // a logo coin is struck for the page's ground: struck again when the ground changes
-  LIGHT.addEventListener('change', () => { for (const [canvas, c] of coins) if ('logo' in canvas.dataset) c.set({ mark: strike(canvas) }); });
+  LIGHT.addEventListener('change', () => { for (const [canvas, c] of coins) c.set({ light: LIGHT.matches, ...('logo' in canvas.dataset ? { mark: strike(canvas) } : {}) }); });
 }
 
 if (boxes.length) {

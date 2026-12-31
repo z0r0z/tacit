@@ -1,6 +1,6 @@
 // glyph-art-start.js: hands a canvas to the one worker that draws a page's small glyph pictures (glyph-art.js). Where a worker cannot draw (the browser has no canvases for
 // workers, or it does not start) the same player is loaded on the page and draws there. chrome.js and front/coins.js load this when a picture of theirs is near.
-const WORKER = '/glyph-art-worker.js?cb=87959b3a', STILL = matchMedia('(prefers-reduced-motion: reduce)');
+const WORKER = '/glyph-art-worker.js?cb=2bee5a18', STILL = matchMedia('(prefers-reduced-motion: reduce)');
 const heard = new Map();        // a picture's id -> what waits for its first frame
 let player = null, count = 0;
 const hear = (msg) => { if (msg.shown) { heard.get(msg.shown)?.(); heard.delete(msg.shown); } };
@@ -19,7 +19,7 @@ const away = () => new Promise((done, fail) => {
     done({ away: true, send: (msg, moved) => worker.postMessage(msg, moved) });
   };
 });
-const here = () => import('/glyph-art.js?cb=d1a47128').then((m) => { m.listen(hear); return { away: false, send: m.handle }; });
+const here = () => import('/glyph-art.js?cb=466d5627').then((m) => { m.listen(hear); return { away: false, send: m.handle }; });
 const start = () => (player ??= away().catch(here).then((p) => {
   const tell = () => p.send({ page: { hidden: document.hidden, still: STILL.matches } });
   tell(); document.addEventListener('visibilitychange', tell); STILL.addEventListener('change', tell);
