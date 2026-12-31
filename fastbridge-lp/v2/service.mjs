@@ -30,7 +30,8 @@ export const DEFAULTS = Object.freeze({
   spreadBps: 50, minSats: 10_000, maxUnits: 25_000_000, maxOpen: 5,
   // csvBlocks: the person's Bitcoin refund (BTC -> ETH). e2bCsvBlocks: this side's (ETH -> BTC), short so it fits under their deadline
   csvBlocks: 144, e2bCsvBlocks: 72, ethWindowSecs: 4 * 3600, quoteSecs: 900, lockWithinSecs: 3 * 3600,
-  lockGas: 1_200_000, btcClaimVb: 120, btcLockVb: 160, bumpAfterSecs: 900,
+  // lockGas: a DualMode escrow lock with its garnish packet, measured on a mainnet fork (4,900,200: the calldata floor). A BLS-only pool's is about 1.2M
+  lockGas: 4_900_000, btcClaimVb: 120, btcLockVb: 160, bumpAfterSecs: 900,
 });
 
 /**

@@ -26,7 +26,7 @@ if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256
 
 /** The page's limit on one swap (0.25 ETH in pool units). The contracts have no limit. */
 export const PAGE_MAX_UNITS = 25_000_000n;
-const LOCK_GAS = 1_200_000n; // what an escrow lock takes, for the price check
+const LOCK_GAS = 4_900_000n; // what a DualMode escrow lock takes (mainnet fork: 4,900,200, the calldata floor), for the price check
 export const MAX_CSV = 1008;
 // ETH -> BTC: the deadline asked for, above exits.js's least (102,600 s) so the provider still has room when it answers
 export const E2B_DEADLINE_SECS = 36 * 3600;
