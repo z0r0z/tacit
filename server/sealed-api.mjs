@@ -29,6 +29,11 @@ const CHAIN_MAIN_BATCH_ENTRY = ['POST', /^\/chain\/main\/batch$/];
 const CHAIN_MAIN_BROADCAST_ENTRY = ['POST', /^\/chain\/main\/broadcast$/];
 // the API's own index of Tacit transactions, read for a wallet's coins: a note's history in one answer (POST), and the notes an address holds (GET)
 const CHAIN_TAC_ENTRIES = [['POST', /^\/chain\/tac\/ancestry$/], ['GET', /^\/chain\/tac\/notes$/]];
+// the pool v2 swap provider behind this service (server/index.mjs, SWAP_LP_URL): the page's calls of it (dapp/private-route.js SWAP_LP_PATHS)
+export const SWAP_LP_CARRIED = [
+  ['GET', /^\/swap-lp\/v2\/info$/], ['POST', /^\/swap-lp\/v2\/(quote|swaps)$/],
+  ['GET', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})$/], ['POST', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})\/(nonce|sign|refund)$/],
+];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -56,6 +61,7 @@ export const API_CARRIED = [
   ...MOVE_CARRIED,                     // a deposit box completion and the reads that follow it (server/starfish-move.mjs)
   ...SWAP_CARRIED,                     // a private swap handed to the relay to run, its quote and where it stands (server/starfish-swap.mjs)
   ...TIDE_CARRIED,                     // the same for a Tide Pool deposit box (server/tide-move.mjs)
+  ...SWAP_LP_CARRIED,                  // the pool v2 swap provider
 ];
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 

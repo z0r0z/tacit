@@ -1,13 +1,14 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=d4b2bf29';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=46b13a90';
+import { swapSetup } from '/pool-v2/swap-providers.js';
 
 const BTC_MODULE = '/trade/btc.js?cb=0c5b2abf';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=241a7c6d';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=24d3eed6';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=9ed27d63';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=9f189cff';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
 const SPLIT_LEGS = 4;
@@ -24,9 +25,11 @@ const E2B_STEPS = ['They send BTC', 'You send ETH', 'They confirm', 'You get BTC
 const PRESS_SECS = 60, E2B_SECS = 1710, B2E_SECS = 1050;
 const B2E_STEPS = ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'];
 const BTC_BOOK = '/trade/tac/?lane=btc', WALLET_SHEET = '/#wallet';
-// New BTC and ETH swaps wait for Tacit V2: the house provider is off until then. A swap already under way still finishes or refunds, and its record stays.
-// (a test of the live lane sets globalThis.__TACIT_PAIR_SWAPS__ = 'on' before the page loads)
-export const PAUSED = globalThis.__TACIT_PAIR_SWAPS__ !== 'on';
+// New BTC and ETH swaps go over Tacit V2 (pool-v2/swap-wire.js) and are offered only where swapSetup() finds a mainnet pool v2 with its escrow
+// and a provider; without both they stay off. A swap already under way still finishes or refunds, and its record stays.
+// (a test of the older lane sets globalThis.__TACIT_PAIR_SWAPS__ = 'on' before the page loads)
+export const V2 = swapSetup();
+export const PAUSED = !V2 && globalThis.__TACIT_PAIR_SWAPS__ !== 'on';
 const PAUSED_NOTE = 'New BTC ⇄ ETH swaps return with Tacit V2. A swap already under way still finishes, or refunds, as usual.';
 export function addUnits(amount, available) { const a = BigInt(amount), have = available == null ? 0n : BigInt(available); return a <= 0n || have >= a ? 0n : have > 0n ? a - have : a; }
 
@@ -109,7 +112,7 @@ export const clockText = (at, now = nowSecs()) => {
   return diff === 0 ? `${hm} today` : diff === 1 ? `${hm} tomorrow` : `${hm} on ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 };
 
-export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = null }) {
+export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = null, v2 = V2, v2Root = null }) {
   let bitcoin = null, T = null, loading = null;
   const load = () => (loading ||= (async () => {
     const m = await import(BTC_MODULE);
@@ -147,17 +150,29 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
       if (!s.unlocked) throw new Error('Sign in first.');
       const wire = await import(PAIR_WIRE);
       if (typeof wire.openPair !== 'function') throw new Error('Bitcoin and Ethereum swaps are not offered by this version of the page.');
-      return wire.openPair({ T, ux: await getUx(), priv: Uint8Array.from(T.wallet.priv), pubHex: s.key.pubHex, wallet: provider, ask: () => {} });
+      const open = async () => wire.openPair({ T, ux: await getUx(), priv: Uint8Array.from(T.wallet.priv), pubHex: s.key.pubHex, wallet: provider, ask: () => {} });
+      if (!v2) return open();
+      // over pool v2; the older pair, where it still opens, only finishes or returns the swaps it made
+      const [older, v2Wire, root, rootWire, chainRoot] = await Promise.all([
+        open().catch(() => null), import('/pool-v2/swap-wire.js'), Promise.resolve().then(() => v2Root?.(s.key)).catch(() => null),
+        import('/pool-v2/root.js'), import('/tacit-chain-root.js'),
+      ]);
+      const priv = Uint8Array.from(T.wallet.priv);
+      const pair = await v2Wire.openSwapPair({ setup: v2, root: root || rootWire.v2RootOf({ mode: s.key.mode, priv }, chainRoot.keptRoot), priv, T, older: older?.pair ?? null });
+      return { ...older, pair, address: pair.address().btc };
     },
   };
 }
 
-export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, provider = () => null, getUx = null, door = null, onState = () => {}, dir = 'b2e', now = nowSecs, recsHost = null, market = null, onRecs = () => {}, shield = null, onBal = () => {}, onOpen = () => {}, onNext = null, payout = null, onKey = () => {} }) {
-  const D = door || bitcoinDoor({ notify, wallet, provider, getUx, onChange: () => keyChanged(), busy: () => !!L.chain || !!L.adding || L.recs.some((r) => r.state === 'working') });
+export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, provider = () => null, getUx = null, door = null, onState = () => {}, dir = 'b2e', now = nowSecs, recsHost = null, market = null, onRecs = () => {}, shield = null, onBal = () => {}, onOpen = () => {}, onNext = null, payout = null, onKey = () => {}, v2Root = null }) {
+  // over pool v2 the private balance is filled and emptied on pool v2's own card: no add-ETH press and no payout from here
+  if (V2) { shield = null; payout = null; }
+  const D = door || bitcoinDoor({ notify, wallet, provider, getUx, onChange: () => keyChanged(), busy: () => !!L.chain || !!L.adding || L.recs.some((r) => r.state === 'working'), v2Root });
   const L = { dir: dir === 'e2b' ? 'e2b' : 'b2e', amt: '', q: null, qErr: '', bal: { sats: null, eth: null, ethHeld: null, pending: 0n }, pub: null, recs: [], busy: false, open: false, line: '', cls: '', unlocked: false, loaded: false, terms: null, mk: null, fits: null, chain: null, payTo: { mode: 'private', address: null }, src: 'private', srcOpen: false };
   let fundAsk = null, addAsk = null, pair = null, pairP = null, pairKey = null, gen = 0, opened = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, marketTimer = 0, recovered = false, recovering = null, lookFailed = false, reading = null, began = null;
   const chains = new Map();
-  const readMarket = market || (() => import(MARKET_MODULE).then((M) => M.readMarket().then((m) => ({ ...m, estimate: (d, a) => M.estimate(m, d, a) }))));
+  // (over pool v2 the market module's providers and estimate are the older lane's, so only the pair's own are used)
+  const readMarket = market || (V2 ? () => null : () => import(MARKET_MODULE).then((M) => M.readMarket().then((m) => ({ ...m, estimate: (d, a) => M.estimate(m, d, a) }))));
   const known = new Map();
   const $ = (id) => host.querySelector(`#${id}`);
   const dismissed = () => { try { return new Set(JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]')); } catch { return new Set(); } };
@@ -495,7 +510,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       ['Time', etaSpan(q.etaSecs), '', 'sub'],
       ...(q.split ? splitRows(q) : [['Provider', q.provider?.name || 'Provider', '', 'sub']]),
       ['Stay', 'Keep this page open until it says Done', '', 'sub'],
-      ['If it stops', L.dir === 'b2e' ? 'BTC returns after about a day' : 'ETH returns after about 4 hours', '', 'sub'],
+      ['If it stops', q.stopText || (L.dir === 'b2e' ? 'BTC returns after about a day' : 'ETH returns after about 4 hours'), '', 'sub'],
       ...(q.warnings || []).map((w) => ['Note', w, 'warn']),
     ];
     rc.hidden = false;
@@ -573,7 +588,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       const cancel = r.press && recsHost && !L.chain.cancelled && (L.chain.phase === 'paused' || (L.chain.phase === 'adding' && !L.chain.mined)) ? ' <button class="link cx" type="button" data-press-cancel>Cancel</button>' : '';
       const legs = r.batch && Array.isArray(r.batch.legs) ? `<details class="legs"><summary>${esc(r.batch.legs.length)} parts, one per provider</summary><ul>${r.batch.legs.map((l) => `<li data-leg="${esc(l.id)}" class="${esc(l.state)}"><b>${esc(l.provider || 'Provider')}</b> ${esc(`${fmt(l.pay)} ${COINS.btc.sym} → ${l.state === 'returned' || l.state === 'stopped' ? 'returned' : `${l.state === 'done' && l.got > 0n ? '' : 'about '}${fmt(l.state === 'done' && l.got > 0n ? l.got : l.get)} ${COINS.eth.sym}`}`)}<br><small>${esc([l.title, l.detail, l.state === 'working' && l.refundAt ? `If it stops, this part’s BTC returns ${untilText(l.refundAt, now())} at the latest.` : ''].filter(Boolean).join('. ').replace(/\.\./g, '.'))}</small></li>`).join('')}</ul></details>` : '';
       return `<div class="${cls}${r.press ? ' press' : ''}" data-rec="${esc(r.id)}"><span><i class="dot" aria-hidden="true"></i><b>${esc(r.title)}</b></span><span>${eta ? esc(eta) : ''}${r.state === 'working' || r.press ? cancel : ` <button class="link" type="button" data-dismiss="${esc(r.id)}" aria-label="Dismiss">×</button>`}</span>
-        ${what ? `<span class="what">${esc(what)}</span>` : ''}${steps ? `<ol class="stp${r.steps.length === 5 ? ' s5' : ''}">${steps}</ol>` : ''}${r.detail || back ? `<small>${esc([r.detail, back].filter(Boolean).join(' '))}${lockAt}</small>` : ''}${legs}${sure ? `<small class="sure">${esc(sure)}</small>` : ''}${r.stuck && r.slow ? `<small class="slow">${esc(r.slow)} <button class="link" type="button" data-check-again="${esc(r.id)}">Check again</button></small>` : ''}${stay && !r.press ? `<small class="stay${by ? ' by' : ''}">${esc(stay)}</small>` : ''}${payLine(r)}${nextSteps(r)}</div>`;
+        ${what ? `<span class="what">${esc(what)}</span>` : ''}${steps ? `<ol class="stp${r.steps.length === 5 ? ' s5' : ''}">${steps}</ol>` : ''}${r.detail || back ? `<small>${esc([r.detail, back].filter(Boolean).join(' '))}${lockAt}</small>` : ''}${legs}${sure ? `<small class="sure">${esc(sure)}</small>` : ''}${r.act ? `<small class="slow"><button class="link" type="button" data-rec-act="${esc(r.id)}">${esc(r.act)}</button></small>` : ''}${r.stuck && r.slow ? `<small class="slow">${esc(r.slow)} <button class="link" type="button" data-check-again="${esc(r.id)}">Check again</button></small>` : ''}${stay && !r.press ? `<small class="stay${by ? ' by' : ''}">${esc(stay)}</small>` : ''}${payLine(r)}${nextSteps(r)}</div>`;
     }).join('');
   }
   const doc0 = host.ownerDocument || document;
@@ -1069,6 +1084,14 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     try { const recs = await pair.checkAgain(id); if (g === gen && Array.isArray(recs)) { L.recs = recs; paintRecs(); } } catch { }
     finally { L.checking = false; if (g === gen) { paintRecs(); follow(POLL_MS); } }
   }
+  async function recAct(id, btn) {
+    if (!pair?.act || L.checking) return;
+    L.checking = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const g = gen;
+    try { const recs = await pair.act(id); if (g === gen && Array.isArray(recs)) L.recs = recs; } catch (e) { if (g === gen) say(esc(plainError(e)), 'err'); }
+    finally { L.checking = false; if (g === gen) { paintRecs(); follow(POLL_MS); } }
+  }
   function dismiss(id) { const s = dismissed(); s.add(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...s].slice(-50))); } catch { } paintRecs(); }
   const setAmt = (v) => { L.amt = v; L.sticky = false; if (L.cls === 'err' && !L.busy) say(''); onState(); requote(); };
   host.addEventListener('input', (e) => {
@@ -1102,6 +1125,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       if (wd) { try { onNext({ act: 'withdraw', id: wd.dataset.id, units: wd.dataset.units ? BigInt(wd.dataset.units) : null }); } catch { } return; }
     }
     const ca = t.closest('[data-check-again]'); if (ca) { checkAgain(ca.dataset.checkAgain, ca); return; }
+    const ra = t.closest('[data-rec-act]'); if (ra) { recAct(ra.dataset.recAct, ra); return; }
     const cp = t.closest('[data-copy]');
     if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => { cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = /^bc1|^[13]/.test(cp.dataset.copy) ? 'Copy address' : 'Copy amount'; }, 1500); }, () => {}); return; }
     if (t.closest('#a-flip')) { if (L.busy || L.chain) return; L.dir = L.dir === 'b2e' ? 'e2b' : 'b2e'; L.amt = ''; $('a-amt').value = ''; L.q = null; L.qErr = ''; seq++; L.sticky = false; say(''); onState(); paint(); if (L.dir === 'e2b') readPub(gen).then(() => { if (L.open && L.dir === 'e2b') paint(); }); return; }
@@ -1114,6 +1138,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const dm = e.target.closest('[data-dismiss]'); if (dm) { dismiss(dm.dataset.dismiss); return; }
     if (e.target.closest('[data-press-cancel]')) { cancelPress(); return; }
     const ca = e.target.closest('[data-check-again]'); if (ca) { checkAgain(ca.dataset.checkAgain, ca); return; }
+    const ra = e.target.closest('[data-rec-act]'); if (ra) { recAct(ra.dataset.recAct, ra); return; }
     const nx = e.target.closest('[data-next="send"]');
     if (nx && onNext) { try { onNext({ act: 'send', sats: BigInt(nx.dataset.sats) }); } catch { } }
     const wd = e.target.closest('[data-next="withdraw"]');

@@ -64,12 +64,13 @@
 // BLS verifier itself (the DEV previews). `onProgress` gets the garnish's progress.
 import { poolKeys, decodeAddress } from './keys.js';
 import { recoverEscrows } from './escrow-recovery.js';
+import { swapSecrets, readLocks, stateOf as escrowState, lockIdOf, claimCall, refundCall, settleCall, sendFromKey, STATE } from './escrow.js';
 import { Scanner, REORG_DEPTH } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit, forkOf } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
 import { ASSET, ETH_UNIT, R, toBytes, innerOf, leafOf, MAX_UNITS } from './model.js';
-import { keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
+import { secp, keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
 import { prf, open, MEMO_LEN } from './memo.js';
 
 // All cooperating tabs serialize just the journal compare/write. Use a constant
@@ -161,6 +162,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   if (layout !== 'dual' && layout !== 'bls') throw new Error(`pool-v2: no proof layout ${layout}`);
   if (memoRho !== 'bound' && memoRho !== 'unbound') throw new Error(`pool-v2: no memo rho rule ${memoRho}`);
   const keys = poolKeys(root, { chainId, pool }, { unboundRho: memoRho === 'unbound' });
+  const secrets = swapSecrets(root, { chainId, pool });
   // txBTC on this pool (deployments.js): the pool's asset id of it, and the time after which this wallet brings none into the pool and
   // redeems none (set ahead of a Bitcoin fork the gate program cannot read: a lock redeemed after one could not be opened)
   const btc = txbtc?.asset == null ? null : { asset: BigInt(txbtc.asset), stopAt: txbtc.stopAt == null ? null : Number(txbtc.stopAt) };
@@ -614,6 +616,19 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   // whether `inner` is one of this wallet's numbered deposits: one a scan finds, or one this browser handed out past them
   const mine = (inner) => { scanner.widen(stored()); return scanner.window.has(inner); };
 
+  // An escrow call from a swap's own gas key (`priv`), or, with none, as the bytes for the person's own account to send.
+  const escrowSend = ({ escrow, data, priv = null, rpcs = [rpc], prior = null, beforeSend = null, gasLimit }) => (priv
+    ? sendFromKey({ rpcs, priv, to: escrow, data, chainId, prior, beforeSend, ...(gasLimit ? { gasLimit } : {}) })
+    : Promise.resolve({ call: { to: escrow, data } }));
+  // the lock a call is for, checked: its id is its own terms', and the side the call pays is a numbered deposit of this wallet with no memo
+  async function paysMe(lock, side) {
+    if (!lock?.terms || lockIdOf(lock.nf0, lock.terms) !== String(lock.lockId).toLowerCase()) throw new Error('These terms are not this lock\'s. Nothing was sent.');
+    await synced();
+    const inner = side === 'claim' ? lock.terms.claimInner : lock.terms.refundInner;
+    const memo = side === 'claim' ? lock.terms.claimMemoHash : lock.terms.refundMemoHash;
+    if (!mine(inner) || BigInt(memo) !== NO_MEMO) throw new Error('This lock does not pay a note of this wallet on that side. Nothing was sent.');
+  }
+
   return {
     shieldHistory,
     address: keys.address,
@@ -799,6 +814,53 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       const sent = await spend({ asset: BigInt(btcAsset), exit: sats, recipient: adapter, to: adapter, fn: 'redeemToBitcoin', caller: adapter, exitData, maxFee, self,
         show: { lock: BigInt(nftId), redeemKey: bytesToHex(K) } });
       return { ...sent, redeemKey: K, statement };
+    },
+    /** The per-swap secrets (escrow.js swapSecrets): t, the Bitcoin keys and the gas key, each from the sign-in's root. */
+    swapSecrets: () => secrets,
+    /** Whether `inner` is one of this wallet's numbered deposits (after a sync). */
+    async ownsInner(inner) { await synced(); return mine(BigInt(inner)); },
+    /** A note of `units` of `asset` into SwapEscrow: `exitData` from exits.js (`escrowLockExit`, `ethFirstLockExit`), refunding this wallet. */
+    escrowLock({ escrow, asset, units, exitData, maxFee, self }) { return this.exitTo({ router: escrow, fn: 'lock', asset, units, exitData, maxFee, self }); },
+    /**
+     * The locks of `escrow` that pay this wallet on the claim side or the refund side, each { lockId, nf0, terms, block, side, state }.
+     * Read from the escrow's own events and the wallet's deposit numbers, so a wallet rebuilt from its key finds them all again. A lock
+     * whose refund note is not this wallet's never appears as a refund, and one that pays neither side does not appear.
+     */
+    async escrowLocks({ escrow, fromBlock = deployBlock }) {
+      await synced();
+      const out = [];
+      for (const l of await readLocks(rpc, escrow, fromBlock)) {
+        const side = mine(l.terms.claimInner) ? 'claim' : mine(l.terms.refundInner) ? 'refund' : null;
+        if (side) out.push({ ...l, side, state: await escrowState(rpc, escrow, l.lockId) });
+      }
+      return out;
+    },
+    /**
+     * Claims `lock` with `t`, which the transaction publishes. It is signed here with `priv` (a swap's gas key) and broadcast to `rpcs`;
+     * it is never given to a relayer or a provider to send, since whoever holds t before the chain does can take the Bitcoin leg. With no
+     * `priv` it returns `call` for the person's own account, which then shows on chain as the claimer. The caller checks the deadline
+     * (exits.js claimAllowed) and that the lock is final (escrow.js finalLockReasons) before the first send.
+     */
+    async escrowClaim({ escrow, lock, t, priv = null, rpcs, prior, beforeSend, gasLimit }) {
+      await paysMe(lock, 'claim');
+      const T = secp.ProjectivePoint.BASE.multiply(BigInt(t)).toAffine();
+      if (T.x !== lock.terms.adaptorX || Number(T.y & 1n) !== lock.terms.adaptorOdd) throw new Error('This secret does not open this lock. Nothing was sent.');
+      const s = await escrowState(rpc, escrow, lock.lockId);
+      if (s !== STATE.Locked) throw new Error('This lock is not open. Nothing was sent.');
+      return escrowSend({ escrow, data: claimCall(lock.nf0, lock.terms, t), priv, rpcs, prior, beforeSend, gasLimit });
+    },
+    /** Refunds `lock` to this wallet's note, after its deadline (the contract refuses before). Publishes nothing secret. */
+    async escrowRefund({ escrow, lock, priv = null, rpcs, prior, gasLimit }) {
+      await paysMe(lock, 'refund');
+      if ((await escrowState(rpc, escrow, lock.lockId)) !== STATE.Locked) throw new Error('This lock is not open. Nothing was sent.');
+      return escrowSend({ escrow, data: refundCall(lock.nf0, lock.terms), priv, rpcs, prior, gasLimit });
+    },
+    /** Shields funds the escrow still owes this wallet (a claim or refund whose shield failed): `settle` with the empty memo. */
+    async escrowSettle({ escrow, lock, priv = null, rpcs, prior, gasLimit }) {
+      const s = await escrowState(rpc, escrow, lock.lockId);
+      if (s !== STATE.ClaimOwed && s !== STATE.RefundOwed) throw new Error('Nothing is owed on this lock.');
+      await paysMe(lock, s === STATE.ClaimOwed ? 'claim' : 'refund');
+      return escrowSend({ escrow, data: settleCall(lock.nf0, lock.terms), priv, rpcs, prior, gasLimit });
     },
     /**
      * A spend whose payout goes to a router or the escrow (named as recipient and caller) with that kind's exitData. A cross-out and a

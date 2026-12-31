@@ -1866,7 +1866,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       let fullRefund = false;
       check.disabled = true; result.textContent = 'Checking…';
       try {
-        const { walletRpcFetch } = await import('/private-route.js?cb=015c5669');
+        const { walletRpcFetch } = await import('/private-route.js?cb=7506dcc8');
         if (ticket !== selection) return;
         const sealed = walletRpcFetch(1, { sensitive: () => true, fetchImpl: () => Promise.reject(Error('private route unavailable')) });
         const status = await checkShopReceipt(current, async (method, params) => {
