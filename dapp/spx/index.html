@@ -42,7 +42,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=9df4dcb2">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=fe2ee8a0">
+<link rel="modulepreload" href="/front/main.js?cb=14afc526">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1246,6 +1246,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   /* a coin, and the whole of its cell the link its name holds */
   & .vb-l li { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 136px; max-width: 100%; aspect-ratio: 1; margin-left: -7px; }
+  & .vb-a { display: block; width: 122px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: 16px; image-rendering: pixelated; }
   & .vb h3 { margin: 14px 0 0; font: 400 25px/1.12 var(--serif); letter-spacing: -.02em; }
   & .vb-l a { color: inherit; text-decoration: none; } & .vb-l a::after { content: ''; position: absolute; inset: -8px; border-radius: 12px; }
   & .vb-l a:focus-visible { outline: none; } & .vb-l a:focus-visible::after { outline: 2px solid var(--orange); }
@@ -1264,7 +1265,8 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   @media (max-width: 820px) {
     & .lv { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 56px; } & .lv .pxs { justify-content: flex-start; } & .lv .proof { gap: 20px 40px; } & .lv .proof b { font-size: 48px; }
     & .as { padding-top: 64px; } & .vb { gap: 26px; padding: 36px 0 40px; } & .ld-end { padding-top: 72px; }
-    & .vb-l { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 16px; } & .as-c { width: 116px; margin-left: -6px; } & .vb h3 { margin-top: 10px; font-size: 23px; }
+    & .vb-l { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 16px; } & .as-c { width: 116px; margin-left: -6px; } & .vb-a { width: 104px; }
+    & .vb-v .vb-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } & .vb-v .vb-a { width: 100%; } & .vb h3 { margin-top: 10px; font-size: 23px; }
     & .vb-t { grid-template-columns: minmax(0, 1fr); } & .vb-c .as-c { width: 148px; margin-left: -8px; }
   }
 }
@@ -3400,6 +3402,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="vb-t"><a class="vb-c" href="/trade/tac/?src=lander" title="TAC’s price and chart"><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas></a>
         <div class="vb-r"><div class="fms" id="fms" role="group" aria-label="What TAC pays now"></div><p><span>Supply</span><b>21 million, fixed for good</b></p></div></div>
     </section>
+    <section class="vb vb-v" aria-labelledby="vb-vaults">
+      <header><h2 id="vb-vaults">NFT vaults</h2><p>Buy any one inside, or sell yours in seconds</p><a class="ld-to" href="/shop/#vaults">Open the vaults <span aria-hidden="true">→</span></a></header>
+      <ul class="vb-l">
+        <li><img class="vb-a" src="/lander/vault-habit.svg" alt="" width="136" height="136" loading="lazy" decoding="async"><h3><a href="/shop/#habit/vault">Bad Habits</a></h3><p class="vb-f" data-vv="habit">Nuns, one price each</p></li>
+        <li><img class="vb-a" src="/lander/vault-zombi.svg" alt="" width="136" height="136" loading="lazy" decoding="async"><h3><a href="/shop/#zombi/vault">Zombis</a></h3><p class="vb-f" data-vv="zombi">One price each</p></li>
+        <li><img class="vb-a" src="/lander/vault-zorgz.svg" alt="" width="136" height="136" loading="lazy" decoding="async"><h3><a href="/shop/#zorgz/vault">zOrgz</a></h3><p class="vb-f" data-vv="zorgz">One price each</p></li>
+      </ul>
+    </section>
     <section class="vb" aria-labelledby="vb-more">
       <header><h2 id="vb-more">And more</h2><p>From the same wallet</p></header>
       <ul class="vb-l vb-m">
@@ -3648,7 +3658,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=9df4dcb2"></script>
-<script type="module" src="/front/main.js?cb=fe2ee8a0"></script>
+<script type="module" src="/front/main.js?cb=14afc526"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>

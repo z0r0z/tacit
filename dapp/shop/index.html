@@ -19,7 +19,7 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script src="/shop/early.js?cb=9613b177"></script>
+<script src="/shop/early.js?cb=c18eaa04"></script>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- the shelf and its figures, asked for while the page's code is still arriving: the very addresses shop/cards-app.js (fastShelf, readSales) and shop/market.js (readMarket) read -->
@@ -28,7 +28,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=a6a309ae">
+<link rel="modulepreload" href="/shop/app.js?cb=c399a968">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -46,7 +46,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=acece786">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=f0ba8f15">
 <link rel="modulepreload" href="/shop/cards.js?cb=47d18e85">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=bf57ff74">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -131,6 +131,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .hero h1 em { font-style: italic; }
 .hero .sub { margin: 8px 0 0; max-width: 78ch; color: var(--mute); font: 400 14px/1.5 var(--sans); letter-spacing: 0; }
 /* a phone opens on the shelf: the header already says where this is */
+/* on a phone a vault needs no way to the address shop: it is a press further, on every other view */
+@media (max-width: 720px) { html[data-shop="vault"] .hero:has([data-tab="cards"][aria-selected="true"]) #tabs { display: none; } }
 @media (max-width: 720px) { .hero { padding: 8px 0 4px; } .hero-t { display: block; } .hero h1, .hero:has([data-tab="cards"][aria-selected="true"]) .sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .hero .tabs { display: grid; } .hero .tabs .tab { min-height: 40px; } }
 
 /* the page */
@@ -496,6 +498,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 @media (hover: hover) { .vt-steps button:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } }
 .vt-w { display: grid; gap: 1px; min-width: 0; } .vt-w > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vt-steps b { font-weight: 600; font-size: 14px; color: var(--ink); } .vt-steps em { font-weight: 500; color: var(--ink); } .vt-steps .vt-wait { display: inline-block; width: 74px; border-radius: 5px; background: var(--skel); }
 .vt-p { flex: none; display: flex; align-items: center; } .vt-p i, .vt-p .tk { flex: none; display: block; width: 26px; height: 26px; margin: 0; } .vt-p i { overflow: hidden; border-radius: 7px; } .vt-p .tok, .vt-p .tk { border-radius: 50%; } .vt-p > :last-child { margin-left: -9px; box-shadow: 0 0 0 2px var(--paper); } .vt-steps [aria-current="true"] .vt-p > :last-child { box-shadow: 0 0 0 2px var(--card); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
+.vt-p i.vt-pc { display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: var(--card); font: 600 14px/1 var(--sans); }
 .vt-p .ar { display: none; flex: none; width: 15px; height: 15px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .vt-goal { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); font-size: 13px; line-height: 1.4; color: var(--mute); } .vt-goal > .tk { flex: none; width: 32px; height: 32px; margin: 0; } .vt-goal > div { flex: 1; display: grid; gap: 6px; min-width: 0; } .vt-goal p { display: flex; justify-content: space-between; gap: 12px; margin: 0; } .vt-goal b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .vt-bar { display: block; min-width: 0; height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 11%, transparent); } .vt-bar i { display: block; width: 0; min-width: 5px; height: 100%; border-radius: inherit; background: var(--orange); transition: width .5s ease; }
@@ -1164,13 +1167,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=a6a309ae"></script>
+<script type="module" src="/shop/app.js?cb=c399a968"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/book.js?cb=e29c70c0">
-<link rel="modulepreload" href="/shop/vault.js?cb=ec56a293">
+<link rel="modulepreload" href="/shop/vault.js?cb=81df4110">
 <link rel="modulepreload" href="/shop/vault-core.js?cb=19adf66c">
 </template>
 <!-- warm:end -->

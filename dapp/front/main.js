@@ -8901,6 +8901,24 @@ function fmsPaint() {
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   el.classList.toggle('on', rows.length > 0);
 }
+// The NFT vaults' band (index.html #vb-vaults): what one costs there now, from the API's reading of the vaults (worker/src/shop-vault-state.js), asked for only as the band nears the screen.
+// Until that answers, and if it does not, or is old, each says in words what it is.
+function vaultBand() {
+  const band = $('#vb-vaults')?.closest('section');
+  if (!band || !('IntersectionObserver' in window)) return;
+  const io = new IntersectionObserver(async (es) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    try {
+      const [VC, j] = await Promise.all([import('/shop/vault-core.js?cb=19adf66c'), fetch(`${API}/shop/vaults`, { signal: within(8e3) }).then((r) => r.json())]);
+      if (!j.ok || !(j.age < 180e3)) return;
+      const got = await VC.readVaults(VC.answersOf(j.reads));
+      for (const e of $$('[data-vv]', band)) { const v = got[e.dataset.vv]; if (v?.buy != null) mount(e, html`<b class="num">${VC.sayPrice(v.buy)} TAC</b> each<br>${v.held} inside`); }
+    } catch {}
+  }, { rootMargin: '600px' });
+  io.observe(band);
+}
+vaultBand();
 const CHY = { key: 'tacit-chain-yield-v1', ttl: 6 * 3600e3, day: 7200, pages: 12, unit: 100000000n, p: null };
 function chainYieldOf(hist, headEth) {
   if (!hist.length || !(headEth > 0)) return null;
