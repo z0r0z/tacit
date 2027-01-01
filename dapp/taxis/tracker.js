@@ -26,9 +26,11 @@ export function fmtEth(wei, dp = 4, mode = 'floor') {
   return `${group((q / base).toString())}.${(q % base).toString().padStart(dp, '0')}`;
 }
 
+const route = () => import('/private-route.js?cb=015c5669');
+
 // the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the reader)
 export async function makeRpc(urls = RPC_URLS) {
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=015c5669'), import('/json-rpc.js?cb=e832415e')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([route(), import('/json-rpc.js?cb=e832415e')]);
   return jsonRpc(urls, walletRpcFetch(1));
 }
 
@@ -50,4 +52,16 @@ export async function readPool(rpc, address, now = () => Date.now()) {
   const head = ok(out[2]) || {}, fin = ok(out[3]) || {};
   const num = (x) => (typeof x === 'string' && /^0x[0-9a-f]+$/i.test(x) ? Number(BigInt(x)) : null);
   return { latest, finalized, block: num(head.number), time: num(head.timestamp), finalBlock: num(fin.number), at: now() };
+}
+
+// Bitcoin, by the same route: an explorer path about one of the page's own public transactions, sealed to the site's API and carried by a forwarder. A read the route cannot
+// carry fails; it is never sent straight to an explorer. -> (path) => the parsed answer
+export async function makeBtc() {
+  const { esploraFetch, ROUTE } = await route();
+  const send = esploraFetch();
+  return async (path) => {
+    const r = await send(`${ROUTE.api.url}/chain/main${path}`, { signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) throw new Error(`explorer ${r.status}`);
+    return r.json();
+  };
 }
