@@ -225,7 +225,22 @@ try {
   const t = await card(page);
   ok(!/429|answered|Try again/.test(t) && /^(Swap|Buy|Sell)\b/.test(await goText(page)) && !(await page.$eval('#go', (e) => e.disabled)), `after 75 s of refusals the quote and its button stand (${await goText(page)})`);
   ok(out0 && (await page.$eval('#out', (e) => e.textContent)) === out0, 'and the figure is the one that was read');
+
+  console.log('a press while no node answers');
+  const plain = (x) => /could not be (?:read|checked) just now, so nothing was sent\. Try again in a moment\./.test(x) && !/429|answered|abort|fetch/i.test(x), calm = a.sent.length;
+  const lost1 = await press(page);
+  ok(plain(lost1) && a.sent.length === calm, `ETH to DAI: said in plain words, and the wallet was not asked (${lost1})`);
   nodeDown = false;
+  await open(page, '/swap/?from=TAC&to=USDC&amt=100');
+  await connectAndQuote(page);
+  const usdc0 = await balanceOf(USDC, me);
+  nodeDown = true;
+  const lost2 = await press(page);
+  ok(plain(lost2) && a.sent.length === calm, `TAC to USDC: the same (${lost2})`);
+  nodeDown = false;
+  await until(page, 'the button is back', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+  const back = await press(page), usdc = (await balanceOf(USDC, me)) - usdc0;
+  ok(/Done/.test(back) && usdc > 0n, `and pressed again with the nodes back, 100 TAC paid ${Number(usdc) / 1e6} USDC (${back.slice(0, 80)})`);
 
   console.log('a long figure fits, a zero is not shown');
   await open(page, '/swap/?from=ETH&to=TAC&amt=12');
