@@ -11,7 +11,7 @@
 //
 // Env:
 //   BTC_RPC_URL       bitcoind JSON-RPC; BTC_RPC_USER / BTC_RPC_PASS, or credentials in the URL
-//   SP_DB             SQLite file (default /data/index.db)
+//   SP_DB             SQLite file (default /data/index-v2.db)
 //   START_HEIGHT      first height indexed on an empty database (default tip - 1000)
 //   MIN_SATS          transactions with no taproot output of at least this are left out (default 547: 546 and under is the dust that carries inscriptions and tokens)
 //   REORG_DEPTH       deepest rollback attempted before halting (default 100)
@@ -22,8 +22,8 @@
 // HTTP (GET, CORS *):
 //   /health                  { ok, network, height, source }
 //   /sp/tip                  { network, height, hash, startHeight }
-//   /sp/tweaks/:height       { height, hash, time, tweaks: [{ txid, tweak, outputs: [{ vout, xonly, value }] }] }
-//   /sp/tweaks?from=&to=     { tip, blocks: [ ...as above ] }, at most 100 blocks
+//   /sp/tweaks?from=&to=     { tip, blocks: [{ height, hash, time, tweaks: [{ txid, tweak, outputs: [{ vout, xonly, value }] }] }] }, at most 100 blocks;
+//                            a transaction whose taproot outputs have all been spent is left out
 
 import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
@@ -63,6 +63,13 @@ export function computeBlockTweaks(txs, minSats = MIN_SATS) {
     const e = tweakEntryForTx(tx, minSats);
     if (e) out.push(e);
   }
+  return out;
+}
+
+// The taproot outputs a block spends, as txid:vout.
+export function blockSpends(txs) {
+  const out = [];
+  for (const tx of txs) for (const v of tx.vin || []) if (/^5120[0-9a-f]{64}$/.test(v.prevout?.scriptpubkey || '')) out.push(`${v.txid}:${v.vout}`);
   return out;
 }
 
@@ -117,13 +124,18 @@ export function makeRpcSource({ url, user, pass, fetchImpl = fetch } = {}) {
 // ---------------------------------------------------------------- store
 
 // Database: node:sqlite's DatabaseSync, or anything with its exec and prepare (a test passes better-sqlite3).
-export function openStore(file, Database) {
+// What is served is a block's tweaks less the transactions whose taproot outputs (of minSats or more) have all been spent since: most are within days, and a wallet has
+// nothing to gain from finding them. `live` holds that text, made when it is first asked for and dropped when a later block spends from it.
+export function openStore(file, Database, { minSats = MIN_SATS } = {}) {
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
   const db = new Database(file);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec(`
     CREATE TABLE IF NOT EXISTS blocks (
-      height INTEGER PRIMARY KEY, hash TEXT NOT NULL, prev TEXT, time INTEGER, tweaks TEXT NOT NULL);
+      height INTEGER PRIMARY KEY, hash TEXT NOT NULL, prev TEXT, time INTEGER, tweaks TEXT NOT NULL, live TEXT);
+    CREATE TABLE IF NOT EXISTS outs (op TEXT PRIMARY KEY, height INTEGER NOT NULL, spent INTEGER) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS outs_height ON outs (height);
+    CREATE INDEX IF NOT EXISTS outs_spent ON outs (spent) WHERE spent IS NOT NULL;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
   const q = {
@@ -132,8 +144,25 @@ export function openStore(file, Database) {
     range: db.prepare('SELECT * FROM blocks WHERE height BETWEEN ? AND ? ORDER BY height'),
     put: db.prepare('INSERT OR REPLACE INTO blocks (height, hash, prev, time, tweaks) VALUES (?, ?, ?, ?, ?)'),
     del: db.prepare('DELETE FROM blocks WHERE height >= ?'),
+    addOut: db.prepare('INSERT OR REPLACE INTO outs (op, height, spent) VALUES (?, ?, NULL)'),
+    outAt: db.prepare('SELECT height FROM outs WHERE op = ?'),
+    spend: db.prepare('UPDATE outs SET spent = ? WHERE op = ?'),
+    spentIn: db.prepare('SELECT op FROM outs WHERE height = ? AND spent IS NOT NULL'),
+    stale: db.prepare('UPDATE blocks SET live = NULL WHERE height = ?'),
+    setLive: db.prepare('UPDATE blocks SET live = ? WHERE height = ?'),
+    unspendStale: db.prepare('UPDATE blocks SET live = NULL WHERE height IN (SELECT DISTINCT height FROM outs WHERE spent >= ?)'),
+    unspend: db.prepare('UPDATE outs SET spent = NULL WHERE spent >= ?'),
+    delOuts: db.prepare('DELETE FROM outs WHERE height >= ?'),
     getMeta: db.prepare('SELECT v FROM meta WHERE k = ?'),
     setMeta: db.prepare('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)'),
+  };
+  const all = (fn) => { db.exec('BEGIN'); try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  const live = (r) => {
+    if (r.live != null) return r.live;
+    const spent = new Set(q.spentIn.all(r.height).map((o) => o.op));
+    const text = JSON.stringify(JSON.parse(r.tweaks).filter((e) => e.outputs.some((o) => o.value >= minSats && !spent.has(`${e.txid}:${o.vout}`))));
+    q.setLive.run(text, r.height);
+    return text;
   };
   const row = (r) => r && { height: r.height, hash: r.hash, time: r.time, tweaks: JSON.parse(r.tweaks) };
   return {
@@ -141,10 +170,16 @@ export function openStore(file, Database) {
     top: () => q.top.get() || null,
     get: (h) => row(q.get.get(h)),
     range: (a, b) => q.range.all(a, b).map(row),
-    // as JSON text, straight from the stored column
-    rangeJson: (a, b) => `[${q.range.all(a, b).map((r) => `{"height":${r.height},"hash":${JSON.stringify(r.hash)},"time":${r.time ?? null},"tweaks":${r.tweaks}}`).join(',')}]`,
-    put: (b) => q.put.run(b.height, b.hash, b.prev, b.time, JSON.stringify(b.tweaks)),
-    rollbackFrom: (h) => q.del.run(h),
+    // as JSON text, straight from the stored column, without what has been spent
+    rangeJson: (a, b) => `[${q.range.all(a, b).map((r) => `{"height":${r.height},"hash":${JSON.stringify(r.hash)},"time":${r.time ?? null},"tweaks":${live(r)}}`).join(',')}]`,
+    put: (b) => all(() => {
+      q.put.run(b.height, b.hash, b.prev, b.time, JSON.stringify(b.tweaks));
+      for (const e of b.tweaks) for (const o of e.outputs) q.addOut.run(`${e.txid}:${o.vout}`, b.height);
+      const touched = new Set();
+      for (const op of b.spends || []) { const at = q.outAt.get(op); if (at) { q.spend.run(b.height, op); touched.add(at.height); } }
+      for (const at of touched) q.stale.run(at);
+    }),
+    rollbackFrom: (h) => all(() => { q.unspendStale.run(h); q.unspend.run(h); q.delOuts.run(h); q.del.run(h); }),
     meta: (k) => q.getMeta.get(k)?.v ?? null,
     setMeta: (k, v) => q.setMeta.run(k, String(v)),
   };
@@ -186,7 +221,7 @@ export function createIndexer({ source, store, startHeight = null, reorgDepth = 
   function commit(h, b) {
     const below = store.get(h - 1);
     if (below && b.prev !== below.hash) return false;
-    store.put({ height: h, hash: b.hash, prev: b.prev, time: b.time, tweaks: b.tweaks || computeBlockTweaks(b.txs, minSats) });
+    store.put({ height: h, hash: b.hash, prev: b.prev, time: b.time, tweaks: b.tweaks || computeBlockTweaks(b.txs, minSats), spends: b.spends || blockSpends(b.txs) });
     return true;
   }
   // Blocks are fetched `prefetch` ahead in parallel and committed strictly in height order.
@@ -230,7 +265,7 @@ export function createHandler({ store }) {
       res.writeHead(code, {
         'Content-Type': 'application/json',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': code === 200 && body && body.height != null && req.url.startsWith('/sp/tweaks/') ? 'public, max-age=60' : 'no-store',
+        'Cache-Control': 'no-store',
       });
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     };
@@ -244,11 +279,6 @@ export function createHandler({ store }) {
     const p = url.pathname.replace(/\/+$/, '') || '/';
     if (p === '/health' || p === '/') { const t = tipInfo(); return send(200, { ok: t.height !== null, height: t.height, startHeight: t.startHeight }); }
     if (p === '/sp/tip') return send(200, tipInfo());
-    let m;
-    if ((m = p.match(/^\/sp\/tweaks\/(\d{1,9})$/))) {
-      const b = store.get(Number(m[1]));
-      return b ? send(200, b) : send(404, { error: 'height not indexed', tip: tipInfo().height });
-    }
     if (p === '/sp/tweaks') {
       const from = Number(url.searchParams.get('from'));
       const to = Number(url.searchParams.get('to'));
@@ -269,7 +299,7 @@ export function configFromEnv(env = process.env) {
     rpcUrl: env.BTC_RPC_URL,
     rpcUser: env.BTC_RPC_USER || null,
     rpcPass: env.BTC_RPC_PASS || null,
-    db: env.SP_DB || '/data/index.db',
+    db: env.SP_DB || '/data/index-v2.db',
     startHeight: int(env.START_HEIGHT),
     minSats: int(env.MIN_SATS) ?? MIN_SATS,
     reorgDepth: int(env.REORG_DEPTH) ?? 100,
@@ -295,7 +325,7 @@ function threaded(source, cfg) {
 function thread(cfg) {
   const source = makeRpcSource({ url: cfg.rpcUrl, user: cfg.rpcUser, pass: cfg.rpcPass });
   parentPort.on('message', async ({ id, hash }) => {
-    try { const { txs, ...b } = await source.block(hash); parentPort.postMessage({ id, block: { ...b, tweaks: computeBlockTweaks(txs, cfg.minSats) } }); }
+    try { const { txs, ...b } = await source.block(hash); parentPort.postMessage({ id, block: { ...b, tweaks: computeBlockTweaks(txs, cfg.minSats), spends: blockSpends(txs) } }); }
     catch (e) { parentPort.postMessage({ id, error: e.message }); }
   });
 }
@@ -304,7 +334,7 @@ async function main() {
   const cfg = configFromEnv();
   const { DatabaseSync } = await import('node:sqlite');
   const source = threaded(makeRpcSource({ url: cfg.rpcUrl, user: cfg.rpcUser, pass: cfg.rpcPass }), cfg);
-  const store = openStore(cfg.db, DatabaseSync);
+  const store = openStore(cfg.db, DatabaseSync, { minSats: cfg.minSats });
   const ix = createIndexer({ source, store, startHeight: cfg.startHeight, reorgDepth: cfg.reorgDepth, prefetch: cfg.prefetch, minSats: cfg.minSats });
   createServer(createHandler({ store })).listen(cfg.port, () => log(`mainnet, listening on ${cfg.port}`));
   for (;;) {

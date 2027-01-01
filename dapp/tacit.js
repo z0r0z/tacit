@@ -4699,7 +4699,7 @@ async function discoverSilentPaymentFromTxid(txidHex) {
 
 const SP_INDEX_URLS = { mainnet: 'https://node.tacit.finance' };   // our own node's tweak index (own-nodes/sp-index): the same bytes for everyone, so the read names nothing of this wallet
 const SP_INDEX_DEFAULT_DEPTH = { mainnet: 1008 };                    // a first scan covers about a week; a payment from further back is found from its link or transaction id
-const SP_INDEX_RANGE_MAX = 25;
+const SP_INDEX_RANGE_MAX = 50;
 
 // How far this wallet has scanned, with that block's hash: a resume that finds another block there goes back a few.
 function _spScanProgressKey() {
@@ -4711,10 +4711,9 @@ function spIndexLastScanned() {
   if (!k) return null;
   try { const n = Number(localStorage.getItem(k)); return Number.isInteger(n) && n > 0 ? n : null; } catch { return null; }
 }
-function _spSetLastScanned(h, hash) {
-  const k = _spScanProgressKey();
+function _spSetLastScanned(k, h, hash) {
   if (!k) return;
-  try { if (h >= (spIndexLastScanned() || 0)) { localStorage.setItem(k, String(h)); localStorage.setItem(`${k}:hash`, String(hash || '')); } } catch {}
+  try { if (h >= (Number(localStorage.getItem(k)) || 0)) { localStorage.setItem(k, String(h)); localStorage.setItem(`${k}:hash`, String(hash || '')); } } catch {}
 }
 function _spLastScannedHash() {
   try { return localStorage.getItem(`${_spScanProgressKey()}:hash`) || null; } catch { return null; }
@@ -4803,15 +4802,18 @@ function makeSpScreener(keySets) {
   };
 }
 
-// A scan takes minutes, so it holds the wallet only for the moments it reads the keys and writes what it found: `turn` runs such a step (the page passes its
-// one-at-a-time withKey, which also refuses once the wallet has changed), and everything between them leaves sends and balance reads free.
-async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], fromHeight, toHeight, onProgress, signal, turn = async (fn) => fn() } = {}) {
+// What a scan needs of the wallet: its keys, and where its last scan got to.
+async function spScanKeys() {
+  await ensurePrivkey();
+  return { keySets: SP_KEY_VERSIONS.map((v) => deriveWalletSilentPaymentKeys(wallet.priv, v)), place: _spScanProgressKey(), last: spIndexLastScanned(), lastHash: _spLastScannedHash() };
+}
+
+// A scan takes a while, so it does not hold the wallet: the page reads spScanKeys in a turn of its own and passes them, and `turn` runs the one other step that needs the
+// wallet, writing down a payment that was found (the page's one-at-a-time withKey, which refuses once the wallet has changed).
+async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], fromHeight, toHeight, onProgress, signal, keys = null, turn = async (fn) => fn() } = {}) {
   if (!baseUrl) throw new Error(`no silent-payment index configured for ${NET.name}`);
   const base = String(baseUrl).replace(/\/+$/, '');
-  const { keySets, last, lastHash } = await turn(async () => {
-    await ensurePrivkey();
-    return { keySets: SP_KEY_VERSIONS.map((v) => deriveWalletSilentPaymentKeys(wallet.priv, v)), last: spIndexLastScanned(), lastHash: _spLastScannedHash() };
-  });
+  const { keySets, place, last, lastHash } = keys || await spScanKeys();
   const tip = await _spIndexGet(base, '/sp/tip', signal);
   if (!Number.isInteger(tip?.height)) throw new Error('silent-payment index: bad /sp/tip');
   const floor = Number.isInteger(tip.startHeight) ? tip.startHeight : 0;
@@ -4827,11 +4829,14 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
   const result = { from, to, blocks: 0, txs: 0, found: [] };
   if (from > to) return result;
   const screener = makeSpScreener(keySets);
+  const read = (lo) => { const p = _spIndexGet(base, `/sp/tweaks?from=${lo}&to=${Math.min(to, lo + SP_INDEX_RANGE_MAX - 1)}`, signal); p.catch(() => {}); return p; };
+  let ahead = read(from);                                             // the next page is on its way while this one is looked through
   try {
     for (let lo = from; lo <= to; lo += SP_INDEX_RANGE_MAX) {
       if (signal?.aborted) break;
       const hi = Math.min(to, lo + SP_INDEX_RANGE_MAX - 1);
-      const page = await _spIndexGet(base, `/sp/tweaks?from=${lo}&to=${hi}`, signal);
+      const page = await ahead;
+      if (hi < to) ahead = read(hi + 1);
       const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
       // only an unbroken run from lo counts as covered
       let n = 0;
@@ -4841,7 +4846,7 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
       const hits = await screener.screen(entries.map((x) => x.entry));
       if (signal?.aborted) break;                                     // not counted as covered
       const top = blocks[n - 1];
-      await turn(() => {
+      if (hits.length) await turn(() => {
         for (const i of hits) {
           const { entry, b } = entries[i];
           let matched;
@@ -4855,8 +4860,8 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
             if (!known) result.found.push({ txid: entry.txid, vout: m.voutIndex, sats: m.sats, height: b.height, keyVersion: m.keyVersion });
           }
         }
-        if (top) _spSetLastScanned(top.height, top.hash);
       });
+      if (top) _spSetLastScanned(place, top.height, top.hash);
       result.txs += entries.length;
       result.blocks += n;
       const covered = top ? top.height : lo - 1;
@@ -63608,7 +63613,7 @@ export {
   loadSpCredits, getSpCredit, removeSpCredit, recordSpCredit, markSpCreditSpending, loadUnspentSpCredits,
   SP_KEY_VERSION, SP_KEY_VERSIONS, deriveWalletSilentPaymentKeys, spCreditSpendingKey,
   receiverScanOutputsWithTweak, bip352PublicTweakPoint, bip352PublicTweakFromEsploraTx,
-  SP_INDEX_URLS, scanSilentPaymentsViaIndex, spMatchIndexedTx, spIndexLastScanned,
+  SP_INDEX_URLS, scanSilentPaymentsViaIndex, spScanKeys, spMatchIndexedTx, spIndexLastScanned,
   encodeEnvelopeScript, decodeEnvelopeScript,
   encodeCEtchPayload, decodeCEtchPayload,
   encodeCXferPayload, decodeCXferPayload,

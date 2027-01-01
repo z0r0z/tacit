@@ -1896,12 +1896,12 @@ function scanSilent() {
   SPSCAN.stop?.abort();                                             // another wallet's
   const stop = new AbortController(), mine = () => SPSCAN.stop === stop;
   const tell = (m) => { if (mine()) { SPSCAN.msg = m; paintSpScan(); } };
-  Object.assign(SPSCAN, { pub, stop, msg: 'Looking for silent payments…' });
+  Object.assign(SPSCAN, { pub, stop, msg: html`Looking for silent payments… <button class="link" type="button" data-sp-stop>Stop</button>` });
   const STOPPED = 'Stopped looking for silent payments. The next scan carries on from here.';
   let found = [];
-  const p = withKey((t) => t, pub).then((t) => t.scanSilentPaymentsViaIndex({
-    signal: stop.signal, turn: (fn) => withKey(fn, pub),
-    onProgress: (x) => tell(html`Looking for silent payments<span aria-hidden="true" data-tick>: ${x.blocks.toLocaleString('en-US')} of ${(x.to - x.from + 1).toLocaleString('en-US')} blocks</span>… <button class="link" type="button" data-sp-stop>Stop</button>`),
+  const p = withKey(async (t) => ({ t, keys: await t.spScanKeys() }), pub).then(({ t, keys }) => t.scanSilentPaymentsViaIndex({
+    signal: stop.signal, keys, turn: (fn) => withKey(fn, pub),
+    onProgress: (x) => S.key?.pubHex !== pub ? stop.abort() : tell(html`Looking for silent payments<span aria-hidden="true" data-tick>: ${x.blocks.toLocaleString('en-US')} of ${(x.to - x.from + 1).toLocaleString('en-US')} blocks</span>… <button class="link" type="button" data-sp-stop>Stop</button>`),
   })).then(async (r) => {
     found = r.found;
     const sats = found.reduce((a, x) => a + BigInt(x.sats || 0), 0n);

@@ -124,13 +124,13 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 {
   const tip = await (await fetch(`${base}/sp/tip`)).json();
   check('/sp/tip reports the indexed top and start', tip.height === 101 && tip.hash === chain.blocks.get(101).hash && tip.startHeight === 99 && tip.network === 'mainnet');
-  const r = await fetch(`${base}/sp/tweaks/100`);
-  const j = await r.json();
-  check('/sp/tweaks/:height serves the block', j.height === 100 && j.hash === chain.blocks.get(100).hash && j.tweaks.length === b100.tweaks.length);
+  const r = await fetch(`${base}/sp/tweaks?from=100&to=100`);
+  const [j] = (await r.json()).blocks;
+  check('/sp/tweaks serves the block', j.height === 100 && j.hash === chain.blocks.get(100).hash && j.tweaks.length === b100.tweaks.length);
   check('CORS * on GET', r.headers.get('access-control-allow-origin') === '*');
-  const pre = await fetch(`${base}/sp/tweaks/100`, { method: 'OPTIONS' });
+  const pre = await fetch(`${base}/sp/tweaks?from=100&to=100`, { method: 'OPTIONS' });
   check('OPTIONS preflight allowed', pre.status === 204 && pre.headers.get('access-control-allow-origin') === '*');
-  check('unindexed height is 404', (await fetch(`${base}/sp/tweaks/5000`)).status === 404);
+  check('unindexed heights are left out', (await (await fetch(`${base}/sp/tweaks?from=5000&to=5000`)).json()).blocks.length === 0);
   const rng = await (await fetch(`${base}/sp/tweaks?from=99&to=101`)).json();
   check('range returns contiguous blocks', rng.blocks.map((b) => b.height).join() === '99,100,101' && rng.tip === 101);
   check('oversized range refused', (await fetch(`${base}/sp/tweaks?from=0&to=500`)).status === 400);
@@ -154,6 +154,23 @@ console.log('\nReorg:');
   src.blockHash = real;
   check('a node that is restarting drops nothing and does not halt', !!down && !ix.halted() && store.top().height === 102);
   check('indexing continued past the fork', store.get(102)?.hash === chain.blocks.get(102).hash);
+}
+
+// ---------------------------------------------------------------- spent outputs
+console.log('\nSpent outputs:');
+{
+  const c2 = makeChain(), st = IX.openStore(':memory:', Database), i2 = IX.createIndexer({ source: c2.source, store: st, startHeight: 1 });
+  const src = cases.find((c) => c.r.expected.tweak && c.r.given.outputs.length === 2), two = src.tx;
+  const spend = (txid, vouts) => ({ txid: fakeTxid(`spend${vouts}`), vin: vouts.map((v) => ({ txid, vout: v, scriptsig: '', witness: ['00'], prevout: { scriptpubkey: two.vout[v].scriptpubkey } })), vout: [{ scriptpubkey: '0014' + '00'.repeat(20), value: 1 }] });
+  const served = () => JSON.parse(st.rangeJson(1, 1))[0].tweaks.length;
+  c2.add(1, [coinbase(1), two]); await i2.step();
+  check('served while unspent', served() === 1);
+  c2.add(2, [coinbase(2), spend(two.txid, [1])]); await i2.step();
+  check('still served with one of two outputs left', served() === 1 && JSON.parse(st.rangeJson(1, 1))[0].tweaks[0].outputs.length === 2);
+  c2.add(3, [coinbase(3), spend(two.txid, [2])]); await i2.step();
+  check('left out once all are spent', served() === 0);
+  c2.add(3, [coinbase(3)], 'b'); c2.add(4, [coinbase(4)], 'b'); await i2.step();
+  check('served again when the spend is reorganised away', served() === 1);
 }
 
 // ---------------------------------------------------------------- bitcoind adapter
@@ -237,9 +254,8 @@ console.log('\nWallet scan through the index (both key versions):');
   const re = await T.scanSilentPaymentsViaIndex({ baseUrl: base, turn: async (fn) => { turns++; return fn(); } });
   check('a replaced block is scanned again', re.from === 99 && re.to === 103);
   check('only what is new is reported', re.found.length === 1 && re.found[0].txid === txLate.txid);
-  check('the wallet is held only for the keys and for each page', turns === 2);
-  let held = false;
-  const err = await T.scanSilentPaymentsViaIndex({ baseUrl: base, fromHeight: 99, turn: async (fn) => { if (held) throw new Error('wallet changed'); held = true; return fn(); } }).then(() => null, (e) => e);
+  check('the wallet is held only to write down what was found', turns === 1);
+  const err = await T.scanSilentPaymentsViaIndex({ baseUrl: base, fromHeight: 99, turn: async () => { throw new Error('wallet changed'); } }).then(() => null, (e) => e);
   check('a wallet change ends the scan', /wallet changed/.test(err?.message || ''));
   T.wallet.priv = null; T.wallet.pub = null;
 }

@@ -162,7 +162,7 @@ services:
       BTC_RPC_URL: http://bitcoind:8332
       BTC_RPC_USER: ${BTC_RPC_USER:-tacit}
       BTC_RPC_PASS: ${BTC_RPC_PASS:?run bootstrap.sh, or fill BTC_RPC_PASS in .env}
-      START_HEIGHT: ${SP_START_HEIGHT:-978000}   # late November 2026; a wallet's first scan reads the last 1008 blocks, and later ones resume
+      START_HEIGHT: ${SP_START_HEIGHT:-981000}   # December 2026; a wallet's first scan reads the last 1008 blocks, and later ones resume
     volumes:
       - ${CHAIN_DIR:-/srv/chain}/sp-index:/data
     logging: *logging
