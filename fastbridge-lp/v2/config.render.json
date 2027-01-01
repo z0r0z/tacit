@@ -14,5 +14,5 @@
   "tickSecs": 20,
   "dataDir": "/var/lib/tacit-swap-provider",
   "maxFeeCapWei": "20000000000",
-  "policy": { "spreadBps": 50, "minSats": 10000, "maxUnits": 2000000, "maxOpen": 2 }
+  "policy": { "spreadBps": 50, "minSats": 20000, "maxUnits": 2000000, "maxOpen": 2 }
 }
