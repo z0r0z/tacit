@@ -279,11 +279,11 @@
   ]
  },
  {
-  "q": "What does Earn as wstETH mean when I deposit ETH into Starfish?",
+  "q": "Can my ETH earn Lido staking in Starfish?",
   "src": "dapp/starfish/docs/how-it-works/index.html",
-  "a": "When you deposit ETH you can pick Earn as wstETH, which adds Lido staking on top of the pool fees. Keeping it as ETH earns the pool fees only.",
+  "a": "Yes. When you deposit, pick wstETH and pay with ETH: you get Lido staking on top of the pool fees. Deposited as ETH, it earns the pool fees only.",
   "facts": [
-   "Pick Earn as wstETH",
+   "Pick wstETH and pay with ETH",
    "Lido staking on top of the pool fees"
   ]
  },

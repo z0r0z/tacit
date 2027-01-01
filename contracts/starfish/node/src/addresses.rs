@@ -14,6 +14,7 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
+use std::net::IpAddr;
 
 /// version ‖ owner key ‖ scan key ‖ encapsulation key ‖ checksum, as the wallet's `ADDRESS_LEN`.
 pub const ADDRESS_LEN: usize = 1 + 32 + 33 + 1184 + 4;
@@ -34,6 +35,14 @@ const MAX_RESULTS: usize = 10_000;
 /// post naming a registrant never displaces an earlier one: anyone could otherwise keep a registrant's real registration from the leader by
 /// posting an unsigned one in its place. The leader simulates each and sends the one that holds; a registrant at its limit waits for it.
 const MAX_PER_REGISTRANT: usize = 4;
+/// Registrations one client address may have waiting: TACIT_NODE_REGISTRATIONS_PER_CLIENT. With it one sender cannot fill the queue.
+const MAX_PER_CLIENT: usize = 8;
+/// How long a registration waits for the leader before it is let go (seconds): TACIT_NODE_REGISTRATION_SECS.
+const REGISTRATION_SECS: u64 = 86_400;
+
+fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
 
 fn sha(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -78,6 +87,9 @@ pub struct Registration {
     pub registrant: [u8; 20],
     pub signature: Vec<u8>,
     pub hash: [u8; 32],
+    /// When it came (this node's clock), and the client address it came from.
+    at: u64,
+    from: Option<IpAddr>,
 }
 
 pub struct Book {
@@ -223,7 +235,8 @@ impl Book {
     }
 
     /// Takes a registration for the leader to send: { registrant, signature (65 bytes), address (whole) }. The address is kept too.
-    pub fn register(&mut self, body: &serde_json::Value) -> Result<serde_json::Value, (u16, String)> {
+    pub fn register(&mut self, body: &serde_json::Value, now: u64, from: Option<IpAddr>) -> Result<serde_json::Value, (u16, String)> {
+        self.expire(now);
         let field = |k: &str| body[k].as_str().ok_or((400, format!("{k}: a hex string")));
         let registrant: [u8; 20] = hex::decode(field("registrant")?.trim_start_matches("0x")).ok().and_then(|b| b.try_into().ok()).ok_or((400, "registrant: a 20-byte address".to_string()))?;
         let signature = hex::decode(field("signature")?.trim_start_matches("0x")).map_err(|_| (400, "signature: bad hex".to_string()))?;
@@ -238,18 +251,42 @@ impl Book {
         if let Some((id, _)) = self.waiting.iter().find(|(_, r)| r.registrant == registrant && r.signature == signature && r.hash == hash_of) {
             return Ok(serde_json::json!({ "id": id, "short": format!("{PREFIX}{}", hex::encode(hash_of)), "status": "waiting" }));
         }
-        if self.waiting.len() >= MAX_WAITING {
-            return Err((503, "too many registrations waiting: ask again later".into()));
-        }
         if self.waiting.values().filter(|r| r.registrant == registrant).count() >= MAX_PER_REGISTRANT {
             return Err((503, "registrations from that address are waiting for the leader: ask again once they are sent".into()));
+        }
+        if from.is_some() && self.waiting.values().filter(|r| r.from == from).count() >= env_or("TACIT_NODE_REGISTRATIONS_PER_CLIENT", MAX_PER_CLIENT) {
+            return Err((503, "registrations from here are waiting for the leader: ask again once they are sent".into()));
+        }
+        if self.waiting.len() >= MAX_WAITING {
+            return Err((503, "too many registrations waiting: ask again later".into()));
         }
         let hash = self.post(field("address")?)?;
         let id = self.next_id;
         self.next_id += 1;
-        self.waiting.insert(id, Registration { registrant, signature, hash });
+        self.waiting.insert(id, Registration { registrant, signature, hash, at: now, from });
         self.results.remove(&registrant);
         Ok(serde_json::json!({ "id": id, "short": format!("{PREFIX}{}", hex::encode(hash)), "status": "waiting" }))
+    }
+
+    /// Lets go of the registrations that have waited past their time, so a leader that is down or sends none does not leave the queue full.
+    pub fn expire(&mut self, now: u64) {
+        let secs = env_or("TACIT_NODE_REGISTRATION_SECS", REGISTRATION_SECS);
+        let old: Vec<u64> = self.waiting.iter().filter(|(_, r)| now >= r.at.saturating_add(secs)).map(|(id, _)| *id).collect();
+        for id in old {
+            if let Some(r) = self.waiting.remove(&id) {
+                self.result(r.registrant, serde_json::json!({ "status": "refused", "error": "the leader did not send it in time: ask again" }));
+            }
+        }
+    }
+
+    /// Keeps what became of a registrant's registration.
+    fn result(&mut self, registrant: [u8; 20], result: serde_json::Value) {
+        if self.results.len() >= MAX_RESULTS && !self.results.contains_key(&registrant) {
+            if let Some(k) = self.results.keys().next().copied() {
+                self.results.remove(&k);
+            }
+        }
+        self.results.insert(registrant, result);
     }
 
     /// What became of a registrant's last registration.
@@ -285,15 +322,10 @@ impl Book {
                 (None, Some(e)) => serde_json::json!({ "status": "refused", "error": e.chars().take(240).collect::<String>() }),
                 (None, None) => serde_json::json!({ "status": "refused", "error": "the leader gave it up" }),
             };
-            if self.results.len() >= MAX_RESULTS {
-                if let Some(k) = self.results.keys().next().copied() {
-                    self.results.remove(&k);
-                }
-            }
             if result["status"] == "sent" {
                 self.registered.insert(r.hash);
             }
-            self.results.insert(r.registrant, result);
+            self.result(r.registrant, result);
             n += 1;
         }
         Ok(serde_json::json!({ "done": n }))

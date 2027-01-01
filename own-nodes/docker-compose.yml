@@ -148,6 +148,25 @@ services:
     logging: *logging
 
   # ── the front door ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # The silent-payment tweak index (sp-index/index.mjs): per block, the public data a wallet needs to find its own payments. Serves /sp/* through Caddy; the same bytes for everyone.
+  sp-index:
+    profiles: [btc]
+    build:
+      context: ..
+      dockerfile: own-nodes/sp-index/Dockerfile
+    restart: unless-stopped
+    depends_on: [bitcoind]
+    mem_limit: 4g
+    cpu_shares: 256          # behind the node and everything it serves
+    environment:
+      BTC_RPC_URL: http://bitcoind:8332
+      BTC_RPC_USER: ${BTC_RPC_USER:-tacit}
+      BTC_RPC_PASS: ${BTC_RPC_PASS:?run bootstrap.sh, or fill BTC_RPC_PASS in .env}
+      START_HEIGHT: ${SP_START_HEIGHT:-981000}   # December 2026; a wallet's first scan reads the last 1008 blocks, and later ones resume
+    volumes:
+      - ${CHAIN_DIR:-/srv/chain}/sp-index:/data
+    logging: *logging
+
   gateway:
     build: .
     restart: unless-stopped

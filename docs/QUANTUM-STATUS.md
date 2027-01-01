@@ -115,12 +115,11 @@ The statement is about the Ziren leg and the hash-based parts only. It excludes,
 
 ## Optional hardening, not adopted
 
-- **Feed-forward in the raw compressor** (add the input back before truncating) removes the inverse-permutation construction
-  above. By itself it does not prove whole-tree extractability; it would be adopted only inside a specified, analysed mode.
 - **A whole-tree-friendly mode**: a fully specified, domain-separated hash for nodes that a quantum extraction theorem can target.
   A rate-8 sponge would take at least two permutation calls per node.
 
-Both change every Poseidon2 chip, every recursion circuit and every key, so they belong to a later version, not this one.
+It changes every Poseidon2 chip, every recursion circuit and every key, so it belongs to a later version, not this one. (Feed-forward in the
+compressor, once listed here, is in the release build: see above.)
 
 A **node and query census** (item 7) is the cheapest first step, and it should come before any parameter increase. More rounds
 or wider digests alone do not close items 1 to 3.

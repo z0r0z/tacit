@@ -681,12 +681,12 @@ export function listingsFromApi(rows) {
       listing.feeBps = BigInt(r.feeBps); listing.royaltyBps = BigInt(r.royaltyBps);
       if (listing.feeBps > MAX_FEE_BPS || listing.royaltyBps > MAX_ROYALTY_BPS) continue;
     }
-    out.push({ id: r.id.toLowerCase(), listing, sig: r.sig, block: 0, version: v, shop: shopOf(v) });
+    out.push({ id: r.id.toLowerCase(), listing, sig: r.sig, block: /^\d{1,12}$/.test(String(r.block)) ? Number(r.block) : 0, version: v, shop: shopOf(v) });
   }
   return out;
 }
 export const listingRows = (list) => list.map((x) => ({ id: x.id, collection: x.listing.collection, tokenId: x.listing.tokenId.toString(), seller: x.listing.seller, priceTac: x.listing.priceTac.toString(), priceEth: x.listing.priceEth.toString(),
-  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig,
+  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig, ...(x.block > 0 ? { block: x.block } : {}),
   ...(listingVersion(x.listing) === '2' ? { version: '2', shop: CARDS_SHOP_V2, feeBps: Number(x.listing.feeBps), royaltyBps: Number(x.listing.royaltyBps) } : {}) }));
 // What a seller can look at when naming a price: the cheapest live listing and the latest sale of the same kind of card (a Zombi against Zombis, a zOrg against zOrgz), in the
 // currency being priced, and a few one-tap prices from them. `own` is the id of this card's listing already on the shelf (left out of the floor). Vanity addresses are priced

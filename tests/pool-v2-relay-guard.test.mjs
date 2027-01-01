@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { txCall, exitData, word } from '../dapp/pool-v2/abi.js';
-import { jobKey, jobPrefix, nfKey, heldKey, simGas, gasOf, limitOf, pricesOf, signFees, bumpFees, checkSubmit, ETH_ASSET } from '../worker/src/pool-v2-relay.js';
+import { jobKey, jobPrefix, nfKey, heldKey, simGas, gasOf, limitOf, pricesOf, signFees, bumpFees, checkSubmit, quoteOf, fnsOf, revertReason, DEFAULT_GAS, ETH_ASSET } from '../worker/src/pool-v2-relay.js';
 import { ASSET } from '../dapp/pool-v2/model.js';
 
 let n = 0;
@@ -16,7 +16,7 @@ const CHAIN = '31337';
 const ETH = ASSET.ETH;
 assert.equal(ETH_ASSET, String(ETH), "the relayer's ETH asset is the wallet's"); // two copies of v1's tETH id: the worker's decimal string, the dapp's bigint
 const POOL = '0x' + '70'.repeat(20), ESCROW = '0x' + '71'.repeat(20), ROUTER = '0x' + '72'.repeat(20);
-const VENUE = '0x' + '73'.repeat(20), OTHER_VENUE = '0x' + '74'.repeat(20), GATE = '0x' + '75'.repeat(20);
+const VENUE = '0x' + '73'.repeat(20), OTHER_VENUE = '0x' + '74'.repeat(20), GATE = '0x' + '75'.repeat(20), ADAPTER = '0x' + '76'.repeat(20);
 const PLAIN = '0x' + 'ab'.repeat(20), CONTRACT = '0x' + 'cd'.repeat(20);
 const ZERO = '0x' + '00'.repeat(20);
 const q = (x) => '0x' + BigInt(x).toString(16);
@@ -118,7 +118,7 @@ let jobReads = 0;
 const countedKv = { ...kv, get: (k, ty) => { if (String(k).startsWith(jobPrefix(CHAIN))) jobReads++; return kv.get(k, ty); }, put: (...a) => kv.put(...a), list: (...a) => kv.list(...a), delete: (...a) => kv.delete(...a) };
 const priv = bytesToHex(secp.utils.randomPrivateKey());
 const sender = makePoolV2Relay({
-  kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER, gate: GATE }, venues: [VENUE],
+  kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER, gate: GATE, adapter: ADAPTER }, venues: [VENUE],
   assets: { [ETH]: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256,
 });
 const relayer = sender.address;
@@ -288,6 +288,55 @@ await t('a cross-out to the bridge gate: its own function, the gate named as rec
   assert.throws(() => exitData.crossOut(0n), /non-zero/);
   assert.equal(exitData.crossOut('0x' + '5d'.repeat(32)).length, 32);
   await sender.tick(); mine(); await sender.tick();
+});
+
+await t("a txBTC exit through the adapter: redeemToBitcoin (or the first adapter's redeem), the adapter named as recipient and caller, the fee in txBTC", async () => {
+  const info = sender.terms();
+  const TXBTC = ASSET.TXBTC;
+  // the lock, the key the gate records for it (a hash: the wallet makes it), no signature (a kind 2 gate reads none)
+  const xd = exitData.taxisRedeem({ nftId: 7n, K: BigInt('0x' + '6b'.repeat(32)), expiry: (1n << 64n) - 1n, rx: 0n, s: 0n });
+  assert.equal(xd.length, 160);
+  // quoted in txBTC, for the adapter: the table prices it over the same spend at the pool
+  const quote = quoteOf(info, { to: ADAPTER, asset: TXBTC, outs: 2 });
+  const fee = BigInt(quote.fee);
+  assert.ok(fee > BigInt(quoteOf(info, { to: POOL, asset: TXBTC, outs: 2 }).fee), 'the exit is priced over a pool spend');
+  assert.equal(DEFAULT_GAS.adapter, 800_000);
+  assert.equal(gasOf(info, 'adapter', 0) - gasOf(info, 'pool', 0), 250_000);
+  assert.deepEqual(fnsOf('adapter'), ['redeemToBitcoin', 'redeem']);
+  const out = (over = {}, salt = 30) => spend({ fn: 'redeemToBitcoin', asset: TXBTC, exit: 1_000_000n, recipient: ADAPTER, caller: ADAPTER, fee, xd, salt, ...over });
+  const ok = await submit(out(), { to: ADAPTER });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await job(ok.body.id)).kind, 'adapter');
+  const first = await submit(out({ fn: 'redeem' }, 31), { to: ADAPTER });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const elsewhere = await submit(out({ recipient: PLAIN }, 32), { to: ADAPTER });
+  assert.equal(elsewhere.status, 400); assert.match(elsewhere.body.error, /recipient and caller/);
+  const otherCaller = await submit(out({ caller: ZERO }, 33), { to: ADAPTER });
+  assert.equal(otherCaller.status, 400); assert.match(otherCaller.body.error, /recipient and caller/);
+  for (const [fn, salt] of [['transact', 34], ['crossOut', 35], ['lock', 36]]) {
+    const wrongFn = await submit(out({ fn }, salt), { to: ADAPTER });
+    assert.equal(wrongFn.status, 400); assert.match(wrongFn.body.error, /a adapter takes redeemToBitcoin or redeem/);
+  }
+  // the exit's function is no other contract's
+  const atPool = await submit(out({ recipient: PLAIN, caller: ZERO }, 37), { to: POOL });
+  assert.equal(atPool.status, 400); assert.match(atPool.body.error, /a pool takes transact/);
+  // a fee under what the adapter's gas costs is refused with the fee it needs
+  const cheap = await submit(out({ fee: 1n }, 38), { to: ADAPTER });
+  assert.equal(cheap.status, 402); assert.ok(BigInt(cheap.body.needFee) > 1n);
+  // an exit that would revert now is refused and not kept
+  const early = out({}, 39);
+  chain.reverts.add(early.toLowerCase());
+  const refused = await submit(early, { to: ADAPTER });
+  assert.ok(refused.status >= 400, JSON.stringify(refused.body));
+  chain.reverts.delete(early.toLowerCase());
+  // the adapter's and the gate's errors are named for the wallet
+  const sel = (e) => '0x' + bytesToHex(keccak_256(new TextEncoder().encode(e))).slice(0, 8);
+  for (const e of ['NotRedeemed', 'NotEscrowed', 'WrongExit', 'WrongClass', 'NotForThisAdapter', 'WrongBurn', 'InvalidOpening']) assert.equal(revertReason({ data: sel(e + '()') }), e);
+  // and the bridge gate's, for a cross-out
+  for (const e of ['NotForThisGate', 'LaneStale', 'ZeroUnits', 'BadDestination']) assert.equal(revertReason({ data: sel(e + '()') }), e);
+  await sender.tick(); mine(); await sender.tick();
+  assert.equal((await job(ok.body.id)).state, 'landed');
+  assert.equal((await job(first.body.id)).state, 'landed');
 });
 
 await t('a request the checks refuse does not draw on the allowance all askers share', async () => {

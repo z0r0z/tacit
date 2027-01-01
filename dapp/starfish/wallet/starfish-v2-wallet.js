@@ -786,6 +786,18 @@ async function exodusCommitted(wallet, address, deployments, elsewhere) {
 // Waits until the chain's time has passed `target` (the commit's time and the contract's REVEAL_DELAY), then returns readings taken at a settled block that is itself
 // past it. The wallet builds the bind from the readings it is handed and refuses ones from before the delay ("not REVEAL_DELAY old yet"), so the readings taken right
 // after the commit (`first`) are not the ones to bind with: the page that waited an hour in its tab would otherwise fail at the last step and ask to start again.
+// The readings a bind is built from, checked with several endpoints for every deployment read: the chain is frozen, and the commitment is there from the
+// time the reading gave.
+async function exodusAgreed(calls, reads) {
+  const here = Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1);
+  for (const [i, call] of calls.entries()) {
+    const r = reads[i];
+    if (Number(r.deployment.chainId) !== here) throw new Error('This page cannot check a commitment on that chain with more than one endpoint. Nothing was sent.');
+    const [committed, frozen] = await Promise.all([readWordQuorum(call.to, `${SEL.commits}${strip(call.data).slice(-64)}`), i === 0 ? readWordQuorum(call.to, SEL.frozen) : null]);
+    if (BigInt(`0x${committed}`) === 0n || BigInt(`0x${committed}`) !== BigInt(r.committed)) throw new Error('The Ethereum endpoints do not agree that your recovery commitment is on chain. Nothing was sent. Try again in a few minutes.');
+    if (i === 0 && BigInt(`0x${frozen}`) !== 1n) throw new Error('The Ethereum endpoints do not agree that the chain is frozen. Nothing was sent.');
+  }
+}
 async function exodusReadsPast(wallet, calls, minimumByChain, options, target, first) {
   const chainId = first[0].deployment.chainId;
   for (;;) {
@@ -824,6 +836,7 @@ async function exodus(wallet, payout, options = {}) {
   const committed = await exodusReads(wallet, calls, minimumByChain, options);
   const target = committed[0].committed + BigInt(EXODUS_REVEAL_DELAY);
   const reads = await exodusReadsPast(wallet, calls, minimumByChain, options, target, committed);
+  await exodusAgreed(calls, reads);
   options.onStage?.('binding', { reads });
   const bind = hex(wallet.exodusBindCall(to, elsewhere, exodusReadings(reads)));
   const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind Starfish recovery' });
@@ -864,6 +877,7 @@ async function exodusStatus(wallet, payout = null) {
   let owner32 = null;
   if (r.now >= bindAt && reads.every((x) => x.committed > 0n && x.committed < x.now)) {
     try {
+      await exodusAgreed(calls, reads);
       const call = strip(wallet.exodusBindCall(to, elsewhere, exodusReadings(reads)));
       const hasher = `0x${strip(await readAt(core, `0x${EXODUS_SEL.hasher}`, 'latest', chainId)).slice(24, 64)}`;
       owner32 = strip(await readAt(hasher, `0x${EXODUS_SEL.ownerOf}${call.slice(8, 72)}${call.slice(72, 136)}`, 'latest', chainId)).slice(0, 64);

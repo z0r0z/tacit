@@ -2,7 +2,7 @@
 // the address typed, as the same coin (a private withdrawal) or swapped on its way out (the relay runs the route, the wallet fixes the least it
 // may pay). Each hop has a row kept on this device, so it is followed across a reload. Its money is never held here: a deposit is in the
 // Starfish wallet, which /starfish/ opens too, and a swap on its way out is in an escrow that only its own intent can pay out of.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=015c5669';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=7506dcc8';
 import { keep, recall } from '/starfish/wallet/remember.js?cb=e111c505';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -37,19 +37,22 @@ export function makeHops(env) {
   const drop = (id) => { write(read().filter((r) => r.id !== id)); env.onChange(); };
   // rows to send by themselves, and rows this page is depositing: kept in memory only, so neither outlives the page
   const auto = new Set(), inflight = new Set(), getting = new Set(), roots = new Map();
-  let lib = null, busy = false, ticking = false, locked = false;
+  const again = new Map();                                 // how often a row set to go by itself has met a read that failed in passing
+  let lib = null, busy = false, ticking = false, locked = false, asks = 0;   // `asks`: how many times the Ethereum wallet has been asked for a signature or a transaction
   const lockName = (id) => `tacit-hop-${id}`;
   const withLock = (id, fn) => (globalThis.navigator?.locks ? navigator.locks.request(lockName(id), { ifAvailable: true }, (l) => (l ? fn() : null)) : fn());
 
   function load() {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
-      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7ec72a21'),
-      import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/starfish/wallet/swap.js?cb=e8fa4897'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
+      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'),
+      import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/starfish/wallet/swap.js?cb=850a2fe7'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
       (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent. Try again in a minute.')), ask: () => false });
       const rpc = jr.jsonRpc(URLS, walletRpcFetch(1)), logsRoute = walletRpcFetch(1);
+      // (what names the address a hop pays, or its swap: kept to the private route, and not read at all when that is down)
+      const own = jr.jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true }));
       const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));
       const read = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
       // the page's own wallet sends; the Starfish wallet's signatures are asked through this one, of the same provider
@@ -75,14 +78,14 @@ export function makeHops(env) {
         },
         // main's own reading of a receipt across the endpoints, as the Starfish page asks it
         txStatus: (hash) => wm.receiptStatus(each, hash),
-        sendTx: ({ to, data, value = 0n }) => env.wallet.sendTx({ to, data, value: BigInt(value), from: env.account(), label: 'Deposit into Starfish' }),
-        signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-        signTypedData: async (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || env.account(), JSON.stringify(typed)] }),
+        sendTx: ({ to, data, value = 0n }) => { asks++; return env.wallet.sendTx({ to, data, value: BigInt(value), from: env.account(), label: 'Deposit into Starfish' }); },
+        signErc2612: async (p) => { asks++; const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+        signTypedData: async (typed, who) => { asks++; return provider().request({ method: 'eth_signTypedData_v4', params: [who || env.account(), JSON.stringify(typed)] }); },
       };
       // (a page can have two of these, the shop's card buys among them, and the wallet has one host: each names its own when it opens it)
       const use = () => wm.configureV2Wallet(host);
       use();
-      return { use, evm, wm, factory: wm.default, v2, swap: sw, codeNote: cn, rpc };
+      return { use, evm, wm, factory: wm.default, v2, swap: sw, codeNote: cn, rpc, own };
     }).catch((e) => { lib = null; throw e; }));
   }
 
@@ -124,6 +127,17 @@ export function makeHops(env) {
     return value;
   };
   const fresh = (_key, read) => read();
+  // A read that failed in passing, as opposed to an answer of no: `again` tells the page to ask once more before it says a word of it.
+  const passing = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { again: true });
+  const passed = (e) => !e?.unsure && (!!e?.again || /try again in a minute|failed to fetch|load failed/i.test(String(e?.message || '')));
+  // Makes a step again, once, when a read of it failed in passing and `clean()` says nothing has come of it yet: nobody was asked and nothing was handed over, so nothing can happen twice.
+  async function twice(step, clean) {
+    try { return await step(); } catch (e) {
+      if (!passed(e) || !clean()) throw e;
+      await new Promise((r) => setTimeout(r, env.pause ?? 1500));
+      return step();
+    }
+  }
   const feeRead = (h) => () => h.v2.readV2Fee();
   const termsOf = (h, from) => (desk ? desk.terms(from) : h.swap.swapQuoteAny(from)), termsRead = (h, from) => () => termsOf(h, from);
   // Loads the wallet's code, and (with a coin) reads its terms, before they are needed. Nothing is signed or sent.
@@ -137,10 +151,10 @@ export function makeHops(env) {
   // What a hop of `units` of the coin `from` would pay out as `out`, and what it costs on the way. Asked before anything is sent: a coin that cannot
   // be priced, or a relay that is not taking swaps, is found here and not after the deposit.
   async function quote(from, units, out, { recent = false } = {}) {
-    const h = await load(), ask = recent ? soon : fresh;
-    const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from))]);
+    const h = await load().catch((e) => { throw passing(e); }), ask = recent ? soon : fresh;
+    const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from)).catch((e) => { throw passing(e); })]);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
-    if (!entry) { held.delete('fee'); throw new Error('The Starfish fees could not be read just now. Try again in a minute.'); }
+    if (!entry) { held.delete('fee'); throw passing(new Error('The Starfish fees could not be read just now. Try again in a minute.')); }
     // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
     const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
     if (!desk && terms.helper !== lc(h.v2.V2_CONTRACTS.liveRoute)) throw new Error('The relay names another swap contract than this page does. Reload the page.');
@@ -148,11 +162,18 @@ export function makeHops(env) {
     if (h.wm.feeCap && terms.bounty / UNIT > h.wm.feeCap(from, lands - sendFee)) throw new Error(`That is too little: running the swap costs ${fig(terms.bounty / UNIT)} ${SYM[from]} right now, more than the wallet pays on this amount.`);
     const spend = (lands - sendFee) * UNIT - terms.bounty;
     if (spend <= 0n) throw new Error(`That is too little: the fees come to ${fig(units - lands + sendFee + terms.bounty / UNIT)} ${SYM[from]} right now.`);
-    const got = desk ? await desk.price(from, spend) : await h.wm.anyOutCheck(from, out.token, spend);
+    const price = () => (desk ? desk.price(from, spend) : h.wm.anyOutCheck(from, out.token, spend));
+    let got = await price();
+    // (the pools' quotes come back empty when the nodes do not answer, too: read once more, and a coin is called one without a price only while a node is answering)
+    if (got.floor <= 0n && !desk) {
+      got = await price();
+      if (got.floor <= 0n && h.rpc && !(await h.rpc('eth_blockNumber', []).then(() => true, () => false))) throw passing(new Error('The price could not be read just now. Try again in a minute.'));
+    }
     if (got.floor <= 0n) throw new Error(`There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.`);
     if (got.thin) throw new Error(`The ${out.symbol} pools are too thin for this much. Try less.`);
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
-    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, quoted: got.quoted };
+    // `about`: what it should bring at the price of now, with the same room kept; `floor`: the least the swap is held to
+    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.
@@ -161,21 +182,23 @@ export function makeHops(env) {
     busy = true;
     const from = HOP_COINS[lc(pay)], owner = lc(env.account()), id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     try {
-      const q = await quote(from, units, out);
+      const was = asks, clean = () => asks === was;
+      const q = await twice(() => quote(from, units, out), clean);
       if (desk && shown && q.floor * 100n < BigInt(shown) * 98n) throw new Error('The price moved. Look at it again: nothing was sent.');
       const s = await open(true);
       if (!s || s.who !== owner || lc(env.account()) !== owner) throw new Error('The wallet switched account since you pressed. Nothing was sent.');
       // the chain is read before anything is deposited: a browser that has not read it would number this deposit as an earlier one was, and no block takes a repeat
-      const seen = await s.w.view().catch(() => null);
-      if (!seen) throw new Error('Your private balance could not be read, so nothing was sent. Try again in a minute.');
+      const seen = await twice(async () => (await s.w.view().catch(() => null)) || Promise.reject(new Error('Your private balance could not be read, so nothing was sent. Try again in a minute.')), () => true);
       // (`floor` is the figure the reader was shown; `had` is what the private balance held before)
       write([...read(), { id, owner, from, units: String(units), lands: String(q.lands), had: String(seen.balances?.[from] ?? 0), floor: String(shown ?? q.floor), bounty: String(q.bounty), out, to: lc(to), stage: 'depositing', at: Date.now() }]);
       inflight.add(id);
       env.onChange();
       let sent = false;
-      await new Promise((ok, no) => {
+      await twice(() => new Promise((ok, no) => {
+        if (lc(env.account()) !== owner) throw new Error('The wallet switched account since you pressed. Nothing was sent.');
         s.w.deposit(from, String(units), {
           onStage: (stage, info) => {
+            if (stage === 'approve' || stage === 'sign' || stage === 'wallet') asks++;
             // (the deposit's body, which the block that takes it in publishes: saved before the wallet is asked, so it is known even if the page goes)
             if (stage === 'wallet') patch(id, { body: lc(info.reclaim?.body), ...(info.lands ? { lands: String(info.lands) } : {}) });
             if (stage !== 'sent') return;
@@ -185,13 +208,13 @@ export function makeHops(env) {
             ok();
           },
         }).then(() => ok(), (e) => {
-          if (!sent) {
-            if (e?.unsure) patch(id, { why: String(e.message).slice(0, 240) });
-            else drop(id);
-            no(e); return;
-          }
+          if (!sent) { no(e); return; }
           if (e?.dropped || e?.reverted) patch(id, { stage: 'failed', why: 'Ethereum refused the deposit, so nothing moved.' });
         });
+      }), clean).catch((e) => {
+        if (e?.unsure) patch(id, { why: String(e.message).slice(0, 240) });
+        else drop(id);
+        throw e;
       });
     } finally { busy = false; inflight.delete(id); env.onChange(); }
   }
@@ -206,8 +229,8 @@ export function makeHops(env) {
       auto.delete(id);
       getting.add(id);
       patch(id, { why: '', refused: '' });
-      let handed = false, gone = false, held = '';
-      try {
+      let handed = false, gone = false, held = '', put = false;
+      const go = async () => {
         const s = await open(asked);
         if (!s) return;
         const m = await s.w.sendable(r.from);
@@ -229,8 +252,9 @@ export function makeHops(env) {
           const options = {
             keeper: { relay: terms.relay, bounty: String(terms.bounty) },
             confirm: async (info) => {
-              escrow = info.escrow;
-              const code = await s.h.codeNote.withCodeNote({ kind: 'send', exit: true, asset: 'ETH', to: r.to }, (a) => s.h.rpc('eth_getCode', [a, 'latest']), { note: s.h.codeNote.CARD_CODE_NOTE }).catch(() => ({}));
+              escrow = info.escrow; put = true;
+              // (the account the hop was paid from is in its reader's hands: only another address is looked at)
+              const code = r.to === r.owner ? {} : await s.h.codeNote.withCodeNote({ kind: 'exit-and-call', to: r.to }, (a) => (s.h.own || s.h.rpc)('eth_getCode', [a, 'latest'])).catch(() => ({}));
               if (!asked) {
                 if (BigInt(info.swap.floor) * 100n < BigInt(r.floor) * 98n) held = 'The price has moved since you started. Check it and send it yourself.';
                 else if (code.codeNote) held = 'The address has code on it. Check it and send it yourself.';
@@ -240,15 +264,19 @@ export function makeHops(env) {
                 'The relay runs the swap once the block has landed. If it has not run in 2 hours, your coin goes to that address instead.', 'This swap is public on Ethereum.', ...(code.codeNote ? ['', code.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Send' });
             },
             // (called just before the spend is posted: from here the row follows the relay, and is never sent a second time by itself)
-            handOver: async ({ intent, escrow: own }) => { await s.h.swap.swapHand(intent); handed = true; patch(id, { stage: 'sending', escrow: own || escrow, sentAt: Date.now() }); },
+            handOver: async ({ intent, escrow: own }) => { put = true; await s.h.swap.swapHand(intent); handed = true; patch(id, { stage: 'sending', escrow: own || escrow, sentAt: Date.now() }); },
             onStage: (stage) => { if (stage === 'accepted') { gone = true; ok(); } },
           };
           (desk ? buyOut(s, r, value, terms, options) : s.w.exitToAny(r.from, String(value), r.out, r.to, options)).then(() => { gone = true; ok(); }, (e) => { if (!gone) no(e); });
         });
-      } catch (e) {
-        const why = held || (/cancelled/i.test(e?.message || '') ? '' : String(e?.message || e).slice(0, 240));
+      };
+      try { await twice(go, () => !put); again.delete(id); } catch (e) {
+        const why = held || (/cancelled/i.test(e?.message || '') ? '' : String(e?.message || e).slice(0, 240)), left = handed || gone;
+        // one set to go by itself that only met a read that failed in passing goes at the next look, a few looks over, before its reader is asked to press
+        const later = !asked && !left && !held && (passed(e) || /there is no price for/i.test(why)) && (again.get(id) || 0) < 5;
+        if (later) { again.set(id, (again.get(id) || 0) + 1); auto.add(id); }
         // a refusal after the relay took it (the node did not take the spend): the wallet may still send it, so the row stays with the relay's account of it
-        patch(id, handed || gone ? { refused: why } : { stage: 'ready', why });
+        patch(id, left ? { refused: why } : { stage: 'ready', why: later ? '' : why });
       } finally { getting.delete(id); busy = false; env.onChange(); }
     });
   }
@@ -263,17 +291,27 @@ export function makeHops(env) {
     return s.w.exitAndCall(r.from, value, { ...desk.fields({ from: r.from, terms, to: r.to, priced }), refund: r.to, to: r.to, canceller: terms.relay }, { announce: false, handOver: (x) => options.handOver({ ...x, escrow: lc(x.escrow) }), onStage: options.onStage });
   }
 
+  // Whether the swap sent to `escrow` ran, from Ethereum itself. Null when that could not be read.
   async function ranOnChain(h, escrow) {
     const data = `0x${RAN}${lc(escrow).slice(2).padStart(64, '0')}`;
-    return h.rpc('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => false);
+    return (h.own || h.rpc)('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => null);
   }
 
-  // What the swap's own transaction paid to the address, for the finished row. Left out when it cannot be read.
+  // What the swap's own transaction paid to the address, for the finished row. '' when it names no such payment; null when it could not be read, and it is asked again (`figures`).
   async function arrived(h, r, hash) {
-    const rc = await h.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    const rc = await (h.own || h.rpc)('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (!rc) return null;
     const to = '0x' + lc(r.to).slice(2).padStart(64, '0');
     const sum = (rc?.logs || []).reduce((n, l) => (lc(l.address) === lc(r.out.token) && l.topics?.[0] === TRANSFER && lc(l.topics[2]) === to ? n + BigInt(l.data) : n), 0n);
     return sum > 0n ? String(sum) : '';
+  }
+  const figured = new Map();
+  async function figures() {
+    for (const r of mine().filter((x) => x.stage === 'done' && x.runTx && x.got === null && (figured.get(x.id) || 0) < 20)) {
+      figured.set(r.id, (figured.get(r.id) || 0) + 1);
+      const got = await load().then((h) => arrived(h, r, r.runTx)).catch(() => null);
+      if (got !== null) patch(r.id, { got }, 'done');
+    }
   }
 
   /// Moves each row on as far as what can be read allows. `sign`: the reader asked, so the wallet may be opened with a signature.
@@ -281,6 +319,7 @@ export function makeHops(env) {
     if (busy || ticking) return;
     ticking = true;
     try {
+      await figures();
       // (a deposit once given up on is still looked for: the block's own record of it is what counts)
       const rows = mine().filter((r) => (!FINAL.includes(r.stage) || (r.stage === 'failed' && r.body)) && !inflight.has(r.id));
       if (!rows.length) return;
@@ -308,8 +347,9 @@ export function makeHops(env) {
           else if (got?.state === 'waiting' && got.why === 'its exit has not landed') patch(r.id, { stage: 'unsent', why: '', refused: '' }, 'sending');
           else if (got === null) {
             // the relay lets a swap go two days after its deadline: whether it ran is read from Ethereum
-            if (await ranOnChain(s.h, r.escrow)) patch(r.id, { stage: 'done', why: '' }, 'sending');
-            else patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
+            const ran = await ranOnChain(s.h, r.escrow);
+            if (ran) patch(r.id, { stage: 'done', why: '' }, 'sending');
+            else if (ran === false) patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
           }
           else if (got) patch(r.id, { why: Date.now() - r.sentAt > 150 * 60_000 ? 'It has not run. Open Starfish to see where it stands.' : '' }, 'sending');
         }
@@ -351,7 +391,7 @@ export function makeHops(env) {
     }).join('');
   }
 
-  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy };
+  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
 }
 
 /// A raw token figure in its own decimals.

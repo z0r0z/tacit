@@ -845,6 +845,30 @@ fn dai_and_wsteth_deposit_send_exit_and_recover() {
     assert!(alice.migrate(&dai, NEXT, n1, 0, dai.least_fee()).is_err());
 }
 
+/// A proof that does not fit is made again, up to the number of times asked; a payload over the limit is never returned.
+#[test]
+fn a_proof_is_made_again_until_it_fits() {
+    let alice = Wallet::new(&[1; 32], chain());
+    let d = alice.deposit(&terms(&State::genesis::<Checked>(chain()), TAC), 400_000_000, 400_000_000, 0, 0, REFUND).unwrap();
+    let empty = d.finish(vec![]).payload.len();
+    let limit = blk::MAX_FORCED_LEN;
+    let run = |over: &[usize], attempts: u32| {
+        let mut made = 0;
+        let got = crate::wallet::fitting(limit, attempts, || {
+            made += 1;
+            Ok(d.finish(vec![0; limit - empty + over[made - 1]]))
+        });
+        (got, made)
+    };
+    let (got, made) = run(&[8_796, 1, 0], 8);
+    assert_eq!((got.unwrap().payload.len(), made), (limit, 3), "the first that fits");
+    let (got, made) = run(&[1; 4], 4);
+    assert!(got.unwrap_err().contains("no proof in 4 fits"));
+    assert_eq!(made, 4);
+    let failed = crate::wallet::fitting(limit, 8, || Err("the prover failed".into()));
+    assert_eq!(failed.unwrap_err(), "the prover failed", "a failure is not tried again");
+}
+
 /// Real proofs: a deposit, then a send of its note, each proven by the spend crate's prover and landed by the block program with
 /// the spend relation itself.
 #[cfg(feature = "prove")]
@@ -856,7 +880,7 @@ fn real_proofs_land() {
     let (mut alice, mut bob) = (Wallet::new(&[1; 32], chain()), Wallet::new(&[2; 32], chain()));
     let t = terms(&leader.state, TAC);
     let t0 = std::time::Instant::now();
-    let dep = alice.deposit(&t, 400_000_000, 400_000_000, 0, 0, REFUND).unwrap().prove().unwrap();
+    let dep = alice.deposit(&t, 400_000_000, 400_000_000, 0, 0, REFUND).unwrap().prove_fitting(blk::MAX_FORCED_LEN, 8).unwrap();
     println!("deposit proven in {} ms, {} bytes", t0.elapsed().as_millis(), dep.spend.proof.len());
     leader.land::<R>(&[&dep], &[]).unwrap();
     for x in [&mut alice, &mut bob] {

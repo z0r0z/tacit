@@ -76,6 +76,7 @@ CHAIN_DIR="${CHAIN_DIR:-/srv/chain}"
 # ── chain directories, the engine-API secret, and a disk check ─────────────────────────────────────────────────────────────────────
 mkdir -p "$CHAIN_DIR"/{reth,lighthouse,bitcoin,electrs,caddy,jwt,probe}
 chown 1000:1000 "$CHAIN_DIR/bitcoin"; chown 1001:1001 "$CHAIN_DIR/electrs"     # bitcoind runs as uid 1000, electrs as 1001
+mkdir -p "$CHAIN_DIR/sp-index"; chown 1000:1000 "$CHAIN_DIR/sp-index"
 [ -f "$CHAIN_DIR/jwt/jwt.hex" ] || { openssl rand -hex 32 > "$CHAIN_DIR/jwt/jwt.hex"; chmod 644 "$CHAIN_DIR/jwt/jwt.hex"; }
 FREE_GB=$(df -BG --output=avail "$CHAIN_DIR" | tail -1 | tr -dc 0-9)
 NEED=0; has eth && NEED=$((NEED + 800)); has btc && NEED=$((NEED + 1100))

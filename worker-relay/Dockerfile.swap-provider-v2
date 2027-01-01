@@ -1,0 +1,26 @@
+# The pool v2 swap provider (fastbridge-lp/v2/server.mjs): BTC <-> private ETH. Build context is the repo root.
+#   docker build -f worker-relay/Dockerfile.swap-provider-v2 .
+# FB2_LP_KEY and FB2_LP_PROXY_SECRET are set in the dashboard and nowhere else. Its records are its safety state: mount a persistent
+# disk at /var/lib/tacit-swap-provider, and run one instance.
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+
+# the ceremony's circuit and proving key, the same files the wallet checks (dapp/pool-v2/deployments.js)
+WORKDIR /app/circuit
+RUN curl -fsSL --retry 5 --retry-all-errors -o transact.wasm https://ipfs.filebase.io/ipfs/QmZDS9ErcTbjM8DF59mXm7fFVtLtduKEqQN1GiGf5XhiST \
+ && curl -fsSL --retry 5 --retry-all-errors -o transact.zkey https://ipfs.filebase.io/ipfs/QmTQVRRaNL6NhHe41jdKuZ7n9CXAMEy9A6BHnN4ok8Xmw5 \
+ && printf '%s  %s\n' 8d473e20a0df75d4afc32db3a6ec0def283f11ab3d7aaeb98587bed38ed6c01e transact.wasm \
+      4a126477b0c8d3d49dd6959738146ea05de0488c8bed21820117cf8815bde9e7 transact.zkey | sha256sum -c -
+
+# snarkjs, as worker-relay's lock pins it
+WORKDIR /app
+COPY worker-relay/package.json worker-relay/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY dapp/package.json dapp/*.js ./dapp/
+COPY dapp/vendor/*.js ./dapp/vendor/
+COPY dapp/pool-v2 ./dapp/pool-v2
+COPY fastbridge-lp ./fastbridge-lp
+
+ENV NODE_ENV=production FB2_LP_CONFIG=/app/fastbridge-lp/v2/config.render.json PORT=10000
+EXPOSE 10000
+CMD ["node", "fastbridge-lp/v2/server.mjs"]

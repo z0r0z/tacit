@@ -59,12 +59,251 @@ test('every press that clears the approval it made clears the reset too', () => 
   assert.ok((card.match(/approved = ''; zeroed = '';/g) || []).length >= 3, 'go, the wallet into a private balance, and the swap to ETH from a Pay balance');
 });
 
+// ── who is told what while a swap is only being looked at ──
+const ME = '0x' + '11'.repeat(20), PAID = '0x' + '22'.repeat(20);
+function requoting({ hop }) {
+  const S = { seq: 0, amt: '1', pay: 'eth', get: 'usdc', q: { rows: [{ k: 'agg', out: 1n }], wei: 1n } }, did = { quotes: 0, paints: 0 }, cut = new AbortController();
+  const names = { S, qTimer: 0, quoteCut: cut, clearTimeout: () => {}, setTimeout: (f) => { f(); return 1; }, moveOf: () => null, exiting: () => false, hopActive: () => hop, hopDefault: () => false, syncMove: () => null, hopPrice: () => { did.private = (did.private || 0) + 1; }, tokenOf: () => ({ dec: 18 }), parseUnits: () => 10n ** 18n,
+    paint: () => { did.paints++; }, paintQuote: () => {}, quote: async () => { did.quotes++; }, picked: () => null, now: () => 0, errWords: String, H: {} };
+  new Function(...Object.keys(names), `${fn('requote')}; requote(true);`)(...Object.values(names));
+  return { S, did, cut };
+}
+test('with "Swap privately" on, no public route is asked, the ones in flight are let go, and the public price is dropped', () => {
+  const on = requoting({ hop: true });
+  assert.deepStrictEqual([on.did.quotes, on.did.private, on.did.paints, on.S.q, on.cut.signal.aborted], [0, 1, 1, null, true]);
+  const off = requoting({ hop: false });
+  assert.deepStrictEqual([off.did.quotes, off.cut.signal.aborted], [1, true], 'switched off, the public routes are asked again');
+});
+test('a public quote is not asked with the address to be paid in it: that goes in at the press', async () => {
+  const asked = [], spy = (name) => async (a) => { asked.push([name, a]); return null; };
+  for (const kind of ['agg', 'out', 'in']) {
+    const names = { S: { seq: 1, pay: 'p', get: 'g', slip: 50 }, W: { account: ME }, kindOf: () => kind, tokenOf: () => ({ dec: 18, sym: 'X' }), laterOn: () => false, isEth: () => false, recipient: () => PAID, now: () => 0, paint: () => {}, paintQuote: () => {},
+      aheadSoon: () => {}, modsSoon: () => {}, quoteCut: new AbortController(), PREVIEW: '0x' + '0'.repeat(39) + '1', SV: { SOLVERS: [] }, askable: () => true, watched: (v) => v, honest: (r) => r, sure: () => true, inOrder: (r) => r, tryRoutes: () => ({ look() {}, busy: () => 0 }), document: { hidden: false }, gasPrice: () => 1n, netOf: () => 0n, within: (p) => p, chainDeadline: () => 1, ethCall: null, venues: null, GAS: {},
+      A: { bestRoute: spy('bestRoute') }, R: { quoteTacitToToken: spy('quoteTacitToToken'), quoteTokenToTacit: spy('quoteTokenToTacit') } };
+    await new Function(...Object.keys(names), `${fn('quote')}; return quote(1, 10n ** 18n);`)(...Object.values(names));
+  }
+  assert.deepStrictEqual(asked.map(([name]) => name), ['bestRoute', 'quoteTacitToToken', 'quoteTokenToTacit']);
+  for (const [name, a] of asked) { assert.ok(!Object.values(a).includes(PAID), `${name} is not told who is paid`); assert.ok(a.to, name); }
+  assert.match(fn('prepareAgg'), /A\.bestRoute\(\{ ethCall, to: dest/, 'the press reads the route again with the address in');
+});
+
+// ── the public press: a route that cannot be filled gives way to the next best one, never under the least shown ──
+// `firm`: what each aggregator answers at the press (null: no route, a number: what it pays); `sim(id)`: whether that route runs; `chain`: what zQuoter answers; `token`: pays in a token
+function pressing({ rows, firm = {}, sim = () => true, chain = [], token = false, hold = false, guard = () => '', out: shownOut = null }) {
+  const did = { said: [], firm: [], tried: [], access: 0, quotes: 0, requotes: 0, mins: [], reads: [] };
+  const S = { pick: rows[0].k, hold, busy: true, q: { rows: rows.map((r) => ({ ...r })) } }, pay = token ? '0xdai' : '0xeth', now = 1000;
+  const src = card.slice(card.indexOf('const AVOID = new Map()'), card.indexOf('// A used-up allowance.')) + card.slice(card.indexOf('const unread = '), card.indexOf('async function withAccess(')) + fn('atMin');
+  const names = { S, lc: (x) => String(x || '').toLowerCase(), now: () => now, esc: String, tidy: String, amtFmt: (v) => String(v), within: (p) => p, ethCall: null, RELAY_MODE: null, paintQuote: () => {}, requote: () => { did.requotes++; },
+    say: (m) => did.said.push(m), unsent: (lead = '') => (lead ? `${lead}, so nothing was sent.` : 'Nothing was sent.'), readFail: (e) => /failed to fetch/i.test(String(e?.message || '')), netOf: (r) => Number(r.out),
+    isEth: (x) => x === '0xeth', tokenOf: (x) => ({ sym: x === '0xusdc' ? 'USDC' : 'X', dec: 6 }), anyAccess: async () => { did.access++; return { kind: 'approved' }; },
+    SV: { solverOf: (id) => ({ id, name: id, fwd: `fwd-${id}` }), firm: async (id) => { did.firm.push(id); const f = firm[id]; if (f === 'down') throw new Error('Failed to fetch'); return f == null ? null : { router: id, data: '0x', out: BigInt(f) }; }, snwapCall: (c) => { did.mins.push([c.router, c.minOut]); return { to: 'z', data: c.router }; } },
+    checkSnwapCall: (data) => guard(data), snwapTx: (call) => ({ via: call.data }), aggTx: async (q) => ({ via: `chain:${q.out}` }),
+    A: { bestRoute: async (q) => { did.reads.push(q); return chain.length ? chain.shift() : null; } }, venues: { simulate: async ({ tx }) => { did.tried.push(tx.via); const r = sim(tx.via); return r === true ? { ok: true } : { ok: false, error: r || new Error('execution reverted') }; } } };
+  const first = S.q.rows[0], P = { r: first, q: S.q, wei: 5n, slip: 50, pay, get: '0xusdc', hold, floor: ((shownOut ?? first.out) * 9950n) / 10000n };
+  const made = new Function(...Object.keys(names), `${src}; return { prepareAgg, shunned };`)(...Object.values(names)), run = () => made.prepareAgg(P, 'me', 99n, 'me'), out = (id) => made.shunned(id, P.pay, P.get);
+  return { did, S, P, run, now, out };
+}
+const lane = (id, out) => ({ k: `sv:${id}`, name: id, out: BigInt(out), sv: { id, ctx: null } });
+const pool = (out, o = {}) => ({ k: 'agg', name: 'Uniswap', out: BigInt(out), min: (BigInt(out) * 9950n) / 10000n, at: 1000, agg: { out: BigInt(out), min: (BigInt(out) * 9950n) / 10000n, to: 'me', refundTo: 'me', amountIn: 5n, tokenIn: '0xeth', tokenOut: '0xusdc', slippageBps: 50, ...o } });
+test('the route run for the quote moments ago is the one sent, run again as this wallet\'s; when it does not run it is read again, and after 30 seconds it is read anyway', async () => {
+  const kept = (at, f = {}) => ({ ...lane('a', 100000), named: 100200n, firm: { f: { router: 'kept', data: '0x', out: 100200n, ...f }, at, slip: 50 } });
+  const t = pressing({ rows: [kept(990)], firm: { a: 100200 } });
+  assert.strictEqual((await t.run()).via, 'kept'); assert.deepStrictEqual(t.did.firm, []); assert.strictEqual(t.did.mins[0][1], (100000n * 9950n) / 10000n, 'held to what it pays, not to what it names');
+  const moved = pressing({ rows: [kept(990)], firm: { a: 100200 }, sim: (id) => id !== 'kept' });
+  assert.strictEqual((await moved.run()).via, 'a'); assert.deepStrictEqual(moved.did.tried, ['kept', 'a']); assert.ok(!moved.out('a'));
+  const old = pressing({ rows: [kept(960)], firm: { a: 100200 } });
+  assert.strictEqual((await old.run()).via, 'a'); assert.deepStrictEqual(old.did.firm, ['a']);
+});
+test('a best route that cannot be filled gives way to the next best, in the same press, and the press says so', async () => {
+  for (const [name, o] of [['it has no route any more', { firm: { a: null, b: 99900 } }], ['it did not answer', { firm: { a: 'down', b: 99900 } }], ['it now pays less than the least shown', { firm: { a: 99000, b: 99900 } }],
+    ['it is refused by the check', { firm: { a: 100000, b: 99900 }, guard: (d) => (d === 'a' ? 'another receiver' : '') }], ['it would fail', { firm: { a: 100000, b: 99900 }, sim: (id) => id !== 'a' }]]) {
+    const t = pressing({ rows: [lane('a', 100000), lane('b', 99950), lane('c', 99900)], ...o }), tx = await t.run();
+    assert.strictEqual(tx?.via, 'b', name); assert.strictEqual(t.P.r.k, 'sv:b', name); assert.strictEqual(t.S.pick, 'sv:b', name); assert.strictEqual(t.P.r.out, 99900n, name);
+    assert.match(t.P.said, /^a .*, so this goes through b: about 99900 USDC\. $/, name); assert.strictEqual(t.did.requotes, 0, name);
+    for (const [, min] of t.did.mins) assert.ok(min >= t.P.floor, `${name}: no call is built to take less than the least shown`);
+  }
+});
+test('the route on screen is the one sent when it holds, and nothing else is asked', async () => {
+  const t = pressing({ rows: [lane('a', 100000), lane('b', 99950), pool(99900)], firm: { a: 99990, b: 99900 } });
+  assert.strictEqual((await t.run()).via, 'a'); assert.deepStrictEqual(t.did.firm, ['a']); assert.strictEqual(t.did.reads.length, 0); assert.strictEqual(t.P.said, undefined);
+});
+test('a route picked by hand is not exchanged for another', async () => {
+  const t = pressing({ rows: [lane('a', 100000), lane('b', 99950)], firm: { a: null, b: 99950 }, hold: true });
+  assert.strictEqual(await t.run(), null); assert.deepStrictEqual(t.did.firm, ['a']); assert.strictEqual(t.did.requotes, 1); assert.match(t.did.said.at(-1), /^a has no route for this right now\. Nothing was sent\./);
+});
+test('a route under the least shown is never tried, and three routes are the most', async () => {
+  const under = pressing({ rows: [lane('a', 100000), lane('b', 99499)], firm: { a: null, b: 99499 } });
+  assert.strictEqual(await under.run(), null); assert.deepStrictEqual(under.did.firm, ['a']);
+  const many = pressing({ rows: ['a', 'b', 'c', 'd', 'e'].map((id, i) => lane(id, 100000 - i)), firm: {} });
+  assert.strictEqual(await many.run(), null); assert.deepStrictEqual(many.did.firm, ['a', 'b', 'c']); assert.match(many.did.said.at(-1), /None of the routes .* nothing was sent\./); assert.strictEqual(many.did.requotes, 1);
+});
+test('every route moved under the least shown: said as a move of the price, and read again', async () => {
+  const t = pressing({ rows: [lane('a', 100000), lane('b', 99950)], firm: { a: 99000, b: 99001 } });
+  assert.strictEqual(await t.run(), null); assert.match(t.did.said.at(-1), /^The price moved below the least you accept/); assert.deepStrictEqual([t.S.busy, t.S.hold, t.did.requotes], [false, false, 1]);
+});
+test('a token is approved or signed for once, however many routes are tried', async () => {
+  const t = pressing({ rows: [lane('a', 100000), lane('b', 99950), lane('c', 99900)], firm: { a: 100000, b: 99950, c: 99900 }, sim: (id) => id === 'c', token: true });
+  assert.strictEqual((await t.run()).via, 'c'); assert.strictEqual(t.did.access, 1); assert.deepStrictEqual(t.did.tried, ['a', 'b', 'c']);
+  assert.deepStrictEqual(['a', 'b', 'c'].map(t.out), [true, true, false]);
+});
+test('a check no node could run is not a route that failed: nothing else is tried', async () => {
+  const t = pressing({ rows: [lane('a', 100000), lane('b', 99950)], firm: { a: 100000, b: 99950 }, sim: () => new Error('Failed to fetch') });
+  await assert.rejects(t.run(), /could not be checked just now/); assert.deepStrictEqual(t.did.tried, ['a']); assert.ok(!t.out('a'));
+});
+test('our own quote is sent as read while fresh, read again when it no longer runs, and only then left for another route', async () => {
+  const fresh = pressing({ rows: [pool(100000), lane('b', 99950)] });
+  assert.strictEqual((await fresh.run()).via, 'chain:100000'); assert.strictEqual(fresh.did.reads.length, 0);
+  const moved = pressing({ rows: [pool(100000), lane('b', 99950)], sim: (id) => id !== 'chain:100000', chain: [{ out: 99980n, min: 99600n }] });
+  assert.strictEqual((await moved.run()).via, 'chain:99980'); assert.deepStrictEqual(moved.did.firm, []);
+  const gone = pressing({ rows: [pool(100000), lane('b', 99950)], sim: (id) => id !== 'chain:100000', chain: [null], firm: { b: 99940 } });
+  assert.strictEqual((await gone.run()).via, 'b');
+});
+test('our own quote takes an aggregator\'s place only when its own minimum is no lower than the least shown', async () => {
+  const rows = () => [lane('a', 100000), pool(99950)];
+  const low = pressing({ rows: rows(), chain: [{ out: 99520n, min: 99022n }] });   // 99500 was shown: too little room to hold it to that
+  assert.strictEqual(await low.run(), null); assert.deepStrictEqual(low.did.tried, []);
+  const held = pressing({ rows: rows(), chain: [{ out: 99950n, min: 99450n }, { out: 99950n, min: 99501n }] });   // asked again at the slippage that leaves the minimum where it was
+  assert.strictEqual((await held.run()).via, 'chain:99950'); assert.strictEqual(held.did.reads.length, 2); assert.ok(held.did.reads[1].slippageBps < 50);
+});
+
+// ── an address typed for a private swap is not paid in the open ──
+function boxed({ able = true, on = true } = {}) {
+  const it = { able, cleared: 0, sent: 0 }, S = {}, HOP = { on, to: '' };
+  const box = { value: '', dispatchEvent: () => { it.sent++; HOP.to = HOP.on && it.able ? box.value : ''; } };
+  const names = { HOP, S, $: () => box, hopAble: () => it.able, clearTo: () => { it.cleared++; box.value = ''; HOP.to = ''; }, Event: class {} };
+  return { it, S, HOP, box, hopTo: new Function(...Object.keys(names), `${fn('hopTo')}; return hopTo;`)(...Object.values(names)), type: (v) => { box.value = v; box.dispatchEvent(); } };
+}
+test('an address typed for a private swap leaves the box with the switch, and with a pair that has to swap in public; it is back when the pair fits again', () => {
+  const t = boxed(); t.type('0xfresh');
+  t.hopTo(); assert.strictEqual(t.box.value, '0xfresh', 'the pair still fits');
+  t.it.able = false; t.hopTo(); assert.strictEqual(t.box.value, '');
+  t.it.able = true; t.hopTo(); assert.strictEqual(t.box.value, '0xfresh'); assert.strictEqual(t.S.toOpen, true);
+  t.HOP.on = false; t.hopTo(); assert.strictEqual(t.box.value, ''); t.HOP.on = true; t.hopTo(); assert.strictEqual(t.box.value, '', 'switched off, it is forgotten');
+});
+test('an address typed for a public swap stays where it is', () => {
+  const t = boxed({ on: false }); t.type('0xbob');
+  t.HOP.on = true; t.hopTo(); t.it.able = false; t.hopTo(); t.HOP.on = false; t.hopTo();
+  assert.deepStrictEqual([t.box.value, t.it.cleared], ['0xbob', 0]);
+});
+test('a private deposit clears the address box, a name typed stays on the private route, and a hop set to go by itself goes in a background tab', () => {
+  assert.match(card, /^function clearTo\(\) \{.*HOP\.to = ''; \}$/m, 'whatever else empties the box forgets the address');
+  const g = fn('hopGo'); assert.ok(g.indexOf('clearTo()') > g.indexOf('await h.start(') && g.indexOf('clearTo()') < g.indexOf('Deposit sent'));
+  assert.match(/^const names = \(\) => [\s\S]*?\n\}\)/m.exec(card)[0], /walletRpcFetch\(1, \{ voice: i \+ 1, sensitive: \(\) => true \}\)/);
+  assert.match(card, /setInterval\(\(\) => \{ if \(ROOT\.isConnected && \(!document\.hidden \|\| HOP\.all\?\.goes\(\)\)\) hopTick\(\); \}, 30e3\)/);
+});
+
+// ── the private swap's figure: asked once, again when a read fails in passing, and never dropped ──
+function pricing(answers) {
+  const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
+  const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
+  const names = { S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+    hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
+    setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
+  const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
+  const settle = async () => { for (let i = 0; i < 12; i++) await null; };
+  return { ...it, asked, painted, clock, settle, run: async (ms) => { clock.at += ms; const due = clock.timers.filter((t) => t.at <= clock.at); clock.timers = clock.timers.filter((t) => t.at > clock.at); for (const t of due) t.f(); await settle(); } };
+}
+const figure = (about) => async () => ({ about, floor: about - 1n }), broke = async () => { throw Object.assign(new Error('The Starfish fees could not be read just now.'), { again: true }); };
+test('a private figure is asked a moment after typing, at once otherwise, and painted again and again costs nothing more', async () => {
+  const t = pricing([figure(100n), figure(200n)]);
+  t.hopPrice(); t.hopPrice(); assert.strictEqual(t.asked.length, 0, 'still typing');
+  await t.run(250); t.hopPrice(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [1, 100n]);
+  t.clock.units = 6n; t.hopPrice(); assert.strictEqual(t.hopNow(), null, 'another amount has no figure yet');
+  t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [2, 200n], 'a pick does not wait');
+  await t.run(250); assert.strictEqual(t.asked.length, 2, 'and the wait it replaced asks nothing');
+});
+test('a read that fails in passing is made again twice before a word is said of it, and then can be pressed again', async () => {
+  const t = pricing([broke, broke, broke, figure(7n)]);
+  t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()], [1, null], 'the card still says it is reading');
+  await t.run(1500); await t.run(3000); assert.strictEqual(t.asked.length, 3);
+  assert.ok(t.hopNow()?.again && /could not be read/.test(t.hopNow().err));
+  Object.assign(t.HOP, { asked: '', tries: 0 }); t.hopPrice(true); await t.settle(); assert.strictEqual(t.hopNow()?.about, 7n);
+});
+test('a figure on screen outlives a refresh that fails, and an answer of no replaces it', async () => {
+  const no = async () => { throw new Error('The USDC pools are too thin for this much. Try less.'); };
+  const t = pricing([figure(9n), broke, broke, broke, no]);
+  t.hopPrice(true); await t.settle();
+  await t.run(61_000); t.hopPrice(true); await t.settle(); await t.run(1500); await t.run(3000);
+  assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [4, 9n], 'kept, as the press reads it all again');
+  await t.run(61_000); t.hopPrice(true); await t.settle(); assert.ok(/too thin/.test(t.hopNow().err) && !t.hopNow().again);
+});
+
+// ── what is shown while the quotes come in ──
+const orderOf = (netOf) => new Function('netOf', `${card.slice(card.indexOf('const sure = '), card.indexOf('\n}\n', card.indexOf('function inOrder(')) + 3)}; return inOrder;`)(netOf);
+async function shown({ solver, scan, market, ran = true }) {
+  const S = { seq: 1, pay: 'p', get: 'g', slip: 50, amt: '1' }, seen = [], see = () => seen.push(S.q.rows.map((r) => Number(r.out)).join());
+  const names = { S, W: {}, kindOf: () => 'agg', tokenOf: () => ({ dec: 18, sym: 'X' }), laterOn: () => false, isEth: () => false, recipient: () => null, now: () => 0, paint: see, paintQuote: see, aheadSoon: () => {}, modsSoon: () => {}, quoteCut: new AbortController(),
+    PREVIEW: '0x1', askable: () => true, watched: (v) => v, honest: (r) => Object.assign(r, { ran }), sure: (r) => !r.sv || !!r.ran, inOrder: orderOf((r) => Number(r.out)), tryRoutes: () => ({ look() {}, busy: () => 0 }), document: { hidden: false }, gasPrice: () => 1n, netOf: (r) => Number(r.out), vsMarket: (_q, r) => market(Number(r.out)), GATE: -0.1, within: (p) => p, chainDeadline: () => 1, ethCall: null, GAS: {},
+    SV: { SOLVERS: [{ id: 's', name: 'S' }], priceOf: solver }, A: { bestRoute: scan } };
+  await new Function(...Object.keys(names), `${fn('quote')}; return quote(1, 10n ** 18n);`)(...Object.values(names));
+  return seen;
+}
+test('a first answer far under the market waits for the others; a fair one is shown at once, and a poor one is when it is all there is', async () => {
+  const market = (out) => out / 1000 - 1, tick = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms)), route = (out) => ({ out, min: out, name: 'pool', kind: 'single' });
+  const scan = (first, last) => async ({ onRoute }) => { onRoute(route(first)); return tick(10, last && route(last)); }, solver = (out) => () => tick(25, out ? { id: 's', name: 'S', out } : null);
+  assert.deepStrictEqual(await shown({ market, scan: scan(15n, 990n), solver: solver(995n) }), ['990', '995,990'], 'the 15 never shows');
+  assert.deepStrictEqual(await shown({ market, scan: scan(980n, 990n), solver: solver(995n) }), ['980', '990', '995,990']);
+  const late = async ({ onRoute }) => { await tick(60); onRoute(route(990n)); return route(990n); };
+  assert.deepStrictEqual(await shown({ market, scan: late, solver: solver(995n), ran: false }), ['990,995', '990,995'], 'a price nobody has run waits for the one read from the chain, and does not go before it');
+  assert.deepStrictEqual(await shown({ market, scan: async () => { await tick(60); return null; }, solver: solver(995n), ran: false }), ['995'], 'and is shown when there is none');
+  assert.deepStrictEqual(await shown({ market, scan: scan(15n, 15n), solver: solver(0n) }), ['15'], 'once, when nothing better came: the card asks before it is pressed');
+  assert.deepStrictEqual(await shown({ market: () => null, scan: scan(15n, 20n), solver: solver(0n) }), ['15', '20', '20'], 'a token with no price to compare is shown as it comes');
+});
+
+// ── what stands in for a private price until it is in ──
+test('another amount shows at once what the last private price makes of it, after the fees; the switch starts from the public figure', () => {
+  const S = { pay: 'eth', get: 'dai', q: null }, HOP = { on: false, last: null, q: null }, src = `${card.slice(card.indexOf('const hopPair = '), card.indexOf('// Starfish\'s own mark'))}${fn('hopSetOn')}; return { hopGuess, hopSetOn };`;
+  const names = { S, HOP, hopAble: () => true, picked: (q) => q.rows[0], hopTo: () => {}, LATER: {}, changed: () => {}, paint: () => {}, requote: () => {} }, { hopGuess, hopSetOn } = new Function(...Object.keys(names), src)(...Object.values(names));
+  assert.strictEqual(hopGuess(5n), 0n, 'nothing to go by');
+  S.q = { wei: 2n * 10n ** 18n, rows: [{ out: 3200n }] }; hopSetOn(true);
+  assert.strictEqual(hopGuess(200_000_000n), 3200n); assert.strictEqual(hopGuess(100_000_000n), 1600n);
+  HOP.last = { pair: 'eth:dai', about: 1900n, fees: 5_000_000n, net: 95_000_000n };   // 1 ETH, 0.05 of it in fees
+  assert.strictEqual(hopGuess(100_000_000n), 1900n); assert.strictEqual(hopGuess(200_000_000n), 3900n, 'the fees are flat, so twice the amount is more than twice'); assert.strictEqual(hopGuess(4_000_000n), 0n, 'all of it fees');
+  hopSetOn(false); hopSetOn(true); assert.strictEqual(hopGuess(100_000_000n), 1900n, 'a private figure is not given up for a public one');
+  S.get = 'usdc'; assert.strictEqual(hopGuess(100_000_000n), 0n, 'nor is it another pair\'s');
+});
+
+// ── which aggregators a quote asks ──
+function aggregators() {
+  const clock = { at: 5_000_000 }, S = { pay: 'eth', get: 'dai' }, src = card.slice(card.indexOf('const AVOID = new Map()'), card.indexOf('});\n', card.indexOf('const watched = ')) + 4);
+  return { clock, S, ...new Function('Date', 'S', 'lc', `${src}; return { askable, watched, shun };`)({ now: () => clock.at }, S, (x) => String(x).toLowerCase()) };
+}
+test('KyberSwap is asked three prices a minute, so the press has the fourth; the others are not counted', () => {
+  const { askable, clock } = aggregators(), kyber = { id: 'kyber' }, other = { id: '0x' };
+  assert.deepStrictEqual([1, 2, 3, 4, 5].map(() => askable(kyber)), [true, true, true, false, false]);
+  assert.ok([1, 2, 3, 4, 5].every(() => askable(other)));
+  clock.at += 61_000; assert.strictEqual(askable(kyber), true, 'a minute later it is asked again');
+});
+test('an aggregator whose route failed for one pair is left out of that pair for five minutes, and still asked about the others', () => {
+  const { askable, shun, S, clock } = aggregators();
+  shun('0x', 'ETH', 'dai');
+  assert.deepStrictEqual([askable({ id: '0x' }), askable({ id: '1inch' })], [false, true]);
+  S.get = 'usdc'; assert.ok(askable({ id: '0x' }), 'another pair');
+  S.get = 'dai'; clock.at += 301_000; assert.ok(askable({ id: '0x' }), 'five minutes later');
+});
+test('an aggregator that says it is busy, or KyberSwap when it drops a request, rests for a minute and is not asked again at once', async () => {
+  for (const [id, error, rests] of [['0x', 'busy 429', true], ['kyber', 'Failed to fetch', true], ['0x', 'busy 503', false], ['0x', 'Failed to fetch', false]]) {
+    const { askable, watched, clock } = aggregators(); let calls = 0;
+    const v = watched({ id, price: async () => { calls++; throw new Error(error); } });
+    await assert.rejects(v.price({}, new AbortController().signal));
+    await v.price({}, new AbortController().signal).catch(() => {});
+    assert.deepStrictEqual([calls, askable({ id })], [rests ? 1 : 2, !rests], `${id}: ${error}`);
+    clock.at += 61_000; assert.ok(askable({ id }));
+  }
+});
+test('a price let go because the amount changed is no reason to rest', async () => {
+  const { askable, watched } = aggregators(), cut = new AbortController(); cut.abort();
+  await assert.rejects(watched({ id: 'kyber', price: async () => { throw new Error('aborted'); } }).price({}, cut.signal));
+  assert.ok(askable({ id: 'kyber' }));
+});
+
 // ── a press is built and sent with the slippage that stood when it was pressed ──
 test('go() keeps the slippage with the press and the swap is built with that, not the card\'s slippage after the awaits', () => {
   const go = fn('go'), prepare = fn('prepare');
   assert.match(go, /slip: S\.slip/, 'kept at the press');
   assert.ok(!/S\.slip/.test(prepare), 'prepare() builds with the press\'s');
   assert.ok(/P\.slip/.test(prepare));
+  assert.ok(!/S\.slip/.test(fn('prepareAgg')) && /P\.slip/.test(fn('prepareAgg')), 'and so does the public swap');
 });
 
 test('the wallet into a private balance, the private deposit and its relayed way in, and the swap out send with the slippage pressed', () => {

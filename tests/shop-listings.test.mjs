@@ -57,7 +57,7 @@ test('a listing is served once the seller holds the card, the shop is approved a
   assert.equal(v.total, 3); assert.equal(v.next, null);
   assert.deepEqual(v.listings.map((x) => x.tokenId), ['3', '2', '1'], 'newest first');
   const x = v.listings[2];
-  assert.deepEqual(Object.keys(x).sort(), ['collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
+  assert.deepEqual(Object.keys(x).sort(), ['block', 'collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
   assert.equal(x.id, idOf(1)); assert.equal(x.sig, SIG); assert.equal(x.priceTac, (50n * E18).toString()); assert.equal(x.seller, S1);
 });
 
@@ -200,4 +200,13 @@ test('a fold kept for one shop is not carried on once a second shop is read', as
   const c3 = chain({ logs: [], world: world() }); const r3 = ranges(c3);
   await makeShopListings({ kv: kv3, rpc: c3.rpc, shop: [SHOP, SHOP2], fromBlock: 100, confirm: 3, now: () => 1_800_000_000_000 }).tick();
   assert.equal(r3[0], 901, 'its own copy is a head start');
+});
+test('a page opening does not wait for a check made only because blocks went by; one about an NFT does, and so does one that is too old', async () => {
+  const c = chain({ logs: [listed(1, lst(1), 120)], world: { ...world(), owners: { 1: S1 } } }); let calls = 0, hold = null;
+  const rpc = c.rpc; c.rpc = async (m, p) => { if (m === 'eth_call') { calls++; await hold; } return rpc(m, p); };
+  let clock = 1_000_000_000_000; const { s } = make(c, memKv(), { rpc: c.rpc, now: () => clock }); await s.tick(); await s.view(); const first = calls;
+  c.head += 5; await s.tick(); let go; hold = new Promise((r) => { go = r; });
+  assert.equal((await s.view({ limit: 500 })).total, 1, 'answered while the node is still being asked'); assert.equal(calls, first + 1, 'and it is being asked');
+  const one = s.view({ id: '1' }); assert.equal(await Promise.race([one, new Promise((r) => setTimeout(r, 20, 'waits'))]), 'waits'); go(); hold = null; assert.equal((await one).total, 1);
+  clock += 200_000; hold = new Promise((r) => { go = r; }); const old = s.view(); assert.equal(await Promise.race([old, new Promise((r) => setTimeout(r, 20, 'waits'))]), 'waits'); go(); await old;
 });

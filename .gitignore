@@ -122,3 +122,5 @@ contracts/starfish/sp1-block/host/target/
 contracts/starfish/vendor/p3-uni-stark/target/
 contracts/starfish/ziren-block/guest/target/
 contracts/starfish/ziren-block/host/target/
+fastbridge-lp/v2/data/
+fastbridge-lp/v2/config.json

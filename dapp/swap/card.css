@@ -628,6 +628,8 @@ html:not([data-page="spx"]) {
 .swc.hopping #rows, .swc.hopping #rcpt, .swc.hopping .sw-foot { display: none; }
 .swc.hop-idle #hop .st { display: none; }
 .swc .later .st { margin-top: 12px; }
+.swc .hop-shut { margin: 0; padding: 2px 2px 0; font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+.swc .hop-shut b { font-weight: 600; color: var(--ink); }
 .swc .hop-high { margin: 10px 0 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, #e8890c 55%, transparent); background: color-mix(in srgb, #e8890c 10%, transparent); border-radius: 14px; font-size: 12.5px; line-height: 1.45; color: var(--ink); }
 .swc .hop-high[hidden] { display: none; }
 .swc .hop-high p { margin: 0; }

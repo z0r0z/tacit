@@ -174,11 +174,33 @@ impl Draft {
         Ok(self.finish(proof))
     }
 
+    /// `prove`, made again until the payload is at most `limit` bytes, `attempts` times at most. A proof's size follows its own randomness
+    /// (the paths its queries share), so a few in ten thousand do not fit the landing contract's queue (`tacit_block_v2::MAX_FORCED_LEN`)
+    /// and another proof of the same spend does. Use it for a spend that must stay one its owner can force.
+    #[cfg(feature = "prove")]
+    pub fn prove_fitting(&self, limit: usize, attempts: u32) -> Result<Built, String> {
+        fitting(limit, attempts, || self.prove())
+    }
+
     /// The spend with `proof`.
     pub fn finish(&self, proof: Vec<u8>) -> Built {
         let payload = blk::forced_payload(&self.spend, &proof, [&self.memos[0], &self.memos[1]], &self.data);
         Built { spend: SpendIn { publics: self.spend.publics(), proof, data: self.data.clone() }, memos: self.memos.clone(), payload, deposit: self.deposit }
     }
+}
+
+/// The first of up to `attempts` proven spends whose payload is at most `limit` bytes; never a longer one.
+#[cfg(any(feature = "prove", test))]
+pub(crate) fn fitting(limit: usize, attempts: u32, mut prove: impl FnMut() -> Result<Built, String>) -> Result<Built, String> {
+    let mut sizes = vec![];
+    for _ in 0..attempts {
+        let built = prove()?;
+        if built.payload.len() <= limit {
+            return Ok(built);
+        }
+        sizes.push(built.payload.len());
+    }
+    Err(format!("no proof in {attempts} fits {limit} bytes: {sizes:?}"))
 }
 
 /// Everything a spend does, from which it is built.

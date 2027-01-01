@@ -1,0 +1,18 @@
+{
+  "chainId": 1,
+  "pool": "0x0000000000001A8F284750553C1c010E80aa98f8",
+  "escrow": "0x0000000000021c969E574cDA4fa00f87fc397774",
+  "deployBlock": 26745274,
+  "ethRpcs": ["https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"],
+  "btcBases": ["https://mempool.space/api", "https://blockstream.info/api"],
+  "prover": { "wasm": "/app/circuit/transact.wasm", "zkey": "/app/circuit/transact.zkey" },
+  "layout": "dual",
+  "host": "0.0.0.0",
+  "port": 10000,
+  "origins": [],
+  "clientIp": { "header": "x-tacit-v2-client" },
+  "tickSecs": 20,
+  "dataDir": "/var/lib/tacit-swap-provider",
+  "maxFeeCapWei": "20000000000",
+  "policy": { "spreadBps": 50, "minSats": 10000, "maxUnits": 2000000, "maxOpen": 2 }
+}
