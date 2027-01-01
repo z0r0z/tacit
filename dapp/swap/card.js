@@ -3503,7 +3503,7 @@ function applyParams(p) {
   if (ax && ATOM.avail && $('#atomic')) { enterAtomic(ax); return; }
   ATOM.waitP = ax && !ATOM.done ? p : null;
   if (ATOM.waitP) { S.note = { h: 'Opening the Bitcoin and ETH swap…', cls: '' }; probeAtomic(); return; }
-  const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair. Try this link again in a moment.', cls: '' } : null;
+  const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair.' + (pairUnderWay() ? PAIR_OPEN : ''), cls: '' } : null;
   // (a name that two listed tokens share opens neither: only an address says which. One of the page's own tokens is never taken for another of its name.)
   const named = (v) => { const x = linkName(v), hits = listed().filter((t) => nameIs(t, x) || t.addr === x), list = hits.filter((t) => !t.custom); return list.length > 1 && !R.TOKENS.some((t) => lc(t.addr) === list[0].addr) ? list : (list.length ? list : hits).slice(0, 1); };
   const find = (v) => { if (!v) return null; if (linkName(v) === 'teth') return 'teth'; const hits = named(v); return hits.length === 1 ? hits[0].addr : null; };
@@ -3677,6 +3677,15 @@ function unguess() {
   if (S.atomic) setAtomic(false);
   $('.mode [data-mode="atomic"]')?.remove(); ROOT.classList.remove('ab'); paintMode();
 }
+// A Bitcoin and ETH swap started here whose money has moved and has not come to its end, by the records the lane keeps in this browser (fast/pair-wire.js). With the lane shut nothing else on this page
+// would say so, and its next step may be waiting for a press. Left out: the phases it ends in (fastbridge-bl.js, fastbridge-el.js) and the one of each side in which nothing has been sent yet.
+const PAIR_STILL = ['built', 'accepted', 'done', 'refunded', 'counter-took', 'aborted', 'lost'];
+const PAIR_OPEN = ' You have a Bitcoin and ETH swap under way: <a href="/btc/#mine">open it</a>.';
+function pairUnderWay() {
+  const moving = (k) => { try { const r = JSON.parse(localStorage.getItem(k)); return !!r?.phase && !PAIR_STILL.includes(r.phase); } catch { return false; } };
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('tacit-fastbridge-pair-v1:mainnet:') && /:(fwd|swaps):/.test(k) && moving(k)) return true; } } catch { /* storage refused: nothing is said */ }
+  return false;
+}
 function probeAtomic() {
   if (ATOM.probing || ATOM.done) return;
   const kept = () => (ATOM.waitP && ASKED?.p === ATOM.waitP && !S.busy && !S.atomic ? ATOM.waitP : null);
@@ -3687,6 +3696,7 @@ function probeAtomic() {
     ATOM.guess = false;
     const p = kept(); ATOM.waitP = null;
     if (p) { if (yes && $('#atomic')) enterAtomic(atomicAsk(p)); else load(p, { fresh: true }); }
+    else if (!yes && !S.note && !S.amt && !S.busy && !S.atomic && pairUnderWay()) { S.note = { h: PAIR_OPEN.trim(), cls: '' }; paintQuote(); }
     try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }

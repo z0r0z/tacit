@@ -42,6 +42,7 @@ export const FLOWS = {
       { kind: 'over', file: 'dapp/front/main.js', at: /if \(!\[([^\]]+)\]\.includes\(r\?\.phase\) \|\| JRN\.get\(`fast:/ },
       { kind: 'over', file: 'dapp/front/main.js', at: /if \(k && k\.startsWith\(p\) && !\[([^\]]+)\]\.includes\(JSON\.parse/ },      // (the tETH way back to Ethereum, tacit-fastbridge-teth-v1: the same machine)
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'FWD_SAYS' },
+      { kind: 'over', file: 'dapp/swap/card.js', name: 'PAIR_STILL', also: { built: 'nothing has been sent yet', accepted: 'the other side\'s, before anything is sent', lost: 'the other side\'s end' } },      // (one list for both sides: what the swap card does not call under way)
       { kind: 'over', file: 'dapp/burndep-ux.js', name: 'FAST_ENDED' },      // (the regular bridge's own reading of these records: whose notes it may take)
       { kind: 'over', file: 'dapp/fastbridge-reverse-provider.js', name: 'TERMINAL',
         not: { aborted: 'this side starts its lock with no quote expiry (bl.start gets no validUntil), and only a lock with one is ever stopped unsent' } },
@@ -59,6 +60,7 @@ export const FLOWS = {
       { kind: 'over', file: 'dapp/fastbridge-el.js', name: 'EL_ENDED' },      // (the list itself: fastbridge-reverse-client.js, fastbridge-pair.js and fastbridge-provider.js import it)
       { kind: 'words', file: 'dapp/fastbridge-reverse-client.js', name: 'SAYS' },
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'REV_SAYS' },
+      { kind: 'over', file: 'dapp/swap/card.js', name: 'PAIR_STILL', also: { accepted: 'nothing has been sent yet', built: 'the other side\'s, before anything is sent', 'counter-took': 'the other side\'s end' } },
       { kind: 'over', file: 'dapp/fast/wire.js', name: 'TERMINAL', also: { rejected: 'no module writes this phase' } },
       { kind: 'over', file: 'dapp/fast/app.js', name: 'ENDED', also: { rejected: 'no module writes this phase' } },
     ],
@@ -134,14 +136,14 @@ export const FLOWS = {
     owner: 'dapp/starfish/wallet/activity.js', field: 'state', kept: 'localStorage tacit-v2-activity:<address>',
     wrote: [{ at: /\bstate: ([^,}\n]+)/g }, { at: /\bstate = ([^;\n]+);/g }, { file: 'dapp/starfish/wallet/starfish-v2-wallet.js', at: /\{ \.\.\.r, state: ([^,}]+)/g }],
     states: {
-      open: 'open', sent: 'open', waiting: 'open', restarting: 'open', resending: 'open', stalled: 'open',
+      open: 'open', sent: 'open', waiting: 'open', restarting: 'open', resending: 'open', stalled: 'open', unanswered: 'open',
       held: 'held', reclaimable: 'held',
-      landed: 'end', refused: 'end', failed: 'end', superseded: 'end', notmade: 'end', returned: 'end', gone: 'end',
+      landed: 'end', refused: 'end', failed: 'end', superseded: 'end', notmade: 'end', returned: 'end', gone: 'end', unsent: 'end',
     },
     copies: [
       { kind: 'same', as: 'open', file: 'dapp/starfish/wallet/activity.js', name: 'OPEN' },      // (what counts as arriving or leaving)
       { kind: 'under', file: 'dapp/starfish/card.js', name: 'KEPT_ROWS' },
-      { kind: 'over', file: 'dapp/starfish/card.js', name: 'ENDED', not: { landed: 'its bar says Done', notmade: 'said calmly, in CALM', returned: 'said calmly, in CALM' } },
+      { kind: 'over', file: 'dapp/starfish/card.js', name: 'ENDED', not: { landed: 'its bar says Done', notmade: 'said calmly, in CALM', returned: 'said calmly, in CALM', unsent: 'said calmly, in CALM' } },
       { kind: 'words', file: 'dapp/starfish/card.js', name: 'CALM', not: { ...Object.fromEntries(['open', 'sent', 'waiting', 'landed'].map((s) => [s, 'its progress bar says it'])), ...Object.fromEntries(['refused', 'failed', 'superseded', 'gone'].map((s) => [s, 'said in ENDED'])) } },
     ],
   },

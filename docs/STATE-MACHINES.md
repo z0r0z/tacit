@@ -49,7 +49,7 @@ Nothing in this rule changes how a flow runs. It is safe to apply one flow at a 
 | Bridge, Ethereum to Bitcoin | `dapp/crossout-ux.js` `stage` | settling, settled, covered, mint-signed, mint-submitted, mint-confirmed, mint-rejected; over: minted | 1 (`OUT_AT`, said once in `bridge/track.js`) |
 | Swap that finishes later | `dapp/swap/later.js` `state` | depositing, waiting, swapping, unsure, shielding; held: held; over: done, stopped | `LATER_OVER`, `LATER_CHIP` |
 | BTC payment from the pool | `dapp/pay/index.html` `state` | posting, out, ready, listed; held: unsold; over: paid, gone | `POOL_SAY` and two lists in the page |
-| Starfish row | `dapp/starfish/wallet/activity.js` `state`, and `standing` in the wallet | open, sent, waiting, restarting, resending, stalled; held: held, reclaimable; over: landed, refused, failed, superseded, notmade | `OPEN`, and `KEPT_ROWS`, `ENDED`, `CALM` in the card |
+| Starfish row | `dapp/starfish/wallet/activity.js` `state`, and `standing` in the wallet | open, sent, waiting, restarting, resending, stalled, unanswered; held: held, reclaimable; over: landed, refused, failed, superseded, notmade, returned, gone, unsent | `OPEN`, and `KEPT_ROWS`, `ENDED`, `CALM` in the card |
 | Activity list | `dapp/activity.js` `status` | pending, proving, open, sending; over, by kind: proven, settled, confirmed, failed, unknown, stale | `RANK`, `statuses`, the vault's `JOB_SAYS` |
 | Storage keys written out in several files | | `tacit-lite-bridge-plan-v1` (3 files), `tacit-burndep-bridge-v1` (4), `tacit-swap-later-v1` (2), `tacit-lite-activity-v1` (2), `tacit-stage-recipes-v1` (2) | each file still has the key |
 
