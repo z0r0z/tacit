@@ -115,7 +115,7 @@ const key = (n) => '0x' + (BigInt(n) << 192n).toString(16).padStart(64, '0');   
   ok(csv[1] === `${new Date(1000).toISOString()},${new Date(61000).toISOString()},"Send 1 TAC, ""rent""",settled,1917,https://x/tx/0xabc`, 'a label with a comma or quote is quoted, a transaction has its link');
   ok(csv[2] === `${new Date(2000).toISOString()},,Received 150 TAC on the Tacit chain,pending,,`, 'an unfinished row leaves its end, block and link empty');
   ok(/id="act-save">Download<\/button>/.test(sheets) && /download: 'tacit-activity\.csv'/.test(sheets) && /items = activityHistory\(listed\(\)\)/.test(sheets) && /actCsv\(activityHistory\(listed\(\)\), txUrl\)/.test(sheets), 'the sheet offers it, for the rows it shows');
-  ok(/const sheetsCtx = \(\) => \(\{ \$, \$\$, OWNNODE, actCsv,/.test(src) && /import \{ actCsv, ACT_KEY/.test(src), 'and gets the function from the page');
+  ok(/const sheetsCtx = \(\) => \(\{[^}]*\bactCsv,/.test(src) && /import \{ actCsv, ACT_KEY/.test(src), 'and gets the function from the page');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
