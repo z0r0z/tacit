@@ -134,9 +134,9 @@ try {
   // an asset's links
   await seed({ tac: 1000, ptac: 10, eth: 1, teth: 3, btc: 0.1, cusd: 50, tacd: 20 });
   const tac = await acts('tac'), eth = await acts('eth'), btc = await acts('btc'), cusd = await acts('usd:cUSD'), tacd = await acts('usd:TACD');
-  ok(tac.Send === '/#card=send:wtac' && tac.Swap === '/#card=swap:tac:ether' && eth.Send === '/#card=send:eth' && btc.Send === '/#card=send:btc' && cusd.Send === '/#card=send:cusd' && !tacd.Send, `Send opens on the asset pressed, from the place that holds most of it, and is not offered where no card sends it (${JSON.stringify({ tac, eth, btc, cusd, tacd })})`);
+  ok(tac.Send === '/#card=send:wtac' && tac.Swap === '/#card=swap:tac:ether' && eth.Swap === '/#card=swap:ether:tac' && eth.Send === '/#card=send:eth' && btc.Send === '/#card=send:btc' && cusd.Send === '/#card=send:cusd' && !tacd.Send, `Send opens on the asset pressed, from the place that holds most of it, and is not offered where no card sends it (${JSON.stringify({ tac, eth, btc, cusd, tacd })})`);
   await seed({ tac: 1000, ptac: 2000, starfish: { tac: 50000 } });
-  ok((await acts('tac')).Send === '/starfish/?asset=tac', 'what Starfish holds is sent from Starfish');
+  ok((await acts('tac')).Send === '/starfish/?tab=send&asset=tac', 'what Starfish holds is sent from Starfish, which opens on Send');
 
   // a read that lands while the page is in use
   await seed({ tac: 1000, eth: 1 });

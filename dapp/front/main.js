@@ -3351,7 +3351,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 // The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
 const NFTG = { m: null, bad: false };
-const nftReady = lazy(() => import('/front/gallery.js?cb=7e338dd6').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+const nftReady = lazy(() => import('/front/gallery.js?cb=27f08b51').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
   patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
@@ -3360,9 +3360,9 @@ const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 // An asset's links open on the asset pressed: Send on the place that holds most of it, by the name the Send card has for that place (Starfish sends from its own page). What no card can send from
 // where it is has no Send here: its row opens the page that does.
 const PF_SEND = { tac: 'tac', tacpub: 'wtac', ctac: 'ctac', devtac: 'ptac', tacbridged: 'tacb', teth: 'eth', dev: 'pp', pubeth: 'ether', btc: 'btc', cbtc: 'cbtc', cusd: 'cusd' };
-const PF_ACTS = { tac: [['Bridge', '/#/chains/bridge'], ['Swap', '/#card=swap:tac:ether'], ['Shield', '/starfish/?asset=tac']], eth: [['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']], btc: [['Lock for cBTC', '/vault/#btc']] };
+const PF_ACTS = { tac: [['Bridge', '/#/chains/bridge'], ['Swap', '/#card=swap:tac:ether'], ['Shield', '/starfish/?asset=tac']], eth: [['Make private', '/#card=shield'], ['Swap', '/#card=swap:ether:tac']], btc: [['Lock for cBTC', '/vault/#btc']] };
 function pfActs(a) {
-  const to = (r) => (r.place === 'starfish' ? r.href : r.send || PF_SEND[r.key] ? `/#card=send:${r.send || PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => at18(r.v, r.dec);
+  const to = (r) => (r.place === 'starfish' ? r.href.replace('?', '?tab=send&') : r.send || PF_SEND[r.key] ? `/#card=send:${r.send || PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => at18(r.v, r.dec);
   const most = a.rows.filter((r) => r.v > 0n && to(r)).sort((x, y) => (units(x) < units(y) ? 1 : -1))[0];
   return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || a.rows.find((r) => r.acts)?.acts || [])];
 }

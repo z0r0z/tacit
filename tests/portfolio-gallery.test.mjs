@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { existsSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
@@ -51,6 +52,12 @@ test('a vault token is worth its pool\'s price, and a share of the pool its part
   const wait = vaultRows({ tokens: {}, shares: { habit: 5n * E18 }, vaults: null }, PX)[0], bad = vaultRows({ tokens: {}, shares: { habit: 5n * E18 }, vaults: null, failed: true }, PX)[0];
   assert.equal(wait.v, null); assert.equal(wait.err, false); assert.equal(bad.err, true);
   assert.deepEqual(vaultRows({ tokens: { habit: 10n ** 14n }, shares: { habit: 1000n }, vaults: null }, PX), [], 'what is left over when all of it was moved is not a holding');
+});
+
+test('every vault has its picture, a file of this site', () => {
+  const rows = vaultRows({ tokens: Object.fromEntries(Object.keys(VAULTS).map((k) => [k, E18])), shares: { habit: E18 } }, PX), icons = rows.flatMap((r) => r.icons || [r.icon]).filter((i) => i !== 'tk-tac');
+  assert.equal(icons.length, Object.keys(VAULTS).length + 1);
+  for (const i of icons) assert.ok(/^I:\/[\w./-]+$/.test(i) && existsSync(new URL('.' + i.slice(2), DAPP)), i);
 });
 
 test('what the API sends is checked, put in order and named', () => {

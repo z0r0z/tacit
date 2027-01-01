@@ -87,7 +87,7 @@ export function readOf(out, holders, pools) {
 const some = (v) => v > 10n ** 14n;
 // The page's rows for what is held in the vaults: a vault's token, worth its pool's price, and shares of that pool, worth their part of both sides in TAC. `vaults`: what readVaults found, by kind.
 export function vaultRows({ tokens = {}, shares = {}, vaults = null, failed = false } = {}, px = null) {
-  const out = [], face = (k) => (k === 'milady' || k === 'aeon' ? `I:/shop/pfp-${k}.jpg` : `L:${VAULTS[k].vault}:${VAULTS[k].symbol.replace(/^v/, '')}`);
+  const out = [], face = (k) => `I:${k === 'milady' || k === 'aeon' ? `/shop/pfp-${k}.jpg` : `/lander/vault-${k}.svg`}`;
   for (const k of KINDS) {
     const v = VAULTS[k], pool = vaults?.[k]?.pool, one = pool ? Number(priceOf(pool)) / 1e18 : null, href = `/shop/#${k}/vault`;
     if (some(tokens[k])) out.push({ key: `nfv-${k}`, icon: face(k), label: v.symbol, dec: 18, max: 4, v: tokens[k], usdPer: one != null && px?.tac ? one * px.tac : null, meta: 'public', where: `${TITLE[k]} vault`, href, show: true, acts: [['Open the vault', href]] });
@@ -102,7 +102,7 @@ export function vaultRows({ tokens = {}, shares = {}, vaults = null, failed = fa
 const CSS = `
 .ppg-nft { margin-top: 28px; }
 .ppg-nft[hidden] { display: none; }
-.ppg-nft .ppg-lbl h2 { margin: 0 0 4px; }
+.ppg-nft .ppg-lbl h2 { margin: 0 0 4px; color: var(--ink); }
 .ppg-nft .ppg-lbl { flex-wrap: wrap; }
 .nf-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .nf-kinds button { min-height: 34px; padding: 4px 12px; font: 500 12.5px/1.2 var(--sans, inherit); color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 999px; cursor: pointer; }
