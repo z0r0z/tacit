@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
 const source = readFileSync(new URL('../dapp/swap/hop.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
 const { makeHops } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../dapp/starfish/wallet/code-note.js', import.meta.url))).toString('base64'));
 
 const base = { owner: '0xabc', from: 1, units: '100000000', lands: '99000000', had: '0', floor: '1', bounty: '1', out: { token: '0x' + '22'.repeat(20), symbol: 'WBTC', decimals: 8 }, to: '0x' + 'dd'.repeat(20), at: Date.now() };
 const sending = { stage: 'sending', escrow: '0x' + 'ee'.repeat(20) };
@@ -107,5 +108,85 @@ await check('an empty price is read twice, and is an answer of no only while a n
   assert.equal(reads, 2);
   await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /There is no price for WBTC/.test(e.message));
   await assert.rejects(priced({ price: async () => none, node: down }).quote(1, 10n ** 8n, base.out), (e) => e.again === true && /could not be read/.test(e.message));
+});
+// a deposit and a send over a stand-in wallet: `deposit(n, options)` and `exit(n, options)` are told which try they are, `view(n)` which read
+function moving({ deposit = async () => {}, exit = async () => {}, view = async (n) => ({ rows: [], balances: { 1: n === 1 && !row ? '0' : '99000000' } }), swap = {}, code = '0x', account = () => '0xabc', asks = [] }, row = null) {
+  const kept = new Map(row ? [['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...row }])]] : []), made = { deposit: 0, exit: 0, view: 0, stages: [] };
+  const wallet = { ready: Promise.resolve(), view: async () => view(++made.view), depositSeen: async () => true, sendable: async () => ({ send: 99_000_000n }),
+    deposit: async (from, units, options) => deposit(++made.deposit, options), exitToAny: async (from, value, out, to, options) => exit(++made.exit, options) };
+  const hops = makeHops({
+    pause: 0, storage: { getItem: (k) => kept.get(k), setItem: (k, v) => kept.set(k, v) }, account, onChange: () => { const r = JSON.parse(kept.get('tacit-swap-hops') || '[]')[0]; if (r && made.stages.at(-1) !== r.stage) made.stages.push(r.stage); }, provider: () => null, askYes: async (text) => { asks.push(text); return true; },
+    load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, v2: { readV2Fee: async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), V2_CONTRACTS: { liveRoute: '0xhelper' } },
+      codeNote, rpc: async (method) => (method === 'eth_getCode' ? code : '0x1'), swap: { swapQuoteAny: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 1n }), swapHand: async () => {}, swapAsk: async () => undefined, ...swap }, wm: { anyOutCheck: async () => ({ floor: 1000n, quoted: 1100n, thin: false }) } }),
+  });
+  const press = (auto = false) => hops.start({ pay: '0x' + '00'.repeat(20), units: 10n ** 8n, out: base.out, to: base.to, auto });
+  return { hops, made, press, row: () => hops.rows()[0] };
+}
+const TOO_FEW = 'Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.';
+const out = (options) => { options.onStage('wallet', { reclaim: { body: '0xb0' } }); options.onStage('sent', { id: 7, txHash: '0x7' }); };
+await check('a deposit stopped by a read that failed in passing is made again by itself, once, before the wallet is asked', async () => {
+  const s = moving({ deposit: async (n, options) => { if (n === 1) throw new Error(TOO_FEW); out(options); } });
+  await s.press();
+  assert.equal(s.made.deposit, 2); assert.equal(s.hops.rows().length, 1); assert.equal(s.row().stage, 'waiting'); assert.equal(s.row().body, '0xb0');
+  const t = moving({ deposit: async () => { throw new Error(TOO_FEW); } });
+  await assert.rejects(t.press(), /Too few Ethereum endpoints/);
+  assert.equal(t.made.deposit, 2); assert.equal(t.hops.rows().length, 0);
+});
+await check('once the wallet has been asked for anything, or on an answer of no, a deposit is never made twice', async () => {
+  for (const [why, deposit] of [
+    ['an approval', async (n, o) => { o.onStage('approve', {}); throw new Error(TOO_FEW); }], ['a signature', async (n, o) => { o.onStage('sign', {}); throw new Error(TOO_FEW); }],
+    ['the transaction', async (n, o) => { o.onStage('wallet', { reclaim: { body: '0xb0' } }); throw new Error(TOO_FEW); }],
+    ['it may be out', async () => { throw Object.assign(new Error('Your wallet did not answer. Try again in a minute.'), { unsure: true }); }],
+    ['an answer of no', async () => { throw new Error('That deposit is over the live ETH cap.'); }],
+  ]) {
+    const s = moving({ deposit });
+    await assert.rejects(s.press()); assert.equal(s.made.deposit, 1, why);
+  }
+});
+await check('an account changed between the two tries stops the second', async () => {
+  let who = '0xabc';
+  const s = moving({ account: () => who, deposit: async () => { who = '0xdef'; throw new Error(TOO_FEW); } });
+  await assert.rejects(s.press(), /switched account/); assert.equal(s.made.deposit, 1);
+});
+await check('the private balance is read twice before a press is turned away for it', async () => {
+  const s = moving({ view: async (n) => { if (n === 1) throw new Error('Failed to fetch'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });
+  await s.press();
+  assert.equal(s.row().stage, 'waiting');
+});
+const handed = async (n, o) => { await o.confirm({ escrow: '0xe5', swap: { floor: 1000n, quoted: 1100n } }); await o.handOver({ intent: {}, escrow: '0xe5' }); o.onStage('accepted', {}); };
+await check('a hop set to go by itself outlasts reads that fail in passing, and asks for a press only when they keep failing', async () => {
+  const go = async (exit) => { const s = moving({ deposit: async (n, options) => out(options), exit }); await s.press(true); return s; };
+  const s = await go(async (n, o) => { if (n <= 3) throw new Error(TOO_FEW); return handed(n, o); });
+  await s.hops.tick();   // landed, and the first send: tried, and tried again, and put off
+  assert.equal(s.made.exit, 2); assert.equal(s.row().stage, 'ready'); assert.equal(s.row().why, ''); assert.doesNotMatch(s.hops.html(), /data-hop-send/); assert.match(s.hops.html(), /Sending it on/);
+  await s.hops.tick();
+  assert.equal(s.made.exit, 4); assert.equal(s.row().stage, 'sending');
+  const t = await go(async () => { throw new Error(TOO_FEW); });
+  for (let k = 0; k < 5; k++) { await t.hops.tick(); assert.equal(t.row().why, '', `look ${k}`); }
+  await t.hops.tick();
+  assert.match(t.row().why, /Too few Ethereum endpoints/); assert.match(t.hops.html(), /data-hop-send/);
+  const made = t.made.exit; await t.hops.tick(); assert.equal(t.made.exit, made, 'nothing more by itself');
+});
+await check('a send is never made again once the relay may have it, nor once its reader was asked', async () => {
+  const held = moving({ exit: handed, swap: { swapHand: async () => { throw new Error('The private route is not answering, so nothing was sent. Try again in a minute.'); } } }, { stage: 'ready' });
+  await held.hops.send('a', true);
+  assert.equal(held.made.exit, 1); assert.equal(held.row().stage, 'ready'); assert.match(held.row().why, /private route/);
+  const late = moving({ exit: async (n, o) => { await o.confirm({ escrow: '0xe5', swap: { floor: 1000n, quoted: 1100n } }); await o.handOver({ intent: {}, escrow: '0xe5' }); throw new Error(TOO_FEW); } }, { stage: 'ready' });
+  await late.hops.send('a', true);
+  assert.equal(late.made.exit, 1); assert.equal(late.row().stage, 'sending'); assert.match(late.row().refused, /Too few/);
+  const early = moving({ exit: async (n, o) => { if (n === 1) throw new Error(TOO_FEW); return handed(n, o); } }, { stage: 'ready' });
+  await early.hops.send('a', true);
+  assert.equal(early.made.exit, 2); assert.equal(early.row().stage, 'sending');
+});
+await check('another address that runs code is said in the question, and holds a send set to go by itself; the account that paid does not', async () => {
+  const asks = [], pressed = moving({ exit: handed, code: '0xef0100' + 'ab'.repeat(20), asks }, { stage: 'ready' });
+  await pressed.hops.send('a', true);
+  assert.match(asks[0], /This address runs code/); assert.equal(pressed.row().stage, 'sending');
+  const byItself = async (to, code) => { const s = moving({ deposit: async (n, options) => out(options), exit: async (n, o) => { if (!(await o.confirm({ escrow: '0xe5', swap: { floor: 1000n, quoted: 1100n } }))) throw new Error('Cancelled. Nothing was sent.'); await o.handOver({ intent: {}, escrow: '0xe5' }); o.onStage('accepted', {}); }, code });
+    await s.hops.start({ pay: '0x' + '00'.repeat(20), units: 10n ** 8n, out: base.out, to, auto: true }); await s.hops.tick(); return s.row(); };
+  const held = await byItself(base.to, '0x6080');
+  assert.equal(held.stage, 'ready'); assert.match(held.why, /has code on it/);
+  assert.equal((await byItself(base.to, '0x')).stage, 'sending');
+  assert.equal((await byItself('0xabc', '0xef0100' + 'ab'.repeat(20))).stage, 'sending');
 });
 console.log(`${n} checks passed`);

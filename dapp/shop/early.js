@@ -10,7 +10,7 @@
   var api = 'https://api.tacit.finance/shop/';
   if (v === 'vault' && own) {
     get(api + 'vaults?v=' + p[0], true); get(api + 'vault/activity?v=' + p[0], true);
-    get('/shop/vault.js?cb=7a498d69'); get('/shop/vault-core.js?cb=19adf66c'); get('/trade/tape.js?cb=337da1f0'); get('/trade/chart.js?cb=e5459ce5');
+    get('/shop/vault.js?cb=23bbba58'); get('/shop/vault-core.js?cb=19adf66c'); get('/trade/tape.js?cb=337da1f0'); get('/trade/chart.js?cb=e5459ce5');
   } else if (v === 'vaults') { get(api + 'vaults', true); get(api + 'vault/activity', true); }
   else if (own || !p[0]) get(api + 'vaults', true);
 })();
