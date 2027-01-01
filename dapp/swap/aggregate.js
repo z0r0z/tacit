@@ -1,7 +1,7 @@
 import { decodeZRouterCall, ZROUTER } from '../zrouter-guard.js';
 import { ZQUOTER, ZERO, SOURCES, checkRoute } from './route.js?cb=34f9fb59';
 
-const SEL = { viaEth: 'e453166e', split: '892af013', hybrid: '85f86a90', quotes: 'e1fd10bc' };
+const SEL = { viaEth: 'e453166e', split: '892af013', hybrid: '85f86a90', quotes: 'e1fd10bc', one: 'e7798987' };
 const HEAVY = '0x11E1A300';
 const lc = (s) => String(s || '').toLowerCase();
 const strip = (h) => String(h || '').replace(/^0x/, '');
@@ -35,17 +35,27 @@ async function paysFloor(ethCall, c, block) {
   } catch { return false; }
 }
 
-async function read(ethCall, data, block, fail) {
-  try { const r = strip(await ethCall(ZQUOTER, '0x' + data, block, { gas: HEAVY })); return r.length >= 640 ? r : null; }
+async function read(ethCall, data, block, fail, o = { gas: HEAVY }) {
+  try { const r = strip(await ethCall(ZQUOTER, '0x' + data, block, o)); return r.length >= 640 ? r : null; }
   catch (e) { if (!(e?.revert || /revert|out of gas|gas required/i.test(e?.message || ''))) fail.push(e); return null; }
 }
 
-function judged({ v, sp, hy }, { to, tokenIn, tokenOut, amt, dl, slip, ethIn }) {
+// The first of two reads to give an answer. The second is started when the first gives none, or has given none for `ms`. (`read` never throws.)
+const either = (first, second, ms) => new Promise((ok) => {
+  let left = 2, began = false;
+  const begin = () => { if (began) return; began = true; clearTimeout(t); second().then(end); };
+  const end = (r) => { left--; if (r || !left) ok(r || null); else begin(); };
+  const t = setTimeout(begin, ms);
+  first().then(end);
+});
+
+function judged({ v, sp, hy, one }, { to, tokenIn, tokenOut, amt, dl, slip, ethIn }) {
   const cands = [];
   if (v) {
     const a = quoteAt(v, 0), b = quoteAt(v, 4), two = b.amountOut > 0n;
     cands.push({ kind: two ? 'twohop' : 'single', out: two ? b.amountOut : a.amountOut, callData: bytesAt(v, 9), value: at(v, 10), slip, name: two ? `${nameOf(a)} → ${nameOf(b)}` : nameOf(a), legs: [a, ...(two ? [b] : [])] });
   }
+  if (one) { const a = quoteAt(one, 0); cands.push({ kind: 'single', out: a.amountOut, callData: bytesAt(one, 4), value: at(one, 6), slip, name: nameOf(a), legs: [a] }); }
   for (const [h, kind] of [[sp, 'split'], [hy, 'hybrid']]) {
     if (!h) continue;
     const l0 = quoteAt(h, 0), l1 = quoteAt(h, 4), both = l0.amountOut > 0n && l1.amountOut > 0n;
@@ -68,28 +78,39 @@ function judged({ v, sp, hy }, { to, tokenIn, tokenOut, amt, dl, slip, ethIn }) 
 }
 const bestOf = (routes) => (routes.length ? routes.reduce((x, y) => (y.out > x.out ? y : x)) : null);
 
-export async function bestRoute({ ethCall, to, refundTo = to, tokenIn, tokenOut, amountIn, slippageBps = 50, deadline, block = 'latest', onRoute = null }) {
+// `quick` also asks zQuoter for the best single pool: a light read that ordinary nodes run too, so there is a route while the whole-market scans are out, and when they fail.
+// It goes through the same check as the others, and a scan that finds better takes its place. `patience` (ms): with a route in hand, a scan still out is waited for this
+// long and no longer, so a node that hangs does not hold up what the others answered.
+export async function bestRoute({ ethCall, to, refundTo = to, tokenIn, tokenOut, amountIn, slippageBps = 50, deadline, block = 'latest', onRoute = null, quick = false, patience = 0 }) {
   const slip = BigInt(slippageBps);
   const amt = BigInt(amountIn), dl = BigInt(deadline), ethIn = lc(tokenIn) === ZERO;
   const terms = (s) => [addr(to), addr(tokenIn), addr(tokenOut), word(amt), word(s), word(dl)].join('');
   const fail = [], got = {}, T = { to, tokenIn, tokenOut, amt, dl, slip, ethIn };
   const result = (best, quotes) => ({ out: best.out, min: best.min, callData: best.callData, value: best.value, name: best.name, kind: best.kind, legs: best.legs, quotes, tokenIn, tokenOut, amountIn: amt, to, refundTo, deadline: dl, slippageBps: Number(slippageBps), curvePools: best.curvePools || [] });
-  let shown = null;
+  let shown = null, timer = 0, enough = null;
+  const waited = new Promise((ok) => { enough = ok; });
   const early = () => {
-    const best = onRoute && bestOf(judged(got, T).ok);
-    if (!best || (shown && best.out <= shown.out)) return;
+    const best = (onRoute || patience > 0) && bestOf(judged(got, T).ok);
+    if (!best) return;
+    if (patience > 0 && !timer) timer = setTimeout(enough, patience);
+    if (!onRoute || (shown && best.out <= shown.out)) return;
     shown = best;
     try { onRoute(result(best, [])); } catch { }
   };
-  const ask = (k, data) => read(ethCall, data, block, fail).then((r) => { got[k] = r; early(); return r; });
-  const [v, sp, hy, qs] = await Promise.all([
+  const keep = (k, p) => p.then((r) => { got[k] = r; early(); }), ask = (k, data) => keep(k, read(ethCall, data, block, fail));
+  const one = SEL.one + addr(to) + word(0) + addr(tokenIn) + addr(tokenOut) + word(amt) + word(slip) + word(dl);
+  const all = Promise.all([
     ask('v', SEL.viaEth + addr(to) + addr(refundTo) + word(0) + addr(tokenIn) + addr(tokenOut) + word(amt) + word(slip) + word(dl)),
     ask('sp', SEL.split + terms(slip)),
     ask('hy', SEL.hybrid + terms(slip)),
-    read(ethCall, SEL.quotes + word(0) + addr(tokenIn) + addr(tokenOut) + word(amt), block, []),
+    read(ethCall, SEL.quotes + word(0) + addr(tokenIn) + addr(tokenOut) + word(amt), block, []).then((r) => { got.qs = r; }),
+    quick ? keep('one', either(() => read(ethCall, one, block, []), () => read(ethCall, one, block, [], {}), 900)) : null,
   ]);
-  if (!v && !sp && !hy && fail.length >= 3) throw fail[0];
-  const { ok, unknown } = judged({ v, sp, hy }, T);
+  await (patience > 0 ? Promise.race([all, waited]) : all);
+  clearTimeout(timer);
+  const { v, sp, hy, qs } = got, had = { ...got };
+  if (!v && !sp && !hy && !had.one && fail.length >= 3) throw fail[0];
+  const { ok, unknown } = judged(had, T);
   const known = ok.reduce((m, c) => (c.out > m ? c.out : m), 0n);
   for (const { c, want } of unknown) if (c.out > known && !ok.some((x) => x.callData === c.callData) && checkRoute(c.callData, want) === null && await paysFloor(ethCall, c, block)) { c.curvePools = want.curvePools; ok.push(c); }
   if (!ok.length) return null;

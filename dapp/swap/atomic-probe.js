@@ -6,7 +6,9 @@
 // through the code that checks each ad's signature (fastbridge-mailbox.js readProviders, on the ads already read), so an ad no key signed does not open the mode. A provider's own
 // address is read only when no board names the pair: a provider that is restarting answers a browser with an error no page can hide, and the board has already said what is needed.
 //
-//   probeAtomic({ fetchImpl, lists, now })  ->  Promise<boolean>        never rejects: a read that fails is a no
+// `direct: false` leaves that last ask out: while no new pair swap is taken, a provider that is asleep is not worth an error on every visit.
+//
+//   probeAtomic({ fetchImpl, lists, now, direct, v2 })  ->  Promise<boolean>    never rejects: a read that fails is a no (`v2`: pool v2's configured provider, yes at once)
 
 import { swapSetup } from '/pool-v2/swap-providers.js';
 
@@ -17,7 +19,7 @@ const ofPair = (x) => !!x && typeof x === 'object' && plainHex(x.btcAsset) === S
 const plainHex = (v) => String(v || '').replace(/^0x/, '').toLowerCase();
 const onlyHttps = (b) => typeof b === 'string' && /^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(b);
 
-export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000, v2 = swapSetup() } = {}) {
+export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000, direct = true, v2 = swapSetup() } = {}) {
   try {
     // over pool v2 the provider is the one configured (pool-v2/swap-providers.js), not a board's
     if (v2) return true;
@@ -41,6 +43,7 @@ export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = n
       }
     }
     // no board names the pair (or none could be checked): a provider that serves its own HTTP is asked directly, as the bridge page does: its terms are what its key signs for
+    if (!direct) return false;
     const serverHits = await Promise.all(servers.map(async (base) => ofPair(await get(`${base.replace(/\/$/, '')}/info`))));
     return serverHits.some(Boolean);
   } catch { return false; }

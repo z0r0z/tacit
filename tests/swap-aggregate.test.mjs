@@ -182,3 +182,49 @@ test('the selector is taken on a swapV2 only: any other deadline, or a swapV3 or
   assert.strictEqual(await askOne(E, (raw) => reworded(raw, { deadline: MAXD })), null, 'a swapV3 or swapV4 with the selector as its deadline');
   assert.ok(await askOne(E, (raw) => raw), 'while the recorded ETH → DAI route is one');
 });
+
+// ── the light answer beside the scans, and how long a scan is waited for ──
+const W = (v) => BigInt(v).toString(16).padStart(64, '0'), A20 = (a) => a.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+const PAYEE = '0x' + '5a'.repeat(20), AMT = 10n ** 18n, DL = 1_900_000_000n;
+// a swapV3 of ETH for USDC, as zQuoter writes one, paying `to` at least 0.5% under `out`
+const swap = (out, to = PAYEE) => 'afeae12b' + A20(to) + W(0) + W(500) + W(0) + A20(USDC) + W(AMT) + W((out * 9950n) / 10000n) + W(DL);
+const body = (hex) => W(hex.length / 2) + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
+const light = (out, to) => '0x' + W(3) + W(5) + W(AMT) + W(out) + W(7 * 32) + W((out * 9950n) / 10000n) + W(AMT) + body(swap(out, to));           // buildBestSwap's answer
+const whole = (out) => '0x' + W(3) + W(5) + W(AMT) + W(out) + W(0).repeat(4) + W(10 * 32) + W(AMT) + body(swap(out));                              // a split scan that found one pool
+const LIGHT = '0xe7798987', SPLIT = '0x892af013', after = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+// `answers`: by selector, a function of the gas asked; anything else is a node that is down
+function market(answers) {
+  const reads = [];
+  return { reads, ethCall: async (to, data, block, o = {}) => { const sel = data.slice(0, 10); reads.push(`${sel}${o.gas ? '' : ' plain'}`); if (!answers[sel]) throw new Error('Failed to fetch'); return answers[sel](o.gas); } };
+}
+const quote = (ethCall, over = {}) => bestRoute({ ethCall, to: PAYEE, tokenIn: ZERO, tokenOut: USDC, amountIn: AMT, slippageBps: 50, deadline: DL, ...over });
+
+test('quick: the best single pool is a route while the scans fail, and without it there is none', async () => {
+  const m = market({ [LIGHT]: () => light(1600_000000n) });
+  await assert.rejects(quote(m.ethCall), /Failed to fetch/);
+  assert.ok(!m.reads.includes(LIGHT), 'it is asked only when asked for');
+  const q = await quote(m.ethCall, { quick: true });
+  assert.deepStrictEqual([q.out, q.min, q.value, q.name, q.kind], [1600_000000n, 1592_000000n, AMT, 'Uniswap v3 0.05%', 'single']);
+});
+test('quick: a scan that finds better takes its place, and the early answer comes first', async () => {
+  const seen = [], m = market({ [LIGHT]: () => light(1600_000000n), [SPLIT]: () => after(30, whole(1601_000000n)) });
+  const q = await quote(m.ethCall, { quick: true, onRoute: (r) => seen.push(r.out) });
+  assert.strictEqual(q.out, 1601_000000n); assert.deepStrictEqual(seen, [1600_000000n, 1601_000000n]);
+});
+test('quick: the light answer is held to the same check as the others', async () => {
+  assert.strictEqual(await quote(market({ [LIGHT]: () => light(1600_000000n, '0x' + 'bd'.repeat(20)), [SPLIT]: () => '0x' }).ethCall, { quick: true }), null, 'one that pays somebody else is no route');
+});
+test('quick: the ordinary nodes are asked for it only when the scan nodes refuse it', async () => {
+  const fine = market({ [LIGHT]: () => light(1600_000000n), [SPLIT]: () => whole(1600_000000n) });
+  await quote(fine.ethCall, { quick: true }); assert.ok(!fine.reads.includes(`${LIGHT} plain`));
+  const m = market({ [LIGHT]: (gas) => { if (gas) throw new Error('busy'); return light(1600_000000n); } });
+  assert.strictEqual((await quote(m.ethCall, { quick: true })).out, 1600_000000n); assert.ok(m.reads.includes(`${LIGHT} plain`));
+});
+test('patience: with a route in hand, a scan that hangs is not waited for; with none, it is', async () => {
+  const hung = () => new Promise(() => {}), m = { '0xe453166e': hung, '0x85f86a90': hung, '0xe1fd10bc': hung };
+  const q = await Promise.race([quote(market({ ...m, [SPLIT]: () => whole(1600_000000n) }).ethCall, { patience: 40 }), after(1500, 'still waiting')]);
+  assert.strictEqual(q.out, 1600_000000n);
+  assert.strictEqual(await Promise.race([quote(market({ ...m, [SPLIT]: () => whole(1600_000000n) }).ethCall), after(150, 'still waiting')]), 'still waiting', 'a caller that names no patience waits for every scan, as before');
+  const late = await Promise.race([quote(market({ ...m, [SPLIT]: () => after(120, whole(1600_000000n)) }).ethCall, { patience: 20 }), after(1500, 'still waiting')]);
+  assert.strictEqual(late.out, 1600_000000n, 'the wait is counted from the first route, not from the start');
+});

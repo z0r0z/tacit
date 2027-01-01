@@ -68,6 +68,21 @@ for (const [label, tokenIn, tokenOut, amountIn] of [['USDC → WBTC', T.USDC, T.
   ok((await bal(tokenOut, ZROUTER)) === 0n || tokenOut === ZERO, `${label}: nothing of it is left at zRouter`);
 }
 
+// ── the light answer alone (`quick`), as when every whole-market scan fails: still a route that passes the guard, runs, and pays at least its floor ──
+{
+  const LIGHT = '0xe7798987', only = (to, data, block, o) => (data.startsWith(LIGHT) ? upCall(to, data, block, o) : Promise.reject(new Error('the scan is down')));
+  for (const [label, tokenIn, tokenOut, amountIn] of [['ETH → LINK', ZERO, T.LINK, 10n ** 18n], ['ETH → USDC', ZERO, T.USDC, 2n * 10n ** 18n], ['ETH → PEPE', ZERO, T.PEPE, 3n * 10n ** 17n], ['USDC → WBTC', T.USDC, T.WBTC, 5000n * 10n ** 6n], ['LINK → USDC', T.LINK, T.USDC, 100n * 10n ** 18n]]) {
+    const q = await bestRoute({ ethCall: only, block: BLOCK, to: WHO, refundTo: WHO, tokenIn, tokenOut, amountIn, slippageBps: 50, deadline: BigInt(now + 1200), quick: true });
+    ok(!!q && q.min > 0n && q.min <= q.out && q.value === (tokenIn === ZERO ? amountIn : 0n), `light, ${label}: a route that passes the guard (${q ? `${q.name}, ${q.out} at least ${q.min}` : 'none'})`);
+    if (!q) continue;
+    if (tokenIn !== ZERO) ok((await send(tokenIn, encApprove(ZROUTER, amountIn))).status === '0x1', `light, ${label}: zRouter may spend exactly the amount`);
+    const in0 = await bal(tokenIn, WHO), out0 = await bal(tokenOut, WHO), rc = await send(ZROUTER, q.callData, q.value), got = (await bal(tokenOut, WHO)) - out0;
+    ok(rc.status === '0x1' && got >= q.min, `light, ${label}: it runs (${BigInt(rc.gasUsed)} gas) and pays ${got}, at least its floor ${q.min}`);
+    if (tokenIn !== ZERO) ok(in0 - (await bal(tokenIn, WHO)) === amountIn, `light, ${label}: spent exactly ${amountIn}`);
+    ok((await bal(tokenOut, ZROUTER)) === 0n, `light, ${label}: nothing of it is left at zRouter`);
+  }
+}
+
 // ── a mix: a direct swap beside a chain through ETH, found for mid-cap tokens at size, then executed ──
 {
   const MID = { UNI: ['0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984', 37500n * 10n ** 18n], AAVE: ['0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9', 1200n * 10n ** 18n], wstETH: ['0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', 103n * 10n ** 18n] };
