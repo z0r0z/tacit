@@ -30781,9 +30781,9 @@ async function loadUnspentSpCredits(diag = null) {
 
 // What sweeping coins (each { value, _sp? }, any order) into one P2WPKH coin comes to at a fee rate: the coins that add more than their own input costs, one fee for all of them, no change.
 // ok when the one coin that results is at least max(DUST, minOut).
-function planSatsSweep(coins, feeRate, minOut = 0) {
+function planSatsSweep(coins, feeRate, minOut = 0, recipientIsP2tr = false) {
   const list = [...(coins || [])].filter((u) => Number(u?.value) > 0).sort((a, b) => b.value - a.value).slice(0, 400);   // the largest 400: one transaction stays well under the standard size
-  const fee = (n) => feeFor(estSatsSendVb(n, false, false, list.slice(0, n).filter((u) => u._sp).length), feeRate);
+  const fee = (n) => feeFor(estSatsSendVb(n, false, recipientIsP2tr, list.slice(0, n).filter((u) => u._sp).length), feeRate);
   let n = list.length;
   while (n > 0 && list[n - 1].value <= fee(n) - fee(n - 1)) n--;
   const picked = list.slice(0, n), total = picked.reduce((a, u) => a + u.value, 0), f = n ? fee(n) : 0, out = total - f;
@@ -30811,6 +30811,7 @@ function satsSendFeeMargin(previewFee) { return Math.max(100, Math.ceil(previewF
 
 // sweep: { minOut } sends every spendable coin worth its own fee (the address's coins and its silent payments) to this key's own address as one coin, after one fee, and refuses a result under minOut;
 // with preview: true it only says what that would be ({ ok, n, total, fee, out }) and signs nothing. A sweep never takes another address: it is the one way to make several small coins into one.
+// preview with sweep: { send: true, to } is the most one payment to `to` can carry from the confirmed coins (a taproot-sized output while `to` is not known yet): out is the amount to send.
 async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = null, sweep = null, preview = false }) {
   await ensurePrivkey();
   if (sweep) recipientAddr = wallet.address();
@@ -30881,7 +30882,9 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
   let picked = [], total = 0, fee = 0, hasChange = false, change = 0;
   const _numP2tr = () => picked.filter(u => u._sp).length;
   if (sweep) {
-    const plan = planSatsSweep(allSats, feeRate, sweep.minOut);
+    const plan = preview && sweep.send
+      ? planSatsSweep(allSats.filter((u) => u.status?.confirmed), feeRate, 0, !decodeP2wpkhAddress(sweep.to || ''))
+      : planSatsSweep(allSats, feeRate, sweep.minOut);
     if (preview) { const { picked: used, ...said } = plan; return { ...said, sp: used.filter((u) => u._sp).length }; }   // counts and sats only: the coins carry spending keys
     if (!plan.ok) throw new Error(`These coins add up to ${plan.total.toLocaleString('en-US')} sats, which leaves ${Math.max(0, plan.out).toLocaleString('en-US')} after the ${plan.fee.toLocaleString('en-US')} sats fee: not enough${sweep.minOut ? ` for one coin of ${Number(sweep.minOut).toLocaleString('en-US')}` : ''}. Nothing was sent.`);
     picked = plan.picked; total = plan.total; fee = plan.fee; amt = plan.out;
@@ -30903,6 +30906,11 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
       hasChange = false;
       break;
     }
+  }
+  // A coin worth less than its own input can put an amount that the other coins cover out of reach of the order above.
+  if (fee === 0) {
+    const plan = planSatsSweep(allSats, feeRate, 0, recipientIsP2tr);
+    if (plan.n && plan.total >= amt + plan.fee) { picked = plan.picked; total = plan.total; fee = total - amt; change = 0; hasChange = false; }
   }
   if (fee === 0) {
     const have = total;

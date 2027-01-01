@@ -1931,7 +1931,7 @@ function btcSendForm(f, status, b) {
     ${held.length ? segSub('btca', BTC.asset, [['btc', 'BTC'], ...held.map((a) => [a.id, a.ticker])]) : ''}
     <div class="lbl"><span>To</span></div>
     <div class="amt text"><input id="bt-to" placeholder="${token ? 'tacit1…, tcs1… or a name' : 'tacit1…, sp1…, bc1… or a name'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
-    <div class="lbl"><span>Amount</span>${token ? html`<button type="button" id="bt-max">${fmt(token.balance, dec, 8)} ${unit}</button>` : b ? html`<span>${fmt(b.sats + b.silent, 8, 8)} BTC</span>` : ''}</div>
+    <div class="lbl"><span>Amount</span>${token ? html`<button type="button" id="bt-max">${fmt(token.balance, dec, 8)} ${unit}</button>` : b ? html`<span>${fmt(b.sats + b.silent, 8, 8)} BTC · <button type="button" id="bt-max">Max</button></span>` : ''}</div>
     <div class="amt"><input id="bt-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${token ? unit : html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>BTC`}</span></div>
     <div class="rcpt" id="bt-rcpt" hidden></div>
     <button class="btn" type="button" id="bt-go" disabled>Send ${unit}</button>
@@ -1950,7 +1950,24 @@ function btcSendForm(f, status, b) {
   paidLine(); loadSwapPayouts().then(paidLine, () => {});
   $$('[data-copy]', f).forEach((x) => x.onclick = () => copy(x.dataset.copy, 'Link copied'));
   const to = $('#bt-to'), amt = $('#bt-amt'), go = $('#bt-go'), rc = $('#bt-rcpt');
-  $('#bt-max')?.addEventListener('click', () => { amt.value = plain(token.balance, dec); amt.dispatchEvent(new Event('input')); });
+  const max = $('#bt-max');
+  const fill = (v) => { amt.value = plain(v, dec); amt.dispatchEvent(new Event('input')); };
+  // For BTC the most that can go is the confirmed coins less the Bitcoin fee, which the send builder works out.
+  if (max) max.onclick = token ? () => fill(token.balance) : () => busy(max, async () => {
+    const pub = S.key?.pubHex, typed = amt.value;
+    if (!pub) return;
+    try {
+      say(status, 'Working out the Bitcoin fee…');
+      const dest = to.value.trim() ? (await btcRouteM(to.value.trim(), null).catch(() => null))?.to : null;
+      await (await getUx()).syncCbtcLockReservations(walletPriv());                  // a live lock is not counted
+      const q = await withKey((t) => t.buildAndBroadcastSatsSend({ sweep: { send: true, to: dest }, preview: true }), pub);
+      if (!amt.isConnected || S.key?.pubHex !== pub) return;
+      if (amt.value !== typed) return say(status, '');
+      if (!q.ok) return say(status, 'No confirmed BTC is left to send after the Bitcoin fee.');
+      say(status, `Leaves ${q.fee.toLocaleString('en-US')} sats for the Bitcoin fee.`);
+      fill(BigInt(q.out));
+    } catch (e) { sayErr(status, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('No BTC here to send yet.') : e); }
+  });
   let route = null, seq = 0;
   onEdit([to, amt], go, async (e) => {
     const my = ++seq;
