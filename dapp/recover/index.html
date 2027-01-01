@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://tacit-node-gw.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-DOAwDd2nEQ9Z2vekoRNvUmTETgDoaUsPJqfsQbDwzkY='; connect-src 'self' https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://tacit-node-gw.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/help/widget.js":"/help/widget.js?cb=417d6ff4","/identity-message.js":"/identity-message.js?cb=cbb249c4","/nostr-board.js":"/nostr-board.js?cb=da974721","/prf-wallet.js":"/prf-wallet.js?cb=460b2275","/private-route.js":"/private-route.js?cb=ea8c5718","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/vendor/tacit-satsconnect.min.js":"/vendor/tacit-satsconnect.min.js?cb=fa34acee"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>tacit recover</title>
 <meta name="description" content="Recover a saved Tacit browser key."><link rel="canonical" href="https://tacit.finance/recover/"><link rel="icon" href="/favicon.svg">
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
@@ -10,15 +13,15 @@
 <!-- preload-roots: /recover/app.js -->
 <!-- preload:begin -->
 <link rel="modulepreload" href="/recover/app.js?cb=d7c10822">
-<link rel="modulepreload" href="/esplora-route.js">
-<link rel="modulepreload" href="/private-route.js">
-<link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/esplora-batch.js">
+<link rel="modulepreload" href="/esplora-route.js?cb=1f025786">
+<link rel="modulepreload" href="/private-route.js?cb=ea8c5718">
+<link rel="modulepreload" href="/evm-pool-relays.js?cb=8f2af592">
+<link rel="modulepreload" href="/esplora-batch.js?cb=f09dc049">
 <link rel="modulepreload" href="/recover/core.js?cb=82a3a417">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/prf-wallet.js">
-<link rel="modulepreload" href="/tacit-chain-root.js">
-<link rel="modulepreload" href="/identity-message.js">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=97254d69" fetchpriority="high">
+<link rel="modulepreload" href="/prf-wallet.js?cb=460b2275">
+<link rel="modulepreload" href="/tacit-chain-root.js?cb=0a891bbb">
+<link rel="modulepreload" href="/identity-message.js?cb=cbb249c4">
 <link rel="modulepreload" href="/recover/ui.js?cb=6ca48901">
 <!-- preload:end -->
 <style>

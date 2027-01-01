@@ -3,7 +3,7 @@
 //   node --test tests/nft-reconcile.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcileHoldings } from '../worker/src/nft-reconcile.js';
+import { reconcileHoldings, readMany } from '../worker/src/nft-reconcile.js';
 import { MULTICALL3, encodeBatch } from '../dapp/trade/batch.js';
 
 const ME = '0x' + 'a'.repeat(40), OTHER = '0x' + 'b'.repeat(40);
@@ -76,6 +76,28 @@ test('collections that disagree are searched side by side', async () => {
   const rpc = async (m, p) => { if (m !== 'eth_getLogs') return c.rpc(m, p); most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 5)); now--; return c.rpc(m, p); };
   const r = await reconcileHoldings({ rpc, sets, owner: ME, h: idx([]) });
   assert.equal(most, 2); assert.deepEqual(r.cards.map((x) => x.collection), [Z, G], 'and come in the order of the collections'); assert.equal(r.stale, false);
+});
+
+test('a wallet with hundreds of a collection keeps them all while the index is one behind', async () => {
+  const ids = Array.from({ length: 720 }, (_, i) => i + 1), c = chain({ owners: Object.fromEntries(ids.map((i) => [`${Z}:${i}`, ME])), logs: [{ address: Z, topics: ['0xddf', ta(OTHER), ta(ME), w(720)] }] });
+  const r = await reconcileHoldings({ rpc: c.rpc, sets, owner: ME, h: idx(ids.slice(0, 719).map((i) => [Z, i])) });
+  assert.equal(r.cards.length, 720); assert.equal(r.stale, false); assert.equal(c.calls.sent, 5, 'the count, and each of them asked who holds it, two hundred to a call');
+});
+
+test('when nobody says who holds them, what the index named stays, and the answer is not sure', async () => {
+  const c = chain({ owners: { [`${Z}:10`]: ME, [`${Z}:11`]: ME, [`${Z}:12`]: ME, [`${G}:5`]: ME } });
+  const rpc = async (m, p) => { if (m === 'eth_call' && callsIn(p[0].data)[0].data.startsWith('0x6352211e')) throw new Error('no node answered'); return c.rpc(m, p); };
+  const r = await reconcileHoldings({ rpc, sets, owner: ME, h: idx([[Z, 10], [Z, 11], [G, 5]]) });
+  assert.deepEqual(r.cards.map((x) => x.tokenId), ['10', '11', '5']); assert.equal(r.stale, true); assert.deepEqual(r.counts, { zombi: 3, zorgz: 1 });
+});
+
+test('many reads go four calls at a time at the most, and come back in the order they were asked', async () => {
+  let now = 0, most = 0, sent = 0;
+  const rpc = async (m, [c]) => { sent++; most = Math.max(most, ++now); const list = callsIn(c.data), n = Number(BigInt(list[0].data)); await new Promise((r) => setTimeout(r, n === 1 ? 20 : 1)); now--; return answers(list.map((x) => x.data)); };
+  const calls = Array.from({ length: 47 }, (_, i) => ({ to: Z, data: w(i + 1) })), out = await readMany(rpc, calls, 5);
+  assert.deepEqual(out, calls.map((c) => c.data), 'the slowest first one holds its place'); assert.equal(sent, 10); assert.equal(most, 4);
+  assert.deepEqual(await readMany(rpc, []), []);
+  await assert.rejects(readMany(async () => { throw new Error('no node answered'); }, calls, 5), /no node/, 'and one that fails is not taken for empty answers');
 });
 
 test('only the collection that disagrees is searched', async () => {

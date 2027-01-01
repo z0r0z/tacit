@@ -1,0 +1,126 @@
+// The WebAssembly half of finding one's own notes (dapp/scan-fast.js, dapp/vendor/tacit-scan.js, build/scan-wasm) must say exactly what the script says: a note it ruled
+// out by mistake would be money its owner cannot see. So: the same shared points and the same ML-KEM secrets, the same verdict on every memo (one's own, another's, a
+// malformed one), and a module that answers wrongly, or cannot run, changes nothing.
+//   node --test tests/scan-fast.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { secp, sha256, keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
+import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
+import { WASM } from '../dapp/vendor/tacit-scan.js';
+import { makeScanFast, scanFast } from '../dapp/scan-fast.js';
+import { makeMemoProbe } from '../dapp/confidential-memo-probe.js';
+import { makeConfidentialMemo } from '../dapp/confidential-memo.js';
+import { makeConfidentialPool } from '../dapp/confidential-pool.js';
+import { memoKeys, sealMemo, openMemo, openMemos, memoChecks, KEM_CT } from '../dapp/tacit-chain-memo.js';
+
+const N = secp.CURVE.n, Pt = secp.ProjectivePoint;
+const rand = () => (BigInt('0x' + randomBytes(32).toString('hex')) % (N - 1n)) + 1n;
+const hex = (b) => Buffer.from(b).toString('hex');
+const load = async () => (await WebAssembly.instantiate(Buffer.from(WASM, 'base64'), {})).instance.exports;
+const inScript = (k, p) => Pt.fromHex(p).multiply(k).toRawBytes(true);
+const pointOf = (k) => Pt.BASE.multiply(k).toRawBytes(true);
+const plain = (x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? hex(v) : v === undefined ? 'undefined' : v));
+
+test('the module in the page is the one its header names', () => {
+  const head = readFileSync(new URL('../dapp/vendor/tacit-scan.js', import.meta.url), 'utf8').split('\n')[0];
+  assert.ok(head.includes(createHash('sha256').update(Buffer.from(WASM, 'base64')).digest('hex')));
+});
+
+test('shared points are the script\'s, for random and for edge keys, over more than one batch', async () => {
+  const fast = makeScanFast(await load(), memoChecks);
+  const points = Array.from({ length: 70 }, () => pointOf(rand()));
+  for (const k of [rand(), 1n, 2n, N - 1n, 1n << 255n]) {
+    const got = fast.shared(k, points);
+    assert.strictEqual(got.length, 70);
+    for (const i of [0, 1, 33, 63, 64, 69]) assert.strictEqual(hex(got[i]), hex(inScript(k, points[i])), `key ${k} point ${i}`);
+  }
+  assert.strictEqual(fast.off, false);
+});
+
+test('a point that is not one is left to the script, and its neighbours are still right', async () => {
+  const fast = makeScanFast(await load(), memoChecks), k = rand(), good = pointOf(rand());
+  const bad = [new Uint8Array(33), Uint8Array.of(5, ...good.slice(1)), Uint8Array.of(2, ...new Uint8Array(32).fill(255)), good.slice(1), null];
+  const got = fast.shared(k, [...bad, good, ...bad]);
+  bad.forEach((_, i) => { assert.strictEqual(got[i], null); assert.strictEqual(got[i + 6], null); });
+  assert.strictEqual(hex(got[5]), hex(inScript(k, good)));
+});
+
+test('a key the curve does not take gets no answer at all', async () => {
+  const fast = makeScanFast(await load(), memoChecks), p = [pointOf(rand())];
+  for (const k of [0n, N, N + 1n, 1n << 256n, -1n, '5', null]) assert.strictEqual(fast.shared(k, p), null, String(k));
+});
+
+test('ML-KEM secrets are the script\'s, for ciphertexts made for the key, for another key, and broken ones', async () => {
+  const fast = makeScanFast(await load(), memoChecks), mine = ml_kem768.keygen(randomBytes(64)), other = ml_kem768.keygen(randomBytes(64));
+  const cts = Array.from({ length: 67 }, (_, i) => { const { cipherText } = ml_kem768.encapsulate(i % 3 ? other.publicKey : mine.publicKey); if (i % 5 === 4) cipherText[i * 7] ^= 1; return cipherText; });
+  const got = fast.decapsulate(mine.secretKey, cts);
+  cts.forEach((c, i) => assert.strictEqual(hex(got[i]), hex(ml_kem768.decapsulate(c, mine.secretKey)), `ciphertext ${i}`));
+  assert.strictEqual(fast.decapsulate(mine.secretKey, [cts[0].slice(1)]), null);
+  assert.strictEqual(fast.decapsulate(mine.secretKey.slice(1), cts), null);
+});
+
+// ── the pool's memos ──
+const probe = makeMemoProbe({ secp, sha256, keccak256: keccak_256 });
+const memo = makeConfidentialMemo({ secp, sha256, keccak256: keccak_256 }), pool = makeConfidentialPool({ secp, sha256, keccak256: keccak_256 });
+const me = rand(), them = rand(), pub = (k) => '0x' + hex(pointOf(k));
+const nk = (i) => '0x' + BigInt(i + 7).toString(16).padStart(64, '0');
+const sealed = (to, i) => memo.encodeMemo(memo.sealMemo(to, { value: BigInt(i + 1), blinding: rand(), secret: nk(i), asset: '0x' + 'a5'.repeat(32), owner: pool.nkToOwner(nk(i)) }, rand));
+const poolMemos = Array.from({ length: 75 }, (_, i) => sealed(pub(i % 11 === 3 ? me : them), i));
+poolMemos.push('0x', '', 'not hex', '0x' + '00'.repeat(169), '0x05' + poolMemos[3].slice(4), poolMemos[3].slice(0, -2), poolMemos[3] + '00', null, undefined, 7, {});
+const verdicts = poolMemos.map((m) => probe.maybeMine(me, m));
+
+test('the pool\'s memos: the same verdict on every one, with the module and without it', async () => {
+  assert.strictEqual(verdicts.filter(Boolean).length, 7);
+  const fast = makeScanFast(await load(), { checkShared: probe.sharedInScript });
+  assert.deepStrictEqual(probe.maybeMany(me, poolMemos, fast), verdicts);
+  assert.strictEqual(fast.off, false);
+  assert.deepStrictEqual(probe.maybeMany(me, poolMemos, null), verdicts);
+  assert.deepStrictEqual(probe.maybeMany('0x' + me.toString(16).padStart(64, '0'), poolMemos, fast), verdicts);
+});
+
+// ── the Tacit chain's memos ──
+const alice = memoKeys(new Uint8Array(32).fill(0xa1)), bob = memoKeys(new Uint8Array(32).fill(0xb2));
+const chainMemos = Array.from({ length: 30 }, (_, i) => sealMemo((i % 7 === 2 ? alice : bob).address, BigInt(i + 1) * 10n ** 8n).memo);
+{ const broken = [chainMemos[2].slice(), chainMemos[9].slice(), chainMemos[16].slice()]; broken[0][5] ^= 1; broken[1][KEM_CT + 2] ^= 1; broken[2][KEM_CT + 45] ^= 1; chainMemos.push(...broken, chainMemos[2].slice(1), new Uint8Array(1152), new Uint8Array(0), null); }
+const opened = chainMemos.map((m) => openMemo(m, alice.secret));
+
+test('the chain\'s memos: the same note, or none, for every one, with the module and without it', async () => {
+  assert.strictEqual(opened.filter(Boolean).length, 4);
+  const fast = makeScanFast(await load(), memoChecks);
+  assert.strictEqual(plain(openMemos(chainMemos, alice.secret, fast)), plain(opened));
+  assert.strictEqual(fast.off, false);
+  assert.strictEqual(plain(openMemos(chainMemos, alice.secret, null)), plain(opened));
+});
+
+test('a module that answers wrongly is found out by its first answer, and nothing is lost', async () => {
+  const real = await load();
+  const lying = (name) => ({ ...real, [name]: (n) => { const r = real[name](n); new Uint8Array(real.memory.buffer, real.buf(), 64)[20] ^= 1; return r; } });
+  const a = makeScanFast(lying('ecdh'), { checkShared: probe.sharedInScript });
+  assert.deepStrictEqual(probe.maybeMany(me, poolMemos, a), verdicts);
+  assert.strictEqual(a.off, true);
+  for (const name of ['ecdh', 'decapsulate']) {
+    const b = makeScanFast(lying(name), memoChecks);
+    assert.strictEqual(plain(openMemos(chainMemos, alice.secret, b)), plain(opened), name);
+    assert.strictEqual(b.off, true, name);
+  }
+  const c = makeScanFast({ ...real, ecdh: () => { throw new WebAssembly.RuntimeError('unreachable'); } }, memoChecks);
+  assert.strictEqual(plain(openMemos(chainMemos, alice.secret, c)), plain(opened));
+  assert.strictEqual(c.off, true);
+});
+
+test('no key is left in the module after a call', async () => {
+  const x = await load(), fast = makeScanFast(x, memoChecks);
+  fast.shared(alice.secret.scan, [pointOf(rand())]); fast.decapsulate(alice.secret.kem, [chainMemos[0].subarray(0, KEM_CT)]);
+  const all = Buffer.from(x.memory.buffer), scan = Buffer.from(alice.secret.scan.toString(16).padStart(64, '0'), 'hex');
+  assert.strictEqual(new Uint8Array(x.memory.buffer, x.buf(), 64 * KEM_CT).every((b) => b === 0), true);
+  assert.strictEqual(all.includes(scan), false);
+  assert.strictEqual(all.includes(Buffer.from(alice.secret.kem.slice(0, 64))), false);
+});
+
+test('where WebAssembly cannot run there is no module, and the script does the work', async () => {
+  const was = WebAssembly.instantiate;
+  WebAssembly.instantiate = async () => { throw new Error('refused by the page\'s policy'); };
+  try { assert.strictEqual(await scanFast(memoChecks), null); } finally { WebAssembly.instantiate = was; }
+});

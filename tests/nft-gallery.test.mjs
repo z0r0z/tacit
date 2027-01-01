@@ -56,6 +56,12 @@ test('a wallet with more names than one answer should read still gets all of the
   assert.equal(got.length, 12); assert.equal(got.filter((c) => c.name).length, 5);
 });
 
+test('every name of a wallet with hundreds of them is read, a hundred to a call', async () => {
+  const n = node((to, sel, arg) => nameUri(`n${BigInt('0x' + arg) - 2n ** 250n}.gwei`, 1801440000)), cards = Array.from({ length: 565 }, (_, i) => ({ collection: GNS, tokenId: id(i) }));
+  const got = await galleryCards({ rpc: n.rpc, owner: ME, cards });
+  assert.deepEqual(got.map((c) => c.name), cards.map((_, i) => `n${i}.gwei`), 'each by its own'); assert.ok(got.every((c) => c.expires === 1801440000)); assert.deepEqual(n.sent, [100, 100, 100, 100, 100, 65]);
+});
+
 test('the lowest price others ask for each kind held, a Zorgified Zombi\'s apart from a Zombi\'s: never the wallet\'s own price, and nothing for a kind nobody else sells', () => {
   const row = (collection, tokenId, seller, tac, eth) => ({ collection: collection.toLowerCase(), tokenId: String(tokenId), seller: seller.toLowerCase(), priceTac: E(tac), priceEth: E(eth) });
   const listings = [row(ZOMBI, 1, OTHER, 3.7, 0.02), row(ZOMBI, 2, OTHER, 5, 0.01), row(ZOMBI, 3, ME, 1, 0.001), row(ZOMBI, 1000007, OTHER, 40, 0), row(ZORGZ, 3, OTHER, 34, 0.37), row(MILADY, 8, OTHER, 0, 0), row(WNS, id(1), OTHER, 0, 0.5), row(FACE, 1, ME, 0, 9000)];

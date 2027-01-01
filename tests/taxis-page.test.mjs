@@ -791,7 +791,8 @@ test('content security policy: scripts, fonts, images and styles from the site o
   const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(PAGE)?.[1];
   assert.ok(csp, 'the page has a policy');
   const dir = Object.fromEntries(csp.split(';').map((x) => x.trim()).filter(Boolean).map((x) => { const [k, ...v] = x.split(/\s+/); return [k, v]; }));
-  assert.deepEqual(dir['default-src'], ["'self'"]); assert.deepEqual(dir['script-src'], ["'self'"]); assert.deepEqual(dir['object-src'], ["'none'"]);
+  const map = 'sha256-' + createHash('sha256').update(/<script type="importmap">([\s\S]*?)<\/script>/.exec(PAGE)[1], 'utf8').digest('base64');   // the one inline script: the import map the build writes
+  assert.deepEqual(dir['default-src'], ["'self'"]); assert.deepEqual(dir['script-src'], ["'self'", `'${map}'`]); assert.deepEqual(dir['object-src'], ["'none'"]);
   assert.deepEqual(dir['form-action'], ["'none'"]); assert.deepEqual(dir['base-uri'], ["'self'"]); assert.deepEqual(dir['img-src'], ["'self'", 'data:']); assert.deepEqual(dir['font-src'], ["'self'"]);
   assert.ok(!/unsafe-eval|\*/.test(csp));
   for (const h of dir['connect-src']) assert.ok(h === "'self'" || ROUTE_HOSTS.includes(h), `connect-src names ${h}`);
