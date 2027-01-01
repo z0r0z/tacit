@@ -963,7 +963,7 @@ test('txbtc: unavailable history cannot rule out an earlier wrap while escrowed'
   assert.equal(states({ ...missing, wrap: { tx: 'x', block: 11 } }), 'done done done done pending pending');
 });
 
-test('txbtc: successful rereads replace recent logs, failed reads keep them for retry', async () => {
+function lockHistoryFixture() {
   const cfg = DATA.txbtc[0];
   const fixed = { ...LOCK, gate: 'gate', vault: 'vault', seed: '0x01', classId: '02' };
   const memo = { fixed };
@@ -977,6 +977,11 @@ test('txbtc: successful rereads replace recent logs, failed reads keep them for 
     if (method === 'eth_getLogs' && logs) return logs;
     throw new Error('history unavailable');
   } });
+  return { read, deposit };
+}
+
+test('txbtc: successful rereads replace recent logs, failed reads keep them for retry', async () => {
+  const { read, deposit } = lockHistoryFixture();
   assert.equal((await read(40, [deposit('0x14', 'old')])).deposit.tx, 'old');
   const invalid = await read(41, [deposit('0x30', 'outside')]);
   assert.equal(invalid.complete, false);
@@ -990,4 +995,26 @@ test('txbtc: successful rereads replace recent logs, failed reads keep them for 
   assert.equal((await read(42, [])).deposit, null, 'discard orphan above a shorter head');
   await read(43, [deposit('0x16', 'stable')]);
   assert.equal((await read(44, [])).deposit.tx, 'stable', 'keep earlier history');
+});
+
+test('txbtc: a head drop beyond the overlap rereads the new tip immediately', async () => {
+  const { read, deposit } = lockHistoryFixture();
+  assert.equal((await read(100, [deposit('0x5f', 'orphan')])).deposit.tx, 'orphan');
+  // The previous cursor is at 80. Block 40 starts the new head's 20-block overlap.
+  const shorter = await read(60, [deposit('0x28', 'replacement')]);
+  assert.equal(shorter.complete, true);
+  assert.equal(shorter.deposit.tx, 'replacement');
+  assert.equal((await read(60, [])).deposit, null);
+});
+
+test('txbtc: a removed log invalidates the whole read until a clean retry', async () => {
+  const { read, deposit } = lockHistoryFixture();
+  assert.equal((await read(40, [deposit('0x20', 'known')])).deposit.tx, 'known');
+  const fresh = deposit('0x21', 'fresh');
+  const failed = await read(41, [fresh, { ...deposit('0x22', 'gone'), removed: true }]);
+  assert.equal(failed.complete, false);
+  assert.equal(failed.deposit.tx, 'known');
+  const retry = await read(41, [fresh]);
+  assert.equal(retry.complete, true);
+  assert.equal(retry.deposit.tx, 'fresh');
 });
