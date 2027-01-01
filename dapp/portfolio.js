@@ -129,6 +129,8 @@ export function portfolio(items, { usd = () => null, amount = (v) => String(v), 
 // not price, so two different dollars are never added together. Liquidity, rewards and loans are not assets: they come back beside
 // them. An asset's amount is its rows' added up at 18 places, and is null while any of them is still being read; `soFar` is what is known of
 // it then: the rows already read, and `seen(row)`, what an unread one held when it was last seen.
+// (an amount at 18 places, whatever its own: a token may have more than 18)
+export const at18 = (v, dec = 18) => (dec <= 18 ? v * 10n ** BigInt(18 - dec) : v / 10n ** BigInt(dec - 18));
 const ONE = { tac: ['TAC', 'tk-tac'], eth: ['ETH', 'tk-eth'], btc: ['BTC', 'tk-btc'] };
 export function byAsset(groups, { kind = () => null, seen: lastSeen = () => null } = {}) {
   const seen = new Map(), out = { assets: [], positions: [], earned: [], owed: [] };
@@ -147,8 +149,8 @@ export function byAsset(groups, { kind = () => null, seen: lastSeen = () => null
       a.max = Math.max(a.max, r.max ?? 0);
       if (r.usd != null) a.usd = (a.usd ?? 0) + r.usd;
       const known = r.num ? null : r.v ?? lastSeen(r);
-      if (known != null) a.soFar += known * 10n ** BigInt(18 - (r.dec ?? 18));
-      if (r.v == null || r.num || a.v == null) a.v = null; else a.v += r.v * 10n ** BigInt(18 - (r.dec ?? 18));
+      if (known != null) a.soFar += at18(known, r.dec);
+      if (r.v == null || r.num || a.v == null) a.v = null; else a.v += at18(r.v, r.dec);
     }
   }
   // the most valuable first; what has no worth after what has, in the order the page lists it

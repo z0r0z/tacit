@@ -48,13 +48,15 @@ export async function galleryCards({ rpc, cards, owner, ranks = async () => null
   return out;
 }
 
-// The lowest live price of each kind in `cards`, from the shop's own market view (worker/src/shop-market.js): { kind: { tac?, eth? } } in wei, without the kinds nobody sells.
-export function galleryFloors(market, cards) {
-  const out = {};
-  for (const kind of new Set(cards.map((c) => c.kind))) {
-    const col = (market?.collections || []).find((x) => x.key === kind || (x.groups || []).some((g) => g.key === kind)), f = (col?.groups?.find((g) => g.key === kind) || col)?.floor;
-    const v = { ...(more(f?.tac) ? { tac: f.tac } : {}), ...(more(f?.eth) ? { eth: f.eth } : {}) };
-    if (v.tac || v.eth) out[kind] = v;
+// The lowest price others ask for each kind in `cards`, from the same listings: { kind: { tac?, eth? } } in wei, without the kinds nobody else sells. (The wallet's own price is left out: what it asks
+// for one of its NFTs does not say what the others would fetch.)
+export function galleryFloors(listings, cards, owner) {
+  const who = String(owner).toLowerCase(), held = new Set(cards.map((c) => c.kind)), out = {};
+  for (const l of Array.isArray(listings) ? listings : []) {
+    const kind = String(l.seller).toLowerCase() === who ? null : kindOf(l.collection, l.tokenId);
+    if (!held.has(kind)) continue;
+    const tac = least(out[kind]?.tac, l.priceTac), eth = least(out[kind]?.eth, l.priceEth);
+    if (more(tac) || more(eth)) out[kind] = { ...(more(tac) ? { tac } : {}), ...(more(eth) ? { eth } : {}) };
   }
   return out;
 }

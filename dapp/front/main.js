@@ -33,7 +33,7 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { PLACES, portfolio, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '/portfolio.js?cb=34b73627';
+import { PLACES, portfolio, byAsset, at18, marketRows, starfishRows, tideRows, mergeReads } from '/portfolio.js?cb=8e970c1d';
 import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=390d3995';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
@@ -42,7 +42,7 @@ import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeld
 import { rewardPop } from '/reward-pop.js?cb=6b58b3f5';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
-import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, chipText, spanText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=100c14c1';
+import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, chipText, spanText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=77c836aa';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
@@ -3169,14 +3169,16 @@ const wbMark = (x) => (x?.runtime ? x.icon : x && Object.hasOwn(WB_MARK, x.ticke
 // The name a row's last-seen amount is kept under: TAC's private part has its own beside the whole, so the one is never shown as the other.
 const seenKey = (r) => (r.key === 'tac' && r.place === 'private' ? 'tacpriv' : r.key);
 const lastSeenOf = (r) => (r.num || r.sealed || (r.ring && r.key.startsWith('lp-')) ? null : big(DASH.base?.v?.[seenKey(r)]?.v));
+// An amount in a list of what is held: one that is there but rounds to nothing is said to be less than the least shown, as a 0 would say there is none.
+const fmtHeld = (v, dec = 18, max = 4) => { const t = fmt(v, dec, max); return t === '0' && BigInt(v) > 0n ? `<${max ? `0.${'0'.repeat(max - 1)}1` : '1'}` : t; };
 const wbRow = (r) => {
   const tk = (i) => icoHtml(i);
   const mark = r.icons ? html`<span class="pair${r.ring ? ' farm' : ''}">${r.icons.map(tk)}</span>` : r.mark ? html`<span class="tk letter" style="--c:${markColor(r.markId)}" aria-hidden="true">${r.mark.slice(0, 2).toUpperCase()}</span>` : tk(r.icon);
-  const show = (x) => html`${r.num ? ptsFmt(x) : fmt(x, r.dec, r.max)}${r.unit ? html` <small>${r.unit}</small>` : ''}`;
+  const show = (x) => html`${r.num ? ptsFmt(x) : fmtHeld(x, r.dec, r.max)}${r.unit ? html` <small>${r.unit}</small>` : ''}`;
   const seen = r.v == null && !r.err ? DASH.base?.v?.[seenKey(r)]?.v : null, prev = seen == null ? null : r.num ? (Number.isFinite(Number(seen)) ? Number(seen) : null) : big(seen);
   const v = r.v != null ? show(r.v) : prev != null ? html`<span class="stale">${show(prev)}</span>` : r.err || r.lazy ? '—' : html`<span class="sk" style="--w:7ch"></span>`;
   const nn = r.noteVals?.length || 0, said = 'note' in r ? r.note : r.meta;
-  const parts = [r.delta ? html`<span class="${r.delta.up ? 'up' : ''}">${r.delta.up ? '+' : '−'}${r.delta.txt}</span>` : '', said || '', r.pending ? `${fmt(r.pending, r.dec, r.max)} arriving` : '', nn > 0 ? `${nn} note${nn === 1 ? '' : 's'}` : ''].filter(Boolean);
+  const parts = [r.delta ? html`<span class="${r.delta.up ? 'up' : ''}">${r.delta.up ? '+' : '−'}${r.delta.txt}</span>` : '', said || '', r.pending ? `${fmtHeld(r.pending, r.dec, r.max)} arriving` : '', nn > 0 ? `${nn} note${nn === 1 ? '' : 's'}` : ''].filter(Boolean);
   const meta = r.err ? (r.errAt ? `${r.errAt} · could not read right now` : 'could not read right now') : html`${parts.map((x, i) => html`${i ? ' · ' : ''}${x}`)}`;
   const usd = r.v != null ? dashRowUsd(r) : null;
   const body = html`<span class="wb-k">${mark}${r.label}${r.live ? html`<span class="dot live"></span>` : ''}</span><span class="wb-v num">${v}</span><span class="wb-m">${meta}</span><span class="wb-u num">${usd != null ? usdSmall(usd) : ''}</span>`;
@@ -3305,7 +3307,9 @@ function pfLoad(force = false, { userRescan = false } = {}) {
   if (PFL.p && PFL.who === who && !force) return PFL.p;
   PFL.who = who;
   const pub = S.key?.pubHex, farmFresh = FARM.precision && FARM.precision.who === S.address && Date.now() - FARM.precision.at < 60e3 && MKT.who === mktWho().join();
+  if (force) NFTG.m?.again();
   const jobs = [force ? loadFarms(true) : FARM.q ? FARM.q.p : farmFresh ? null : loadFarms(), loadTacPrice(force), pvLoad(force), vaultPeek(force)];
+  if (PFP.on && mktWho().length && MKT.nfts !== mktWho().join()) jobs.push(loadMarkets());      // (a read of the markets from before this view did not count its NFTs)
   if (pub) {
     jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force, { userRescan }).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
     loadHeld(force).catch(() => {});      // the Bitcoin pool, and after everything else this device's Ethereum pay pool, which nothing here waits for
@@ -3329,6 +3333,9 @@ function pfReads() {
   if (who) {
     add('public tokens', PUBX.who !== who && (!!FARM.q || FARM.errs?.who !== S.address), PUBX.who !== who);
     add('liquidity', MKT.who !== who && MKT.failed !== who, MKT.failed === who);
+    // (what the wallet holds in the NFT vaults comes with the liquidity's read, and is said once that is in)
+    const nft = !PFP.on || MKT.who !== who || MKT.failed === who ? null : NFTG.m ? NFTG.m.state(mktWho()) : NFTG.bad ? 'failed' : 'reading';
+    if (nft) add('NFT vaults', nft === 'reading', nft === 'failed');
   }
   if (S.wallet) { const bad = VE.missed === S.wallet; add('vaults', !bad && (VE.who !== S.wallet || !VE.at), bad || VE.S.failed); }
   if (PV.who !== pvWho() || !PV.roots) { if (typeof Worker === 'function') add('Starfish and Tide Pool', true, false); }
@@ -3346,41 +3353,56 @@ const pfWhere = (r) => (!r.note ? r.placeName : typeof r.note === 'string' ? `${
 function paintPortfolio() { paintPfPage(); }
 
 const PFP = { on: false, open: null };
+// The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
+const NFTG = { m: null, bad: false };
+const nftReady = lazy(() => import('/front/gallery.js?cb=7e338dd6').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+  patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
 const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 // An asset's links open on the asset pressed: Send on the place that holds most of it, by the name the Send card has for that place (Starfish sends from its own page). What no card can send from
 // where it is has no Send here: its row opens the page that does.
-const PF_SEND = { tac: 'tac', tacpub: 'wtac', ctac: 'ctac', devtac: 'ptac', tacbridged: 'tacb', teth: 'eth', dev: 'pp', pubeth: 'ether', btc: 'btc', cbtc: 'cbtc', cusd: 'cusd', 'devtok-usdc': 'usdc', 'devtok-usdt': 'usdt' };
+const PF_SEND = { tac: 'tac', tacpub: 'wtac', ctac: 'ctac', devtac: 'ptac', tacbridged: 'tacb', teth: 'eth', dev: 'pp', pubeth: 'ether', btc: 'btc', cbtc: 'cbtc', cusd: 'cusd' };
 const PF_ACTS = { tac: [['Bridge', '/#/chains/bridge'], ['Swap', '/#card=swap:tac:ether'], ['Shield', '/starfish/?asset=tac']], eth: [['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']], btc: [['Lock for cBTC', '/vault/#btc']] };
 function pfActs(a) {
-  const to = (r) => (r.place === 'starfish' ? r.href : PF_SEND[r.key] ? `/#card=send:${PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => r.v * 10n ** BigInt(18 - r.dec);
+  const to = (r) => (r.place === 'starfish' ? r.href : r.send || PF_SEND[r.key] ? `/#card=send:${r.send || PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => at18(r.v, r.dec);
   const most = a.rows.filter((r) => r.v > 0n && to(r)).sort((x, y) => (units(x) < units(y) ? 1 : -1))[0];
-  return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || [])];
+  return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || a.rows.find((r) => r.acts)?.acts || [])];
 }
 function pfPageView() {
   const groups = DASH.groups || [], w = DASH.worth, pf = byAsset(groups, { kind: dashKind, seen: lastSeenOf }), reads = pfReads(), reading = reads.filter((r) => r.state === 'reading').map((r) => r.name), failed = reads.filter((r) => r.state === 'failed').map((r) => r.name);
   const isTac = (r) => r.key === 'tac' || r.key === 'tacpub', tacRows = groups.reduce((n, g) => n + g.rows.filter(isTac).length, 0);
   const row = (r) => wbRow({ ...r, delta: isTac(r) ? (tacRows === 1 ? DASH.delta?.tac : null) : DASH.delta?.[r.key] });
   const dot = (id) => html`<i style="background:${PF_HUE[id] || 'var(--faint)'}"></i>`;
-  const settled = !reading.length && !failed.length, share = w?.all > 0 ? w.priv / w.all : 0, empty = !!w && w.all === 0 && !wbReading && !!dashId() && settled;
+  // (what is held and has no price, once the prices are in: it is in no total, and the page says so)
+  const noPrice = w ? pf.assets.filter((a) => a.rows.some((r) => !r.num && r.v > 0n && r.usd == null && !r.pricing)).map((a) => a.name) : [];
+  const settled = !reading.length && !failed.length, share = w?.all > 0 ? w.priv / w.all : 0, empty = !!w && w.all === 0 && !wbReading && !!dashId() && settled && !noPrice.length;
   // while places are still being read, what an unread one held when it was last seen stands in for it, and the total says it is not final
   const waiting = groups.filter((g) => PF_HUE[g.id]).flatMap((g) => g.rows).filter((r) => r.v == null && !r.err).reduce((n, r) => { const v = lastSeenOf(r); return n + (v ? dashRowUsd({ ...r, v }) || 0 : 0); }, 0);
   const sum = (w?.all || 0) + waiting, names = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
   const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total${sum > 0 && reading.length ? ' so far' : ''}</span>${share >= 0.005 ? html`<span>${share >= 0.999 ? 'all private' : `${Math.min(99, Math.round(share * 100))}% private`}</span>` : ''}</div>
     ${sum > 0 ? html`<p class="ppg-big num${waiting > 0 ? ' stale' : ''}">${usdFmt(sum)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
-      : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">Nothing held yet.</p>`
-      : html`<p class="ppg-big num none">—</p><p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}
-    ${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
+      : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">${NFTG.m?.held(mktWho()) ? 'Only NFTs so far, shown below.' : 'Nothing held yet.'}</p>`
+      : html`<p class="ppg-big num none">—</p>${noPrice.length && settled && !wbReading ? '' : html`<p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}`}
+    ${noPrice.length ? html`<p class="note">No price is known for ${names(noPrice.length > 4 ? [...noPrice.slice(0, 3), `${noPrice.length - 3} more`] : noPrice)}, so ${noPrice.length > 1 ? 'they are' : 'it is'} not in the total.</p>` : ''}${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
     <p class="note" id="dash-since"${DASH.since ? '' : ' hidden'}>${DASH.since || ''}</p></div>`;
-  const amount = (r) => { const v = r.v ?? (r.err ? null : lastSeenOf(r)); return v == null ? (r.err ? '—' : '…') : r.num ? ptsFmt(v) : fmt(v, r.dec, r.max); };
+  const amount = (r) => { const v = r.v ?? (r.err ? null : lastSeenOf(r)); return v == null ? (r.err ? '—' : '…') : r.num ? ptsFmt(v) : fmtHeld(v, r.dec, r.max); };
+  // the places an asset is held in, each named once: two public balances of ether (its own and wrapped) are one amount here and a row each below
+  const tags = (rows) => {
+    const by = new Map();
+    for (const r of rows) {
+      const one = r.v != null && !r.num, v = one ? at18(r.v, r.dec) : null, k = one ? r.placeName : r.key, had = by.get(k);
+      if (had) { had.v += v; had.max = Math.max(had.max, r.max ?? 4); } else by.set(k, { r, v, max: r.max ?? 4 });
+    }
+    return [...by.values()].map(({ r, v, max }) => html`<span class="ppg-tag">${dot(r.place)}${v == null ? amount(r) : fmtHeld(v, 18, max)} ${r.placeName}</span>`);
+  };
   // a place that holds none of an asset is left out of it, and an asset no place holds out of the list: unless some is arriving, or it was there at the last visit
   const gone = (r) => r.v === 0n && !(r.pending > 0n) && !(isTac(r) ? tacRows === 1 && DASH.delta?.tac : DASH.delta?.[r.key]);
   const asset = (a) => {
     const open = PFP.open === a.id, acts = open ? pfActs(a) : [], none = a.rows.every(gone), held = none ? a.rows : a.rows.filter((r) => !gone(r)), rows = [...held, ...a.rows.filter((r) => !held.includes(r))];
-    return html`<li data-k="a:${a.id}"${none ? ' hidden' : ''}><button class="ppg-row" type="button" data-pf-open="${a.id}" aria-expanded="${open ? 'true' : 'false'}"><span class="ppg-ic">${pfMark(a)}</span><span><b>${a.name}</b>${PF_FULL[a.id] ? html` <span class="ppg-full">${PF_FULL[a.id]}</span>` : ''}<span class="ppg-tags">${held.map((r) => html`<span class="ppg-tag">${dot(r.place)}${amount(r)} ${r.placeName}</span>`)}</span></span><span class="ppg-r num"><b${a.v == null ? html` class="stale"` : ''}>${a.v != null ? fmt(a.v, a.dec, a.max) : a.soFar > 0n ? fmt(a.soFar, a.dec, a.max) : '—'}</b>${a.usd != null && a.usd >= 0.005 ? html`<small>${usdFmt(a.usd)}</small>` : ''}</span></button><ul class="wbal ppg-more"${open ? '' : ' hidden'}>${rows.map((r) => row({ ...r, note: pfWhere(r), errAt: r.placeName, gone: !held.includes(r) }))}</ul>${acts.length ? html`<div class="ppg-acts">${acts.map(([t, href]) => html`<a class="ppg-go" href="${href}">${t}</a>`)}</div>` : ''}</li>`;
+    return html`<li data-k="a:${a.id}"${none ? ' hidden' : ''}><button class="ppg-row" type="button" data-pf-open="${a.id}" aria-expanded="${open ? 'true' : 'false'}"><span class="ppg-ic">${pfMark(a)}</span><span><b>${a.name}</b>${PF_FULL[a.id] ? html` <span class="ppg-full">${PF_FULL[a.id]}</span>` : ''}<span class="ppg-tags">${tags(held)}</span></span><span class="ppg-r num"><b${a.v == null ? html` class="stale"` : ''}>${a.v != null ? fmtHeld(a.v, a.dec, a.max) : a.soFar > 0n ? fmtHeld(a.soFar, a.dec, a.max) : '—'}</b>${a.usd != null && a.usd >= 0.005 ? html`<small>${usdFmt(a.usd)}</small>` : ''}</span></button><ul class="wbal ppg-more"${open ? '' : ' hidden'}>${rows.map((r) => row({ ...r, note: pfWhere(r), errAt: r.placeName, gone: !held.includes(r) }))}</ul>${acts.length ? html`<div class="ppg-acts">${acts.map(([t, href]) => html`<a class="ppg-go" href="${href}">${t}</a>`)}</div>` : ''}</li>`;
   };
   const listed1 = pf.assets.some((a) => !a.rows.every(gone));
   const go = (r, word) => (r.href ? html`<a class="ppg-go" href="${r.href}">${word}</a>` : r.open ? html`<button class="ppg-go" type="button" data-dash-open="${r.open}">${word}</button>` : '');
@@ -3401,7 +3423,7 @@ function pfPageView() {
   const moving = listed().filter((x) => !actDone(x)).length;
   needs.push(...calm);
   if (moving) needs.push(html`<div class="ppg-need" data-k="moving"><span>${moving} thing${moving === 1 ? '' : 's'} in motion</span><button class="ppg-go" type="button" data-pf-act>Follow</button></div>`);
-  const positions = [...pf.positions, ...pf.owed];
+  const positions = [...pf.positions, ...pf.owed], earned = pf.earned.filter((r) => !(r.v === 0n && !r.live));      // (a reward of nothing is not listed)
   // liquidity in the vault tokens' markets is read apart from the rest (loadMarkets): until it is, or when it could not be, the card says so rather than "none"
   const mw = mktWho().join(), mkFailed = !!mw && MKT.failed === mw, mkReading = !!mw && !mkFailed && MKT.who !== mw;
   const soon = reading.length || wbReading, none = (all, some, out) => (!dashId() ? out : settled ? all : soon ? some : 'Nothing found in the places that could be read.');
@@ -3413,8 +3435,8 @@ function pfPageView() {
   </div><div>
     <div class="ppg-card ppg-o2"><h2>Needs you</h2>${needs.length ? html`<div class="ppg-needs">${needs}</div>` : html`<p class="note">${none('Nothing is waiting on you.', 'Nothing so far. Still reading.', 'Open a wallet to see what is waiting on you.')}</p>`}</div>
     <div class="ppg-card ppg-o4"><h2>Positions</h2>${positions.length ? html`<ul class="wbal">${positions.map(row)}</ul>${pf.owed.length ? html`<p class="note">Loans and vaults are listed here, not counted in the total.</p>` : ''}${mkNote}` : mkFailed ? mkNote : mkReading ? html`<p class="note">Reading your liquidity…</p>` : html`<p class="note">${none('No liquidity, farm or loan yet.', 'None so far. Still reading.', 'Your liquidity, farms and loans show here.')} <a href="/farm/">Farm</a></p>`}</div>
-    ${pf.earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${pf.earned.map(row)}</ul></div>` : ''}
-  </div></div>`;
+    ${earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${earned.map(row)}</ul></div>` : ''}
+  </div></div><section class="ppg-card ppg-nft" data-k="nft" data-live aria-labelledby="nf-h" hidden></section>`;
 }
 // The view is put in place node by node. Whatever says the same as before stays the element it was, so the focus, a button held down or a line being copied outlives a read that lands meanwhile: written
 // anew as a whole, the page lost a press whose button was replaced between its down and its up. `data-k` names a node among its siblings, so a list that changes its order moves its rows instead of rewriting
@@ -3443,11 +3465,13 @@ function paintPfPage() {
   if (re) { const t = wbReading ? 'Reading…' : 'Refresh'; if (re.textContent !== t) re.textContent = t; re.disabled = wbReading; re.hidden = !dashId(); }
   if (!PFP.on && !dashId()) { el.__v = el.innerHTML = ''; return; }
   const view = pfPageView().s;
-  if (el.__v === view) return;
-  const next = document.createElement('template'), held = el.contains(document.activeElement) ? document.activeElement : null;
-  next.innerHTML = el.__v = view;
-  pfPatch(el, next.content);
-  if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });      // (a row that moved lets go of the focus)
+  if (el.__v !== view) {
+    const next = document.createElement('template'), held = el.contains(document.activeElement) ? document.activeElement : null;
+    next.innerHTML = el.__v = view;
+    pfPatch(el, next.content);
+    if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });      // (a row that moved lets go of the focus)
+  }
+  if (PFP.on) NFTG.m?.draw($('.ppg-nft', el), mktWho());
 }
 const SEC_TITLE = { payments: 'payments', defi: 'defi', tac: '$TAC', chains: 'chains', menu: 'more' };
 function viewTitle() {
@@ -3483,7 +3507,7 @@ function pfPageSet(on) {
   for (const a of $$('a[href="/#portfolio"]')) { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (!on) { PFP.open = null; for (const c of [PV.starfish, PV.tide]) if (!c.p) pvClose(c); }
   paintPfPage();
-  if (on) pfLoad();
+  if (on) { nftReady().then(nftHere, () => { NFTG.bad = true; dashSoon(); }); pfLoad(); }
 }
 $('#ppg-re').onclick = () => pfRefresh();
 $('#ppg-body').onclick = (e) => {
@@ -5457,7 +5481,7 @@ function xtUsdSoon(r) {
     if (!SWC.card) { hxSwap(); await swcLoad().catch(() => {}); }
     const eu = SWC.card?.ethUsd?.(), per = eu ? await xtMarket(r) : null;
     if (eu && per > 0) { r.usd = eu / per; dashSoon(); }
-  })().catch(() => {}).finally(() => { r.usdBusy = false; });
+  })().catch(() => {}).finally(() => { r.usdBusy = false; r.usdNone = r.usd == null; });
 }
 function hxOnBitcoin(a) {
   const pub = S.key?.pubHex;
@@ -8881,6 +8905,24 @@ function fmsPaint() {
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   el.classList.toggle('on', rows.length > 0);
 }
+// The NFT vaults' band (index.html #vb-vaults): what one costs there now, from the API's reading of the vaults (worker/src/shop-vault-state.js), asked for only as the band nears the screen.
+// Until that answers, and if it does not, or is old, each says in words what it is.
+function vaultBand() {
+  const band = $('#vb-vaults')?.closest('section');
+  if (!band || !('IntersectionObserver' in window)) return;
+  const io = new IntersectionObserver(async (es) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    try {
+      const [VC, j] = await Promise.all([import('/shop/vault-core.js?cb=19adf66c'), fetch(`${API}/shop/vaults`, { signal: within(8e3) }).then((r) => r.json())]);
+      if (!j.ok || !(j.age < 180e3)) return;
+      const got = await VC.readVaults(VC.answersOf(j.reads));
+      for (const e of $$('[data-vv]', band)) { const v = got[e.dataset.vv]; if (v?.buy != null) mount(e, html`<b class="num">${VC.sayPrice(v.buy)} TAC</b> each<br>${v.held} inside`); }
+    } catch {}
+  }, { rootMargin: '600px' });
+  io.observe(band);
+}
+vaultBand();
 const CHY = { key: 'tacit-chain-yield-v1', ttl: 6 * 3600e3, day: 7200, pages: 12, unit: 100000000n, p: null };
 function chainYieldOf(hist, headEth) {
   if (!hist.length || !(headEth > 0)) return null;
@@ -9164,24 +9206,37 @@ function marketPools() {
 }
 async function loadMarkets() {
   const holders = mktWho(), who = holders.join(), my = ++MKT.seq;
-  if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null }); return; }
+  if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null, nfts: null }); return; }
   const current = () => my === MKT.seq && mktWho().join() === who;
+  MKT.nfts = PFP.on ? who : null;
   try {
+    // on the Portfolio, its NFTs are counted in the same read (front/gallery.js, which is given the answers after the markets'); a page that cannot load that goes on without it
+    const [found, nft] = await Promise.all([marketPools(), PFP.on ? Promise.race([nftReady(), sleep(5e3)]).then((g) => g?.ask(holders) ?? null, () => null) : null]);
+    if (!nft && current()) MKT.nfts = null;
     // the vault tokens' markets, and the TAC / ETH pool (a fixed address: its shares left out of the farm are the wallet's own, whichever of the holders keeps them)
-    const pools = [...await marketPools(), { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
+    const pools = [...found, { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
     const calls = pools.flatMap((m) => [{ to: m.pool, data: SEL.reserve0 }, { to: m.pool, data: SEL.reserve1 }, { to: m.pool, data: SEL.totalSupply }, ...holders.map((a) => ({ to: m.pool, data: SEL.balanceOf + addrWord(a) }))]);
     const blkAt = calls.push({ to: ADDR.multicall, data: SEL.blockNumber }) - 1;
+    if (nft) calls.push(...nft.calls);
     // as the farm read does: a node behind the newest block this page has seen is asked again, so shares just added on the vault page show
     const { r } = await readFrom(seenFloor(), async (block, fresh) => { const r = await multicall(calls, block, fresh ? notLight() : RPCS); return { r, at: r[blkAt] ? Number(wordAt(r[blkAt], 0)) : null }; });
+    if (nft && current()) nft.take(r.slice(blkAt + 1));
     if (r.slice(0, blkAt).some((x) => !x)) throw new Error('a market did not answer');
     const w = (i) => wordAt(r[i], 0);
     const held = pools.map((m, i) => ({ ...m, r0: w(i * per), r1: w(i * per + 1), supply: w(i * per + 2), mine: holders.reduce((a, _, h) => a + w(i * per + 3 + h), 0n) }));
     if (!current()) return;
     Object.assign(MKT, { who, held, failed: null });
   } catch (e) {
-    if (current()) MKT.failed = who;
+    if (current()) Object.assign(MKT, { failed: who, nfts: null });
     throw e;
   } finally { if (current()) dashSoon(); }
+}
+// The part of the page that shows the NFTs is here. Come later than a read of the markets waits for it, they were not counted in that one, so it is made again.
+function nftHere() {
+  const who = mktWho().join();
+  NFTG.bad = false;
+  if (who && PFP.on && MKT.nfts !== who) loadMarkets().catch(() => {});
+  paintPfPage();
 }
 const loadFarms = (force = false, o = {}) => once(FARM, `${S.address}|${S.key?.pubHex}`, (cur) => readFarms(cur, force, o), force);
 async function readFarms(current, force = false, o = {}) {
@@ -10996,8 +11051,12 @@ const sharePct = (f) => (f * 100 < 0.1 ? 'under 0.1%' : pctFmt(f * 100));
 let dashQ = 0, dashSaveT = 0;
 function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on || homeStakeActive()) rerender('tac'); }); }
 const noteVals = (g, scale = 1n) => (g?.notes ? g.notes.map((n) => BigInt(n.value) * scale).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)) : null);
+// What a pay pool's token counts as, told by the token itself, as the name of a pool kept on this device is whatever it was given: the dollars are dollars here as everywhere, and the Send card sends two of them.
+const devCoin = (p) => ({ [HX_DEVK.usdc]: { kind: 'usd', send: 'usdc' }, [HX_DEVK.usdt]: { kind: 'usd', send: 'usdt' }, [SF_WALLET.dai[0]]: { kind: 'usd', label: 'DAI', icon: 'tk-dai' } })[p.token.toLowerCase()] || null;
+// The price of a token the page knows only by its address (XT), for its rows, asked for when some of it is held. `pricing`: the first answer is not in yet.
+const xtPer = (r, held) => { if (r && held) xtUsdSoon(r); return { usdPer: r?.usd ?? null, pricing: !!r?.usdBusy && r.usd == null && !r.usdNone }; };
 function dashItems() {
-  const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [];
+  const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [], wstUsd = dashPx() && TPX.v?.wst ? dashPx().eth * TPX.v.wst : null;
   if (k) {
     out.push({ key: 'teth', icon: 'tk-teth', label: 'tETH', dec: 8, max: 6, v: s ? s.eth.value + P.coming : P.coming > 0n ? P.coming : null, err: scanErr && !(P.coming > 0n), meta: s?.reading ? 'private, reading older notes…' : 'private', open: 'private', core: true, noteVals: noteVals(s?.eth) });
     let dev = null;
@@ -11011,7 +11070,8 @@ function dashItems() {
     for (const p of TOKEN_POOLS) {
       if (p.slug === 'tac') continue;
       const v = devBal(p.slug, k);
-      out.push({ key: p.slug === 'tacd' || p.slug === 'tace' ? `dev${p.slug}` : `devtok-${p.slug}`, icon: p.icon, label: p.sym, dec: p.dec ?? 18, max: 4, v, meta: 'private on this device', open: `device/${p.slug}`, show: v > 0n });
+      out.push({ key: p.slug === 'tacd' || p.slug === 'tace' ? `dev${p.slug}` : `devtok-${p.slug}`, icon: p.icon, label: p.sym, dec: p.dec ?? 18, max: 4, v, meta: 'private on this device', open: `device/${p.slug}`, show: v > 0n,
+        ...(devCoin(p) || (p.token.toLowerCase() === ADDR.wsteth.toLowerCase() ? { icon: 'tk-wsteth', usdPer: wstUsd } : xtPer(XT.by.get(p.token.toLowerCase()), v > 0n))) });
     }
     const xb = xbOf(XA.teth), xbH = xbHeld(k, XA.teth);
     if (!(xb.pub === k && xb.notes) && !xb.loading && !xb.err && (xb.asked === k || xoJournaled(k) || xbJournaled(k) || xbCacheGet(k, XA.teth))) loadBridged(false, XA.teth).then(dashSoon, () => {});
@@ -11030,7 +11090,7 @@ function dashItems() {
       if (!a.runtime) continue;
       const xr = xbOf(a), xrH = xbHeld(k, a);
       if (!(xr.pub === k && xr.notes) && !xr.loading && !xr.err && (xr.asked === k || xoJournaled(k, a) || xbJournaled(k, a) || xoArrivedLately(k, a) || xbCacheGet(k, a))) loadBridged(false, a).then(dashSoon, () => {});
-      if (xrH) out.push({ key: `xbtc-${a.key.slice(1)}`, icon: a.icon, label: a.ticker, dec: xdec(a), max: a.dp, v: xrH.v, href: `#card=bridge:xb${a.key.slice(1)}`, show: xrH.v > 0n,
+      if (xrH) out.push({ key: `xbtc-${a.key.slice(1)}`, ...xtPer(XT.by.get(a.key.slice(1)), xrH.v > 0n), icon: a.icon, label: a.ticker, dec: xdec(a), max: a.dp, v: xrH.v, href: `#card=bridge:xb${a.key.slice(1)}`, show: xrH.v > 0n,
         meta: `on Bitcoin · ${xrH.n} note${xrH.n === 1 ? '' : 's'}${xrH.ready < xrH.n ? ` · ${xrH.ready} ready to bring back` : ''}` });
     }
     if (xtH) {
@@ -11047,9 +11107,9 @@ function dashItems() {
       meta: b ? 'at your Bitcoin address' : 'open to read' });
     for (const a of b?.held || []) if (a.known && a.balance > 0n) {
       if (Object.values(XA).some((q) => (q.runtime || q === XA.teth || q === XA.cusdt) && q.id === '0x' + a.id && xbHeld(k, q)?.n)) continue;
-      const x = assetById(a.id), mk = wbMark(x), kind = x && !x.runtime && Object.hasOwn(DASH_BTC_KIND, x.ticker) ? DASH_BTC_KIND[x.ticker] : null;
+      const x = assetById(a.id), mk = wbMark(x), kind = x && !x.runtime && Object.hasOwn(DASH_BTC_KIND, x.ticker) ? DASH_BTC_KIND[x.ticker] : null, at = x?.runtime ? Object.keys(CHAIN_ASSETS).find((c) => CHAIN_ASSETS[c] === x).slice(1) : null;
       out.push({ key: `btc-${a.id.slice(0, 16)}`, ...(mk ? { icon: mk, ...(kind ? { kind } : {}) } : { mark: a.ticker, markId: a.id }), label: a.ticker, dec: a.decimals,
-        max: x ? (a.id === TAC_BTC_ID ? 2 : x.dp ?? 4) : Math.min(a.decimals, 4), v: a.balance, meta: 'on Bitcoin', ...(x?.runtime ? { href: `#card=bridge:xb${Object.keys(CHAIN_ASSETS).find((c) => CHAIN_ASSETS[c] === x).slice(1)}` } : { open: 'btc', btcAsset: a.id }), show: true });
+        max: x ? (a.id === TAC_BTC_ID ? 2 : x.dp ?? 4) : Math.min(a.decimals, 4), v: a.balance, meta: 'on Bitcoin', ...(at ? { href: `#card=bridge:xb${at}`, ...xtPer(XT.by.get(at), true) } : { open: 'btc', btcAsset: a.id }), show: true });
     }
     const sats = HELD.pub === k ? HELD.sats : null;
     for (const a of sats || []) out.push({ key: `sats-${a.ticker.toLowerCase()}`, icon: a.ticker === 'TAC' ? 'tk-tac' : 'tk-cbtc', label: a.ticker, dec: a.decimals, max: a.ticker === 'TAC' ? 2 : 6,
@@ -11069,9 +11129,8 @@ function dashItems() {
       }
       if (r.rowed ?? r.builtin) continue;
       const x = s?.[`xp${r.addr}`];
-      if (x?.value > 0n) xtUsdSoon(r);
       out.push({ key: `xp${r.addr}`, label: r.sym, icons: [xtIco(r)], dec: r.tdec, max: Math.min(6, r.tdec), v: x ? x.value : null, err: scanErr, meta: 'private', show: x?.value > 0n, noteVals: x ? noteVals(x) : null,
-        open: `send:xp${r.addr}`, usdPer: r.usd ?? null });
+        open: `send:xp${r.addr}`, ...xtPer(r, x?.value > 0n) });
     }
   }
   if (who && PUBX.who === who) {
@@ -11081,7 +11140,7 @@ function dashItems() {
     out.push({ key: 'tacd', icon: 'tk-tacd', label: 'TACD', dec: 18, max: 2, v: PUBX.tacd, meta: 'public', asset: 'tacd', show: PUBX.tacd > 0n });
     out.push({ key: 'tace', icon: 'tk-tace', label: 'TACE', dec: 18, max: 6, v: PUBX.tace, meta: 'public', asset: 'tace', show: PUBX.tace > 0n });
   }
-  out.push(...starfishRows(pvRows('starfish'), { wstUsd: dashPx() && TPX.v?.wst ? dashPx().eth * TPX.v.wst : null }), ...tideRows(pvRows('tide')), ...vaultRows());
+  out.push(...starfishRows(pvRows('starfish'), { wstUsd }), ...tideRows(pvRows('tide')), ...vaultRows());
   const pw = pointsWho(), rows = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows : null;
   if (pw.length) {
     const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) + today2Of(rows) : 0n;
@@ -11102,6 +11161,7 @@ function dashItems() {
   { const x = FARM.precision; if (x && S.address && x.who === S.address && x.staked > 0n) out.push({ key: 'pubf', icons: ['tk-tac', 'tk-eth'], ring: true, label: 'TAC / ETH', unit: 'ETH', dec: 18, max: 4, v: x.mine.eth * 2n, noDelta: true, show: true, open: 'farm/public', meta: 'public, in the old farm, earning points' }); }
   // liquidity the wallet holds itself, out of the farm: its shares in the TAC / ETH pool and in the vault tokens' markets (loadMarkets)
   if (MKT.who && MKT.who === mktWho().join()) out.push(...marketRows(MKT.held));
+  if (NFTG.m) out.push(...NFTG.m.rows(mktWho()));      // (and what it holds in the NFT shop's vaults)
   { const rw = s ? spendable('rtac') : 0n, ww = wtacHere();
     if (rw > 0n || ww > 0n) out.push({ key: 'rtac', icon: 'tk-tac', label: 'wTAC', unit: 'wTAC', dec: 18, max: 2, v: rw * (big(FARM.program?.unitScale) || E10) + ww, show: true, open: 'farm',
       meta: rw && ww ? `private, and some in ${your()}` : rw ? 'private, farm rewards' : `in ${your()}, farm rewards` }); }
@@ -11179,7 +11239,7 @@ function dashPx() {
   return v?.usdBtc && v.ethBtc ? { eth: v.usdBtc / v.ethBtc, btc: v.usdBtc, usd: 1, tac: v.mid ? v.mid * v.usdBtc / v.ethBtc : null } : null;
 }
 const DASH_BTC_KIND = { TAC: 'tac', tETH: 'eth', cBTC: 'btc', cUSD: 'usd', cUSDT: 'usd' };
-const dashKind = (it) => it.kind || (it.key.startsWith('sats-') ? (it.label === 'TAC' ? 'tac' : 'btc') : /^lpf?-/.test(it.key) || it.key === 'pubf' ? 'eth' : /^devtok-(usdc|usdt|dai)$/.test(it.key) ? 'usd' : DASH_PX[it.key]);
+const dashKind = (it) => it.kind || (it.key.startsWith('sats-') ? (it.label === 'TAC' ? 'tac' : 'btc') : /^lpf?-/.test(it.key) || it.key === 'pubf' ? 'eth' : DASH_PX[it.key]);
 function dashRowUsd(it) {
   if (it.usdPer != null) return it.v != null ? Number(it.v) / 10 ** it.dec * it.usdPer : null;
   const px = dashPx(), kind = dashKind(it);
@@ -11190,7 +11250,7 @@ function dashWorth(items) {
   if (!usd) { if (!TPX.p && S.key && Date.now() - (TPX.retryAt || 0) > 15e3) { TPX.retryAt = Date.now(); loadTacPrice(true).then(dashSoon, () => {}); } return null; }
   let all = 0, priv = 0;
   for (const it of items) {
-    if (it.usdPer != null) { if (it.v != null) { const n = Number(it.v) / 10 ** it.dec * it.usdPer; all += n; if (/^(xp0x|sf-)/.test(it.key)) priv += n; } continue; }
+    if (it.usdPer != null) { if (it.v != null) { const n = Number(it.v) / 10 ** it.dec * it.usdPer; all += n; if (/^(xp0x|sf-|devtok-)/.test(it.key)) priv += n; } continue; }
     const kind = dashKind(it), v = it.v ?? (it.key === 'tac' && (it.pub != null || it.priv != null) ? (it.pub ?? 0n) + (it.priv ?? 0n) : null);
     if (!kind || v == null) continue;
     if (usd[kind] == null) { if (v > 0n) return null; continue; }

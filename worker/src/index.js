@@ -4857,9 +4857,9 @@ async function nftGallery(env, owner) {
   let got = { ...h, stale: true };
   try { got = await reconcileHoldings({ rpc, sets: [...NFT_SETS, ...NFT_WIDE], owner, h }); } catch (e) { console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
   if (!got.cards.length) return { owner, cards: [], counts: got.counts || {}, floors: {}, stale: got.stale };
-  const [shelf, market] = await Promise.all([shopListings(env)?.validated().catch(() => null), shopMarket(env)?.view().catch(() => null)]);
+  const shelf = await shopListings(env)?.validated().catch(() => null);
   const cards = await galleryCards({ rpc, cards: got.cards, owner, ranks: (g, ids) => nftHoldings(env).ranks(g, ids), listings: shelf?.listings });
-  return { owner, cards, counts: got.counts || {}, floors: galleryFloors(market, cards), stale: got.stale };
+  return { owner, cards, counts: got.counts || {}, floors: galleryFloors(shelf?.listings, cards, owner), stale: got.stale };
 }
 async function handleNftHoldings(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };

@@ -56,9 +56,10 @@ test('a wallet with more names than one answer should read still gets all of the
   assert.equal(got.length, 12); assert.equal(got.filter((c) => c.name).length, 5);
 });
 
-test('the lowest price of each kind held, a Zorgified Zombi\'s apart from a Zombi\'s, and nothing for a kind nobody sells', () => {
-  const floor = (tac, eth) => ({ tac: tac == null ? null : E(tac), eth: eth == null ? null : E(eth) });
-  const market = { collections: [{ key: 'zombi', floor: floor(3.7, 0.01), groups: [{ key: 'zombi', floor: floor(3.7, 0.01) }, { key: 'zorgified', floor: floor(40, null) }] }, { key: 'zorgz', floor: floor(34, 0.37) }, { key: 'milady', floor: floor(null, null) }, { key: 'wns', floor: floor(0, 0.5) }] };
-  assert.deepEqual(galleryFloors(market, ['zombi', 'zorgified', 'milady', 'wns', 'face'].map((kind) => ({ kind }))), { zombi: { tac: E(3.7), eth: E(0.01) }, zorgified: { tac: E(40) }, wns: { eth: E(0.5) } });
-  assert.deepEqual(galleryFloors(null, [{ kind: 'zombi' }]), {}, 'the market not read yet');
+test('the lowest price others ask for each kind held, a Zorgified Zombi\'s apart from a Zombi\'s: never the wallet\'s own price, and nothing for a kind nobody else sells', () => {
+  const row = (collection, tokenId, seller, tac, eth) => ({ collection: collection.toLowerCase(), tokenId: String(tokenId), seller: seller.toLowerCase(), priceTac: E(tac), priceEth: E(eth) });
+  const listings = [row(ZOMBI, 1, OTHER, 3.7, 0.02), row(ZOMBI, 2, OTHER, 5, 0.01), row(ZOMBI, 3, ME, 1, 0.001), row(ZOMBI, 1000007, OTHER, 40, 0), row(ZORGZ, 3, OTHER, 34, 0.37), row(MILADY, 8, OTHER, 0, 0), row(WNS, id(1), OTHER, 0, 0.5), row(FACE, 1, ME, 0, 9000)];
+  const held = ['zombi', 'zorgified', 'milady', 'wns', 'face'].map((kind) => ({ kind }));
+  assert.deepEqual(galleryFloors(listings, held, ME), { zombi: { tac: E(3.7), eth: E(0.01) }, zorgified: { tac: E(40) }, wns: { eth: E(0.5) } });
+  assert.deepEqual(galleryFloors(null, held, ME), {}, 'the listings not read yet');
 });
