@@ -60,7 +60,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/preauth-sales?network=mainnet&amp;view=book" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=25d76b85">
+<link rel="modulepreload" href="/trade/app.js?cb=e52d3b83">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -90,9 +90,10 @@
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/trade/farm.js?cb=c18eff8c">
+<link rel="modulepreload" href="/trade/farm.js?cb=bed29b57">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/trade/batch.js">
+<link rel="modulepreload" href="/trade/farm-form.js?cb=c59f6a72">
 <link rel="modulepreload" href="/trade/limit.js?cb=d697599b">
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/points-note.js?cb=9e3d1fba">
@@ -596,7 +597,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .privnote { margin: 10px 0 0; font-size: 12px; color: var(--mute); text-align: center; } .privnote a { color: var(--mute); text-underline-offset: 3px; } .privnote a:hover { color: var(--ink); }
 .fm-pos, .fm-add { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 14px; }
 .p-farm h3 { font: 400 20px/1.15 var(--serif); margin: 0 0 12px; }
-.fm-how { margin: 0 0 4px; }
+.fm-how { margin: 12px 0 0; }
 .fm-rcpt { margin: 12px 0 0; padding: 10px 12px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; }
 .fm-rcpt .note { margin: 6px 0 0; }
 .fm-rcpt .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; cursor: pointer; }
@@ -826,7 +827,6 @@ html[data-sec] #sec-head[data-also] { display: block; }
 html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
 html[data-sec="tac/vote"] .hero { padding: 0; }
 html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }
-html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p {
   position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
@@ -907,7 +907,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script type="module" src="/chrome.js?cb=f756f896"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1092,6 +1092,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=25d76b85"></script>
+<script type="module" src="/trade/app.js?cb=e52d3b83"></script>
 </body>
 </html>

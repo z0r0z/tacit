@@ -244,7 +244,6 @@ html[data-sec] #sec-head[data-also] { display: block; }
 html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
 html[data-sec="tac/vote"] .hero { padding: 0; }
 html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
-html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
 /* the menu: under the header's right edge, whatever the width */

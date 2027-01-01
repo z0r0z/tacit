@@ -1,16 +1,16 @@
 // tacit.finance/farm: the TAC/ETH pool.
 // The pool is the Precision pool's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): ETH and TAC go into the pool, its shares land in the wallet, and season 2's
-// points program pays the wallet for holding them, so nothing is staked and nothing is claimed. Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so the
-// APR is the same on each.
+// points program pays the wallet for holding them, so nothing is staked; what it pays is claimed on /rewards/. Figures are read as /assets/ and /rewards/ read them
+// (trade/farm-read.js), so the APR is the same on each. The form stands in the page before this script runs (build/build.mjs farmForm): it is worked here, not drawn.
 import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
-import { batchReads } from '/trade/batch.js';
+import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=e6c499d7';
 import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=22946704';
+import { mountFarm } from '/trade/farm.js?cb=bed29b57';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
-const QUICK = ['0.05', '0.1', '0.5'];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, fine = matchMedia('(pointer: fine)').matches;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage is a convenience */ } } };
 const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } });
@@ -19,11 +19,11 @@ const call = batchReads(({ to, data, from }) => rpc('eth_call', [{ to: to.toLowe
 const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${h.slice(0, 10)}…${h.slice(-6)} ↗</a>`;
 const note = $('#note'), said = (t) => { note.textContent = ''; setTimeout(() => { note.textContent = t; }, 30); };
 
-let pubP = null, pubUi = null;
+let form = null;
 const connect = makeConnect({
   describe: 'Add TAC and ETH to the pool.',
   name: 'tacit farm', idle: 'Sign in',
-  busy: () => !!pubUi?.busy(),
+  busy: () => !!form?.busy(),
   say: (html, bad) => { const el = $('#farm-note'); el.innerHTML = html; el.classList.toggle('err', !!bad); },
   onChange: () => onWallet(),
 });
@@ -95,7 +95,7 @@ let readTimer = 0;
 async function readAll() {
   clearTimeout(readTimer);
   // a hidden or busy tab re-checks every 30 s without reading; coming back to the tab reads at once
-  const tick = () => { if (!document.hidden && !pubUi?.busy()) readAll(); else readTimer = setTimeout(tick, 30e3); };
+  const tick = () => { if (!document.hidden && !form?.busy()) readAll(); else readTimer = setTimeout(tick, 30e3); };
   readTimer = setTimeout(tick, 120e3);
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
@@ -105,7 +105,7 @@ async function readAll() {
     S.px = { ethUsd: px?.ethUsd ?? S.px.ethUsd ?? null, btcUsd: px?.btcUsd ?? S.px.btcUsd ?? null };            // a price that cannot be read now keeps the last good one
     S.read = true; S.failed = !f;
     paint();
-    if (pubUi) mountPublic();                                                   // a read that failed, a balance since funded, a pool since moved
+    if (form && !form.busy() && form.stale()) form.refresh();                   // a read that failed, a balance since funded, a pool since moved
   });
 }
 
@@ -113,51 +113,40 @@ async function readAll() {
 function paint() {
   const f = pool();
   const unknown = S.lpDone && !S.lp2;                                           // the points service gave no terms: the campaign's state is not known, so say that, not that it is off
-  $('#k-kind').textContent = unknown ? 'Reward terms unavailable' : f.read && !f.live ? 'Between reward periods' : 'Hold the shares, earn points';
-  $('#k-apr').textContent = f.apr == null ? (f.read ? '—' : '') : aprText(f.apr);
+  const kind = unknown ? 'Reward terms unavailable' : S.lpDone && f.read && !f.live ? 'Between reward periods' : 'Hold the shares, earn points';
+  if ($('#k-kind').textContent !== kind) $('#k-kind').textContent = kind;
+  if (f.apr != null || (S.lpDone && S.read)) { $('#k-apr').textContent = f.apr == null ? '—' : aprText(f.apr); $('#k-apr').removeAttribute('data-wait'); }      // (until it is read its place says so)
   const fn = $('#farm-note');
   if (S.failed) fn.textContent = 'The pool could not be read. Trying again shortly.';
   else if (!fn.classList.contains('err')) fn.textContent = '';
-  pubUi?.paint();
+  form?.paint();
 }
 
-// ── the form: the Precision pool's own, with amounts a press away under its ETH field ──
-function mountPublic() {
-  if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=c18eff8c'), import('/evm-trade-venues.js?cb=59ea4223')]).then(([{ mountFarm }, E]) => {
-    const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
-    const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
-    const host = $('#farm-host');
-    const done = (what) => {
-      // a deposit that went in is cheered; a withdrawal or a claim gets a nod
-      if (what === 'deposit') cheer('In the farm'); else { react('up', 2600); said('Farm updated'); }
-      readPrecision(call).then((x) => { if (x) { S.pub = x; paint(); } }, () => {});
-    };
-    pubUi = mountFarm(host, { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => S.px.ethUsd || 0, txLink, onDone: done, refarm: true, buyTac: '/#card=swap:ether:tac&amp;back=tac-eth' });
-    $('#fm-eth .amt', host)?.after(quickRow($('#fm-amt', host)));
-    if (fine) setTimeout(() => $('#fm-amt')?.focus({ preventScroll: true }), 60);
-    return pubUi;
-  }).catch((e) => { pubP = null; $('#farm-host').innerHTML = '<p class="note err">The farm could not be loaded. <a href="/rewards/#farm">Open it on the rewards page</a>.</p>'; console.warn('farm:', e?.message || e); });
-}
-
-// a field's amounts a press away: each writes the field and lets the form hear it as typing
-function quickRow(input) {
-  const row = document.createElement('div');
-  row.className = 'quick'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Amounts');
-  row.innerHTML = QUICK.map((v) => `<button type="button" data-q="${v}">${v}<small>ETH</small></button>`).join('');
-  row.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-q]');
-    if (!b || input.disabled) return;
-    input.value = b.dataset.q;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    if (fine) input.focus({ preventScroll: true });
-  });
-  return row;
-}
+// ── the form: the Precision pool's own ──
+const host = $('#farm-host');
+const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
+form = mountFarm(host, {
+  ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc, api, wallet, W, connect: () => connect.connect(),
+  fmtUnits, parseUnits, esc, usd, ethUsd: () => S.px.ethUsd || 0, txLink,
+  onDone: (what) => {
+    // a deposit that went in is cheered; a withdrawal or a claim gets a nod
+    if (what === 'deposit') cheer('In the farm'); else { react('up', 2600); said('Farm updated'); }
+    readPrecision(call).then((x) => { if (x) { S.pub = x; paint(); } }, () => {});
+  },
+});
+// an amount a press away writes the field and lets the form hear it as typing
+host.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-q]'), input = $('#fm-amt');
+  if (!b || input.disabled) return;
+  input.value = b.dataset.q;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  if (fine) input.focus({ preventScroll: true });
+});
+if (fine && document.activeElement === document.body) $('#fm-amt').focus({ preventScroll: true });
 
 function onWallet() {
   const fn = $('#farm-note'); fn.textContent = ''; fn.classList.remove('err');
-  pubUi?.refresh();                                                              // the form reads the wallet it is told of
+  form?.refresh();                                                               // the form reads the wallet it is told of
 }
 
 // this page is the one pool: a link to it keeps its #tac-eth, and any other address is cleared
@@ -168,8 +157,6 @@ addEventListener('hashchange', tidy);
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !document.querySelector('.bsheet') && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) document.activeElement.blur();
 });
-said('TAC / ETH farm');
-mountPublic();
 paint();
 readAll();
-addEventListener('visibilitychange', () => { if (!document.hidden && !pubUi?.busy() && S.read) readAll(); });
+addEventListener('visibilitychange', () => { if (!document.hidden && !form.busy() && S.read) readAll(); });

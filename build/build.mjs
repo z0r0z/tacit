@@ -669,6 +669,17 @@ function noTile(text) {
   if (!TILE_BLOCK.test(text) || (text.match(STORY_PRELOAD) || []).length !== 7) throw new Error('index.html should have a <!-- tile:begin --> block and preload the 7 files of the story\'s picture: update noTile in build/build.mjs');
   return text.replace(TILE_BLOCK, '').replace(STORY_PRELOAD, '');
 }
+// The farm page's form, drawn by its own module (dapp/trade/farm-form.js) and written into the page, so the first paint has the form and not an empty card.
+const FARM_BLOCK = /<!-- farm-form:begin -->[\s\S]*?<!-- farm-form:end -->/;
+const { farmHtml, FARM_PAGE } = await import('../dapp/trade/farm-form.js');
+function farmForm(write) {
+  const file = join(DAPP_DIR, 'farm', 'index.html'), before = readFileSync(file, 'utf8');
+  if (!FARM_BLOCK.test(before)) throw new Error('farm/index.html has no <!-- farm-form:begin --> block');
+  const after = before.replace(FARM_BLOCK, () => `<!-- farm-form:begin -->${farmHtml(FARM_PAGE)}<!-- farm-form:end -->`);
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['farm/index.html does not hold the form trade/farm-form.js draws'];
+}
 // What dapp/lander/contracts.js says is live, written into the front page (build/live.mjs); /tac/ and /spx/ are made from it afterwards.
 function liveParts(write) {
   const before = readFileSync(WELD_HTML, 'utf8'), after = livePage(before);
@@ -885,6 +896,8 @@ const PINNED_PAGES = [
   ...['trade/index.html', ...TRADE_ASSETS.map(([, rel]) => rel)].map((rel) => ({ name: rel, file: join(DAPP_DIR, rel), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` })),
   // the rewards page settles two things before its first paint, inline in its head (a file of its own cost a round trip that held everything else back)
   { name: 'rewards/index.html', file: join(DAPP_DIR, 'rewards', 'index.html'), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
+  // the side menu's place, said before the first paint (side-early.js), stands in the farm page's head (build/chrome.mjs, `pinned`)
+  { name: 'farm/index.html', file: join(DAPP_DIR, 'farm', 'index.html'), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'ceremony/index.html', file: CEREMONY_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'secret-sats/index.html', file: SECRET_SATS_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'tacit-v1/index.html', file: TACIT_V1_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
@@ -961,7 +974,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...siteChrome(false), ...frontStyles(false), ...frontRoute(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...farmForm(false), ...siteChrome(false), ...frontStyles(false), ...frontRoute(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...swapPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -989,6 +1002,7 @@ async function main() {
     pageCacheBust(CHROME_CB_FILES, true);                       // chrome.js's own imports first: its hash is what siteChrome stamps into every page
     console.log(`• what is live on the front page: ${liveParts(true).length ? 'updated' : 'unchanged'}`);
     console.log(`• the Deposit card in the front page: ${frontTile(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the form in the farm page: ${farmForm(true).length ? 'updated' : 'unchanged'}`);
     const chromeDrift = siteChrome(true);
     console.log(`• header links and footer: ${chromeDrift.length ? `${chromeDrift.length} page(s) updated` : 'unchanged'}`);
     console.log(`• the front page's first styles: ${frontStyles(true).length ? 'updated' : 'unchanged'}`);

@@ -1,5 +1,6 @@
 import { day, group } from '/trade/fmt.js?cb=5c0001b1';
 import { readLpS2, lpAprOf, lpPerUsd, POINTS_S2 } from '/trade/lp-campaign.js?cb=22946704';
+import { cellHtml, farmHtml, HOW } from '/trade/farm-form.js?cb=c59f6a72';
 
 // The TAC/ETH Precision pool, with no farm contract between a liquidity provider and the pool: ETH and TAC go into the pool itself, the pool's own shares land in the wallet,
 // and the points program pays the wallet for holding them (by the lowest balance held in a UTC day), so there is nothing to stake and nothing to claim from a contract.
@@ -22,10 +23,9 @@ const addr = (a) => strip(a).toLowerCase().padStart(64, '0');
 const wordAt = (hex, i) => BigInt('0x' + (strip(hex).slice(i * 64, (i + 1) * 64) || '0'));
 const now = () => Math.floor(Date.now() / 1000);
 
-const HOW_PAIR = 'ETH and TAC go into the pool together, at its price. The pool’s shares come to your wallet: nothing is staked, and you earn TAC in points every day you hold them.';
 export function mountFarm(host, ctx) {
   const { ethCall, batch, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
-  const F = { mode: 'pair', modeSet: false, rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, q: null, w: null, outPct: '100', busy: false, err: false, wdOpen: false };
+  const F = { mode: 'pair', modeSet: false, rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, q: null, w: null, outPct: '100', lpDone: false, busy: false, err: false, wdOpen: false, src: null };
   const $ = (s) => host.querySelector(s);
   const plain = (v) => { const n = BigInt(v), b = 10n ** 18n, f = (n % b).toString().padStart(18, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
   const amt = (v, dp) => { let d = dp; const n = BigInt(v); while (n > 0n && d < 12 && fmt(n, 18, d).replace(/[^1-9]/g, '').length < 2) d++; return fmt(n, 18, d); };
@@ -46,24 +46,7 @@ export function mountFarm(host, ctx) {
   };
   const feeRow = (gas, x = F.x) => (feeTxt(gas, x) ? `<div class="kv"><span>Network fee</span><b title="About ${group(gas)} gas at ${(Number(x.gp) / 1e9).toPrecision(2)} gwei, the gas price now">${feeTxt(gas, x)}</b></div>` : '');
 
-  host.innerHTML = `
-    <h2 class="eyebrow" id="fm-h"><span class="pairtk"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg></span>Earn · TAC / ETH liquidity</h2>
-    <div class="fm-stats" id="fm-stats"><p class="note">Reading the pool…</p></div>
-    <div class="fm-pos" id="fm-pos" hidden></div>
-    <div class="status" id="fm-pos-status" role="status"></div>
-    <div class="fm-add">
-      <h3 id="fm-add-h">Add liquidity</h3>
-      <p class="note fm-how" id="fm-how">${HOW_PAIR}</p>
-      <div class="seg" id="fm-mode" role="group" aria-label="What to add" style="margin:2px 0 12px"><button type="button" data-fm="pair" aria-pressed="true">ETH + TAC</button><button type="button" data-fm="eth" aria-pressed="false">ETH only</button></div>
-      <div id="fm-eth"><div class="lbl"><span>ETH</span><button class="linkbtn" type="button" id="fm-emax" hidden></button></div>
-        <div class="amt"><input id="fm-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to add"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div></div>
-      <div id="fm-tac"><div class="lbl"><span>TAC</span><button class="linkbtn" type="button" id="fm-tmax" hidden></button></div>
-        <div class="amt"><input id="fm-tacamt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="TAC to add"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div></div>
-      <p class="note" id="fm-buy" hidden>You hold no TAC in this wallet. <a href="${buyTac}">Buy TAC</a> first: liquidity takes both coins.</p>
-      <div class="fm-rcpt" id="fm-rcpt" hidden></div>
-      <button class="btn" type="button" id="fm-go">Connect wallet</button>
-      <div class="status" id="fm-status" role="status"></div>
-    </div>`;
+  if (!$('#fm-go')) host.innerHTML = farmHtml({ buyTac });      // (/farm/ has the form in its page already, and what was typed in it stays)
   const ethIn = $('#fm-amt'), tacIn = $('#fm-tacamt'), go = $('#fm-go'), rc = $('#fm-rcpt'), status = $('#fm-status');
 
   async function read() {
@@ -86,7 +69,7 @@ export function mountFarm(host, ctx) {
   // The points program's side: the terms (what the pocket pays a day, its cap) and, for this wallet, the days it has been credited as a provider.
   async function readPoints() {
     const who = W.account;
-    F.lp = (await readLpS2()) || F.lp;
+    F.lp = (await readLpS2()) || F.lp; F.lpDone = true;
     if (who && F.mineFor !== who) {
       const j = await fetch(`${POINTS_S2}/lp?address=${who}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (W.account !== who) return;
@@ -99,17 +82,18 @@ export function mountFarm(host, ctx) {
   // TAC a day a wallet's liquidity earns now: the day's pot shared over the pool's dollars, capped per dollar.
   const perDayOf = (wei, x = F.x) => { const per = x && F.lp && poolUsd(x) ? lpPerUsd(F.lp, poolUsd(x), now()) : null; return per != null && ethUsd() ? per * (wei / 1e18) * ethUsd() : null; };
 
-  // The program's next step, when it has one: the pot is front-loaded, so the day it falls is said beside today's.
-  const stepTxt = (lp) => { const n = lp?.next; return n && !n.off && n.dailyWei && n.fromDay ? `Then ${group(Math.round(Number(n.dailyWei) / 1e18))} TAC a day from ${day(Number(n.fromDay) * 86400)}` : ''; };
+  // The program's next step, when it has one: the pot is front-loaded, so the day it falls is said beside the day it ends.
+  const stepTxt = (lp) => { const n = lp?.next; return n && !n.off && n.dailyWei && n.fromDay ? `${group(Math.round(Number(n.dailyWei) / 1e18))} TAC a day from ${day(Number(n.fromDay) * 86400).replace(/ \d{4}$/, '')}` : ''; };
+  let statsHtml = '';
   function renderStats() {
     const x = F.x, el = $('#fm-stats');
-    if (!x) { el.innerHTML = `<p class="note">${F.err ? 'Could not read the pool. Try again in a moment.' : 'Reading the pool…'}</p>`; return; }
-    const cell = (k, v, s = '') => `<div><span class="k">${k}</span><b class="num">${v}</b>${s ? `<span class="s">${s}</span>` : ''}</div>`;
-    const lp = F.lp, on = lp?.enabled && now() < (Number(lp.endSec) || Infinity), daily = on && lp.terms?.dailyWei ? Number(lp.terms.dailyWei) / 1e18 : null;
-    el.innerHTML = cell('APR now', aprTxt(aprNow()), 'paid in TAC points, swap fees on top')
-      + cell('Points a day', daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', [daily != null && tacUsd(wad(daily)) ? `about ${tacUsd(wad(daily))} a day, shared by everyone providing` : '', stepTxt(lp)].filter(Boolean).join('. '))
-      + cell('Pool size', poolUsd(x) ? usd(poolUsd(x)) : `${(x.value / 1e18).toFixed(2)} ETH`, `${amt(x.r0, 2)} ETH + ${group(Math.round(Number(x.r1) / 1e18))} TAC`)
-      + cell('Program ends', lp?.endSec ? day(Number(lp.endSec)) : '—');
+    if (!x) { if (F.err) el.innerHTML = '<p class="note">Could not read the pool. Try again in a moment.</p>'; return; }      // not read yet: the figures' places stand empty
+    const lp = F.lp, unread = !lp && !F.lpDone, on = lp?.enabled && now() < (Number(lp.endSec) || Infinity), daily = on && lp.terms?.dailyWei ? Number(lp.terms.dailyWei) / 1e18 : null;
+    const html = cellHtml('APR now', unread ? null : aprTxt(aprNow()), 'paid in TAC points, swap fees on top')
+      + cellHtml('Points a day', unread ? null : daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', daily != null && tacUsd(wad(daily)) ? `≈ ${tacUsd(wad(daily))} for all providers` : '')
+      + cellHtml('Pool size', poolUsd(x) ? usd(poolUsd(x)) : `${(x.value / 1e18).toFixed(2)} ETH`, `${amt(x.r0, 2)} ETH + ${group(Math.round(Number(x.r1) / 1e18))} TAC`)
+      + cellHtml('Program ends', unread ? null : lp?.endSec ? day(Number(lp.endSec)) : '—', on ? stepTxt(lp) : '');
+    if (html !== statsHtml) { statsHtml = html; el.innerHTML = html; }
   }
 
   // The block is drawn again only when something it shows has changed, so the minute's read does not flicker it or close a choice being made.
@@ -157,7 +141,8 @@ export function mountFarm(host, ctx) {
     if (!F.modeSet && mine && x.tac === 0n && F.mode === 'pair') F.mode = 'eth';          // a wallet with no TAC starts on the way that needs none
     host.querySelectorAll('#fm-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fm === F.mode)));
     $('#fm-tac').hidden = eo();
-    $('#fm-how').textContent = eo() ? 'Only ETH: about half is bought into TAC inside the pool, and both go in at its price. The pool’s shares come to your wallet: nothing is staked, and you earn TAC in points every day you hold them.' : HOW_PAIR;
+    const how = eo() ? HOW.eth : HOW.pair;
+    if ($('#fm-how').textContent !== how) $('#fm-how').textContent = how;
     em.hidden = !(mine && x.bal != null); tm.hidden = eo() || !mine;
     if (mine && x.bal != null) em.textContent = `Balance ${fmt(x.bal, 18, 4)} · Max`;
     if (mine) tm.textContent = `Balance ${fmt(x.tac, 18, 2)} · Max`;
@@ -399,7 +384,7 @@ export function mountFarm(host, ctx) {
   }
 
   let t = 0;
-  const typed = (i) => () => { clearTimeout(t); F.seq++; F.q = null; gate(); if (!F.busy && !status.dataset.keep) say(status, ''); t = setTimeout(() => requote(i), 300); };
+  const typed = (i) => () => { clearTimeout(t); F.src = i; F.seq++; F.q = null; gate(); if (!F.busy && !status.dataset.keep) say(status, ''); t = setTimeout(() => requote(i), 300); };
   for (const i of [ethIn, tacIn]) {
     i.addEventListener('input', typed(i));
     i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && !F.busy && !go.disabled) go.click(); });
@@ -408,8 +393,10 @@ export function mountFarm(host, ctx) {
   async function refresh() {
     await Promise.allSettled([read().catch(() => { if (!F.x) F.err = true; }), readPoints()]);
     renderStats(); renderForm();
-    if (!F.busy) { renderPos(); if (ethIn.value || tacIn.value) requote(); }
+    // (one side typed before the pool was read: the other follows it now)
+    if (!F.busy) { renderPos(); if (ethIn.value || tacIn.value) requote(F.src?.value && !(ethIn.value && tacIn.value) ? F.src : null); }
   }
+  F.src = ethIn.value ? ethIn : tacIn.value ? tacIn : null;            // (typed before this script was here)
   renderForm(); if (eager) refresh();
   return { refresh, paint: renderStats, busy: () => F.busy, stale: () => F.err || (!!F.x && now() - F.x.at > 30), pairWith, use };
 }
