@@ -530,7 +530,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 @media (max-width: 980px) { .stick:not([hidden]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--hair-2); } .stick .btn { margin-top: 0; } footer { margin-bottom: 72px; } }
 .bsheet .addr { margin: 0 0 14px; padding: 10px 12px; overflow-wrap: anywhere; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
 @media (max-width: 640px) { .bsheet.wide { place-items: stretch; } }
-.btoast { position: fixed; left: 50%; bottom: 20px; z-index: 1200; max-width: min(520px, calc(100vw - 32px)); padding: 11px 14px; font-size: 12.5px; transform: translateX(-50%); color: var(--card); background: var(--ink); border-radius: 12px; box-shadow: var(--lift); }
+.btoast { position: fixed; inset: auto auto 20px 50%; z-index: 1200; margin: 0; border: 0; max-width: min(520px, calc(100vw - 32px)); padding: 11px 14px; font-size: 12.5px; transform: translateX(-50%); color: var(--card); background: var(--ink); border-radius: 12px; box-shadow: var(--lift); }
 .btoast.error { color: var(--paper); background: var(--err); }
 .pin { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: -6px 0 6px; padding: 9px 12px; font-size: 12.5px; background: var(--field); border-left: 2px solid var(--orange); border-radius: 0 10px 10px 0; }
 

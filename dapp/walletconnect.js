@@ -28,6 +28,16 @@ const kept = {
   get() { try { return localStorage.getItem(KEPT); } catch { return null; } },
   set(v) { try { localStorage.setItem(KEPT, String(v)); } catch { } },
 };
+// Whether a wallet app is paired with this browser, as far as can be told without loading the library.
+export const wcKept = () => Number(kept.get()) * 1000 > Date.now();
+
+// A view that shows what a wallet app is asked in itself, in place of the page's sheets (sign-in.js): { pair, ask }, called as onPair and onAsk are. `ask` leaves a
+// request to the page's sheet by returning null. Returns what lets go.
+let attending = null;
+export function wcAttend(view) {
+  attending = view;
+  return () => { if (attending === view) attending = null; };
+}
 
 export function encodePairingQr(qrcode, uri, branded) {
   const encode = (version, correction) => {
@@ -71,7 +81,8 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, bra
     });
     cancelled.catch(() => {});
     const shown = (uri) => {
-      try { done = onPair?.({ uri, ...encodePairingQr(qrcode, uri, brandedQr), cancel }) || null; }
+      const view = attending, show = view?.pair || onPair;
+      try { done = show?.({ uri, ...encodePairingQr(qrcode, uri, brandedQr || !!view), cancel }) || null; }
       catch (error) { dropPairings(p); fail(error); }
     };
     p.on('display_uri', shown);
@@ -110,7 +121,7 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, bra
       if (method === 'eth_requestAccounts') return w.p.accounts;
       if (method === 'eth_chainId') return hexChain(await w.p.request(args));
       if (!ASKS.has(method) || (method === 'wallet_switchEthereumChain' && holds(w.p.session, args.params?.[0]?.chainId))) return w.p.request(args);
-      const p = peer(w.p), done = onAsk?.({ method, name: p.name || 'your wallet app', link: p.link }) || null;
+      const p = peer(w.p), ask = { method, name: p.name || 'your wallet app', link: p.link }, done = attending?.ask(ask) || onAsk?.(ask) || null;
       try { return await w.p.request(args); } finally { done?.(); }
     },
     on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); wc?.p.on(ev, fn); return provider; },
@@ -144,15 +155,37 @@ export const WALLETCONNECT_APPS = [
 const appLink = (scheme, uri) => `${scheme}://wc?uri=${encodeURIComponent(uri)}`;
 export const appLinks = (uri) => WALLETCONNECT_APPS.map(({ name, scheme }) => ({ name, href: appLink(scheme, uri) }));
 
-export function wcSheets(open, { qrFirst = false, canGoBack = () => false } = {}) {
+const PAIR_CSS = `
+.wc-pair { display: grid; gap: 12px; width: min(296px, 100%); margin-inline: auto; }
+.wc-pair .wc-qr { position: relative; box-sizing: border-box; width: 100%; margin: 0; padding: 20px; background: #fff; border: 1px solid var(--hair, #0003); border-radius: 16px; }
+.wc-pair .wc-qr svg { display: block; width: 100%; height: auto; shape-rendering: crispEdges; }
+.wc-qr-logo { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: 13%; aspect-ratio: 1; padding: 4px; border-radius: 9px; background: #fff; }
+.wc-pair .note { margin: 0; text-align: center; font-size: 13px; color: var(--mute, inherit); }
+.wc-pair .wc-copy { display: inline-flex; align-items: center; justify-self: center; gap: 6px; min-height: 44px; padding: 0 8px; font: inherit; font-size: 13px; color: var(--mute, inherit); background: none; border: 0; text-decoration: none; cursor: pointer; }
+.wc-copy-mark, .wc-copy-check { transform-origin: center; transition: opacity 140ms, transform 140ms; }
+.wc-copy-check, .wc-copy[data-copy-success] .wc-copy-mark { opacity: 0; transform: scale(.72); }
+.wc-copy[data-copy-success] .wc-copy-check { opacity: 1; transform: scale(1); }
+.wc-pair > .wc-open { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 50px; margin: 0; padding: 8px 16px; font: inherit; font-weight: 500; color: var(--card, Canvas); background: var(--ink, CanvasText); border: 1px solid var(--ink, CanvasText); border-radius: 14px; text-decoration: none; }
+.wc-pair > details { display: grid; }
+.wc-pair > details > summary { display: grid; place-items: center; min-height: 44px; font-size: 13px; color: var(--mute, inherit); text-decoration: underline; text-underline-offset: 3px; list-style: none; cursor: pointer; }
+.wc-pair > details > summary::-webkit-details-marker { display: none; }
+.wc-pair > details > :is(.note, .wc-copy) { margin-top: 10px; }
+`;
+function wearPair() {
+  if (!document.getElementById('wc-css')) document.head.append(Object.assign(document.createElement('style'), { id: 'wc-css', textContent: PAIR_CSS }));
+}
+
+// `qrFirst`: the code alone on a desk; on a phone, the app that was pressed (`walletApp`) and the code behind a line. Otherwise the code follows links to the wallet apps.
+export function wcSheets(open, { qrFirst = false } = {}) {
   const lede = (t) => `<p class="lede-s" style="margin:0 0 12px">${t}</p>`;
   return {
-    onPair({ uri, qrSvg, showLogo, cancel, openOnPhone = false, walletApp }) {
+    onPair({ uri, qrSvg, showLogo, cancel, openOnPhone = false, canGoBack = false, walletApp }) {
       let over = false;
-      const back = qrFirst && canGoBack() ? () => { over = true; cancel({ returnToPicker: true }); } : undefined;
+      if (qrFirst) wearPair();
+      const back = qrFirst && canGoBack ? () => { over = true; cancel({ returnToPicker: true }); } : undefined;
       const on = phone();
       const app = WALLETCONNECT_APPS.find(({ name }) => name === walletApp);
-      const title = qrFirst && app ? `Connect ${app.name}` : qrFirst && !on ? 'Scan with phone' : 'Connect a wallet app';
+      const title = qrFirst && app ? `Connect ${app.name}` : qrFirst && !on ? 'Scan with your phone' : 'Connect a wallet app';
       const o = open(title, () => { if (!over) cancel(); }, { back });
       const appHref = app && !(app.scheme === 'rainbow' && /Android/i.test(navigator.userAgent)) ? appLink(app.scheme, uri) : uri;
       const apps = on && !qrFirst ? `<div style="display:grid;gap:8px;margin:0 0 14px">${appLinks(uri).map((a) => `<a class="btn" style="margin:0" href="${esc(a.href)}">Open ${esc(a.name)}</a>`).join('')}<a class="btn ghost" style="margin:0" href="${esc(uri)}">Other wallet app</a></div>` : '';
@@ -162,7 +195,8 @@ export function wcSheets(open, { qrFirst = false, canGoBack = () => false } = {}
       const copyIcon = qrFirst ? '<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"><g class="wc-copy-mark"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3.5 10H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></g><path class="wc-copy-check" d="m3.5 8 3 3 6-6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' : '';
       const copyLink = `<button class="${qrFirst ? 'link wc-copy' : 'btn ghost'}" type="button" style="margin-top:0" data-copy><span>Copy link</span>${copyIcon}</button><span role="status" aria-live="polite" data-copied style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></span>`;
       o.body.innerHTML = qrFirst
-        ? `<div class="wc-pair">${copyLink}${qr}<p class="note">${on ? 'On another device? Scan this code.' : 'Scan this code with your phone’s wallet app.'}</p>${on ? `<a class="btn" href="${esc(appHref)}">${app ? `Open ${esc(app.name)}` : 'Open wallet app'}</a>` : ''}</div>`
+        ? `<div class="wc-pair">${on ? `<a class="btn wc-open" href="${esc(appHref)}">Open ${app ? esc(app.name) : 'your wallet app'}</a><p class="note">Approve the connection there, then come back here.</p>
+          <details><summary>Use a wallet on another device</summary>${qr}${copyLink}</details>` : `${qr}<p class="note">Scan this code with ${app ? esc(app.name) : 'the wallet app'} on your phone.</p>${copyLink}`}</div>`
         : `${lede(on ? 'Open your wallet app to connect, or scan the code from another device.' : 'Scan the code with a wallet app on your phone: MetaMask, Rainbow, Trust, Zerion or any WalletConnect wallet.')}${on ? apps + qr : qr}${copyLink}<p class="note">This waits until the wallet app approves. Connecting costs nothing, and the code works for a few minutes.</p>`;
       const copy = o.body.querySelector('[data-copy]'), said = o.body.querySelector('[data-copied]');
       const copyLabel = copy.querySelector('span');

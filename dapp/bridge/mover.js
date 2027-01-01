@@ -10,7 +10,6 @@ import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=822f6117';
 
 import { esploraGet } from '/esplora-route.js';
 const TACIT_URL = '/tacit.js?cb=adcd56c7';
@@ -32,8 +31,8 @@ async function esplora(path) {
 }
 
 // `repaint()` reads the journals again; `say(text, front)` writes the status line (`front`: the text ends with the way to the front page).
-export function mountMover({ pick, repaint = () => {}, say = () => {}, onState = () => {} } = {}) {
-  const key = makeKeySession({ moved: (why) => { lockNow(); say(why); }, busy: () => busy, ways: { btc: btcWay(), btcSeen } });
+export function mountMover({ repaint = () => {}, say = () => {}, onState = () => {} } = {}) {
+  const key = makeKeySession({ moved: (why) => { lockNow(); say(why); }, busy: () => busy });
   const TS = makeTacitSession({ url: TACIT_URL, key: () => (key.unlocked ? { pubHex: key.key.pubHex, priv: bytesToHex(key.priv()) } : null), secp, bytesToHex, hexToBytes });
   let timer = null, busy = false, pressing = false, last = 0, loadSaid = false;     // busy: a pass is running (a press runs beside it: the engines lease each bridge, and a mint's wait for the relay lasts minutes); pressing: a press is running (the tick waits for it, so a ready step is not taken by itself meanwhile)
   const rechecked = {};                                                              // when a burn whose claim was not matched was last looked at again (stepOut waits ten minutes)
@@ -110,7 +109,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
     if (timer) { lockNow(); say(''); return false; }
     await Promise.race([key.ready(), new Promise((r) => setTimeout(r, 3000))]);
     if (!key.unlocked) {
-      try { await signInSheet(key, { pick, first: btcSeen() ? 'btc' : 'eth', why: 'Open your Tacit wallet to move your bridges on from this page. It stays open in your tacit.finance tabs, until you close them, lock it, or leave the site idle for 30 minutes.' }); }
+      try { await signInSheet(key, { first: 'btc', why: 'Sign in to move your bridges on from this page.' }); }
       catch (e) { if (e?.unlockCancelled) return false; say(String(e?.message || e)); return false; }
     }
     if (!key.unlocked) return false;

@@ -46,7 +46,7 @@ async function artOf(c, id) {
 export function openPicker({ W, wallet, onDone = () => {} }) {
   const account = W.account;
   if (!account) return;
-  const o = overlay({ title: 'Profile picture', top: true });
+  const o = overlay({ title: 'Profile picture' });
   o.body.innerHTML = '<p class="hint">Finding the NFTs in this wallet…</p>';
   const say = (t, bad = false) => { const n = o.body.querySelector('.pfp-note'); if (n) { n.textContent = t; n.classList.toggle('bad', bad); } };
   let busy = false;

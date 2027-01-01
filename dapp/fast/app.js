@@ -1,5 +1,3 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=c4e5583f';
-import { isPasskeyAvailable } from '/prf-wallet.js';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
@@ -71,10 +69,9 @@ const ask = (on) => {
   if (on) notify('The relay is holding a step of your bridge: confirm it in your wallet.');
 };
 const getUx = async () => { const ux = await loadUx(); ux.useWallet(() => walletRead() || connectedInjected()); return ux; };
-// a Bitcoin wallet opens the key through tacit.js, which this page loads for the bridge anyway. The wallet that opened the key moving to
-// another account, or locking, locks the key in full (the session, the pool module's copies and the provider go with it, through onChange),
-// and then the card says why.
-const keyS = makeKeySession({ moved: (why) => { keyS.lock(); ui?.lock(why); }, busy: () => !!provide?.busy?.(), ways: { btc: (k) => TS.turn(() => openBtcWallet(TS.T, { k, tPriv: TS.tPriv, passkey: isPasskeyAvailable() })) } });
+// The wallet that opened the key moving to another account, or locking, locks the key in full (the session, the pool module's copies and the provider
+// go with it, through onChange), and then the card says why.
+const keyS = makeKeySession({ moved: (why) => { keyS.lock(); ui?.lock(why); }, busy: () => !!provide?.busy?.() });
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 keyS.onChange(() => { if (!keyS.unlocked) { TS.drop(); forgetUx(); } });
 
@@ -94,7 +91,7 @@ const notify = (text) => {
 
 // /fast/#with=<id>: a provider's pairing link (fast/fmt.js pairId), kept for this visit
 const PIN = (/^#with=([0-9a-f]{16})$/i.exec(location.hash) || [])[1]?.toLowerCase() || null;
-const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to bridge or provide TAC.' });
+const signIn = () => signInSheet(keyS, { why: 'Sign in to bridge or provide TAC.' });
 // the header's chip, as on the section's other tabs: Sign in opens the wallet; signed in, it says so and a press signs out
 {
   const chip = document.getElementById('wallet'), label = document.getElementById('wallet-label'), dot = document.getElementById('wallet-dot');

@@ -28,11 +28,11 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
   const available = () => {
     const l = [...found.values()];
     // Brave's own wallet is not always announced: with another wallet installed it is only at window.braveEthereum, and a Brave that does not announce leaves it as window.ethereum.
-    // Either way it is listed beside the announced wallets, unless one of them already is it.
+    // Either way it is listed beside the announced wallets, unless one of them already is it. (The two ids here are evm-wallet.js's for the same wallets.)
     for (const b of [globalThis.braveEthereum, globalThis.ethereum?.isBraveWallet ? globalThis.ethereum : null]) {
-      if (b?.request && !l.some((w) => w.provider === b || /brave/i.test(`${w.info?.rdns} ${w.info?.name}`))) l.push({ info: { name: 'Brave Wallet', rdns: 'com.brave.wallet' }, provider: b });
+      if (b?.request && !l.some((w) => w.provider === b || /brave/i.test(`${w.info?.rdns} ${w.info?.name}`))) l.push({ info: { uuid: 'brave-wallet', name: 'Brave Wallet', rdns: 'com.brave.wallet' }, provider: b });
     }
-    if (!l.length && globalThis.ethereum?.request) l.push({ info: { name: 'Browser wallet' }, provider: globalThis.ethereum });
+    if (!l.length && globalThis.ethereum?.request) l.push({ info: { uuid: 'injected', name: 'Browser wallet' }, provider: globalThis.ethereum });
     const rank = (w) => (idOf(w) === last ? 0 : w.provider?.isWalletConnect ? 2 : 1);
     return l.sort((a, b) => rank(a) - rank(b));
   };
@@ -45,8 +45,13 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
   let last = null;
   try { last = localStorage.getItem(KEY); } catch { }
   const remember = (w) => { last = w ? idOf(w) : null; try { if (w) localStorage.setItem(KEY, last); else localStorage.removeItem(KEY); } catch { } };
-  async function connect(w, { silent = false } = {}) {
-    const prov = guardProvider(w.provider), ask = (method, params) => wrap(prov.request({ method, params }));
+  // `silent`: only what the wallet shows without a prompt (false when that is nothing). `signal`: the person's Cancel, after which an answer connects nothing.
+  async function connect(w, { silent = false, signal = null } = {}) {
+    const prov = guardProvider(w.provider), ask = async (method, params) => {
+      const r = await wrap(prov.request({ method, params }));
+      if (signal?.aborted) throw new UserStopped();
+      return r;
+    };
     const accounts = await ask(silent ? 'eth_accounts' : 'eth_requestAccounts');
     if (silent && !accounts?.[0]) return false;
     const chain = hexChain(await ask('eth_chainId'));
@@ -251,5 +256,5 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     const m = await actOf();
     return m?.traceTx ? m.traceTx({ read, hash, seen }) : { unknown: true };
   }
-  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signTyped, signMessage, receipt, trace, watchAsset, onChange: (f) => W.listeners.add(f) };
+  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signTyped, signMessage, receipt, trace, watchAsset, onChange: (f) => { W.listeners.add(f); return () => W.listeners.delete(f); } };
 }

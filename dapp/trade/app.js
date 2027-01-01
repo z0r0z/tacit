@@ -850,11 +850,12 @@ const btcOn = () => { try { return localStorage.getItem('tacit-trade-btc') !== '
 let bitcoin = null;
 function notify(msg, kind = '', ms = 5000) {
   const t = document.createElement('div');
-  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; document.body.append(t);
+  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; t.popover = 'manual'; document.body.append(t);
+  t.showPopover?.();                                                        // over an open sheet too
   $('#live').textContent = msg;
   setTimeout(() => t.remove(), ms);
 }
-const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
+const pageWallet = () => connect.here();
 let bitcoinP = null;
 function getBitcoin() {
   return (bitcoinP ||= import('/trade/btc.js?cb=4e1e79c1').then((m) => (bitcoin = m.makeBitcoin({

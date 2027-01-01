@@ -33,7 +33,7 @@ const ZERO = '0x0000000000000000000000000000000000000000', ZROUTER = '0x00000000
 const EXIT_TTL = 1800;
 const nonce = () => BigInt('0x' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')).toString();
 
-export function makePrivate({ getUx, pick, onKey = () => {}, session = null, openKey = null, wait = null, selfSettle = null, here = null, now = Date.now } = {}) {
+export function makePrivate({ getUx, account = () => null, onKey = () => {}, session = null, openKey = null, wait = null, selfSettle = null, here = null, now = Date.now } = {}) {
   const key = session || makeKeySession({ moved: (why) => { lock(); onKey(why); }, busy: () => busy.size > 0 });
   let held = null, heldP = null, runner = null, opening = null;
   const busy = new Map();
@@ -51,9 +51,9 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
 
   function reset() { held = null; heldP = null; busy.clear(); }
   function lock() { if (!session) key.lock(); forgetUx(); reset(); }
-  function open(why = 'Open your Tacit wallet to swap privately. It stays open in your tacit.finance tabs, until you close them, lock it, or leave the site idle for 30 minutes.') {
+  function open(why = 'Sign in to swap privately.') {
     if (key.unlocked) return Promise.resolve();
-    return (opening ||= (openKey ? openKey(why) : signInSheet(key, { pick, why })).then(() => { held = null; onKey(''); }).finally(() => { opening = null; }));
+    return (opening ||= (openKey ? openKey(why) : signInSheet(key, { here: account(), why })).then(() => { held = null; onKey(''); }).finally(() => { opening = null; }));
   }
 
   let readFailed = false;

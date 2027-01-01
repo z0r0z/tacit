@@ -7,7 +7,7 @@ import { day } from '/trade/fmt.js?cb=5c0001b1';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=59b7a437';
 
-const BTC_MODULE = '/trade/btc.js?cb=4e1e79c1', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
+const BTC_MODULE = '/trade/btc.js?cb=4e1e79c1', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', SIGN_MODULE = '/trade/sign-in.js?cb=0ab4f3fe', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
 const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.
@@ -356,20 +356,9 @@ function ethFoot(r) {
   const soft = !S.busy && on && short && r.tickerOk && r.supplyOk ? `Needs about ${fmtUnits(cost, 18, 5)} ETH${ethFiat(cost)} for the network fee. Your wallet holds ${fmtUnits(S.eth.bal, 18, 5)}.` : '';
   if (soft !== S.soft) { if (soft || S.soft) put(soft); S.soft = soft; }
 }
-async function pickEth(list) {
-  const { overlay } = await import(SHEET_MODULE);
-  return new Promise((resolve) => {
-    const o = overlay({ title: 'Choose a wallet', top: true, onClose: () => resolve(null) });
-    o.body.innerHTML = `<div class="picker">${list.map((w, i) => `<button class="way" type="button" data-i="${i}"><span class="way-t">${esc(w.info?.name || 'Wallet')}</span></button>`).join('')}</div>`;
-    o.body.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { resolve(Number(b.dataset.i)); o.close(); }; });
-  });
-}
 async function connectEth(lane) {
-  const list = lane.wallet.available();
-  if (!list.length) throw new Error('No Ethereum wallet was found in this browser. Open this page in your wallet app’s browser, or on a computer with a wallet extension.');
-  let w = list[0];
-  if (list.length > 1) { const i = await pickEth(list); if (i == null) return false; w = list[i]; }
-  await lane.wallet.connect(w);
+  const { connectSheet } = await import(SIGN_MODULE);
+  if (!await connectSheet(lane.wallet)) return false;
   await ethRead();
   return true;
 }

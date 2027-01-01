@@ -30,7 +30,7 @@ const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
 // the chain's clock, read with the positions: whether a bond is over goes by it, not by this device's
 const chainNow = async (ux) => ({ at: Date.now(), t: Number(wordAt(await ux.ethCall(MULTICALL3, '0x0f28c97d'), 0)) });
 
-export function mountFarms(root, { pick, names = () => new Map(), pair = () => '', program = () => null, wallet = null, W = null, connect = null, session = null, onRead = () => {}, joinAt = null, onAct = () => {}, more = null } = {}) {
+export function mountFarms(root, { here = () => null, names = () => new Map(), pair = () => '', program = () => null, wallet = null, W = null, connect = null, session = null, onRead = () => {}, joinAt = null, onAct = () => {}, more = null } = {}) {
   let D = null, seq = 0, runner = null, wanted = null;
   const jr = joinAt || root;                                                           // where the join's form and fields are
   let lockedWhy = '';                                                                  // why the key was locked, when the wallet that opened it moved
@@ -434,7 +434,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     if (what === 'exit') return act(`exit:${i}`, () => exit(i));
     if (what === 'totac') return act('totac', toTac);
     if (what === 'join') return act('join', join);
-    signInSheet(key, { pick, why: 'Open your Tacit wallet to see your private farm positions. Nothing is stored or sent.' }).then(() => read(), () => {});
+    signInSheet(key, { here: here(), why: 'Sign in to see your private farm positions.' }).then(() => read(), () => {});
   }
   key.onChange(() => { if (key.unlocked && D?.pub !== key.key.pubHex) read(); else paint(); });
   if (key.unlocked) read(); else paint();

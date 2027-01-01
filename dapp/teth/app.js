@@ -1,16 +1,16 @@
-import '/relay-route.js?cb=e240e154';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
-import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=a719d4d2';
-import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=4a125d50';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=bd013ca1';
-import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=552ddbf9';
-import { overlay } from '/trade/sheet.js?cb=dc9667e1';
-import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { mountDepth } from '/trade/depth.js?cb=3e92735f';
-import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
-import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=c8763966';
-import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=d4b2bf29';
+import '/relay-route.js?cb=00000000';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=00000000';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=00000000';
+import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=00000000';
+import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=00000000';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=00000000';
+import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=00000000';
+import { overlay } from '/trade/sheet.js?cb=00000000';
+import { addrFlat } from '/address-view.js?cb=00000000';
+import { mountDepth } from '/trade/depth.js?cb=00000000';
+import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=00000000';
+import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=00000000';
+import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=00000000';
 
 const ETHBLUE = '#627eea', ORANGE = '#f7931a';
 const SCAN = 'https://etherscan.io/';
@@ -177,13 +177,14 @@ function renderBtc() {
 let bitcoin = null;
 function notify(msg, kind = '', ms = 5000) {
   const t = document.createElement('div');
-  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; document.body.append(t);
+  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; t.popover = 'manual'; document.body.append(t);
+  t.showPopover?.();                                                        // over an open sheet too
   $('#live').textContent = msg;
   setTimeout(() => t.remove(), ms);
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=4e1e79c1')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=00000000')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -307,11 +308,7 @@ const connect = makeConnect({
 });
 const { wallet, W } = connect;
 document.addEventListener('click', (e) => { if (e.target.id === 'sheet-lock' && !S.busy) { lockKey(); e.target.closest('.bsheet')?.querySelector('.x')?.click(); } });
-function pickProvider(list) {
-  const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid;
-  return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list);     // with no wallet connected here, the visitor chooses
-}
-const signIn = () => signInSheet(key, { pick: pickProvider });
+const signIn = () => signInSheet(key, { here: connect.here() });
 function lockKey() {
   key.lock(); forgetUx(); D.held = null; heldP = null; S.stuck = null; S.left = null; S.askedPending = null; S.ownOnce = null;
   forgetProver();
@@ -481,7 +478,7 @@ async function proveFirst(q, lane) {
 }
 // Wraps proved and then not sent, or kept ready from the front page's prove sheet: one store for both pages (/wrap-vouchers.js).
 let vouchP = null;
-const vouchers = () => (vouchP ||= import('/wrap-vouchers.js?cb=adaa5fa2').then((m) => m.makeVouchers(), (e) => { vouchP = null; throw e; }));
+const vouchers = () => (vouchP ||= import('/wrap-vouchers.js?cb=00000000').then((m) => m.makeVouchers(), (e) => { vouchP = null; throw e; }));
 function firstSay(lane, set, q) {
   S.pubInput = false;
   return (k, d) => {
@@ -856,7 +853,7 @@ function renderOwn() {
 }
 function openProverSheet() {
   if (O.sheet && !O.sheet.closed) return;
-  const o = overlay({ title: 'Prove it yourself', top: true, onClose: () => { O.sheet = null; } });
+  const o = overlay({ title: 'Prove it yourself', onClose: () => { O.sheet = null; } });
   O.sheet = o; O.f.msg = '';
   o.body.innerHTML = `<label class="ps-switch" style="margin-top:0"><input type="checkbox" id="ps-dev"><span>Prove on this computer</span></label>
     <p class="note" id="ps-dev-note"></p>

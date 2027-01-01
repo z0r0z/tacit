@@ -14,6 +14,18 @@ export const stepWords = (x, info) => (x === 'switch' && info?.want
   ? `Switch your wallet to ${short(info.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(info.have)} now. This goes on by itself once it is switched.`
   : SAY[x] ? `${SAY[x]}${info?.of === 2 ? ` Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : null);
 
+// The same steps in the sign-in view (sign-in.js): what to do, a line on it, and which of two signatures it is. `name` is the wallet's.
+export function stepStatus(x, info, name = '') {
+  const w = name || 'your wallet', two = info?.of === 2;
+  if (x === 'passkey') return ['Use your passkey', 'Your browser asks for your fingerprint, face or PIN.'];
+  if (x === 'newPasskey') return ['Create your passkey', 'Your browser saves it, and it opens your wallet from now on.'];
+  if (x === 'switch') return ['Switch account', `Choose ${short(info?.want)} in ${w}: this Tacit wallet was opened with it. It is on ${short(info?.have)} now. This goes on by itself once it is switched.`];
+  if (x === 'connect') return [`Connect ${w}`, 'Approve it there. It shares your address and moves nothing.'];
+  if (x === 'sign') return [`Approve in ${w}`, two ? 'It asks twice the first time, so the same key opens every time. Free, and nothing is sent.' : 'One free signature opens your Tacit wallet. Nothing is sent.', two ? 1 : 0];
+  if (x === 'confirm') return ['Approve once more', `The second signature in ${w}, and you’re in.`, 2];
+  return [`Opening ${w}`, 'It asks you in a moment.'];
+}
+
 // `say(text)` shows a line. text(t) shows one and starts the clock again; step(x, info) shows a step's words; stop() ends it.
 export function waitSay(say, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let first = null, second = null, over = false;

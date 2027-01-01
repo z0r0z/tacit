@@ -3,7 +3,9 @@
 //
 //   btcWallets()                                            -> the Bitcoin wallets in this browser: [{ id, name, logo, icon }]
 //   openWithBtc({ known, wallet, pick, signal, onStep })    -> { mode: 'btc', priv, pubHex, address, btc }
-//   btcSender(btc)                                          -> the account as tacit.js's extWallet keeps it, to send bitcoin from it
+//   btcSender(btc)                                          -> the account as tacit.js's extWallet keeps it
+//   payWithBtc({ to, sats, btc, pick, look })               -> { txid, address, name }: a payment from a Bitcoin wallet, in one prompt of its own
+//   btcPayer(btc)                                           -> the wallet that would pay, where there is only one it could be
 //
 // `known` is the public record of a wallet this browser opened before: it signs once, and only the key it opened then is accepted. A wallet that is new here signs
 // twice and both signatures must match, since a wallet that signs differently each time could not open the key again.
@@ -247,6 +249,39 @@ export async function openWithBtc({ known = null, wallet = null, pick = null, si
   if (!match) { first.fill(0); throw say('This Bitcoin wallet signs differently each time, so it can’t open a Tacit wallet. Use a passkey or an Ethereum wallet.', { _btcNonDeterministic: true, sender: btcSender(record(null)) }); }
   const k = keyOf(first); first.fill(0);
   return done(k, kind);
+}
+
+const payerId = (btc) => (btc?.provider === 'unisat' ? UNISAT : btc ? btc.providerId || stored(LAST) : null);
+export function btcPayer(btc = null) {
+  const here = btcWallets(), id = payerId(btc);
+  return here.find((w) => w.id === id) || (here.length === 1 ? here[0] : null);
+}
+
+// `btc` is the record of the Bitcoin wallet that opened the key: it pays while it is here, else the one `pick` chooses. The wallet picks its own coins.
+// `look(address)` sees the account that is about to pay, before the wallet is asked; what it throws stops the payment.
+export async function payWithBtc({ to, sats, btc = null, pick = null, look = null } = {}) {
+  const n = Number(sats);
+  if (!/^(bc1|[13])[a-z0-9]{20,}$/i.test(String(to || '')) || !Number.isSafeInteger(n) || n <= 0) throw say('There is nothing to send.');
+  const w = await choose(null, btcPayer(btc)?.id || null, pick), leather = w.id === LEATHER;
+  const mainnet = (a) => { if (!/^(bc1|[13])/i.test(a.address)) throw say(`${w.name} is on a test network. Switch it to mainnet, then try again.`); return a; };
+  const send = async () => {
+    if (w.id === UNISAT) return call(w, () => w.provider.sendBitcoin(to, n));
+    const r = await ask(w, 'sendTransfer', { recipients: [{ address: to, amount: leather ? String(n) : n }], ...(leather ? { network: 'mainnet' } : {}) });
+    return r?.txid;
+  };
+  // Leather connects with a prompt of its own, so one that opened the key is asked to pay without it
+  const direct = leather && btc?.providerId === LEATHER && btc.address ? { address: btc.address } : null;
+  let from = mainnet(direct || await account(w, { quiet: true }) || await account(w));
+  await look?.(from.address);
+  let txid;
+  try { txid = await send(); } catch (e) {
+    if (!direct || !e.away) throw e;
+    from = mainnet(await account(w));
+    await look?.(from.address);
+    txid = await send();
+  }
+  if (!/^[0-9a-f]{64}$/i.test(String(txid || ''))) throw say(`${w.name} did not say what it sent. Check its activity before you send again.`);
+  return { txid: String(txid).toLowerCase(), address: from.address, name: w.name };
 }
 
 export const btcSender = (btc) => (btc?.address ? { provider: btc.provider, ...(btc.providerId ? { providerId: btc.providerId } : {}), address: btc.address, pubkey: btc.btcPubkey || null, network: 'mainnet' } : null);
