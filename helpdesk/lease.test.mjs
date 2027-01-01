@@ -1,5 +1,5 @@
 // node lease.test.mjs -- the lease side of the help desk: queueing, long-poll, canaries, vetting, strikes, interruptions, hijack attempts
-import { makeLeases, makeVet, isAddr, creditsFor, cleanHw, tierOf, cleanModel, makeCreditCache } from './lease.mjs';
+import { makeLeases, makeVet, isAddr, makeCredits, cleanHw, tierOf, cleanModel } from './lease.mjs';
 let fails = 0; const check = (name, cond) => { console.log((cond ? 'ok   ' : 'FAIL ') + name); if (!cond) fails++; };
 const A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20), msgs = [{ role: 'user', content: 'q' }];
 const mk = (extra = {}) => makeLeases({ waitMs: 300, sweepMs: 50, leaseMs: 400, canaryEvery: 1000, ...extra });
@@ -81,9 +81,9 @@ const mk = (extra = {}) => makeLeases({ waitMs: 300, sweepMs: 50, leaseMs: 400, 
 // the credits feed, in the points service's format
 { const fs = await import('node:fs'); const f = '/tmp/ledger-test.jsonl'; const day = 20800, t0 = day * 86400000 + 1000;
   fs.writeFileSync(f, [{ t: t0, ev: 'answer', miner: A, points: 1 }, { t: t0 + 5, ev: 'canary', miner: A, pass: true, points: 1 }, { t: t0 + 9, ev: 'answer', miner: B, points: 1 }, { t: t0 + 9, ev: 'rejected', miner: B }, { t: t0 - 90000000, ev: 'answer', miner: B, points: 1 }].map((e) => JSON.stringify(e)).join('\n') + '\n');
-  const c = creditsFor(f, day, { now: (day + 1) * 86400000 + 5 }); check('credits: the day tally per address, only that UTC day, and over once the day has ended', c.over === true && c.miners.length === 2 && c.miners.find((m) => m.miner === A.toLowerCase()).points === 2 && c.miners.find((m) => m.miner === B.toLowerCase()).points === 1);
-  check('credits: the day in progress is not over', creditsFor(f, day, { now: day * 86400000 + 100 }).over === false);
-  check('credits: an address is capped per day', creditsFor(f, day, { maxPerDay: 1, now: (day + 1) * 86400000 }).miners.every((m) => m.points === 1)); fs.unlinkSync(f); }
+  const credits = makeCredits(f), c = await credits(day, { now: (day + 1) * 86400000 + 5 }); check('credits: the day tally per address, only that UTC day, and over once the day has ended', c.over === true && c.miners.length === 2 && c.miners.find((m) => m.miner === A.toLowerCase()).points === 2 && c.miners.find((m) => m.miner === B.toLowerCase()).points === 1);
+  check('credits: the day in progress is not over', (await credits(day, { now: day * 86400000 + 100 })).over === false);
+  check('credits: an address is capped per day', (await credits(day, { maxPerDay: 1, now: (day + 1) * 86400000 })).miners.every((m) => m.points === 1)); fs.unlinkSync(f); }
 
 
 // hardware: what a node says it has is cut down to numbers and two words, sorted into the size of model it can hold whole, counted for the page and the plan
@@ -291,47 +291,35 @@ check('and dropped when it is long, has spaces, markup or control characters, or
   const rows = []; const add = (miner, n, ev = 'scan') => { for (let i = 0; i < n; i++) rows.push({ t: t0 + i, ev, miner, points: 1 }); };
   add(A, 10); add(B, 1, 'canary'); add(C, 1, 'canary'); add(D, 5); add(E, 4);
   fs.writeFileSync(f, rows.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  const at = (opts) => creditsFor(f, day, { now: (day + 1) * 86400000, ...opts });
+  const credits = makeCredits(f), at = (opts) => credits(day, { now: (day + 1) * 86400000, ...opts });
   const pts = (c) => Object.fromEntries(c.miners.map((m) => [m.miner.slice(0, 5), m.points]));
-  check('credits: with no minimum and no budget every address is credited, as before', JSON.stringify(pts(at({}))) === JSON.stringify({ '0xa1a': 10, '0xb2b': 1, '0xc3c': 1, '0xd4d': 5, '0xe5e': 4 }));
-  const dust = at({ minPoints: 2 });
+  check('credits: with no minimum and no budget every address is credited, as before', JSON.stringify(pts(await at({}))) === JSON.stringify({ '0xa1a': 10, '0xb2b': 1, '0xc3c': 1, '0xd4d': 5, '0xe5e': 4 }));
+  const dust = await at({ minPoints: 2 });
   check('credits: an address under the minimum is not credited', dust.miners.length === 3 && dust.miners.every((m) => m.points >= 2));
-  const big = at({ minPoints: 2, budget: 100 });
+  const big = await at({ minPoints: 2, budget: 100 });
   check('credits: a budget the day does not reach changes nothing', big.miners.reduce((a, m) => a + m.points, 0) === 19);
-  const fit = at({ minPoints: 2, budget: 10 });
+  const fit = await at({ minPoints: 2, budget: 10 });
   check('credits: past the budget every address is scaled down to fit it, rounded down', fit.miners.reduce((a, m) => a + m.points, 0) <= 10 && pts(fit)['0xa1a'] === 5 && pts(fit)['0xd4d'] === 2 && pts(fit)['0xe5e'] === 2);
   check('credits: the minimum and the budget are rules for the days from fromDay on, and a day before it is credited exactly as it was earned',
-    at({ minPoints: 2, budget: 10, fromDay: day + 1 }).miners.length === 5 && at({ minPoints: 2, budget: 10, fromDay: day + 1 }).miners.reduce((a, m) => a + m.points, 0) === 21
-    && at({ minPoints: 2, budget: 10, fromDay: day }).miners.length === 3 && at({ minPoints: 2, budget: 10, fromDay: day }).miners.reduce((a, m) => a + m.points, 0) <= 10);
+    (await at({ minPoints: 2, budget: 10, fromDay: day + 1 })).miners.length === 5 && (await at({ minPoints: 2, budget: 10, fromDay: day + 1 })).miners.reduce((a, m) => a + m.points, 0) === 21
+    && (await at({ minPoints: 2, budget: 10, fromDay: day })).miners.length === 3 && (await at({ minPoints: 2, budget: 10, fromDay: day })).miners.reduce((a, m) => a + m.points, 0) <= 10);
   const swarm = []; for (let i = 0; i < 300; i++) swarm.push({ t: t0 + i, ev: 'canary', miner: '0x' + i.toString(16).padStart(40, '0'), points: 1 });
   fs.appendFileSync(f, swarm.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  const swarmed = at({ minPoints: 2, budget: 100 });
+  const swarmed = await at({ minPoints: 2, budget: 100 });
   check('credits: three hundred one-point addresses add nothing to a day with a minimum, and the honest ones keep their points', swarmed.miners.length === 3 && swarmed.miners.reduce((a, m) => a + m.points, 0) === 19);
-  check('credits: the budget holds whatever the swarm, and a minimum of 0 still credits dust', at({ budget: 100 }).miners.reduce((a, m) => a + m.points, 0) <= 100 && at({ minPoints: 0 }).miners.length > 300); fs.unlinkSync(f); }
+  check('credits: the budget holds whatever the swarm, and a minimum of 0 still credits dust', (await at({ budget: 100 })).miners.reduce((a, m) => a + m.points, 0) <= 100 && (await at({ minPoints: 0 })).miners.length > 300); fs.unlinkSync(f); }
 
-// the credits cache: a reading of a day that was still running is not kept once the day is over (the points service refuses a day that is not over)
-{ let clock = 1000, loads = 0; const day = 20771;
-  const cache = makeCreditCache({ ttlMs: 30000, now: () => clock });
-  const reading = (over) => () => { loads++; return { day, over, miners: [{ miner: A, proofs: 1, points: loads }] }; };
-  const a = cache(day, reading(false)); const b = cache(day, reading(false));
-  check('credits cache: a day still running is read once within its half minute', loads === 1 && a === b);
-  clock += 31_000; const c = cache(day, reading(false));
-  check('credits cache: and again after it', loads === 2 && c !== a);
-  clock += 5_000; const d = cache(day, reading(true));
-  check('credits cache: a reading of a running day is served for its half minute at most', d === c && loads === 2);
-  clock += 26_000; const e = cache(day, reading(true));
-  check('credits cache: then the day is read again, and a reading that says over is kept', e.over === true && loads === 3 && cache(day, reading(true)) === e && loads === 3);
-  const stale = makeCreditCache({ ttlMs: 30000, now: () => clock }); clock = 10_000; let calls = 0;
-  stale(day, () => { calls++; return { day, over: false, miners: [] }; });
-  clock = 10_000 + 3_600_000;                                           // an hour later, the day long over
-  const fresh = stale(day, () => { calls++; return { day, over: true, miners: [{ miner: A, proofs: 1, points: 9 }] }; });
-  check('credits cache: an old reading that said the day was not over is read again, never served for ever', calls === 2 && fresh.over === true && fresh.miners[0].points === 9);
-  const again = stale(day, () => { calls++; return { day, over: true, miners: [] }; });
-  check('credits cache: a reading that says the day is over is final and kept', calls === 2 && again === fresh);
-  let n = 0; const small = makeCreditCache({ max: 2, now: () => clock });
-  for (const dd of [1, 2, 3]) small(dd, () => { n++; return { over: true }; });
-  small(1, () => { n++; return { over: true }; });                 // cleared when the third came: read again
-  check('credits cache: it holds a bounded number of days', n === 4); }
+// the ledger is read a piece at a time, and only as far as it has grown: every other request is answered meanwhile
+{ const fs = await import('node:fs'); const f = '/tmp/ledger-grows-test.jsonl'; const day = 20802, t0 = day * 86400000 + 1000, row = (miner) => JSON.stringify({ t: t0, ev: 'scan', miner, points: 1 }) + '\n';
+  fs.rmSync(f, { force: true }); const credits = makeCredits(f, { piece: 4096 }), points = async (m) => (await credits(day, { maxPerDay: 1e9 })).miners.find((x) => x.miner === m.toLowerCase())?.points || 0;
+  check('credits: with no ledger yet nobody has earned anything', (await credits(day)).miners.length === 0);
+  fs.writeFileSync(f, row(A).repeat(20000)); let turns = 0, reading = true; const other = () => { if (reading) { turns++; setImmediate(other); } }; other();
+  const asks = await Promise.all([points(A), points(A), points(B)]); reading = false;
+  check('credits: a long ledger leaves room for other work all through its reading, and asks made together all get the whole of it', asks.join() === '20000,20000,0' && turns > fs.statSync(f).size / 4096 / 2);
+  fs.appendFileSync(f, row(B) + row(B).slice(0, 30)); check('credits: what was added counts, a row still being written does not', await points(B) === 1 && await points(A) === 20000);
+  fs.appendFileSync(f, row(B).slice(30) + 'null\nnot a row\n'); check('credits: until it is whole, and a line that is no row is passed over', await points(B) === 2);
+  fs.writeFileSync(f, row(B)); check('credits: a ledger cut short is read again from its start', await points(A) === 0 && await points(B) === 1);
+  check('credits: a day is over only to an ask made after it ended', (await credits(day, { now: t0 })).over === false && (await credits(day, { now: (day + 1) * 86400000 })).over === true); fs.unlinkSync(f); }
 
 // the client key: a plain hash of the address by default, an HMAC under ipSalt when one is set; either way a job runs end to end
 { const { createHash, createHmac } = await import('node:crypto'); const ip = '64.1.2.3';

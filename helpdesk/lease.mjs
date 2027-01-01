@@ -4,6 +4,7 @@
 // strikes and bans key on the CLIENT (a hash of its IP), never the address, because anyone can name any address.
 import { randomBytes, createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { shape as verdictShape } from './codecheck/roles.mjs';
 import { looseFindings } from './codecheck/scan.mjs';
 export const isAddr = (a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a);
@@ -325,21 +326,6 @@ export function makeVet(corpusText) {
   return vet;
 }
 
-// A day's credits kept, so a page asking again and again does not read the ledger each time: a reading of a day still running lasts `ttlMs`; a reading
-// that says the day is over (`over: true`, made after the day ended, so it has everything) is final and kept. A reading made while the day was running is
-// never kept past its time, however old the day has since become: the points service refuses a day that is not over and would be held on it.
-export function makeCreditCache({ ttlMs = 30000, max = 400, now = Date.now } = {}) {
-  const kept = new Map();
-  return (day, load) => {
-    const t = now(), hit = kept.get(day);
-    if (hit && (hit.v.over === true || t - hit.at < ttlMs)) return hit.v;
-    const v = load();
-    if (kept.size >= max) kept.clear();
-    kept.set(day, { at: t, v });
-    return v;
-  };
-}
-
 // The points service's contract (the proof pool's GET /prover/pool/credits): for a UTC day number, { day, over, miners: [{ miner, proofs, points }] }.
 // Built from the append-only ledger. `over` is true only once the day has ended, and an address is capped at maxPerDay whatever it earned.
 // An address that earned fewer than minPoints in the day is not credited (a single point is dust, and a day of them is a ledger entry each),
@@ -347,17 +333,39 @@ export function makeCreditCache({ ttlMs = 30000, max = 400, now = Date.now } = {
 // review work is a fixed share of the mining pot that more machines divide between them and never enlarge (as the salt pool's day is).
 // Both are rules for the days from `fromDay` on: a day before it is credited exactly as it was earned, so a change of rules never takes back points
 // that were earned under the old ones.
-export function creditsFor(ledgerFile, day, { maxPerDay = 100, minPoints = 0, budget = 0, fromDay = 0, now = Date.now() } = {}) {
-  if (!(day >= fromDay)) { minPoints = 0; budget = 0; }
-  const today = Math.floor(now / 86400000), by = new Map();
-  if (existsSync(ledgerFile)) for (const l of readFileSync(ledgerFile, 'utf8').split('\n')) {
-    if (!l) continue; let e; try { e = JSON.parse(l); } catch { continue; }
-    if (!(e.points > 0) || !isAddr(e.miner) || Math.floor(e.t / 86400000) !== day) continue;
-    const a = e.miner.toLowerCase(), r = by.get(a) || { miner: a, proofs: 0, points: 0 }; r.points += e.points; if (e.ev === 'answer') r.proofs++; by.set(a, r);
+// What each address earned on each day is kept in memory, and an ask reads only what the ledger has gained since the last one, a piece at a time: this thread
+// answers every request and the health check, and a reading of the whole file for each day asked held it for seconds. A ledger cut short or replaced is read again.
+export function makeCredits(ledgerFile, { piece = 1 << 20 } = {}) {
+  let days, at, ino, rest, turn = Promise.resolve();
+  const startOver = (file) => { days = new Map(); at = 0; rest = Buffer.alloc(0); ino = file; };
+  startOver(null);
+  function take(line) {
+    let e; try { e = JSON.parse(line); } catch { return; }
+    if (!(e?.points > 0) || !isAddr(e.miner)) return;
+    const d = Math.floor(e.t / 86400000), a = e.miner.toLowerCase(); let by = days.get(d); if (!by) days.set(d, (by = new Map()));
+    const r = by.get(a) || { miner: a, proofs: 0, points: 0 }; r.points += e.points; if (e.ev === 'answer') r.proofs++; by.set(a, r);
   }
-  let miners = [...by.values()].map((r) => ({ ...r, points: Math.min(r.points, maxPerDay) })).filter((r) => r.points > 0 && r.points >= minPoints);
-  const total = miners.reduce((a, r) => a + r.points, 0);
-  if (budget > 0 && total > budget) miners = miners.map((r) => ({ ...r, points: Math.floor((r.points * budget) / total) })).filter((r) => r.points > 0);
-  miners.sort((x, y) => (x.miner < y.miner ? -1 : 1));
-  return { day, over: day < today, miners };
+  async function catchUp() {
+    let f; try { f = await open(ledgerFile, 'r'); } catch (e) { if (e.code !== 'ENOENT') throw e; return startOver(null); }
+    try {
+      const st = await f.stat(); if (st.ino !== ino || st.size < at) startOver(st.ino);
+      const buf = Buffer.allocUnsafe(piece);
+      for (let n; (n = (await f.read(buf, 0, piece, at)).bytesRead) > 0;) {
+        at += n;
+        const all = Buffer.concat([rest, buf.subarray(0, n)]), cut = all.lastIndexOf(10) + 1;   // a row still being written waits for its end
+        for (const l of all.toString('utf8', 0, cut).split('\n')) if (l) take(l);
+        rest = all.subarray(cut);
+      }
+    } finally { await f.close(); }
+  }
+  // `now` is the time of the ask, before the ledger is read: a day it calls over has all its rows in
+  return async (day, { maxPerDay = 100, minPoints = 0, budget = 0, fromDay = 0, now = Date.now() } = {}) => {
+    await (turn = turn.then(catchUp, catchUp));
+    if (!(day >= fromDay)) { minPoints = 0; budget = 0; }
+    let miners = [...(days.get(day)?.values() || [])].map((r) => ({ ...r, points: Math.min(r.points, maxPerDay) })).filter((r) => r.points > 0 && r.points >= minPoints);
+    const total = miners.reduce((a, r) => a + r.points, 0);
+    if (budget > 0 && total > budget) miners = miners.map((r) => ({ ...r, points: Math.floor((r.points * budget) / total) })).filter((r) => r.points > 0);
+    miners.sort((x, y) => (x.miner < y.miner ? -1 : 1));
+    return { day, over: day < Math.floor(now / 86400000), miners };
+  };
 }
