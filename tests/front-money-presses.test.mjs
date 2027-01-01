@@ -81,7 +81,7 @@ function outOf(kind, fee) {
   const sent = [], t = ux(fee), r = { sym: 'USDT', tdec: 6, ticker: 'cUSDT' };
   const names = { xout: ['hxXOutGo'], unwrap: ['hxUnwrapGo'], send: ['hxSendPoolGo'] }[kind];
   const p = page([...FEES, ...names], { getUx: async () => t, outRow: () => r, xtDec: () => 6, xtOf: () => r, spendable: () => 10n ** 12n, exitKind: () => 'unwrap', feeFloor: () => 1n, xtOutQuote: async () => ({ fee: fee.now, warn: false }), hxSendQuote: async () => ({ fee: fee.now, minFee: fee.now, own: false }),
-    assetOutNow: async (o) => sent.push(Number(o.fee)), unwrapNow: async (o) => sent.push(Number(o.x.fee)), hxSendOf: () => ['', 'USDT', '', 2], hxSendAt: () => 'same', hxSendRun: (f) => f(p.ctx.run), $: () => null, hxSendClear() {}, hxSendAfter() {} });
+    assetOutNow: async (o) => sent.push(Number(o.fee)), unwrapNow: async (o) => sent.push(Number(o.x.fee)), hxSendOf: () => ['', 'USDT', '', 2], hxPressAt: () => 'same', hxSendRun: (f) => f(p.ctx.run), $: () => null, hxSendClear() {}, hxSendAfter() {} });
   p.ctx.P.scan = { eth: { notes: [{ value: 10n ** 12n }] } };
   p.ctx.HX.sf = 'xpusdt';
   return { ...p, sent, press: (q) => { p.ctx.HX.q = q; return p.go({ xout: 'hxXOutGo(5000000n)', unwrap: 'hxUnwrapGo(5000000n)', send: `hxSendPoolGo('cusdt', 5000000n, '${OUT}', true)` }[kind]); } };

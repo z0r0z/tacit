@@ -60,7 +60,7 @@ globalThis.fetch = async (url, init) => {
 };
 
 const toasts = [], kept = new Map();
-const env = { hedgedRpc, RPC_HEALTH: nodeHealth(), RPCS: ['https://one.example'], ETH_LOG_NODES: [], WALLET_NODE: { id: 'wallet', usable: () => false, send() {} }, rpcsOf: () => ['https://one.example'], S: { acct: { address, priv: KEY } }, SCAN: 'https://etherscan.io',
+const env = { hedgedRpc, RPC_HEALTH: nodeHealth(), RPCS: ['https://one.example'], ETH_LOG_NODES: [], OWN_ROAD: [], WALLET_NODE: { id: 'wallet', usable: () => false, send() {} }, rpcsOf: () => ['https://one.example'], S: { acct: { address, priv: KEY } }, SCAN: 'https://etherscan.io',
   DEVICE_CHAINS: [{ chainId: 8453, explorer: 'https://basescan.org' }], strip: (h) => String(h).replace(/^0x/, ''), chainFull: () => 'Base', evmTx: makeEvmTx({ secp, keccak256: keccak_256 }), bytesToHex, hexToBytes, keccak_256, protectSend: () => { throw new Error('unused'); },
   sleep: () => Promise.resolve(), okStatus: (s) => s === 'settled' || s === 'confirmed', actGet: (id) => rows.get(id), toast: (t) => toasts.push(t),
   localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); } } };
