@@ -235,7 +235,7 @@ async function balances() {
     if (again) { again = false; balances(); }
   }
 }
-const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
+const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting' || r.state === 'unanswered');
 
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
 const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal', combine: 'Combined notes', swap: 'Swap' };
@@ -290,8 +290,11 @@ const utcDate = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { timeZone
 const rowId = (r) => String(r.id).replace(/[^\w:-]/g, '');
 const resendBtn = (r) => ` <button type="button" class="sfc-mini" data-resend="${rowId(r)}">Resend now</button>`;
 // not over, so it cannot be dismissed
-const KEPT_ROWS = ['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled', 'held', 'reclaimable'];
+const KEPT_ROWS = ['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled', 'held', 'reclaimable', 'unanswered'];
 const CALM = {
+  // (a send whose answer never came: the wallet asks the leader whether it has it, and its row says so once it knows)
+  unanswered: () => 'The leader has not answered, so this may already be on its way. It is saved here, and this page keeps asking: it can go out only once.',
+  unsent: (r) => 'This did not go out: the leader does not have it. Nothing has left your balance.' + resendBtn(r),
   restarting: (r) => rowId(r).startsWith('local:') ? 'No receipt yet. Your spend is saved here. You can retry when the leader is available.' + resendBtn(r) : (r.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. This is saved here and will be sent again by itself.'),
   resending: (r) => (r.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Sending it to the leader again…'),
   stalled: (r) => 'Your deposit is safe on Ethereum. Keep this page open and it will be resent.' + resendBtn(r),
@@ -343,7 +346,7 @@ function actParts(r) {
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
   const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${(r.all || [r]).map(rowId).join(' ')}" aria-label="Dismiss">\u00d7</button>`;
-  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: Math.min(...(r.all || [r]).map(since)), sent: r.state === 'sent' };
+  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' || r.state === 'unsent' ? null : r.state === 'unanswered' ? { busy: 'Waiting for the leader\u2019s answer' } : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: Math.min(...(r.all || [r]).map(since)), sent: r.state === 'sent' };
   const at = stepAt(r);
   const steps = r.kind === 'deposit' && prog && !prog.done ? ACT_STEPS.map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('') : '';
   // Box deposits can name the box itself as the refund address.
@@ -2138,7 +2141,7 @@ async function go(direct = false) {
   S.busy = true; say(''); paint();
   const mine = ++flow;
   holding = true;
-  let flowDone = false, fl = null, psUnsent = null;
+  let flowDone = false, fl = null, psNote = null;
   const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; if (S.flight === fl) S.flight = null; paint(); holding = false; };
   try {
     if (!S.root) { await connect(); return; }
@@ -2198,7 +2201,7 @@ async function go(direct = false) {
       swap.keeper = await swap.lib.swapQuote(id, swap.to);
       await psWake(true);
       if (mine !== flow) return;
-      psUnsent = () => { if (swap.escrow && !swap.taken) Promise.resolve(w.swapMark(swap.escrow, { unsent: true })).then(psKick, psKick); };
+      psNote = (mark) => { if (swap.escrow && !swap.taken) Promise.resolve(w.swapMark(swap.escrow, mark)).then(psKick, psKick); };
     }
     if (sp && S.stable?.key === stableKey() && S.stable.thin != null) throw new Error(`The ${sp.symbol} pool is too thin for this amount. Use USDC or USDT for more. Nothing was sent.`);
     const onStage = (stage, info = {}) => {
@@ -2309,9 +2312,15 @@ async function go(direct = false) {
       S.flights = S.flights.filter((f) => f !== fl);
       if (fl.sent && mine === flow && !$('sfc-amt').value) $('sfc-amt').value = fl.typed;
     }
-    // a swap whose spend no leader took (refused when it was posted, or never answered): its record is kept, since the wallet may still send that spend again, and
-    // its row says it did not start unless Ethereum comes to hold its coin
-    psUnsent?.();
+    // no leader answered for it, so it may be on its way: its row says so and follows it from here (a swap's row follows the spend it waits for), and the form is emptied
+    if (e?.unanswered) {
+      psNote?.({ exitId: String(e.id), unsent: false });
+      if (mine === flow) { $('sfc-amt').value = ''; say(plain(e), { bad: true }); free(); }
+      paint(); balances();
+      return;
+    }
+    // a swap whose spend the leader refused when it was posted: its record is kept, and its row says it did not start unless Ethereum comes to hold its coin
+    psNote?.({ unsent: true });
     if (mine !== flow) { paint(); return; }
     // "no two notes cover this" with more than two notes held: the fix is one click away
     const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);

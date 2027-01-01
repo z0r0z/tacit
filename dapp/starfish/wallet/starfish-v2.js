@@ -488,7 +488,7 @@ function progressPanel(label, progress, ctx = null) {
     detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Sending it to the leader again…';
   } else if (progress.stage === 'restarting') {
     title = 'Waiting for the leader';
-    if (String(progress.id).startsWith('local:')) {
+    if (String(progress.id).startsWith('local:') || unconfirmed(progress)) {
       title = 'No receipt yet';
       detail = 'Your spend is saved here. You can press "Resend now" when the leader is available.';
     } else detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is saved here and will be sent again by itself.';
@@ -603,7 +603,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   // While a spend waits for its block the card keeps itself current: a read every 30 s, none while the tab is hidden, and one when it is shown again if the last read
   // is over 20 s old. A spend nobody took (refused, or kept unsent) waits for no block. `refresh` keeps its own 10 s gate, so no pass of this can make two reads closer than that.
   let pollTimer = null;
-  const waitingOnBlock = () => ui.pending.some((x) => !['refused', 'unsent'].includes(x.status) && !x.frozen) || (!!ui.progress && !['refused', 'sending'].includes(ui.progress.stage) && !(ui.progress.stage === 'landed' && ui.progress.seen) && !ui.progress.frozen);
+  const waitingOnBlock = () => ui.pending.some((x) => (!['refused', 'unsent'].includes(x.status) || unconfirmed(x)) && !x.frozen) || (!!ui.progress && !['refused', 'sending'].includes(ui.progress.stage) && !(ui.progress.stage === 'landed' && ui.progress.seen) && !ui.progress.frozen);
   const schedulePoll = () => {
     clearTimeout(pollTimer); pollTimer = null;
     if (typeof document === 'undefined' || !enabled() || !signedIn()) return;
@@ -682,7 +682,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
           ui.progress = progressOf(next);
           // a result the visitor has just been shown (a refusal, a reclaim) stays readable until their next action: only a landing replaces it
           if (!keeping() || ui.progress.stage === 'landed') {
-            if (ui.progress.stage === 'restarting' && String(ui.progress.id).startsWith('local:')) ui.status = ''; // the card explains how to retry
+            if (ui.progress.stage === 'restarting' && (String(ui.progress.id).startsWith('local:') || unconfirmed(ui.progress))) ui.status = ''; // the card explains how to retry
             else ui.status = ui.progress.stage === 'refused' ? 'error:' + (unconfirmed(ui.progress) ? UNCONFIRMED : REFUSAL) : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
             if (ui.progress.stage === 'landed') ui.keepStatus = 0;
           }
@@ -1204,7 +1204,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         ui.readAt = 0;
         if (r?.status !== 'restarting') { ui.status = 'info:Sent again. Waiting for the next block.'; render(); return; }
         if (r.routeDown) return setStatus('The private route is not answering, so nothing was sent. Press "Resend now" again when you want to reach the leader.');
-        setStatus(String(p.id).startsWith('local:') ? 'The leader is still restarting. You can try "Resend now" again later.' : 'The leader is still restarting. It will be sent again by itself.');
+        setStatus(String(p.id).startsWith('local:') || unconfirmed(p) ? 'The leader is still restarting. You can try "Resend now" again later.' : 'The leader is still restarting. It will be sent again by itself.');
       }, (err) => { ui.status = `error:${err?.message || err}`; render(); });
       return;
     }

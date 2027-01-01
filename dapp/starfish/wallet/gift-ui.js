@@ -301,7 +301,7 @@ export function mountMakeGift(root, env) {
     list.dataset.key = key;
     list.replaceChildren(...(S.rows.length ? S.rows.map(row) : [el('li', {}, el('small', {}, 'No gift links made on this device.'))]));
   }
-  const stateText = (r) => (r.state === 'failed' ? 'Not sent' : r.state === 'sending' ? 'Not finished: press Check' : 'Sent');
+  const stateText = (r) => (r.state === 'failed' ? 'Not sent' : r.state === 'sending' ? 'Not finished: press Check' : r.state === 'unsure' ? 'No answer yet: press Check' : 'Sent');
   function row(r) {
     const a = assetOf(r.asset), d = S.detail?.[r.i];
     const acts = el('div', { class: 'sfg-acts' },
@@ -331,7 +331,7 @@ export function mountMakeGift(root, env) {
     try {
       const a = assetOf(r.asset), g = await giftAt(genv(), r.i, r.pinned), c = await giftContents(g.adapter);
       const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;   // `coming` is in balance terms (10 bps under the gift's worth), so no figure is given for it
-      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
+      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : r.state === 'unsure' ? 'Nothing is here yet. It may still be on its way: your activity says when that is known.' : 'Nothing is left here: it was claimed, or it never went out.' });
     } catch (e) { setDetail(r.i, { text: readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e) }); }
     S.looking = false;
   }

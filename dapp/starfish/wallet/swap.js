@@ -71,7 +71,7 @@ export const swapTip = async (asset) => (await relayQuote(TIP_PATH[Number(asset)
 // One tab at a time brings a box in: two would prove the same completion twice.
 const withLock = (name, run) => (globalThis.navigator?.locks ? navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? run() : null)) : run());
 
-const OVER = new Set(['refused', 'failed', 'superseded', 'gone', 'notmade', 'returned']);   // how the wallet says a spend or a deposit of its own ended without landing
+const OVER = new Set(['refused', 'failed', 'superseded', 'gone', 'notmade', 'returned', 'unsent']);   // how the wallet says a spend or a deposit of its own ended without landing
 const WORTH = 2n;   // a coin left at a one-time address is brought in when it is worth this many times what that costs
 const READ_WAITING_MS = 45_000, READ_MOVING_MS = 12_000, ASK_MS = 15_000, HAND_MS = 60_000, RETRY_MS = 90_000, SLOW_MS = 10 * 60e3, TIDY_AFTER_MS = 2 * 60e3, TIDY_EVERY_MS = 5 * 60e3;
 const FAILED_READ_MS = 5 * 60e3, FAILED_SLOW_MS = 3600e3, FAILED_WATCH_MS = 30 * 86_400e3;
@@ -366,7 +366,7 @@ export function makeSwapRunner(env) {
     if (m.end) { v.phase = m.end === 'swapped' ? 'done' : 'back'; await tidy(w, row, v); return; }
     // the wallet's own row for the spend that takes the coin out. One that was refused or replaced did not go: Ethereum is still read first, and has the last word
     const exit = m.exitId ? env.rowOf(m.exitId) : null;
-    const dead = exit ? ['refused', 'failed', 'superseded'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
+    const dead = exit ? ['refused', 'failed', 'superseded', 'unsent'].includes(exit.state) : !m.exitId && m.unsent === true;   // (`unsent`: no leader took it when it was made)
     // the deposit that brings it back in is out: the wallet's own row says when its block has landed
     const dep = m.inId || m.backId;
     if (dep && m.byRelay) return follow(w, row, v);

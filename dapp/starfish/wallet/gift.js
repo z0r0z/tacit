@@ -143,7 +143,8 @@ export async function giftAt(env, index, pinned) {
 
 /// Pays `amount` (value units) of `asset` privately to a new one-time wallet and returns its link (and PIN). The record is written before anything is
 /// sent and says 'sending'; it says 'sent' once the node has taken the spend. `hooks.onStage` is the wallet's: 'fee', 'proof', 'accepted', 'landed'.
-/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again. A try the wallet's own lock
+/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again. One no leader answered for is
+/// marked 'unsure': it may still land, and until the wallet knows, its lock takes no other spend. A try the wallet's own lock
 /// turns away leaves the number's earlier record as it was. A number whose wallet already holds or awaits money is refused: one link never pays for two gifts.
 export async function makeGift(env, { asset, amount, pinned = false }, hooks = {}) {
   const w = env.wallet();
@@ -178,7 +179,7 @@ export async function makeGift(env, { asset, amount, pinned = false }, hooks = {
     if (!accepted) { accepted = true; putGift(short, { ...rec, state: 'sent' }); }
     return { ...gift, record: { ...rec, state: 'sent' }, sent };
   } catch (e) {
-    if (!accepted) putGift(short, !started && before ? before : { ...rec, state: 'failed' });
+    if (!accepted) putGift(short, !started && before ? before : { ...rec, state: e?.unanswered ? 'unsure' : 'failed' });
     throw e;
   }
 }
