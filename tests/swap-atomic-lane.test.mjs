@@ -112,7 +112,7 @@ const ADD_ETH_STUB = `export const makeAddEth = () => ({ warm() {}, pending: () 
 // pill of that name (inline-flex, one line, no wrap, a fixed 28 px, a border and an entrance animation), and on the front page the note took all of that on and ran past
 // the card, widening the whole page to 578 px on a 390 px phone. (The lane's own harness has no front-page CSS, so only a look at the two files can say it.)
 {
-  const lane = readFileSync(join(SH, '..', '..', 'dapp', 'swap', 'atomic.js'), 'utf8'), front = readFileSync(join(SH, '..', '..', 'dapp', 'index.html'), 'utf8');
+  const lane = readFileSync(join(SH, '..', '..', 'dapp', 'swap', 'atomic.js'), 'utf8'), front = readFileSync(join(SH, '..', '..', 'dapp', 'front', 'page.css'), 'utf8');
   const used = new Set([...lane.matchAll(/say\([^;\n]*?, '([a-z-]+)'\)/g)].map((m) => m[1]).concat([...lane.matchAll(/L\.cls === '([a-z-]+)'/g)].map((m) => m[1]), [...lane.matchAll(/classList\.(?:add|toggle)\('([a-z-]+)'/g)].map((m) => m[1]), ['err', 'warn', 'ok']));
   const LAYOUT = /(^|;|\s)(display|white-space|height|min-height|flex|border|border-radius|padding|animation|position|overflow)\s*:/;
   const clash = [];

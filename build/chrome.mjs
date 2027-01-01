@@ -154,14 +154,16 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 }
 
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
+// Inline, the stylesheet goes without its comments (chrome.css keeps them): every page's first paint waits for it.
+const bareCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim();
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
 // `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
 // and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
 // their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
-export const headHtml = (dapp, inline = false, early = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+export const headHtml = (dapp, inline = false, early = false) => `${inline ? `<style>\n${bareCss(readFileSync(join(dapp, 'chrome.css'), 'utf8'))}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
 // a page whose own head already settles the side menu's place before the first paint
-const SAYS_SIDE = /<script[^>]+src="\/front-route\.js[^"]*"|dataset\.side\s*=/;
+const SAYS_SIDE = /<!-- route:begin -->|dataset\.side\s*=/;
 
 // The pages that are a section's view by their path alone, and the view. The view's mark (<html data-sec>) and the section's head (the name, its
 // line, the tabs, the view's own line) are stamped into these, so the page is cut to the view and the head is there from the first paint:

@@ -58,13 +58,17 @@ import { mountActivityPreview } from '/activity-preview.js?cb=1dfe53e2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
-// background voucher requests use their own route fetch with no direct path: a request the route cannot carry fails and waits for the next tick
-let quietRelayFetch = null;
+import { apiFetch } from '/private-route.js';
+// What this page asks of the relay's API goes by the private route, set here before anything is asked. The plain URL is the one esplora-route.js and the wallet's modules import, so the page runs one copy.
+// Background voucher requests have a route fetch of their own with no direct path: one the route cannot carry fails and waits for the next tick.
+globalThis.__tacitRelayFetch ||= apiFetch();
 const noDirect = () => Promise.reject(new Error('background voucher requests go only by the private route'));
-// the plain URL, the one esplora-route.js (imported above), the Tide Pool's reader (spx/tide.js) and the wallet's modules use, so the page runs one copy of the route and fetches it once
-import('/private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
+const quietRelayFetch = apiFetch({ ask: async () => false, fetchImpl: noDirect });
 if (window.__tacitAway) await new Promise(() => {});
 for (const l of document.querySelectorAll('link[rel="stylesheet"][media="print"]')) l.media = 'all';
+// The page's first reads start when this file's top level has ended, not in it: a fetch or an import() called while it runs has the browser note the line it came from, and for that V8
+// reads the whole file through again (27 ms, over 100 on a phone), before anything is drawn from it.
+const soon = (f) => Promise.resolve().then(f);
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 
@@ -8765,7 +8769,7 @@ function paintFarmChips(pools) {
     spec: `p${p.pid}`, poolId: p.poolId, href: `/farm/#${farmSlug(pairName(p.pair))}`, name: pairName(p.pair), apr, kind: 'private farm',
     impact: zapImpact(p, Number(HINT_ETH), { split: true }), off: offMarket(poolVsMarket(p)?.ratio),
     icons: farmIcons(p) }));
-  lpS2Read();
+  soon(lpS2Read);
   const pub = lpS2Apr();
   if (pub != null) chips.push({ spec: 'public', href: '/farm/', name: 'TAC / ETH', apr: pub, kind: 'LP points', icons: ['tk-tac', 'tk-eth'], tip: 'TAC / ETH pool: hold its LP shares, in your wallet and not staked anywhere, and earn TAC in points every day. The rate is this season’s daily pot over the dollars in the pool, so it moves as liquidity comes and goes', unit: 'APR · points' });
   chips.sort((a, b) => b.apr - a.apr);
@@ -11365,7 +11369,7 @@ async function loadNums() {
   plHero();
 }
 const refreshNums = () => !$('[data-nums]') ? Promise.resolve() : loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
-if (!TACP.on && !hxSpxPage()) { if (store.get(NUMS_KEY)) paintNums(store.get(NUMS_KEY)); refreshNums(); }
+if (!TACP.on && !hxSpxPage()) { if (store.get(NUMS_KEY)) paintNums(store.get(NUMS_KEY)); soon(refreshNums); }
 
 const TAPE = { key: '', near: false };
 const RECENT = { p: null, at: 0 };
@@ -11579,7 +11583,7 @@ function sfRead() {
   SF.at = Date.now();
   leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
 }
-function sfReads() { sfPaint(); sfRead(); sfpRead(); tideYieldKick(); }
+function sfReads() { sfPaint(); soon(() => { sfRead(); sfpRead(); tideYieldKick(); }); }
 const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfp: '', sfAmt: '', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC', ern: 'ether', br: 'btc' };
 const HX_SWQ0 = HX.swq;
@@ -16090,7 +16094,9 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=f58417a1').catch((e) => { SWC.p = null; throw e; }));
+// (its modules are asked for together, by the links in the page's #warm template: the import alone would find them a level at a time)
+const swcWarm = () => { const t = $('#warm'); if (t) document.head.append(t.content); };
+const swcLoad = () => (SWC.p ||= (swcWarm(), import('/swap/card.js?cb=f58417a1')).catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -17216,8 +17222,8 @@ document.addEventListener('click', (e) => {
   if (e.target.closest?.('[data-signin]')) openSheet('wallet');
 });
 const hxActionIntent = (e) => {
-  const b = e.target.closest?.('[data-hx]'), spec = b?.dataset.hx || '';
-  if (spec.startsWith('shield:') || spec.startsWith('swap:')) hxActionWarm();
+  const b = e.target.closest?.('[data-hx], a[href$="#/defi/swap"]'), spec = b?.dataset.hx || '';
+  if (b?.href || spec.startsWith('shield:') || spec.startsWith('swap:')) hxActionWarm();
 };
 // a button of the first screen pressed before this file was here (front-route.js opened the card and kept what was asked)
 if (window.__hxAsk) setTimeout(() => {
@@ -17258,7 +17264,7 @@ function refreshAll() {
 paintWallet();
 paintEarn();
 paintWays();
-lbToday().then((d) => { if (d?.program) takeProgram(d.program); }).catch(() => {});
+soon(lbToday).then((d) => { if (d?.program) takeProgram(d.program); }).catch(() => {});
 resumeActivity();
 setTimeout(() => xoTick(), 8000);
 function tabKeyOpen(walletRead) {

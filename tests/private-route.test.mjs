@@ -192,7 +192,8 @@ await check('every module that talks to the relay takes the route\'s fetch, and 
     const hits = (read(f).match(/__tacitRelayFetch/g) || []).length;
     assert.ok(hits >= min, `${f} takes the route's fetch (${hits} of at least ${min})`);
   }
-  for (const f of ['index.html', 'tacit.js']) assert.match(read(f), /__tacitRelayFetch \|\|= m\.apiFetch\(\)/, `${f} sets the hook`);
+  assert.match(read('tacit.js'), /__tacitRelayFetch \|\|= m\.apiFetch\(\)/, 'tacit.js sets the hook');
+  assert.match(read('index.html'), /import \{ apiFetch \} from '\/private-route\.js';[\s\S]*?\nglobalThis\.__tacitRelayFetch \|\|= apiFetch\(\);/, 'index.html sets the hook as its module starts');
   for (const f of ['prove/app.js', 'relay/app.js']) assert.match(read(f), /import '\/relay-route\.js\?cb=[0-9a-f]+';/, `${f} loads the hook module`);
   assert.match(read('relay-route.js'), /globalThis\.__tacitRelayFetch \|\|= apiFetch\(\)/);
   for (const pg of ['prove/index.html', 'relay/index.html']) {

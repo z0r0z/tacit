@@ -39,7 +39,7 @@ assert.match(chrome, /requestIdleCallback\(start, \{ timeout: 2500 \}\)/, 'help 
 
 // A rule that styles what is inside the page by what <html> or <body> holds (`body:has(.x) .y`) makes a browser style the whole page again whenever an element is put anywhere in
 // it: every figure a script writes, every key pressed in the card. Such a rule waits behind an attribute only the page that needs it has, or a mark on <html> says it instead.
-const sheets = [join(dapp, 'chrome.css'), join(dapp, 'swap/card.css'), join(dapp, 'front/wallet.css'), join(dapp, 'index.html')], wide = [];
+const sheets = [join(dapp, 'chrome.css'), join(dapp, 'swap/card.css'), join(dapp, 'front/wallet.css'), join(dapp, 'front/page.css'), join(dapp, 'index.html')], wide = [];
 const bare = (sel) => { let was; do { was = sel; sel = sel.replace(/\((?!\))[^()]*\)/g, '()').replace(/\(\(\)[^()]*\)|\([^()]*\(\)[^()]*\)/g, '()'); } while (sel !== was); return sel; };      // what stands in brackets taken out
 for (const file of sheets) {
   const text = await readFile(file, 'utf8'), css = (file.endsWith('.html') ? [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n') : text).replace(/\/\*[\s\S]*?\*\//g, '');
