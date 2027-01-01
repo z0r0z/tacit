@@ -6,6 +6,7 @@
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-s/9JKCr4v8tSR7fkX8XkeNAoWId0ZZOZssyZdWIzl2o=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<script src="/pay/early.js?cb=00000000"></script>
 <meta name="color-scheme" content="light dark">
 <title>tacit pay</title>
 <meta name="description" content="Pay BTC, TAC and ETH privately from one key and one tacit1 address. Every payment is made on your device.">
@@ -950,16 +951,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=72e0208a';
 import { esploraGet } from '/esplora-route.js';
-const forwardOld = (h) => {
-  if (/^#(btc|tac)([&/]|$)/.test(h)) return false;
-  const eth = /^#eth(?:\/(.*))?$/.exec(h);
-  if (eth) { location.replace('/pay/eth/' + (eth[1] ? '#' + eth[1] : '')); return true; }
-  const words = h.slice(1).split(/[&,]/).filter((w) => w && !w.includes('='));
-  if (!/(^#|&)(gift|proof|pay|chain|tab)=/.test(h) && !words.some((w) => /^(deposit|send|withdraw|receive|link|ethereum|base|robinhood)$/i.test(w))) return false;
-  location.replace('/pay/eth/' + h); return true;
-};
-if (forwardOld(location.hash)) await new Promise(() => {});
-if (!location.hash.slice(1) && !location.search) { location.replace('/pay/eth/'); await new Promise(() => {}); }
+if (window.payLeaving) await new Promise(() => {});       // on its way to /pay/eth/ (early.js)
 const [{ secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes }, { prfBytesToScalar }, { knownWallets },
   { makeEvmWallet, declinedWords }, { wcKept }, { signInSheet, connectEvmSheet, pickWalletSheet, pageKey, offerApps }, { copySecret }, { btcWallets, payWithBtc }, { makeTacitAddress }, { bip352TaggedHash }, { addressId }] = await Promise.all([
   import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/tacit-wallet-known.js?cb=498aaae3'),
@@ -3123,7 +3115,7 @@ $$('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close())
 $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
 
 function applyHash() {
-  if (forwardOld(location.hash)) return true;
+  if (window.payElsewhere?.(location.hash)) return true;
   const h = location.hash.replace(/^#/, '');
   if (!h) return;
   // a pre-filled form, a payment request and a payment link keep their hash until they are used, so a reload before the wallet is open still carries them

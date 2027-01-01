@@ -197,7 +197,7 @@ const STARFISH_CB_FILES = ['starfish/token-pick.js', 'starfish/tracker-config.js
   'starfish/wallet/gift.js', 'starfish/wallet/gift-ui.js', 'starfish/wallet/tornado.js', 'starfish/wallet/swap.js',
   'starfish/leaders/chain.js', 'starfish/leaders/page.js', 'starfish/leaders/index.html',
   'starfish/card.js', 'starfish/index.html'];
-const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
+const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'pay-with.js', 'pay/early.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
 // (and the front page, in the weld walk above). /tac/ itself is the front page made for its address (tacPage below).
 const TAC_CB_FILES = ['tac/sats.js', 'tac/claim.js', 'tac/pool.js'];
