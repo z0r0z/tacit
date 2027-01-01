@@ -217,7 +217,7 @@ const runs = {
       const b = await say(p);
       await p.click('#hx-go');
       ok(b.go === 'Sign in to send' && await until(p, () => !!document.querySelector('#sheet-wallet[open] #ws-in')) && new URL(p.url()).pathname === '/', `${k}: the button signs in, and the sheet has every way to (${b.go})`);
-      if (k === 'pp') { await p.keyboard.press('Escape'); await until(p, () => !document.querySelector('dialog.sheet[open]')); }
+      if (k === 'pp') { await p.keyboard.press('Escape'); await until(p, () => !document.querySelector('dialog.sheet[open]') && document.querySelector('#hx-go')?.getClientRects().length > 0); }      // (the sheet has an address of its own: the card is back with the page's)
     }
     await p.evaluate((priv) => { globalThis.__t.stub(); globalThis.__t.setKey({ priv, mode: 'key' }, { quiet: true }); }, KEY);
     ok(await until(p, () => !document.querySelector('dialog.sheet[open]') && document.querySelector('#hx-go').textContent === 'Send BTC'), `signed in, the sheet is gone and the next press sends (${(await say(p)).go})`);
