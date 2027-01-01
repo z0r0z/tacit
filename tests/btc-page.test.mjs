@@ -186,12 +186,12 @@ console.log('trade/ext-notes.js: a Bitcoin wallet outside Tacit is read for coin
   ok(XN.isEnvelopeScript(Buffer.from(env, 'hex')) && !XN.isEnvelopeScript(Buffer.from(inscription, 'hex')), 'a Tacit envelope is told from another script (an inscription)');
   const txs = { ['a1'.repeat(32)]: { vin: [{ witness: ['11'.repeat(64), env, 'c0' + 'bb'.repeat(32)] }] }, ['b2'.repeat(32)]: { vin: [{ witness: ['11'.repeat(71), '02' + 'cc'.repeat(32)] }] }, ['c3'.repeat(32)]: { vin: [{ witness: ['11'.repeat(71), '02' + 'cc'.repeat(32)] }, { witness: ['11'.repeat(64), env, 'c0' + 'dd'.repeat(32)] }] } };
   const res = (b) => ({ ok: true, json: async () => b });
-  const fake = (utxos, { failTx = null, failAll = false } = {}) => async (url) => {
+  const fake = (utxos, { failTx = null, failAll = false, answer = undefined } = {}) => async (url) => {
     if (failAll) throw new Error('offline');
     const m = /\/address\/[^/]+\/utxo$/.test(url) ? 'utxo' : (/\/tx\/([0-9a-f]{64})$/.exec(url) || [])[1];
     if (m === 'utxo') return res(utxos);
     if (m === failTx) return { ok: false, status: 503, json: async () => null };
-    return res(txs[m]);
+    return res(answer === undefined ? { txid: m, ...txs[m] } : answer);
   };
   const addr = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
   const withNote = await XN.notesAt(addr, { fetchImpl: fake([{ txid: 'a1'.repeat(32), vout: 0, value: 546 }, { txid: 'b2'.repeat(32), vout: 1, value: 90000 }, { txid: 'c3'.repeat(32), vout: 2, value: 1000 }]), bases: ['https://x'] });
@@ -204,6 +204,11 @@ console.log('trade/ext-notes.js: a Bitcoin wallet outside Tacit is read for coin
   thrown = null;
   try { await XN.notesAt(addr, { fetchImpl: fake([], { failAll: true }), bases: ['https://x', 'https://y'] }); } catch (e) { thrown = e; }
   ok(thrown && thrown.scanFailed, 'no explorer answers: the check fails, closed');
+  const odd = [];
+  for (const answer of [null, {}, { txid: 'b2'.repeat(32) }, { txid: 'b2'.repeat(32), vin: [] }, { txid: 'b2'.repeat(32), vin: [null] }, { txid: 'c3'.repeat(32), vin: [{ witness: [] }] }, { error: 'busy' }]) {
+    try { await XN.notesAt(addr, { fetchImpl: fake([{ txid: 'b2'.repeat(32), vout: 1, value: 90000 }], { answer }), bases: ['https://x'] }); odd.push(JSON.stringify(answer)); } catch (e) { if (!e.scanFailed) throw e; }
+  }
+  ok(!odd.length, `an answer that is not that transaction with its inputs is no answer: the check fails (${odd.join(' ') || 'all refused'})`);
   thrown = null;
   try { await XN.notesAt('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', { fetchImpl: fake([]) }); } catch (e) { thrown = e; }
   ok(thrown && thrown.scanFailed, 'a test-network address is not read as one to send from');

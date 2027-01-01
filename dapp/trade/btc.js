@@ -47,7 +47,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
   }
   const fund = (opts) => { fundDialog(opts).catch(() => {}); };
   const payFrom = () => session.key?.btc || session.key?.ext || null;            // the Bitcoin wallet the key was opened with
-  const payIn = (sats) => payWithBtc({ to: session.address, sats, btc: payFrom(), pick: pickWalletSheet });
+  const payIn = (sats, to = session.address) => payWithBtc({ to, sats, btc: payFrom(), pick: pickWalletSheet });
   async function fundDialog(opts) {
     const addr = session.address, lack = Number(opts?.sats) || 0, need = Number(opts?.need) || 0, fiat = typeof opts?.fiat === 'function' ? opts.fiat : () => '';
     const o = overlay({ title: 'Add sats' });
@@ -69,7 +69,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     if (b) b.onclick = async () => {
       b.disabled = true; say('Confirm it in your wallet…');
       try {
-        await payIn(send);
+        await payIn(send, addr);
         say('Sent. Waiting for Bitcoin to show it…'); reads = 0;
       } catch (e) {
         const m = e?.message || String(e);

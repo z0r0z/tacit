@@ -578,6 +578,7 @@ $('#fchain').addEventListener('click', (e) => { const b = e.target.closest('[dat
 const chips = () => { ui.dec.innerHTML = `<span>Decimals</span>${DECIMALS_OF[S.chain].map((d) => `<button type="button" data-d="${d}" aria-pressed="false">${d}</button>`).join('')}`; };
 chips();
 $('#form').addEventListener('submit', (e) => { e.preventDefault(); act(); });
+window.walletPressed?.(act);
 $('#form').addEventListener('input', () => { warm(); if (!S.busy && !S.soft) say(''); paint(); needQuote(); });
 $('#more').addEventListener('toggle', warm);
 ui.dec.addEventListener('click', (e) => {

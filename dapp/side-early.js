@@ -9,7 +9,7 @@
 (function () {
   var asked = false, heard = function (e) {
     var b = e.target.closest && e.target.closest('#wallet-chip, button#wallet, [data-wallet]');
-    if (b) { asked = true; (document.querySelector('#wallet-label, #chip-label') || b).textContent = 'Opening…'; }
+    if (b) { asked = true; e.preventDefault(); (document.querySelector('#wallet-label, #chip-label') || b).textContent = 'Opening…'; }
   };
   document.addEventListener('click', heard, true);
   window.walletPressed = function (answer) { document.removeEventListener('click', heard, true); if (asked) { asked = false; answer(); } };

@@ -29,6 +29,8 @@ export function hasEnvelope(tx) {
   }
   return false;
 }
+// every input with its witness is there to be looked at (a spend from an address that has none says so with no such field)
+const whole = (tx, id) => String(tx?.txid || '').toLowerCase() === id && Array.isArray(tx.vin) && tx.vin.length > 0 && tx.vin.every((v) => v && typeof v === 'object');
 
 async function getJson(url, fetchImpl) {
   const r = await fetchImpl(url, { signal: AbortSignal.timeout(12000) });
@@ -61,7 +63,11 @@ export async function notesAt(address, opts = {}) {
   };
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(ids.length, route ? ids.length : 6) }, async () => {
-    while (next < ids.length) { const t = ids[next++]; if (hasEnvelope(await tx(t))) marked.add(t); }
+    while (next < ids.length) {
+      const t = ids[next++], got = await tx(t);
+      if (!whole(got, t)) throw unread();
+      if (hasEnvelope(got)) marked.add(t);
+    }
   }));
   return { carriers: coins.filter((c) => marked.has(madeBy(c))).map((c) => ({ txid: madeBy(c), vout: Number(c.vout), value: Number(c.value) })), coins: coins.length };
 }
