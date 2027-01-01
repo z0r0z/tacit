@@ -179,8 +179,8 @@ function paint() {
   if (!$('move').hidden) {
     (moveMod ||= import('/starfish/wallet/move.js?cb=413f164e')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
-      address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
-    }));
+      address: () => S.address, provider: () => provider(), read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
+    }), () => { moveMod = null; });   // (not loaded: asked for again at the next paint)
   }
 }
 if (V2_ALPHA) {

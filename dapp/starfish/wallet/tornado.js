@@ -136,7 +136,8 @@ export const isSpent = (text) => makeFlow({ provider: reader(), account: null, c
 const SHARED = { prover: null, cache: { pools: new Map(), loaded: null, inflight: new Map(), busy: 0 } };
 const prover = () => (SHARED.prover ||= workerProver('/fixed-pool-worker.js?cb=2999c092'));
 function dropProver() { try { SHARED.prover?.close(); } catch { /* gone */ } SHARED.prover = null; SHARED.cache.loaded = null; SHARED.cache.inflight.clear(); }
-const poolFlow = () => makeFlow({ provider: reader(), account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch() });
+// (the bundler is reached through the private route or not at all: this page's own policy lets it reach no bundler, so a direct send is not offered)
+const poolFlow = () => makeFlow({ provider: reader(), account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch({ ask: () => false }) });
 const failedAt = new Map();
 export function warmProver() { if (!globalThis.navigator?.connection?.saveData) { try { prover(); } catch { /* made when it is needed */ } } }
 /// Reads the pool of a note of `den` wei and builds its tree ahead of the withdrawal. A failure is quiet: the withdrawal does it again.
@@ -213,13 +214,15 @@ const starfishFee = (fee) => BigInt(feeShown(fee?.assets?.find((x) => Number(x.a
 
 // The boxes this browser is waiting on, per account: { boxes: [{ n, at, inbox? }] }. One written before there could be several is a single { n, at }.
 const recKey = (short) => `tacit-starfish-tornado-v1:${short}`;
+const unkept = new Map();   // boxes the browser refused to keep, for as long as this page is open: two notes moved together must still not share one
 export function readRecs(short) {
+  if (unkept.has(short)) return unkept.get(short);
   try {
     const r = JSON.parse(localStorage.getItem(recKey(short)) || 'null');
     return (Array.isArray(r?.boxes) ? r.boxes : r ? [r] : []).filter((x) => Number.isSafeInteger(x?.n) && x.n >= 0 && x.n < 1e6);
   } catch { return []; }
 }
-function writeRecs(short, boxes) { try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { /* the keys still find the box */ } }
+function writeRecs(short, boxes) { unkept.delete(short); try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { unkept.set(short, boxes); } }
 const addRec = (short, rec) => writeRecs(short, [...readRecs(short).filter((r) => r.n !== rec.n), rec]);
 const dropRec = (short, n) => writeRecs(short, readRecs(short).filter((r) => r.n !== n));
 const FORGET_MS = 14 * 24 * 3600e3;   // an address nothing came to in two weeks is no longer watched here (the keys still find it)
@@ -231,6 +234,7 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const mounted = new WeakMap();
+const AUTO_MS = 90e3, AUTO_MOST_MS = 15 * 60e3;   // between two tries a box makes by itself: twice as long after each that failed
 
 const CSS = `
 .sft-in { display: grid; gap: 6px; }
@@ -267,7 +271,7 @@ export function mountTornado(root, env) {
   injectCss();
   if (!document.getElementById('sft-css')) document.head.append(el('style', { id: 'sft-css' }, CSS));
   // notes: [{ text, den, on, spent }]   run: [{ den, step, text, bad, held }], the notes being moved now. gap: while the next note waits its turn, { until, go, stop }
-  const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, done: false, painted: null, inbox: null, inboxIndex: null, earn: false, recent: false, spread: false, gap: null };
+  const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, autoWait: AUTO_MS, done: false, painted: null, inbox: null, inboxIndex: null, earn: false, recent: false, spread: false, gap: null };
   const places = env.places || null;
   for (const p of places ? Object.values(places) : [root]) p.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; for (const p of root.querySelectorAll('.sfm-say')) p.textContent = S.msg; };
@@ -339,22 +343,24 @@ export function mountTornado(root, env) {
       S.lookedAt = Date.now();
       paint();
       const ready = S.used.filter((b) => waiting(b) && S.recs.some((r) => r.n === b.n));
-      if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
+      if (ready.length && !S.busy && Date.now() - S.autoAt > S.autoWait) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your boxes right now. This keeps retrying.';
       paint();
     } finally { S.looking = false; if (S.again) { S.again = false; look(true); } }
   }
-  const agreed = (n) => { const v = readRecs(S.short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
+  const agreed = (short, n) => { const v = readRecs(short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
   function finish(boxes, { self = false, auto = false } = {}) {
+    const short = S.short;   // (the account of the press: another may be open by the time a box is done)
     act((w) => alone(async () => {
       let bad = null;
       for (const b of boxes) {
         // a box found by its keys alone is watched from the first press on
         const watched = waiting(b);
-        if (watched && !readRecs(S.short).some((r) => r.n === b.n)) addRec(S.short, { n: b.n, at: Date.now() });
-        try { await completeFromBox(w, b, { say, confirm: askYes, self, auto, watched, maxFee: agreed(b.n) }); dropRec(S.short, b.n); S.run = S.run.filter((r) => r.n !== b.n); S.done = true; m.env.landed?.(); } catch (e) { bad ||= e; }
+        if (watched && !readRecs(short).some((r) => r.n === b.n)) addRec(short, { n: b.n, at: Date.now() });
+        try { await completeFromBox(w, b, { say, confirm: askYes, self, auto, watched, maxFee: agreed(short, b.n) }); dropRec(short, b.n); S.run = S.run.filter((r) => r.n !== b.n); S.done ||= S.short === short; m.env.landed?.(); } catch (e) { bad ||= e; }
       }
+      S.autoWait = bad && auto ? Math.min(S.autoWait * 2, AUTO_MOST_MS) : AUTO_MS;
       S.scanned = false;
       if (bad) throw bad;
       say('');
@@ -550,7 +556,9 @@ export function mountTornado(root, env) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!m.env.address()) throw said('Connect an Ethereum wallet to send this.');
       if (!(await askYes(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`))) throw said('');
+      const short = S.short;
       await w.reclaimBox(TORNADO_BASE + b.n, ETH, to, { read });
+      dropRec(short, b.n); S.recs = readRecs(short);   // (it goes where its owner said: this page does not move it into Starfish behind that, or call it moved there)
       say('Sent.');
       S.scanned = false;
     });

@@ -12,7 +12,7 @@ globalThis.setInterval = (f, ms) => { const t = every(f, ms); t.unref?.(); retur
 const E = 10n ** 18n, w64 = (x) => BigInt(x).toString(16).padStart(64, '0');
 const POOLS = [['0.1', 1], ['1', 2], ['10', 3]].map(([a, i]) => ({ denomination: BigInt(Math.round(Number(a) * 10)) * E / 10n, address: `0x${String(i).repeat(40)}` }));
 const note = (amount, c) => `tornado-eth-${amount}-1-0x${c.repeat(124)}`;
-let T;   // this test's world
+let T, bundlerAsk;   // this test's world; what the page answers when the private route to the bundler fails
 const flow = {
   spent: async (_p, h) => T.spent.has(h),
   warmPool: async ({ pool }) => { T.warmed.push(pool.address); },
@@ -28,7 +28,7 @@ const flow = {
   },
 };
 const stubs = {
-  keccak_256: (x) => x, bytesToHex: (x) => String(x), hexToBytes: (x) => x, walletRpcFetch: () => null, bundlerFetch: () => null, poolHistory: () => null,
+  keccak_256: (x) => x, bytesToHex: (x) => String(x), hexToBytes: (x) => x, walletRpcFetch: () => null, bundlerFetch: (o) => { bundlerAsk = o?.ask; return null; }, poolHistory: () => null,
   jsonRpc: () => async () => { throw new Error('unused'); },
   V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
   relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
@@ -37,7 +37,7 @@ const stubs = {
   FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
   MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => T.gas || 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
-  completeEthBox: async ({ address, maxFee, submit }) => { if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
+  completeEthBox: async ({ address, maxFee, submit }) => { if (T.hold) { T.holding = true; await T.hold; } if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
 };
 globalThis.__tornadoStubs = stubs;
 const src = readFileSync(new URL('../dapp/starfish/wallet/tornado.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -218,6 +218,80 @@ await check('a relay that is busy: the ETH is said to be safe and to be tried ag
   m.state.autoAt = 0;
   await until(() => { m.look(true); return T.completed.length === 1; }, 'the second try');
   await until(() => !m.state.run.length && /Moved\./.test(text(root)), 'the end');
+  root.remove();
+});
+await check('a withdrawal reaches its bundler through the private route or not at all: a direct send is never offered', async () => {
+  assert.equal(await bundlerAsk?.('Send the withdrawal to the bundler directly?'), false);
+  const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(/connect-src[^;]*/.exec(page)[0], /pimlico|candide/, 'the page could not reach one directly either');
+});
+await check('each try the page makes by itself that fails doubles the wait before the next', async () => {
+  world({ busy: 1e6 });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => /The relay is busy/.test(text(root)) && !m.state.busy && !m.state.looking, 'the wait');
+  const waits = [];
+  for (let i = 0; i < 5; i++) {
+    waits.push(m.state.autoWait / 1000); const left = T.busy; m.state.autoAt = Date.now() - m.state.autoWait - 1;
+    m.look(true);
+    await until(() => T.busy < left && !m.state.busy && !m.state.looking, 'the next try');
+  }
+  assert.deepEqual(waits, [90, 180, 360, 720, 900]);
+  root.remove();
+});
+await check('ETH sent out of its box to an Ethereum address is not moved into Starfish behind that, and never called moved there', async () => {
+  const out = [];
+  world({ busy: 1e6, yes: true, w: { ...wallet, reclaimBox: async (i, _a, to) => { out.push([i - M.TORNADO_BASE, to]); return { txHash: '0x1' }; } } });
+  const { root, m } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'ready');
+  go(root).click();
+  await until(() => root.querySelector('input[name="to0"]') && !m.state.busy && !m.state.looking, 'the box tile');
+  root.querySelector('input[name="to0"]').value = '0x' + 'e1'.repeat(20);
+  [...root.querySelectorAll('button')].find((b) => b.textContent === 'Send it there').click();
+  await until(() => out.length && !m.state.busy, 'the send');
+  assert.deepEqual(out, [[0, '0x' + 'e1'.repeat(20)]]);
+  assert.deepEqual(M.readRecs('acct'), []);
+  T.busy = 0; m.state.autoAt = 0;   // the relay is free again, and the send is not mined yet
+  for (let i = 0; i < 3; i++) { await m.look(true); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(T.completed.length, 0);
+  T.box.set(box(0), { code: '0x60', bal: 0n });
+  await m.look(true); await until(() => !m.state.looking, 'the look');
+  assert.doesNotMatch(text(root), /Moved/);
+  root.remove();
+});
+await check('a browser that keeps nothing: two notes moved together still get a box each', async () => {
+  world({ slow: true });
+  const real = window.Storage.prototype.setItem;
+  window.Storage.prototype.setItem = () => { throw new Error('QuotaExceededError'); };
+  try {
+    const { root, m } = mount();
+    paste(root, note('1', 'a') + note('1', 'b'));
+    await until(() => !go(root).disabled, 'ready');
+    go(root).click();
+    await until(() => T.completed.length === 2 && !m.state.busy, 'both');
+    assert.equal(new Set(T.withdrawals.map((x) => x.recipient)).size, 2);
+    assert.deepEqual(M.readRecs('acct'), []);
+    root.remove();
+  } finally { window.Storage.prototype.setItem = real; }
+});
+await check('another account opened while a box is completed keeps its own box, and is not told that its ETH was moved', async () => {
+  world();
+  let end; const real = stubs.completeEthBox;
+  T.box.set(box(0), { code: '0x', bal: E });
+  localStorage.setItem('tacit-starfish-tornado-v1:acct', JSON.stringify({ boxes: [{ n: 0, at: Date.now() }] }));
+  localStorage.setItem('tacit-starfish-tornado-v1:two', JSON.stringify({ boxes: [{ n: 0, at: Date.now() }] }));
+  T.hold = new Promise((ok) => { end = ok; });
+  const { root, m } = mount();
+  await until(() => T.holding, 'the completion');
+  T.w = { ...wallet, shortAddress: async () => 'two', boxAt: async (i) => box(9 + i - M.TORNADO_BASE) };
+  await until(() => !m.state.looking, 'idle'); await m.look(true);
+  end(); await until(() => !m.state.busy, 'the end');
+  assert.deepEqual(M.readRecs('acct'), []);
+  assert.deepEqual(M.readRecs('two').map((r) => r.n), [0]);
+  assert.equal(m.state.done, false);
   root.remove();
 });
 await check('spaced out: offered for several notes, the second waits its turn and can be sent at once or left untouched', async () => {

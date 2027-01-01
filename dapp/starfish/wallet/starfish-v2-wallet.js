@@ -1005,23 +1005,25 @@ async function exodusPayout(wallet, options = {}) {
     // the source that gave the state is asked first for each witness, then the others; a witness that does not hold is passed over
     const order = [askers[at], ...askers.filter((_, k) => k !== at)].filter(Boolean);
     const nfs = wallet.exodusNullifiers(), parts = [];
+    // what the wallet's own scan says of each (the nullifiers are those of every note worth something, in the order of `notes`): spent ones are asked about too
+    const unspent = json(wallet.notes()).filter((n) => BigInt(n.value) > 0n).map((n) => n.spent == null);
     for (let i = 0; i < nfs.length; i += 32) {
-      let w = null, wrong = false, answered = false, spent = false;
+      let w = null, wrong = false, answered = false, doubted = false;
       if (local) { const c = await fromChain(nfs.slice(i, i + 32)); if (c) parts.push(c); continue; }
       for (const ask of order) {
         const got = await ask(`/exodus?nullifier=${hex(nfs.slice(i, i + 32))}`);
         // a leader that answered says "here is its witness" or "no witness: it is spent"; one that did not answer (down, an error) has said nothing
         if (!(got && typeof got === 'object' && got.nullifier && typeof got.nullifier === 'object')) continue;
         answered = true;
-        if (!got.nullifier.witness) { spent = true; continue; }
+        if (!got.nullifier.witness) { doubted = unspent[i / 32] !== false; continue; }
         const c = bytes(got.nullifier.witness);
         if (await witnessHolds(c, nfs.slice(i, i + 32), { nfRoot, nfSize, hasher, chainId: st.chainId })) { w = c; break; }
         wrong = true;
       }
       // no leader gave a witness that holds, or none answered: the chain's own block records can, when this page can read them. The state they make
-      // is held to the contract's `state`, and must be the state the witnesses so far were built on. So with a note a leader calls spent: every note asked about is one
-      // this wallet's own scan shows unspent, and an exit built without it would leave it unpaid.
-      if (!w && (!answered || wrong || spent) && canRebuild(st.chainId)) {
+      // is held to the contract's `state`, and must be the state the witnesses so far were built on. So with a note a leader calls spent and this wallet's own scan does
+      // not: one of the two is wrong, and an exit built without the note would leave it unpaid.
+      if (!w && (!answered || wrong || doubted) && canRebuild(st.chainId)) {
         const r = await exodusRebuild(st.core, st.chainId, options);
         if (hex(r.state) !== hex(state)) throw new Error('The state rebuilt from Ethereum is not the one a leader gave. Nothing was sent.');
         local = r.replay;
@@ -2100,7 +2102,7 @@ async function scanOnce(wallet, live = null) {
     const fresh = newLeaves(notes.leaves, mine.leaves, short ? readRows(activityStore(), short) : []);
     try { if (fresh.length) incoming = json(wallet.pendingNotes(concat(...fresh.map((i) => bytes(notes.leaves[i]))), concat(...fresh.map((i) => bytes(notes.memos[i]))))); } catch {}
   }
-  return { state, incoming };
+  return { state, incoming, unread: !notes };   // (`unread`: the leader did not say what is waiting)
 }
 // The page around the wallet may show what the last scan reached (the one-file wallet's badge does): an event, never anything of the keys.
 const scanned = (detail) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-scan', { detail })); } catch { /* no events here */ } };
@@ -2158,8 +2160,10 @@ function scanFromEthereum(wallet, core, chainId, options = {}) {
   mine.turn = run.then(() => {}, () => {});
   return run;
 }
-async function pendingIncoming(wallet) {
-  const { incoming } = await scanWallet(wallet);
+/// (`sure`: throws when the leader's list of waiting notes could not be read, which otherwise counts as an empty one)
+async function pendingIncoming(wallet, { sure = false } = {}) {
+  const { incoming, unread } = await scanWallet(wallet);
+  if (sure && unread) throw said('The leader did not say what is waiting for a block. Try again in a minute.');
   const pools = await Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false)));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
@@ -4398,7 +4402,7 @@ function adapter(root) {
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
-    pendingIncoming: async () => pendingIncoming(await use()),
+    pendingIncoming: async (options) => pendingIncoming(await use(), options),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     combine: async (asset, options = {}) => combine(await use(), Number(asset), options),
     force: async (payload, options) => force(await use(), payload, options),
