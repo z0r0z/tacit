@@ -216,6 +216,7 @@ import { makeConfidentialPool as makePoolForStubs } from '../dapp/confidential-p
 import { btcAddressOf } from '../dapp/pub-address.js';
 import { sha256 } from '@noble/hashes/sha256';
 import { openCard } from '../tests/open-card.mjs';
+import { direct } from '../tests/direct-route.mjs';
 
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 const require = createRequire(import.meta.url);
@@ -292,7 +293,7 @@ const server = createServer((req, res) => {
 }).listen(WEB);
 
 const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'cloudflare-eth.com', 'rpc.flashbots.net',
-  'rpc.mevblocker.io', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io', 'eth.rpc.blxrbdn.com', '1.rpc.thirdweb.com', 'eth-mainnet.nodereal.io'];   // and the TAC vaults' own (vault/chain.js)
+  'rpc.mevblocker.io', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io', 'eth.rpc.blxrbdn.com', '1.rpc.thirdweb.com', 'eth-mainnet.nodereal.io', 'tacit-node-gw.onrender.com'];   // and the TAC vaults' own (vault/chain.js)
 const submits = [], refused = [], relays = [], walletTxs = [], walletTyped = [];   // (walletTyped: the typed data the wallet stub signed)
 // What the wallet stub does beyond sending: takes EIP-5792 batches (batch), cannot sign typed data (noTyped), turns it down (rejectTyped),
 // or signs a permit for another amount than the one asked (badPermit). The batches it was sent, and where each one landed.
@@ -350,6 +351,7 @@ async function openPage({ account, key = null, host = '127.0.0.1', init = null, 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme });
   await openCard(ctx);      // the checks are about the card; tests/front-open.mjs is about its being shut
+  await direct(ctx, ['rpc']);      // a wallet's own reads go to the nodes below, which the fork answers for, and not sealed to the live forwarder, which reads mainnet
   // A fork slow to fetch upstream state answers as an RPC that failed, which the page handles, instead of ending the run.
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     const t0 = Date.now(), what = () => { try { const b = JSON.parse(route.request().postData() || '{}'); return (Array.isArray(b) ? b : [b]).map((x) => x.method).join(','); } catch { return '?'; } };
@@ -9138,12 +9140,11 @@ await step('hxsendwallet', async () => {
   const p = r.page;
   const line = async () => (await text(p, '#hx-q')).replace(/\s+/g, ' ').trim();
   try {
-    await p.goto(r.url + '#points');
-    await p.click('#pts-connect');
-    await p.waitForSelector('#pts-body', { timeout: 60000 }).catch(() => {});
-    await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); history.replaceState(null, '', location.pathname); });
+    await p.goto(r.url);
     await p.click('[data-hxm="send"]');
     await p.selectOption('#hx-sa', 'wtac');
+    // (the card's own "Connect wallet", which connects and signs nothing)
+    await p.evaluate(() => { const b = document.createElement('button'); b.dataset.hxconnect = ''; document.body.append(b); b.click(); b.remove(); });
     await until(p, (n) => new RegExp(`^Balance ${n}(\\.\\d+)? · Max`).test(document.querySelector('#hx-bal')?.textContent || ''), hadN, 240000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | want ${hadN} | bal: ${await text(p, '#hx-bal')} | q: ${await line()}`); });
     ok(true, `hxsendwallet: with only a wallet connected, Send on TAC in the wallet shows its balance (${await text(p, '#hx-bal')})`);
