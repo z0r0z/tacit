@@ -27,6 +27,7 @@ export const ISOLATION_RULES = [
   ['/confidential-memo-worker.js', COEP, 'credentialless'],
   ['/confidential-tree-worker.js', COEP, 'credentialless'],
   ['/stealth-scan-worker.js', COEP, 'credentialless'],
+  ['/sp-scan-worker.js', COEP, 'credentialless'],
 ];
 
 const covers = (pattern, path) => (pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern);
