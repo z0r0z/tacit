@@ -955,3 +955,39 @@ test('txbtc: the data file lists locks of the right shape; amounts read in BTC; 
   for (const bad of ['https://example.com/x.svg', 'data:text/html;base64,PHA+', 'data:image/svg+xml;base64,"><script>']) assert.equal(tx.pictureOf(abi(uri(bad))), null, bad);
   assert.equal(tx.pictureOf('0x'), null);
 });
+
+test('txbtc: unavailable history cannot rule out an earlier wrap while escrowed', () => {
+  const missing = { escrowed: true, complete: false };
+  assert.equal(states(missing), 'done done done unread pending pending');
+  assert.equal(states({ ...missing, supply: 1n }), 'done done done done pending pending');
+  assert.equal(states({ ...missing, wrap: { tx: 'x', block: 11 } }), 'done done done done pending pending');
+});
+
+test('txbtc: successful rereads replace recent logs, failed reads keep them for retry', async () => {
+  const cfg = DATA.txbtc[0];
+  const fixed = { ...LOCK, gate: 'gate', vault: 'vault', seed: '0x01', classId: '02' };
+  const memo = { fixed };
+  const deposit = (blockNumber, transactionHash) => ({
+    address: fixed.vault, topics: [tx.TOPIC.deposited, '0x' + BigInt(cfg.id).toString(16).padStart(64, '0')],
+    blockNumber, transactionHash, logIndex: '0x0',
+  });
+  const read = (head, logs) => tx.readLock({ cfg, memo, rpc: async (method) => {
+    if (method === 'eth_call') return '0x' + '0'.repeat(64);
+    if (method === 'eth_blockNumber') return '0x' + head.toString(16);
+    if (method === 'eth_getLogs' && logs) return logs;
+    throw new Error('history unavailable');
+  } });
+  assert.equal((await read(40, [deposit('0x14', 'old')])).deposit.tx, 'old');
+  const invalid = await read(41, [deposit('0x30', 'outside')]);
+  assert.equal(invalid.complete, false);
+  assert.equal(invalid.deposit.tx, 'old');
+  const failed = await read(41, null);
+  assert.equal(failed.complete, false);
+  assert.equal(failed.deposit.tx, 'old');
+  assert.equal((await read(41, [deposit('0x15', 'new')])).deposit.tx, 'new');
+  assert.equal((await read(42, [])).deposit, null);
+  await read(43, [deposit('0x2b', 'tip')]);
+  assert.equal((await read(42, [])).deposit, null, 'discard orphan above a shorter head');
+  await read(43, [deposit('0x16', 'stable')]);
+  assert.equal((await read(44, [])).deposit.tx, 'stable', 'keep earlier history');
+});
