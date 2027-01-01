@@ -58,7 +58,7 @@ const state = (page) => page.evaluate((TAC_HREF) => {
     sec: document.documentElement.dataset.sec || '', head: document.querySelector('#sec-head h1')?.textContent || '', of: document.querySelector('#sec-head')?.dataset.of || '',
     tabs: tabs.map((a) => a.textContent.trim()), current: tabs.find((a) => a.getAttribute('aria-current') === 'page')?.textContent.trim() || '',
     voteHref: vote?.getAttribute('href') || '', rows: [...new Set(tabs.map((a) => a.offsetTop))].map((t) => tabs.filter((a) => a.offsetTop === t).length), cut: tabs.filter((a) => a.scrollWidth > a.clientWidth + 1 || a.offsetHeight > 46).map((a) => a.textContent.trim()),
-    own: shown(document.querySelector('.hero h1')), ownLine: shown(document.querySelector('.hero .sub')),
+    heads: [...document.querySelectorAll('h1')].filter(shown).map((h) => h.textContent.trim()).join('|'),
     entryOn: entry?.getAttribute('aria-current') === 'page', entryDot: !!entry?.querySelector(':scope > .bd'), entrySays: entry?.getAttribute('aria-label') || '',
     barDot: shown(bar?.querySelector(':scope > .bd')), tabDot: !!vote?.querySelector(':scope > .bd'), tabSays: vote?.getAttribute('aria-label') || '',
     menuGovern: !!document.querySelector('.sm-p a[href="/govern/"]'),
@@ -104,7 +104,7 @@ try {
     ok(s.sec === 'tac/vote' && s.of === 'tac' && s.head === '$TAC' && s.current === 'Vote', `/govern/ is $TAC › Vote (${s.sec}, ${s.head}, ${s.current})`);
     ok(s.entryOn, '$TAC is the header entry marked');
     ok(s.lit.tac && !s.lit.more, `and the only one lit (${JSON.stringify(s.lit)})`);
-    ok(!s.own && !s.ownLine, 'the page\'s own name and line step aside for the section\'s head');
+    ok(s.heads === '$TAC', `the section's head is the page's one heading (${s.heads})`);
     ok(/A question for holders/.test(await page.textContent('#app')), 'the proposals are listed');
     ok(s.votes === 0 && !s.entryDot && !s.tabDot, 'listed is shown: the dot is gone');
     ok(s.pill === true, 'the pill sits under Vote');
@@ -124,7 +124,7 @@ try {
     const first = await state(page), at = page.url().replace(BASE, '');
     ok(at === `/govern/#${B}`, `an old link's address becomes the page's one address (${at})`);
     await page.goto(`${BASE}/govern/`, { waitUntil: 'domcontentloaded' });
-    ok(first.sec === 'tac/vote' && first.head === '$TAC' && !first.own && first.lit.tac && !first.lit.more, `and it is $TAC › Vote all the same (${first.sec}, ${JSON.stringify(first.lit)})`);
+    ok(first.sec === 'tac/vote' && first.head === '$TAC' && first.heads === '$TAC' && first.lit.tac && !first.lit.more, `and it is $TAC › Vote all the same (${first.sec}, ${JSON.stringify(first.lit)})`);
     await page.waitForFunction(() => /A second question/.test(document.querySelector('#app')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForFunction(() => window.tacitVotes?.() === 0, null, { timeout: 10000 }).catch(() => {});
     const s = await state(page);

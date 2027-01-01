@@ -209,7 +209,7 @@ const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js
 // dapp/tasks/ is the page of jobs paid in TAC: the check of a job's transactions first, then app.js, then the page.
 const TASKS_CB_FILES = ['tasks/verify.js', 'tasks/app.js', 'tasks/index.html'];
 // dapp/discord/ is where the verification panel sends a holder: shared message/holdings helpers, then app.js, then the page.
-const GOVERN_CB_FILES = ['pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/app.js', 'govern/index.html'];
+const GOVERN_CB_FILES = ['pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/parts.js', 'govern/app.js', 'govern/index.html'];
 const CHAT_CB_FILES = ['chat/message.js', 'chat/text.js', 'chat/emoji.js', 'chat/lang.js', 'chat/wns.js', 'chat/name.js', 'chat/embed.js', 'chat/tip.js', 'chat/app.js', 'chat/index.html'];
 const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/app.js', 'discord/index.html'];
 const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
@@ -650,6 +650,20 @@ function fastCard(write) {
   if (write) writeFileSync(file, after);
   return ['fast/index.html does not hold the card fast/parts.js draws'];
 }
+// The Vote page as it opens, before its list is read: the two cards dapp/govern/parts.js draws, written into the page.
+const { listHtml, sideHtml } = await import('../dapp/govern/parts.js');
+function voteCards(write) {
+  const file = join(DAPP_DIR, 'govern/index.html'), before = readFileSync(file, 'utf8');
+  let after = before;
+  for (const [name, html] of [['list', listHtml()], ['side', sideHtml()]]) {
+    const block = new RegExp(`<!-- ${name}:begin -->[\\s\\S]*?<!-- ${name}:end -->`);
+    if (!block.test(after)) throw new Error(`govern/index.html has no <!-- ${name}:begin --> block`);
+    after = after.replace(block, () => `<!-- ${name}:begin -->${html}<!-- ${name}:end -->`);
+  }
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['govern/index.html does not hold the cards govern/parts.js draws'];
+}
 // What dapp/lander/contracts.js says is live, written into the front page (build/live.mjs); /tac/ and /spx/ are made from it afterwards.
 function liveParts(write) {
   const before = readFileSync(WELD_HTML, 'utf8'), after = livePage(before);
@@ -937,7 +951,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...fastCard(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...fastCard(false), ...voteCards(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...swapPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -966,6 +980,7 @@ async function main() {
     console.log(`• what is live on the front page: ${liveParts(true).length ? 'updated' : 'unchanged'}`);
     console.log(`• the Deposit card in the front page: ${frontTile(true).length ? 'updated' : 'unchanged'}`);
     console.log(`• the card in the fast bridge page: ${fastCard(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the cards in the Vote page: ${voteCards(true).length ? 'updated' : 'unchanged'}`);
     const chromeDrift = siteChrome(true);
     console.log(`• header links and footer: ${chromeDrift.length ? `${chromeDrift.length} page(s) updated` : 'unchanged'}`);
     const satsDrift = pageCacheBust(SATS_CB_FILES, true);

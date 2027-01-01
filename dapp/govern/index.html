@@ -20,9 +20,10 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
+<link rel="preload" as="fetch" href="https://api.tacit.finance/governance/proposals?network=mainnet" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=ce7b5b92">
+<link rel="modulepreload" href="/govern/app.js?cb=dda1bea3">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -53,6 +54,7 @@
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/govern/message.js?cb=a81f3d7c">
+<link rel="modulepreload" href="/govern/parts.js?cb=0036151f">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/pfp.js?cb=6b83a852">
 <link rel="modulepreload" href="/gov-open.js?cb=d0a8b85f">
@@ -96,16 +98,15 @@
 html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body {
-  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: hidden;
+  font: 14px/1.6 var(--sans, var(--mono)); letter-spacing: -.005em; overflow-x: hidden;
   background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
   padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
-button, select, input { font: inherit; color: inherit; letter-spacing: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
-.num { font-variant-numeric: tabular-nums; }
 .mute { color: var(--mute); }
 .err { color: var(--err); }
 .ok { color: var(--ok); }
@@ -122,30 +123,17 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
-/* the head */
-.hero { padding: 26px 0 18px; }
-.hero h1 { font: 400 clamp(40px, 7vw, 72px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; display: flex; align-items: center; gap: .2em; }
-.hero h1 .tk { width: .62em; height: .62em; margin-top: .04em; }
-.hero h1 em { font-style: italic; }
-.hero .sub { margin: 12px 0 0; color: var(--mute); font-size: 13px; max-width: 64ch; }
-
 /* the page */
-.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
+.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 16px; padding: 22px; min-width: 0; }
 @media (max-width: 480px) { .panel { padding: 18px 14px; } }
-.eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 12px; }
-.eyebrow .who { letter-spacing: 0; text-transform: none; font-size: 11.5px; }
-.note { font-size: 12.5px; color: var(--mute); margin: 12px 0 0; }
+.eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--mute); margin: 0 0 12px; }
+.note { font-size: 13px; line-height: 1.5; color: var(--mute); margin: 12px 0 0; }
 .note a { color: var(--ink); }
-.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--mute); padding: 5px 0; }
+.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; color: var(--mute); padding: 5px 0; }
 .kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .kv b small { display: block; font-size: 11.5px; color: var(--mute); }
-.rows { margin: 12px 0 0; border-top: 1px solid var(--hair); padding-top: 8px; }
-.rows.flat { margin-top: 0; border-top: 0; padding-top: 0; }
-.empty { margin: 0; font-size: 13px; color: var(--mute); }
 
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
-.hint { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); }
-.hint:empty { display: none; }
 .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 16px; padding: 10px 16px; font-weight: 500; text-decoration: none;
   color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
 @media (hover: hover) { .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
@@ -154,7 +142,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); border-radius: 12px; min-height: 44px; margin-top: 0; }
 .btn.ghost:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); border-color: var(--hair); }   /* a quiet button that cannot be pressed looks it */
 @media (hover: hover) { .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
-.status { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; }
+.status { font-size: 13px; margin-top: 12px; overflow-wrap: anywhere; }
 .status:empty { margin-top: 0; }
 .status a { color: var(--ink); }
 
@@ -162,20 +150,11 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
-/* the holder role */
-.gate { max-width: 560px; margin: 22px 0 0; }
-.gate h2 { font: 400 clamp(28px, 4.5vw, 38px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 14px; }
-.gate .rows { margin-top: 0; }
-.gate .kv b .linkbtn { margin-left: 8px; font-size: 11.5px; color: var(--mute); }
-.gate .done h2 { margin-bottom: 8px; }
 /* governance */
 .gov { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; margin-top: 22px; }
 @media (max-width: 860px) { .gov { grid-template-columns: 1fr; } .side, #vote-slot { position: static; max-height: none; overflow: visible; } #vote-slot .ballot > .btn { position: static; box-shadow: none; } }
-.gate { max-width: none; margin: 0; padding: 26px 28px; }
+.gate { padding: 26px 28px; }
 @media (max-width: 480px) { .gate { padding: 20px 16px; } }
-/* the list and the holder's card are drawn by the page's script. On a phone each is above the next, so until they are drawn their places are held (the list as its
-   first, loading, state is tall): the footer was seen under two empty cards and then pushed out of the window */
-@media (max-width: 860px) { #app:empty { min-height: 355px; } #side:empty { min-height: 60vh; min-height: 60svh; } }
 /* three parts: the proposal, the right column beside it (and beside the votes card under it), the votes card. In one column the page's
    script puts the right column last, so what the keyboard reaches next is what is drawn next at either width */
 @media not all and (max-width: 860px) { .gov { grid-template-rows: auto 1fr; }      /* a right column taller than the proposal lengthens the last row, not the gap between the cards */
@@ -185,57 +164,92 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (max-width: 480px) { #feed-slot { padding: 18px 14px 10px; } }
 #feed-slot .sec.votes { margin-top: 0; }
 #feed-slot .feed .vrow:last-child { border-bottom: 0; }
+#feed-slot .btn { margin: 4px 0 8px; }
 /* the right column: the wallet card, then the ballot, which stays in view once the wallet card has scrolled away */
 .rail { display: flex; flex-direction: column; gap: 18px; min-width: 0; align-self: stretch; }
 .side { position: sticky; top: 16px; }
 .gov.voting .side { position: static; }
 #vote-slot:empty { display: none; }
-#vote-slot { position: sticky; top: 16px; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; scrollbar-width: thin; border-radius: 18px; }
+#vote-slot { position: sticky; top: 16px; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; scrollbar-width: thin; border-radius: 16px; }
 /* (the button stays at the foot of the card when the card has to scroll, over a solid ground so the rows passing under it do not show through) */
 #vote-slot .ballot > .btn { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -14px 14px -6px var(--card); }
 #vote-slot .ballot > .btn:disabled { background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
 #vote-slot .ballot > .btn.ghost { background: var(--card); }
 /* the ballot beside the proposal: a card of the column, a little wider than the wallet card alone, its rows stacked as on a phone */
 @media not all and (max-width: 860px) { .gov.on-proposal { grid-template-columns: minmax(0, 1fr) 372px; } }
-.rail .ballot { margin-top: 0; padding: 20px; border-color: var(--hair); border-radius: 18px; background: var(--card); }
+.rail .ballot { margin-top: 0; padding: 20px; border-color: var(--hair); border-radius: 16px; background: var(--card); }
 .rail .src { flex-wrap: wrap; }
 .rail .src .tier, .rail .src .tierw { flex: 1 1 calc(100% - 32px); margin-left: 32px; }
 .rail .src .tierw .tier { flex: none; margin-left: 0; width: auto; }
 .rail .src .linkbtn { margin-left: auto; }
-.side .btn { margin-top: 14px; }
 .side-rule { border-top: 1px solid var(--hair); margin: 14px 0 2px; }
 .side .note { margin-top: 10px; }
 .eyebrow a { text-decoration: none; }
 @media (hover: hover) { .eyebrow a:hover { color: var(--ink); } }
-.bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.chip-f { padding: 6px 13px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; cursor: pointer; font-size: 12px; color: var(--mute); }
-.chip-f.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
-.btn.sm { width: auto; min-height: 36px; padding: 6px 14px; margin: 0; font-size: 12.5px; border-radius: 10px; }
+/* the list: what is open now, then how the others came out */
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-bottom: 14px; }
+.bar.lower { align-items: baseline; margin: 30px 0 10px; }
 .bar-r { display: inline-flex; gap: 8px; align-items: center; }
+.sec-h { margin: 0; font: 400 25px/1.15 var(--serif); letter-spacing: -.01em; }
+.sec-h i { margin-left: 3px; font: 400 13px/1 var(--sans, var(--mono)); letter-spacing: 0; color: var(--mute); }
+.tot { font-size: 13px; }
+.btn.sm { width: auto; min-height: 36px; padding: 6px 14px; margin: 0; font-size: 13px; border-radius: 10px; }
 .props { display: grid; gap: 10px; }
-.prop { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--hair); border-radius: 12px; text-decoration: none; background: var(--field); transition: border-color .15s; }
-.prop b { font-weight: 500; }
-@media (hover: hover) { .prop:hover { border-color: var(--ink); } }
+.props.rows { gap: 0; border-top: 1px solid var(--hair); }
+.prop { text-decoration: none; }
+.prop-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.prop-meta { display: flex; align-items: center; justify-content: space-between; gap: 2px 12px; font-size: 13px; }
+.lead { font-weight: 500; white-space: nowrap; }
+.lead.mute { font-weight: 400; }
+.mini { display: flex; gap: 2px; height: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
+.mini i { height: 100%; background: var(--ink); }
+.mini i.yes { background: var(--ok); } .mini i.no { background: var(--err); } .mini i.abstain { background: var(--hair-2); }
+.prop.live { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--hair-2); border-radius: 14px; background: var(--field); transition: border-color .15s; }
+.prop.live .prop-t { display: flex; align-items: center; gap: 12px; }
+.prop.live .prop-t b { min-width: 0; font: 400 23px/1.2 var(--serif); letter-spacing: -.005em; overflow-wrap: anywhere; }
+.prop.live .inv { border-radius: 9px; }
+.prop.live .prop-meta > span:first-child { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.prop.live .mini { height: 8px; border-radius: 4px; }
+.prop-q { font-size: 12.5px; }
+.go { flex: none; padding: 6px 16px; border-radius: 10px; background: var(--ink); color: var(--card); font-weight: 500; }
+.prop.done { display: grid; grid-template-columns: 30px minmax(0, 1fr) 210px; gap: 8px 14px; align-items: center; min-height: 68px; padding: 12px 8px; margin: 0 -8px; border-bottom: 1px solid var(--hair); }
+.prop.done:last-child { border-bottom: 0; }
+.prop.done .prop-t { min-width: 0; }
+.prop.done .prop-t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.prop.done .prop-t small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--mute); }
+.prop-r { display: grid; gap: 7px; min-width: 0; }
+.props + .btn { margin-top: 12px; }
+@media (hover: hover) { .prop.live:hover { border-color: var(--ink); } .prop.done:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } }
+@media (max-width: 620px) { .prop.done { grid-template-columns: 30px minmax(0, 1fr); align-items: start; padding-block: 14px; } .prop-r { grid-column: 2; } .prop.live { padding: 16px 14px; } }
+/* how a proposal came out: a tick, a cross, or a clock while its result is still to be recorded */
+.mk { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--mute); background: var(--hair); }
+.mk svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mk.yes { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.mk.no { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.out { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: center; margin: 6px 0 24px; padding: 14px 16px; border: 1px solid var(--hair); border-radius: 14px; background: var(--field); }
+.out p { margin: 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.out b { font-weight: 500; }
+.out a { color: var(--mute); font-size: 13px; white-space: nowrap; }
 .ptitle { font: 400 clamp(28px, 4vw, 38px)/1.08 var(--serif); letter-spacing: -.015em; margin: 0 0 10px; }
-.lede { margin: 0 0 22px; font-size: 13px; color: var(--mute); max-width: 60ch; }
-.body { white-space: pre-wrap; margin: 16px 0; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.lede { margin: 0 0 22px; color: var(--mute); max-width: 60ch; }
+.body { white-space: pre-wrap; margin: 16px 0; line-height: 1.65; overflow-wrap: anywhere; }
+.body.clip { max-height: 380px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 90px), transparent); mask-image: linear-gradient(#000 calc(100% - 90px), transparent); }
+#more { margin: -4px 0 8px; }
 .res { margin-bottom: 10px; }
 .track { height: 8px; border-radius: 4px; background: var(--hair); overflow: hidden; }
 .track i { display: block; height: 100%; background: var(--ink); }
 .ballot { margin-top: 18px; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; }
 .opt { display: flex; gap: 10px; align-items: center; padding: 7px 0; cursor: pointer; }
-/* your TAC, per chain */
-.acct { padding: 12px 0; border-top: 1px solid var(--hair); }
+/* the holder's card: a line for each wallet, its way in beside it until it is open */
+.acct { padding: 14px 0; border-top: 1px solid var(--hair); }
 .acct:first-of-type { border-top: 0; padding-top: 2px; }
-.acct-h { display: flex; align-items: center; gap: 12px; }
-.acct-h > div { display: grid; gap: 3px; min-width: 0; }
-.acct-h b { font: 400 21px/1.1 var(--serif); }
-.acct-h small { font-size: 11.5px; color: var(--mute); overflow-wrap: anywhere; }
-.acct-h .lane { justify-self: start; }
-.acct .btn { margin-top: 10px; min-height: 40px; }
-.acct .inv { width: 40px; height: 40px; border-radius: 10px; }
-.inv.ph { display: inline-block; background: repeating-linear-gradient(45deg, var(--hair), var(--hair) 4px, transparent 4px, transparent 8px); }
+.acct-h { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.acct-h > div { display: grid; gap: 2px; min-width: 0; }
+.acct-h b { font-weight: 500; line-height: 1.3; }
+.acct-h small { font-size: 12.5px; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; }
+.acct-v { font: 400 22px/1.1 var(--serif); }
+.acct .tk, .acct .inv { width: 36px; height: 36px; }
+.acct .inv { border-radius: 10px; }
 /* the ballot's sources */
 .srcs { display: grid; gap: 8px; }
 .src { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); cursor: pointer; }
@@ -243,14 +257,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .src.off { cursor: default; opacity: .78; }
 /* the Tacit chain row, when it holds TAC that counts and has not voted yet: the one to add */
 .src.hot { border-color: var(--chain); background: color-mix(in srgb, var(--chain) 7%, var(--field)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--chain) 45%, transparent) inset, 0 10px 26px -18px var(--chain); }
-.src .tags { display: inline-flex; align-items: center; gap: 6px; }
-.src .new { font-style: normal; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; background: var(--chain); color: var(--paper); }
 .src small.fine { opacity: .85; }
 .src input { accent-color: var(--ink); margin: 0; flex: none; }
 .src-b { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .src-b .lane { justify-self: start; }
-.src-l { font-size: 13px; }
-.src small { font-size: 11.5px; color: var(--mute); }
+.src-l { font-size: 14px; }
+.src small { font-size: 12.5px; line-height: 1.45; color: var(--mute); }
 .src small.ok { color: var(--ok); } .src small.err { color: var(--err); }
 .src .tier { width: auto; min-height: 38px; padding: 6px 36px 6px 12px; font-size: 12.5px; background-position: right 12px center; flex: none; }
 .src .tierw { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex: none; }
@@ -277,9 +289,9 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 /* the form */
 .form { display: grid; gap: 20px; }
 .f { display: grid; gap: 8px; min-width: 0; }
-.lbl { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.cnt { font-style: normal; letter-spacing: 0; text-transform: none; font-size: 11px; opacity: .8; }
-.fld { width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); color: var(--ink); font-size: 13.5px; transition: border-color .15s, box-shadow .15s; }
+.lbl { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; color: var(--mute); }
+.cnt { font-style: normal; font-size: 12.5px; opacity: .8; }
+.fld { width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); color: var(--ink); font-size: 14px; transition: border-color .15s, box-shadow .15s; }
 .fld::placeholder { color: var(--mute); opacity: .7; }
 .fld:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 12%, transparent); }
 textarea.fld { resize: vertical; min-height: 140px; line-height: 1.6; }
@@ -309,43 +321,41 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .unit .fld { padding-right: 52px; }
 .unit i { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 12px; color: var(--mute); pointer-events: none; }
 /* status, chains */
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11px; letter-spacing: .04em; border: 1px solid var(--hair-2); color: var(--mute); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--hair-2); color: var(--mute); }
 .pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.live { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 .pill.wait { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
-.pill.done { color: var(--ink); }
-.lane { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 10.5px; letter-spacing: .03em; }
+.pill.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.lane { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; }
 .lane.b { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .lane.e { color: var(--ink); background: var(--hair); }
 .lane.c { color: var(--chain); background: color-mix(in srgb, var(--chain) 14%, transparent); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
 .dot.b { background: var(--orange); } .dot.e { background: var(--ink); } .dot.c { background: var(--chain); }
-/* the list */
-.prop { gap: 8px; padding: 16px 18px; }
-.prop b { font-size: 14.5px; line-height: 1.35; }
-.prop-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; }
-.prop-meta { display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; }
-.lead { color: var(--ink); }
-.mini { display: block; height: 4px; border-radius: 2px; background: var(--hair); overflow: hidden; }
-.mini i { display: block; height: 100%; background: var(--ink); }
-.blank { padding: 34px 16px; text-align: center; border: 1px dashed var(--hair-2); border-radius: 12px; color: var(--mute); font-size: 13px; }
-.blank p { margin: 0 0 8px; }
-.skel { height: 104px; border-radius: 12px; background: linear-gradient(90deg, var(--hair) 0%, color-mix(in srgb, var(--hair) 40%, transparent) 50%, var(--hair) 100%); background-size: 200% 100%; animation: sk 1.4s linear infinite; }
-.skel.tall { height: 260px; }
-@keyframes sk { to { background-position: -200% 0; } }
+.blank { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 17px 18px; border: 1px dashed var(--hair-2); border-radius: 14px; color: var(--mute); }
+.blank p { margin: 0; }
+/* places held while the list or a proposal is read, the heights of what comes */
+.skel { border-radius: 12px; background: var(--skel, var(--hair)); animation: sk 1s ease-in-out infinite alternate; }
+.skel.one { height: 58px; }
+.skel.row { height: 42px; margin: 13px 0; }
+.skel.tall { height: 420px; }
+@keyframes sk { to { opacity: .45; } }
 /* a proposal */
 .gate > .prop-top { justify-content: flex-start; margin: 0 0 10px; }
 .meta { border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); padding: 6px 0; margin: 4px 0 0; }
+.meta .kv, .sec .kv { align-items: center; }
 .meta .kv b a { color: var(--ink); }
-.sec { margin-top: 22px; }
-.res-legend { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 12px; font-size: 11.5px; color: var(--mute); }
-.res-legend .eyebrow { margin-right: auto !important; }
+.sec { margin-top: 24px; }
+.res-legend { display: flex; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--mute); }
+.res-legend .sec-h { flex: 1 0 100%; color: var(--ink); }
+#rule { margin: 0 0 14px; }
 .res { margin-bottom: 14px; }
 .res-h { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 6px; }
 .res-h b { font-weight: 400; color: var(--mute); font-size: 12.5px; }
 .res.win .res-h span { font-weight: 500; }
 .track { display: flex; height: 10px; border-radius: 5px; }
 .track i.b { background: var(--orange); }
+.track i.w { background: var(--hair-2); }
 .track i.e { background: var(--ink); }
 .track i.c { background: var(--chain); }
 .opts { display: grid; gap: 8px; margin-bottom: 4px; }
@@ -397,23 +407,27 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .rgrp .res.sub .track { height: 6px; border-radius: 3px; }
 .ballot { background: color-mix(in srgb, var(--field) 50%, transparent); }
 .ballot .btn { margin-top: 14px; }
-.feed { display: grid; border-top: 1px solid var(--hair); }
+.feed { display: grid; margin-top: 12px; border-top: 1px solid var(--hair); }
 .inv { display: inline-block; flex: none; border-radius: 8px; image-rendering: pixelated; background: var(--hair); }
 .who-f { display: inline-flex; align-items: center; gap: 8px; }
 .who-f .inv { border-radius: 6px; }
-.me { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
-.me .inv { border-radius: 12px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 60%, transparent); }
-.me b { font: 400 22px/1 var(--serif); }
-.prop-t { display: flex; align-items: center; gap: 12px; }
-.prop-t .inv { border-radius: 9px; }
-.vrow { display: grid; grid-template-columns: 32px minmax(96px, 1fr) minmax(0, max-content) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 12px; }
-.vrow .vwho { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* who voted: on one line where there is room for it, with the time under the name on a phone; whose TAC came with a vote is said under it */
+.vrow { display: grid; grid-template-columns: 32px minmax(96px, 1fr) minmax(0, max-content) 96px 72px; gap: 2px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--hair); font-size: 13px; }
+.vrow .vwho { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12.5px/1.5 var(--mono); }
+.vrow .from { flex: none; }
+.vrow .tk { width: 18px; height: 18px; }
+.vrow .you { padding: 0 7px; border-radius: 6px; background: var(--hair); color: var(--ink); font: 400 11.5px/1.7 var(--sans, var(--mono)); }
 .vrow .vch { color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vrow b { font-weight: 400; text-align: right; }
-.vrow .vt { grid-column: 2 / -1; font-size: 11px; margin-top: -8px; }
+.vrow b { font-weight: 400; text-align: right; white-space: nowrap; }
+.vrow .vt { font-size: 12.5px; text-align: right; white-space: nowrap; }
+#dg-yours .vrow { grid-template-columns: 32px minmax(96px, 1fr) minmax(0, max-content) auto; }
+.vrow .vd { grid-column: 2 / -1; font-size: 12.5px; }
 .vrow > .inv { width: 32px; height: 32px; }
+@media (max-width: 620px) { .vrow { grid-template-columns: 32px minmax(90px, 1fr) minmax(0, max-content) auto; } .vrow .vt { grid-column: 2 / -1; text-align: left; } }
 .form .btn { margin-top: 4px; }
 .form .status:empty { display: none; }
+/* a field under 16px is zoomed into when it is pressed on a phone */
+@media (pointer: coarse) { .fld, .src .tier, .src .tier.own { font-size: 16px; } .btn.sm { min-height: 42px; } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -657,9 +671,6 @@ html[data-sec^="borrow"]:has(#pools:target) #sec-head { display: none; }
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
-html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="tac/vote"] .hero { padding: 0; }
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -774,12 +785,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
     <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
+    <symbol id="c-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path transform="translate(16 16) scale(.74) translate(-16.3 -16.6)" fill="#f7931a" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
   </defs>
 </svg>
 <div class="shell">
 
   <header class="top">
-    <a class="brand" href="/" aria-label="tacit gov"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>gov</i></a>
+    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
@@ -823,13 +835,16 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <!-- chrome:sec:begin -->
     <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price">Price</a><a href="/trade/tac/orders/" data-v="orders">Orders</a><a href="/starfish/?asset=tac" data-v="shield">Shield</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/" data-v="fast">Fast<span class="sh-w"> bridge</span></a><a href="/govern/" data-v="vote" aria-current="page">Vote</a></nav><p class="sh-n">Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing.</p></div>
     <!-- chrome:sec:end -->
-    <section class="hero" aria-labelledby="h">
-      <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>gov</em></span></h1>
-      <p class="sub">Signal proposals for TAC holders. Ask a question; holders on Bitcoin, Ethereum and the Tacit chain answer with their TAC.</p>
-      <noscript><p class="note">This page needs JavaScript.</p></noscript>
-    </section>
-
-    <div class="gov"><section class="panel gate" id="app" aria-live="polite"></section><div class="rail"><aside class="panel side" id="side" aria-label="Your TAC"></aside><div id="vote-slot" aria-live="polite"></div></div><section class="panel" id="feed-slot" aria-label="Votes"></section></div>
+    <noscript><p class="note">This page needs JavaScript.</p></noscript>
+    <div class="gov"><section class="panel gate" id="app" aria-live="polite"><!-- list:begin --><div class="bar"><h2 class="sec-h">Open now</h2><span class="bar-r"><a class="btn sm ghost" href="#delegate" id="to-delegate">Delegate</a><a class="btn sm" href="#new">New proposal</a></span></div><div class="props"><div class="skel one"></div></div><div class="bar lower"><h2 class="sec-h">Results</h2></div><div class="props rows"><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div><div class="skel row"></div></div><!-- list:end --></section><div class="rail"><aside class="panel side" id="side" aria-label="Your vote"><!-- side:begin --><p class="eyebrow">Your TAC</p>
+    <div class="acct"><div class="acct-h"><svg class="tk" aria-hidden="true"><use href="#c-eth"></use></svg><div><b>Ethereum wallet</b><small>The TAC in your wallet</small></div><a class="btn sm ghost" role="button" id="side-connect" href="#connect">Connect</a></div></div>
+    <div class="acct"><div class="acct-h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"></use></svg><div><b>Tacit wallet</b><small>TAC on Bitcoin and the Tacit chain</small></div><a class="btn sm ghost" role="button" id="side-tacit" href="#tacit">Open</a></div></div>
+    
+    <div class="side-rule"></div>
+    <div class="kv"><span>To open a proposal</span><b>100 TAC</b></div>
+    <div class="kv" id="dg-side"><span>Delegation</span><b><a href="#delegate" data-dg="form">Delegate your vote</a></b></div>
+    <p class="note">A vote counts the TAC you held when the proposal opened. Each wallet votes on its own.</p>
+    <p class="note">From Bitcoin or the Tacit chain you prove you hold at least an amount you pick. That amount is public; what you hold stays private.</p><!-- side:end --></aside><div id="vote-slot" aria-live="polite"></div></div><section class="panel" id="feed-slot" aria-label="Votes"></section></div>
   </main>
 
   <!-- chrome:foot:begin -->
@@ -858,6 +873,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=ce7b5b92"></script>
+<script type="module" src="/govern/app.js?cb=dda1bea3"></script>
 </body>
 </html>

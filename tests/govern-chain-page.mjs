@@ -267,7 +267,7 @@ const reset = () => { ctl.emptySnap = false; ctl.worth = String(130n * TAC); ctl
   ok(await text(page, '#vote') === 'Vote from the Tacit chain' && !(await page.isDisabled('#vote')), 'the button names the source and is ready');
   const side = await text(page, '#side');
   ok((await page.$$('#side .acct')).length === 3 && /Tacit chain ?130 TAC/.test(side), 'the side card shows the 130 TAC the wallet holds on the chain, as a third account');
-  ok(await page.$eval('#lane-c', (e) => /Tacit chain 0 TAC · 0/.test(e.textContent)) && await page.$('.track i.c') !== null, 'the results carry a third lane');
+  ok(await page.$('#lane-c') === null && await page.$('.track i.c') !== null, 'the results carry a third lane, named once it has a vote');
   await shot(page, 'gov-chain-row');
   await page.uncheck('#src-chain input');
   ok(await text(page, '#vote') === 'Nothing to vote with' && await page.isDisabled('#vote'), 'unchecked, there is nothing to vote with');
