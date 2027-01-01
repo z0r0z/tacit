@@ -116,6 +116,7 @@ const isLocalNode = (url) => {
   try { const h = new URL(url).hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]'; } catch { return false; }
 };
 
+const POST_LIMIT_MS = 120_000;
 export async function v2Fetch(path, init = {}) {
   const base = v2NodeUrl();
   if (!base) throw new Error('The Starfish node is not configured for this page.');
@@ -124,7 +125,9 @@ export async function v2Fetch(path, init = {}) {
   // fetcher. Never silently turn a v2 write into a direct browser request.
   const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitV2?.routeFetch;
   if (typeof fetcher !== 'function') throw new Error('The private route is not ready for the Starfish node.');
-  const res = await fetcher(url, { ...init, headers: { accept: 'application/json', ...(init.headers || {}) } });
+  // (a post has no other limit on the private route: one that is never answered would hold the wallet on "Sending". Past this it has had no answer, which is safe to act on: the same bytes go out once)
+  const signal = init.signal || (String(init.method || 'GET').toUpperCase() === 'POST' ? globalThis.AbortSignal?.timeout?.(POST_LIMIT_MS) : undefined);
+  const res = await fetcher(url, { ...init, ...(signal ? { signal } : {}), headers: { accept: 'application/json', ...(init.headers || {}) } });
   if (!res?.ok) {
     const error = new Error(`The Starfish node returned ${res?.status || 'an error'}.`);
     error.status = Number(res?.status || 0);
@@ -386,15 +389,16 @@ const FORCE_COPY = {
   refused: 'A leader refused this, or none answered. You can post it to Ethereum yourself.',
   waiting: 'If a leader took this and no block has taken it after an hour, you can post it to Ethereum yourself.',
   direct: 'The spend is proven and saved on this device. You can post it to Ethereum yourself.',
+  lost: 'If your wallet\u2019s activity does not show it, you can post it again.',
 };
 const FORCE_COSTS = 'That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it). The spend is then public and linked to your address, and blocks must take it in order.';
 // The control on the card that skips leaders from the start. A spend is a send or a withdraw (never a deposit or a move), and the alpha chain and a frozen chain take no forced entry.
 export const DIRECT_LABEL = 'Skip leaders: post it to Ethereum yourself';
 export const directAvailable = ({ mode, alpha = false, frozen = false } = {}) => mode === 'send' && !alpha && frozen !== true;
 // What the confirm says before a direct post: the gas, the escrow read from the chain, that it is public and linked to the address, and that blocks take it in order.
-export const directConfirmText = ({ fee, bytes } = {}) => {
+export const directConfirmText = ({ fee, bytes, again } = {}) => {
   const eth = fee != null && BigInt(fee) > 0n ? `${formatUnits(BigInt(fee), 18, 8)} ETH` : 'no ETH';
-  return `Post this spend to Ethereum yourself, skipping leaders?\n\nGas: you pay Ethereum gas for one transaction${bytes ? ` (${bytes} bytes)` : ''}, even if the spend cannot land.\nEscrow: ${eth}, read from the chain just now. It goes to the leader whose block takes the spend, and comes back to you only if the chain freezes.\nPublic: the spend is then public and linked to your Ethereum address.\nOrder: blocks must take posted spends in order. Any leader may land it after one hour.\n\nPost it?`;
+  return `${again ? 'Your wallet never answered about your last try, so this spend may already be posted. Posting it again pays nobody twice, but you pay the gas and the escrow again.\n\n' : ''}Post this spend to Ethereum yourself, skipping leaders?\n\nGas: you pay Ethereum gas for one transaction${bytes ? ` (${bytes} bytes)` : ''}, even if the spend cannot land.\nEscrow: ${eth}, read from the chain just now. It goes to the leader whose block takes the spend, and comes back to you only if the chain freezes.\nPublic: the spend is then public and linked to your Ethereum address.\nOrder: blocks must take posted spends in order. Any leader may land it after one hour.\n\nPost it?`;
 };
 const confirmDirect = (info) => typeof globalThis.confirm !== 'function' ? true : globalThis.confirm(directConfirmText(info)) === true;
 
@@ -412,13 +416,17 @@ function forceButtons(progress) {
   // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
   const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${FORCE_COPY[progress.stage === 'refused' ? 'refused' : progress.stage === 'direct' ? 'direct' : 'waiting']} ${FORCE_COSTS}</small>`;
+  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${FORCE_COPY[postLost(progress) ? 'lost' : progress.stage === 'refused' ? 'refused' : progress.stage === 'direct' ? 'direct' : 'waiting']} ${FORCE_COSTS}</small>`;
 }
 
 const REFUSAL = 'The leader did not accept this. Check your private balance before you try again.';
 // no answer was had (the page was reloaded or closed while sending, or no leader replied): it is not said to have been refused
-const unconfirmed = (x) => x?.status === 'unsent' && x.unanswered === true;
+// (`postLost`: the wallet app never said whether it posted this spend. The wallet looks for it in the contract's queue.)
+const postLost = (x) => x?.forcedLost === true && ['refused', 'unsent'].includes(x.status);
+const unconfirmed = (x) => (x?.status === 'unsent' && x.unanswered === true) || postLost(x);
 const UNCONFIRMED = 'No answer from a leader was recorded for this one, so it may or may not have been taken. Check your private balance before you send it again.';
+const POST_LOST = 'Your wallet did not say whether it posted this spend to Ethereum. If it did, it shows here once Ethereum has it. Check your wallet\u2019s activity before you post it again.';
+const unconfirmedText = (x) => (postLost(x) ? POST_LOST : UNCONFIRMED);
 // a spend whose effects (its nullifiers and outputs) are in a block this leader did not build: another Starfish leader's block took it in
 const effectsText = (receipt) => `Landed${receipt?.height != null ? ` in block ${receipt.height}` : ''} (a block by another Starfish leader).`;
 
@@ -475,8 +483,8 @@ function progressPanel(label, progress, ctx = null) {
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused' && unconfirmed(progress)) {
     title = 'Not confirmed';
-    detail = UNCONFIRMED;
-    if (progress.payload) force = `<button type="button" class="v2-link" data-v2-resend>Send it again</button>${forceButtons(progress)}`;
+    detail = unconfirmedText(progress);
+    if (progress.payload) force = `${postLost(progress) ? '' : '<button type="button" class="v2-link" data-v2-resend>Send it again</button>'}${forceButtons(progress)}`;
   } else if (progress.stage === 'refused') {
     title = 'Not accepted';
     const why = String(progress.receipt?.error || progress.error || '').trim();
@@ -616,9 +624,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
   // the card a waiting row is shown on
-  const progressOf = (next) => ({ ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'unsent' && next.direct ? 'direct' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) });
+  const progressOf = (next) => ({ ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : postLost(next) ? 'refused' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'unsent' && next.direct ? 'direct' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) });
   // Only one card shows: every other spend still waiting is listed under it, so none is out of reach (a deposit to take back, a spend to post yourself).
-  const rowState = (x) => (x.forced && x.forcedOutcome !== 'reverted' ? 'posted to Ethereum' : x.status === 'landed' ? 'landed' : x.status === 'unsent' && x.direct ? 'not posted yet' : unconfirmed(x) ? 'not confirmed' : x.status === 'refused' || x.status === 'unsent' ? 'not accepted' : x.kind === 'deposit' && x.onChain === true && (x.reclaimNow || (Number(x.reclaimAt) > 0 && Date.now() / 1000 >= Number(x.reclaimAt))) ? 'you can take it back' : x.kind === 'deposit' && x.onChain === false && !x.txHash ? 'waiting for Ethereum' : 'waiting for a block');
+  const rowState = (x) => (x.forced && x.forcedOutcome !== 'reverted' ? 'posted to Ethereum' : x.status === 'landed' ? 'landed' : postLost(x) ? 'not confirmed' : x.status === 'unsent' && x.direct ? 'not posted yet' : unconfirmed(x) ? 'not confirmed' : x.status === 'refused' || x.status === 'unsent' ? 'not accepted' : x.kind === 'deposit' && x.onChain === true && (x.reclaimNow || (Number(x.reclaimAt) > 0 && Date.now() / 1000 >= Number(x.reclaimAt))) ? 'you can take it back' : x.kind === 'deposit' && x.onChain === false && !x.txHash ? 'waiting for Ethereum' : 'waiting for a block');
   const waitingList = () => {
     const rows = ui.pending.filter((x) => String(x.id) !== String(ui.progress?.id ?? ''));
     if (!rows.length) return '';
@@ -683,7 +691,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
           // a result the visitor has just been shown (a refusal, a reclaim) stays readable until their next action: only a landing replaces it
           if (!keeping() || ui.progress.stage === 'landed') {
             if (ui.progress.stage === 'restarting' && (String(ui.progress.id).startsWith('local:') || unconfirmed(ui.progress))) ui.status = ''; // the card explains how to retry
-            else ui.status = ui.progress.stage === 'refused' ? 'error:' + (unconfirmed(ui.progress) ? UNCONFIRMED : REFUSAL) : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+            else ui.status = ui.progress.stage === 'refused' ? 'error:' + (unconfirmed(ui.progress) ? unconfirmedText(ui.progress) : REFUSAL) : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
             if (ui.progress.stage === 'landed') ui.keepStatus = 0;
           }
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
@@ -995,10 +1003,17 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!/^0x[0-9a-f]{40}$/i.test(String(payout || ''))) return setStatus('Connect the Ethereum address that should receive the payout.', true);
     if (ui.busy) return;   // the wallet may have been asked for above, and another step pressed meanwhile
     ui.busy = true; ui.status = 'info:Step 1 of 2: committing your payout address…'; render();
+    let at = '';
     try {
-      const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
+      const result = await w.exodus(payout, { onStage: (stage) => { at = stage; ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
       ui.status = `info:Done. Your balance is bound to ${shortAddr(result.payout)}. It can be paid out from one day after now.`; ui.exodusSt = null;
-    } catch (e) { ui.exodusNote = cancelled(e) ? 'Cancelled in your wallet. Nothing was committed.' : (e?.message || 'Stopped. Nothing was sent.'); ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
+    } catch (e) {
+      const stands = ['reading', 'settling', 'waiting', 'binding'].includes(at);   // (the commitment is on Ethereum: only the second step is left)
+      const why = e?.message || 'Stopped. Nothing was sent.';
+      ui.exodusNote = !stands ? (cancelled(e) ? 'Cancelled in your wallet. Nothing was committed.' : why)
+        : `${cancelled(e) ? 'Cancelled in your wallet.' : /[.!?]$/.test(why) ? why : `${why}.`} Your payout address is committed on Ethereum. Start the emergency exit again with the same address to make the second step.`;
+      ui.status = `error:${why}`;
+    }
     finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }   // read again: the wallet that was connected for the payout changes what the status says
   };
   const startPayout = async () => {
@@ -1169,12 +1184,12 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (p.stage !== 'refused' && p.stage !== 'direct' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
     try {
-      const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
-      const direct = p.stage === 'direct';
+      const refusal = p.stage === 'refused' && !(postLost(p) && p.status === 'unsent') ? p.receipt?.error || p.error || REFUSAL : undefined;
+      const direct = p.stage === 'direct' || (postLost(p) && p.direct === true);
       const ask = direct ? (confirmPost || confirmDirect) : confirmPost, what = p.kind && /^\d+$/.test(String(p.amount || '')) ? describeSpend(p) : '';
       const result = await w.force(p.payload, { confirmAnyway, confirmPost: ask && ((x) => ask({ ...x, what })), refusal, ...(direct ? { direct: true } : {}) });
       ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. A block must now take it.'; render(); }
-    catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept it. Nothing was posted. You can try again.'}`; }
+    catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept it. Nothing was posted. You can try again.'}`; if (e?.unsure) ui.readAt = 0; }   // (its row is read again, and says where it stands)
     finally { ui.busy = false; keepStatus(); render(); }
   };
   const reclaimPending = async () => {
