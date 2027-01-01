@@ -2,20 +2,20 @@
 // wallet (btcWallet there), without loading tacit.js. Each wallet is asked through the object it puts in the page.
 //
 //   btcWallets()                                            -> the Bitcoin wallets in this browser: [{ id, name, logo, icon }]
-//   openWithBtc({ known, wallet, pick, signal, onStep })    -> { mode: 'btc', priv, pubHex, address, btc }
+//   openWithBtc({ known, wallet, pick, records, kept, signal, onStep }) -> { mode: 'btc', priv, pubHex, address, btc }
 //   btcSender(btc)                                          -> the account as tacit.js's extWallet keeps it
 //   payWithBtc({ to, sats, btc, pick })                     -> { txid, address, name }: a payment from a Bitcoin wallet, in one prompt of its own
 //   btcPayer(btc)                                           -> the wallet that would pay, where there is only one it could be
 //
-// `known` is the public record of a wallet this browser opened before: it signs once, and only the key it opened then is accepted. A wallet that is new here signs
-// twice and both signatures must match, since a wallet that signs differently each time could not open the key again.
+// `known` is the public record of a wallet this browser opened before: it signs once, and only the key it opened then is accepted. A wallet pressed by its own name is
+// held to the keys this browser has a record of for its account (`records(address)`, tacit-wallet-known.js). One that is new here signs twice and both signatures
+// must match, since a wallet that signs differently each time could not open the key again; an account that has a key saved for it here (`kept(address)`) opens that.
 import { secp, sha256, ripemd160, bech32, base58, bytesToHex } from './vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from './prf-wallet.js';
 import { identityMessage } from './identity-message.js';
 
 const UNISAT = 'unisat', XVERSE = 'XverseProviders.BitcoinProvider', LEATHER = 'LeatherProvider';
 const LAST = 'sats-connect_defaultProvider';      // the wallet the sats-connect bundle used last in this browser
-const RECORD = 'tacit-btc-identity:mainnet';      // tacit.js's record of the Bitcoin wallet it opened (public data)
 const AGAIN_MS = 500;                             // between two requests: a wallet's popup takes a moment to close
 
 const lc = (s) => String(s || '').toLowerCase();
@@ -45,16 +45,18 @@ const NAMED = new Set([UNISAT, XVERSE, LEATHER]);
 
 async function choose(known, id, pick) {
   const here = btcWallets(), b = known?.btc, by = (x) => here.find((w) => w.id === x);
-  const use = (w, more) => ({ ...w, provider: providerOf(w.id), ...more });
+  const use = (w) => ({ ...w, provider: providerOf(w.id) });
   const missing = (name) => say(`${name} isn’t in this browser. Install it, or open your Tacit wallet another way.`);
   if (id) { if (by(id)) return use(by(id)); throw missing({ [UNISAT]: 'UniSat', [XVERSE]: 'Xverse', [LEATHER]: 'Leather' }[id] || 'That wallet'); }
   if (!here.length) throw say('No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat, or use a passkey.');
   if (b?.provider === 'unisat') { if (by(UNISAT)) return use(by(UNISAT)); throw missing('UniSat'); }
   if (b?.provider === 'sats-connect') {
-    const last = b.providerId || stored(LAST);
-    // UniSat reached through sats-connect signs a segwit or taproot account by BIP-322 whatever it was asked for, and that signature is what made the key
-    if (last === UNISAT && by(UNISAT)) return use(by(UNISAT), { relayed: true });
-    if (by(last)) return use(by(last));
+    let id = b.providerId;
+    if (!id) {                                     // a record that does not name its wallet: the one with that account in front, or the one used last
+      const has = (await Promise.all(here.filter((w) => NAMED.has(w.id)).map(async (w) => (await account(use(w), { quiet: true }).catch(() => null))?.address === known.address && w.id))).filter(Boolean);
+      id = has.length && !has.includes(stored(LAST)) ? has[0] : stored(LAST);
+    }
+    if (by(id)) return use(by(id));
   }
   if (here.length === 1) return use(here[0]);
   const got = pick ? await pick(here) : stored(LAST);
@@ -138,8 +140,7 @@ async function sign(w, acct, text, kind, signal) {
     // UniSat signs with whichever account it has in front
     const now = (await call(w, () => w.provider.getAccounts()).catch(() => []))?.[0];
     if (now !== acct.address) throw say(now ? `UniSat is on ${short(now)}, not ${short(acct.address)}. Switch it to ${short(acct.address)}, then try again. Nothing was signed.` : 'Unlock UniSat, then try again. Nothing was signed.');
-    const bip322 = w.relayed ? /^bc1/i.test(acct.address) : kind === 'bip322';
-    b64 = await call(w, () => w.provider.signMessage(text, bip322 ? 'bip322-simple' : 'ecdsa'));
+    b64 = await call(w, () => w.provider.signMessage(text, kind === 'bip322' ? 'bip322-simple' : 'ecdsa'));
   } else {
     const r = await ask(w, 'signMessage', w.id === LEATHER ? { message: text, paymentType: 'p2wpkh', network: 'mainnet' } : { address: acct.address, message: text, protocol: kind === 'ecdsa' ? 'ECDSA' : 'BIP322' });
     if (r?.address && r.address !== acct.address) throw elsewhere(w, acct);
@@ -179,11 +180,8 @@ function checkSigner(w, sig, text, acct) {
 
 const keyOf = (sig) => { const priv = prfBytesToScalar(sha256(sig)); return { priv, pubHex: bytesToHex(secp.getPublicKey(priv, true)) }; };
 const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return !d; };
-function classicRecord(address) {
-  try { const r = JSON.parse(stored(RECORD)); return r?.address === address && isPub(r.tacitPubkey) ? r : null; } catch { return null; }
-}
 
-export async function openWithBtc({ known = null, wallet = null, pick = null, signal, onStep } = {}) {
+export async function openWithBtc({ known = null, wallet = null, pick = null, records = () => [], kept = () => false, signal, onStep } = {}) {
   const text = identityMessage({ netName: 'mainnet' });
   const w = await choose(known, wallet, pick), want = known?.address || null;
   stopped(signal);
@@ -198,23 +196,25 @@ export async function openWithBtc({ known = null, wallet = null, pick = null, si
   if (want && acct.address !== want) acct = await switched(w, want, acct.address, { signal, onStep });
   if (!/^(bc1|[13])/i.test(acct.address)) throw say(`${w.name} is on a test network. Switch it to mainnet, then try again.`);
 
-  const record = (tacitPubkey, kind) => {
-    const sats = w.id !== UNISAT || w.relayed;
-    return { address: acct.address, provider: sats ? 'sats-connect' : 'unisat', ...(sats ? { providerId: w.id } : {}), btcPubkey: acct.pubkey || prior?.btcPubkey || null, tacitPubkey, kind };
+  const record = (tacitPubkey, kind, was = null) => {
+    const sats = w.id !== UNISAT || was?.provider === 'sats-connect';
+    return { address: acct.address, provider: sats ? 'sats-connect' : 'unisat', ...(sats ? { providerId: w.id } : {}), btcPubkey: acct.pubkey || was?.btcPubkey || null, tacitPubkey, kind };
   };
-  const done = ({ priv, pubHex }, kind) => {
+  const done = ({ priv, pubHex }, kind, was) => {
     if (w.id === XVERSE) { try { localStorage.setItem(LAST, XVERSE); } catch { /* storage is a convenience */ } }
     const hex = bytesToHex(priv); priv.fill(0);
-    return { mode: 'btc', priv: hex, pubHex, address: acct.address, btc: record(pubHex, kind) };
+    return { mode: 'btc', priv: hex, pubHex, address: acct.address, btc: record(pubHex, kind, was) };
   };
   const kinds = w.id === LEATHER ? ['bip322'] : ['ecdsa', 'bip322'];
 
-  // opened before: one signature, which has to give the key it gave then
-  const own = known?.btc?.address === acct.address && isPub(known.btc.tacitPubkey) ? known.btc : null;
-  const prior = own || classicRecord(acct.address) || (want && isPub(known.pubHex) ? { tacitPubkey: known.pubHex } : null);
-  if (prior) {
+  // opened before: one signature, which has to give a key it gave then
+  const own = known?.btc?.address === acct.address && isPub(known.btc.tacitPubkey) ? known.btc : null, pub = lc(known?.pubHex);
+  const before = own ? [own] : isPub(pub) ? [records(acct.address).find((r) => r.tacitPubkey === pub) || { tacitPubkey: pub }] : records(acct.address);
+  if (before.length) {
     onStep?.('sign');
-    const order = prior.kind === 'bip322' ? [...kinds].reverse() : kinds;
+    // The form each was signed in, where its record says: through sats-connect, UniSat signs a segwit or taproot account by BIP-322 whatever it was asked for.
+    const forms = before.map((r) => (w.id === UNISAT && r.provider === 'sats-connect' && /^bc1/i.test(acct.address) ? 'bip322' : r.kind || null));
+    const order = [...new Set([...forms.filter(Boolean), ...kinds])];
     for (const [i, kind] of order.entries()) {
       let sig;
       try {
@@ -226,13 +226,14 @@ export async function openWithBtc({ known = null, wallet = null, pick = null, si
           return sign(w, acct, text, kind, signal);
         });
       } catch (e) { if (e.unsupported && i + 1 < order.length) continue; throw e; }
-      const k = keyOf(sig); sig.fill(0);
-      if (k.pubHex === lc(prior.tacitPubkey)) return done(k, prior.kind || kind);
+      const k = keyOf(sig), was = before.find((r) => lc(r.tacitPubkey) === k.pubHex); sig.fill(0);
+      if (was) return done(k, was.kind || kind, was);
       k.priv.fill(0);
-      if (prior.kind) break;
+      if (!forms.includes(null) && !order.slice(i + 1).some((x) => forms.includes(x))) break;      // every form they were signed in was tried
     }
-    if (!prior.netUnverified) throw say(`${w.name} signed differently from when this Tacit wallet was made, so nothing was opened. Your funds are safe. Use the same wallet app and account as before.`, { recover: true });
+    if (!before.some((r) => r.netUnverified)) throw say(`${w.name} signed differently from when this Tacit wallet was made, so nothing was opened. Your funds are safe. Use the same wallet app and account as before.`, { recover: true });
   }
+  if (!known && kept(acct.address)) throw say('This browser has a Tacit key saved for that account. Open it with its passphrase.', { _btcKept: true, sender: btcSender(record(null)) });
 
   // new here: two signatures, which have to match
   onStep?.('sign', { of: 2 });

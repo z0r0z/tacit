@@ -15,6 +15,7 @@ import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { openWithBtc } from '/btc-login.js?cb=4e7aa71f';
 import { savedKey, openSaved } from '/saved-key.js?cb=7e76c30c';
+import { btcRecords } from '/tacit-wallet-known.js?cb=00000000';
 
 const bare = (s) => String(s || '').toLowerCase().replace(/^0x/, '');
 const said = (words, more) => Object.assign(new Error(words), { said: true, ...more });
@@ -63,9 +64,9 @@ export function makeKeyWays({ evm }) {
     },
 
     async btc(known, { pick, wallet, signal, onStep, askPass } = {}) {
-      try { return expected(known, await openWithBtc({ known, wallet, pick, signal, onStep })); } catch (e) {
-        // an account whose wallet never signs the same way twice may have a key saved for it here
-        if (!e?._btcNonDeterministic || !askPass || !savedKey(e.sender?.address)) throw e;
+      try { return expected(known, await openWithBtc({ known, wallet, pick, records: btcRecords, kept: (a) => !!askPass && !!savedKey(a), signal, onStep })); } catch (e) {
+        // an account can have a key saved for it here, as one whose wallet never signs the same way twice does
+        if (!(e?._btcKept || e?._btcNonDeterministic) || !askPass || !savedKey(e.sender?.address)) throw e;
         return saved('ext', e.sender.address, { ext: e.sender }, { askPass, signal });
       }
     },

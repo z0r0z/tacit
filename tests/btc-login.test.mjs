@@ -13,6 +13,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.window = globalThis;
 const { btcWallets, openWithBtc, btcSender } = await import('../dapp/btc-login.js');
+const { btcRecords } = await import('../dapp/tacit-wallet-known.js');
 
 const TEXT = identityMessage({ netName: 'mainnet' });
 const XVERSE = 'XverseProviders.BitcoinProvider', LAST = 'sats-connect_defaultProvider', CLASSIC = 'tacit-btc-identity:mainnet';
@@ -87,6 +88,7 @@ function wear({ uni, xv, lea, more } = {}) {
   Object.assign(globalThis, more || {});
 }
 const record = (o) => ({ mode: 'btc', pubHex: o.pubHex, address: o.address, btc: o.btc });
+const pressed = (more) => openWithBtc({ wallet: 'unisat', records: btcRecords, ...more });       // a wallet pressed by its own name
 const steps = () => { const s = []; return { s, onStep: (x, i) => s.push(i?.of ? `${x}/${i.of}` : x) }; };
 let n = 0;
 async function check(name, run) { await run(); n++; console.log('  ok  ' + name); }
@@ -188,8 +190,8 @@ await check('a wallet that gives another key than before opens nothing', async (
 await check('tacit.js’s own record of the account counts as opened before', async () => {
   wear({ uni: unisat(A, { connected: true }) }); const o = await openWithBtc();
   wear({ uni: unisat(A, { connected: true }) }); store.set(CLASSIC, JSON.stringify(o.btc));
-  assert.equal((await openWithBtc()).priv, o.priv); assert.deepEqual(log, ['sign:ecdsa']);
-  store.set(CLASSIC, JSON.stringify({ ...o.btc, tacitPubkey: B.pubHex })); await assert.rejects(openWithBtc(), (e) => e.recover === true);
+  assert.equal((await pressed()).priv, o.priv); assert.deepEqual(log, ['sign:ecdsa']);
+  store.set(CLASSIC, JSON.stringify({ ...o.btc, tacitPubkey: B.pubHex })); await assert.rejects(pressed(), (e) => e.recover === true);
 });
 await check('UniSat opened through sats-connect keeps the BIP-322 signature that made its key', async () => {
   const sig = bip322(A, TEXT), k = keyFrom(sig), known = { mode: 'btc', pubHex: k.pub, address: A.segwit, btc: { address: A.segwit, provider: 'sats-connect', btcPubkey: A.pubHex, tacitPubkey: k.pub, kind: 'ecdsa' } };
@@ -197,6 +199,47 @@ await check('UniSat opened through sats-connect keeps the BIP-322 signature that
   const o = await openWithBtc({ known }); assert.equal(o.priv, k.priv); assert.deepEqual(log, ['sign:bip322-simple']);
   assert.equal(o.btc.providerId, 'unisat'); store.clear(); log = [];
   assert.equal((await openWithBtc({ known: record(o) })).priv, k.priv); assert.deepEqual(log, ['sign:bip322-simple']);
+});
+const viaConnect = () => { const k = keyFrom(bip322(A, TEXT)); return { ...k, known: { mode: 'btc', pubHex: k.pub, address: A.segwit, btc: { address: A.segwit, provider: 'sats-connect', btcPubkey: A.pubHex, tacitPubkey: k.pub, kind: 'ecdsa' } } }; };
+await check('UniSat pressed by name opens the Tacit wallet a page has on record for its account, in the form that made it', async () => {
+  const was = viaConnect();
+  wear({ uni: unisat(A, { connected: true }) }); store.set('tacit-trade-id-v1', JSON.stringify(was.known));
+  const o = await pressed(); assert.equal(o.priv, was.priv); assert.deepEqual(log, ['sign:bip322-simple']); assert.equal(o.btc.provider, 'sats-connect');
+  wear({ uni: unisat(A, { connected: true }) }); store.set(CLASSIC, JSON.stringify(was.known.btc));
+  assert.equal((await pressed()).priv, was.priv); assert.deepEqual(log, ['sign:bip322-simple']);
+});
+await check('two Tacit wallets on record for one account: what the wallet signs opens the one it made', async () => {
+  const was = viaConnect(), own = keyFrom(ecdsa(A, TEXT));
+  const direct = { mode: 'btc', pubHex: own.pub, address: A.segwit, btc: { address: A.segwit, provider: 'unisat', btcPubkey: A.pubHex, tacitPubkey: own.pub, kind: 'ecdsa' } };
+  for (const [first, second, priv, asked] of [[direct, was.known, own.priv, 'sign:ecdsa'], [was.known, direct, was.priv, 'sign:bip322-simple']]) {
+    wear({ uni: unisat(A, { connected: true }) }); store.set('tacit-lite-id-v1', JSON.stringify(first)); store.set('tacit-trade-id-v1', JSON.stringify(second));
+    assert.equal((await pressed()).priv, priv); assert.deepEqual(log, [asked]);
+  }
+  // the first on record is not one this wallet can make: the other form is asked for before it is turned away
+  wear({ uni: unisat(A, { connected: true }) }); store.set('tacit-lite-id-v1', JSON.stringify({ ...was.known, pubHex: B.pubHex, btc: { ...was.known.btc, tacitPubkey: B.pubHex } })); store.set('tacit-trade-id-v1', JSON.stringify(direct));
+  assert.equal((await pressed()).priv, own.priv); assert.deepEqual(log, ['sign:bip322-simple', 'sign:ecdsa']);
+});
+await check('a wallet pressed by name never makes a second Tacit wallet for an account that has one on record', async () => {
+  const was = viaConnect(), other = { ...was.known, pubHex: B.pubHex, btc: { ...was.known.btc, tacitPubkey: B.pubHex } };
+  wear({ uni: unisat(A, { connected: true }) }); store.set('tacit-pay-id-v1', JSON.stringify(other));
+  await assert.rejects(pressed(), (e) => e.recover === true && /funds are safe/.test(e.message)); assert.deepEqual(log, ['sign:bip322-simple']);
+  // the record of another account holds nobody back
+  wear({ uni: unisat(A, { connected: true }) }); store.set('tacit-pay-id-v1', JSON.stringify({ ...other, address: B.segwit, btc: { ...other.btc, address: B.segwit } }));
+  assert.equal((await pressed()).priv, keyFrom(ecdsa(A, TEXT)).priv); assert.deepEqual(log, ['sign:ecdsa', 'sign:ecdsa']);
+});
+await check('a record that does not name its wallet goes to the one that has its account', async () => {
+  const was = viaConnect();
+  for (const last of [XVERSE, null, 'LeatherProvider']) {
+    wear({ uni: unisat(A, { connected: true }), xv: xverse(A, { connected: true }), lea: leather(A, { connected: true }) }); if (last) store.set(LAST, last);
+    const o = await openWithBtc({ known: was.known }); assert.equal(o.priv, was.priv); assert.equal(o.btc.providerId, 'unisat'); assert.deepEqual(log, ['sign:bip322-simple']);
+  }
+});
+await check('an account with a key saved for it here is asked to sign nothing, unless it was opened by its signature before', async () => {
+  const asked = [], kept = (a) => { asked.push(a); return true; };
+  wear({ uni: unisat(A, { connected: true }) });
+  await assert.rejects(pressed({ kept }), (e) => e._btcKept === true && e.said === true && e.sender.address === A.segwit && e.sender.provider === 'unisat'); assert.deepEqual(log, []); assert.deepEqual(asked, [A.segwit]);
+  const o = await openWithBtc({ wallet: 'unisat' }); store.set('tacit-trade-id-v1', JSON.stringify(record(o))); log = [];
+  assert.equal((await pressed({ kept })).priv, o.priv); assert.equal((await openWithBtc({ known: record(o), kept })).priv, o.priv); assert.deepEqual(log, ['sign:ecdsa', 'sign:ecdsa']);
 });
 await check('a test network account is turned away before anything is signed', async () => {
   wear({ uni: unisat(A, { connected: true, addr: A.test }) }); await assert.rejects(openWithBtc(), /test network/); assert.deepEqual(log, []);

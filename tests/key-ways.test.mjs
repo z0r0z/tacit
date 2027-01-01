@@ -163,4 +163,20 @@ await check('such a wallet is refused, unless a key was saved for its account, w
   await rejects(ways.btc(undefined, {}), /signs differently each time/);
   delete globalThis.unisat;
 });
+await check('a Bitcoin wallet pressed by name opens the key saved here for its account, and the one on record when there is one', async () => {
+  const priv = sha256(new TextEncoder().encode('payer')), pub = bytesToHex(secp.getPublicKey(priv, true)); let signed = 0;
+  const { ripemd160, bech32 } = await import('/vendor/tacit-deps.min.js');
+  const own = bech32.encode('bc', [0, ...bech32.toWords(ripemd160(sha256(hexToBytes(pub))))]);
+  globalThis.unisat = { getAccounts: async () => [own], requestAccounts: async () => [own], getPublicKey: async () => pub,
+    signMessage: async () => { signed++; return Buffer.from(Uint8Array.of(2, 70, ...new Uint8Array(70).fill(5), 33, ...hexToBytes(pub))).toString('base64'); } };
+  const ways = makeKeyWays({ evm: evmWith() }), askPass = async () => PASS;
+  store.set(`tacit-wallet-v1:mainnet:by:${own}`, kept);
+  const k = await ways.btc(undefined, { wallet: 'unisat', askPass });
+  assert.deepEqual([k.mode, k.priv, k.address, k.ext.provider, signed], ['ext', A.priv, own, 'unisat', 0]);
+  await rejects(ways.btc(undefined, { wallet: 'unisat', askPass: async () => null }), /Cancelled/, { code: 4001 }); assert.equal(signed, 0);
+  store.clear(); const made = await ways.btc(undefined, { wallet: 'unisat', askPass }); assert.equal(made.mode, 'btc'); assert.equal(signed, 2);
+  store.set('tacit-trade-id-v1', JSON.stringify(publicPart(made))); store.set(`tacit-wallet-v1:mainnet:by:${own}`, kept);
+  assert.equal((await ways.btc(undefined, { wallet: 'unisat', askPass })).priv, made.priv); assert.equal(signed, 3);
+  delete globalThis.unisat;
+});
 console.log(`\n${n} checks passed`);

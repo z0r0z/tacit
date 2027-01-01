@@ -30,6 +30,16 @@ export function siteWallet() {
 const RECORDS = ['tacit-lite-id-v1', 'tacit-trade-id-v1', 'tacit-pay-hub-id-v1', 'tacit-pay-id-v1', 'tacit-tac-id-v1', 'tacit-sats-id-v2'];
 const recordsFrom = (own) => (typeof own === 'string' ? [own, ...RECORDS.filter((k) => k !== own)] : own || []);
 
+// Every Tacit key this browser has a record of for one Bitcoin account, as that wallet's own record of it. There can be two: UniSat signs in one form by itself and in
+// another through sats-connect, and two wallets can hold one account.
+export function btcRecords(address) {
+  const out = new Map(), site = readJson('tacit-btc-identity:mainnet');
+  const add = (pub, r) => { const k = lc(pub); if (isPub(k) && !out.has(k)) out.set(k, { ...r, address, tacitPubkey: k }); };
+  for (const o of RECORDS.map(readJson)) if (o?.mode === 'btc' && o.address === address) add(o.pubHex, o.btc?.address === address ? o.btc : null);
+  if (site?.address === address) add(site.tacitPubkey, site);
+  return [...out.values()];
+}
+
 // `own`: the page's own record, or a list of records to read and no other.
 export function rememberedWallet(own) {
   try {
