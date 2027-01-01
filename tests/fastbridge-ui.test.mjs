@@ -119,7 +119,7 @@ test('waiting for a provider: an amount nobody takes is waited for, kept for the
   const m = mount({ wants, notify: (t) => told.push(t), refreshMs: 20, discover: async () => online });
   await until(() => /No provider is online/.test(text(m.$('fx-lp'))), 'the offline line');
   await signIn(m);
-  assert.match(text(m.$('fx-lp')), /Enter an amount to wait for one, or provide below/);
+  assert.match(text(m.$('fx-lp')), /Enter an amount to wait for one\./);
   typeIn(m, '1000');
   await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
   assert.equal(m.$('fx-go').disabled, false);
@@ -301,7 +301,7 @@ test('the amount: checked against the providers\' limits and the balance, quoted
   typeIn(m, '100'); await until(() => !m.$('fx-recv').hidden, 'the quote');
   assert.deepEqual(m.st.calls.asked, [{ names: ['Tacit'], units: 100n * TAC }]);
   assert.equal(m.$('fx-out').hidden, false); assert.equal(m.$('fx-big').textContent, '98.7'); assert.match(text(m.$('fx-out')), /Private TAC on Ethereum, in your Tacit wallet/); assert.match(text(m.$('fx-recv')), /Fee 1\.3 TAC 1\.30%/);
-  assert.match(text(m.$('fx-recv')), /Time about 15 minutes 1 Bitcoin confirmation, then a pool settle/);
+  assert.match(text(m.$('fx-recv')), /Time about 15 minutes 1 Bitcoin confirmation, then the pool/);
   assert.doesNotMatch(text(m.$('fx-recv')), /Provider/, 'with one provider the receipt does not name it');
   assert.equal(m.$('fx-go').disabled, false); assert.equal(m.$('fx-st').textContent, '');
   typeIn(m, '101'); assert.equal(m.$('fx-recv').hidden, true, 'a changed amount drops the old quote'); assert.equal(m.$('fx-out').hidden, true); assert.equal(m.$('fx-go').disabled, true);

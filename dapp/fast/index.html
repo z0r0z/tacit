@@ -26,7 +26,7 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=c06cede5">
+<link rel="modulepreload" href="/fast/app.js?cb=1377840c">
 <link rel="modulepreload" href="/trade/btc-session.js?cb=c4e5583f">
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tab-key.js?cb=46b13a90">
@@ -52,7 +52,7 @@
 <link rel="modulepreload" href="/sign-wait.js?cb=3d41cf74">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/trade/poolux.js?cb=59d125e5">
-<link rel="modulepreload" href="/fast/ui.js?cb=3e5609cc">
+<link rel="modulepreload" href="/fast/ui.js?cb=3d6131ed">
 <link rel="modulepreload" href="/fast/fmt.js">
 <link rel="modulepreload" href="/fast/route.js">
 <link rel="modulepreload" href="/fastbridge-price.js">
@@ -232,12 +232,13 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .fx-rc > :not(.kv) { margin: 4px 2px 0; }
 .fx-rc .inv, .lp-top .inv { width: 18px; height: 18px; margin-right: 7px; border-radius: 4px; vertical-align: -4px; }
 .fx-tip { margin: 10px 2px 0; font-size: 12px; }
+#fx-wait { margin-top: 10px; }
 
 /* beside the card */
 .fx-side .panel { border-radius: 16px; padding: 16px; }
-.fx-side .pv { padding: 0; margin: 0; }
-.fx-side .pv > summary { padding: 16px; font-size: 14px; }
-.fx-side .pv-in { padding: 0 16px 16px; }
+.fx-page .pv { padding: 0; margin: 0; }
+.fx-page .pv > summary { padding: 16px; font-size: 14px; }
+.fx-page .pv-in { padding: 0 16px 16px; }
 .fx-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 0 10px; color: var(--mute); font-size: 12.5px; }
 .fx-h :is(h2, h3) { margin: 0; font: 500 14px/1.4 var(--sans, var(--mono)); color: var(--ink); }
 .fx-side .note { margin-top: 10px; font-size: 12px; }
@@ -569,9 +570,6 @@ html[data-sec^="borrow"]:has(#pools:target) #sec-head { display: none; }
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
-html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="tac/vote"] .hero { padding: 0; }
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -776,7 +774,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <p class="note">A private balance is not an Ethereum wallet. To hold the TAC in one, <a href="/#card=shield:tac:wallet">withdraw it</a> afterwards.</p>
   <p class="note">Keep this page open until it says Done. A bridge that cannot finish sends your TAC back to your Bitcoin address after 12 to 48 hours: open this page with your wallet then, in any browser, and it is returned.</p>
   <p class="note">Your Bitcoin address pays Bitcoin’s fee, a few thousand sats. The quote says how many.</p>
-  <p class="note">It can also take TAC the regular bridge cannot: TAC with a long history, or out of Bitcoin’s shielded pool.</p>
+  <p class="note" id="fx-any" hidden>A provider here also takes TAC the regular bridge cannot: TAC with a long history, or out of Bitcoin’s shielded pool.</p>
 </details>
 <div class="rows" id="fx-list" hidden></div><!-- card:end --></section>
         <section class="panel gate" id="send" aria-label="TAC to Bitcoin"></section>
@@ -849,6 +847,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=c06cede5"></script>
+<script type="module" src="/fast/app.js?cb=1377840c"></script>
 </body>
 </html>

@@ -99,7 +99,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     e.classList.toggle('held', !S.loaded && kept !== 1);
     const mine = keyS.unlocked && keyS.key && S.providers.some((p) => p.id === keyS.key.pubHex);
     if (S.loaded && !sm && mine) { e.textContent = 'You are the provider online. Bridgers see your offer; to bridge yourself, use another wallet.'; return; }
-    if (S.loaded && !sm) { e.textContent = `No provider is online right now. ${keyS.unlocked ? 'Enter an amount to wait for one, or provide below.' : 'Open your wallet to wait for one, or to provide.'}`; return; }
+    if (S.loaded && !sm) { e.textContent = `No provider is online right now. ${keyS.unlocked ? 'Enter an amount to wait for one.' : 'Open your wallet to wait for one, or to provide.'}`; return; }
     if (!sm) { e.textContent = 'Reading the providers…'; return; }
     const t = sm.best.terms, many = sm.count > 1, top = roomNow(sm), room = others().filter(hasRoom).length;
     if (!room) { e.innerHTML = `<b>${many ? `${sm.count} providers online` : esc(sm.best.name || 'Provider')}</b><span>${many ? 'all full right now' : 'full right now'}</span><span>${esc(feeLine(t))} fee when there is room</span>`; return; }
@@ -178,7 +178,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
       const btc = c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(c.total.toLocaleString('en-US'))} sats${c.take ? `<small>${esc(c.take.toLocaleString('en-US'))} of it is the provider's take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}</small>` : ''}</b></div>`
         : q.takeSats ? `<div class="kv"><span>Bitcoin fee</span><b class="num">${esc(q.takeSats.toLocaleString('en-US'))} sats<small>for the provider's take, and your own transaction's fee</small></b></div>` : '';
       recv.innerHTML = `${sm && sm.count > 1 && S.best ? `<div class="kv"><span>Provider</span><b>${named(S.best, face)}</b></div>` : ''}<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(q.fee))} TAC<small>${esc(pct(q.fee, q.btcValue))}</small></b></div>${btc}
-        <div class="kv"><span>Time</span><b class="num">about ${minutesFor(q.minConfs)} minutes<small>${Math.max(1, Number(q.minConfs) || 1)} Bitcoin confirmation${(Number(q.minConfs) || 1) > 1 ? 's' : ''}, then a pool settle</small></b></div>${highTake(q) ? `
+        <div class="kv"><span>Time</span><b class="num">about ${minutesFor(q.minConfs)} minutes<small>${Math.max(1, Number(q.minConfs) || 1)} Bitcoin confirmation${(Number(q.minConfs) || 1) > 1 ? 's' : ''}, then the pool</small></b></div>${highTake(q) ? `
         <p class="status err" role="alert" id="fx-high-take">High Bitcoin fee: this provider asks ${esc(Number(q.takeSats).toLocaleString('en-US'))} sats for its take, well above what it costs at the current rate. Other providers may ask less.</p>` : ''}${q.aboveTerms || q.aboveWant ? `
         <p class="status err" role="alert" id="fx-above">${q.aboveTerms ? 'This quote keeps more than the fee this provider lists.' : ''}${q.aboveTerms && q.aboveWant ? ' ' : ''}${q.aboveWant && S.want && S.want.maxFeeBps != null ? `It keeps more than the ${esc(bpsText(S.want.maxFeeBps))} you set.` : ''}</p>` : ''}${S.pinNote ? `
         <p class="status" id="fx-pin">${esc(S.pinNote)}</p>` : ''}${highFee(q) ? `
@@ -216,7 +216,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
       + sp.legs.map((l) => `<div class="kv"><span>${face(l.provider.id)}${esc(l.provider.name || 'Provider')}</span><b class="num">${esc(fmtTac(l.amount))} TAC<small>fee ${esc(fmtTac(l.quote.fee))} (${esc(pct(l.quote.fee, l.quote.btcValue))})${tagOf(l.provider) ? ` · ${esc(tagOf(l.provider))}` : ''}</small></b></div>`).join('')
       + `<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(sp.fee))} TAC<small>${esc(pct(sp.fee, sp.amount))}</small></b></div>`
       + (c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(sats(c.total))}<small>${n} locks, each with its own fee${c.take ? `; ${esc(sats(c.take))} of it is the providers' take` : ''}</small></b></div>` : '')
-      + `<div class="kv"><span>Time</span><b class="num">about ${minutesFor(sp.minConfs)} minutes<small>${Math.max(1, Number(sp.minConfs) || 1)} Bitcoin confirmation${(Number(sp.minConfs) || 1) > 1 ? 's' : ''} for the slowest part, then a pool settle</small></b></div>`
+      + `<div class="kv"><span>Time</span><b class="num">about ${minutesFor(sp.minConfs)} minutes<small>${Math.max(1, Number(sp.minConfs) || 1)} Bitcoin confirmation${(Number(sp.minConfs) || 1) > 1 ? 's' : ''} for the slowest part, then the pool</small></b></div>`
       + `<p class="note">Each part is a bridge of its own, with its own lock on Bitcoin and its own refund: if one stops, the others carry on.</p>`
       + (sp.high.take ? `<p class="status err" role="alert" id="fx-high-take">High Bitcoin fee: a provider asks well above what its take costs at the current rate. Other providers may ask less.</p>` : '')
       + (sp.high.fee ? `<p class="status err" role="alert" id="fx-high">High fee: a provider keeps over 5% of its part. The regular bridge may cost less.</p>` : '');
@@ -317,7 +317,8 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
   // The depth of the providers as a ladder (fast/ladder.js): what each size costs the way the page would bridge it now, beside the card, and under it what is
   // waiting for a provider and at what price (the page reads that once for this and the provider's panel: waits). It needs no key.
   function paintDepth() {
-    const d = doc.getElementById('fx-costs'), ps = others();
+    const d = doc.getElementById('fx-costs'), ps = others(), any = doc.getElementById('fx-any');
+    if (any) any.hidden = !ps.some((p) => p.terms.anyTac || offersLineage(p.terms));      // said while a provider online does take it
     if (!d) return;
     d.hidden = S.loaded ? !ps.length : none;
     if (d.hidden) return;

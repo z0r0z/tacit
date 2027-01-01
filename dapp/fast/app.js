@@ -4,7 +4,7 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=3e5609cc';
+import { mountFast } from '/fast/ui.js?cb=3d6131ed';
 import { mountProvide } from '/fast/provide.js?cb=0818e8c4';
 import { mountBound } from '/fast/bound.js?cb=37ac2327';
 import { mountReverse } from '/fast/reverse.js?cb=46ead966';
@@ -116,11 +116,14 @@ const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to bridge 
 }
 // The providers online, read once for the card's two sides and the provider's panel: a reading under way is shared, and one a few seconds old is the answer. (Read twice they can
 // disagree: a provider puts its offer on the board again each minute, and what it can do changes with it.)
+// A provider leaves its terms for the other way out of its offer in a minute when it could not read its own Bitcoin: the ones it had a moment ago stand meanwhile.
 let online = { at: 0, list: null, flight: null };
+const sold = new Map();
+const keepSold = (list) => { for (const p of list) { const had = sold.get(p.id); if (p.reverse) sold.set(p.id, { at: Date.now(), reverse: p.reverse }); else if (had && Date.now() - had.at < 180000) p.reverse = had.reverse; } return list; };
 const listedProviders = () => {
   if (online.flight) return online.flight;
   if (online.list && Date.now() - online.at < 15000) return Promise.resolve(online.list);
-  return (online.flight = LISTS.then((l) => discoverProviders(l)).then((list) => { online = { at: Date.now(), list, flight: null }; return list; }, (e) => { online.flight = null; throw e; }));
+  return (online.flight = LISTS.then((l) => discoverProviders(l)).then((list) => { online = { at: Date.now(), list: keepSold(list), flight: null }; return list; }, (e) => { online.flight = null; throw e; }));
 };
 const faces = new Map();
 const face = (id) => {

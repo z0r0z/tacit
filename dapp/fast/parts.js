@@ -95,6 +95,6 @@ export const cardHtml = () => `
   <p class="note">A private balance is not an Ethereum wallet. To hold the TAC in one, <a href="${WITHDRAW}">withdraw it</a> afterwards.</p>
   <p class="note">Keep this page open until it says Done. A bridge that cannot finish sends your TAC back to your Bitcoin address after 12 to 48 hours: open this page with your wallet then, in any browser, and it is returned.</p>
   <p class="note">Your Bitcoin address pays Bitcoin’s fee, a few thousand sats. The quote says how many.</p>
-  <p class="note">It can also take TAC the regular bridge cannot: TAC with a long history, or out of Bitcoin’s shielded pool.</p>
+  <p class="note" id="fx-any" hidden>A provider here also takes TAC the regular bridge cannot: TAC with a long history, or out of Bitcoin’s shielded pool.</p>
 </details>
 <div class="rows" id="fx-list" hidden></div>`;
