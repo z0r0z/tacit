@@ -110,12 +110,12 @@ try {
 
   // a second press while the wallet's prompt is open asks it nothing more, and the chip says it is waiting
   await page.evaluate(() => { window.__cfg.hold = new Promise((r) => { window.__release = r; }); });
-  await page.evaluate(() => document.querySelector('#wallet-chip').click());
-  await page.waitForSelector('dialog.bsheet [data-in="eth"]');
+  await page.click('#wallet-chip');
+  await page.waitForSelector('dialog.bsheet[open] [data-cancel]');
+  ok(/Connect Test Wallet/.test(await page.textContent('dialog.bsheet')), 'a press on Connect asks the one wallet here at once');
   await page.evaluate(() => document.querySelector('#wallet-chip').click());
   await page.waitForTimeout(200);
   ok((await page.$$('dialog.bsheet')).length === 1, 'a second press on Connect while the wallet sheet is open opens nothing more');
-  await page.click('dialog.bsheet [data-in="eth"]:has-text("Test Wallet")');
   await until(page, () => document.querySelector('#wallet-chip').hasAttribute('aria-busy'), null, 5000).catch(() => {});
   ok(await page.$eval('#wallet-chip', (e) => e.hasAttribute('aria-busy') && /Waiting/.test(e.getAttribute('aria-label')) && e.querySelector('#wallet-dot').classList.contains('warn')), 'while the wallet\'s prompt is open the chip says it is waiting (busy, orange dot) and keeps its label');
   ok((await label(page)) === 'Connect', 'and its text does not move the header');

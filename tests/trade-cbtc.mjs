@@ -231,7 +231,6 @@ async function openPage(viewport, { wallet = false, scheme = 'light', hash = '' 
     return r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
   });
   await ctx.route('**/confidential-recovery-btc.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: HIST_STUB }));
-  await ctx.route('**/walletconnect.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const WC_PROJECT_ID = "test"; export function announceWalletConnect() { return { provider: null, disconnect: async () => {} }; } export function wcSheets() { return { onPair() {}, onAsk() {} }; } export function dialogHost() { return () => ({}); }' }));
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource/.test(t)) errors.push(t.slice(0, 200)); } });
@@ -360,8 +359,7 @@ try {
   u = await ux(p);
   ok((u.forgot || 0) >= 1 && /Sign in/.test(await text(p, '#held')), `a wallet that moves to another account locks the key it opened (${u.forgot}; ${(await text(p, '#held')).slice(0, 60)})`);
   await cfg(p, { locksFail: false });
-  await p.click('#signin');
-  await p.click(`${SIGN} [data-in="known"]`);             // the page's account is another one now, so the sheet asks which
+  await p.click('#signin');                                // the wallet opened here before, at one press
   await until(p, () => document.querySelectorAll('#lk-mine table tbody tr').length === 2, null, 30000);
   await p.click('#held-lock').catch(() => {});
   await p.click('#mode-seg [data-mode="use"]');

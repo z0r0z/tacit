@@ -370,7 +370,6 @@ async function openPage(viewport, { wallet = false, reject = false, hash = '', s
     if (u.pathname === '/job') return json(chain.device.fail ? { status: 'failed', error: 'the guest rejects this input' } : { status: 'done', secs: 240, publicValues: '0x' + '20'.padStart(64, '0') + '55'.repeat(96), proof: '0x' + '66'.repeat(48) });
     return r.fulfill({ status: 404, headers: cors, body: '{}' });
   });
-  await ctx.route('**/walletconnect.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const WC_PROJECT_ID = "test"; export function announceWalletConnect() { return { provider: null, disconnect: async () => {} }; } export function wcSheets() { return { onPair() {}, onAsk() {} }; } export function dialogHost() { return () => ({}); }' }));
   const page = await ctx.newPage(), errors = [], blocked = []; await direct(ctx);
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource/.test(t)) errors.push(t.slice(0, 200)); } });
@@ -985,9 +984,9 @@ try {
   await p.click('#mode-seg [data-mode="use"]'); await p.click('#held-re');
   await until(p, () => document.querySelector('#finish'), null, 20000);
   await p.click('#mode-seg [data-mode="get"]');
-  await cfg(p, { pending: [] });
   const finPosts = posts.length, finSends = r.log.sends.length;
   await p.click('#finish');
+  await cfg(p, { pending: [] });                            // (after the press: the page reads its deposits again every few seconds)
   await until(p, () => /They are private now/.test(document.querySelector('#status').textContent), null, 30000);
   u = await ux(p);
   ok(posts.length === finPosts && r.log.sends.length === finSends + 1 && r.log.sends.at(-1).tx.to.toLowerCase() === POOL.toLowerCase() && lastCall(u, 'buildWrap')[3] === 8 && u.calls.filter((c) => c[0] === 'useProver').slice(-2).map((c) => c[1]).join() === 'true,false', 'Finish proves the waiting deposit with your own credit and the wallet sends its settle');
