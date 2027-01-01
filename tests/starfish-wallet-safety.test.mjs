@@ -254,6 +254,7 @@ const simChain = () => {
     exodusConfirmations: 2,
     getBlock: async (tag) => block(tag === 'latest' ? ++tip : parseInt(tag, 16)),
     readAt: async (to, data) => '0x' + word(data.length > 10 ? committedAt : 1),   // commits(c), then frozen()
+    readEach: async (to, data) => Array(3).fill('0x' + word(data.length > 10 ? committedAt : 1)),   // the same, from each of three endpoints
   });
   return { committedAt: BigInt(committedAt) };
 };
@@ -270,7 +271,7 @@ test('the wait for the hour ends only on readings from a settled block that is i
     assert.ok(seen.includes('waiting') && seen.includes('settling'), 'it waited for the hour, then for a settled block past it');
     const stop = new AbortController(); stop.abort();
     await assert.rejects(T.exodusReadsPast({}, onePair, new Map(), { pollMs: 1, signal: stop.signal }, committedAt + 3600n, first), /cancelled/);
-  } finally { T.configure({ getBlock: undefined, readAt: undefined }); }
+  } finally { T.configure({ getBlock: undefined, readAt: undefined, readEach: undefined }); }
 });
 
 test('the emergency exit binds with readings taken after the hour, so a page left open does not fail at the last step', async () => {
@@ -292,5 +293,5 @@ test('the emergency exit binds with readings taken after the hour, so a page lef
     assert.equal(view.getBigUint64(28), committedAt, 'the reading holds the commit time');
     assert.ok(view.getBigUint64(36) >= committedAt + 3600n, 'the reading is of a block past the hour: the wallet refuses a bind built from an earlier one');
     assert.equal(r.revealAt, committedAt + 3600n);
-  } finally { T.configure({ getBlock: undefined, readAt: undefined }); }
+  } finally { T.configure({ getBlock: undefined, readAt: undefined, readEach: undefined }); }
 });
