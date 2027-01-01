@@ -1,7 +1,8 @@
 // The ways into a Tacit wallet (dapp/key-ways.js) and the key saved under a passphrase (dapp/saved-key.js): what each way gives a page, that a wallet opened before
 // opens only the key it opened then, that nothing is opened after a Cancel, and that a saved key survives being kept again under more rounds.
 //
-// Run: node --import ./tests/register-site-loader.mjs tests/key-ways.test.mjs
+// Run: node tests/key-ways.test.mjs
+import './register-site-loader.mjs';
 import assert from 'node:assert/strict';
 
 const store = new Map();

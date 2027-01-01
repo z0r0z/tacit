@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-s/9JKCr4v8tSR7fkX8XkeNAoWId0ZZOZssyZdWIzl2o=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ufUOMh0G5LODFuy+N99huHaxzwiFa7zP9+KPR29t1D8=' 'wasm-unsafe-eval' 'sha256-R4Qs+F3LHP2n0JqdFRRY9kFFbi6k7SHqWrkVDrRpm4U='; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <!-- importmap:begin -->
+<script type="importmap">{"imports":{"/adaptor-btc-lock.js":"/adaptor-btc-lock.js?cb=644ea2bf","/adaptor-signature.js":"/adaptor-signature.js?cb=c6533714","/adaptor-xswap.js":"/adaptor-xswap.js?cb=cf9b9102","/address-view.js":"/address-view.js?cb=58dd4914","/amm-bjj.js":"/amm-bjj.js?cb=c614361e","/amm-sigma.js":"/amm-sigma.js?cb=55891a74","/bip352.js":"/bip352.js?cb=7f604d8c","/bitcoin-taproot-wallet.js":"/bitcoin-taproot-wallet.js?cb=f8cff6b7","/bridge-burn-broadcast.js":"/bridge-burn-broadcast.js?cb=2e4d3589","/bridge-mint-recovery.js":"/bridge-mint-recovery.js?cb=84e3a428","/btc-pool-client.js":"/btc-pool-client.js?cb=bc8472bf","/btc-pool-halo2-prover.js":"/btc-pool-halo2-prover.js?cb=7d62feff","/btc-pool-scan-workers.js":"/btc-pool-scan-workers.js?cb=2281ebe6","/btc-pool-zap.js":"/btc-pool-zap.js?cb=c94fecef","/btc-pool-zk-boundary.js":"/btc-pool-zk-boundary.js?cb=8b5772ac","/btc-pool-zk.js":"/btc-pool-zk.js?cb=5ce0a001","/btc-shielded-pool.js":"/btc-shielded-pool.js?cb=77c3860f","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/burn-deposit-assembler.js":"/burn-deposit-assembler.js?cb=8d22281b","/burn-deposit-bitcoin.js":"/burn-deposit-bitcoin.js?cb=6a848b1f","/burn-deposit-provenance.js":"/burn-deposit-provenance.js?cb=55922fdc","/cbtc-note-recovery.js":"/cbtc-note-recovery.js?cb=c7bf5736","/community-nodes.js":"/community-nodes.js?cb=3ec4040b","/confidential-adaptor.js":"/confidential-adaptor.js?cb=24bade3a","/confidential-airdrop.js":"/confidential-airdrop.js?cb=b00cc45d","/confidential-bridge-mint.js":"/confidential-bridge-mint.js?cb=cde7b4a4","/confidential-bridge-walk.js":"/confidential-bridge-walk.js?cb=131335b2","/confidential-bridge-workers.js":"/confidential-bridge-workers.js?cb=cd3ff35e","/confidential-cdp.js":"/confidential-cdp.js?cb=18e05c3d","/confidential-defi-actions.js":"/confidential-defi-actions.js?cb=331be15e","/confidential-deployments.generated.js":"/confidential-deployments.generated.js?cb=d7851bf0","/confidential-deployments.js":"/confidential-deployments.js?cb=fa423929","/confidential-evm-log.js":"/confidential-evm-log.js?cb=2812171c","/confidential-farm-program.js":"/confidential-farm-program.js?cb=40c600fc","/confidential-farm.js":"/confidential-farm.js?cb=b09571a6","/confidential-indexer.js":"/confidential-indexer.js?cb=a41e0ee9","/confidential-invoice.js":"/confidential-invoice.js?cb=0d6d0b9b","/confidential-lock-scan.js":"/confidential-lock-scan.js?cb=7befbc09","/confidential-lp.js":"/confidential-lp.js?cb=7affe1fd","/confidential-memo-probe.js":"/confidential-memo-probe.js?cb=dca33dbe","/confidential-memo-workers.js":"/confidential-memo-workers.js?cb=9c96fca8","/confidential-memo.js":"/confidential-memo.js?cb=b541f6c4","/confidential-names.js":"/confidential-names.js?cb=5a3ba07b","/confidential-pool.js":"/confidential-pool.js?cb=7691cf5b","/confidential-recovery-btc.js":"/confidential-recovery-btc.js?cb=7dfc76be","/confidential-recovery-guard.js":"/confidential-recovery-guard.js?cb=deaa5e25","/confidential-recovery.js":"/confidential-recovery.js?cb=862c82a9","/confidential-relay.js":"/confidential-relay.js?cb=c4b12443","/confidential-route.js":"/confidential-route.js?cb=aa8e14ad","/confidential-router.js":"/confidential-router.js?cb=4c7bc394","/confidential-secret-store.js":"/confidential-secret-store.js?cb=2c014afc","/confidential-stealth.js":"/confidential-stealth.js?cb=7ce8d0fb","/confidential-swap-coordinator.js":"/confidential-swap-coordinator.js?cb=7e35fd08","/confidential-swap.js":"/confidential-swap.js?cb=70e1d31a","/confidential-transfer.js":"/confidential-transfer.js?cb=f7318e51","/confidential-tree-core.js":"/confidential-tree-core.js?cb=ca87fdb7","/confidential-tree-workers-shared.js":"/confidential-tree-workers-shared.js?cb=aec502f2","/confidential-tree-workers.js":"/confidential-tree-workers.js?cb=9e26818b","/deposit-pause.js":"/deposit-pause.js?cb=dd2e862c","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-account.js":"/evm-account.js?cb=282a0d33","/evm-confidential.js":"/evm-confidential.js?cb=27838566","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/evm-tx.js":"/evm-tx.js?cb=3c688d83","/fastbridge-evm.js":"/fastbridge-evm.js?cb=d59ad786","/help/widget.js":"/help/widget.js?cb=1517449b","/identity-message.js":"/identity-message.js?cb=cbb249c4","/json-rpc.js":"/json-rpc.js?cb=e832415e","/nodes-list.js":"/nodes-list.js?cb=16e824fe","/nodes-pin.js":"/nodes-pin.js?cb=49328e48","/nostr-board.js":"/nostr-board.js?cb=da974721","/point-multiples.js":"/point-multiples.js?cb=5addc65b","/pool-recipient.js":"/pool-recipient.js?cb=a9311fc4","/pool-snapshot.js":"/pool-snapshot.js?cb=8d5c3736","/prf-wallet.js":"/prf-wallet.js?cb=5e0f0414","/private-route.js":"/private-route.js?cb=ea8c5718","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/rpc-body.js":"/rpc-body.js?cb=c03b101c","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/tac-airdrop.js":"/tac-airdrop.js?cb=6a6bb45f","/tacit-address.js":"/tacit-address.js?cb=786af95b","/tacit-chain-lock.js":"/tacit-chain-lock.js?cb=5f361711","/tacit-chain-memo.js":"/tacit-chain-memo.js?cb=a2f0f73b","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/tacit-chain-wallet.js":"/tacit-chain-wallet.js?cb=5d66eaf6","/trade/rpc.js":"/trade/rpc.js?cb=8281ab49","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/vendor/tacit-poseidon.min.js":"/vendor/tacit-poseidon.min.js?cb=b1f540d0","/vendor/tacit-pq.min.js":"/vendor/tacit-pq.min.js?cb=feb038a5","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0","/worker-count.js":"/worker-count.js?cb=b24b43d5","/worker-start.js":"/worker-start.js?cb=2ef068de"}}</script>
 <!-- importmap:end -->
-<script src="/pay/early.js?cb=00000000"></script>
+<script src="/pay/early.js?cb=3ae9d2a3"></script>
 <meta name="color-scheme" content="light dark">
 <title>tacit pay</title>
 <meta name="description" content="Pay BTC, TAC and ETH privately from one key and one tacit1 address. Every payment is made on your device.">
@@ -28,20 +29,30 @@
 <!-- Every module the page loads, one round trip instead of five: build/build.mjs expands these roots to their static imports.; those after the bar are asked for by the module itself, once the first group has arrived. -->
 <!-- preload-roots: /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /evm-wallet.js /trade/sign-in.js /tacit-address.js /bip352.js /address-id.js /address-view.js | /qr.js | /tacit-unified.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=00000000" fetchpriority="high">
-<link rel="modulepreload" href="/prf-wallet.js?cb=00000000">
-<link rel="modulepreload" href="/tacit-chain-root.js?cb=00000000">
-<link rel="modulepreload" href="/tacit-wallet-known.js?cb=00000000">
-<link rel="modulepreload" href="/evm-wallet.js?cb=00000000">
-<link rel="modulepreload" href="/identity-message.js?cb=00000000">
-<link rel="modulepreload" href="/wallet-prompts.js?cb=00000000">
-<link rel="modulepreload" href="/deposit-pause.js?cb=00000000">
-<link rel="modulepreload" href="/walletconnect.js?cb=00000000">
-<link rel="modulepreload" href="/eth-nodes.js?cb=00000000">
-<link rel="modulepreload" href="/tacit-address.js?cb=00000000">
-<link rel="modulepreload" href="/bip352.js?cb=00000000">
-<link rel="modulepreload" href="/address-id.js?cb=00000000">
-<link rel="modulepreload" href="/address-view.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=97254d69" fetchpriority="high">
+<link rel="modulepreload" href="/prf-wallet.js?cb=5e0f0414">
+<link rel="modulepreload" href="/tacit-chain-root.js?cb=0a891bbb">
+<link rel="modulepreload" href="/tacit-wallet-known.js?cb=f22c71e3">
+<link rel="modulepreload" href="/evm-wallet.js?cb=ea13b67f">
+<link rel="modulepreload" href="/identity-message.js?cb=cbb249c4">
+<link rel="modulepreload" href="/wallet-prompts.js?cb=8e3022e0">
+<link rel="modulepreload" href="/deposit-pause.js?cb=dd2e862c">
+<link rel="modulepreload" href="/trade/sign-in.js?cb=ab614e29">
+<link rel="modulepreload" href="/sign-in.js?cb=2ba18af0">
+<link rel="modulepreload" href="/walletconnect.js?cb=dc58f42a">
+<link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
+<link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/sign-wait.js?cb=1a24f63c">
+<link rel="modulepreload" href="/btc-login.js?cb=42f90f98">
+<link rel="modulepreload" href="/saved-key.js?cb=7e76c30c">
+<link rel="modulepreload" href="/trade/sheet.js?cb=222af970">
+<link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
+<link rel="modulepreload" href="/key-ways.js?cb=5651480a">
+<link rel="modulepreload" href="/tacit-address.js?cb=786af95b">
+<link rel="modulepreload" href="/bip352.js?cb=7f604d8c">
+<link rel="modulepreload" href="/address-id.js?cb=01f14d36">
+<link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -795,9 +806,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=00000000"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
-<script type="module" src="/chrome.js?cb=00000000"></script>
+<script src="/side-early.js?cb=3ee301a1"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
+<script type="module" src="/chrome.js?cb=f7c0411a"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -940,22 +951,22 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module">
-import { addrView } from '/address-view.js?cb=00000000';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=00000000';
+import { addrView } from '/address-view.js?cb=58dd4914';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=72e0208a';
 import { esploraGet } from '/esplora-route.js';
 if (window.payLeaving) await new Promise(() => {});       // on its way to /pay/eth/ (early.js)
 const [{ secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes }, { prfBytesToScalar }, { knownWallets },
   { makeEvmWallet, declinedWords }, { wcKept }, { signInSheet, connectEvmSheet, pickWalletSheet, pageKey, offerApps }, { copySecret, COPIED }, { btcWallets, payWithBtc }, { makeTacitAddress }, { bip352TaggedHash }, { addressId }] = await Promise.all([
-  import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/tacit-wallet-known.js?cb=00000000'),
-  import('/evm-wallet.js?cb=00000000'), import('/walletconnect.js?cb=00000000'), import('/trade/sign-in.js?cb=00000000'), import('/sign-in.js?cb=00000000'), import('/btc-login.js?cb=00000000'),
-  import('/tacit-address.js'), import('/bip352.js'), import('/address-id.js?cb=00000000')]);
+  import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/tacit-wallet-known.js?cb=f22c71e3'),
+  import('/evm-wallet.js?cb=ea13b67f'), import('/walletconnect.js?cb=dc58f42a'), import('/trade/sign-in.js?cb=ab614e29'), import('/sign-in.js?cb=2ba18af0'), import('/btc-login.js?cb=42f90f98'),
+  import('/tacit-address.js'), import('/bip352.js'), import('/address-id.js?cb=01f14d36')]);
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/qr.js?cb=00000000"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/qr.js?cb=7ca24213"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/tacit-unified.js?cb=00000000","/btc-shielded-pool.js?cb=00000000","/vendor/tacit-poseidon.min.js?cb=00000000","/btc-pool-zk.js?cb=00000000","/amm-bjj.js?cb=00000000","/btc-pool-zk-boundary.js?cb=00000000","/amm-sigma.js?cb=00000000","/bulletproofs.js?cb=00000000","/bulletproofs-plus.js?cb=00000000"];
+const WARM_MODULES = ["/tacit-unified.js?cb=c1d7f532","/btc-shielded-pool.js?cb=77c3860f","/vendor/tacit-poseidon.min.js?cb=b1f540d0","/btc-pool-zk.js?cb=5ce0a001","/amm-bjj.js?cb=c614361e","/btc-pool-zk-boundary.js?cb=8b5772ac","/amm-sigma.js?cb=55891a74","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c"];
 // preload-intent:end
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1137,7 +1148,7 @@ async function esplora(path) {
   throw new Error(`Bitcoin explorers are unreachable (${last?.message || 'network'})`);
 }
 const btcTx = (txid) => (txid ? html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>` : '');
-const getQr = lazy(() => import('/qr.js?cb=00000000'));
+const getQr = lazy(() => import('/qr.js?cb=7ca24213'));
 async function drawQr(box, text, label, max = 264) {
   const w = Math.min(box?.clientWidth || 0, max), id = `${text}|${w}|${label}`;
   if (!w || !text || box._qr === id) return;
@@ -1162,7 +1173,7 @@ const knownWallet = () => knownWallets(PAY_ID).primary;
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a private key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=00000000';
+const TACIT_URL = '/tacit.js?cb=adcd56c7';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1219,7 +1230,7 @@ function dropTacitKey() {
 }
 
 let UNI = null, LANE = null;
-const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import('/tacit-unified.js?cb=00000000'), import('/tacit-chain-lane.js?cb=00000000').catch(() => null)]); LANE = l; return (UNI = u); });
+const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c1d7f532'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]); LANE = l; return (UNI = u); });
 // The address names the key's chain lane as well (as on /tac/), so a payer on the Tacit chain finds the key and every page shows the one address
 const addressFor = (privHex) => { try { if (UNI) { let lane; try { lane = LANE?.chainLane(privHex); } catch {} return UNI.unifiedAddress(privHex, lane).address; } } catch {} return tacitAddress(privHex); };
 const rememberKey = (key) => { const { priv, tacit, ...pub } = key; writeJson(PAY_ID, key.mode === 'key' ? null : { ...pub, ...(tacit ? { tacit } : {}) }); };
@@ -1426,7 +1437,7 @@ const btcRoute = memoRoute(async (raw) => {
   throw new Error('Enter a tacit1…, sp1… or bc1… address, or a name.');
 });
 const getUx = lazy(async () => {
-  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=00000000'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=af484176'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
 });
@@ -1873,7 +1884,7 @@ const TAC_ROUTE = 'tacit-pay-tac-route-v1';
 const TAC = { pub: null, at: 0, loading: null, err: null, pool: null, top2: 0n, settling: 0n, leaving: 0n, paying: 0n, notes: null, vals: [], pw: null, early: null, fee: null, relay: false, carrierVb: null, share: null, route: readJson(TAC_ROUTE) === 'self' ? 'self' : 'relay' };
 const poolWallet = () => (TAC.pw && TAC.pub === S.key?.pubHex ? TAC.pw : TAC.early?.pub === S.key?.pubHex ? TAC.early.pw : null);
 const SP_HINTS = 'https://tacit-btc-pool-relay-mainnet.onrender.com', HINT_AT = 'tacit-sp-hints-v1:';
-const getHints = lazy(() => import('/sp-hints.js?cb=00000000'));
+const getHints = lazy(() => import('/sp-hints.js?cb=956f3dbb'));
 const HINT_OUT = 'tacit-sp-hints-out-v1', HINT_KEEP = 86400e3;
 async function hintTo(sp, txid) {
   let scanPub = null;
@@ -1961,7 +1972,7 @@ async function hintsLook(t, pub, r) {
   hintsKeep(pub, r);
 }
 const hintsKeep = (pub, r) => { if (S.key?.pubHex === pub) writeJson(r.k, { after: r.after, retry: r.keep.filter((x) => !x.done) }); };
-const getSecret = lazy(() => import('/sats/secret.js?cb=00000000'));
+const getSecret = lazy(() => import('/sats/secret.js?cb=0be20b7a'));
 function loadTac(force = false) {
   if (!S.key) return Promise.resolve();
   if (TAC.loading) return force ? (TAC.next ||= TAC.loading.finally(() => { TAC.next = null; }).then(() => loadTac(true))) : TAC.loading;

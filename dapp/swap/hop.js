@@ -103,7 +103,7 @@ export function makeHops(env) {
     if (!root && sign) {
       const pick = (list) => {
         const own = h.evm.available?.().find((x) => x.provider === env.provider())?.info?.uuid;
-        return own && list.some((x) => x.uuid === own) ? own : import('/trade/sign-in.js?cb=7a308a93').then((m) => m.pickWalletSheet(list));
+        return own && list.some((x) => x.uuid === own) ? own : import('/trade/sign-in.js?cb=ab614e29').then((m) => m.pickWalletSheet(list));
       };
       root = await h.evm.deriveV2Root({ pick, expect: who });
       keep(who, root);

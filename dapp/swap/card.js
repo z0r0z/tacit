@@ -1,33 +1,33 @@
-import { mountMobilePicker } from '/sheet.js?cb=00000000';
+import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
-import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=00000000';
-import { UserStopped } from '/trade/wallet.js?cb=00000000';
+import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=59ea4223';
+import { UserStopped } from '/trade/wallet.js?cb=070be36f';
 import { declinedWords } from '/wallet-prompts.js';
 import * as WP from '/wallet-prompts.js';
-import { rpc as rpcRaw, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=00000000';
+import { rpc as rpcRaw, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth, hedgeDelay } from '/trade/rpc.js';
-import * as R from '/swap/route.js?cb=00000000';
-import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=00000000';
-import * as A from '/swap/aggregate.js?cb=00000000';
-import * as SV from '/swap/solvers.js?cb=00000000';
-import { linkName, linkSides } from '/swap/link.js?cb=00000000';
-import { routeLine } from '/swap/route-name.js?cb=00000000';
-import { calmText } from '/relay-outcome.js?cb=00000000';
-import * as GR from '/gas-relay.js?cb=00000000';
+import * as R from '/swap/route.js?cb=34f9fb59';
+import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=b2233769';
+import * as A from '/swap/aggregate.js?cb=51f537d2';
+import * as SV from '/swap/solvers.js?cb=402d2784';
+import { linkName, linkSides } from '/swap/link.js?cb=00bf0557';
+import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
+import { calmText } from '/relay-outcome.js?cb=ad7c898d';
+import * as GR from '/gas-relay.js?cb=0dc734de';
 import { checkSnwapCall, SNWAP_EXECUTORS, SAFE_EXECUTOR } from '/zrouter-guard.js';
-import { rewardPop } from '/reward-pop.js?cb=00000000';
-import { makePointsNote } from '/points-note.js?cb=00000000';
-import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=00000000';
-import { SERVED } from '/evm-pool-tokens.js?cb=00000000';
-import { netPicker } from '/net-pick.js?cb=00000000';
-import { addrView, addrFlat } from '/address-view.js?cb=00000000';
+import { rewardPop } from '/reward-pop.js?cb=6b58b3f5';
+import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
+import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
+import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
+import { netPicker } from '/net-pick.js?cb=9229f173';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
-  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
@@ -137,7 +137,7 @@ function inOrder(rows) {
   return rows;
 }
 let TR = null;
-const trialsLoad = () => (TR ||= import('/swap/tried.js?cb=00000000').then((m) => m.makeTrials({ ethCall, batch: async (calls, o) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls), 'latest', o), calls.length), keccak: keccak_256, spender: R.ZROUTER })).catch((e) => { TR = null; throw e; }));
+const trialsLoad = () => (TR ||= import('/swap/tried.js?cb=7b2f3c95').then((m) => m.makeTrials({ ethCall, batch: async (calls, o) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls), 'latest', o), calls.length), keccak: keccak_256, spender: R.ZROUTER })).catch((e) => { TR = null; throw e; }));
 // An aggregator's figure, taken to what its routes for this pair paid when one was last run (for an amount like this one).
 function honest(r, sq) {
   const t = r.sv && TRIED.get(pairOf(r.sv.id, sq.tokenIn, sq.tokenOut)), near = (n) => sq.amountIn <= t.wei * n && t.wei <= sq.amountIn * n, age = t ? Date.now() - t.at : 0;
@@ -282,7 +282,7 @@ async function checkAmmRoute() {
   fit('pay'); paint();
   if ((S.q || HOP.on) && `${S.pay}>${S.get}:${kindOf(S.pay, S.get)}` !== was) requote(true);
 }
-const listFiles = () => Promise.all([import('/swap/tokens.js?cb=00000000'), import('/swap/uni-tokens.js?cb=00000000'), import('/swap/extra-tokens.js?cb=00000000')]);
+const listFiles = () => Promise.all([import('/swap/tokens.js?cb=73f33d2c'), import('/swap/uni-tokens.js?cb=866feaad'), import('/swap/extra-tokens.js?cb=733edd29')]);
 function loadList() {
   if (TL.at) return Promise.resolve();
   return (TL.p ||= (async () => {
@@ -348,7 +348,7 @@ const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
 // Each of the three readers is answered from nodes of its own (`voice`), and two have to agree. A route that is down fails the lookup, which is made afresh when asked again:
 // the name is never given to a node in the open (`sensitive`).
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=00000000'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=00000000')]).then(([n, d, p]) => {
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=ea8c5718')]).then(([n, d, p]) => {
   const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
   return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
 }).catch((e) => { namesP = null; throw e; }));
@@ -921,7 +921,7 @@ const PK = new Proxy({ teth: 'eth', [lc(R.TAC)]: 'tac', [lc(R.CUSD)]: 'cusd', [l
 const POOL_TK = new Proxy({ eth: 'cETH', tac: 'cTAC', cbtc: 'cBTC', cusd: 'cUSD' }, { get: (o, k) => (k in o ? o[k] : ownPool(k)?.ticker) });
 let uxP = null;
 const getUx = () => (H.getUx ? H.getUx() : uxP ||= (async () => {
-  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=00000000'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
+  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=af484176'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp: d.secp, keccak256: d.keccak_256, sha256: d.sha256, network: 'mainnet' });
 })().catch((e) => { uxP = null; throw e; }));
@@ -932,7 +932,7 @@ const tipFor = (units) => {
   const k = String(units), c = TIPS.get(k);
   if (c && Date.now() - c.at < 30e3) return c.p;
   for (const [x, v] of TIPS) if (Date.now() - v.at >= 30e3) TIPS.delete(x);
-  const p = import('/teth/read.js?cb=00000000').then((m) => m.wrapQuote(units * E10)).then((x) => x.tip, () => { if (TIPS.get(k)?.p === p) TIPS.delete(k); return null; });
+  const p = import('/teth/read.js?cb=4a125d50').then((m) => m.wrapQuote(units * E10)).then((x) => x.tip, () => { if (TIPS.get(k)?.p === p) TIPS.delete(k); return null; });
   TIPS.set(k, { p, at: Date.now() });
   return p;
 };
@@ -1900,7 +1900,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=00000000').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=935a22bf').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 // New private swaps go through Starfish (swap/hop.js). The older way, through the V1 pool, takes no new ones; a swap already started through it keeps
 // its row and its buttons. (A test of that older flow sets globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on' before the card is mounted.)
@@ -1923,7 +1923,7 @@ function hopTo(on = HOP.on) {
   if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
 }
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=00000000').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=d081689d').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -2767,7 +2767,7 @@ async function exitGo() {
 }
 
 let PVP = null, PV = null;
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=00000000').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=aa58182b').then((m) => {
   PV = m.makePrivate({ getUx, account: pageWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -3593,7 +3593,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (!W.account || !W.prov ? null : W.prov.isWalletConnect ? { wc: true, address: W.account } : { uuid: W.uuid, address: W.account });
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=00000000').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=db228ee7').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3627,7 +3627,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=00000000'), import('/btc/add-eth.js?cb=00000000'), import('/btc/payout.js?cb=00000000')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=40c2b188'), import('/btc/add-eth.js?cb=7fc5d7c9'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3664,7 +3664,7 @@ function probeAtomic() {
     try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }
-  ATOM.probing = import('/swap/atomic-probe.js?cb=00000000').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
+  ATOM.probing = import('/swap/atomic-probe.js?cb=7dc40016').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
 }
 function arrows(box, attr) {
   box.addEventListener('keydown', (e) => {

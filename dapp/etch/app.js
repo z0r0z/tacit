@@ -7,7 +7,7 @@ import { day } from '/trade/fmt.js?cb=5c0001b1';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=59b7a437';
 
-const BTC_MODULE = '/trade/btc.js?cb=15b82f98', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=070be36f', SIGN_MODULE = '/trade/sign-in.js?cb=7a308a93', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
+const BTC_MODULE = '/trade/btc.js?cb=fe493f42', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=070be36f', SIGN_MODULE = '/trade/sign-in.js?cb=ab614e29', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
 const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.

@@ -1,7 +1,8 @@
 // A key put on the clipboard (dapp/sign-in.js copySecret) is taken off it after a minute, or as soon after that as the browser lets the page do it, and something
 // copied here since is left alone.
 //
-// Run: node --import ./tests/register-site-loader.mjs tests/copy-secret.test.mjs
+// Run: node tests/copy-secret.test.mjs
+import './register-site-loader.mjs';
 import assert from 'node:assert/strict';
 
 const heard = () => { const on = new Map(); return {

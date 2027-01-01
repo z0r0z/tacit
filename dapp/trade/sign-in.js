@@ -1,9 +1,9 @@
 // The sign-in of every page beside the front page, and its connect: the shared view (sign-in.js) in a sheet of its own.
-import { mountSignIn, pickWallet } from '/sign-in.js?cb=bae59c34';
+import { mountSignIn, pickWallet } from '/sign-in.js?cb=2ba18af0';
 import { announceWalletConnect, wcOffered, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { overlay } from '/trade/sheet.js?cb=222af970';
-import { makeKeyWays, publicPart } from '/key-ways.js?cb=084adf00';
-import { knownWallets } from '/tacit-wallet-known.js?cb=498aaae3';
+import { makeKeyWays, publicPart } from '/key-ways.js?cb=5651480a';
+import { knownWallets } from '/tacit-wallet-known.js?cb=f22c71e3';
 import { bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
 export class Cancelled extends Error { constructor(m = 'Cancelled.') { super(m); this.unlockCancelled = true; } }

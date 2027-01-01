@@ -7,7 +7,7 @@ import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 export { UserStopped };
 
 const soon = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
-const sheetCode = () => import('/trade/sign-in.js?cb=7a308a93');
+const sheetCode = () => import('/trade/sign-in.js?cb=ab614e29');
 
 export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, rows = () => '', wire = () => {}, leave = () => {}, busy = () => false, say = () => {}, onChange = () => {}, restore = true, rewards = true, idle = 'Connect' }) {
   const sheets = wcSheets((title, onClose) => overlay({ title, slim: true, onClose }), { qrFirst: true });

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-7sAErJVt++MVHnG5s8MZh6k07G1dnTeUjuA7PIuWAIU='; worker-src 'self' blob:; connect-src https://api.tacit.finance 'self' https://1.rpc.thirdweb.com https://base-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base.drpc.org https://eth-mainnet.nodereal.io https://eth-mainnet.public.blastapi.io https://eth.drpc.org https://ethereum-json-rpc.stakely.io https://mainnet.base.org https://robinhood-rpc.publicnode.com https://robinhood.drpc.org https://rpc.mainnet.chain.robinhood.com https://rpc.mevblocker.io https://tacit-node-gw.onrender.com https://verify.walletconnect.com https://verify.walletconnect.org http://127.0.0.1:* http://localhost:* wss://relay.walletconnect.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-CZkOFCNq1X0aCvis+lvzBzrcqhw47uM+OTKtzlAf0bM='; worker-src 'self' blob:; connect-src https://api.tacit.finance 'self' https://1.rpc.thirdweb.com https://base-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base.drpc.org https://eth-mainnet.nodereal.io https://eth-mainnet.public.blastapi.io https://eth.drpc.org https://ethereum-json-rpc.stakely.io https://mainnet.base.org https://robinhood-rpc.publicnode.com https://robinhood.drpc.org https://rpc.mainnet.chain.robinhood.com https://rpc.mevblocker.io https://tacit-node-gw.onrender.com https://verify.walletconnect.com https://verify.walletconnect.org http://127.0.0.1:* http://localhost:* wss://relay.walletconnect.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <!-- importmap:begin -->
-<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=00000000","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/community-nodes.js":"/community-nodes.js?cb=00000000","/deposit-pause.js":"/deposit-pause.js?cb=00000000","/eth-nodes.js":"/eth-nodes.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/nodes-list.js":"/nodes-list.js?cb=00000000","/nodes-pin.js":"/nodes-pin.js?cb=00000000","/rpc-body.js":"/rpc-body.js?cb=00000000","/rpc-pace.js":"/rpc-pace.js?cb=00000000","/tac-airdrop.js":"/tac-airdrop.js?cb=00000000","/trade/rpc.js":"/trade/rpc.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/wallet-prompts.js":"/wallet-prompts.js?cb=00000000","/zrouter-guard.js":"/zrouter-guard.js?cb=00000000"}}</script>
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/community-nodes.js":"/community-nodes.js?cb=3ec4040b","/deposit-pause.js":"/deposit-pause.js?cb=dd2e862c","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/help/widget.js":"/help/widget.js?cb=1517449b","/identity-message.js":"/identity-message.js?cb=cbb249c4","/nodes-list.js":"/nodes-list.js?cb=16e824fe","/nodes-pin.js":"/nodes-pin.js?cb=49328e48","/nostr-board.js":"/nostr-board.js?cb=da974721","/prf-wallet.js":"/prf-wallet.js?cb=5e0f0414","/private-route.js":"/private-route.js?cb=ea8c5718","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/rpc-body.js":"/rpc-body.js?cb=c03b101c","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/tac-airdrop.js":"/tac-airdrop.js?cb=6a6bb45f","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/trade/rpc.js":"/trade/rpc.js?cb=8281ab49","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0","/zrouter-guard.js":"/zrouter-guard.js?cb=5594f054"}}</script>
 <!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
@@ -26,24 +26,24 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /face/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/face/app.js?cb=00000000">
-<link rel="modulepreload" href="/trade/connect.js?cb=00000000">
-<link rel="modulepreload" href="/walletconnect.js?cb=00000000">
-<link rel="modulepreload" href="/eth-nodes.js?cb=00000000">
-<link rel="modulepreload" href="/wallet-prompts.js?cb=00000000">
-<link rel="modulepreload" href="/deposit-pause.js?cb=00000000">
-<link rel="modulepreload" href="/trade/wallet.js?cb=00000000">
-<link rel="modulepreload" href="/trade/sheet.js?cb=00000000">
-<link rel="modulepreload" href="/sheet.js?cb=00000000">
-<link rel="modulepreload" href="/trade/util.js?cb=00000000">
-<link rel="modulepreload" href="/trade/rpc.js?cb=00000000">
-<link rel="modulepreload" href="/rpc-body.js?cb=00000000">
-<link rel="modulepreload" href="/rpc-pace.js?cb=00000000">
-<link rel="modulepreload" href="/community-nodes.js?cb=00000000">
-<link rel="modulepreload" href="/nodes-pin.js?cb=00000000">
-<link rel="modulepreload" href="/trade/fmt.js?cb=00000000">
-<link rel="modulepreload" href="/face/config.js?cb=00000000">
-<link rel="modulepreload" href="/face/pixel.js?cb=00000000">
+<link rel="modulepreload" href="/face/app.js?cb=1db98892">
+<link rel="modulepreload" href="/trade/connect.js?cb=f3a9094f">
+<link rel="modulepreload" href="/walletconnect.js?cb=dc58f42a">
+<link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
+<link rel="modulepreload" href="/wallet-prompts.js?cb=8e3022e0">
+<link rel="modulepreload" href="/deposit-pause.js?cb=dd2e862c">
+<link rel="modulepreload" href="/trade/wallet.js?cb=070be36f">
+<link rel="modulepreload" href="/trade/sheet.js?cb=222af970">
+<link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
+<link rel="modulepreload" href="/trade/util.js?cb=d4b2bf29">
+<link rel="modulepreload" href="/trade/rpc.js?cb=8281ab49">
+<link rel="modulepreload" href="/rpc-body.js?cb=c03b101c">
+<link rel="modulepreload" href="/rpc-pace.js?cb=6394c88d">
+<link rel="modulepreload" href="/community-nodes.js?cb=3ec4040b">
+<link rel="modulepreload" href="/nodes-pin.js?cb=49328e48">
+<link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
+<link rel="modulepreload" href="/face/config.js?cb=aa6672a5">
+<link rel="modulepreload" href="/face/pixel.js?cb=2a763b38">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -574,9 +574,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=00000000"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
-<script type="module" src="/chrome.js?cb=00000000"></script>
+<script src="/side-early.js?cb=3ee301a1"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
+<script type="module" src="/chrome.js?cb=f7c0411a"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -684,6 +684,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/face/app.js?cb=00000000"></script>
+<script type="module" src="/face/app.js?cb=1db98892"></script>
 </body>
 </html>

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Hfl12PU6MQ8ZGfZfkXg5vQlXqglDOsJ6Or18prXnKZc='; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-rDl1sninJZkYLnZDTyEF7mUobGXKrlYuFAOB3jd/5QY='; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
 <!-- importmap:begin -->
-<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=00000000","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/community-nodes.js":"/community-nodes.js?cb=00000000","/deposit-pause.js":"/deposit-pause.js?cb=00000000","/eth-nodes.js":"/eth-nodes.js?cb=00000000","/evm-pool-relays.js":"/evm-pool-relays.js?cb=00000000","/identity-message.js":"/identity-message.js?cb=00000000","/nodes-list.js":"/nodes-list.js?cb=00000000","/nodes-pin.js":"/nodes-pin.js?cb=00000000","/nostr-board.js":"/nostr-board.js?cb=00000000","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=00000000","/rpc-body.js":"/rpc-body.js?cb=00000000","/rpc-pace.js":"/rpc-pace.js?cb=00000000","/starfish/wallet/tacit_wallet_v2.js":"/starfish/wallet/tacit_wallet_v2.js?cb=00000000","/trade/batch.js":"/trade/batch.js?cb=00000000","/trade/rpc.js":"/trade/rpc.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/wallet-prompts.js":"/wallet-prompts.js?cb=00000000"}}</script>
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/deposit-pause.js":"/deposit-pause.js?cb=dd2e862c","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/identity-message.js":"/identity-message.js?cb=cbb249c4","/nostr-board.js":"/nostr-board.js?cb=da974721","/prf-wallet.js":"/prf-wallet.js?cb=5e0f0414","/private-route.js":"/private-route.js?cb=ea8c5718","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/starfish/wallet/tacit_wallet_v2.js":"/starfish/wallet/tacit_wallet_v2.js?cb=dcb523a2","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/trade/batch.js":"/trade/batch.js?cb=b5583320","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0"}}</script>
 <!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
@@ -476,22 +476,22 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/tracker-config.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/tracker-core.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/tracker-store.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/card.js?cb=00000000">
-<link rel="modulepreload" href="/private-route.js?cb=00000000">
-<link rel="modulepreload" href="/evm-pool-relays.js?cb=00000000">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=00000000">
-<link rel="modulepreload" href="/trade/batch.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/wallet/config.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/wallet/code-note.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=00000000">
-<link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=00000000">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=f541689b">
+<link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
+<link rel="modulepreload" href="/starfish/tracker-core.js?cb=aae28498">
+<link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
+<link rel="modulepreload" href="/starfish/card.js?cb=e3f6669b">
+<link rel="modulepreload" href="/private-route.js?cb=ea8c5718">
+<link rel="modulepreload" href="/evm-pool-relays.js?cb=8f2af592">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
+<link rel="modulepreload" href="/trade/batch.js?cb=b5583320">
+<link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
+<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=e111c505">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=4a94ffc5">
+<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=b75e7d3b">
+<link rel="modulepreload" href="/starfish/wallet/code-note.js?cb=30b6a216">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=fd05a66b">
+<link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
 <body>
@@ -601,7 +601,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </div>
 </section>
 <!-- (the tracker's own sheet, here and not in the head: everything above is drawn without waiting for it) -->
-<link rel="stylesheet" href="/starfish/tracker.css?cb=00000000">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=73be1224">
 <nav class="sf-which" aria-label="Starfish deployment"><a id="sf-beta" href="/starfish/#sf-tracker" aria-current="page">Beta</a><a id="sf-alpha" href="/starfish/?alpha#sf-tracker">Alpha</a><a href="/starfish/wallet/?net=alpha" id="sf-alpha-exit" hidden>Old version (alpha)</a></nav>
 <section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
   <div class="sft-head">
@@ -682,8 +682,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Old version (alpha)</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/glyphs.js?cb=00000000" async></script>
-<script type="module" src="/starfish/tracker.js?cb=00000000"></script>
-<script type="module" src="/starfish/card.js?cb=00000000"></script>
+<script type="module" src="/starfish/glyphs.js?cb=fd05a66b" async></script>
+<script type="module" src="/starfish/tracker.js?cb=f541689b"></script>
+<script type="module" src="/starfish/card.js?cb=e3f6669b"></script>
 </body>
 </html>

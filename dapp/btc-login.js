@@ -262,7 +262,7 @@ export function btcPayer(btc = null) {
 // asks nothing either (trade/ext-notes.js).
 async function plainCoins(from) {
   let r;
-  try { r = await (await import('/trade/ext-notes.js?cb=94ecc6ff')).notesAt(from); } catch (cause) {
+  try { r = await (await import('/trade/ext-notes.js?cb=70f78019')).notesAt(from); } catch (cause) {
     throw say('The coins of your Bitcoin wallet could not be checked for TAC just now, so nothing was sent. Try again in a moment.', { scanFailed: true, cause });
   }
   if (r.carriers.length) throw say('Your Bitcoin wallet holds TAC on some of its coins. Sending from it now could spend them as plain sats and lose the TAC, so nothing was sent.', { carriers: r.carriers.length, from });

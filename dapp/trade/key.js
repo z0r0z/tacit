@@ -2,11 +2,11 @@
 // how it was opened, which every page that opens a Tacit key reads (tacit-wallet-known.js), so a visitor is offered the wallet they already use.
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
-import { knownWallets } from '/tacit-wallet-known.js?cb=498aaae3';
+import { knownWallets } from '/tacit-wallet-known.js?cb=f22c71e3';
 import { makeEvmWallet } from '/evm-wallet.js?cb=ea13b67f';
-import { makeKeyWays, publicPart } from '/key-ways.js?cb=084adf00';
+import { makeKeyWays, publicPart } from '/key-ways.js?cb=5651480a';
 import { wcKept } from '/walletconnect.js?cb=dc58f42a';
-import { signInSheet, pickWalletSheet, offerApps, Cancelled } from '/trade/sign-in.js?cb=7a308a93';
+import { signInSheet, pickWalletSheet, offerApps, Cancelled } from '/trade/sign-in.js?cb=ab614e29';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=72e0208a';
 
 const RECORD = 'tacit-trade-id-v1';                                           // how the market pages last opened a key: public data only

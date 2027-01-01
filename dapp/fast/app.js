@@ -1,4 +1,4 @@
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=3dc8a7ad';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=f53fd6cf';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
