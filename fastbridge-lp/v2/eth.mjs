@@ -6,6 +6,8 @@ import { gasAddress, broadcastRaw, TIP_WEI } from '../../dapp/pool-v2/escrow.js'
 import { secp, keccak_256, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
 
 const REPLACE_AFTER_SECS = 90;
+/** The tip a send starts with. One still waiting after REPLACE_AFTER_SECS goes again at TIP_WEI or more. */
+export const FIRST_TIP_WEI = TIP_WEI / 10n;
 
 export function makeEthAccount({ rpc, rpcs = [rpc], priv, chainId, store, maxFeeCapWei = 200_000_000_000n, now = () => Math.floor(Date.now() / 1000), log = () => {} }) {
   const address = gasAddress(priv);
@@ -15,7 +17,7 @@ export function makeEthAccount({ rpc, rpcs = [rpc], priv, chainId, store, maxFee
 
   async function fees(prior) {
     const base = BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).baseFeePerGas ?? 0);
-    let tip = TIP_WEI, maxFee = 2n * base + TIP_WEI;
+    let tip = prior ? TIP_WEI : FIRST_TIP_WEI, maxFee = 2n * base + tip;
     if (prior) {
       const t = (BigInt(prior.tip) * 1125n) / 1000n + 1n, m = (BigInt(prior.maxFee) * 1125n) / 1000n + 1n;
       if (t > tip) tip = t;

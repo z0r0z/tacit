@@ -15,6 +15,7 @@ import * as M from '../../dapp/musig2.js';
 import { txFromJson } from '../../dapp/adaptor-btc-tx.js';
 import { escrowLockExit, btcLockReasons, claimSignReasons, pointTerms, MIN_CSV } from '../../dapp/pool-v2/exits.js';
 import { STATE, NO_MEMO, ESCROW_GAS, readLocks, stateOf, lockIdOf, claimedSecret, claimCall, refundCall, settleCall, gasWeiFor, termsToJson, termsFromJson } from '../../dapp/pool-v2/escrow.js';
+import { FIRST_TIP_WEI } from './eth.mjs';
 import { confsForSats } from '../../dapp/pool-v2/swap.js';
 import { ASSET, ETH_UNIT, R } from '../../dapp/pool-v2/model.js';
 
@@ -80,7 +81,7 @@ export function makeSwapProvider(cfg) {
     const quoteId = hex(crypto.getRandomValues(new Uint8Array(16)));
     const base = await baseFee(), feeRate = await btc.feeRate();
     const q = { id: quoteId, quoteId, dir, chainId: String(chainId), escrow, at: now(), expiresAt: now() + P.quoteSecs, csvBlocks: dir === 'e2b' ? P.e2bCsvBlocks : P.csvBlocks };
-    const ethCostUnits = (gas) => (BigInt(gas) * (2n * base + 1_000_000_000n)) / ETH_UNIT;
+    const ethCostUnits = (gas) => (BigInt(gas) * (2n * base + FIRST_TIP_WEI)) / ETH_UNIT;
     if (dir === 'b2e') {
       const s = BigInt(sats ?? no('say how many sats'));
       // our costs: the ETH lock, the gas we put at the claim key, and the Bitcoin transaction that takes their sats

@@ -4,6 +4,7 @@
 //   FB2_LP_KEY=<64 hex>    the provider's key. Env only. Its pool wallet, Ethereum account and Bitcoin wallet all come from it;
 //                          it is not the v1 provider's key (server.mjs beside this), and must not be shared with anything.
 //   FB2_LP_PROXY_SECRET    the relay API's SWAP_LP_PROXY_SECRET: set, only requests carrying it are served
+//   FB2_LP_ETH_RPCS        Ethereum nodes, comma separated, in place of the config's ethRpcs (an address that carries a key stays out of the file)
 //   FB2_LP_CONFIG=<path>   the config file (default fastbridge-lp/v2/config.json; config.example.json beside this)
 //   node fastbridge-lp/v2/server.mjs          (Node 22, from the repository root)
 //
@@ -98,6 +99,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   delete process.env.FB2_LP_KEY;
   if (!/^[0-9a-f]{64}$/i.test(keyHex)) { console.error('FB2_LP_KEY must be 64 hex characters (set it in the environment)'); process.exit(1); }
   const C = JSON.parse(readFileSync(resolve(process.env.FB2_LP_CONFIG || 'fastbridge-lp/v2/config.json'), 'utf8'));
+  const nodes = String(process.env.FB2_LP_ETH_RPCS || '').split(',').map((u) => u.trim()).filter(Boolean);
+  if (nodes.length) C.ethRpcs = nodes;
+  if (process.env.PORT) C.port = Number(process.env.PORT);
   const p = await startProvider({ key: Uint8Array.from(Buffer.from(keyHex, 'hex')), config: C });
   log({ level: 'info', msg: 'fund it', ethAddress: p.eth.address, bitcoinAddress: p.btc.address, poolAddressLong: p.wallet.address });
 }
