@@ -9,7 +9,7 @@ import { rpc, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ag
 import { nodeHealth, hedgeDelay } from '/trade/rpc.js';
 import * as R from '/swap/route.js?cb=34f9fb59';
 import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=b2233769';
-import * as A from '/swap/aggregate.js?cb=e8ac4b69';
+import * as A from '/swap/aggregate.js?cb=51f537d2';
 import * as SV from '/swap/solvers.js?cb=402d2784';
 import { linkName, linkSides } from '/swap/link.js?cb=00bf0557';
 import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
@@ -42,8 +42,9 @@ const addrWord = (a) => strip(a).toLowerCase().padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
 
 const NODES = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1.rpc.thirdweb.com', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
-// (zQuoter's whole-market scan: our own node refuses it and the keyed public one is over its quota, so the two that run it natively at any gas)
-const SCAN_NODES = ['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'];
+// (zQuoter's whole-market scan: our own node refuses it and the keyed public one is over its quota, so the two that run it natively at any gas. The second leaves
+// about one scan in six unanswered, so it is the one that backs up the first.)
+const SCAN_NODES = ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const memory = (() => { try { return localStorage; } catch { return null; } })();
 const health = nodeHealth({ store: memory }), scanHealth = nodeHealth({ store: memory, key: 'tacit-rpc-rest-scan-v1', strict: true });
 const WALLET_READS = new Set(['eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth_blockNumber', 'eth_getCode', 'eth_getTransactionReceipt']);
@@ -53,7 +54,7 @@ const walletNode = {
   send: (m, p) => W.prov.request({ method: m, params: p }),
 };
 const light = (method, params) => rpc(method, params, [...NODES, walletNode], { health, hedgeMs: hedgeDelay(1000) });
-const heavy = (method, params) => rpc(method, params, SCAN_NODES, { health: scanHealth, hedgeMs: hedgeDelay(800) });
+const heavy = (method, params) => rpc(method, params, SCAN_NODES, { health: scanHealth, hedgeMs: hedgeDelay(800), timeoutMs: 6e3, lastTimeoutMs: 9e3 });
 export const ethCall = (to, data, block = 'latest', o = {}) => (o.gas ? heavy : light)('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: '0x' + BigInt(o.value).toString(16) } : {}), ...(o.gas ? { gas: o.gas } : {}) }, block, ...(o.state ? [o.state] : [])]);
 export const batch = async (calls) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls)), calls.length);
 const venues = makeEvmTradeVenues({ ethCall, keccak256: keccak_256 });
@@ -96,6 +97,23 @@ function rowPts(x, q) {
 const laterPts = (q, r) => (!q || r?.hop ? null : ptsFor('dev', laterDeposit(q)));
 const ptsSaid = (p, word = true) => (p ? `${p.floor ? '' : '≈ '}${Math.round(p.pts).toLocaleString('en-US')}${p.floor ? '+' : ''}${word ? ' points' : ''}` : '');
 const AVOID = new Map();
+// A used-up allowance. KyberSwap gives a browser 4 requests a minute, and its refusal of the next one reaches the page as a dropped connection: three are spent on prices,
+// and the fourth is left for the press, which asks it for the transaction. It rests for a minute when it drops one, as any aggregator does that says it is busy (429):
+// asked again at once it would only refuse again.
+const ASKS = { kyber: 3 }, ASK_LOG = new Map(), RESTS = new Map();
+function askable(v) {
+  const t = Date.now();
+  if (AVOID.get(v.id) > t || RESTS.get(v.id) > t) return false;
+  if (!ASKS[v.id]) return true;
+  const recent = (ASK_LOG.get(v.id) || []).filter((x) => t - x < 60e3), room = recent.length < ASKS[v.id];
+  ASK_LOG.set(v.id, room ? [...recent, t] : recent);
+  return room;
+}
+const watched = (v) => ({ ...v, price: async (q, signal) => {
+  if (RESTS.get(v.id) > Date.now()) return null;
+  try { return await v.price(q, signal); }
+  catch (e) { if (!signal?.aborted && (ASKS[v.id] || /^busy 429/.test(e?.message))) RESTS.set(v.id, Date.now() + 60e3); throw e; }
+} });
 const poolNet = (q) => netOfFees(q?.impact, q?.pools);
 const poolFloor = (x, slip = S.slip, net = 0) => floorOf(x, Math.max(Number(slip) || 0, poolSlipBps(net)));
 const BOTH = 'Both pools';
@@ -670,15 +688,18 @@ async function quote(my, wei, held = null) {
   if (kind === 'agg') {
     // (a quote names nobody but this wallet: another address to pay goes in at the press, which reads the route again, so the nodes are not told of it while it is typed)
     const cut = quoteCut.signal, hide = laterOn(kind), who = hide || recipient() ? PREVIEW : account || PREVIEW, rows = [], sq = { tokenIn: S.pay, tokenOut: S.get, amountIn: wei, decIn: pay.dec, decOut: get.dec };
-    const sols = hide ? [] : SV.SOLVERS.filter((v) => !(AVOID.get(v.id) > Date.now()));
+    const sols = hide ? [] : SV.SOLVERS.filter(askable).map(watched);
     let left = 1 + sols.length, zerr = null;
     gasPrice();
     const put = (r) => { const i = rows.findIndex((x) => x.k === r.k); if (i < 0) rows.push(r); else rows[i] = r; };
-    const show = () => { if (!rows.length || my !== S.seq) return; rows.sort((a, b) => netOf(b) - netOf(a)); rows.forEach((x, i) => { x.best = i === 0; }); done({ rows: rows.slice(), more: sols.length ? left : 0, part: left > 0 }); };
+    const show = () => { if (!rows.length || my !== S.seq) return; rows.sort((a, b) => netOf(b) - netOf(a)); rows.forEach((x, i) => { x.best = i === 0; });
+      // (a nearly empty pool can answer first, far under the market: it is not shown while a better one may still come)
+      if (left > 0 && (vsMarket({ wei }, rows[0]) ?? 0) <= GATE) return;
+      done({ rows: rows.slice(), more: sols.length ? left : 0, part: left > 0 }); };
     const settle = (r) => { left--; if (r) put(r); show(); };
     const zRow = (zq) => ({ k: 'agg', name: zq.name, note: 'onchain', out: zq.out, min: zq.min, agg: zq, gas: GAS[zq.kind] || GAS.split, at: now() });
     await Promise.all([
-      within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); } }), 20e3, 'zQuoter did not answer in time. Try again.')
+      within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); }, quick: true, patience: 2500 }), 20e3, 'zQuoter did not answer in time. Try again.')
         .then((zq) => settle(zq ? zRow(zq) : null), (e) => { zerr = e; settle(null); }),
       ...(sols.map((v) => SV.priceOf(v, sq, 3500, cut).then((p) => settle(p ? { k: `sv:${p.id}`, name: p.name, note: '', out: p.out, sv: { id: p.id, ctx: p.ctx }, gas: GAS.snwap } : null)))),
     ]);
@@ -1529,7 +1550,7 @@ async function prepare(P, from) {
   } else if (P.kind === 'agg') {
     const shown = P.r.agg;
     P.reused = !!shown && now() - (P.r.at || 0) <= 90 && lc(shown.to) === lc(dest) && lc(shown.refundTo) === lc(from) && shown.amountIn === P.wei && lc(shown.tokenIn) === lc(P.pay) && lc(shown.tokenOut) === lc(P.get) && shown.slippageBps === P.slip;
-    const q = P.reused ? shown : await atMin((slippageBps) => within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, P.r.min, P.slip);
+    const q = P.reused ? shown : await atMin((slippageBps) => within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps, deadline: dl, quick: true, patience: 4000 }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, P.r.min, P.slip);
     if (!q || q.out < P.floor || q.min < (P.r.min ?? P.floor)) return moved();
     tx = await aggTx(q, from);
   } else if (P.kind === 'zap') {
@@ -1689,7 +1710,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=56fca37c').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=935a22bf').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 // New private swaps go through Starfish (swap/hop.js). The older way, through the V1 pool, takes no new ones; a swap already started through it keeps
 // its row and its buttons. (A test of that older flow sets globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on' before the card is mounted.)
@@ -3395,7 +3416,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=28993655'), import('/btc/add-eth.js?cb=b604e76d'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=a828e38e'), import('/btc/add-eth.js?cb=b604e76d'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3432,7 +3453,7 @@ function probeAtomic() {
     try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }
-  ATOM.probing = import('/swap/atomic-probe.js?cb=2251820e').then((m) => m.probeAtomic()).catch(() => false).then(settle);
+  ATOM.probing = import('/swap/atomic-probe.js?cb=d85c6423').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
 }
 function arrows(box, attr) {
   box.addEventListener('keydown', (e) => {

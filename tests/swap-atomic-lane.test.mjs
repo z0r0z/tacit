@@ -653,6 +653,9 @@ console.log('the words: durations, the market, errors, the probe');
     const first = [], later = [], clock = () => Math.floor(Date.now() / 1000), both = { boards: ['https://b.example'], providers: [{ base: 'https://p.example' }] };
     out.probe.boardFirst = await p.probeAtomic({ lists: both, now: clock, fetchImpl: async (u) => { first.push(String(u)); return String(u).endsWith('/ads') ? { ok: true, json: async () => ({ ads: [adJson] }) } : { ok: false, json: async () => ({}) }; } });
     out.firstReads = first;
+    // while no new pair swap is taken the page asks the boards alone: a provider that is asleep is not worth an error on every visit
+    const boards = []; out.probe.boardsOnly = await p.probeAtomic({ lists: both, now: clock, direct: false, fetchImpl: async (u) => { boards.push(String(u)); return { ok: true, json: async () => (String(u).endsWith('/ads') ? { ads: [] } : { btcAsset: '00'.repeat(32), evmAsset: p.ETH_ASSET_ID }) }; } });
+    out.boardReads = boards;
     out.probe.fallback = await p.probeAtomic({ lists: both, now: clock, fetchImpl: async (u) => { later.push(String(u)); return { ok: true, json: async () => (String(u).endsWith('/ads') ? { ads: [] } : { btcAsset: '00'.repeat(32), evmAsset: p.ETH_ASSET_ID }) }; } });
     out.laterReads = later;
     out.sats = p.SATS_ASSET_ID; out.eth = p.ETH_ASSET_ID;
@@ -668,6 +671,7 @@ console.log('the words: durations, the market, errors, the probe');
   ok(r.probe.none === false && r.probe.other === false && r.probe.otherToken === false && r.probe.signed === true && r.probe.down === false && r.probe.bad === false && r.probe.http === true && r.probe.httpOther === false, `the probe: no list, another pair, sats against another token, a signed ad of the pair, a board down, a board that errs, and a provider that serves its own terms ${JSON.stringify(r.probe)}`);
   ok(r.probe.insecure === false, 'a board or provider that is not https is not read');
   ok(r.probe.boardFirst === true && r.firstReads.some((u) => u === 'https://b.example/ads') && !r.firstReads.some((u) => u.endsWith('/info')), `the probe: a board that names the pair is enough, and the provider's own address is not read (${r.firstReads.join(' ')})`);
+  ok(r.probe.boardsOnly === false && r.boardReads.join() === 'https://b.example/ads', `with the direct ask left out, the boards alone are read (${r.boardReads.join(' ')})`);
   ok(r.probe.fallback === true && r.laterReads.includes('https://p.example/info'), `and the provider's own address is read when no board names the pair (${r.laterReads.join(' ')})`);
   ok(r.sats === SATS, 'the probe\'s asset id is plain sats (64 zeros, adaptor-xswap.js SATS_ASSET)');
   ok(r.eth === ETH, 'and the pool\'s ETH is the pair\'s other side (fastbridge-pair.js ETH_ASSET)');

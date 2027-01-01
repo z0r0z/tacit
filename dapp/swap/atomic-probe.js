@@ -6,7 +6,9 @@
 // through the code that checks each ad's signature (fastbridge-mailbox.js readProviders, on the ads already read), so an ad no key signed does not open the mode. A provider's own
 // address is read only when no board names the pair: a provider that is restarting answers a browser with an error no page can hide, and the board has already said what is needed.
 //
-//   probeAtomic({ fetchImpl, lists, now })  ->  Promise<boolean>        never rejects: a read that fails is a no
+// `direct: false` leaves that last ask out: while no new pair swap is taken, a provider that is asleep is not worth an error on every visit.
+//
+//   probeAtomic({ fetchImpl, lists, now, direct })  ->  Promise<boolean>        never rejects: a read that fails is a no
 
 export const SATS_ASSET_ID = '0'.repeat(64);
 export const ETH_ASSET_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';      // the pool's ETH (fastbridge-pair.js ETH_ASSET)
@@ -15,7 +17,7 @@ const ofPair = (x) => !!x && typeof x === 'object' && plainHex(x.btcAsset) === S
 const plainHex = (v) => String(v || '').replace(/^0x/, '').toLowerCase();
 const onlyHttps = (b) => typeof b === 'string' && /^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(b);
 
-export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000 } = {}) {
+export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = null, now = () => Math.floor(Date.now() / 1000), timeoutMs = 8000, direct = true } = {}) {
   try {
     const l = lists || (await fetchImpl('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({})));
     const boards = (Array.isArray(l?.boards) ? l.boards : []).filter(onlyHttps).slice(0, 4);
@@ -37,6 +39,7 @@ export async function probeAtomic({ fetchImpl = (...a) => fetch(...a), lists = n
       }
     }
     // no board names the pair (or none could be checked): a provider that serves its own HTTP is asked directly, as the bridge page does: its terms are what its key signs for
+    if (!direct) return false;
     const serverHits = await Promise.all(servers.map(async (base) => ofPair(await get(`${base.replace(/\/$/, '')}/info`))));
     return serverHits.some(Boolean);
   } catch { return false; }

@@ -173,6 +173,14 @@ ok('a read sent from the head is taken once by the call that asks for exactly it
 }
 {
   let t = 1e6; const health = nodeHealth({ now: () => t }), strict = nodeHealth({ now: () => t, strict: true });
+  {
+    // a call that ran through its own gas says nothing about the node, and a node that will not give a call that much gas does
+    const spent = nodeHealth({ now: () => t, strict: true }), capped = nodeHealth({ now: () => t, strict: true });
+    await rpc({ 'https://a': { error: { code: -32000, message: 'out of gas' } } }, { health: spent });
+    await rpc({ 'https://a': { error: { code: -32003, message: 'out of gas: gas required exceeds: 50000000' } } }, { health: capped });
+    assert.deepEqual([spent.order(HOSTS)[0], capped.order(HOSTS)[0]], ['https://a', 'https://b']);
+    ok('a call that ran out of its own gas goes to the next node and rests none; a node that refuses the gas rests');
+  }
   const via = (plan, h) => { const x = nodes(plan); return hedgedRpc(HOSTS, 'eth_call', [], { hedgeMs: 5000, fetchImpl: x.fetchImpl, health: h }).then((v) => ({ v, log: x.log })); };
   await via({ 'https://a': { error: { code: -32000, message: 'out of gas: gas required exceeds: 50000000' } } }, health);
   assert.deepEqual(health.order(HOSTS), HOSTS, 'a node that answers with a refusal of its own has not failed: it serves other calls');
