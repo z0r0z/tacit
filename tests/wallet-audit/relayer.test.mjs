@@ -506,4 +506,35 @@ await t('three refused payments to one payee: two notes cannot replace all three
   for (const old of all.slice(0, 3)) assert.ok(old.nf.some((nf) => gone.has(nf) || retry.nf.includes(nf)), 'every earlier payment is dead or shares a note with the retry');
 });
 
+await t('a refused payment whose notes another payment then holds is still replaced, not taken for one on its way', async () => {
+  const chain = fakeChain();
+  for (let k = 0; k < 4; k++) chain.shield(5n + BigInt(k), 100n, keys.depositInner(k));
+  chain.head = 20n;
+  let proofs = 0;
+  const relay = relayOf(() => 10n, (n) => (n === 1 ? { state: 'refused' } : { state: 'queued' }));
+  const w = open(ROOT, chain, relay, { prove: async (i) => { proofs++; return stubProve(i); } });
+  const first = await w.send({ to: payee.address, asset: ETH, units: 150n });
+  assert.equal((await first.settled()).state, 'refused');
+  await w.send({ to: other.address, asset: ETH, units: 150n }); // takes both notes of the refused one, and is on its way
+  assert.deepEqual([...txs(relay)[1].nf].sort(), [...txs(relay)[0].nf].sort());
+  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 150n }), (e) => e.held === true && /another payment that is still on its way/.test(e.message));
+  assert.equal(proofs, 2, 'nothing was proven for the retry');
+});
+
+await t('two payments the chain reverted are both to be replaced: a spend from the own account that cannot touch both is not proven', async () => {
+  const chain = fakeChain();
+  [100n, 100n, 100n, 100n, 155n].forEach((v, k) => chain.shield(5n + BigInt(k), v, keys.depositInner(k)));
+  chain.head = 20n;
+  const relay = relayOf(() => 10n, () => ({ state: 'failed', error: 'reverted on chain' }));
+  const w = open(ROOT, chain, relay);
+  const sent = [];
+  for (let k = 0; k < 2; k++) sent.push(await w.send({ to: payee.address, asset: ETH, units: 150n }));
+  for (const s of sent) await s.settled();
+  const self = { from: '0x' + '41'.repeat(20) };
+  // a note of each reverted one makes 200 at most: 250 would need the 155, and leave one of the two able to land as well
+  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 250n, self }), (e) => e.held === true);
+  const again = await w.send({ to: payee.address, asset: ETH, units: 150n, self });
+  for (const old of txs(relay)) assert.ok(old.nf.some((nf) => again.tx.nf.includes(nf)), 'each reverted payment shares a note with the retry');
+});
+
 done('relayer');
