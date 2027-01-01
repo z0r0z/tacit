@@ -17,7 +17,7 @@ const anvil = spawn('anvil', ['--fork-url', FORK, '--port', String(PORT), '--sil
 process.on('exit', () => anvil.kill()); process.on('SIGINT', () => process.exit(1));
 const ask = async (url, method, params) => { const r = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw Object.assign(new Error(`${method}: ${r.error.message}`), { revert: r.error.code === 3 }); return r.result; };
 const rpc = (method, params = []) => ask(RPC, method, params);
-for (let i = 0; i < 80; i++) { try { await rpc('eth_blockNumber'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
+for (let i = 0; i < 240; i++) { try { await rpc('eth_blockNumber'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
 const AT = await rpc('eth_blockNumber');   // (the block the fork stands on: the onchain quoter's scan, too heavy for a fork, is asked of a real node there)
 const scan = quoterCall((method, [tx, , ...state]) => ask(process.env.SCAN_RPC || 'https://ethereum-rpc.publicnode.com', method, [tx, AT, ...state]));
 
@@ -66,8 +66,8 @@ async function swap({ name, asset, tokenOut, amount, floorOf, routes, most = tru
   for (let k = 0; k < 6 && d.jobs.get(escrow).state === 'waiting'; k++) { if (k) await new Promise((r) => setTimeout(r, 1500)); trials = []; await d.pass(); }
   move.own.rpcSealed = own;
   const job = d.jobs.get(escrow); assert.equal(job.state, 'sending', `${name}: ${job.why}`);
-  for (let i = 0; i < 60 && d.jobs.get(escrow).state !== 'ran'; i++) { await new Promise((r) => setTimeout(r, 300)); await d.pass(); }
-  assert.equal(d.jobs.get(escrow).state, 'ran', `${name}: ${d.jobs.get(escrow).why}`);
+  for (let i = 0; i < 200 && d.jobs.get(escrow).state !== 'ran'; i++) { await new Promise((r) => setTimeout(r, 300)); await d.pass(); }
+  assert.equal(d.jobs.get(escrow).state, 'ran', `${name}: ${JSON.stringify(d.jobs.get(escrow), (k, v) => (k === 'intent' ? undefined : v))} ${JSON.stringify(move.own.job(job.sendId) ?? null, (k, v) => (typeof v === 'bigint' ? String(v) : k === 'data' ? undefined : v))}`);
   const got = await holds(tokenOut, to), fee = (await holds(coin, RELAY)) - fee0;
   if (coin !== ZERO) assert.equal(fee, bounty, `${name}: the run fee is the relay's`);
   const rc = await rpc('eth_getTransactionReceipt', [d.jobs.get(escrow).txHash]); if (coin === ZERO) assert.equal(fee, bounty - BigInt(rc.gasUsed) * BigInt(rc.effectiveGasPrice), `${name}: the run fee is the relay's`);

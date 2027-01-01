@@ -28,7 +28,7 @@ const rpc = async (method, params = []) => {
   if (j.error) throw new Error(`${method}: ${j.error.message}`);
   return j.result;
 };
-for (let i = 0; ; i++) { try { await rpc('eth_blockNumber'); break; } catch (e) { if (i > 100) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 300)); } }
+for (let i = 0; ; i++) { try { await rpc('eth_blockNumber'); break; } catch (e) { if (i > 400) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 300)); } }
 
 const FORK_AT = await rpc('eth_blockNumber');
 
@@ -190,7 +190,7 @@ try {
   }
   if (ONLY === 'next') throw Object.assign(new Error('only this was asked for'), { only: true });
 
-  const a = await account(), { page, me } = a;
+  const a = await account(), { page, me } = a, natural = await rpc('evm_snapshot');
 
   if (ONLY !== 'dip') {
   console.log('ETH to DAI');
@@ -257,11 +257,14 @@ try {
 
   }
 
+  // (TAC's pools as the market left them: after the trades above two of them can pay the same, and then the press finds the one that did not dip)
+  await rpc('evm_revert', [natural]);
   console.log('a price that dips a little between the quote and the press');
   await open(page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(page);
   await press(page);
   // the second account gets its TAC first, so that all it does after the quote is sell
+  const route = (p) => p.$eval('#rows [aria-checked="true"]', (e) => e.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)).catch(() => '?');
   const b = await account();
   await open(b.page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(b.page);
@@ -271,9 +274,9 @@ try {
   await open(page, '/swap/?from=TAC&to=USDC&amt=200');
   await connectAndQuote(page);
   const min3 = await shownMin(page, 6), had = await balanceOf(USDC, me);
-  const tacBefore = await balanceOf(TAC, b.me);
+  const tacBefore = await balanceOf(TAC, b.me), ways = `${await route(b.page)} / ${await route(page)}`;
   await press(b.page);
-  ok(await balanceOf(TAC, b.me) < tacBefore, 'the second account sold into the pool the quote reads');
+  ok(await balanceOf(TAC, b.me) < tacBefore, `the second account sold into the pool the quote reads (${ways})`);
   const said3 = await press(page);
   const got = (await balanceOf(USDC, me)) - had, shownOut = (min3 * 1000n) / 995n;
   ok(got < shownOut, `the price did dip: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted`);

@@ -103,6 +103,10 @@ test('a press the network cut short says nothing was sent before the wallet had 
   };
   assert.match(await press(async () => { throw new Error('Failed to fetch'); }), /cannot tell whether it went out/);
   assert.match(await press(async () => { throw new Error('insufficient funds for gas'); }), /insufficient funds for gas/, 'what the wallet says of itself stays');
+  // paid in a token, the page first asks whether the wallet can pay its own gas: the press is answered on screen before that is
+  const now_ = [], S = { q: { wei: 1n }, slip: 50, pay: 'p', get: 'g' }, body = fn('go'), names = { S, W: { account: 'me' }, PENDING: null, recipient: () => null, isEth: () => false, paintQuote: () => now_.push(`painted ${S.busy}`), say: (m) => now_.push(m), relayPlan: () => { now_.push('asked'); return new Promise(() => {}); } };
+  new Function(...Object.keys(names), `return (async () => { const kind = 'agg', r = { out: 9n }; ${body.slice(body.indexOf('  const from = W.account, P = {'), body.lastIndexOf('}'))} })();`)(...Object.values(names));
+  assert.deepStrictEqual(now_, ['painted true', 'Reading the price again…', 'asked']); assert.ok(!/S\.busy = true;\n/.test(card), 'no press goes to work without a word');
   const relay = fn('relayGo'), handed = relay.indexOf('out = true;'); assert.ok(handed > relay.indexOf('GR.orderRefusal(r') && handed < relay.indexOf("say('The relay did not answer."), 'an order the relay refused was not sent');
 });
 
