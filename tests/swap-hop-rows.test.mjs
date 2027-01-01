@@ -84,4 +84,28 @@ await check('figures shown while typing reuse the terms for half a minute; a sen
   await hops.quote(1, 10n ** 8n, base.out);
   assert.deepEqual(reads, { fee: 2, terms: 2 });
 });
+// a stand-in for the figures: `fees`, `terms`, `price` and `node` each answer or throw
+const priced = ({ fees = async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), terms = async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }), price, node, load }) => makeHops({
+  storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, askYes: async () => true,
+  load: load || (async () => ({ v2: { readV2Fee: fees, V2_CONTRACTS: { liveRoute: '0xhelper' } }, swap: { swapQuoteAny: terms }, wm: { anyOutCheck: price }, ...(node ? { rpc: node } : {}) })),
+});
+const down = async () => { throw new Error('Failed to fetch'); };
+await check('a figure says what the swap should bring, and apart from it the least it is held to', async () => {
+  const q = await priced({ price: async () => ({ floor: 970_000n, quoted: 1_000_000n, thin: false }) }).quote(1, 10n ** 8n, base.out);
+  assert.equal(q.about, 994_000n); assert.equal(q.floor, 964_180n);
+});
+await check('a read that failed in passing says it can be asked again; an answer of no does not', async () => {
+  const good = async () => ({ floor: 1000n, quoted: 1100n, thin: false });
+  for (const [what, hops] of [['fees', priced({ fees: down, price: good })], ['terms', priced({ terms: down, price: good })], ['code', priced({ load: down })]])
+    await assert.rejects(hops.quote(1, 10n ** 8n, base.out), (e) => e.again === true, what);
+  await assert.rejects(priced({ price: async () => ({ floor: 1000n, quoted: 1100n, thin: true }) }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /too thin/.test(e.message));
+});
+await check('an empty price is read twice, and is an answer of no only while a node is answering', async () => {
+  const none = { floor: 0n, quoted: 0n, thin: false }, some = { floor: 1000n, quoted: 1100n, thin: false };
+  let reads = 0;
+  assert.equal((await priced({ price: async () => (++reads === 1 ? none : some), node: async () => '0x1' }).quote(1, 10n ** 8n, base.out)).floor, 994n);
+  assert.equal(reads, 2);
+  await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /There is no price for WBTC/.test(e.message));
+  await assert.rejects(priced({ price: async () => none, node: down }).quote(1, 10n ** 8n, base.out), (e) => e.again === true && /could not be read/.test(e.message));
+});
 console.log(`${n} checks passed`);
