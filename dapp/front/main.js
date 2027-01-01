@@ -11276,7 +11276,7 @@ const refreshTape = () => !TAPE.near || !$('#tape') || document.documentElement.
 // pool holds and has paid; the pool's own page signs, proves and shows the fee. What a sign-in still holds in the V1 pool is one line under the button, with its ways
 // out; the V1 pool's own tools (swap, send, farm, bridge, borrow) are the DeFi and Pay sections of the menu, and a press away from that line.
 // The card itself (its pools, its markup, where its button goes) is front/tile.js: the build writes it into the page and it works before this file is here.
-const SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_V1 = 'tacit-hx-v1';
+const SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_PAY = { ether: ['eth'], wtac: ['tac'], wusdc: ['dai', 'usdc'], wusdt: ['dai', 'usdt'] }, SF_V1 = 'tacit-hx-v1';
 // the card pays from the wallet: each of its coins' balance there. ETH and TAC are the page's own reads, the rest are read for the card
 const SF_WALLET = { dai: ['0x6b175474e89094c44da98b954eedeac495271d0f', 18, 'DAI'], usdc: ['0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 6, 'USDC'], usdt: ['0xdac17f958d2ee523a2206206994597c13d831ec7', 6, 'USDT'],
   wsteth: ['0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0', 18, 'wstETH'], spx: ['0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 8, 'SPX'], pepe: ['0x6982508145454ce325ddbe47a25d4ec3d2311933', 18, 'PEPE'],
@@ -11496,10 +11496,12 @@ const HX_WAY = {
   'tac>chain': { t: 'Tacit chain', p: 'pay privately on its own chain', ic: 'tac', u: 'TAC', mode: 'chainin', pr: 'on the Tacit chain', chain: true, rev: 'ctac>defi' },
   'ctac>defi': { t: 'Private pool', p: 'swap · farm · borrow', ic: 'tac', u: 'TAC', mode: 'chainhop', pr: 'private', chain: true, rev: 'tac>chain' },
 };
-const HX_V1_IN = ['private', 'tacwrap', 'xwrap', 'ppv1', 'chainhop'];
+// The Pay pool takes no new money from the page's buttons; what is held there is still sent and withdrawn. (The switch is for the tests of the code behind them.)
+function payDepositsOpen() { return globalThis.__TACIT_PAY_DEPOSITS__ === 'on'; }
+const HX_V1_IN = ['private', 'tacwrap', 'xwrap', 'ppv1', 'chainhop'], HX_PAY_IN = ['pay', 'paytac', 'paytok'];
 function hxWays(sf) {
-  const shut = !v1DepositsOpen() && !hxSpxPage();
-  return HX_SH[sf].ways.filter((w) => { const x = HX_WAY[`${sf}>${w}`]; return !(shut && HX_V1_IN.includes(x.mode)) && (!x.gate || xoOn(XA[x.gate])) && !(x.eth && HX.chain !== 1) && !(x.chain && !chainOn()) && !(x.offChain && chainOn()); });
+  const shut = !v1DepositsOpen() && !hxSpxPage(), payShut = !payDepositsOpen();
+  return HX_SH[sf].ways.filter((w) => { const x = HX_WAY[`${sf}>${w}`]; return !(shut && HX_V1_IN.includes(x.mode)) && !(payShut && HX_PAY_IN.includes(x.mode)) && (!x.gate || xoOn(XA[x.gate])) && !(x.eth && HX.chain !== 1) && !(x.chain && !chainOn()) && !(x.offChain && chainOn()); });
 }
 const hxSources = () => Object.keys(HX_SH).filter((k) => hxWays(k).length);
 const HX_BR = { btc: 'eth', tb: 'back', tac: 'btc', eth: 'btc', ether: 'btc', cbtc: 'btc', kb: 'back', cusd: 'btc', ub: 'back', wusdt: 'btc', cusdt: 'btc', ut: 'back' };
@@ -11578,7 +11580,7 @@ function hxNorm() {
     if (!hxWays(HX.sf).length) HX.sf = 'ether';
     const ways = hxWays(HX.sf);
     if (!ways.includes(HX.sd)) HX.sd = ways[0];
-    const w = HX_WAY[`${HX.sf}>${HX.sd}`];
+    const w = HX_WAY[`${HX.sf}>${HX.sd}`] || HX_WAY['ether>btc'];
     HX.mode = w.mode; HX.dir = w.dir || 'in'; HX.xa = w.xa || null;
     if (w.mode === 'btc' && w.dir === 'out') HX.from = HX.sf;
   } else if (t === 'earn') { HX.mode = 'earn'; if (!SPXP) { HX.ern = HX.ern === 'wtac' ? 'wtac' : 'ether'; HX.lp = false; HX.earnPick = 'precision'; } HX.from = HX.ern; }
@@ -11679,17 +11681,20 @@ const hxSendWallet = (k = HX.send) => k in HX_WTOK;
 const HX_HOME = { starfish: 'Starfish', pay: 'Pay pool', chain: 'Tacit chain', v1: 'V1 pool' };
 const hxHomeOf = (k) => (hxSendSf(k) ? 'starfish' : k === 'ctac' ? 'chain' : k === 'pp' || Object.hasOwn(HX_DEVK, k) ? 'pay' : 'v1');
 const hxWhere = (k = HX.send) => (hxSendWallet(k) ? `in ${your()}` : hxSendBtc(k) ? 'on your Bitcoin address' : { starfish: 'in Starfish', pay: 'in the Pay pool', chain: 'on the Tacit chain', v1: 'in the V1 pool' }[hxHomeOf(k)]);
-// The V1 pool takes no deposits, so its four coins are listed for someone who holds them, and are where nobody starts. With its card open, or while it takes deposits, they are.
+// The V1 pool and the Pay pool take no deposits, so their coins are listed for someone who holds them, and are where nobody starts. With the V1 card open, or while a pool takes deposits, they are.
 const HX_V1S = ['eth', 'tac', 'cusd', 'cbtc'];
 const hxV1Live = () => SPXP || hxV1Kept() || v1DepositsOpen();
 const hxSend0 = () => (hxV1Live() ? 'eth' : 'sfeth');
-const hxSendHid = (k) => k !== HX.send && HX_V1S.includes(k) && !hxV1Live() && !(S.key && (!P.scan || P.scan.reading || spendable(k) + hxInUse(k) > 0n));
+const HX_PAYS4 = ['pp', 'ptac', 'usdc', 'usdt'];
+const hxPayHeld = (k) => !!S.key && (k === 'pp' ? DEVICE_CHAINS.map((c) => c.chainId) : [hxDevSlug(k)]).some((id) => devBal(id, S.key.pubHex) > 0n || devBehind(id, S.key.pubHex));
+const hxSendHid = (k) => k !== HX.send && (HX_V1S.includes(k) ? !hxV1Live() && !(S.key && (!P.scan || P.scan.reading || spendable(k) + hxInUse(k) > 0n)) : HX_PAYS4.includes(k) && !payDepositsOpen() && !hxPayHeld(k));
 // Who each balance pays. An address that belongs to another balance is said under the field, and the button changes to the coin that pays it (hxSendMiss).
-const HX_PAYS = { wallet: ['eth', 'tacit1', 'bp1', 'name'], starfish: ['eth', 'tacit2', 'name'], pay: ['eth', 'tacit1', 'bp1', 'name'], chain: ['eth', 'tacit1', 'stealth', 'name'], v1: ['eth', 'tacit1', 'name'],
+const HX_PAYS = { wallet: payDepositsOpen() ? ['eth', 'tacit1', 'bp1', 'name'] : ['eth', 'name'], starfish: ['eth', 'tacit2', 'name'], pay: ['eth', 'tacit1', 'bp1', 'name'], chain: ['eth', 'tacit1', 'stealth', 'name'], v1: ['eth', 'tacit1', 'name'],
   btc: ['btc', 'tacit1', 'name'], tacb: ['tacit1', 'tcs1', 'name'], xb: ['tacit1', 'name'], lp: ['tacit1', 'name'] };
 const hxSendAt = (k = HX.send) => (hxIsLp(k) ? 'lp' : k === 'btc' || k === 'tacb' ? k : hxSendBtc(k) ? 'xb' : hxSendWallet(k) ? 'wallet' : hxHomeOf(k));
-const hxPays = (k, is) => HX_PAYS[hxSendAt(k)].includes(is);
-const hxToHint = (k = HX.send) => ({ starfish: 'tacit2:…, name.wei or 0x…', btc: 'tacit1…, name.wei or bc1…', tacb: 'tacit1… or name.wei', xb: 'tacit1… or name.wei', lp: 'tacit1… or name.wei' }[hxSendAt(k)] || 'tacit1…, name.wei or 0x…');
+// (TAC in a wallet also pays a tacit1 address where the Tacit chain takes it straight from there)
+const hxPays = (k, is) => HX_PAYS[hxSendAt(k)].includes(is) || (k === 'wtac' && is === 'tacit1' && hxChainWalletRoute(k));
+const hxToHint = (k = HX.send) => ({ ...(payDepositsOpen() ? {} : { wallet: 'name.wei or 0x…' }), starfish: 'tacit2:…, name.wei or 0x…', btc: 'tacit1…, name.wei or bc1…', tacb: 'tacit1… or name.wei', xb: 'tacit1… or name.wei', lp: 'tacit1… or name.wei' }[hxSendAt(k)] || 'tacit1…, name.wei or 0x…');
 const hxArrives = (k = HX.send) => (hxSendBtc(k) ? 'on Bitcoin' : k === 'ctac' ? 'on the Tacit chain' : k === 'pp' ? `on ${chainFull(hxChain().chainId)}` : 'on Ethereum');
 const hxChainWalletRoute = (k = HX.send) => k === 'wtac' && chainOn() && !!S.key && !!HX.rcpt && !hxSendMe() && !hxRcptKind() && !!hxRcptLane() && !!S.address && HXWB.who === S.address && HXWB.at > 0 && !hxChainEth();
 const hxSendHeld = () => (hxSendWallet() || hxSendSf() || hxPayP() || HX.send === 'ctac' ? hxHeldOf(HX.send)?.[0] ?? null : S.key && P.scan && !P.scan.reading && !hxSendBtc() ? spendable(HX.send) : null);
@@ -11719,7 +11724,7 @@ function hxSendWay(k = HX.send) {
   if (k === 'ctac') return out || is === 'stealth' ? null : { k: 'chain', say: 'A private payment on the Tacit chain' };
   if (hxSendWallet(k)) {
     if (!out && hxChainWalletRoute(k)) return { k: 'chainpay', say: 'Through the Tacit chain: one signature makes it private, then it is paid. No ETH needed' };
-    return out ? { k: 'public', say: `A public transfer from ${your()}` }
+    return out || !payDepositsOpen() ? { k: 'public', say: `A public transfer from ${your()}` }
       : { k: 'deposit', say: hxSendMe() ? `Into your own private ${sym}` : `Into their private ${sym}: the deposit shows, not whose it is` };
   }
   return out ? { k: 'out', say: 'Taken out of the pool to that address' } : { k: 'private', say: 'A private payment inside the pool' };
@@ -12180,14 +12185,14 @@ const hxRcptKind = (r = HX.rcpt) => (/^0x[0-9a-fA-F]{40}$/.test(r) || hxNamed(r)
 const hxToIs = (r = HX.rcpt) => (!r ? '' : hxRcptKind(r) || (/^tacit2:/i.test(r) ? 'tacit2' : /^tacit1[0-9a-z]{20,}$/i.test(r) || /^(0x)?0[23][0-9a-f]{64}$/i.test(r) ? 'tacit1' : /^bp1[0-9a-z]{20,}$/i.test(r) ? 'bp1'
   : /^tcs1[0-9a-z]{20,}$/i.test(r) ? 'tcs1' : isStealthMeta(r) ? 'stealth' : /^[^\s.]\S*\.(eth|wei|gwei)$/i.test(r) ? 'name' : 'part'));
 const hxPartSay = (r = HX.rcpt) => (/^(tacit[12]|bp1|tcs1|sp1|bc1|st:|0x)/i.test(r) ? 'That address is not whole or has a typo. Paste it again.' : /\./.test(r) ? 'A name ends in .wei, .gwei or .eth.' : `That is not an address or a name. Use ${hxToHint()}.`);
-const HX_ISA = { eth: ['an Ethereum address', 'on Ethereum'], btc: ['a Bitcoin address', 'in BTC'], tacit1: ['a tacit1 address', 'from your other balances, not from Starfish'], bp1: ['a Pay pool address', 'from the Pay pool or your wallet'],
+const HX_ISA = { eth: ['an Ethereum address', 'on Ethereum'], btc: ['a Bitcoin address', 'in BTC'], tacit1: ['a tacit1 address', 'from your other balances, not from Starfish'], bp1: ['a Pay pool address', payDepositsOpen() ? 'from the Pay pool or your wallet' : 'from the Pay pool'],
   tacit2: ['a Starfish address', 'from Starfish'], tcs1: ['a shielded Bitcoin address', 'in TAC on Bitcoin'], stealth: ['a stealth address', 'from the Tacit chain'] };
 // The coin that pays an address this one does not: the same coin held elsewhere first, then one like it, then any; of those, one that is held before one that is not.
 function hxSendAlt(is, k = HX.send) {
   const like = (x) => ({ wst: 'eth', cusd: 'usd', cbtc: 'btc' }[HX_SENDKIND[x]] || HX_SENDKIND[x]), sym = hxSendOf(k)[1];
   const far = ([x, u]) => (u === sym ? 0 : like(x) && like(x) === like(k) ? 1 : 2), place = (x) => hxPlaceOf('send', x), homes = Object.keys(HX_HOME);
   const rank = (c) => far(c) * 80 + (hxHeldOf(c[0])?.[0] > 0n ? { private: 0, wallet: 10, bitcoin: 20 }[place(c[0])] : { wallet: 30, private: 40, bitcoin: 50 }[place(c[0])]) + homes.indexOf(hxHomeOf(c[0]));
-  return hxSendList().filter(([x]) => x !== k && x !== 'rtac' && !hxIsLp(x) && !hxSendHid(x) && hxPays(x, is)).map((c) => [c[0], rank(c)]).sort((a, b) => a[1] - b[1])[0]?.[0] || null;
+  return hxSendList().filter(([x]) => x !== k && x !== 'rtac' && !hxIsLp(x) && !hxSendHid(x) && hxPays(x, is)).map((c) => [c[0], rank(c) + (c[0] === 'tacb' ? 1 : 0)]).sort((a, b) => a[1] - b[1])[0]?.[0] || null;
 }
 // An address this coin does not pay: what it is, how it is paid, and the coin to change to for it (null when there is none here).
 function hxSendMiss(k = HX.send) {
@@ -12198,8 +12203,12 @@ function hxSendMiss(k = HX.send) {
     return null;
   }
   if (is === 'eth' && hxIsLp(k)) return { say: 'A farm share goes to a tacit1 address or a name.', to: null };
-  return { say: `${is === 'eth' && hxNamed() ? `${HX.rcName.name} has an Ethereum address and no Tacit one.` : `That is ${HX_ISA[is][0]}.`} It is paid ${HX_ISA[is][1]}.`, to: hxSendAlt(is, k) };
+  const to = hxSendAlt(is, k);
+  if (is === 'bp1' && !to) return { say: 'That is a Pay pool address. That pool takes nothing new: ask for their tacit2 or 0x address.', to };
+  return { say: `${is === 'eth' && hxNamed() ? `${HX.rcName.name} has an Ethereum address and no Tacit one.` : `That is ${HX_ISA[is][0]}.`} It is paid ${(is === 'tacit1' && to && !payDepositsOpen() && HX_FROM[hxSendAt(to)]) || HX_ISA[is][1]}.`, to };
 }
+// a tacit1 address is paid from several balances: the one offered is the one named
+const HX_FROM = { v1: 'from the V1 pool', pay: 'from the Pay pool', chain: 'on the Tacit chain', btc: 'in BTC', tacb: 'in TAC on Bitcoin' };
 const hxRk = () => hxToIs() + (hxSendMiss() ? '!' : '') + (hxSendMe() ? ':me' : '') + (HX.send === 'btc' ? `:${HX.rcpt}` : '');      // (a Bitcoin fee is read for its recipient)
 function hxSendTake(k) {
   HX.sendPick = true; HX.took = Date.now();
@@ -12225,15 +12234,15 @@ async function hxSendOutQuote(units) {
 function hxSendSees(k = HX.send) {
   const r = hxRcptKind(), nobody = ['', 'part'].includes(hxToIs()), btcPlain = k === 'btc' && r === 'btc' && !/^sp1/i.test(HX.rcpt), p = hxPayP(k);
   if (p && (p.chain ? DEV.self : TK.self)) return [['Chain sees', r === 'eth' ? `${your()}, the address and the amount` : `${your()}, not how much or to whom`]];
-  return [['Chain sees', hxSendWallet(k) ? (r === 'eth' || nobody ? `${your()}, the address and the amount` : `a deposit from ${your()}, not whose it is`) : r === 'eth' ? 'the address and the amount, not from whom'
+  return [['Chain sees', hxSendWallet(k) ? (r === 'eth' || nobody || !payDepositsOpen() ? `${your()}, the address and the amount` : `a deposit from ${your()}, not whose it is`) : r === 'eth' ? 'the address and the amount, not from whom'
     : btcPlain ? 'the address and the amount' : hxBtcX(k) ? 'the address it goes to, not the amount' : k === 'btc' ? 'a payment to a fresh address only they find' : 'nothing: not how much, not to whom']];
 }
-// A request asks for a coin that whoever pays can have: the Pay pool's, which any wallet pays into, TAC on the Tacit chain, BTC, or TAC on Bitcoin (and the V1 pool's, while it is live).
+// A request asks for a coin that whoever pays can have: Starfish's, which any wallet or exchange pays into from its own page, TAC on the Tacit chain, BTC, or TAC on Bitcoin (and the V1 pool's, while it is live).
 // Asked for from another coin it is the nearest of those, and Send goes back to the coin it was on.
-const HX_ASKS = ['pp', 'ptac', 'usdc', 'usdt', 'ctac', 'btc', 'tacb'];
-const HX_ASKAS = { tac: 'ptac', wtac: 'ptac', sftac: 'ptac', rtac: 'ptac', wusdc: 'usdc', sfdai: 'usdc', cusd: 'usdc', wusdt: 'usdt', cbtc: 'btc' };
+const HX_ASKS = [...Object.keys(HX_SF), 'ctac', 'btc', 'tacb'];
+const HX_ASKAS = { tac: 'sftac', wtac: 'sftac', ptac: 'sftac', rtac: 'sftac', wusdc: 'sfdai', wusdt: 'sfdai', usdc: 'sfdai', usdt: 'sfdai', cusd: 'sfdai', cbtc: 'btc' };
 const hxAskable = (k) => HX_ASKS.includes(k) || (hxSendAt(k) === 'v1' && k !== 'rtac' && hxV1Live());
-const hxAskAs = (k) => (hxAskable(k) ? k : SPXP ? 'eth' : HX_ASKAS[k] || 'pp');
+const hxAskAs = (k) => (hxAskable(k) ? k : SPXP ? 'eth' : HX_ASKAS[k] || 'sfeth');
 function hxAskSet(on) {
   if (!!HX.ask === on) return;
   hxKeepAmt(() => {
@@ -12242,12 +12251,12 @@ function hxAskSet(on) {
   });
   HX.q = null;
 }
-const hxAskSays = () => [['Paid from', { pay: 'any wallet, or privately', chain: 'the Tacit chain', v1: 'the V1 pool', btc: 'a Tacit wallet with BTC', tacb: 'a Tacit wallet with TAC on Bitcoin' }[hxSendAt()] || 'a Tacit wallet'], ['The link', 'opens this payment, filled in']];
+const hxAskSays = () => (hxSendSf() ? [['Paid from', 'any wallet or exchange, or Starfish'], ['You share', 'an address, made on the Starfish page']] : [['Paid from', { chain: 'the Tacit chain', v1: 'the V1 pool', btc: 'a Tacit wallet with BTC', tacb: 'a Tacit wallet with TAC on Bitcoin' }[hxSendAt()] || 'a Tacit wallet'], ['The link', 'opens this payment, filled in']]);
 const hxCanShare = () => typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches;
 function hxAskLink() {
-  const a = S.key?.tacit, u = hxUnits(), dp = hxPayP();
-  if (!a) return '';
-  return dp ? `${location.origin}/pay/eth/#pay=${encodeURIComponent(a)}${dp.chain ? `&chain=${dp.chain.chainId}` : `&asset=${dp.sym.toLowerCase()}`}${u ? `&amount=${plain(u, dp.dec)}` : ''}` : `${location.origin}${SPXP ? '/spx/' : '/'}#card=send:${HX.send}&to=${encodeURIComponent(a)}${u ? `&amt=${plain(u, hxDec())}` : ''}`;
+  const a = S.key?.tacit, u = hxUnits();
+  if (!a || hxSendSf()) return '';
+  return `${location.origin}${SPXP ? '/spx/' : '/'}#card=send:${HX.send}&to=${encodeURIComponent(a)}${u ? `&amt=${plain(u, hxDec())}` : ''}`;
 }
 let qrMod = null;
 const qrModule = () => (qrMod ||= import('/qr.js?cb=7ca24213'));
@@ -12267,6 +12276,7 @@ function hxAskQr() {
   qrModule().then((m) => { if (el.__u === url) el.innerHTML = m.qrSvg(url, 168, 'QR code of the payment link'); }, () => { el.hidden = true; });
 }
 async function hxAskGo() {
+  if (hxSendSf()) { location.href = `/starfish/?tab=receive&asset=${HX_SF[HX.send][0]}`; return; }
   if (!S.key?.tacit) return openSheet('wallet');
   const url = hxAskLink();
   if (hxCanShare()) { try { await navigator.share({ url, title: 'Payment request' }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
@@ -12340,7 +12350,7 @@ function hxRcptCheck() {
   if (hxSendSf() && !HX.ask) { if (is === 'eth' || is === 'tacit2') show(false, html`<span class="mono">${viewAddr(raw, is === 'eth' ? 8 : 10)}</span>`); return; }
   const outTo = (a) => show(false, html`${a.name} has no Tacit address, so it is paid at <span class="mono">${viewAddr(a.address, 10)}</span>, out of the pool`);
   if (hxNamed(raw) && !HX.ask && !hxSendBtc()) return HX.send === 'ctac' ? show(false, html`${HX.rcName.name} → <span class="mono">${viewAddr(HX.rcName.address, 8)}</span> · leaves the Tacit chain there as public TAC`)
-    : hxSendWallet() ? show(false, html`${HX.rcName.name} has no Tacit address, so it is sent to <span class="mono">${viewAddr(HX.rcName.address, 10)}</span>, publicly`) : outTo(HX.rcName);
+    : hxSendWallet() ? show(false, payDepositsOpen() ? html`${HX.rcName.name} has no Tacit address, so it is sent to <span class="mono">${viewAddr(HX.rcName.address, 10)}</span>, publicly` : html`${HX.rcName.name} → <span class="mono">${viewAddr(HX.rcName.address, 10)}</span>`) : outTo(HX.rcName);
   const btcName = hxSendBtc() && is === 'name', btcTo = btcName || (hxSendBtc() && !!S.key && ['btc', 'tacit1', 'tcs1'].includes(is)), pool = hxSendWallet() || !!hxPayP();
   if (/^0x[0-9a-fA-F]{40}$/.test(raw) && !HX.ask && !hxSendBtc()) return show(false, HX.send === 'ctac' ? html`<span class="mono">${viewAddr(raw, 8)}</span> · leaves the Tacit chain there as public TAC: the address and amount are seen, not who sent it` : html`<span class="mono">${viewAddr(raw, 8)}</span>`);
   if (!raw || HX.ask || (hxSendBtc() ? !btcTo : hxRcptKind())) return;
@@ -12353,9 +12363,19 @@ function hxRcptCheck() {
         show(false, html`${r.name ? html`${r.name} → ` : ''}<span class="mono">${r.shown}</span>${/^tacit1/i.test(r.address) ? html` · ID <b class="num">${addressId(r.address)}</b>` : ''}`);
       }, (e) => show(true, html`${errText(e)}`));
     }
-    if (pool && /^tacit1/i.test(raw)) { try { if (!decodeTacitAddress(raw.toLowerCase()).lanes.pool) return show(true, html`This Tacit address is from before pool payments, so it cannot be paid here. Ask for the one their Tacit wallet shows now.`); } catch {} }
-    (pool ? hxPoolRcpt(raw) : resolveToM(raw)).then((r) => {
+    // a wallet's coin goes out in the open, to the name's Ethereum address; its TAC goes to the name's Tacit one where the Tacit chain takes it straight from the wallet
+    const open = is === 'name' && hxSendWallet() && !payDepositsOpen(), toName = () => nameAddrM(raw).then((a) => {
       if (my !== hxRcSeq) return;
+      if (!a) return show(true, html`${raw} has no Ethereum address.`);
+      HX.rcName = { raw, name: a.name, address: a.address, k };
+      show(false, html`${a.name} → <span class="mono">${viewAddr(a.address, 10)}</span>`);
+      hxRcptChanged(); hxQuote(); hxHave();
+    }, (e) => show(true, html`${errText(e)}`));
+    if (open && !(HX.send === 'wtac' && chainOn() && S.key)) return toName();
+    if (pool && !(hxSendWallet() && !payDepositsOpen()) && /^tacit1/i.test(raw)) { try { if (!decodeTacitAddress(raw.toLowerCase()).lanes.pool) return show(true, html`This Tacit address is from before pool payments, so it cannot be paid here. Ask for the one their Tacit wallet shows now.`); } catch {} }
+    (pool && !(hxSendWallet() && !payDepositsOpen() && /^tacit1/i.test(raw)) ? hxPoolRcpt(raw) : resolveToM(raw)).then((r) => {
+      if (my !== hxRcSeq) return;
+      if (open) { HX.rcRes = { raw, r, k }; if (String(r.pubHex).replace(/^0x/, '').toLowerCase() === S.key?.pubHex || !hxChainWalletRoute()) return toName(); }
       if (String(r.pubHex).replace(/^0x/, '').toLowerCase() === S.key?.pubHex) return hxSendWallet() ? show(false, html`Your own Tacit address: it goes into your private ${hxSendOf()[1]}`) : show(true, html`That is your own Tacit address.`);
       const to = r.address || (/^(tacit1|bp1)/i.test(raw) ? raw : '');
       if (!to && !r.name) return;
@@ -12364,6 +12384,7 @@ function hxRcptCheck() {
       show(false, html`${r.name ? html`${r.name} → ` : ''}<span class="mono">${viewAddr(to, 10)}</span>${to ? html` · ID <b class="num">${addressId(to)}</b>` : ''}`);
       if (!pool && HX.q && !HX.q.busy && !HX.q.warn && HX.q.eth === Number(hxUnits()) / 1e8) hxLockAhead();
     }, (e) => {
+      if (open) return toName();
       if (e?.code === 'no-pool') return show(true, html`${e.message}`);
       if (e?.code === 'bad-recipient') return show(full, html`${hxPartSay(raw)}`);
       if (e?.code === 'no-record' && !hxIsLp()) {
@@ -12428,7 +12449,7 @@ function hxRecentAdd(to, paid = false) {
 function hxRecentPaint() {
   const el = $('#hx-recent');
   if (!el) return;
-  const list = HX.rcpt || HX.ask ? [] : hxRecent().filter((to) => hxPays(HX.send, hxToIs(to))), me = !HX.rcpt && !HX.ask && hxSendWallet() && S.key?.tacit ? S.key.tacit : '';
+  const list = HX.rcpt || HX.ask ? [] : hxRecent().filter((to) => hxPays(HX.send, hxToIs(to))), me = !HX.rcpt && !HX.ask && hxSendWallet() && payDepositsOpen() && S.key?.tacit ? S.key.tacit : '';
   el.hidden = !list.length && !me;
   if (!list.length && !me) { el.__h = ''; return; }
   const view = html`<span class="quick">${me ? html`<button type="button" data-hxto="${me}" title="Your own Tacit address: private to you">Me</button>` : ''}${list.map((to) => html`<button type="button" data-hxto="${to}" title="${to}">${to.length > 22 ? short(to, 8) : to}</button>`)}</span>${list.length ? html`<button class="link" type="button" data-hxto-clear>clear</button>` : ''}`;
@@ -12469,6 +12490,7 @@ function hxSendGo() {
   if (hxSendShut()) { swcKey().catch(() => {}); return; }
   if (!hxUnits()) return hxAskAmt();
   if (!HX.rcpt) return hxAskTo();
+  if (hxToIs() === 'name' && hxSendWallet() && hxSendWay()?.k === 'public') return hxAskTo(`Looking up ${HX.rcpt}. Press again once its address shows.`);
   const at = hxPressAt();
   if (!HX.rcPin && (hxNamed() || hxPoolNamed())) { hxSendPin().then((ok) => { if (!ok) return; if (hxPressAt() !== at) return hxSendMoved(); HX.rcPin = true; try { hxSendGo(); } finally { HX.rcPin = false; } }); return; }
   const k = HX.send, u = hxUnits(), amt = u ? plain(u, hxDec()) : HX.amt, to = hxRcptKind() === 'eth' ? hxTo() : HX.rcpt;
@@ -12697,21 +12719,21 @@ function hxEarns(pool) {
   if (!e) return '';
   return v.terms ? 'earns TAC' : `earns TAC from ${new Date(e.fromDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
 }
-// The coin to use where the V1 pool has none to give: it takes no deposits.
-const HX_V1NEXT = { eth: 'sfeth', tac: 'sftac', cusd: 'sfdai' };
+// The coin to use where the V1 pool or the Pay pool has none to give: neither takes deposits.
+const HX_NEXT = { eth: 'sfeth', tac: 'sftac', cusd: 'sfdai', pp: 'sfeth', ptac: 'sftac', usdc: 'sfdai', usdt: 'sfdai' };
 const hxTakeLink = (k, text) => html`<button class="link" type="button" data-hxtake="${k}">${text}</button>`;
 const hxHaveLine = (ic, cls, text, way = '') => html`<span class="hx-pl hx-tp">${hxIco(ic, cls)}<span>${text}</span>${way}</span>`;
 // An empty balance says the same for every coin: that there is none where it would be sent from, and the way to have some.
 function hxSendNone(k) {
-  const [, unit, ic] = hxSendOf(k), p = hxDevAny(k), pay = k === 'pp' ? chainSlug(hxChain()) : p?.slug, cls = hxIcoCls(k), earns = p ? hxEarns(p.pool) : '', to = (href, text, br = '') => html`<a class="link" href="${href}"${/^#[^/]/.test(href) ? html` data-link="${href.slice(1)}"` : ''}${br ? html` data-br="${br}"` : ''}>${text}</a>`;
+  const [, unit, ic] = hxSendOf(k), p = hxDevAny(k), pay = k === 'pp' ? chainSlug(hxChain()) : p?.slug, cls = hxIcoCls(k), earns = p && payDepositsOpen() ? hxEarns(p.pool) : '', to = (href, text, br = '') => html`<a class="link" href="${href}"${/^#[^/]/.test(href) ? html` data-link="${href.slice(1)}"` : ''}${br ? html` data-br="${br}"` : ''}>${text}</a>`;
   const coming = hxSendSf(k) ? hxSfRow(k)?.coming ?? 0n : k === 'btc' ? BTC.pending ?? 0n : 0n;
   if (coming > 0n) return hxHaveLine(ic, cls, k === 'btc' ? `${fmt(coming, 8, 8)} BTC is on its way to your Bitcoin address, waiting for its confirmation.` : `${fmt(coming, 8, 6)} ${unit} is arriving in Starfish. You can send it once it lands.`);
   const get = k === 'tac' && v1DepositsOpen() && hxWalletTac() > 0n ? ['shield:wtac:defi:v1', 'Make your TAC private'] : HX_GET[k];
   return hxHaveLine(ic, cls, `No ${unit} ${hxWhere(k)} yet.`, hxSendSf(k) ? to(`/starfish/?asset=${HX_SF[k][0]}`, `Deposit ${unit}`)
-    : pay ? html`${to(`#device/${pay}/deposit`, `Deposit ${unit}`)}${earns ? html`<span class="hx-earn"> · ${earns}</span>` : ''}`
+    : pay && payDepositsOpen() ? html`${to(`#device/${pay}/deposit`, `Deposit ${unit}`)}${earns ? html`<span class="hx-earn"> · ${earns}</span>` : ''}`
     : k === 'btc' ? to('#bitcoin/receive', 'Receive BTC') : k === 'tacb' ? to('#/chains/bridge', 'Bridge it →', 'tac')
     : get ? html`<button class="link" type="button" data-hxin="${get[0]}">${get[1]}</button>`
-    : HX_V1NEXT[k] && !SPXP ? hxTakeLink(HX_V1NEXT[k], `Send ${hxSendOf(HX_V1NEXT[k])[1]} instead`) : '');
+    : HX_NEXT[k] && !SPXP ? hxTakeLink(HX_NEXT[k], `Send ${hxSendOf(HX_NEXT[k])[1]} from Starfish instead`) : '');
 }
 // A transfer in the open of a coin that is also held privately, and covers it: sent from there, nobody sees who it is from.
 function hxSendPriv(k) {
@@ -13138,6 +13160,7 @@ const chainWaits = () => chainOwed() > 0n && !CH.paying;      // a withdrawal th
 const hxMoveFixed = () => ['btcpool', 'tbback', 'xb'].includes(HX.mode) || (HX.mode === 'btc' && HX.dir === 'in') || (HX.mode === 'chainout' && chainWaits());
 const hxMoves = {
   key: hxMoveKey,
+  payShut: () => !payDepositsOpen(),
   quote: (key, amt, cb) => {
     if (HX.tab !== 'swap') return;
     if ((HXM.key !== key || HX.amt !== amt) && HX.mz?.textContent && SWC.el?.querySelector('#go')?.getAttribute('aria-busy') !== 'true') say(HX.mz, '');
@@ -13290,6 +13313,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     if (pool) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(a); if (amt) HX.sfAmt = String(amt); }
     else if (bare) hxSetTab(tab);
     else if (cross) { HX.tab = 'bridge'; HX.more = 'bridge'; HX.br = a; HX.brAll = null; HX.placePick = true; HX.placeAuto = null; }
+    else if (tab === 'shield' && SF_PAY[a] && b === 'pay' && !payDepositsOpen() && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(...SF_PAY[a]); if (amt) HX.sfAmt = String(amt); }
     else if (tab === 'shield' && SF_FROM[a] && (!b || b === 'defi') && (r !== 'v1' || !v1DepositsOpen()) && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(SF_FROM[a]); if (amt) HX.sfAmt = String(amt); }
     else if (tab === 'shield') { HX.v1 = true; HX.tab = 'swap'; SWC.ask = a === 'ether' && /^0x[0-9a-fA-F]{40}$/.test(b || '') ? new URLSearchParams({ from: 'ETH', to: b.toLowerCase(), private: 'to', ...(amt ? { amt } : {}) }) : xtLinked(a) ? xtShieldAsk(a, amt, b === 'wallet') : hxMoveAsk(a, b, amt); HX.flow = hxFlowOf(SWC.ask);
       if (!v1DepositsOpen() && !SPXP && SWC.ask.get('private') === 'to') { SWC.ask.delete('private'); SWC.ask.delete('from-at'); HX.v1 = false; HX.flow = null; } }
@@ -14062,7 +14086,7 @@ function hxSubOf(id, k) {
     return v > 0n ? `includes ${fmt(v, bx.tdec, 4)} just arrived from Ethereum · sent from there, no move needed` : 'on Bitcoin, to any tacit1 address';
   }
   if (id === 'hx-sa' && k === 'tacb') { const v = tacTaproot().v; return v > 0n ? `includes ${fmt(v, 8, 4)} just arrived from Ethereum · sent from there, no move needed` : 'at your Bitcoin address'; }
-  if (id === 'hx-sa' && HX.ask && hxSendAt(k) !== 'v1') return { pp: 'private ETH · from any wallet, on ', ptac: 'private TAC · from any wallet', usdc: 'a private dollar · from any wallet', usdt: 'a private dollar · from any wallet', ctac: 'private TAC · from the Tacit chain', btc: 'a silent payment', tacb: 'to your Bitcoin address' }[k] || '';
+  if (id === 'hx-sa' && HX.ask && hxSendAt(k) !== 'v1') return { sfeth: 'private ETH · from any wallet', sftac: 'private TAC · from any wallet', sfdai: 'a private dollar · from any wallet', sfwst: 'private staked ETH · from any wallet', ctac: 'private TAC · from the Tacit chain', btc: 'a silent payment', tacb: 'to your Bitcoin address' }[k] || '';
   if (id === 'hx-sa') return { sfeth: 'private ETH · pay a name, tacit2 or 0x', sftac: 'private TAC · pay a name, tacit2 or 0x', sfdai: 'a private dollar · pay a name, tacit2 or 0x', sfwst: 'private staked ETH · pay a name, tacit2 or 0x', ether: 'Ether', wtac: 'Tacit’s token', wusdc: 'a dollar', wusdt: 'a dollar', eth: 'ETH, made private · swap, farm, borrow', tac: 'Tacit’s token · swap, farm, borrow', cusd: 'a dollar borrowed against cBTC', cbtc: 'bitcoin, 1:1 with BTC', pp: 'private ETH · pay anyone on ', ctac: 'private TAC · on the Tacit chain', ptac: 'private TAC · pay anyone on Ethereum', usdc: 'a private dollar · pay anyone on Ethereum', usdt: 'a private dollar · pay anyone on Ethereum', tacb: 'at your Bitcoin address', btc: 'a silent payment' }[k] || '';
   if (HX.tab === 'borrow') return k === 'btc' ? 'locked for cUSD or cBTC' : 'held, put up for cUSD';
   return { ether: 'zapped in, one transaction', wtac: 'public ERC-20', eth: 'ETH, made private', tac: 'Tacit’s token' }[k] || '';
@@ -14123,7 +14147,8 @@ const hxChainMarks = () => {
 function hxPick(sel, opener, animate = false) {
   const card = $('#hx'), panel = $('#hx-panel');
   card.__pkClose?.();
-  const os = [...sel.options].filter((o) => sel.id !== 'hx-sa' || !hxSendHid(o.value));
+  const shown = () => [...sel.options].filter((o) => sel.id !== 'hx-sa' || !hxSendHid(o.value));
+  let os = shown();
   if (os.length < 2 || !panel) return;
   const sfKey = (v) => (sel.id === 'sf-coin' ? sfHeldKey(v) : v);
   const held = (o) => { const hk = sfKey(o.value); return sel.id === 'hx-to' || !hk ? null : hxHeldOf(hk); };
@@ -14141,19 +14166,19 @@ function hxPick(sel, opener, animate = false) {
   box.className = 'pk';
   const groupOf = (o) => { const g = o.parentElement; return !many || !g?.dataset?.place ? null : g.label; };
   const ranks = new Map(tabbed ? os.map((o) => { const h = held(o); return [o, h && h[0] > 0n ? 0 : h ? 2 : 1]; }) : []);
-  const inPlace = (p) => os.map((o, i) => [o, i]).filter(([o]) => placeOf(o) === p).sort((a, b) => ranks.get(a[0]) - ranks.get(b[0]) || a[1] - b[1]).map(([o]) => o);
+  const inPlace = (p) => os.map((o, i) => [o, i]).filter(([o]) => placeOf(o) === p).sort((a, b) => (ranks.get(a[0]) ?? 0) - (ranks.get(b[0]) ?? 0) || a[1] - b[1]).map(([o]) => o);
   const hide = (p) => (p === kind ? '' : html` hidden`);
   const homeOf = (o) => hxHomeOf(o.value);
   const placeRows = (p) => {
     const os_ = inPlace(p), homes = p === 'private' ? Object.entries(HX_HOME).filter(([h]) => os_.some((o) => homeOf(o) === h)) : [];
-    if (homes.length < 2) return os_.map((o) => row(o));
+    if (!homes.length || SPXP) return os_.map((o) => row(o));
     return homes.map(([h, label]) => html`<p class="pk-sub" data-kind="${p}"${hide(p)}>${label}</p>${os_.filter((o) => homeOf(o) === h).map((o) => row(o))}`);
   };
-  const rows = tabbed
+  const list = () => (tabbed
     ? kinds.map((p) => html`<p class="pk-g kh" data-kind="${p}"${hide(p)}>${HX_PLACE[p]}</p><p class="pk-d" data-kind="${p}"${hide(p)}>${HX_KIND[p].note}</p>${placeRows(p)}`)
-    : os.map((o, i) => { const g = groupOf(o); return html`${g && (i === 0 || g !== groupOf(os[i - 1])) ? html`<div class="pk-g${o.parentElement.dataset.place === 'private' ? ' priv' : ''}">${g}</div>` : ''}${row(o)}`; });
+    : os.map((o, i) => { const g = groupOf(o); return html`${g && (i === 0 || g !== groupOf(os[i - 1])) ? html`<div class="pk-g${o.parentElement.dataset.place === 'private' ? ' priv' : ''}">${g}</div>` : ''}${row(o)}`; }));
   const kindBtn = (p) => html`<button type="button" role="radio" data-kind="${p}" aria-checked="${String(p === kind)}" tabindex="${p === kind ? 0 : -1}" title="${HX_KIND[p].tip}">${p === 'wallet' ? HX_WALLET_MARK : p === 'bitcoin' ? html`<svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>` : html`<span class="lock" aria-hidden="true"></span>`}${HX_PLACE[p]}</button>`;
-  box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${rows}</div></div>`.s;
+  box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${list()}</div></div>`.s;
   panel.append(box);
   const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus({ preventScroll: !!drawer });
   const dismiss = () => { close(); back(); };
@@ -14192,6 +14217,8 @@ function hxPick(sel, opener, animate = false) {
   card.__pkClose = close;
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
+    const now = shown();
+    if (now.length > os.length) { os = now; const on = document.activeElement?.dataset?.v; mount($('.pk-l', box), html`${list()}`); if (on) $(`.pk-r[data-v="${on}"]`, box)?.focus({ preventScroll: true }); }
     for (const r of $$('.pk-r', box)) {
       const hk = sfKey(r.dataset.v);
       if (!hk) continue;
@@ -14200,7 +14227,7 @@ function hxPick(sel, opener, animate = false) {
       r.classList.toggle('off', !!h && h[0] === 0n);
     }
   };
-  if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => sfKey(o.value)).filter(Boolean));
+  if (sel.id !== 'hx-to') hxWarmBals([...os.map((o) => sfKey(o.value)).filter(Boolean), ...(sel.id === 'hx-sa' && !HX.ask ? HX_PAYS4 : [])]);
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
     if (drawer?.exiting) return;
@@ -16250,7 +16277,7 @@ function hxLeadPaint() {
   else if (hk === 'withdraw') t = br ? 'Out of the pool to Bitcoin.' : 'Out of the pool to any address.';
   else if (hk === 'swap' && SWC.card?.params?.()?.get('from-at') === 'btc' && SWC.card?.params?.()?.get('to-at') === 'btc') t = 'tETH and TAC on Bitcoin, in one pool.';
   else if (hk === 'swap') t = SWC.card?.atomic ? 'Bitcoin and ETH, swapped directly, either way.' : SWC.card?.params?.()?.get('private') === 'swap' ? 'Private: your coin goes into Starfish first, then out to the address you choose.' : SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Turn on Swap privately to hide where it goes.';
-  else if (hk === 'send') t = HX.ask ? (hxSendAt() === 'pay' ? 'A link anyone can pay you with.' : 'A link any Tacit wallet can pay you with.') : hxSendSf() ? 'tacit2 stays private. An 0x address leaves the pool.' : HX.send === 'tacb' || hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
+  else if (hk === 'send') t = HX.ask ? (hxSendSf() ? 'Anyone can pay you, from any wallet or exchange.' : 'A link any Tacit wallet can pay you with.') : hxSendSf() ? 'tacit2 stays private. An 0x address leaves the pool.' : HX.send === 'tacb' || hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? (payDepositsOpen() ? 'tacit1 is paid privately, 0x in the open.' : 'From your wallet, in the open, to any name or 0x address.') : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'wtac' ? 'TAC into the TAC/ETH pool. Earn TAC every day, in points.' : 'ETH into the TAC/ETH pool. Earn TAC every day, in points.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
   const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Deposit into Starfish instead →' : '';
@@ -16789,17 +16816,17 @@ function paintHx() {
   } else {
     const [, unit] = hxSendOf(), groups = hxGroups('send'), place = hxPlaceOf('send', HX.send);
     HX.listed = hxSendKeys();
-    const what = (lbl, label) => field(lbl, heldAt(place, place === 'private' && !SPXP ? HX_HOME[hxHomeOf(HX.send)] : ''), hxIsLp() && lbl === 'You send' ? html`<span class="say">a quarter, half or all of it</span>` : amt(`${unit} ${lbl === 'You ask for' ? 'to ask for' : 'to send'}`), coin('hx-sa', label, groups, HX.send), true, place === 'private',
+    const what = (lbl, label) => field(lbl, heldAt(place, place === 'private' && !SPXP ? HX_HOME[hxHomeOf(HX.send)] : ''), HX.ask && hxSendSf() ? html`<span class="say">any amount</span>` : hxIsLp() && lbl === 'You send' ? html`<span class="say">a quarter, half or all of it</span>` : amt(`${unit} ${lbl === 'You ask for' ? 'to ask for' : 'to send'}`), coin('hx-sa', label, groups, HX.send), !(HX.ask && hxSendSf()), place === 'private',
       hxIsLp() && lbl === 'You send' ? html`<div class="hx-mode" role="radiogroup" aria-label="How much">${[['q', 'A quarter'], ['h', 'Half'], ['all', 'All']].map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(hxLpPart() === k)}" data-hxlpp="${k}">${t}</button>`)}</div>` : '');
     HX.askFor = S.key?.tacit || '';
     const sw = html`<div class="hx-mode hx-sr" role="radiogroup" aria-label="Send or request">${[['hx-pay', 'Send', !HX.ask], ['hx-ask', 'Request', !!HX.ask]].map(([i, t, on]) => html`<button type="button" role="radio" id="${i}" aria-checked="${String(on)}">${t}</button>`)}</div>`;
     body = HX.ask ? html`${sw}${what('You ask for', 'Asset to ask for')}
       ${mid()}
-      ${field('Paid to', html`<span class="where">your tacit1 address</span>`, html`<span class="say">${HX.askFor ? viewAddr(HX.askFor, 12) : 'tacit1…'}</span>`, '', false)}
+      ${hxSendSf() ? field('Paid to', html`<span class="where">your Starfish address</span>`, html`<span class="say">tacit2…, or 0x… for any wallet</span>`, '', false) : field('Paid to', html`<span class="where">your tacit1 address</span>`, html`<span class="say">${HX.askFor ? viewAddr(HX.askFor, 12) : 'tacit1…'}</span>`, '', false)}
       ${chainRow}<dl class="rcpt" id="hx-receipt">${hxAskSays().map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
       <div class="hx-qr" id="hx-qr" hidden></div>
       <div class="hx-have" id="hx-have" hidden></div>
-      ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
+      ${button(hxSendSf() ? 'Continue in Starfish' : HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
       ${field('To', html`<span class="where">${hxArrives()}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${hxToHint()}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><p class="hx-rc" id="hx-stealth-note"${hxStealthOn() ? '' : html` hidden`}>${HX_STEALTH_NOTE} <a href="#private-receive">Private receive</a> is where a recipient finds and moves it.</p><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}

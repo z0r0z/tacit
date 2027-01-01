@@ -27,7 +27,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BASE = `http://127.0.0.1:${server.address().port}/`;
 const THEM = '0x1111111111111111111111111111111111111111';
-const PRIVATE = 'sfeth,sftac,sfdai,sfwst,pp,ptac,usdc,usdt';
+const PRIVATE = 'sfeth,sftac,sfdai,sfwst';
 
 const visible = (page) => page.$$eval('#hx .pk .pk-r', (rs) => rs.filter((r) => !r.hidden).map((r) => r.dataset.v).join());
 const homes = (page) => page.$$eval('#hx .pk .pk-sub', (ps) => ps.filter((p) => !p.hidden).map((p) => p.textContent.trim()).join());
@@ -63,19 +63,17 @@ const run = async (w, h, phone) => {
   if (process.env.SHOTS) { await sleep(250); await page.screenshot({ path: join(process.env.SHOTS, `picker-${tag}.png`) }); }
   const kinds = await page.$$eval('#hx .pk .pk-kind [role="radio"]', (b) => b.map((x) => `${x.textContent.trim()}${x.getAttribute('aria-checked') === 'true' ? '*' : ''}`).join());
   ok(kinds === 'Wallet,Private*,Bitcoin', `${tag}: the Send picker is a switch between Wallet, Private and Bitcoin, opened on the place of the coin it has (${kinds})`);
-  ok(await visible(page) === PRIVATE, `${tag}: Private lists what is in Starfish, then in the Pay pool; the V1 pool's coins are left to who holds them (${await visible(page)})`);
-  ok(await homes(page) === 'Starfish,Pay pool', `${tag}: each pool is named over its coins, as the Portfolio names it (${await homes(page)})`);
+  ok(await visible(page) === PRIVATE, `${tag}: Private lists what is in Starfish; the coins of the pools that take no deposits are left to who holds them (${await visible(page)})`);
+  ok(await homes(page) === 'Starfish', `${tag}: the pool is named over its coins, as the Portfolio names it (${await homes(page)})`);
   const note = await page.$eval('#hx .pk .pk-d:not([hidden])', (p) => p.textContent.trim());
   ok(/^Held privately\./.test(note) && (await page.$$('#hx .pk .pk-d:not([hidden])')).length === 1, `${tag}: one line says what Private is (${note})`);
 
-  // each coin says what it is, and a coin held in two pools who each pays
-  const subs = { sfeth: 'private ETH · pay a name, tacit2 or 0x', sftac: 'private TAC · pay a name, tacit2 or 0x', sfdai: 'a private dollar · pay a name, tacit2 or 0x', usdc: 'a private dollar · pay anyone on Ethereum', usdt: 'a private dollar · pay anyone on Ethereum', ptac: 'private TAC · pay anyone on Ethereum' };
+  // each coin says what it is, and who it pays
+  const subs = { sfeth: 'private ETH · pay a name, tacit2 or 0x', sftac: 'private TAC · pay a name, tacit2 or 0x', sfdai: 'a private dollar · pay a name, tacit2 or 0x', sfwst: 'private staked ETH · pay a name, tacit2 or 0x' };
   for (const [v, s] of Object.entries(subs)) { const got = await rowText(page, v); ok(got === s, `${tag}: ${v} reads "${s}" (${got})`); }
-  const pp = await rowText(page, 'pp');
-  ok(/^private ETH · pay anyone on$/.test(pp) && (await page.$$('#hx .pk .pk-r[data-v="pp"] .cm svg.tk')).length >= 2, `${tag}: private ETH names its chains by their marks (${pp})`);
 
-  // the private form of a coin has the dashed ring (private ETH in the Pay pool is a mark with the ring drawn in)
-  ok((await Promise.all(['sfeth', 'sftac', 'sfdai', 'sfwst', 'usdc', 'usdt', 'ptac'].map((v) => ringed(page, v)))).every(Boolean), `${tag}: what is private wears the ring, in Starfish as in the Pay pool`);
+  // the private form of a coin has the dashed ring
+  ok((await Promise.all(['sfeth', 'sftac', 'sfdai', 'sfwst'].map((v) => ringed(page, v)))).every(Boolean), `${tag}: what is private wears the ring`);
 
   // Wallet and Bitcoin are one press away, and the arrows move between the places
   await page.click('#hx .pk .pk-kind [data-kind="wallet"]');
@@ -93,10 +91,10 @@ const run = async (w, h, phone) => {
 
   // choosing a coin: its ring, its place and its pool are read from the field
   await page.click('#hx .pk .pk-kind [data-kind="private"]');
-  await page.click('#hx .pk .pk-r[data-v="usdc"]');
-  await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'usdc');
-  ok(await where(page) === 'Private · Pay pool' && await pillRing(page), `${tag}: private USDC reads Private · Pay pool and wears the ring in the field (${await where(page)})`);
-  ok(/^tacit1 stays private\. An 0x address leaves the pool\.$/.test(await lead(page)), `${tag}: its line says what each address does (${await lead(page)})`);
+  await page.click('#hx .pk .pk-r[data-v="sfdai"]');
+  await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'sfdai');
+  ok(await where(page) === 'Private · Starfish' && await pillRing(page), `${tag}: private DAI reads Private · Starfish and wears the ring in the field (${await where(page)})`);
+  ok(/^tacit2 stays private\. An 0x address leaves the pool\.$/.test(await lead(page)), `${tag}: its line says what each address does (${await lead(page)})`);
   await open(page);
   ok(await visible(page) === PRIVATE, `${tag}: it opens on Private again`);
   await page.keyboard.press('Escape');
@@ -107,7 +105,7 @@ const run = async (w, h, phone) => {
   await page.click('#hx .pk .pk-r[data-v="wusdc"]');
   await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'wusdc');
   ok(await where(page) === 'Wallet' && !(await pillRing(page)), `${tag}: the wallet's USDC reads Wallet and has no ring`);
-  ok(/^tacit1 is paid privately, 0x in the open\.$/.test(await lead(page)) && await go(page) === 'Send USDC', `${tag}: with no recipient the button does not promise privacy (${await lead(page)})`);
+  ok(/^From your wallet, in the open, to any name or 0x address\.$/.test(await lead(page)) && await go(page) === 'Send USDC', `${tag}: with no recipient the button does not promise privacy (${await lead(page)})`);
 
   // an amount with no one to send it to asks for the recipient, in place, and opens nothing
   await page.fill('#hx-amt', '5');
@@ -117,15 +115,15 @@ const run = async (w, h, phone) => {
   await page.waitForFunction(() => /public transfer/.test(document.querySelector('#hx-way')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
   ok(await go(page) === 'Send USDC' && /^A public transfer from your/.test(await way(page)), `${tag}: an Ethereum address is a public transfer from the wallet`);
   await page.fill('#hx-rcpt', '');
-  await take(page, 'pp');
+  await take(page, 'btc');
   await page.fill('#hx-amt', '0.2');
   // signed out, what the Tacit key holds needs its wallet opened first, and the payment is still there after
-  ok(await go(page) === 'Sign in to send', `${tag}: private ETH asks for the sign-in (${await go(page)})`);
+  ok(await go(page) === 'Sign in to send', `${tag}: BTC on the Tacit key's own address asks for the sign-in (${await go(page)})`);
   await page.click('#hx-go');
   ok(await page.waitForSelector('#sheet-wallet[open]', { timeout: 30000 }).then(() => true, () => false), `${tag}: and the press opens it`);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-  ok(await where(page) === 'Private · Pay pool' && await page.inputValue('#hx-amt') === '0.2', `${tag}: closed again, the payment is as it was`);
+  ok(await page.waitForFunction(() => document.querySelector('#hx-amt')?.getClientRects().length > 0, null, { timeout: 30000 }).then(() => true, () => false) && await where(page) === 'Bitcoin' && await page.inputValue('#hx-amt') === '0.2', `${tag}: closed again, the payment is as it was`);
 
   // a coin a link asks for, as an old one names the V1 pool's, is opened on and listed under its pool; off the Pay page Send and Request are one switch on the card
   await page.evaluate(() => { location.hash = '#card=send:eth'; });
@@ -137,15 +135,15 @@ const run = async (w, h, phone) => {
   const kept = await page.evaluate(() => { location.hash = '#card=send:eth'; document.querySelector('#hx-amt').dispatchEvent(new Event('input', { bubbles: true })); return location.hash; });
   ok(kept === '#card=send:eth' && await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'eth', null, { timeout: 10000 }).then(() => true, () => false), `${tag}: a link opened while the card is painted again is read all the same (${kept})`);
   await open(page);
-  ok(await visible(page) === `${PRIVATE},eth` && await homes(page) === 'Starfish,Pay pool,V1 pool', `${tag}: and it is listed, under the V1 pool's name (${await homes(page)})`);
+  ok(await visible(page) === `${PRIVATE},eth` && await homes(page) === 'Starfish,V1 pool', `${tag}: and it is listed, under the V1 pool's name (${await homes(page)})`);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('#hx .pk'));
   await take(page, 'wusdc');
   ok(await page.$$eval('#hx-panel .hx-sr [role="radio"]', (b) => b.map((x) => x.textContent + (x.getAttribute('aria-checked') === 'true' ? '*' : '')).join()) === 'Send*,Request', `${tag}: Send and Request are a switch, on Send`);
   await page.click('#hx-ask');
-  ok(/You ask for/.test(await page.$eval('#hx-panel', (e) => e.textContent)) && await page.$eval('#hx-ask', (b) => b.getAttribute('aria-checked')) === 'true' && await coin(page) === 'usdc', `${tag}: Request asks for the dollar any wallet can pay into the Pay pool (${await coin(page)})`);
+  ok(/You ask for/.test(await page.$eval('#hx-panel', (e) => e.textContent)) && await page.$eval('#hx-ask', (b) => b.getAttribute('aria-checked')) === 'true' && await coin(page) === 'sfdai' && await go(page) === 'Continue in Starfish', `${tag}: Request asks for the dollar any wallet can pay into Starfish (${await coin(page)}, ${await go(page)})`);
   await open(page);
-  ok(await visible(page) === 'pp,ptac,usdc,usdt', `${tag}: and offers the coins that can be asked for (${await visible(page)})`);
+  ok(await visible(page) === PRIVATE, `${tag}: and offers the coins that can be asked for (${await visible(page)})`);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('#hx .pk'));
   await page.click('#hx-pay');

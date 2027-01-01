@@ -4,7 +4,8 @@
 //   · it opens on a coin that is held, and stays there once an amount, a coin or somebody to pay is in;
 //   · an address the coin does not pay is named, and one press changes to a coin that pays it, with the address kept;
 //   · an empty balance says where it is empty, and its link leads to the place that fills it;
-//   · Request asks for a coin anyone can pay with, and Send goes back to the coin it was on;
+//   · Request asks for a coin anyone can pay with, by a link or on Starfish's page, and Send goes back to the coin it was on;
+//   · nothing new goes into the Pay pool: its coins are listed for who holds them, and a wallet's coin is a plain transfer;
 //   · what is held in Starfish is handed to its page with the amount and the address, and the link carries neither;
 //   · signed out, what the Tacit key holds asks for the sign-in first, by every way there is, and comes back to the payment as it was.
 //
@@ -88,7 +89,7 @@ const shot = (p, name) => (SHOTS ? p.screenshot({ path: join(SHOTS, `${name}.png
 
 // What each balance pays, as the code that sends it takes it
 const KIND = { sfeth: 'starfish', sftac: 'starfish', sfdai: 'starfish', sfwst: 'starfish', pp: 'pay', ptac: 'pay', usdc: 'pay', usdt: 'pay', ctac: 'chain', eth: 'v1', tac: 'v1', cusd: 'v1', cbtc: 'v1', ether: 'wallet', wtac: 'wallet', wusdc: 'wallet', wusdt: 'wallet', btc: 'btc', tacb: 'tacb' };
-const PAYS = { starfish: ['eth', 'tacit2', 'name'], pay: ['eth', 'tacit1', 'bp1', 'name'], chain: ['eth', 'tacit1', 'stealth', 'name'], v1: ['eth', 'tacit1', 'name'], wallet: ['eth', 'tacit1', 'bp1', 'name'], btc: ['btc', 'tacit1', 'name'], tacb: ['tacit1', 'tcs1', 'name'] };
+const PAYS = { starfish: ['eth', 'tacit2', 'name'], pay: ['eth', 'tacit1', 'bp1', 'name'], chain: ['eth', 'tacit1', 'stealth', 'name'], v1: ['eth', 'tacit1', 'name'], wallet: ['eth', 'name'], btc: ['btc', 'tacit1', 'name'], tacb: ['tacit1', 'tcs1', 'name'] };
 const X = '0x1111111111111111111111111111111111111111', T2 = `tacit2:${'a1'.repeat(32)}`, BC = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
 const ST = 'st:eth:0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179802c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
 const NAMED = { eth: 'an Ethereum address', btc: 'a Bitcoin address', tacit1: 'a tacit1 address', bp1: 'a Pay pool address', tacit2: 'a Starfish address', tcs1: 'a shielded Bitcoin address', stealth: 'a stealth address' };
@@ -129,7 +130,13 @@ const runs = {
     wrong = other.filter((r) => sym[r.now.coin] !== sym[r.k] && known.some((q) => sym[q.k] === sym[r.k] && pays(q.k, r.is)));
     ok(!wrong.length, `the same coin held elsewhere comes before another coin (${wrong.map((r) => `${r.k}/${r.is} -> ${r.now.coin}`).join() || 'always'})`);
     ok(mine.filter((r) => KIND[r.k] === 'starfish').every((r) => r.was.go === 'Continue in Starfish') && mine.filter((r) => r.k === 'ether' && r.is === 'eth').every((r) => r.was.go === 'Send ETH' && /A public transfer/.test(r.was.way))
-      && mine.filter((r) => r.k === 'wtac' && r.is === 'bp1').every((r) => r.was.go === 'Pay them privately') && mine.filter((r) => r.k === 'pp' && r.is === 'eth').every((r) => r.was.go === 'Send to the address' && /Taken out of the pool/.test(r.was.way)), 'the button and the line over it say what that press does');
+      && mine.filter((r) => KIND[r.k] === 'wallet' && r.is === 'name').every((r) => /^Send (ETH|TAC|USD[CT])$/.test(r.was.go) && /A public transfer/.test(r.was.way)) && mine.filter((r) => r.k === 'pp' && r.is === 'eth').every((r) => r.was.go === 'Send to the address' && /Taken out of the pool/.test(r.was.way)), 'the button and the line over it say what that press does');
+
+    // what is held in the Pay pool is in the list, under its name, and each coin says who it pays
+    const listed = () => p.evaluate(() => { const t = globalThis.__t, sel = document.querySelector('#hx-sa'); document.querySelector('#hx-panel .coin[data-pk="hx-sa"]').click(); document.querySelector('#hx .pk .pk-kind [data-kind="private"]').click();
+      const box = document.querySelector('#hx .pk'), seen = (q) => [...box.querySelectorAll(q)].filter((e) => !e.hidden), r = { homes: seen('.pk-sub').map((e) => e.textContent.trim()).join(), coins: seen('.pk-r').map((e) => e.dataset.v).join(), pp: box.querySelector('[data-v="pp"] small')?.textContent.trim() || '', marks: box.querySelectorAll('[data-v="pp"] .cm svg').length }; document.querySelector('#hx').__pkClose(); return r; });
+    let l = await listed();
+    ok(l.homes === 'Starfish,Pay pool,Tacit chain,V1 pool' && /pp,ptac,usdc,usdt/.test(l.coins) && /^private ETH · pay anyone on/.test(l.pp) && l.marks >= 2, `what is held in the Pay pool is listed under its name (${l.homes}: ${l.coins})`);
 
     // what is no address is said, by what it looks like
     for (const [v, re] of [['hello', /not an address or a name/], [X.slice(0, 20), /not whole or has a typo/], ['alice.com', /ends in \.wei, \.gwei or \.eth/]]) {
@@ -157,10 +164,21 @@ const runs = {
     // what is asked for in a request is a coin that whoever pays can have
     await put(p, '#hx-rcpt', ''); await put(p, '#hx-amt', '25');
     const ask = async (k) => { await pick(p, k); await put(p, '#hx-amt', '25'); await p.evaluate(() => { location.hash = '#/payments/request'; }); await until(p, () => globalThis.__t.HX.ask); const r = await say(p); await p.evaluate(() => { location.hash = '#/payments/send'; }); await until(p, () => !globalThis.__t.HX.ask && !!document.querySelector('#hx-rcpt')); return { r, back: await say(p) }; };
-    for (const [k, want] of [['wtac', 'ptac'], ['sftac', 'ptac'], ['ether', 'pp'], ['sfeth', 'pp'], ['sfdai', 'usdc'], ['wusdt', 'usdt'], ['btc', 'btc']]) {
+    for (const [k, want] of [['wtac', 'sftac'], ['sftac', 'sftac'], ['ptac', 'sftac'], ['ether', 'sfeth'], ['pp', 'sfeth'], ['sfdai', 'sfdai'], ['usdc', 'sfdai'], ['btc', 'btc']]) {
       const { r, back } = await ask(k);
       ok(r.coin === want && back.coin === k && back.amt === '25', `a request from ${k} asks for ${r.coin}, and Send is on ${back.coin} again with ${back.amt} typed`);
     }
+
+    // asked for in Starfish, it is its page that makes the address, for any amount; asked for in BTC, a link does
+    await pick(p, 'btc'); await p.evaluate(() => { location.hash = '#/payments/request'; }); await until(p, () => globalThis.__t.HX.ask);
+    s = await say(p);
+    ok(/^(Copy|Share) payment link$/.test(s.go) && /a Tacit wallet with BTC/.test(s.see) && await p.evaluate(() => !!document.querySelector('#hx-amt')), `BTC is asked for with a link (${s.go} | ${s.see})`);
+    await pick(p, 'sfeth');
+    s = await say(p);
+    ok(s.go === 'Continue in Starfish' && /any wallet or exchange, or Starfish/.test(s.see) && /any amount/.test(await p.evaluate(() => document.querySelector('#hx-panel .f').textContent)) && await p.evaluate(() => !document.querySelector('#hx-amt') && document.querySelector('#hx-qr').hidden), `ETH is asked for on Starfish's page, for any amount (${s.go} | ${s.see})`);
+    await shot(p, 'request-starfish');
+    ok((await p.evaluate(() => [...document.querySelector('#hx-sa').options].map((o) => o.value).join())) === 'sfeth,sftac,sfdai,sfwst,ctac,tacb,btc', 'and no coin of the Pay pool is asked for');
+    await p.evaluate(() => { location.hash = '#/payments/send'; }); await until(p, () => !globalThis.__t.HX.ask && !!document.querySelector('#hx-rcpt'));
 
     // what Starfish holds is sent from its own page
     await p.evaluate(SEED, ALL);
@@ -183,7 +201,7 @@ const runs = {
     const links = { sfeth: '/starfish/?asset=eth', sftac: '/starfish/?asset=tac', sfdai: '/starfish/?asset=dai', sfwst: '/starfish/?asset=wsteth' };
     for (const [k, href] of Object.entries(links)) { await pick(p, k); const got = await p.getAttribute('#hx-have a.link', 'href'); ok(got === href && /^No \S+ in Starfish yet\./.test((await say(p)).have), `${k}: ${(await say(p)).have} -> ${got}`); }
     // each of the others: where it is empty, and where its link leads (a sheet, the swap, the bridge, or another coin of this card)
-    const AT = { pp: [/^No ETH in the Pay pool yet\./, 'sheet-eth'], ptac: [/^No TAC in the Pay pool yet\./, 'sheet-eth'], usdc: [/^No USDC in the Pay pool yet\./, 'sheet-eth'], usdt: [/^No USDT in the Pay pool yet\./, 'sheet-eth'],
+    const AT = { pp: [/^No ETH in the Pay pool yet\./, 'sfeth'], ptac: [/^No TAC in the Pay pool yet\./, 'sftac'], usdc: [/^No USDC in the Pay pool yet\./, 'sfdai'], usdt: [/^No USDT in the Pay pool yet\./, 'sfdai'],
       ctac: [/^No TAC on the Tacit chain yet\./, 'shield'], wtac: [/^No TAC in (your wallet|this key’s address) yet\./, 'swap'], wusdc: [/^No USDC in (your wallet|this key’s address) yet\./, 'swap'], wusdt: [/^No USDT in (your wallet|this key’s address) yet\./, 'swap'],
       btc: [/^No BTC on your Bitcoin address yet\./, 'sheet-btc'], tacb: [/^No TAC on your Bitcoin address yet\./, 'bridge'], eth: [/^No tETH in the V1 pool yet\./, 'sfeth'], tac: [/^No TAC in the V1 pool yet\./, 'sftac'], cusd: [/^No cUSD in the V1 pool yet\./, 'sfdai'] };
     for (const [k, [words, place]] of Object.entries(AT)) {
@@ -198,9 +216,19 @@ const runs = {
       ok(words.test(s.have) && there, `${k}: ${s.have} -> ${place}${there ? '' : ` NOT REACHED (${await p.evaluate(() => JSON.stringify([location.hash, document.querySelector('dialog.sheet[open]')?.id, globalThis.__t.HX.tab, globalThis.__t.HX.flow, globalThis.__t.HX.send]))})`}`);
       await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); location.hash = '#/payments/send'; });
       await until(p, () => !!document.querySelector('#hx-rcpt') && globalThis.__t.HX.tab === 'send');
-      if (k === 'ptac' || k === 'wtac') { const b = await say(p); ok(b.coin === k && b.to === X, `and back, the payment is as it was (${b.coin}, ${b.to.slice(0, 8)}…)`); }
+      if (k === 'wtac') { const b = await say(p); ok(b.coin === k && b.to === X, `and back, the payment is as it was (${b.coin}, ${b.to.slice(0, 8)}…)`); }
     }
-    await pick(p, 'usdc'); await put(p, '#hx-rcpt', BC);
+    // the Pay pool's coins are not offered to who holds none; one a read finds joins the list that is open
+    await p.evaluate(SEED, {}); await pick(p, 'sfeth');
+    await p.evaluate(() => { document.querySelector('#hx-panel .coin[data-pk="hx-sa"]').click(); });
+    const seen = () => p.evaluate(() => { const on = (q) => [...document.querySelectorAll('#hx .pk ' + q)].filter((e) => !e.hidden); return `${on('.pk-sub').map((e) => e.textContent.trim()).join()}: ${on('.pk-r').map((e) => e.dataset.v).join()}`; });
+    const before = await seen();
+    await p.evaluate(() => { const t = globalThis.__t, pool = t.TOKEN_POOLS.find((q) => q.sym === 'USDC'); t.store.set(`tacit-lite-device-bal-v1:${pool.slug}:${t.S.key.pubHex}`, { v: '7000000', at: Date.now() }); document.querySelector('#hx').__pkBals(); });
+    const after = await seen();
+    ok(before === 'Starfish,Tacit chain: sfeth,sftac,sfdai,sfwst,ctac' && after === 'Starfish,Pay pool,Tacit chain: sfeth,sftac,sfdai,sfwst,usdc,ctac', `the Pay pool is listed once something is held there (${before} -> ${after})`);
+    await p.evaluate(() => document.querySelector('#hx').__pkClose());
+    await p.evaluate(SEED, {});
+    await pick(p, 'wusdc'); await put(p, '#hx-rcpt', BC);
     await shot(p, 'send-switch-phone');
     ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing is wider than the phone, with the longest words in');
     await p.context().close();
