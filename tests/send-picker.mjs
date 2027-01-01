@@ -119,8 +119,13 @@ const run = async (w, h, phone) => {
   await page.fill('#hx-rcpt', '');
   await take(page, 'pp');
   await page.fill('#hx-amt', '0.2');
+  // signed out, what the Tacit key holds needs its wallet opened first, and the payment is still there after
+  ok(await go(page) === 'Sign in to send', `${tag}: private ETH asks for the sign-in (${await go(page)})`);
   await page.click('#hx-go');
-  ok(await page.evaluate(() => document.activeElement?.id) === 'hx-rcpt' && !(await page.$('dialog[open]')), `${tag}: so does private ETH`);
+  ok(await page.waitForSelector('#sheet-wallet[open]', { timeout: 30000 }).then(() => true, () => false), `${tag}: and the press opens it`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  ok(await where(page) === 'Private · Pay pool' && await page.inputValue('#hx-amt') === '0.2', `${tag}: closed again, the payment is as it was`);
 
   // a coin a link asks for, as an old one names the V1 pool's, is opened on and listed under its pool; off the Pay page Send and Request are one switch on the card
   await page.evaluate(() => { location.hash = '#card=send:eth'; });

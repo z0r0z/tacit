@@ -11900,6 +11900,9 @@ const hxLpSends = () => (S.key && P.scan && FARM.program?.pools ? FARM.program.p
   .map((p) => [`lp${p.pid}`, `${pairName(p.pair)} LP`, `teth+${String(LOGO[zapTkB(p)] || 'tk-tac').replace(/^tk-/, '')}`, 4]) : []);
 const hxRwdSends = () => (S.key && P.scan && spendable('rtac') > 0n ? [['rtac', 'wTAC', 'tac', 2]] : []);
 const hxChainSends = () => (chainOn() && S.key ? [['ctac', 'TAC', 'tac', 2]] : []);
+const hxSendKeys = () => hxSendList().map(([k]) => k).join();
+// A wallet that opened, or a farm that was read, adds coins to the list: the card is drawn again for them, unless one is being chosen or sent.
+const hxSendGrew = () => HX.tab === 'send' && HX.listed !== hxSendKeys() && !HX.sending && !$('#hx')?.__pkClose;
 const hxSendList = () => [...HX_SEND, ...hxChainSends(), ...hxRwdSends(), ...hxLpSends(), ...xtSends()].filter(([k]) => !SPXP || k === 'eth' || spxKey(k));
 const hxSendOf = (k = HX.send) => hxSendList().find(([x]) => x === k) || HX_SEND[0];
 const hxIco = (ic, cls = 'tk') => (/^[LI]:/.test(String(ic)) ? icoHtml(ic, cls) : String(ic).includes('+') ? html`<span class="pair">${String(ic).split('+').map((i) => html`<svg class="${cls}" aria-hidden="true"><use href="#tk-${i}"/></svg>`)}</span>` : html`<svg class="${cls}" aria-hidden="true"><use href="#tk-${ic}"/></svg>`);
@@ -11957,12 +11960,16 @@ const hxToHint = (k = HX.send) => ({ starfish: 'tacit2:…, name.wei or 0x…', 
 const hxArrives = (k = HX.send) => (hxSendBtc(k) ? 'on Bitcoin' : k === 'ctac' ? 'on the Tacit chain' : k === 'pp' ? `on ${chainFull(hxChain().chainId)}` : 'on Ethereum');
 const hxChainWalletRoute = (k = HX.send) => k === 'wtac' && chainOn() && !!S.key && !!HX.rcpt && !hxSendMe() && !hxRcptKind() && !!hxRcptLane() && !!S.address && HXWB.who === S.address && HXWB.at > 0 && !hxChainEth();
 const hxSendHeld = () => (hxSendWallet() || hxSendSf() || hxPayP() || HX.send === 'ctac' ? hxHeldOf(HX.send)?.[0] ?? null : S.key && P.scan && !P.scan.reading && !hxSendBtc() ? spendable(HX.send) : null);
+// Signed out, a coin the Tacit key holds needs that wallet opened first, in the sheet with every way to open one; what it holds is then shown, and sending it is the next press.
+// (A wallet this browser remembers is opened by the Pay pool's own forms. The coins in an Ethereum wallet are paid by that wallet, which the press asks for.)
+const hxSendShut = (k = HX.send) => !S.key && !hxSendWallet(k) && !hxSendSf(k) && (hxSendBtc(k) || !(knownWallet() || otherWallet()));
 function hxSendLabel() {
   const miss = hxSendMiss(), [, sym] = hxSendOf(), w = hxSendWay()?.k;
   if (miss?.to) return `Switch to ${hxSendOf(miss.to)[1]}${miss.to === 'btc' ? '' : ` ${hxWhere(miss.to)}`}`;
   if (miss || HX.rcBad) return 'Check the address';
   if (hxSendSf()) return 'Continue in Starfish';
-  if (hxSendBtc()) return S.key ? `Send ${sym}` : 'Sign in to send';
+  if (hxSendShut()) return knownWallet() || otherWallet() ? 'Open wallet to send' : 'Sign in to send';
+  if (hxSendBtc()) return `Send ${sym}`;
   if (w === 'deposit') return hxSendMe() ? 'Deposit privately' : 'Pay them privately';
   if (hxSendWallet() && w !== 'chainpay') return `Send ${sym}`;
   return hxRcptKind() === 'eth' ? 'Send to the address' : 'Send privately';
@@ -12698,14 +12705,14 @@ function hxSendGo() {
     return openLink(`farm/private-${p.pid}`);
   }
   if (HX.rcBad) return;
-  if (!S.key && hxSendBtc()) { hxSignIn(); return; }      // (what is held there is shown first: sending it is the next press)
+  if (hxSendShut()) { swcKey().catch(() => {}); return; }
   if (!hxUnits()) return hxAskAmt();
   if (!HX.rcpt) return hxAskTo();
   if (!HX.rcPin && (hxNamed() || hxPoolNamed())) { hxSendPin().then((ok) => { if (!ok) return; HX.rcPin = true; try { hxSendGo(); } finally { HX.rcPin = false; } }); return; }
   const k = HX.send, u = hxUnits(), amt = u ? plain(u, hxDec()) : HX.amt, to = hxRcptKind() === 'eth' ? hxTo() : HX.rcpt;
   HX.draft = null;
   hxRecentAdd(HX.rcpt);
-  if (!S.key && !hxSendBtc(k) && !(hxSendWallet(k) && hxSendWay()?.k === 'public') && !HX.keyAsked && !signing && !knownWallet() && !otherWallet()) {
+  if (!S.key && hxSendWallet(k) && hxSendWay()?.k !== 'public' && !HX.keyAsked && !signing && !knownWallet() && !otherWallet()) {
     HX.keyAsked = true;
     hxSignIn().then((ok) => { if (ok) hxSendGo(); else HX.keyAsked = false; });
     return;
@@ -16956,6 +16963,7 @@ function paintHx() {
       ${S.key ? html`<p class="hx-bw-f" id="hx-bw-hold" hidden></p><p class="q" id="hx-bw-s" aria-live="polite"></p>${HX.bwMore && LOCK.state?.rec ? html`<p class="hx-bw-f"><button class="link" type="button" id="hx-bw-back">Back to your lock</button></p>` : ''}` : ''}<div class="hx-pos" id="hx-bwl" hidden><div class="rows-h"><span>Yours</span></div><div id="hx-bwl-l"></div><p class="q" id="hx-bwl-s" aria-live="polite"></p></div>`;
   } else {
     const [, unit] = hxSendOf(), groups = hxGroups('send'), place = hxPlaceOf('send', HX.send);
+    HX.listed = hxSendKeys();
     const what = (lbl, label) => field(lbl, heldAt(place, place === 'private' && !SPXP ? HX_HOME[hxHomeOf(HX.send)] : ''), hxIsLp() && lbl === 'You send' ? html`<span class="say">a quarter, half or all of it</span>` : amt(`${unit} ${lbl === 'You ask for' ? 'to ask for' : 'to send'}`), coin('hx-sa', label, groups, HX.send), true, place === 'private',
       hxIsLp() && lbl === 'You send' ? html`<div class="hx-mode" role="radiogroup" aria-label="How much">${[['q', 'A quarter'], ['h', 'Half'], ['all', 'All']].map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(hxLpPart() === k)}" data-hxlpp="${k}">${t}</button>`)}</div>` : '');
     HX.askFor = S.key?.tacit || '';
@@ -17414,7 +17422,7 @@ function hxSync() {
   hxPosPaint();
   $('#hx')?.__pkBals?.();
   SWC.card?.pickerBals?.();
-  if (hxSendAuto() || hxPlaceAuto() || (HX.tab === 'send' && HX.ask && HX.askFor !== (S.key?.tacit || ''))) { paintHx(); return; }
+  if (hxSendAuto() || hxPlaceAuto() || hxSendGrew() || (HX.tab === 'send' && HX.ask && HX.askFor !== (S.key?.tacit || ''))) { paintHx(); return; }
   hxBalPaint();
   hxHave();
   hxBwUpdate();
