@@ -217,6 +217,10 @@ const checks = {
     await p.page.evaluate(() => { location.hash = '#habit/103'; }); await p.page.waitForSelector('#cmodal .vl-now a', { timeout: 15000 }); assert.match(await p.txt('#cmodal .vl-now'), /Sell to the vault now for [\d.,]+ TAC/);
     await p.page.click('#cmodal .vl-now a'); await p.page.waitForSelector('#vt-drop103', { timeout: 25000 }); assert.equal(await p.page.isVisible('#cmodal'), false); await p.close();
   },
+  async 'the order book says what the vault pays where no offer pays more, and suggests no offer under it'() {
+    const c = makeChain(), p = await open(c, { connected: false }), one = V.oneFor(c.S()); await p.page.evaluate(() => { location.hash = '#habit/book'; }); await p.is('The vault pays', '.bk-gap'); assert.match(await p.txt('.bk-gap'), /^The vault pays [\d.,]+ TAC right now\./);
+    const at = await p.page.evaluate(() => [...document.querySelectorAll('.bk-r.idea')].map((x) => x.dataset.offerAt)); assert.ok(at.every((x) => BigInt(x) > one.sell && BigInt(x) < one.buy), `${at} between ${one.sell} and ${one.buy}`); assert.equal((await p.txt('.bk-gap')).includes('Pick a price to better it'), at.length > 0); await p.close();
+  },
   async 'an NFT the vault holds says so in its own window, and one press opens the vault with it picked, wallet or not'() {
     const c = makeChain(), p = await open(c, { connected: false }); await p.page.evaluate(() => { location.hash = '#habit/33'; }); await p.page.waitForSelector('#cmodal .cm-act a', { timeout: 25000 });
     assert.match(await p.txt('#cmodal .cm-sale'), /^In the Bad Habits vault, for anyone to buy\.\s*Buy it for [\d.,]+ TAC/); assert.doesNotMatch(await p.txt('#cmodal .cm-sale'), /Not for sale/);
@@ -381,6 +385,8 @@ const checks = {
     const a = await at(); assert.ok(a.n === 15 && a.wide && !a.down, JSON.stringify(a)); assert.equal(await p.page.isVisible('.vt-shelf .cmore'), false);
     await p.page.evaluate(() => { window.__first = document.querySelector('.vt-shelf .vt-cards > li'); document.querySelector('.vt-shelf .vt-cards').scrollLeft = 420; }); await p.page.waitForFunction(() => document.querySelector('.vt-shelf .vt-cards').children.length === 45); assert.equal(await p.page.evaluate(() => window.__first.isConnected), true, 'the ones there are not drawn again');
     const b = await at(); assert.ok(Math.abs(b.x - 420) < 60, JSON.stringify(b)); await p.pick(212); await p.is('You pay'); const c = await at(); assert.ok(c.n === 45 && Math.abs(c.x - b.x) <= 1, JSON.stringify([b, c]));
+    // (a window as short as a phone's browser leaves it: the price and the button come clear of the bar, and the pictures stay in sight)
+    await p.page.setViewportSize({ width: 390, height: 664 }); await p.page.evaluate(() => scrollTo(0, 0)); await p.page.click('[data-vt-step="1"]'); await p.page.waitForFunction(() => document.querySelector('#vt-go').getBoundingClientRect().bottom <= document.querySelector('nav.bn').getBoundingClientRect().top && document.querySelector('.vt-shelf').getBoundingClientRect().top >= 0, null, { timeout: 5000 });
     await p.page.evaluate(() => { document.querySelector('.vt-shelf .vt-cards').scrollLeft = 1e5; }); await p.page.waitForFunction(() => document.querySelector('.vt-shelf .vt-cards').children.length === 70); assert.equal(await p.page.locator('.vt-shelf .cmore').count(), 0);
     await p.press('do-in'); await p.press('do-out'); assert.equal((await at()).x, 0, 'another task starts at the beginning'); await p.close();
   },

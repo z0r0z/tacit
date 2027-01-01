@@ -71,10 +71,12 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
       const o = l.rows[0], left = o.climbs ? ` ▲ to ${esc(priceText(o.endEach, cur))}` : '';
       return [l.price, row('bid', { price: `${esc(priceText(l.price, cur))}<small>${left}</small>`, vs: esc(pctOver(l.price, floor)), n: l.n, depth: wide(l.total), act: `<button class="go" type="button" data-sellto="${o.id}">${holds ? 'Sell' : 'Sell to it'}</button>` })];
     });
+    const pays = vault?.sell ?? null, first = pays !== null && (!bids.length || pays > bids[0].price);      // (what the vault gives for any one of them: where that is more than every offer, it is what a holder takes)
     const from = any ?? floor;                                // (suggested under the cheapest way to get one, which can be well under the floor)
-    const ideas = low && from && can ? [90, 80, 70].map((pc) => { const v = (from * BigInt(pc)) / 100n, p = v - (v % 10n ** (cur === 'eth' ? 12n : 16n)); return p > 0n ? [[p, row('bid', { idea: true, tag: 'button', price: esc(priceText(p, cur)), vs: esc(pctOver(p, floor)), n: '', depth: 0, attrs: ` data-offer-at="${p}" data-offer-cur="${cur}"`, act: '<span class="go">Offer</span>', label: `Offer ${priceText(p, cur)} ${S} for any NFT` })]] : []; }).flat() : [];
+    const ideas = low && from && can ? [90, 80, 70].map((pc) => { const v = (from * BigInt(pc)) / 100n, p = v - (v % 10n ** (cur === 'eth' ? 12n : 16n)); return p > (pays ?? 0n) ? [[p, row('bid', { idea: true, tag: 'button', price: esc(priceText(p, cur)), vs: esc(pctOver(p, floor)), n: '', depth: 0, attrs: ` data-offer-at="${p}" data-offer-cur="${cur}"`, act: '<span class="go">Offer</span>', label: `Offer ${priceText(p, cur)} ${S} for any NFT` })]] : []; }).flat() : [];
     const gap = spreadOf(asks[0]?.price, bids[0]?.price);
     const mid = gap && bids[0].price >= asks[0].price ? `<span><b>${bids[0].price > asks[0].price ? `The best offer is ${esc(priceText(bids[0].price - asks[0].price, cur))} ${S} over the floor.` : 'The best offer pays the floor price.'}</b></span>`
+      : first ? `<span>The vault pays <b>${esc(priceText(pays, cur))} ${S}</b> right now.${ideas.length ? ' Pick a price to better it.' : ''}</span>`
       : gap && low ? `<span>The best offer is <b>${esc(underText(bids[0].price, floor))}</b>.${ideas.length ? ' Pick a price to better it.' : ''}</span>`
       : gap ? `<span>Spread <b>${esc(priceText(gap.wei, cur))} ${S}</b></span><span>${gap.pct}% of the floor</span>`
       : !asks.length && !bids.length ? '<span>Nothing listed and no offers yet.</span>' : !bids.length ? `<span><b>No offers yet.</b>${ideas.length ? ' Pick a price to be the first.' : ''}</span>` : '<span>None listed.</span>';

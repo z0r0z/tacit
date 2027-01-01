@@ -25,7 +25,7 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=35c4aa65').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=013e520a').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   // privately: with coin already in Starfish, or (`hopping`, for the token) from this wallet through Starfish, a hop as the swap page makes one (swap/hop.js)
   const priv = () => V.mode === 'buy' && V.star && !!V.terms[V.pay], src = () => V.src || (W.account ? 'wallet' : 'balance'), hopping = () => priv() && V.what === 'token' && src() === 'wallet', starry = () => priv() && !hopping();
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
@@ -604,6 +604,12 @@ export function makeVault(kind, K, D) {
   }
   // another task: the amount typed for the last one goes, and so does what was said about it
   function start(to, anew = true) { Object.assign(V, to); V.room = ROOM; if (anew) V.amount = ''; if (C.noteAt === 'vault') { C.noteAt = null; C.note = ''; } }
+  // on a phone, a pick brings its price and the button into view where the bar at the foot of the window would cover them, and leaves the pictures in sight
+  function bring() {
+    const bar = document.querySelector('nav.bn'), b = q('#vt-go'); if (!b || !bar?.offsetHeight || V.mode === 'pool') return;
+    const by = Math.min(b.getBoundingClientRect().bottom + 12 - bar.getBoundingClientRect().top, q('.vt-shelf').getBoundingClientRect().top - 8);
+    if (by > 0) scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
   const copy = (a, key) => navigator.clipboard?.writeText(a).then(() => { V.copied = key; paint(); setTimeout(() => { V.copied = null; paint(); }, 1600); }).catch(() => {});
   function wire() {
     root.addEventListener('click', (e) => {
@@ -637,7 +643,7 @@ export function makeVault(kind, K, D) {
       else if (d.vtFill) V[d.vtFill] = d.v;
       else if (d.vtRoom) V.room += MORE;
       else return;
-      V.ok = false; paint(true);
+      V.ok = false; paint(true); if ((d.vtId || d.vtStep) && V.picks[side].size) bring();
     });
     root.addEventListener('scroll', (e) => { if (e.target.matches?.('.vt-cards')) grow(e.target); }, { capture: true, passive: true });
     root.addEventListener('input', (e) => { const k = e.target.dataset.vtIn; if (k) { V.want = null; V[k] = k === 'to' ? e.target.value.replace(/\s/g, '') : e.target.value; V.ok = false; paintSum(); } });
