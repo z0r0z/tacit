@@ -8,12 +8,13 @@
 //   FB_LP_ALERT_WEBHOOK=<url> optional: alerts are POSTed there as JSON as well as logged
 //   FB_LP_AUTO_SHIELD=on      a pair provider shields the ETH sent to its pool account (FB_LP_SHIELD_RESERVE_ETH, _MIN_ETH, _EVERY_SECS; FB_LP_ALERT_LOW_ETH, _LOW_SATS: lib/shield.mjs, lib/refill-watch.mjs)
 //   FB_LP_TRACE_RPCS=<urls>   the nodes that trace a transaction (comma separated, an own archive node first): how a claim sent through another contract is read
+//   FB_LP_STUCK_BOOK=dry|on   sell TAC the bridge cannot carry on the order book, at stuckBook.floorUnit (lib/stuck-book.mjs). Off when unset. On does not sign: no broadcast is set here.
 //   PORT, FB_LP_DATA_DIR, FB_LP_NAME, FB_LP_BOARDS, FB_LP_MIN_AMOUNT, FB_LP_MAX_AMOUNT, FB_LP_FEE_BPS, FB_LP_FLAT_FEE   optional: set over the config (lib/env-config.mjs)
 //   node fastbridge-lp/server.mjs [--dry-run]     (Node 22; run from the repository root)
 //
 // --dry-run answers /info and /quote and checks offers against the chain, but sends nothing and advances no swap.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 process.on('unhandledRejection', (e) => console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: 'unhandled rejection', error: String((e && e.message) || e).slice(0, 200) })));
 
@@ -326,13 +327,62 @@ if (PAIR && !DRY) {
   const auto = await wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn, data, keccak256: keccak_256, log, alert, setLean: (b) => { leanBps = b; } });
   if (auto) handle = auto.wrap(handle);
 }
+// Stuck TAC on the order book (lib/stuck-book.mjs). Off unless FB_LP_STUCK_BOOK is dry or on, so a provider that
+// does not set it is unchanged. Dry plans and sends nothing. On sends only through a broadcast, and this process
+// sets none: the order is stored and alerted, and nothing is signed here.
+let stuckInfo = null;
+{
+  const sw = process.env.FB_LP_STUCK_BOOK != null ? String(process.env.FB_LP_STUCK_BOOK).trim().toLowerCase() : '';
+  if (sw && sw !== 'on' && sw !== 'off' && sw !== 'dry') { console.error(`FB_LP_STUCK_BOOK must be on, dry or off (got "${process.env.FB_LP_STUCK_BOOK}")`); process.exit(1); }
+  if (sw === 'on' || sw === 'dry') {
+    const { stuckBookConfig, makeStuckBook, fetchBook, verdictFromTrace } = await import('./lib/stuck-book.mjs');
+    let sb;
+    try { sb = stuckBookConfig(C, process.env); }
+    catch (e) { console.error(e.message); process.exit(1); }
+    const mode = DRY && sb.mode === 'on' ? 'dry' : sb.mode;
+    if (DRY && sb.mode === 'on') log({ level: 'info', msg: 'dry run: stuck book plans and sends nothing' });
+    const { makeReverseInventory } = await import('./lib/reverse.mjs');
+    const scan = ropts ? null : makeReverseInventory({ tacit, asset: C.btcAsset, log });
+    if (!scan) log({ level: 'warn', msg: 'stuck book is not reading notes while the reverse side is on, so it sells nothing' });
+    const loop = makeStuckBook({
+      cfg: { ...sb, mode },
+      notes: async () => {
+        if (!scan) return [];
+        tacit.wallet.priv = key;
+        tacit.wallet.pub = prims.wallet.pub;
+        return scan.notes();
+      },
+      book: () => fetchBook({ base: sb.bookBase, asset: C.btcAsset, network, myPubHex: config.claimPub }),
+      vet: async (note) => {
+        const r = await fetch(`${sb.traceBase}/reflection/burndep/trace`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ note: { txid: note.txid, vout: note.vout }, assetId: C.btcAsset, maxDepth: 256 }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (r.status === 429) throw Object.assign(new Error('trace limited'), { wait: true });
+        return verdictFromTrace(await r.json().catch(() => null));
+      },
+      load: async () => { try { return JSON.parse(readFileSync(resolve(data, 'stuck-book.json'), 'utf8')); } catch { return null; } },
+      save: async (st) => writeFileSync(resolve(data, 'stuck-book.json'), JSON.stringify(st)),
+      log, alert,
+    });
+    stuckInfo = () => loop.info();
+    setInterval(() => { loop.step().catch((e) => log({ level: 'error', msg: 'stuck book tick failed', error: String((e && e.message) || e).slice(0, 160) })); }, sb.everySecs * 1000).unref();
+    log({ level: 'info', msg: `stuck book is ${mode}`, floorUnit: sb.floorUnit, maxBuyUnit: sb.maxBuyUnit, minRecoverBps: sb.minRecoverBps });
+  }
+}
 // /info says what the flat fees follow
-if (flat) {
+if (flat || stuckInfo) {
   const inner = handle;
   handle = async (req) => {
     const r = await inner(req);
     if (!(req && req.method === 'GET' && req.path === '/info' && r && r.status === 200 && r.body && typeof r.body === 'object')) return r;
-    try { return { ...r, body: { ...r.body, feeModel: flat.view() } }; } catch (e) { log({ level: 'error', msg: '/info: the fee model could not be read', error: String((e && e.message) || e).slice(0, 160) }); return r; }
+    try {
+      const body = { ...r.body };
+      if (flat) body.feeModel = flat.view();
+      if (stuckInfo) body.stuckBook = stuckInfo();
+      return { ...r, body };
+    } catch (e) { log({ level: 'error', msg: '/info: an extra field could not be read', error: String((e && e.message) || e).slice(0, 160) }); return r; }
   };
 }
 const server = makeHttpServer({ handle, origins: C.origins || [], trustProxy: !!C.trustProxy, clientIp: C.clientIp || null, log });
