@@ -52,11 +52,11 @@ export function signInSheet(session, { why = '', first = 'eth', here = null, lea
     const line = leave && connectedLine(leave), root = o.body.appendChild(document.createElement('div'));
     if (line) { o.body.append(line.el); line.show(at()); }
     // a key this tab held, or one opened in another tab, can open under the sheet
-    const off = session.onChange(() => { if (session.unlocked) { if (!own) o.close(); } else { view?.update(who()); line?.show(at()); } });
+    const off = session.onChange(() => { if (session.unlocked) { if (!own) o.close(); return; } if (!view?.busy) own = false; view?.update(who()); line?.show(at()); });
     view = mountSignIn(root, {
       async open(way, known, options) { own = true; try { return await session.open[way](known, options); } catch (e) { own = false; throw e; } },
       evm: session.evm, ...who(), why, first, frame: o, onOpen: o.close,
-      secret() { const b = session.priv(), h = bytesToHex(b); b.fill(0); return h; },
+      secret() { if (!session.unlocked) return null; const b = session.priv(), h = bytesToHex(b); b.fill(0); return h; },
     });
     view.start();
   });

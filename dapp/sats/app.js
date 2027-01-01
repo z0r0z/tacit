@@ -3,7 +3,7 @@ import { makeBtcSession } from '/trade/btc-session.js?cb=5147409a';
 import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=7a308a93';
 import { btcWallets, payWithBtc } from '/btc-login.js?cb=4e7aa71f';
 import { savedKey } from '/saved-key.js?cb=7e76c30c';
-import { copySecret } from '/sign-in.js?cb=bae59c34';
+import { copySecret, COPIED } from '/sign-in.js?cb=bae59c34';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const SECRET_URL = '/sats/secret.js?cb=0be20b7a';
@@ -972,7 +972,7 @@ function wire() {
   $('btn-fund').onclick = () => { show('fund-row', $('fund-row').classList.contains('hidden')); $('fund-amt').focus(); };
   $('btn-fund-go').onclick = () => busy($('btn-fund-go'), fund, null, { pays: true });
   $('btn-backup').onclick = () => { if ($('backup').classList.contains('hidden')) openBackup(); else hideBackup(); };
-  $('btn-backup-copy').onclick = () => copySecret(keyHex()).then(() => toast('Key copied. Save it now: it is cleared from the clipboard in a minute.'), () => toast('This browser did not allow copying. Show the key and write it down.', true));
+  $('btn-backup-copy').onclick = () => copySecret(keyHex()).then(() => toast(`Key copied. ${COPIED}`), () => toast('This browser did not allow copying. Show the key and write it down.', true));
   $('btn-backup-show').onclick = () => {
     const on = $('backup-key').classList.contains('hidden');
     show('backup-key', on); $('backup-key').textContent = on ? keyHex() : ''; $('btn-backup-show').textContent = on ? 'Hide key' : 'Show key';

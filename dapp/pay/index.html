@@ -953,7 +953,7 @@ import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey
 import { esploraGet } from '/esplora-route.js';
 if (window.payLeaving) await new Promise(() => {});       // on its way to /pay/eth/ (early.js)
 const [{ secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes }, { prfBytesToScalar }, { knownWallets },
-  { makeEvmWallet, declinedWords }, { wcKept }, { signInSheet, connectEvmSheet, pickWalletSheet, pageKey, offerApps }, { copySecret }, { btcWallets, payWithBtc }, { makeTacitAddress }, { bip352TaggedHash }, { addressId }] = await Promise.all([
+  { makeEvmWallet, declinedWords }, { wcKept }, { signInSheet, connectEvmSheet, pickWalletSheet, pageKey, offerApps }, { copySecret, COPIED }, { btcWallets, payWithBtc }, { makeTacitAddress }, { bip352TaggedHash }, { addressId }] = await Promise.all([
   import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/tacit-wallet-known.js?cb=498aaae3'),
   import('/evm-wallet.js?cb=ea13b67f'), import('/walletconnect.js?cb=dc58f42a'), import('/trade/sign-in.js?cb=7a308a93'), import('/sign-in.js?cb=bae59c34'), import('/btc-login.js?cb=4e7aa71f'),
   import('/tacit-address.js'), import('/bip352.js'), import('/address-id.js?cb=01f14d36')]);
@@ -3094,7 +3094,7 @@ function renderWalletSheet() {
       : `Your ${k.mode === 'passkey' ? 'passkey' : 'wallet'} is the one way back to these funds, so keep it safe.`} It locks after 30 minutes without use.</p>
     ${copyIt ? html`<p class="more"><button class="link" type="button" id="w-backup">Copy my key</button><button class="link" type="button" id="w-reveal" aria-expanded="false" aria-controls="w-secret">Show my key</button></p><div class="keyshow" id="w-secret" role="region" aria-label="Your key" hidden></div>` : ''}`);
   $('#w-copy').onclick = () => k.tacit && copy(k.tacit, 'Address copied');
-  $('#w-backup')?.addEventListener('click', () => copySecret(k.priv).then(() => toast('Key copied. Save it now: it is cleared from the clipboard in a minute.'), () => toast('This browser did not allow copying. Show it and write it down.', true)));
+  $('#w-backup')?.addEventListener('click', () => copySecret(k.priv).then(() => toast(`Key copied. ${COPIED}`), () => toast('This browser did not allow copying. Show it and write it down.', true)));
   // on screen to read or write down; hidden again on a second press, on Lock, when the sheet closes and after a minute
   const reveal = $('#w-reveal'), secret = $('#w-secret');
   let shownFor = 0;

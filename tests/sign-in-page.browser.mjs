@@ -297,10 +297,35 @@ const parts = {
     ok(!errors.length, `no errors (${errors.join(' | ')})`);
     await ctx.close();
   },
+  async 'sign in: locked in another tab with a key on screen'() {
+    const { page, ctx, errors } = await visit('/fast/', { passkey: {} });
+    await page.click('#wallet'); await page.click(`${D} [data-in="new"]`); await see(page, `${D} [data-later]`); await page.click(`${D} [data-show]`);
+    const shown = (await page.innerText(`${D} .si-key`)).trim(), there = await ctx.newPage();
+    await there.goto(`${base}/fast/`, { waitUntil: 'load' }); await signedIn(there); await there.click('#wallet');
+    await see(page, `${D} [data-in="known"]`); await shot(page, 'keep-copy-locked');
+    ok(shown.length === 64 && !(await page.content()).includes(shown), 'the key leaves the screen as the wallet is locked');
+    ok(await label(page) !== 'Signed in', `and the page is signed out with it (${await label(page)})`);
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
 };
 
 Object.assign(parts, {
   // ── the front page ──
+  async 'front page: a payment link'() {
+    const card = (p) => p.evaluate(() => `${document.querySelector('#hx-rcpt')?.value}|${document.querySelector('#hx-amt')?.value}`);
+    for (const typed of [false, true]) {
+      const { page, ctx, errors } = await visit('/#card=send:ctac&to=linked.wei&amt=30', { eth: [MM] });
+      await see(page, `${F} [data-in="eth"]`);
+      if (typed) { await page.keyboard.press('Escape'); await gone(page); await page.fill('#hx-rcpt', 'typed.wei'); await page.fill('#hx-amt', '5'); await page.click('#wallet'); await see(page, `${F} [data-in="eth"]`); }
+      await page.click(`${F} [data-in="eth"]`); await gone(page); await opened(page);
+      await page.waitForFunction((x) => `${document.querySelector('#hx-rcpt')?.value}|${document.querySelector('#hx-amt')?.value}` === x, typed ? 'typed.wei|5' : 'linked.wei|30', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(300); await shot(page, `front-link-${typed ? 'typed' : 'kept'}`);
+      ok(await card(page) === (typed ? 'typed.wei|5' : 'linked.wei|30'), typed ? `what was typed over a payment link stands once the wallet is open (${await card(page)})` : `a payment link fills the card in once the wallet is open (${await card(page)})`);
+      ok(!errors.length, `no errors (${errors.join(' | ')})`);
+      await ctx.close();
+    }
+  },
   async 'front page: first visit'() {
     for (const phone of [false, true]) {
       const { page, ctx, errors } = await visit('/', { phone, eth: phone ? [] : [MM], btc: !phone, wc: true }), at = phone ? 'phone' : 'desk', priv = hex(keyOf('a key typed in here'));

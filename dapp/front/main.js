@@ -2302,10 +2302,11 @@ function chainWantLater(spec, amt, to = '') {
   HX.chainWant = { spec, amt, to };
   return true;
 }
+const chainWantAt = () => [HX.tab, HX.rcpt, HX.amt, HX.sendPick && HX.send].join('|');
 function chainWantGo() {
   const w = HX.chainWant;
   HX.chainWant = null;
-  if (!w || !S.key || !chainOn()) return;
+  if (!w || !S.key || !chainOn() || (w.at != null && w.at !== chainWantAt())) return;      // (the card was filled in since the link opened it: what was typed there stands)
   if (w.spec === 'send:ctac') { HX.rcpt = w.to || HX.rcpt; HX.ask = false; }
   hxPreset(w.spec, w.amt || '');
 }
@@ -2366,7 +2367,7 @@ function signView({ why = '', first = 'eth', own = false } = {}) {
     const at = document.createElement('div'), foot = Object.assign(document.createElement('p'), { id: 'ws-on', className: 'note' });
     el.replaceChildren(at, foot);
     // a sign-in the action in progress asked for is part of it; one from the page's own button waits for it
-    SIGN = SIGN_CODE.mountSignIn(at, { ...who, why, first, evm, frame: signFrame, open: openKey, hold: () => (!own && busySheet() != null ? WAIT_FIRST : ''), secret: () => S.key.priv, onOpen: () => walletSheet.close() });
+    SIGN = SIGN_CODE.mountSignIn(at, { ...who, why, first, evm, frame: signFrame, open: openKey, hold: () => (!own && busySheet() != null ? WAIT_FIRST : ''), secret: () => S.key?.priv || null, onOpen: () => walletSheet.close() });
   }
   const on = $('#ws-on', el);
   if (on) mount(on, S.key ? html`` : onLine());
@@ -2379,8 +2380,8 @@ function signHere() {
 }
 // Over whatever is open, straight to the wallet where there is one clear choice (sign-in.js start()).
 function signSheet(opts, event) {
-  const draw = () => { if (S.key || SIGN) return; signView(opts); if (walletSheetDialog.open) SIGN.start(); };
-  if (SIGN_CODE) draw(); else sheetLoading($('#wallet-body'), signReady(), draw);
+  const draw = () => { if (!S.key && !SIGN) signView(opts); };
+  if (SIGN_CODE) draw(); else sheetLoading($('#wallet-body'), signReady(), () => { if (walletSheetDialog.open) { draw(); SIGN?.start(); } });
   if (walletSheet.open(document.activeElement, { animate: event?.detail > 0 && matchMedia('(max-width: 640px)').matches })) SIGN?.start();
 }
 // Resolves once a key is open; rejects, saying nothing, when the sheet is closed without one.
@@ -2421,10 +2422,10 @@ async function v2Resign({ onStep, signal } = {}) {
     await run.done;
   } finally { if (signing === mine) signing = null; }
 }
-const keyGone = () => { PV2.remount?.(); TIDE_P.look?.(); }; // the panels that were drawn with that key
+const keyGone = () => { if (SIGN) signView(); PV2.remount?.(); TIDE_P.look?.(); }; // what was drawn with that key
 function lockIdle(why) {
   if (!S.key) return;
-  S.key = null; resetPrivate(); toast(why);
+  S.key = null; signing?.cancel?.(); resetPrivate(); toast(why);
   syncAccount(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
   keyGone();
@@ -2674,7 +2675,7 @@ function acctMenu(on, byKey = false) {
 function lockWallet() {
   if (midAction()) return;
   tabKeyLock();
-  evm.deselectProvider(); S.key = null; syncAccount(); resetPrivate(); paintWallet(); refreshAll(); rerender('wallet');
+  evm.deselectProvider(); S.key = null; signing?.cancel?.(); syncAccount(); resetPrivate(); paintWallet(); refreshAll(); rerender('wallet');
   keyGone();
 }
 $('#wallet').onclick = (e) => {
@@ -17091,7 +17092,7 @@ const route = () => {
   if (snd) {
     const q = new URLSearchParams(snd[2]), to = (q.get('to') || '').trim(), amt = (q.get('amt') || '').trim();
     history.replaceState(null, '', location.pathname + location.search);
-    if (snd[1] === 'ctac' && chainWantLater('send:ctac', /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '', /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : '')) { HX.rcpt = HX.chainWant.to; hxPreset('send'); openSheet('wallet'); return; }
+    if (snd[1] === 'ctac' && chainWantLater('send:ctac', /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '', /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : '')) { HX.rcpt = HX.chainWant.to; hxPreset('send'); HX.chainWant.at = chainWantAt(); openSheet('wallet'); return; }
     if (snd[1] && !hxSendList().some(([k]) => k === snd[1]) && !/^x[wp]0x[0-9a-f]{40}$/.test(snd[1])) return;
     HX.rcpt = /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : ''; HX.ask = false;
     hxPreset(`send:${snd[1] || HX.send}`, snd[1] && /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '');
@@ -17149,7 +17150,7 @@ const route = () => {
     const amt = /^\d{0,12}(?:\.\d{1,18})?$/.test(card[3] || '') ? card[3] || '' : '';
     const later = chainWantLater(card[1], amt);
     hxPreset(card[1].startsWith('shield:0x') ? `${card[1].toLowerCase()}:defi` : card[1].startsWith('bridge:x') ? card[1].toLowerCase() : card[1], amt, false, card[2] || null, card[4] === '1');
-    if (later) openSheet('wallet');
+    if (later) { HX.chainWant.at = chainWantAt(); openSheet('wallet'); }
     return;
   }
   if (h === 'private-receive') { history.replaceState(null, '', location.pathname + location.search); stealthInboxOpen().catch((e) => toast(errText(e), false)); return; }

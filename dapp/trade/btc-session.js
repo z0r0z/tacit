@@ -14,8 +14,9 @@ export const short = (a, n = 4) => (!a ? '' : a.length > 2 * n + 4 ? `${a.slice(
 // `moved`, `busy`, `record`: trade/key.js's. `settled()`: a page that reads with tacit.js outside its actions resolves it once the reads begun with the last key are done,
 // so none of them ends with another key under it.
 export function makeBtcSession({ moved = null, busy = null, record = undefined, settled = null } = {}) {
-  const S = makeKeySession({ moved, busy, record });
   const TS = makeTacitSession({ url: TACIT_URL, key: () => null, secp, bytesToHex, hexToBytes });
+  const unloaded = (e) => { throw Object.assign(new Error('Your wallet did not load. Check your connection and try again.'), { said: true, cause: e }); };
+  const S = makeKeySession({ moved, busy, record, load: () => TS.load().catch(unloaded) });
   const account = makeEvmAccount({ secp, keccak256: keccak_256, sha256 });
   const listeners = new Set(), emit = () => listeners.forEach((f) => { try { f(); } catch { /* a listener must not break the session */ } });
   let held = null, evmAddress = null, putting = null;                         // `held`: the key tacit.js has, by its record
@@ -43,14 +44,14 @@ export function makeBtcSession({ moved = null, busy = null, record = undefined, 
       });
     }
     emit();
-  })().catch((e) => { throw Object.assign(new Error('Your wallet did not load. Check your connection and try again.'), { said: true, cause: e }); }).finally(() => { putting = null; }));
+  })().catch(unloaded).finally(() => { putting = null; }));
   S.onChange(() => {
     if (held && held !== S.key) drop();
     if (S.unlocked) put().catch(() => { /* asked again by ready() */ }); else emit();
   });
 
   const open = Object.fromEntries(Object.entries(S.open).map(([way, run]) => [way, async (known, options) => {
-    TS.load().catch(() => { /* said by put() */ });
+    TS.load().catch(() => { /* said once the wallet has answered */ });
     const key = await run(known, options);
     await put();
     return key;

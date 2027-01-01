@@ -17,7 +17,8 @@ const lc = (s) => String(s || '').toLowerCase();
 // holds besides the session goes with it) and says it; a page that gives no `moved` has the session lock.
 // `busy()`: true while the page is in the middle of an action; a key is not locked for lack of use while it is.
 // `record`: where a page that keeps its own writes how it last opened a key (tacit-wallet-known.js).
-export function makeKeySession({ moved = null, busy = null, record = RECORD } = {}) {
+// `load()`: what has to be there before the page takes a key, waited for once the wallet has answered and before the key is opened.
+export function makeKeySession({ moved = null, busy = null, record = RECORD, load = null } = {}) {
   const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
   const ways = makeKeyWays({ evm });
   let priv = null, key = null;
@@ -35,7 +36,12 @@ export function makeKeySession({ moved = null, busy = null, record = RECORD } = 
     return key;
   }
   // open.eth(known, options), and the same for each way in key-ways.js: each resolves to the public record of the key it opened
-  const open = Object.fromEntries(Object.entries(ways).map(([way, run]) => [way, async (known, options) => set(await run(known, options))]));
+  const open = Object.fromEntries(Object.entries(ways).map(([way, run]) => [way, async (known, options) => {
+    const k = await run(known, options);
+    await load?.();
+    if (options?.signal?.aborted) throw new Cancelled();
+    return set(k);
+  }]));
   const ids = () => knownWallets(record);
   const lockFor = (why) => { if (moved) moved(why); else { priv = null; key = null; emit(); } };
   // The wallet that opened a key is the proof of it: when that wallet moves to another account, or locks, the key is locked too, as on every other

@@ -1000,7 +1000,7 @@ import { prfBytesToScalar } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=498aaae3';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ea13b67f';
 import { signInSheet, connectEvmSheet, pageKey, offerApps } from '/trade/sign-in.js?cb=7a308a93';
-import { copySecret } from '/sign-in.js?cb=bae59c34';
+import { copySecret, COPIED } from '/sign-in.js?cb=bae59c34';
 import { makePqPayee, PQ_ANNOUNCER, PQ_SCHEME } from '/pq-payee.js?cb=0c1f0b31';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
@@ -5044,7 +5044,7 @@ function renderWalletSheet() {
     await setKey(S.key, { quiet: true });
     renderWalletSheet();
   });
-  $('#w-backup')?.addEventListener('click', () => copySecret(k.priv).then(() => toast('Key copied. Save it now: it is cleared from the clipboard in a minute.'), () => toast('This browser did not allow copying. Show it and write it down.', true)));
+  $('#w-backup')?.addEventListener('click', () => copySecret(k.priv).then(() => toast(`Key copied. ${COPIED}`), () => toast('This browser did not allow copying. Show it and write it down.', true)));
   // on screen to read or write down; hidden again on a second press, on Lock, when the sheet closes and after a minute
   const reveal = $('#w-reveal'), secret = $('#w-secret');
   let shownFor = 0;

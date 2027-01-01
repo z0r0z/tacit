@@ -12,7 +12,7 @@
 //   frame                       the sheet around it: show({ title, back, help }) sets its header
 //   onOpen()                    the key is open
 //   hold()                      while the page is in the middle of something a new sign-in would disturb: what to say about it, else nothing
-//   secret()                    the open key in hex, for the copy a passkey kept on one device asks for
+//   secret()                    the open key in hex, for the copy a passkey kept on one device asks for; null once it is locked
 //   connect: true               connects an Ethereum account and opens nothing, so only Ethereum wallets show
 //   instead                     with `connect`, the page's way on without a wallet: { name, sub, go() }
 //
@@ -367,7 +367,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       <p class="si-note" role="status" data-said>Keep it somewhere private, like a password manager. Anyone who has it holds your funds.</p>
       <div class="si-links"><button class="si-link" type="button" data-later>I’ll do it later</button></div></div>` });
     const box = $('.si-key'), said = $('[data-said]');
-    $('[data-copy]').onclick = () => copySecret(secret()).then(() => { said.textContent = 'Copied. Save it now: it is cleared from the clipboard in a minute.'; $('[data-later]').textContent = 'Done'; }, () => { said.textContent = 'This browser did not allow copying. Show it and write it down.'; });
+    $('[data-copy]').onclick = () => copySecret(secret()).then(() => { said.textContent = `Copied. ${COPIED}`; $('[data-later]').textContent = 'Done'; }, () => { said.textContent = 'This browser did not allow copying. Show it and write it down.'; });
     $('[data-show]').onclick = (e) => { const on = box.hidden; box.hidden = !on; box.textContent = on ? secret() : ''; e.target.textContent = on ? 'Hide my key' : 'Show my key'; if (on) $('[data-later]').textContent = 'Done'; };
     $('[data-later]').onclick = end;
     wipe = () => { box.textContent = ''; };
@@ -446,7 +446,9 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
     update(next) {
       const was = JSON.stringify([known, other, here]);
       ({ known = null, other = null, here = null } = next);
-      if (!run && !gone && /^(home|list|wallets)$/.test(view) && JSON.stringify([known, other, here]) !== was) repaint();
+      if (run || gone) return;
+      if (view === 'copy' && !secret()) home();                               // the key was locked: nothing of it stays on screen
+      else if (/^(home|list|wallets)$/.test(view) && JSON.stringify([known, other, here]) !== was) repaint();
     },
     cancel() { run?.cancel(); },
     stop() { if (gone) return; gone = true; run?.cancel(); wipe(); removeEventListener('eip6963:announceProvider', heard); },
@@ -460,19 +462,26 @@ function seenAddress(k) {
   try { const a = JSON.parse(localStorage.getItem(SEEN))?.[lc(k?.pubHex)]; return typeof a === 'string' ? a : null; } catch { return null; }
 }
 
-// Puts a secret on the clipboard and takes it off again after a minute, unless something else was copied since.
+// Puts a secret on the clipboard and takes it off again after a minute, unless something else was copied here since. A browser lets a page do that only while it is
+// in front, and some only on a press: where it was not let, it does it at the next of either.
+export const COPIED = 'Save it now: this page clears the clipboard after a minute, or when you come back to it.';
+let copied = null;
 export async function copySecret(text) {
   await navigator.clipboard.writeText(text);
-  let since = false;
-  const mark = () => { since = true; };
-  document.addEventListener('copy', mark, { once: true }); document.addEventListener('cut', mark, { once: true });
-  clearTimeout(copySecret.timer);
-  copySecret.timer = setTimeout(async () => {
-    document.removeEventListener('copy', mark); document.removeEventListener('cut', mark);
+  copied?.abort();
+  const mine = copied = new AbortController(), { signal } = mine, over = () => mine.abort(), timer = setTimeout(() => {
+    addEventListener('focus', clear, { signal });
+    for (const e of ['click', 'keydown']) document.addEventListener(e, clear, { signal, capture: true });
+    clear();
+  }, 60e3);
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  for (const e of ['copy', 'cut']) document.addEventListener(e, over, { signal });
+  async function clear() {
+    if (!document.hasFocus()) return;
     try {
       const p = await navigator.permissions?.query?.({ name: 'clipboard-read' }).catch(() => null);
-      if (p?.state === 'granted') { if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText(''); return; }
-      if (!since && document.hasFocus()) await navigator.clipboard.writeText('');
-    } catch { /* the browser keeps its clipboard to itself */ }
-  }, 60e3);
+      if (p?.state !== 'granted' || (await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText('');
+      over();
+    } catch { /* not let yet */ }
+  }
 }
