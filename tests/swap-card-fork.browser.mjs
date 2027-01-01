@@ -2,7 +2,8 @@
 // The swap card, pressed in a browser, against an anvil fork of Ethereum mainnet. The page is the card's test harness (tests/swap-harness/);
 // every node the card asks is the fork, everything else off this machine is refused (so no solver is asked: the routes are the onchain ones),
 // and the wallet is a fresh account the fork signs for. Needs foundry's `anvil` and a mainnet RPC that serves state. Nothing leaves the fork.
-// One section gives the card an aggregator of its own (0x's address, answered here), which names more than its route pays, and then cannot fill at all: ONLY=next runs that alone, ONLY=dip the last one.
+// One section gives the card an aggregator of its own (0x's address, answered here), which names more than its route pays, and then cannot fill at all: ONLY=next runs that alone. ONLY=late runs the
+// node that is a block behind after an approval, and the token that refuses the account; ONLY=dip the last one.
 //
 //   node tests/swap-card-fork.browser.mjs          # FORK_RPC=<url>  PORT=8617  SHOTS=<dir>  PLAYWRIGHT=<path to playwright-core>
 import http from 'node:http';
@@ -55,6 +56,7 @@ const allowance = async (t, a, s) => BigInt(await rpc('eth_call', [{ to: t, data
 
 const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 let refused = '', nodeDown = false, zeroX = null;   // `zeroX`: { price, firm }, what the stand-in aggregator answers; null, it is refused like the rest
+const behind = { left: 0, said: [] };   // `left`: how many runs of a swap, once its token has been approved, are answered by a node that is still at the block before
 async function account() {
   const me = '0x' + randomBytes(20).toString('hex'), sent = [], signed = [];
   await rpc('anvil_setBalance', [me, '0x' + (50n * 10n ** 18n).toString(16)]);
@@ -77,6 +79,14 @@ async function account() {
           } catch { }
         }
         return r.fulfill({ status: 502, body: 'no scan node answered' });
+      }
+      const run = req.length === 1 && req[0].method === 'eth_call' ? req[0].params[0] : null;
+      if (behind.left > 0 && run && lower(run.to) === ZROUTER && lower(run.from) === me && sent.some((t) => t.data.startsWith('0x095ea7b3'))) {
+        behind.left--;
+        const at = '0x' + (BigInt(await rpc('eth_blockNumber')) - 1n).toString(16);
+        const x = await (await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...req[0], params: [run, at] }) })).text();
+        behind.said.push(x);
+        return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: x });
       }
       const t0 = Date.now();
       const a = await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -101,6 +111,14 @@ async function account() {
   page.on('pageerror', (e) => page.errs.push(String(e.message || e).slice(0, 200)));
   return { me, sent, signed, ctx, page };
 }
+
+// the stand-in's router: it makes the one call its calldata carries (a transfer of the coin bought, out of what it holds), so it pays exactly what is asked of it until it runs dry
+const LANE = '0x' + '5a'.repeat(20), FWD = Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS[a] === '0x');
+const standInRouter = () => rpc('anvil_setCode', [LANE, '0x' + '36 6020 90 03 80 6020 6000 37 6000 6000 82 6000 6000 6000 35 5a f1 15 601e 57 00 5b 6000 6000 fd'.replace(/ /g, '')]);
+// (DAI keeps its balances at 2; USDC at 9, where the top bit of the same word is its refusal of the holder)
+const holds = (coin, who, v) => rpc('anvil_setStorageAt', [coin, '0x' + Buffer.from(keccak_256(Buffer.from(word(who) + BigInt(coin === DAI ? 2 : 9).toString(16).padStart(64, '0'), 'hex'))).toString('hex'), '0x' + v.toString(16).padStart(64, '0')]);
+const pays = (coin, v, named) => ({ buyAmount: String(named), transaction: { to: LANE, data: '0x' + word(coin) + 'a9059cbb' + word(FWD) + v.toString(16).padStart(64, '0') } });
+const listening = (page) => page.evaluate(() => { window.__said = []; window.__ear?.disconnect(); (window.__ear = new MutationObserver(() => { const t = (document.querySelector('#q')?.textContent || '').trim(); if (t && window.__said.at(-1) !== t) window.__said.push(t); })).observe(document.querySelector('#sw'), { childList: true, subtree: true, characterData: true }); });
 
 const shot = async (page, name) => { if (SHOTS) await page.locator('#sw').screenshot({ path: join(SHOTS, `${name}.png`) }).catch(() => {}); };
 const card = (page) => page.$eval('#sw', (e) => e.innerText.replace(/\s+/g, ' '));
@@ -137,18 +155,15 @@ async function press(page) {
 }
 
 try {
-  if (ONLY !== 'dip') {
+  if (!ONLY || ONLY === 'next') {
   console.log('an aggregator that names more than it pays is ranked by what it pays; one that cannot fill at the press gives way to the next best route, in the same press');
   {
     const clean = await rpc('evm_snapshot');
     const c = await account(), units = (x) => { const [i, f = ''] = x.replace(/,/g, '').split('.'); return BigInt(i) * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18)); };
     const figure = () => c.page.$eval('#out', (e) => e.textContent.trim()), best = () => c.page.$eval('#rows [aria-checked="true"]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
     const listen = () => c.page.evaluate(() => { window.__said = []; window.__tops = []; window.__ear?.disconnect(); (window.__ear = new MutationObserver(() => { window.__said.push(document.querySelector('#q')?.textContent || ''); const o = document.querySelector('#out'); if (!o.classList.contains('busy')) window.__tops.push(o.textContent.trim()); })).observe(document.querySelector('#sw'), { childList: true, subtree: true, characterData: true, attributes: true }); });
-    // the stand-in's router: it makes the one call its calldata carries (a transfer of the coin bought, out of what it holds), so it pays exactly what is asked of it until it runs dry
-    const LANE = '0x' + '5a'.repeat(20), FWD = Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS[a] === '0x');
-    await rpc('anvil_setCode', [LANE, '0x' + '36 6020 90 03 80 6020 6000 37 6000 6000 82 6000 6000 6000 35 5a f1 15 601e 57 00 5b 6000 6000 fd'.replace(/ /g, '')]);
-    const stock = (coin, v) => rpc('anvil_setStorageAt', [coin, '0x' + Buffer.from(keccak_256(Buffer.from(word(LANE) + BigInt(coin === DAI ? 2 : 9).toString(16).padStart(64, '0'), 'hex'))).toString('hex'), '0x' + v.toString(16).padStart(64, '0')]);
-    const pays = (coin, v, named) => ({ buyAmount: String(named), transaction: { to: LANE, data: '0x' + word(coin) + 'a9059cbb' + word(FWD) + v.toString(16).padStart(64, '0') } });
+    await standInRouter();
+    const stock = (coin, v) => holds(coin, LANE, v);
     for (const [from, to, amt, out, dec] of [['ETH', 'DAI', '1', DAI, 18n], ['DAI', 'USDC', '1500', USDC, 6n]]) {
       zeroX = null; await stock(out, 10n ** 30n);
       await open(c.page, `/swap/?from=${from}&to=${to}&amt=${amt}`);
@@ -188,7 +203,55 @@ try {
     await rpc('evm_revert', [clean]);   // (what it sold is gone from pools the next presses are quoted on, one of them thin)
   }
   }
-  if (ONLY === 'next') throw Object.assign(new Error('only this was asked for'), { only: true });
+  if (!ONLY || ONLY === 'late') {
+  console.log('a node that learns of an approval a moment late is asked again, and no route is blamed for it');
+  {
+    const clean = await rpc('evm_snapshot'), c = await account(), swaps = () => c.sent.filter((t) => lower(t.to) === ZROUTER).length;
+    const heard = async () => (await c.page.evaluate(() => window.__said)).join(' | ');
+    await standInRouter();
+    for (const [way, lane] of [['a route through the pools', false], ['an aggregator’s', true]]) {
+      const from = swaps(), had = await balanceOf(USDC, c.me);
+      c.sent.forEach((t) => { t.data = t.data.replace(/^0x095ea7b3/, '0xdone0000'); });   // (only an approval of this press counts)
+      await holds(DAI, c.me, 1500n * 10n ** 18n); zeroX = null;
+      await open(c.page, '/swap/?from=DAI&to=USDC&amt=1500');
+      await connectAndQuote(c.page);
+      if (lane) {
+        const own = (await shownMin(c.page, 6)) * 1007n / 1000n;   // (a little over our own route, so that it is the one pressed)
+        await holds(USDC, LANE, 10n ** 15n); zeroX = { price: own, firm: pays(USDC, own, own) };
+        await c.page.fill('#amt', '1500.0');
+        await until(c.page, '0x is the best, run', () => /0x.*tested.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+        await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+      }
+      const min = await shownMin(c.page, 6);
+      Object.assign(behind, { left: 2, said: [] });
+      await listening(c.page);
+      const said = await press(c.page), all = await heard(), got = (await balanceOf(USDC, c.me)) - had;
+      ok(behind.said.length === 2 && behind.said.every((x) => /0x7939f424/.test(x)), `${way}: twice the node said, as of the block before, that the DAI could not be taken (${(behind.said[0] || '').slice(0, 120)})`);
+      ok(/Done/.test(said) && min > 0n && got >= min && swaps() === from + 1, `1,500 DAI still paid ${Number(got) / 1e6} USDC in that press, at least the ${Number(min) / 1e6} shown (${said.slice(0, 90)})`);
+      ok(/Waiting for the network to see your approval/.test(all) && !/would fail|goes through/.test(all), `and it said what it waited for (${all.slice(0, 260)})`);
+    }
+
+    console.log('a token that refuses the account is said as that');
+    await holds(USDC, c.me, 1n << 255n); zeroX = null; behind.left = 0;
+    ok(BigInt(await rpc('eth_call', [{ to: USDC, data: '0xfe575a87' + word(c.me) }, 'latest'])) === 1n, 'USDC refuses this account now');
+    await open(c.page, '/swap/?from=ETH&to=USDC&amt=1');
+    await connectAndQuote(c.page);
+    const own = (await shownMin(c.page, 6)) * 1005n / 1000n, calm = c.sent.length;
+    zeroX = { price: own, firm: pays(USDC, own, own) };
+    await c.page.fill('#amt', '1.0');
+    await until(c.page, 'two routes are listed', () => /0x/.test(document.querySelector('#rows')?.textContent || '') && /onchain/.test(document.querySelector('#rows')?.textContent || ''));
+    await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+    await listening(c.page);
+    const said = await press(c.page);
+    ok(/USDC could not be paid to your address by any route, so nothing was sent\. The token itself refuses it/.test(said) && c.sent.length === calm, `said as that, and the wallet was not asked (${said})`);
+    await shot(c.page, 'refused');
+    ok(!c.page.errs.length, `no page errors ${c.page.errs.join(' | ')}`);
+    zeroX = null;
+    await c.ctx.close();
+    await rpc('evm_revert', [clean]);
+  }
+  }
+  if (ONLY === 'next' || ONLY === 'late') throw Object.assign(new Error('only this was asked for'), { only: true });
 
   const a = await account(), { page, me } = a, natural = await rpc('evm_snapshot');
 
@@ -257,9 +320,27 @@ try {
 
   }
 
-  // (TAC's pools as the market left them: after the trades above two of them can pay the same, and then the press finds the one that did not dip)
   await rpc('evm_revert', [natural]);
   console.log('a price that dips a little between the quote and the press');
+  {
+    const c = await account();
+    await standInRouter(); await holds(DAI, LANE, 10n ** 30n); zeroX = null;
+    await open(c.page, '/swap/?from=ETH&to=DAI&amt=1');
+    await connectAndQuote(c.page);
+    const own = (await shownMin(c.page, 18)) * 1007n / 1000n, dip = (own * 997n) / 1000n;
+    zeroX = { price: own, firm: pays(DAI, own, own) };
+    await c.page.fill('#amt', '1.0');
+    await until(c.page, '0x is the best, run', () => /0x.*tested.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+    await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+    const least = await shownMin(c.page, 18), calm = c.sent.length;
+    await holds(DAI, LANE, dip); zeroX.firm = pays(DAI, dip, dip);   // (what was quoted can no longer be paid: 0.3% less can, by the route as it is read again)
+    const said = await press(c.page), got = await balanceOf(DAI, c.me);
+    ok(/Done/.test(said) && got === dip && got >= least && c.sent.length === calm + 1, `quoted ${Number(own) / 1e18} DAI, the route could only pay 0.3% less: it was read again and sent in that press, for ${Number(got) / 1e18}, at least the ${Number(least) / 1e18} shown (${said.slice(0, 120)})`);
+    ok(!c.page.errs.length, `no page errors ${c.page.errs.join(' | ')}`);
+    zeroX = null;
+    await c.ctx.close();
+  }
+  console.log('another account sells into a pool the quote reads, before the press');
   await open(page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(page);
   await press(page);
@@ -279,7 +360,8 @@ try {
   ok(await balanceOf(TAC, b.me) < tacBefore, `the second account sold into the pool the quote reads (${ways})`);
   const said3 = await press(page);
   const got = (await balanceOf(USDC, me)) - had, shownOut = (min3 * 1000n) / 995n;
-  ok(got < shownOut, `the price did dip: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted`);
+  // (TAC has more than one pool: the press can find one that did not dip, and then it pays what was quoted)
+  console.log(`  (${got < shownOut ? 'the price did dip' : 'the press found a pool that had not dipped'}: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted)`);
   ok(/Done/.test(said3) && got >= min3, `it swapped for ${Number(got) / 1e6} USDC, at least the ${Number(min3) / 1e6} shown before the dip (${said3.slice(0, 120)})`);
   await shot(page, 'dip');
 
