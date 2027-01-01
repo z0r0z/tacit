@@ -226,6 +226,7 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const bwText = (page) => page.evaluate((s) => [...document.querySelectorAll(s)].map((e) => e.textContent).join(' '), '#bw-status, #bw-s1, #bw-s2, #bw-s3, #bw-s4');
 // `ui`: the front page's tile and landing, the steps a look-and-copy pass needs (tools/weld-ui.sh runs them on a pinned, cached fork)
 const UI_STEPS = 'links,tacbuy,swapurl,swapfield,farmback,hints,hxbridge,hxfold,hxnudge,tradelinks';
+let PAY_IN = 'on';
 const ONLY = new Set((process.argv[2] === 'ui' ? UI_STEPS : process.argv[2] || 'airdrop,links,tacbuy,swapurl,swapfield,hints,farmback,hxbridge,hxbridgec,hxbridgeu,usdtwrap,usdtwrapw,xtshield,xtout,xtspx,xtwst,usdtout,flowpanel,ux,apr,farmgate,pair,farm,reinvest,buy,tacfarm,sell,v1,v1refuse,wrapform,devsend,device,devtac,devtacdraft,devtacacct,borrow,bonds,bondadd,mainbond,locks,redeem,redeemgo,repay,csend,tacsend,selfexit,selfmore,selflocks,selfsplit,makepub,farmjoin,lpsend,rsend,swapahead,zapfirst,swapown,swaphere,routeahead,connectkey,copylink,zapway,zapcredit,zapresume,zapresume2,lponly,hxsendname,sendhere,sendtok,sendkey,sendbtc,pace,farmpos,hxpos,farmsteps,farmzap,earnhere,earnboth,earnget,earngate,earnimpact,payhere,tachere,tacpubhere,payout,earnrows,lprows,farmzapeth,lpvoucher,fastzap,farmzapdrop,farmzapsplit,farmbondnote,farmqueue,farmheld,farmreuse,hxtip,shieldsrc,shieldwc,provebar,farmexit,farmclaim,farmself,farmworth,swap,shield,keys,tacopen,saved,bitcoin,passkey,acct,devmove,btc,bridge,clearedfind,bridgedeep,fastwant,bridgemerge,bridgeall,bridgeto,bridgepub,xobridge,xbring,xtbridge,xtring,xtfind,hxout,hxlink,hxpanel,hxweek,hxsell,hxlater,hxsats,devtokpool,hxsendpool,hxexit,hxsendpp,hxdry,hxnudge,hxfold,hxteth,hxsend,hxsendcheck,hxplace,hxsendtac,hxsendwallet,hxsendways,hxborrow,hxvault,hxborrowback,tradelinks,fmchips,pts,ptsview,retention,activity,receipts,stats,dash,tacdeposit,openact,openfarm,heldoff,provecap,heldborrow,vaultborrow,rewardspriv,rewardsout,rewardsjoin,bridgemove,bridgepresses,bridgefindhere,holdborrow,hxheld,holdpublic,usdback,selffund,selfeth,selfprove,exitahead,selfdevice,nohost,stageready,stagewhole,wrapfirst,poolkeep,poolmax,sendahead,lockahead,tileahead,poolwait,poolstale,poolfunds,tacvoucher,relaystate,anyone,relayfail,selfwallet,slowline,fastroute,chainoff,chaintile,chainways,tacunlanded').split(','));
 const FORK = process.argv[3] || 'https://mainnet.gateway.tenderly.co';
 const SHOTS = process.env.SHOTS || null;
@@ -514,6 +515,8 @@ async function openPage({ account, key = null, host = '127.0.0.1', init = null, 
     return rpc(method, params);
   });
   await ctx.addInitScript(() => { window.ethereum = { request: ({ method, params }) => window.__wallet(method, params), on() {}, removeListener() {} }; });
+  // (the page's buttons put nothing new into the Pay pool; the steps about its own forms have them on)
+  await ctx.addInitScript((v) => { globalThis.__TACIT_PAY_DEPOSITS__ = v; }, PAY_IN);
   // what the hero's tile says: its line, then its receipt, one "label: value" a row
   await ctx.addInitScript(() => { window.__said = () => { const mv = !!document.querySelector('#hx-swap #go') && !document.querySelector('#hx-q'); return [((mv ? document.querySelector('#hx-swap #q') : document.querySelector('#hx-q'))?.textContent || '').trim(), ...[...document.querySelectorAll(mv ? '#hx-swap #rcpt div' : '#hx-receipt div')].map((d) => `${d.querySelector('dt')?.textContent}: ${d.querySelector('dd')?.textContent}`)].filter(Boolean).join(' | '); }; });
   if (init) await ctx.addInitScript(init.fn, init.arg);
@@ -8784,15 +8787,11 @@ await step('hxsendpool', async () => {
     ok(await text(p, '#hx-go') === 'Send to the address', `hxsendpool: an Ethereum address is a withdrawal, said so (${await said(p)})`);
     // and its press withdraws from the tile (step sendtok)
     await lander();
-    // a request for a payments pool is a tacit pay link naming the pool and the amount (it also takes a payment from a plain wallet)
+    // nothing new goes into the pool, so a request from it asks for the same money in Starfish
     await p.click('[data-hxm="send"]');
     await p.selectOption('#hx-sa', 'usdc');
-    await p.evaluate(() => { window.__clip = []; navigator.clipboard.writeText = async (t) => { window.__clip.push(t); }; });
     await p.click('#hx-ask');
-    await p.fill('#hx-amt', '25');
-    await p.click('#hx-go');
-    const ask = await p.evaluate(() => window.__clip[0] || '');
-    ok(/^http:\/\/127\.0\.0\.1:\d+\/pay\/eth\/#pay=tacit1[0-9a-z]+&asset=usdc&amount=25$/.test(ask), `hxsendpool: a request for USDC is a tacit pay link naming the pool and the amount (${ask.slice(0, 90)}…)`);
+    ok(await p.$eval('#hx-sa', (e) => e.value) === 'sfdai' && await text(p, '#hx-go') === 'Continue in Starfish', 'hxsendpool: a request from it is for a dollar any wallet pays into Starfish');
     await lander();
     // a tile link names the pool and the amount
     await p.goto(r.url + `#card=send:usdc&to=${encodeURIComponent(to)}&amt=25`);
@@ -8959,15 +8958,11 @@ await step('hxsendpp', async () => {
     await until(p, () => (document.querySelector('#hx-ss')?.textContent || '').trim() !== '', null, 120000);
     ok((await p.evaluate(() => window.__sheetSeen)) === '' && !(await p.$('#d-to')), `hxsendpp: its press withdraws from the tile, said under the button, no sheet (${await text(p, '#hx-ss')})`);
     await lander();
-    // a request for it is a tacit pay link on its chain
+    // a request from it asks for ETH in Starfish
     await p.click('[data-hxm="send"]');
     await p.selectOption('#hx-sa', 'pp');
-    await p.evaluate(() => { window.__clip = []; navigator.clipboard.writeText = async (t) => { window.__clip.push(t); }; });
     await p.click('#hx-ask');
-    await p.fill('#hx-amt', '0.01');
-    await p.click('#hx-go');
-    const ask = await p.evaluate(() => window.__clip[0] || '');
-    ok(/^http:\/\/127\.0\.0\.1:\d+\/pay\/eth\/#pay=tacit1[0-9a-z]+&chain=1&amount=0\.01$/.test(ask), `hxsendpp: a request for it is a tacit pay link on Ethereum with the amount (${ask.slice(0, 60)}…${ask.slice(-24)})`);
+    ok(await p.$eval('#hx-sa', (e) => e.value) === 'sfeth' && await text(p, '#hx-go') === 'Continue in Starfish', 'hxsendpp: a request from it is for ETH any wallet pays into Starfish');
     await p.click('#hx-pay');
     // Base holds none here: said so, with a way to add some
     await p.selectOption('#hx-chain-sel', '8453');
@@ -9043,7 +9038,7 @@ await step('hxsendtac', async () => {
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | want ${hadN} | bal: ${await text(p, '#hx-bal')} | q: ${await line()}`); });
     ok(true, `hxsendtac: TAC in the wallet shows the wallet's balance with Max (${await text(p, '#hx-bal')})`);
     await p.click('#hx-ask');
-    ok(await p.$eval('#hx-sa', (e) => e.value) === 'ptac', 'hxsendtac: a request from the wallet\'s TAC is for TAC in the Pay pool, which any wallet pays into');
+    ok(await p.$eval('#hx-sa', (e) => e.value) === 'sftac', 'hxsendtac: a request from the wallet\'s TAC is for TAC in Starfish, which any wallet pays into');
     await p.click('#hx-pay');
     ok(await p.$eval('#hx-sa', (e) => e.value) === 'wtac', 'hxsendtac: and Send is on the wallet\'s TAC again');
     await p.fill('#hx-rcpt', eth0); await p.fill('#hx-amt', '15');
@@ -9116,6 +9111,7 @@ await step('hxsendtac', async () => {
 
 // A connected wallet with no Tacit key open holds TAC: the card's Send quotes its transfer and sends it from the tile, one plain transfer.
 await step('hxsendwallet', async () => {
+  PAY_IN = '';
   const E18 = 10n ** 18n, eth0 = '0x' + 'cd'.repeat(20);
   await fundTac(A0, 30n * E18);
   const had = await tacOf(A0), got0 = await tacOf(eth0), hadN = Number(had / E18);
@@ -9144,7 +9140,7 @@ await step('hxsendwallet', async () => {
     ok(!(await p.$('dialog[open]')), 'hxsendwallet: it is sent from the tile, with no sheet opened');
     ok((await tacOf(eth0)) - got0 === 12n * E18 && had - (await tacOf(A0)) === 12n * E18, 'hxsendwallet: the wallet sent 12 TAC to the address, one plain transfer');
     if (r.errors.length) { fails++; console.log('FAIL hxsendwallet page errors: ' + r.errors.slice(0, 3).join(' | ')); }
-  } finally { await r.browser.close(); }
+  } finally { PAY_IN = 'on'; await r.browser.close(); }
 });
 
 // Send's wallet coins, and what each kind of recipient does: the picker lists the paying account's ETH, TAC, USDC and USDT under Wallet,
