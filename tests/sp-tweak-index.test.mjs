@@ -231,6 +231,7 @@ console.log('\nWallet scan through the index (both key versions):');
   check('payment to the new address found as version 1', f(txNew.txid)?.keyVersion === 1 && f(txNew.txid)?.vout === 1 && f(txNew.txid)?.sats === 4321);
   check('payment to the legacy address found as version 0', f(txOld.txid)?.keyVersion === 0 && f(txOld.txid)?.vout === 1);
   check('nothing else matched', res.found.length === 2);
+  check('an index whose newest block is old says it is behind', res.late === true);
   check('resume point recorded', T.spIndexLastScanned() === 103);
   for (const [tx, ver] of [[txNew, 1], [txOld, 0]]) {
     const credit = T.getSpCredit(tx.txid, 1);

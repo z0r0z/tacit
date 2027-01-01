@@ -1905,7 +1905,7 @@ function scanSilent() {
   })).then(async (r) => {
     found = r.found;
     const sats = found.reduce((a, x) => a + BigInt(x.sats || 0), 0n);
-    tell(found.length ? html`<span class="ok">Found ${fmt(sats, 8, 8)} BTC in silent payments.</span>` : stop.signal.aborted ? STOPPED : 'No new silent payments.');
+    tell(found.length ? html`<span class="ok">Found ${fmt(sats, 8, 8)} BTC in silent payments.</span>` : stop.signal.aborted ? STOPPED : r.late ? 'No new silent payments up to a few hours ago. The newest blocks are not ready to search yet; scan again later.' : 'No new silent payments.');
     if (found.length && S.key?.pubHex === pub) { toast(`Found ${fmt(sats, 8, 8)} BTC in silent payments`); await loadBtc(true).catch(() => {}); rerender('btc'); }
   }, () => tell(stop.signal.aborted ? STOPPED : 'Silent payments could not be looked for just now. Try again in a minute.'))
     .finally(() => { if (mine()) Object.assign(SPSCAN, { p: null, at: Date.now() }); });

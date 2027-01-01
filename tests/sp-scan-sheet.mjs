@@ -107,6 +107,7 @@ try {
   const wait = (f, ms = 90000) => page.waitForFunction(f, null, { timeout: ms });
   COIN = [coin('a9', 0, 150000)];
   await page.setViewportSize({ width: 420, height: 950 });
+  await page.waitForTimeout(500);   // the wallet sheet's close event clears the address as it lands: let it go first
   await page.evaluate(() => { location.hash = '#bitcoin'; });
   await page.waitForSelector('#btc-body button:has-text("Receive")', { timeout: 60000 });
   await page.click('#btc-body button:has-text("Receive")');
@@ -120,10 +121,13 @@ try {
   const noise = (h) => Array.from({ length: 12 }, (_, i) => ({ txid: createHash('sha256').update(`${h}.${i}`).digest('hex'), tweak: hex(Pt.BASE.multiply(BigInt((h % 97) * 20 + i + 1)).toRawBytes(true)), outputs: [{ vout: 0, xonly: '11'.repeat(32), value: 900 }] }));
   const memo = new Map(), noiseOf = (h) => { if (!memo.has(h % 97)) memo.set(h % 97, noise(h)); return memo.get(h % 97); };
   const entry = { txid: 'cd'.repeat(32), tweak: hex(Pt.BASE.multiply(k).toRawBytes(true)), outputs: [{ vout: 1, xonly: out, value: 54321 }] };
-  await ctx.route('https://node.tacit.finance/sp/**', (r) => {
-    const u = new URL(r.request().url()), json = (o) => r.fulfill({ status: 200, headers: CORS, body: JSON.stringify(o) });
+  // The first scan is held short of the payment until Stop is pressed, so the order of steps does not depend on how fast it runs.
+  let release; const held = new Promise((go) => { release = go; });
+  await ctx.route('https://node.tacit.finance/sp/**', async (r) => {
+    const u = new URL(r.request().url()), json = (o) => r.fulfill({ status: 200, headers: CORS, body: JSON.stringify(o) }).catch(() => {});
     if (u.pathname === '/sp/tip') return json({ network: 'mainnet', height: TIP, hash: '00', startHeight: TIP - 5000 });
     const from = +u.searchParams.get('from'), to = +u.searchParams.get('to');
+    if (to >= PAY - 100) await held;
     return json({ tip: TIP, blocks: Array.from({ length: to - from + 1 }, (_, i) => ({ height: from + i, hash: 'h' + (from + i), time: 1700000000, tweaks: from + i === PAY ? [...noiseOf(from + i), entry] : noiseOf(from + i) })) });
   });
   const t0 = Date.now();
@@ -139,10 +143,10 @@ try {
   await page.click('#btc-body button:has-text("Receive")'); await page.waitForTimeout(200);
   const mid = await t('#bt-sp');
   ok(/of 1,008 blocks/.test(mid), `a payment went out while the scan ran (${sentAt} ms in): ${mid}`);
-  await page.click('[data-sp-stop]');
+  await page.click('[data-sp-stop]'); release();
   await wait(() => /Stopped/.test(document.querySelector('#bt-sp')?.textContent || ''), 15000);
   const place = await page.evaluate(() => Number(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('tacit-sp-scan-v1') && !k.endsWith(':hash')))));
-  ok(place > TIP - 1008 && place < TIP, `Stop keeps the place (${place} of ${TIP})`);
+  ok(place > TIP - 1008 && place < PAY, `Stop keeps the place (${place} of ${TIP})`);
   await page.waitForFunction(() => !document.querySelector('#bt-scan')?.disabled, null, { timeout: 60000 });
   await page.click('#bt-scan');
   await wait(() => /Found 0\.00054321 BTC|No new|could not/.test(document.querySelector('#bt-sp')?.textContent || ''));

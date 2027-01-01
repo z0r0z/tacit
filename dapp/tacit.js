@@ -4826,7 +4826,9 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
     from = moved ? Math.min(last, tip.height) - SP_REORG_BACK + 1 : last + 1;
   } else from = to - (SP_INDEX_DEFAULT_DEPTH[NET.name] || 144) + 1;
   from = Math.max(from, floor);
-  const result = { from, to, blocks: 0, txs: 0, found: [] };
+  // An index that has stopped must not read as "nothing new": its newest block being over three hours old says so (a gap that long between blocks is vanishingly rare).
+  const late = Number(tip.time) > 0 && Date.now() / 1000 - tip.time > 3 * 3600;
+  const result = { from, to, blocks: 0, txs: 0, found: [], late };
   if (from > to) return result;
   const screener = makeSpScreener(keySets);
   const read = (lo) => { const p = _spIndexGet(base, `/sp/tweaks?from=${lo}&to=${Math.min(to, lo + SP_INDEX_RANGE_MAX - 1)}`, signal); p.catch(() => {}); return p; };

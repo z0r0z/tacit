@@ -3,16 +3,17 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { secp, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
-import { naf, mulCompressed, makeSpScreen } from '../dapp/sp-fast.js';
+import { lift, prepare, mulCompressed, makeSpScreen } from '../dapp/sp-fast.js';
 
+const LAMBDA = 0x5363ad4cc05c30e0a5261c028812645a122e22ea20816678df02967c1b23bd72n;
 const N = secp.CURVE.n, G = secp.ProjectivePoint.BASE;
 const scalar = () => (BigInt('0x' + randomBytes(32).toString('hex')) % (N - 1n)) + 1n;
 const hex = (b) => bytesToHex(b);
-const same = (k, point) => assert.equal(hex(mulCompressed(point.toRawBytes(true), naf(k))), hex(point.multiply(k).toRawBytes(true)), `k=${k}`);
-for (let i = 0; i < 200; i++) same(scalar(), G.multiply(scalar()));
-for (const k of [1n, 2n, 3n, 4n, 7n, N - 1n, N - 2n, 1n << 255n]) { same(k, G); same(k, G.multiply(scalar())); }
-assert.equal(mulCompressed(new Uint8Array(33), naf(5n)), null);
-assert.equal(mulCompressed(new Uint8Array([2, ...new Uint8Array(31), 5]), naf(5n)), null);   // x = 5 is not on the curve
+const same = (k, point) => assert.equal(hex(mulCompressed(lift(point.toRawBytes(true)), prepare(k))), hex(point.multiply(k).toRawBytes(true)), `k=${k}`);
+for (let i = 0; i < 500; i++) same(scalar(), G.multiply(scalar()));
+for (const k of [1n, 2n, 3n, 4n, 7n, N - 1n, N - 2n, N >> 1n, (N >> 1n) + 1n, 1n << 127n, 1n << 128n, 1n << 255n, LAMBDA, LAMBDA - 1n, LAMBDA + 1n, N - LAMBDA]) { same(k, G); same(k, G.multiply(scalar())); }
+assert.equal(lift(new Uint8Array(33)), null);
+assert.equal(lift(new Uint8Array([2, ...new Uint8Array(31), 5])), null);   // x = 5 is not on the curve
 
 const T = await import('../dapp/bip352.js');
 const key = () => Uint8Array.from(Buffer.from(scalar().toString(16).padStart(64, '0'), 'hex'));
@@ -33,6 +34,6 @@ for (let i = 0; i < 25; i++) {
 }
 assert.ok(scanPub.length === 33);
 
-const m = makeSpScreen([mine]), e = { tweak: hex(G.multiply(scalar()).toRawBytes(true)), outputs: [{ xonly: '00'.repeat(32) }] };
+const m = makeSpScreen([mine, other]), e = { tweak: hex(G.multiply(scalar()).toRawBytes(true)), outputs: [{ xonly: '00'.repeat(32) }] };
 const at = performance.now(); for (let i = 0; i < 200; i++) m(e);
-console.log(`sp-fast: ok (${((performance.now() - at) / 200).toFixed(2)} ms a transaction per key set)`);
+console.log(`sp-fast: ok (${((performance.now() - at) / 200).toFixed(2)} ms a transaction, two key sets)`);

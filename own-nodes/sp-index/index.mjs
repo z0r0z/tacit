@@ -21,7 +21,7 @@
 //
 // HTTP (GET, CORS *):
 //   /health                  { ok, network, height, source }
-//   /sp/tip                  { network, height, hash, startHeight }
+//   /sp/tip                  { network, height, hash, time, startHeight }
 //   /sp/tweaks?from=&to=     { tip, blocks: [{ height, hash, time, tweaks: [{ txid, tweak, outputs: [{ vout, xonly, value }] }] }] }, at most 100 blocks;
 //                            a transaction whose taproot outputs have all been spent is left out
 
@@ -139,7 +139,7 @@ export function openStore(file, Database, { minSats = MIN_SATS } = {}) {
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
   const q = {
-    top: db.prepare('SELECT height, hash FROM blocks ORDER BY height DESC LIMIT 1'),
+    top: db.prepare('SELECT height, hash, time FROM blocks ORDER BY height DESC LIMIT 1'),
     get: db.prepare('SELECT * FROM blocks WHERE height = ?'),
     range: db.prepare('SELECT * FROM blocks WHERE height BETWEEN ? AND ? ORDER BY height'),
     put: db.prepare('INSERT OR REPLACE INTO blocks (height, hash, prev, time, tweaks) VALUES (?, ?, ?, ?, ?)'),
@@ -258,7 +258,7 @@ export function createIndexer({ source, store, startHeight = null, reorgDepth = 
 export function createHandler({ store }) {
   const tipInfo = () => {
     const top = store.top();
-    return { network: 'mainnet', height: top ? top.height : null, hash: top ? top.hash : null, startHeight: Number(store.meta('startHeight') ?? 0) };
+    return { network: 'mainnet', height: top ? top.height : null, hash: top ? top.hash : null, time: top ? top.time : null, startHeight: Number(store.meta('startHeight') ?? 0) };
   };
   return (req, res) => {
     const send = (code, body) => {
