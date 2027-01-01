@@ -72,6 +72,14 @@ test('what the API sends is checked, put in order and named', () => {
   assert.equal(line({ kind: 'wns', expires: now + 400 * day }).hot, undefined); assert.deepEqual(line({ kind: 'wns', expires: now + 10 * day, sale: { tac: sale.tac } }), { t: 'Ends 25 Jan 2027', hot: true }); assert.match(line({ kind: 'wns', expires: now - day }).t, /^Ended /);
 });
 
+test('a name or an address that did not come this time is the one it had, and one never read is shown after the others', () => {
+  const at = '0x' + '0'.repeat(36) + 'beef', before = clean([{ kind: 'wns', tokenId: '1', name: 'abe.wei', expires: 1801440000 }, { kind: 'wns', tokenId: '2', name: 'bob.wei', expires: 1801440000 }, { kind: 'vanity', tokenId: '5', address: at }, { kind: 'zombi', tokenId: '7', rank: 12, sale: { tac: '5' } }]);
+  const now = clean([{ kind: 'wns', tokenId: '9' }, { kind: 'wns', tokenId: '1' }, { kind: 'wns', tokenId: '2', name: 'bob.wei', expires: 1832976000 }, { kind: 'wns', tokenId: '3', name: 'zed.wei' }, { kind: 'vanity', tokenId: '5' }, { kind: 'zombi', tokenId: '7' }], before);
+  assert.deepEqual(now.map(titleOf), ['Zombi #7', '0x000000…beef', 'abe.wei', 'bob.wei', 'zed.wei', '.wei name']);
+  assert.deepEqual(now.map((c) => c.expires), [undefined, undefined, 1801440000, 1832976000, undefined, undefined], 'and the day it runs out with it, the new one where that came');
+  assert.deepEqual(now[0], { kind: 'zombi', tokenId: '7' }, 'a price or a rank that is gone is gone');
+});
+
 test('the first ones shown are some of every collection, and their floor is what each kind sells for at the least', () => {
   const many = (kind, n) => Array.from({ length: n }, (_, i) => ({ kind, tokenId: String(i) })), all = [...many('zombi', 50), ...many('milady', 1), ...many('wns', 5)], first = firstOf(all, 12), count = (k) => first.filter((c) => c.kind === k).length;
   assert.deepEqual([first.length, count('zombi'), count('milady'), count('wns')], [12, 6, 1, 5]); assert.deepEqual(first.slice(0, 2).map((c) => c.tokenId), ['0', '1']); assert.equal(firstOf(all.slice(0, 5), 12).length, 5);
@@ -129,6 +137,12 @@ test('the next visit opens with the last list, for that wallet alone, and a sold
   u.hold([A], [{ zombi: 2 }]); await u.settle(); assert.deepEqual(u.lists(), [], 'and, a moment old with the numbers the same, not read again');
   const v = open({ keep }); v.draw([B]); assert.equal(v.node.hidden, true, 'another wallet sees none of it'); v.draw([A]); assert.equal(v.node.hidden, false); v.draw([]); assert.equal(v.node.hidden, true, 'nor does nobody');
   const w = open({ keep }); w.draw([A]); w.hold([A], [{}]); await w.settle(); assert.equal(w.node.hidden, true); assert.equal(keep.size, 0);
+});
+
+test('a wallet with hundreds opens with all of them the next time, and nothing is said to be on its way', async () => {
+  const keep = new Map(), t = open({ cards: { [a]: zombis(720) }, keep }); t.draw([A]); t.hold([A], [{ zombi: 720 }]); await t.settle();
+  const u = open({ cards: { [a]: zombis(720) }, keep }); u.draw([A]); u.hold([A], [{ zombi: 720 }]); await u.settle();
+  assert.deepEqual(u.lists(), []); assert.match(u.text(), /Show all 720/); assert.doesNotMatch(u.text(), /still being listed/);
 });
 
 test('a read that lands while the list is on its way asks for no second one, and a list for a wallet since left is not shown to the next', async () => {

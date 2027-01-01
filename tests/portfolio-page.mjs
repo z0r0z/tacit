@@ -26,7 +26,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 let PAGE = frontPage(join(DAPP, 'index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 const at = PAGE.indexOf('const store = {'), end = PAGE.indexOf('</script>', at);
 if (at < 0 || end < 0) { console.log('FAIL   the page has the names this test hooks into'); process.exit(1); }
-PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, HELD, get CH() { return CH; }, TPX, PV, FARM, PTS, DASH, NFTG, TOKEN_POOLS, tokenPoolRow, devBalSet, mktWho, pvWho, paintDash, stub: (f) => { pfLoad = f; } };\n' + PAGE.slice(end);
+PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, HELD, get CH() { return CH; }, TPX, PV, FARM, PTS, PTS2, DASH, NFTG, TOKEN_POOLS, tokenPoolRow, devBalSet, mktWho, pvWho, paintDash, stub: (f) => { pfLoad = f; } };\n' + PAGE.slice(end);
 // the private route as it is, but for the gallery's own fetch, which this test answers (`__nft`)
 const ROUTE = "export * from '/private-route.js?real'; export const nftFetch = () => (u) => window.__nft(u);";
 const server = http.createServer((req, res) => {
@@ -66,7 +66,7 @@ const HELP = () => { window.__say = () => {
   const rows = Object.entries(x.starfish || {}).map(([k, v]) => ({ asset: { eth: 1, tac: 2 }[k], units: String(big(v, E8)), coming: '0' }));
   const chain = { rows, err: null, p: null };
   Object.assign(t.PV, { who: t.pvWho(), roots: x.starfish ? ['r'] : [], starfish: { ...t.PV.starfish, ...chain }, tide: { ...t.PV.tide, rows: [], err: null, p: null } });
-  Object.assign(t.CH, { pub, bal: 0n, err: null, at: Date.now(), scanP: null });
+  Object.assign(t.CH, { pub, bal: big(x.ctac, E8), err: null, at: Date.now(), scanP: null });
   t.P.err = x.err ? new Error('x') : null; t.P.scanning = x.reading ? never : null;
   t.P.scan = x.scan === null ? null : { at: Date.now(), since: Date.now(), notes: [], eth: { ...none('e'), value: big(x.teth, E8) }, cusd: { ...none('u'), value: big(x.cusd, E8) }, cusdt: none('t'), tac: { ...none('c'), value: big(x.ptac, E8) }, rtac: none('r'), cbtc: none('b'),
     pending: x.waits ? [{ depositId: '0x01', ticker: 'cETH', shown: 'tETH', sheet: 'eth', value: 20000000n, dec: 8, scale: 10000000000n, index: 0 }] : [], others: [], spentNotes: [], partial: false, cbtcUnread: false, farmPositions: [], leafCount: 1, reading: false, byAsset: {} };
@@ -118,6 +118,18 @@ try {
   s = await seed({ pay: { FOO: 3 } });
   ok(/No price is known for FOO/.test(s.total) && !/\$0|Nothing held|Nothing found/.test(s.total), `with nothing but that, the page does not say that nothing is held (${s.total})`);
 
+  // the total says where it is, in the same words as the assets under it
+  s = await seed({ ptac: 10, ctac: 5, tac: 1 });
+  ok(/V1 pool \$10\.00/.test(s.total) && /Tacit chain \$5\.00/.test(s.total) && /94% private/.test(s.total) && /10 V1 pool/.test(s.assets.tac) && /5 Tacit chain/.test(s.assets.tac), `what is on the Tacit chain is named for itself in the total, and counts as private (${s.total} / ${s.assets.tac})`);
+
+  // a great deal, on a small phone: the total is set as small as it has to be, and no amount runs over another
+  const narrow = async (w) => { await page.setViewportSize({ width: w, height: 900 }); await page.waitForTimeout(60); return page.evaluate(() => { const b = document.querySelector('.ppg-big'), row = document.querySelector('#ppg-body [data-pf-open="tac"]'), r = row.querySelector('.ppg-r').getBoundingClientRect(); return { size: Math.round(parseFloat(getComputedStyle(b).fontSize)), over: b.scrollWidth - b.clientWidth, hit: [...row.querySelectorAll('.ppg-tag')].filter((t) => t.getBoundingClientRect().right > r.left).length, page: document.documentElement.scrollWidth - innerWidth }; }); };
+  await seed({ tac: 48e6, ptac: 9.3e6, ctac: 4e6, eth: 20000, starfish: { tac: 9e6 } });
+  const fit = []; for (const w of [320, 375, 1280]) fit.push(await narrow(w));
+  ok(fit.every((f) => f.over <= 0 && f.hit === 0 && f.page <= 0) && fit[0].size < fit[1].size && fit[2].size === 64, `a total of nine figures and its places fit a small phone (${JSON.stringify(fit)})`);
+  await seed({ tac: 5 }); const usual = await narrow(375); await narrow(1280);
+  ok(usual.size === 46, `and one of the usual length is as large as it was (${usual.size})`);
+
   // points that could not be read are not none, and the last amount seen stays on record
   await page.evaluate(() => { const t = globalThis.__t, a = t.S.address.toLowerCase(); Object.assign(t.PTS, { key: a, at: Date.now(), rows: [{ addr: a, points: 4200, owed: 0n, today: 0n, share: 0, read: true }] }); t.paintDash(); });
   const pts = () => page.evaluate(() => ({ row: document.querySelector('#dash-g [data-dash-open="pts"]').innerText.replace(/\s+/g, ' ').trim(), kept: globalThis.__t.DASH.cur.pts }));
@@ -125,6 +137,12 @@ try {
   await page.evaluate(() => { const t = globalThis.__t; t.PTS.rows = [{ ...t.PTS.rows[0], points: 0, read: false }]; t.paintDash(); });
   const after = await pts();
   ok(/4,200/.test(before.row) && /Points —/.test(after.row) && /could not read right now/.test(after.row) && after.kept === '4200', `points that could not be read are not shown as none (${JSON.stringify([before, after])})`);
+
+  // points owed by both seasons: one line adds them up, says so, and goes where both are claimed; what season 2 owes is not said of a read that did not go through
+  const owing = (two) => page.evaluate((two) => { const t = globalThis.__t, a = t.S.address.toLowerCase(), E = 10n ** 18n; Object.assign(t.PTS, { key: a, at: Date.now(), rows: [{ addr: a, points: 4200, owed: 3n * E, today: 0n, share: 0, read: true }] }); t.PTS2.set(a, { at: Date.now(), p: null, n: 1, s: two && { state: 'live', earned: 2n * E, claimed: 0n, owed: 2n * E, unread: two === 'unread' } }); t.paintDash(); const n = document.querySelector('.ppg-need[data-k="c:pts"]'), g = n?.querySelector('.ppg-go'); return `${n?.innerText.replace(/\s+/g, ' ').trim()} -> ${(g?.getAttribute('href') || g?.dataset.dashOpen || '').replace(a, 'me')}`; }, two);
+  const owe = [await owing('live'), await owing(null), await owing('unread')];
+  ok(owe[0] === 'Points · 5 TAC to claim from two seasons Claim both -> /rewards/?q=me' && owe[1] === 'Points · 3 TAC to claim Claim -> pts' && owe[2] === owe[1], `points owed by two seasons are one line that says so (${owe.join(' / ')})`);
+  await page.evaluate(() => { const t = globalThis.__t; t.PTS2.clear(); t.PTS.rows = [{ ...t.PTS.rows[0], owed: 0n }]; t.paintDash(); });
 
   // what waits
   s = await seed({ tac: 5, waits: true });

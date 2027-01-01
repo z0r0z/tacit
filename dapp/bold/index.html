@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=9df4dcb2">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=0f7a592a">
+<link rel="modulepreload" href="/front/main.js?cb=9723dd83">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1501,11 +1501,14 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .ppg-card > .note:last-child { margin-bottom: 0; }
 .ppg-lbl { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 8px; font-size: 12px; color: var(--mute); }
 .ppg-big { margin: 0; font: 400 clamp(46px, 7vw, 64px)/1 var(--serif); }
+/* a long total is set smaller, so that it stays in its card (--n: how many figures it has, each .6em wide) */
+.ppg-o1 { container-type: inline-size; }
+.ppg-big[style] { font-size: min(clamp(46px, 7vw, 64px), 164cqi / var(--n)); }
 .ppg-big.none { color: var(--faint); }
 .ppg-bar { display: flex; gap: 2px; height: 6px; margin-top: 14px; border-radius: 3px; overflow: hidden; }
 .ppg-bar i { display: block; min-width: 2px; }
 .ppg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.ppg-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 999px; font-size: 11.5px; color: var(--mute); white-space: nowrap; }
+.ppg-tag { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 999px; font-size: 11.5px; color: var(--mute); }
 .ppg-tag i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ppg-list { list-style: none; margin: 0; padding: 0; }
 .ppg-list { border-bottom: 1px solid var(--hair); }
@@ -1515,7 +1518,7 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .ppg-row .ppg-ic { display: grid; place-items: center; }
 .ppg-row .ppg-ic .tk { width: 30px; height: 30px; }
 .ppg-row .ppg-ic .pair .tk { width: 22px; height: 22px; }
-.ppg-row b { font-weight: 500; }
+.ppg-row b { font-weight: 500; overflow-wrap: anywhere; }
 .ppg-row .ppg-full { color: var(--mute); }
 .ppg-row .ppg-tags { margin-top: 6px; }
 .ppg-row .ppg-r { text-align: right; }
@@ -3664,7 +3667,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=9df4dcb2"></script>
-<script type="module" src="/front/main.js?cb=0f7a592a"></script>
+<script type="module" src="/front/main.js?cb=9723dd83"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>

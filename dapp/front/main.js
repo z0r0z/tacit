@@ -3352,7 +3352,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 // The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
 const NFTG = { m: null, bad: false };
-const nftReady = lazy(() => import('/front/gallery.js?cb=27f08b51').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+const nftReady = lazy(() => import('/front/gallery.js?cb=d29e5c2d').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
   patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
@@ -3378,9 +3378,10 @@ function pfPageView() {
   // while places are still being read, what an unread one held when it was last seen stands in for it, and the total says it is not final
   const waiting = groups.filter((g) => PF_HUE[g.id]).flatMap((g) => g.rows).filter((r) => r.v == null && !r.err).reduce((n, r) => { const v = lastSeenOf(r); return n + (v ? dashRowUsd({ ...r, v }) || 0 : 0); }, 0);
   const sum = (w?.all || 0) + waiting, names = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
-  const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
+  // (what is on the Tacit chain is private too, and is named for itself here as its own row is)
+  const held = pfHeldGroups(groups).flatMap((g) => { const c = (g.id === 'private' && g.rows.find((r) => r.key === 'ctac')?.usd) || 0; return c > 0 ? [{ ...g, usd: g.usd - c }, { id: g.id, name: 'Tacit chain', usd: c }] : [g]; }).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total${sum > 0 && reading.length ? ' so far' : ''}</span>${share >= 0.005 ? html`<span>${share >= 0.999 ? 'all private' : `${Math.min(99, Math.round(share * 100))}% private`}</span>` : ''}</div>
-    ${sum > 0 ? html`<p class="ppg-big num${waiting > 0 ? ' stale' : ''}">${usdFmt(sum)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
+    ${sum > 0 ? html`<p class="ppg-big num${waiting > 0 ? ' stale' : ''}" style="--n:${usdFmt(sum).length}">${usdFmt(sum)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
       : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">${NFTG.m?.held(mktWho()) ? 'Only NFTs so far, shown below.' : 'Nothing held yet.'}</p>`
       : html`<p class="ppg-big num none">—</p>${noPrice.length && settled && !wbReading ? '' : html`<p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}`}
     ${noPrice.length ? html`<p class="note">No price is known for ${names(noPrice.length > 4 ? [...noPrice.slice(0, 3), `${noPrice.length - 3} more`] : noPrice)}, so ${noPrice.length > 1 ? 'they are' : 'it is'} not in the total.</p>` : ''}${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
@@ -3415,7 +3416,7 @@ function pfPageView() {
   }
   for (const g of groups) for (const r of g.rows) {
     const dust = r.key === 'farm' && dashPx()?.tac && Number(r.v ?? 0n) / 1e18 * dashPx().tac < 1;
-    if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot" data-k="c:${r.key}"><span><b>${r.label}</b> · ${r.meta}</span>${go(r.claimHref ? { ...r, href: r.claimHref } : r, r.claimHref ? 'Claim both' : 'Claim')}</div>`);
+    if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot" data-k="c:${r.key}"><span><b>${r.label}</b> · ${r.meta}${r.claimHref ? ' from two seasons' : ''}</span>${go(r.claimHref ? { ...r, href: r.claimHref } : r, r.claimHref ? 'Claim both' : 'Claim')}</div>`);
   }
   const moving = listed().filter((x) => !actDone(x)).length;
   needs.push(...calm);
@@ -11139,11 +11140,11 @@ function dashItems() {
   out.push(...starfishRows(pvRows('starfish'), { wstUsd }), ...tideRows(pvRows('tide')), ...vaultRows());
   const pw = pointsWho(), rows = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows : null;
   if (pw.length) {
-    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) + today2Of(rows) : 0n;
+    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) + today2Of(rows) : 0n, both = (rows || []).filter((r) => r.owed > 0n && owed2Of([r]) > 0n);
     out.push({ key: 'pts', icon: 'i-pts', label: 'Points', num: true, v: rows?.every((r) => r.read) ? rows.reduce((a, r) => a + r.points, 0) : null, err: !!rows && rows.some((r) => !r.read), live: owed > 0n, open: 'pts', core: true,
       meta: !rows ? '' : owed > 0n ? `${tacShort(owed)} TAC to claim` : share > 0 ? `${sharePct(share)} of today · about ${fmt(day, 18, 2)} TAC` : day > 0n ? `about ${fmt(day, 18, 2)} TAC so far today` : 'none yet today',
       // with both seasons owing the same address, Needs you sends the claim to the Rewards page, which sends the two claims one after the other
-      claimHref: rows && rows.filter((r) => r.owed > 0n && (PTS2.get(r.addr)?.s?.owed ?? 0n) > 0n).length === 1 ? `/rewards/?q=${rows.find((r) => r.owed > 0n && (PTS2.get(r.addr)?.s?.owed ?? 0n) > 0n).addr}` : null });
+      claimHref: both.length === 1 ? `/rewards/?q=${both[0].addr}` : null });
   }
   if (k && FARM.program?.pools) {
     for (const p of FARM.program.pools) {
