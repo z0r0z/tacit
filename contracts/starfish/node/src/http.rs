@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const MAX_HEADERS: usize = 100;
 /// Bodies that may be read at once from this machine's own loopback address (the leader's calls), apart from the outside limit.
 const LOCAL_READERS: usize = 16;
+/// How long a connection may sit with no request once three quarters of the connections are open (each then gets one request).
+const CROWDED_IDLE: Duration = Duration::from_secs(5);
 /// The most bytes of a chunk's size line.
 const MAX_CHUNK_LINE: usize = 1024;
 
@@ -83,6 +85,9 @@ pub struct Limits {
     /// proxy in front, where every client comes from the proxy's addresses).
     pub connections: usize,
     pub connections_per_peer: usize,
+    /// Connections kept for this machine's own loopback address (the leader's) past `connections`, so outside ones cannot shut it out; 0 counts
+    /// loopback with the rest.
+    pub local_connections: usize,
     /// How many bodies may be read at once, and for one client. (No per-address connection cap is added with a proxy in front: every
     /// client comes from the proxy's own addresses, so a cap there would cap everyone at once; the per-client reader cap and the proxy's
     /// own limits are the guard.)
@@ -103,6 +108,7 @@ impl Default for Limits {
             idle_time: Duration::from_secs(30),
             connections: 512,
             connections_per_peer: 32,
+            local_connections: 32,
             // (past the 16 loopback ones for the leader: a slow-body flood needs readers / readers_per_client distinct client identities, 64 of
             // them, each holding 4 slots for body_time at most; an edge that buffers whole bodies before forwarding removes it)
             readers: 256,
@@ -197,7 +203,7 @@ fn accept(listener: TcpListener, sh: Arc<Shared>, tx: Sender<(Request, Sender<Re
         };
         let peer = canonical(addr.ip());
         // (counted here, before a thread is spent on it)
-        let Some(open) = Counted::take(&sh.open, sh.limits.connections) else {
+        let Some(open) = Counted::take(&sh.open, sh.limits.connections + if peer.is_loopback() { sh.limits.local_connections } else { 0 }) else {
             refuse(stream, 503, "too many connections");
             continue;
         };
@@ -367,8 +373,8 @@ enum Body {
 
 /// Reads up to the end of a request's head: → its length in `buf` (its last CRLF CRLF with it), None when the peer closed or sat idle
 /// before a request began. Empty lines before a request line are passed over (RFC 9112, 2.2).
-fn read_head(c: &mut Conn, lim: &Limits) -> Result<Option<usize>, Stop> {
-    let idle = Instant::now() + lim.idle_time;
+fn read_head(c: &mut Conn, lim: &Limits, idle_time: Duration) -> Result<Option<usize>, Stop> {
+    let idle = Instant::now() + idle_time;
     let mut deadline: Option<Instant> = None;
     loop {
         let blank = c.buf.iter().take_while(|&&b| b == b'\r' || b == b'\n').count();
@@ -501,11 +507,17 @@ fn reason(code: u16) -> &'static str {
     }
 }
 
+/// How long a caller answered 503 (the node starting, busy or stopping) is told to wait before it asks again, in seconds (`Retry-After`).
+pub const RETRY_AFTER_SECS: u64 = 10;
+
 /// An answer's bytes: a JSON body (none for 204, or for a HEAD request, `head_only`) with what a page that calls the node needs to read it.
 fn reply_bytes(code: u16, body: &[u8], keep: bool, head_only: bool) -> Vec<u8> {
     let mut out = format!("HTTP/1.1 {code} {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type\r\n", reason(code));
     if code != 204 {
         out.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+    }
+    if code == 503 {
+        out.push_str(&format!("Retry-After: {RETRY_AFTER_SECS}\r\n"));
     }
     out.push_str(if keep { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" });
     let mut out = out.into_bytes();
@@ -525,8 +537,10 @@ fn connection(s: TcpStream, peer: IpAddr, sh: &Shared, tx: &Sender<(Request, Sen
     let lim = &sh.limits;
     let _ = s.set_nodelay(true);
     let mut c = Conn { s, buf: vec![] };
+    let crowded = || !(peer.is_loopback() && lim.local_connections > 0) && sh.open.load(SeqCst) * 4 >= lim.connections * 3;
     loop {
-        let len = match read_head(&mut c, lim) {
+        let idle = if crowded() { lim.idle_time.min(CROWDED_IDLE) } else { lim.idle_time };
+        let len = match read_head(&mut c, lim, idle) {
             Ok(Some(n)) => n,
             Ok(None) | Err(Stop::Closed) => return,
             Err(Stop::Status(code, why)) => return c.close_with(code, why, lim.write_time),
@@ -544,8 +558,12 @@ fn connection(s: TcpStream, peer: IpAddr, sh: &Shared, tx: &Sender<(Request, Sen
             vec![]
         } else {
             // one client may have only a few bodies being read, so a sender that never finishes cannot hold every reader
-            let Some(_reading) = (if peer.is_loopback() { Counted::take(&sh.local_reading, LOCAL_READERS) } else { Counted::take(&sh.reading, lim.readers) }) else { return c.close_with(503, "busy", lim.write_time) };
-            let Some(_client) = Held::take(&sh.readers, client, lim.readers_per_client) else { return c.close_with(429, "too many requests from here at once", lim.write_time) };
+            // (its own place first: a sender refused for having too many takes none of the shared ones)
+            let Some(own) = Held::take(&sh.readers, client, lim.readers_per_client) else { return c.close_with(429, "too many requests from here at once", lim.write_time) };
+            let Some(reading) = (if peer.is_loopback() { Counted::take(&sh.local_reading, LOCAL_READERS) } else { Counted::take(&sh.reading, lim.readers) }) else {
+                drop(own);
+                return c.close_with(503, "busy", lim.write_time);
+            };
             let until = Instant::now() + lim.body_time;
             if h.http11 && header(&h.headers, "expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) && !c.write(b"HTTP/1.1 100 Continue\r\n\r\n", Instant::now() + lim.write_time) {
                 return;
@@ -554,13 +572,15 @@ fn connection(s: TcpStream, peer: IpAddr, sh: &Shared, tx: &Sender<(Request, Sen
                 Body::Length(n) => c.exact(n, until),
                 _ => chunked(&mut c, lim.body_bytes, lim.head_bytes, until),
             };
+            // (the body is read or refused: its places go back before a refusal is written and what still comes is read off)
+            drop((own, reading));
             match read {
                 Ok(b) => b,
                 Err(Stop::Closed) => return,
                 Err(Stop::Status(code, why)) => return c.close_with(code, why, lim.write_time),
             }
         };
-        let keep = if h.http11 { !connection_says(&h.headers, "close") } else { connection_says(&h.headers, "keep-alive") };
+        let keep = !crowded() && if h.http11 { !connection_says(&h.headers, "close") } else { connection_says(&h.headers, "keep-alive") };
         let head_only = h.method == "HEAD";
         let (code, answer) = if h.method == "OPTIONS" {
             (204, vec![])
