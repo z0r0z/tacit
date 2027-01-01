@@ -155,7 +155,7 @@ if (!doc.getElementById('hw')) {
   // looked at again a few times while a page settles, and when the tab comes back.
   for (const ms of [700, 1600, 3200, 6000, 11000]) setTimeout(soon, ms);
   doc.addEventListener('visibilitychange', () => { if (!doc.hidden) soon(); });
-  doc.addEventListener('click', () => setTimeout(soon, 400), { passive: true });      // (a press may open something under it)
+  doc.addEventListener('click', () => { for (const ms of [350, 1200]) setTimeout(soon, ms); }, { passive: true });      // (a press may open something under it, and the front page's card takes a second to turn into its place)
   btn.addEventListener('focus', () => { if (keyed()) root.classList.remove('hw-tuck', 'hw-peek'); });      // (reached by the keyboard, it is shown whole)
   btn.addEventListener('blur', soon);
 

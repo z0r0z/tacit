@@ -977,7 +977,6 @@ connect.restore().then(() => {
   if (pressed) connect.connect();
 });
 soon(() => { prime(); finder().catch(() => {}); readProgram(); });
-setTimeout(() => import('/next-page.js').then((m) => m.follow(), () => {}), 3000);
 // the side menu's place was kept from the first paint (the script in the head): if the menu has not come, the page takes the room back
 setTimeout(() => { if (!root.dataset.sidebar) delete root.dataset.side; }, 6000);
 readEarn();
