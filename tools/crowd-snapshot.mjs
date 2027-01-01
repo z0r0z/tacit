@@ -1,6 +1,6 @@
 // Prerenders dapp/crowd/ from public records, so the page asks nobody for them:
 //   code            the repository's contributors on GitHub (through `gh`), their avatars saved beside the page
-//   swarm           every address in the prover feeds' daily credits (pool, board, salt, help desk)
+//   swarm           every address ever in the prover feeds' daily credits (pool, board, salt, help desk)
 //   ceremonies      Tacit Praxis from its transcript; the finalized Groth16 ceremonies from the records in each final key's chain
 //   task masters    addresses with a credited task step
 //   TAC holders     how many wallets hold TAC on each chain
@@ -159,23 +159,22 @@ async function code() {
 async function swarm() {
   const feeds = [`${API}/prover/pool/credits`, `${API}/prover/board/credits`, `${API}/prover/salt/credits`, `${HELP}/helpdesk/credits`];
   const today = Math.floor(Date.now() / 86400000), points = new Map();
+  // the feeds keep a day for 40 days: points are those days', and whoever is on the list already stays on it
+  for (const a of readFileSync(join(DIR, 'lists', 'swarm.html'), 'utf8').match(/0x[0-9a-f]{40}/g) ?? []) points.set(a, 0);
   for (const url of feeds) {
-    // back from today until the feed has been quiet for twelve days running
-    for (let d = today, quiet = 0; quiet < 12 && d > today - 1000; d--) {
-      // a feed keeps only its last days and answers 400 for older ones: that is the end of its records (any other failure still stops the run)
+    for (let d = today; d > today - 40; d--) {
+      // a feed may answer 400 past its last day: that is the end of its records (any other failure still stops the run)
       let j;
       try { j = await getJson(`${url}?day=${d}`); } catch (e) { if (/HTTP 400\b/.test(e.message)) break; throw e; }
-      if (!j.miners?.length) { quiet++; continue; }
-      quiet = 0;
-      for (const m of j.miners) { const a = String(m.miner).toLowerCase(); if (isAddress(a)) points.set(a, (points.get(a) || 0) + (Number(m.points) || 0)); }
+      for (const m of j.miners ?? []) { const a = String(m.miner).toLowerCase(); if (isAddress(a)) points.set(a, (points.get(a) || 0) + (Number(m.points) || 0)); }
       await sleep(200);
     }
   }
   const all = [...points].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  if (!all.length) throw new Error('no provers in any feed');
+  if (!all[0]?.[1]) throw new Error('no provers in any feed');
   for (const [a] of all) joins(a);
   const href = list('swarm', 'prover swarm', chunked(all.map(([a]) => `<li>${scan(a)}</li>`), 400, '<ul class="cells">', '</ul>', ''));
-  put('swarm', `<p class="line" data-n="${all.length}">${count(all.length, 'address', 'addresses')} proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
+  put('swarm', `<p class="line" data-n="${all.length}">${count(all.length, 'address', 'addresses')} proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. Points are from the last 40 days. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
 <ol class="top-list swarm">
 ${all.slice(0, 24).map(([a, p]) => `  <li>${scan(a)}<span>${num(p)} pts</span></li>`).join('\n')}
 </ol>
@@ -339,7 +338,8 @@ async function routescanEthHolders(token) {
           });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const answers = await r.json();
-          if (!Array.isArray(answers) || answers.length !== batch.length) throw new Error('incomplete eth_getCode batch');
+          // a busy node refuses single answers inside a good reply: those are asked again, never taken for contracts
+          if (!Array.isArray(answers) || answers.length !== batch.length || answers.some((a) => typeof a.result !== 'string')) throw new Error('incomplete eth_getCode batch');
           for (const answer of answers) {
             const code = String(answer.result || '').toLowerCase();
             // EIP-7702 delegated accounts have code but remain wallets, as Blockscout's proxy_type=eip7702 does.

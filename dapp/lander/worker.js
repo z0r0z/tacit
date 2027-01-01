@@ -6,8 +6,8 @@ import "/lander/clock.js?cb=223362fc";
 import "/starfish/glyph/coins.js?cb=d51ff185";
 import "/starfish/glyph/starfish.js?cb=bdfbe27c";
 import "/lander/coin-solid.js?cb=0e2f3ed0";
-import "/lander/scene.js?cb=c5948894";
-import { handle, report } from "/lander/player.js?cb=0ffac4e6";
+import "/lander/scene.js?cb=38d08408";
+import { handle, report } from "/lander/player.js?cb=b31faf32";
 
 onmessage = (e) => { if (e.data === "report") postMessage(report()); else handle(e.data); };
 postMessage("ready");

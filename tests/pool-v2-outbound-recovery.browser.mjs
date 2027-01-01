@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
 const origin = 'https://outbound.test';
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || undefined, headless: true, chromiumSandbox: true,
+  executablePath: process.env.CHROMIUM || undefined, headless: true,
   args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
 });
 

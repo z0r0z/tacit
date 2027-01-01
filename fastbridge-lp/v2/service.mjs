@@ -12,7 +12,7 @@ import { secp, sha256, hmac, keccak_256, bytesToHex, hexToBytes } from '../../da
 import { deriveLock, claimSecret } from '../../dapp/adaptor-btc-lock.js';
 import { jointLock } from '../../dapp/btcswap.js';
 import * as M from '../../dapp/musig2.js';
-import { txFromJson } from '../../dapp/adaptor-btc-tx.js';
+import { txFromJson, SATS_LOCK_MIN } from '../../dapp/adaptor-btc-tx.js';
 import { escrowLockExit, btcLockReasons, claimSignReasons, pointTerms, MIN_CSV } from '../../dapp/pool-v2/exits.js';
 import { STATE, NO_MEMO, ESCROW_GAS, readLocks, stateOf, lockIdOf, claimedSecret, claimCall, refundCall, settleCall, gasWeiFor, termsToJson, termsFromJson } from '../../dapp/pool-v2/escrow.js';
 import { FIRST_TIP_WEI } from './eth.mjs';
@@ -28,7 +28,7 @@ const addrOk = (a) => /^0x[0-9a-f]{40}$/.test(a) && !/^0x0{40}$/.test(a);
 const no = (error, status = 400) => { throw Object.assign(new Error(error), { status }); };
 
 export const DEFAULTS = Object.freeze({
-  spreadBps: 50, minSats: 10_000, maxUnits: 25_000_000, maxOpen: 5,
+  spreadBps: 50, minSats: SATS_LOCK_MIN, maxUnits: 25_000_000, maxOpen: 5,
   // csvBlocks: the person's Bitcoin refund (BTC -> ETH). e2bCsvBlocks: this side's (ETH -> BTC), short so it fits under their deadline
   csvBlocks: 144, e2bCsvBlocks: 72, ethWindowSecs: 4 * 3600, quoteSecs: 900, lockWithinSecs: 3 * 3600,
   // lockGas: a DualMode escrow lock with its garnish packet, measured on a mainnet fork (4,900,200: the calldata floor). A BLS-only pool's is about 1.2M
@@ -44,6 +44,7 @@ const MAX_SESSIONS = 32;
 export function makeSwapProvider(cfg) {
   const { seed, chainId, wallet, eth, rpc, btc, stores, rate, log = () => {}, alert = () => {} } = cfg;
   const P = { ...DEFAULTS, ...cfg.policy };
+  P.minSats = Math.max(Number(P.minSats) || 0, SATS_LOCK_MIN); // whatever the policy says: a smaller Bitcoin lock is never made (adaptor-btc-tx.js)
   const escrow = lower(cfg.escrow), pool = lower(cfg.pool);
   const now = cfg.now ?? (() => Math.floor(Date.now() / 1000));
   const prims = btc.prims;
@@ -344,7 +345,10 @@ export function makeSwapProvider(cfg) {
     for (let n = 1; n <= free.length && !pair; n++) {
       try { pair = btc.tx.lockSats({ lock, amount: BigInt(s.sats), coins: free.slice(0, n), feeRate }); used = n; } catch (e) { err = e; }
     }
-    if (!pair) return save(s, { why: String(err?.message || 'no free sats').slice(0, 160) });
+    if (!pair) {
+      log({ level: 'warn', msg: 'no Bitcoin lock', swap: s.id, error: String(err?.message || 'no free sats').slice(0, 200) });
+      return save(s, { why: 'The provider could not make its Bitcoin lock yet.' });
+    }
     await save(s, { state: 'locking-btc', why: null, btc: { txid: pair.revealTxid, hex: pair.revealHex, coins: free.slice(0, used).map((c) => `${c.txid}:${c.vout}`) } });
     await quiet(send(pair.revealHex));
     return s;

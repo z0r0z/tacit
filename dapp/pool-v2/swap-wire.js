@@ -13,6 +13,7 @@ import { namesOwn, idbStore } from './card.js';
 import { ESCROW } from './escrow.js';
 import { onThisMachine } from './swap-providers.js';
 import { makeSwapClient, makeProviderApi, PAGE_MAX_UNITS, confsForSats } from './swap.js';
+import { SATS_LOCK_MIN } from '../adaptor-btc-tx.js';
 
 const STEPS = { b2e: ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'], e2b: ['You send ETH', 'They send BTC', 'You get BTC', 'They get ETH'] };
 const KEYS = ['lock', 'match', 'claim', 'take'];
@@ -94,11 +95,11 @@ export function makeSwapPair({ client, wallet, btc, api, market, relayFee, holdi
     },
     async covers(amount) { await wallet.sync(); return wallet.balance(ASSET.ETH) >= BigInt(amount) + (await relayFee()); },
     async providers() {
-      const i = await api.info(), r = rate();
+      const i = await api.info(), r = rate(), cost = BigInt(await soft(() => client.costUnits('e2b'), 0));
       if (!r) return [];
-      const most = BigInt(i.maxUnits) < maxUnits ? BigInt(i.maxUnits) : maxUnits, least = BigInt(i.minSats);
+      const most = BigInt(i.maxUnits) < maxUnits ? BigInt(i.maxUnits) : maxUnits, least = BigInt(Math.max(Number(i.minSats), SATS_LOCK_MIN));
       const sats = (u) => BigInt(Math.floor(Number(u) / r));
-      return [{ b2e: { min: least, max: sats(most), available: null }, e2b: { min: BigInt(Math.ceil(Number(least) * r * 1.05)), max: most, available: null } }];
+      return [{ b2e: { min: least, max: sats(most), available: null }, e2b: { min: BigInt(Math.ceil(Number(least) * r * 1.03)) + cost, max: most, available: null } }];
     },
     async quote({ dir, amount }) {
       const [q, feeRate] = await Promise.all([client.quote({ dir, ...(dir === 'b2e' ? { sats: amount } : { units: amount }) }), btc.feeRate()]);

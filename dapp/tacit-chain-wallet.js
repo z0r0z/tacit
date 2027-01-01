@@ -84,8 +84,21 @@ export const proposeBodyBytes = ({ chain, id, issued, exitShares }) => voteBodyB
 // The fewest shares worth at least `tierUnits` (TAC units, 1e-8) at the rate: what a vote proof's exit must open to for its tier.
 export const needShares = (tierUnits, rate) => { const [p, s] = rateOf(rate); return ceilDiv(BigInt(tierUnits) * s, p); };
 const hx = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+// hex digit by character code; 255 for anything else
+const NIB = new Uint8Array(128).fill(255); for (let i = 0; i < 16; i++) { NIB[i.toString(16).charCodeAt(0)] = i; NIB[i.toString(16).toUpperCase().charCodeAt(0)] = i; }
+// A page of the chain's note list is 200 memos and a first scan reads all of them: cut with a pattern and parsed pair by pair, they were three seconds of a page's thread (2027-01-01). Text that is not
+// plain hex is read as it always was.
+const unhex = (h) => {
+  const s = String(h), from = s.startsWith('0x') ? 2 : 0, o = new Uint8Array((s.length - from) >> 1);
+  for (let i = 0, at = from; i < o.length; i++, at += 2) {
+    const a = NIB[s.charCodeAt(at)], b = NIB[s.charCodeAt(at + 1)];
+    if (!(a < 16 && b < 16)) return Uint8Array.from(s.replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+    o[i] = a << 4 | b;
+  }
+  return o;
+};
 const bytes = (h, n, what) => {
-  const b = h instanceof Uint8Array ? h : Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+  const b = h instanceof Uint8Array ? h : unhex(h);
   if (n != null && b.length !== n) throw new Error(`tacit-chain-wallet: ${what} is not ${n} bytes`);
   return b;
 };

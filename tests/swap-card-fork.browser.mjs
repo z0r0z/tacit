@@ -2,7 +2,7 @@
 // The swap card, pressed in a browser, against an anvil fork of Ethereum mainnet. The page is the card's test harness (tests/swap-harness/);
 // every node the card asks is the fork, everything else off this machine is refused (so no solver is asked: the routes are the onchain ones),
 // and the wallet is a fresh account the fork signs for. Needs foundry's `anvil` and a mainnet RPC that serves state. Nothing leaves the fork.
-// One section gives the card an aggregator of its own (0x's address, answered here), whose price is the best and cannot be filled: ONLY=next runs that alone.
+// One section gives the card an aggregator of its own (0x's address, answered here), which names more than its route pays, and then cannot fill at all: ONLY=next runs that alone, ONLY=dip the last one.
 //
 //   node tests/swap-card-fork.browser.mjs          # FORK_RPC=<url>  PORT=8617  SHOTS=<dir>  PLAYWRIGHT=<path to playwright-core>
 import http from 'node:http';
@@ -12,6 +12,9 @@ import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { SNWAP_EXECUTORS } from '../dapp/zrouter-guard.js';
+import { ZQUOTER } from '../dapp/swap/route.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', 'dapp'), SH = join(HERE, 'swap-harness');
@@ -25,7 +28,9 @@ const rpc = async (method, params = []) => {
   if (j.error) throw new Error(`${method}: ${j.error.message}`);
   return j.result;
 };
-for (let i = 0; ; i++) { try { await rpc('eth_blockNumber'); break; } catch (e) { if (i > 100) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 300)); } }
+for (let i = 0; ; i++) { try { await rpc('eth_blockNumber'); break; } catch (e) { if (i > 400) throw new Error('anvil did not start'); await new Promise((r) => setTimeout(r, 300)); } }
+
+const FORK_AT = await rpc('eth_blockNumber');
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const HARNESS = { '/swap/': join(SH, 'index.html'), '/swap/app.js': join(SH, 'app.js') };
@@ -41,14 +46,15 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
+const ONLY = process.env.ONLY || '';
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ok -', m); } else { fail++; console.log('FAIL -', m); } };
-const word = (h) => h.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+const lower = (x) => String(x || '').toLowerCase(), word = (h) => h.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const balanceOf = async (t, a) => BigInt(await rpc('eth_call', [{ to: t, data: '0x70a08231' + word(a) }, 'latest']));
 const allowance = async (t, a, s) => BigInt(await rpc('eth_call', [{ to: t, data: '0xdd62ed3e' + word(a) + word(s) }, 'latest']));
 
 const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
-let nodeDown = false, zeroX = null;   // `zeroX`: { price, firm }, what the stand-in aggregator answers; null, it is refused like the rest
+let refused = '', nodeDown = false, zeroX = null;   // `zeroX`: { price, firm }, what the stand-in aggregator answers; null, it is refused like the rest
 async function account() {
   const me = '0x' + randomBytes(20).toString('hex'), sent = [], signed = [];
   await rpc('anvil_setBalance', [me, '0x' + (50n * 10n ** 18n).toString(16)]);
@@ -60,21 +66,21 @@ async function account() {
     const body = q.method() === 'POST' ? q.postData() || '' : '';
     if (/"jsonrpc"/.test(body)) {
       if (nodeDown) return r.fulfill({ status: 429, contentType: 'text/plain', body: 'slow down' });
-      // zQuoter's whole-market scan (an eth_call of 300M gas) reads far more slots than a fork can fetch one at a time in the card's 20 s:
-      // a public node that runs it natively answers it, at its own latest block. Everything else, and every execution, is the fork.
+      // zQuoter reads far more slots than a fork can fetch one at a time in the card's 20 s, and every other call waits behind it:
+      // a public node that runs it natively answers it, at the block the fork stands on (its latest, once it has let that one go). Everything else, and every execution, is the fork.
       const req = [JSON.parse(body)].flat();
-      if (req.length === 1 && req[0].method === 'eth_call' && BigInt(req[0].params[0].gas || 0) >= 5n * 10n ** 7n) {
-        for (const url of [process.env.SCAN_RPC || 'https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com']) {
+      if (req.length === 1 && req[0].method === 'eth_call' && (BigInt(req[0].params[0].gas || 0) >= 5n * 10n ** 7n || lower(req[0].params[0].to) === lower(ZQUOTER))) {
+        for (const at of [FORK_AT, 'latest']) for (const url of [process.env.SCAN_RPC || 'https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com']) {
           try {
-            const x = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...req[0], params: [req[0].params[0], 'latest'] }) })).text();
-            if (!/"error"/.test(x)) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: x });
+            const x = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...req[0], params: [req[0].params[0], at] }), signal: AbortSignal.timeout(9000) })).text();
+            if (!/"error"/.test(x) || /"code":3\b|execution reverted/i.test(x)) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: x });
           } catch { }
         }
         return r.fulfill({ status: 502, body: 'no scan node answered' });
       }
       const t0 = Date.now();
       const a = await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-      return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await a.text().then((x) => { if (process.env.DEBUG) { const j = JSON.parse(body), y = JSON.parse(x); console.log('rpc', Date.now() - t0, [j].flat().map((c) => c.method + ' ' + (c.params?.[0]?.to || '') + ' ' + String(c.params?.[0]?.data || '').slice(0, 10)).join(','), [y].flat().find((c) => c.error)?.error?.message?.slice(0, 90) || ''); } return x; }) });
+      return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await a.text().then((x) => { if (req[0]?.params?.[0]?.to?.toLowerCase() === ZROUTER && /"error"/.test(x)) refused = `${x.slice(0, 300)} for ${JSON.stringify(req[0].params).slice(0, 900)}`; if (process.env.DEBUG) { const j = JSON.parse(body), y = JSON.parse(x); console.log('rpc', Date.now() - t0, [j].flat().map((c) => c.method + ' ' + (c.params?.[0]?.to || '') + ' ' + String(c.params?.[0]?.data || '').slice(0, 10)).join(','), [y].flat().find((c) => c.error)?.error?.message?.slice(0, 90) || ''); } return x; }) });
     }
     if (zeroX && u.hostname === 'api.zfi.wei.is' && u.pathname.startsWith('/0x/')) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(/\/price$/.test(u.pathname) ? { buyAmount: String(zeroX.price) } : zeroX.firm || {}) });
     return r.abort();
@@ -123,6 +129,7 @@ async function shownMin(page, dec) {
 const cardSays = async (page) => `The card says: button "${await goText(page)}", out "${await page.$eval('#out', (x) => x.textContent.trim()).catch(() => '')}", routes "${await page.$eval('#rows', (x) => x.textContent.replace(/\s+/g, ' ').trim()).catch(() => '')}", "${await page.$eval('#q', (x) => x.textContent.replace(/\s+/g, ' ').trim()).catch(() => '')}"`;
 const until = (page, what, f) => page.waitForFunction(f, null, { timeout: 90000 }).catch(async (e) => { throw new Error(`${what}: ${e.message} ${await cardSays(page)}`); });
 async function press(page) {
+  refused = '';
   await page.click('#go');
   await page.waitForFunction(() => /Done|did not|Nothing (was|else)|nothing was|failed|moved|could not|not enough/.test(document.querySelector('#q')?.textContent || ''), null, { timeout: 180000 })
     .catch(async (e) => { throw new Error(`the press: ${e.message} ${await cardSays(page)}`); });
@@ -130,43 +137,69 @@ async function press(page) {
 }
 
 try {
-  console.log('an aggregator that cannot fill the best price: the next best route goes, in the same press');
+  if (ONLY !== 'dip') {
+  console.log('an aggregator that names more than it pays is ranked by what it pays; one that cannot fill at the press gives way to the next best route, in the same press');
   {
+    const clean = await rpc('evm_snapshot');
     const c = await account(), units = (x) => { const [i, f = ''] = x.replace(/,/g, '').split('.'); return BigInt(i) * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18)); };
-    const figure = () => c.page.$eval('#out', (e) => e.textContent.trim()), listen = () => c.page.evaluate(() => { window.__said = []; window.__ear?.disconnect(); (window.__ear = new MutationObserver(() => window.__said.push(document.querySelector('#q')?.textContent || ''))).observe(document.querySelector('#sw'), { childList: true, subtree: true, characterData: true }); });
-    for (const [from, to, amt, out, firm, words] of [['ETH', 'DAI', '1', DAI, null, /0x has no route for this right now/], ['DAI', 'USDC', '1500', USDC, { transaction: { to: DAI, data: '0xdeadbeef' } }, /0x would fail/]]) {
-      zeroX = null;
+    const figure = () => c.page.$eval('#out', (e) => e.textContent.trim()), best = () => c.page.$eval('#rows [aria-checked="true"]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+    const listen = () => c.page.evaluate(() => { window.__said = []; window.__tops = []; window.__ear?.disconnect(); (window.__ear = new MutationObserver(() => { window.__said.push(document.querySelector('#q')?.textContent || ''); const o = document.querySelector('#out'); if (!o.classList.contains('busy')) window.__tops.push(o.textContent.trim()); })).observe(document.querySelector('#sw'), { childList: true, subtree: true, characterData: true, attributes: true }); });
+    // the stand-in's router: it makes the one call its calldata carries (a transfer of the coin bought, out of what it holds), so it pays exactly what is asked of it until it runs dry
+    const LANE = '0x' + '5a'.repeat(20), FWD = Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS[a] === '0x');
+    await rpc('anvil_setCode', [LANE, '0x' + '36 6020 90 03 80 6020 6000 37 6000 6000 82 6000 6000 6000 35 5a f1 15 601e 57 00 5b 6000 6000 fd'.replace(/ /g, '')]);
+    const stock = (coin, v) => rpc('anvil_setStorageAt', [coin, '0x' + Buffer.from(keccak_256(Buffer.from(word(LANE) + BigInt(coin === DAI ? 2 : 9).toString(16).padStart(64, '0'), 'hex'))).toString('hex'), '0x' + v.toString(16).padStart(64, '0')]);
+    const pays = (coin, v, named) => ({ buyAmount: String(named), transaction: { to: LANE, data: '0x' + word(coin) + 'a9059cbb' + word(FWD) + v.toString(16).padStart(64, '0') } });
+    for (const [from, to, amt, out, dec] of [['ETH', 'DAI', '1', DAI, 18n], ['DAI', 'USDC', '1500', USDC, 6n]]) {
+      zeroX = null; await stock(out, 10n ** 30n);
       await open(c.page, `/swap/?from=${from}&to=${to}&amt=${amt}`);
       await connectAndQuote(c.page);
-      const own = units(await figure()), dec = to === 'DAI' ? 18n : 6n;
-      zeroX = { price: (own * 1003n) / 1000n / 10n ** (18n - dec), firm };   // (the best after its network fee, and by less than the slippage, so the next route still pays the least shown)
-      if (firm) firm.buyAmount = String(zeroX.price);
-      await c.page.fill('#amt', `${amt}.0`);
-      await until(c.page, '0x is the best', () => /0x/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
-      await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
-      const min = await shownMin(c.page, Number(dec)), before = c.sent.length, had = await balanceOf(out, c.me);
+      const own = units(await figure()) / 10n ** (18n - dec), named = (own * 1004n) / 1000n, paid = (own * 1002n) / 1000n;
+      zeroX = { price: named, firm: pays(out, paid, named) };
       await listen();
-      const said = await press(c.page), heard = await c.page.evaluate(() => window.__said.join(' | ')), got = (await balanceOf(out, c.me)) - had, sent = c.sent.slice(before);
-      ok(/Done/.test(said) && min > 0n && got >= min, `${amt} ${from} paid ${Number(got) / 10 ** Number(dec)} ${to}, at least the ${Number(min) / 10 ** Number(dec)} shown with 0x's price (${said.slice(0, 90)})`);
-      ok(words.test(heard) && /so this goes through /.test(heard), `and it said why it went another way (${(/[^|]*so this goes through [^|]*/.exec(heard) || [''])[0].trim().slice(0, 160)})`);
-      ok(sent.filter((t) => t.to.toLowerCase() === ZROUTER).length === 1 && sent.filter((t) => t.data.startsWith('0x095ea7b3')).length === (from === 'ETH' ? 0 : 1), `one swap sent${from === 'ETH' ? '' : ', and one approval for both routes'} (${sent.length} transactions)`);
+      await c.page.fill('#amt', `${amt}.0`);
+      await until(c.page, '0x is the best, run', () => /0x.*tested.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+      const shown = units(await figure()) / 10n ** (18n - dec), tops = await c.page.evaluate(() => window.__tops), claim = tops.find((t) => t && units(t) / 10n ** (18n - dec) > (paid * 10005n) / 10000n);
+      ok(shown <= paid && shown * 10005n >= paid * 10000n && !claim, `${from} to ${to}: 0x names ${Number(named) / 10 ** Number(dec)} and pays ${Number(paid) / 10 ** Number(dec)}: the card shows ${await figure()}, and never the price named but dimmed, while it is checked (${await best()}; seen: ${[...new Set(tops)].join(', ')})`);
+      await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+      const go = async (what, more) => {
+        const min = await shownMin(c.page, Number(dec)), before = c.sent.length, had = await balanceOf(out, c.me);
+        await listen();
+        const said = await press(c.page), heard = await c.page.evaluate(() => window.__said.join(' | ')), got = (await balanceOf(out, c.me)) - had, sent = c.sent.slice(before);
+        ok(/Done/.test(said) && min > 0n && got >= min, `${what}: ${amt} ${from} paid ${Number(got) / 10 ** Number(dec)} ${to}, at least the ${Number(min) / 10 ** Number(dec)} shown (${said.slice(0, 90)})`);
+        await more({ got, heard, sent, swaps: sent.filter((t) => t.to.toLowerCase() === ZROUTER).length, approvals: sent.filter((t) => t.data.startsWith('0x095ea7b3')).length });
+      };
+      const over = (heard) => (/[^|]*so this goes through [^|]*/.exec(heard) || [''])[0].trim().slice(0, 170);
+      if (from === 'ETH') {
+        await go('the route that was run is the one sent', ({ got, swaps }) => { ok(got === paid && swaps === 1, `it paid to the last unit what it was seen to pay (${got})`); });
+        zeroX.firm = null;   // (the card has cleared the amount; typed again, 0x is ranked by what it paid a moment ago, and its route is read at the press)
+        await c.page.fill('#amt', amt);
+        await until(c.page, '0x is the best again', () => /0x.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+        await until(c.page, 'the button is ready again', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+        await go('no route from 0x any more', ({ heard, swaps }) => { ok(/0x has no route for this right now, so this goes through /.test(heard) && swaps === 1, `and it said why it went another way (${over(heard)})`); });
+      } else {
+        await stock(out, 0n);
+        await go('0x dried up since it was run', ({ heard, swaps, approvals, sent }) => { ok(/0x would fail, so this goes through /.test(heard) && swaps === 1 && approvals === 1, `and it said why, with one approval for both routes (${over(heard)}; ${sent.length} transactions)`); });
+      }
       await shot(c.page, `next-${from}`);
     }
     ok(!c.page.errs.length, `no page errors ${c.page.errs.join(' | ')}`);
     zeroX = null;
     await c.ctx.close();
+    await rpc('evm_revert', [clean]);   // (what it sold is gone from pools the next presses are quoted on, one of them thin)
   }
-  if (process.env.ONLY === 'next') throw Object.assign(new Error('only this was asked for'), { only: true });
+  }
+  if (ONLY === 'next') throw Object.assign(new Error('only this was asked for'), { only: true });
 
-  const a = await account(), { page, me } = a;
+  const a = await account(), { page, me } = a, natural = await rpc('evm_snapshot');
 
+  if (ONLY !== 'dip') {
   console.log('ETH to DAI');
   await open(page, '/swap/?from=ETH&to=DAI&amt=1');
   await connectAndQuote(page);
   const min1 = await shownMin(page, 18);
   const said1 = await press(page);
   const dai = await balanceOf(DAI, me);
-  ok(/Done/.test(said1) && min1 > 0n && dai >= min1, `1 ETH paid ${Number(dai) / 1e18} DAI, at least the ${Number(min1) / 1e18} shown (${said1.slice(0, 80)})`);
+  ok(/Done/.test(said1) && min1 > 0n && dai >= min1, `1 ETH paid ${Number(dai) / 1e18} DAI, at least the ${Number(min1) / 1e18} shown (${said1.slice(0, 80)})${dai >= min1 ? '' : ` ${await cardSays(page)} ${refused}`}`);
   await shot(page, 'eth-dai');
 
   console.log('DAI to TAC: an exact approval, never DAI’s unlimited permit');
@@ -192,7 +225,22 @@ try {
   const t = await card(page);
   ok(!/429|answered|Try again/.test(t) && /^(Swap|Buy|Sell)\b/.test(await goText(page)) && !(await page.$eval('#go', (e) => e.disabled)), `after 75 s of refusals the quote and its button stand (${await goText(page)})`);
   ok(out0 && (await page.$eval('#out', (e) => e.textContent)) === out0, 'and the figure is the one that was read');
+
+  console.log('a press while no node answers');
+  const plain = (x) => /could not be (?:read|checked) just now, so nothing was sent\. Try again in a moment\./.test(x) && !/429|answered|abort|fetch/i.test(x), calm = a.sent.length;
+  const lost1 = await press(page);
+  ok(plain(lost1) && a.sent.length === calm, `ETH to DAI: said in plain words, and the wallet was not asked (${lost1})`);
   nodeDown = false;
+  await open(page, '/swap/?from=TAC&to=USDC&amt=100');
+  await connectAndQuote(page);
+  const usdc0 = await balanceOf(USDC, me);
+  nodeDown = true;
+  const lost2 = await press(page);
+  ok(plain(lost2) && a.sent.length === calm, `TAC to USDC: the same (${lost2})`);
+  nodeDown = false;
+  await until(page, 'the button is back', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+  const back = await press(page), usdc = (await balanceOf(USDC, me)) - usdc0;
+  ok(/Done/.test(back) && usdc > 0n, `and pressed again with the nodes back, 100 TAC paid ${Number(usdc) / 1e6} USDC (${back.slice(0, 80)})`);
 
   console.log('a long figure fits, a zero is not shown');
   await open(page, '/swap/?from=ETH&to=TAC&amt=12');
@@ -207,11 +255,16 @@ try {
   ok(/plain number/.test(await goText(page)), `"1,000" says how to write it (${await goText(page)})`);
   await shot(page, 'empty');
 
+  }
+
+  // (TAC's pools as the market left them: after the trades above two of them can pay the same, and then the press finds the one that did not dip)
+  await rpc('evm_revert', [natural]);
   console.log('a price that dips a little between the quote and the press');
   await open(page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(page);
   await press(page);
   // the second account gets its TAC first, so that all it does after the quote is sell
+  const route = (p) => p.$eval('#rows [aria-checked="true"]', (e) => e.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)).catch(() => '?');
   const b = await account();
   await open(b.page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(b.page);
@@ -221,9 +274,9 @@ try {
   await open(page, '/swap/?from=TAC&to=USDC&amt=200');
   await connectAndQuote(page);
   const min3 = await shownMin(page, 6), had = await balanceOf(USDC, me);
-  const tacBefore = await balanceOf(TAC, b.me);
+  const tacBefore = await balanceOf(TAC, b.me), ways = `${await route(b.page)} / ${await route(page)}`;
   await press(b.page);
-  ok(await balanceOf(TAC, b.me) < tacBefore, 'the second account sold into the pool the quote reads');
+  ok(await balanceOf(TAC, b.me) < tacBefore, `the second account sold into the pool the quote reads (${ways})`);
   const said3 = await press(page);
   const got = (await balanceOf(USDC, me)) - had, shownOut = (min3 * 1000n) / 995n;
   ok(got < shownOut, `the price did dip: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted`);

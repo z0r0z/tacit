@@ -41,6 +41,8 @@ const SKIP = new Map(Object.entries({
   'tests/pepe-page.mjs': LIVE,
   'tests/pool-v2-card.browser.mjs': 'needs the pool v2 circuit build and compiled contracts',
   'tests/pool-v2-live-card.browser.mjs': 'reads Sepolia live',
+  'tests/pool-v2-swap-page.mjs': 'needs the pool v2 circuit build, compiled contracts and a bitcoind (POOL_V2_E2E_BUILD, POOL_V2_CONTRACTS_OUT, BITCOIND)',
+  'tests/pool-v2-swap-signin.browser.mjs': 'needs the pool v2 circuit build, compiled contracts and a bitcoind (POOL_V2_E2E_BUILD, POOL_V2_CONTRACTS_OUT, BITCOIND)',
   'tests/pq-page.mjs': FORK,
   'tests/praxis-browser-contribute.test.mjs': 'the ceremony it takes part in has closed',
   'tests/rewards-claim.mjs': FORK,

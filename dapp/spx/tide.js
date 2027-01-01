@@ -9,7 +9,7 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=7506dcc8';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=699770c1';
 

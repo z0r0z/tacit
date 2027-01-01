@@ -12,7 +12,7 @@ const pool = '0x' + '77'.repeat(20);
 const from = '0x' + 'aa'.repeat(20);
 const html = '<!doctype html><meta charset="utf-8"><main></main>';
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || undefined, headless: true, chromiumSandbox: true,
+  executablePath: process.env.CHROMIUM || undefined, headless: true,
   // Page interception does not cover Chromium's own background services.
   args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
 });
