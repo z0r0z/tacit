@@ -97,12 +97,12 @@ export const whyOf = (e) => {
   if (/\bHTTP\b|429|timed out|timeout|abort|provider|Failed to fetch|NetworkError|\b5\d\d\b/i.test(m + ' ' + n)) return 'provider: no answer, or it was busy';
   return `internal: ${m.replace(/\s+/g, ' ').slice(0, 60) || n || 'unknown'}`;
 };
-export const plainError = (e) => {
+export const plainError = (e, hidden = 'The provider could not do that. Nothing was sent. Try again soon.') => {
   let t = String((e && e.message) || e || '').trim();
   if (/^fastbridge: the pool notes hold \d+, short of \d+/.test(t)) t = 'your private ETH does not cover that amount';
   t = t.replace(/^[a-z-]+: (?=[a-z])/, '');
   if (!t || t.length > 220 || /^(TypeError|ReferenceError|SyntaxError|RangeError|Error:)|undefined|\bat\s\S+:\d+|Failed to fetch|NetworkError|\[object/i.test(t)) return NO_ANSWER;
-  if (/[<>]|https?:|\b(?:bc1|tb1)[a-z0-9]{6,}|\b0x[0-9a-f]{6,}|[0-9a-f]{16,}|[13][a-km-zA-HJ-NP-Z1-9]{25,}/i.test(t)) return 'The provider could not do that. Nothing was sent. Try again soon.';
+  if (/[<>]|https?:|\b(?:bc1|tb1)[a-z0-9]{6,}|\b0x[0-9a-f]{6,}|[0-9a-f]{16,}|[13][a-km-zA-HJ-NP-Z1-9]{25,}/i.test(t)) return hidden;
   t = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };
@@ -1011,14 +1011,16 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       const w = payout.want(k.pubHex, due.id);
       if (!w || w.state === 'sent') return;
       paying = true;
-      payout.choose(k.pubHex, due.id, { state: 'sending', tried: Date.now() }); paintRecs();
+      payout.choose(k.pubHex, due.id, { state: 'sending', tried: Date.now(), kept: true }); paintRecs();
       try {
-        const r = await payout.send({ key: k, units: due.get, to: w.to });
+        // (a try begun before, whose end this page did not see, may have been carried out: it goes on with its own note or not at all. `kept`: this record names that note)
+        const r = await payout.send({ key: k, units: due.get, to: w.to, from: w.from || null, again: !!w.tried && !w.kept, onNote: (from) => payout.choose(k.pubHex, due.id, { from }) });
         payout.choose(k.pubHex, due.id, { state: 'sent', tx: r.txHash, net: String(r.net), fee: String(r.fee) });
         notify('ETH sent to your address');
       } catch (e) {
         const tries = Number(w.tries || 0) + 1;
-        payout.choose(k.pubHex, due.id, e?.retry ? { state: 'waiting', nextAt: Date.now() + 30000, tries, why: plainError(e) } : { state: 'failed', tries, why: plainError(e) });
+        const why = plainError(e, 'The relay did not take it.');
+        payout.choose(k.pubHex, due.id, e?.left ? { state: 'left', tries, why: null } : e?.unsure ? { state: 'waiting', nextAt: Date.now() + 120000, tries, why } : e?.retry ? { state: 'waiting', nextAt: Date.now() + 30000, tries, why } : { state: 'failed', tries, why });
       } finally { paying = false; paintRecs(); }
     };
     const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
@@ -1032,6 +1034,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (!w) return '';
     const to = `${w.to.slice(0, 6)}…${w.to.slice(-4)}`;
     if (w.state === 'sent') return `<small class="paid">Sent to ${esc(to)}${w.net && w.net !== '0' ? `: ${esc(fmt(BigInt(w.net)))} ETH` : ''}.${/^0x[0-9a-f]{64}$/i.test(w.tx || '') ? ` <a href="https://etherscan.io/tx/${esc(w.tx)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}</small>`;
+    if (w.state === 'left') return `<small class="paid">The ETH has left your private balance for ${esc(to)}.${/^0x[0-9a-f]{40}$/i.test(w.to) ? ` <a href="https://etherscan.io/address/${esc(w.to)}" target="_blank" rel="noopener noreferrer">Look there ↗</a>` : ''}</small>`;
     if (w.state === 'failed') return `<small class="paid err">Couldn’t send to ${esc(to)}: ${esc(w.why || 'try again.')} <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again</button></small>`;
     if (w.state === 'waiting' && w.why && Number(w.tries || 0) >= 2) return `<small class="paid err">Couldn’t send to ${esc(to)} yet: ${esc(w.why)} Trying again by itself. <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again now</button></small>`;
     return `<small class="paid">${w.state === 'sending' ? `Sending the ETH to ${esc(to)}…` : `Then sent to ${esc(to)}, once the ETH has arrived.`}</small>`;
@@ -1160,7 +1163,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     warm,
     payTo: (id, to) => { payChosen(id, to); paintRecs(); payDue(); },
     payout: () => payout,
-    sendEth: ({ units, to }) => { const k = D.key ? D.key() : null; if (!k || !payout) throw new Error('Sign in first.'); return payout.send({ key: k, units, to }).finally(() => readMe(true)); },
+    sendEth: ({ units, to }) => { const k = D.key ? D.key() : null; if (!k || !payout) throw new Error('Sign in first.'); return payout.sendOnce({ key: k, units, to }).finally(() => readMe(true)); },
     largestEth: () => { const k = D.key ? D.key() : null; return k && payout ? payout.largest(k) : Promise.resolve(0n); },
     ethAddress: () => { const k = D.key ? D.key() : null; return k && payout ? payout.tacitAddress(k.priv) : null; },
     set({ dir: d, amt, src } = {}) {

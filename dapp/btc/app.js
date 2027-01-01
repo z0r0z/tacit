@@ -317,7 +317,13 @@ async function withdraw({ id = null, units = null } = {}) {
       const r = await lane.sendEth({ units: v, to: t });
       say.innerHTML = `Sent: about ${esc(fmt(r.net || v))} ETH to ${esc(t.slice(0, 6))}…${esc(t.slice(-4))}.${/^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? ` <a href="https://etherscan.io/tx/${esc(r.txHash)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}`;
       notify('ETH sent to your address'); ddOpen('myeth');
-    } catch (e) { busy = false; say.textContent = `Couldn’t send: ${String(e?.message || 'try again in a moment').replace(/^./, (c) => c.toUpperCase()).replace(/([^.])$/, '$1.')}`; go.disabled = false; }
+    } catch (e) {
+      const at = `${t.slice(0, 6)}…${t.slice(-4)}`;
+      busy = false; go.disabled = false;
+      say.textContent = e?.unsure ? `The relay has not confirmed this yet, and it may still arrive at ${at}. Look there in a few minutes, before you send again.`
+        : e?.left ? `This ETH has already left your private balance. Look at ${at} before you send again.`
+          : `Couldn’t send: ${String(e?.message || 'try again in a moment').replace(/^./, (c) => c.toUpperCase()).replace(/([^.])$/, '$1.')}`;
+    }
   };
   if (!fixed) lane.largestEth().then((m) => { max = m; q('[data-max]').disabled = !(m > 0n); paint(); }, () => { max = 0n; paint(); });
   paint();
