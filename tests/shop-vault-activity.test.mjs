@@ -54,4 +54,5 @@ assert.deepEqual((await a.view()).rows.map((r) => r.v), ['habit', 'habit']);
 assert.deepEqual(Object.keys(VAULT_SAY), Object.keys(VAULTS));
 for (const [k, v] of Object.entries(VAULTS)) assert.deepEqual(VAULT_SAY[k], [v.symbol, v.many]);
 assert.deepEqual(vaultSaid({ out: ['7'], buy: ['5', '9'] }, 'habit', String), [{ text: '#7 taken out' }, { text: '5 vHABIT bought', tac: '9' }]);
+assert.deepEqual(vaultSaid({ buy: ['5', '9'], add: ['5', '9'] }, 'habit', String), [{ text: '5 vHABIT and 9 TAC added to the pool' }], 'the trade inside an add is not told twice');
 console.log('shop vault activity: ok');

@@ -133,7 +133,7 @@ const checks = {
   async 'activity is the API’s own record, a line for each transaction, and nothing when it does not answer'() {
     const c = makeChain({}), tx = (n) => '0x' + String(n).padStart(64, '0'), ts = Math.floor(Date.now() / 1000) - 7200;
     c.acts = [{ tx: tx(1), ts, block: 2, out: ['7'], buy: [String(21n * E / 20n), String(98n * E)] }, ...Array.from({ length: 9 }, (_, i) => ({ tx: tx(i + 2), ts, block: 1, sell: [String(E / 2n), String(40n * E)] }))];
-    const p = await open(c, { connected: false }); await p.is('#7 taken out · 1.05 vHABIT bought for 98 TAC', '.vt-log'); assert.equal(await p.page.locator('.vt-log li').count(), 8); assert.equal(await p.page.locator('.vt-log li a[title]').count(), 1); assert.match(await p.txt('.vt-log'), /2 h ago/);
+    const p = await open(c, { connected: false }); await p.is('#7 taken out · 1.05 vHABIT bought 2 h ago 98 TAC', '.vt-log'); assert.equal(await p.page.locator('.vt-log li').count(), 8); assert.equal(await p.page.locator('.vt-log li a.vt-pic').count(), 1); assert.match(await p.txt('.vt-log'), /2 h ago/);
     await p.page.click('[data-vt-acts]'); assert.equal(await p.page.locator('.vt-log li').count(), 10);
     // the shop's Activity tab has the same lines, each a way to that vault
     await p.page.click('[data-pane="activity"]'); await p.is('#7 taken out · 1.05 vHABIT bought', '.afeed'); await p.page.click('[data-feed="vault"]'); assert.equal(await p.page.locator('.afeed li a.fe.vault[href="#habit/vault"]').count(), 10);

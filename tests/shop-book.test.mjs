@@ -175,5 +175,5 @@ test('the page carries the same orders as the module, so the first paint and the
   const app = readFileSync(new URL('../dapp/shop/cards.js', import.meta.url), 'utf8'), core = readFileSync(new URL('../dapp/shop/market-core.js', import.meta.url), 'utf8');
   const pre = [...page.matchAll(/<link rel="preload" as="fetch" crossorigin="anonymous" href="([^"]+)">/g)].map((m) => m[1].replace(/&amp;/g, '&'));
   const api = /LISTINGS_API = '([^']+)'/.exec(app)[1], market = /MARKET_API = '([^']+)'/.exec(core)[1];
-  assert.deepEqual(pre, [`${api}?limit=100&cursor=0`, `${api}?limit=100&cursor=100`, market]);
+  assert.deepEqual(pre, [`${api}?limit=500&cursor=0`, `${/SALES_API = '([^']+)'/.exec(app)[1]}?limit=50`, market]);
 });

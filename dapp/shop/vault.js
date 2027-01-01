@@ -4,7 +4,7 @@
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
   sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=762f416a';
-import { vaultSaid } from '/shop/book-core.js?cb=28a7325a';
+import { vaultSaid } from '/shop/book-core.js?cb=7c532643';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
@@ -45,8 +45,8 @@ export function makeVault(kind, K, D) {
     starfish().then(async (x) => {
       // (a buy from an earlier visit is asked about before it is shown: it may have run since)
       const [eth, tac, fees, sent] = await Promise.all([x.starQuote('eth'), x.starQuote('tac'), x.starFees?.(), x.check(kind).catch(() => x.rows(kind))]); V.fees = fees || {};
-      V.terms = { eth, tac }; V.sent = sent; if (eth || tac || V.sent.length) paint(true); watch();
-    }).catch(() => {}).finally(() => { setTimeout(() => { asking = false; }, FRESH); });
+      V.asked = true; V.terms = { eth, tac }; V.sent = sent; if (eth || tac || V.sent.length) paint(true); watch();
+    }).catch(() => {}).finally(() => { if (!V.asked) { V.asked = true; paint(); } setTimeout(() => { asking = false; }, FRESH); });      // (until the relay has answered the way to buy privately holds its place, and cannot be pressed)
   }
   // where each buy that is on its way stands, asked while the page is looked at
   function watch() {
@@ -130,9 +130,8 @@ export function makeVault(kind, K, D) {
   const ago = (ts) => { const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < DAY ? `${Math.round(s / 3600)} h ago` : s < 2 * DAY ? 'yesterday' : `${Math.round(s / DAY)} days ago`; };
   const figure = (x) => { const v = BigInt(x); return text(v, v >= 100n * E18 ? 0 : v >= E18 ? 2 : 4); };
   function actLine(r) {
-    const pics = (ids) => `<span class="vt-pics">${ids.slice(0, 5).map((id) => { const n = esc(D.nameOf(K.address, id)); return `<a href="#${kind}/${id}" aria-label="${n}" title="${n}">${D.artSlot(K.address, id)}</a>`; }).join('')}${ids.length > 5 ? `<small>+${ids.length - 5}</small>` : ''}</span>`;
-    const words = vaultSaid(r, kind, figure).map((x) => (x.tac ? `${x.text} for ${figure(x.tac)} TAC` : x.text)).join(' · ');
-    return `<li>${r.in || r.out ? pics(r.in || r.out) : ''}<span>${esc(words[0]?.toUpperCase() + words.slice(1))}</span><a class="vt-when" href="https://etherscan.io/tx/${/^0x[0-9a-f]{64}$/i.test(r.tx) ? r.tx : ''}" target="_blank" rel="noopener noreferrer">${ago(Number(r.ts))}</a></li>`;
+    const ids = r.in || r.out, n = ids && esc(D.nameOf(K.address, ids[0])), said = vaultSaid(r, kind, figure), tac = said.find((x) => x.tac)?.tac, words = said.map((x) => x.text).join(' · ');
+    return `<li>${ids ? `<a class="vt-pic" href="#${kind}/${ids[0]}" aria-label="${n}" title="${n}">${D.artSlot(K.address, ids[0])}</a>` : `<span class="vt-pic">${D.face}</span>`}<span><b>${esc(words[0].toUpperCase() + words.slice(1))}</b><a href="https://etherscan.io/tx/${/^0x[0-9a-f]{64}$/i.test(r.tx) ? r.tx : ''}" target="_blank" rel="noopener noreferrer" title="See it on Etherscan">${ago(Number(r.ts))}</a></span>${tac ? `<span class="vt-paid">${D.marks.tac}${figure(tac)} TAC</span>` : ''}</li>`;
   }
   function paintActs() {
     if (!root?.isConnected || !acts) return;
@@ -151,7 +150,7 @@ export function makeVault(kind, K, D) {
         V.S = S; V.me = me; V.at = Date.now(); V.bad = false;
         if (!V.opened) { V.opened = true; if (S.vault.held <= 1n) { V.mode = 'sell'; V.what = 'nft'; } if (!S.pool) V.get = 'token'; }        // nothing to take out yet: it opens on selling
         D.redraw();
-        await Promise.all([readInside(S, early).then(() => D.redraw()), S.pool && readTape(S.pool).then(() => D.redraw(), () => {})]);      // (each is shown as it comes; without its chart the page is whole)
+        await Promise.all([readInside(S, early).then(() => D.redraw()), S.pool && readTape(S.pool).catch(() => {}).then(() => { V.drawn = true; D.redraw(); })]);      // (each is shown as it comes; without its chart the page is whole)
       } catch { V.at = Date.now(); V.bad = !V.S; }
     })();
     await reading; reading = null; D.redraw();
@@ -266,7 +265,7 @@ export function makeVault(kind, K, D) {
     if (V.mode === 'buy') {
       if (token) out.push(swap('You pay', starry() ? null : V.pay === 'eth' ? have(m.eth, 'ETH', GAS) : have(m.tac, 'TAC'), paySeg(), V.pay === 'eth' ? ['0.01', '0.05', '0.1'] : ['25', '100', '500']), comes(coin(face('tok'), name.symbol)));
       else if (S.pool) out.push(part('Pay with', paySeg()), picked().length ? '' : `<p class="hint">Pick the ${name.one} you want from the pictures. ${each('buy') || `The ${tok(costOf(two(), 1))} it takes is bought for you.`}</p>`);
-      if (S.pool && V.terms[V.pay]) out.push(`<label class="vt-priv">${SHIELD}<span><b>${token ? 'Buy privately' : 'Pay from my Starfish balance'}</b><small>${token ? 'Through Starfish, to a fresh address' : 'So nothing ties it to me'}</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''}></label>`);
+      if (S.pool && (V.terms[V.pay] || !V.asked)) out.push(`<label class="vt-priv${V.terms[V.pay] ? '' : ' wait'}">${SHIELD}<span><b>${token ? 'Buy privately' : 'Pay from my Starfish balance'}</b><small>${token ? 'Through Starfish, to a fresh address' : 'So nothing ties it to me'}</small></span><input type="checkbox" id="vt-star" data-vt-chk="star" ${V.star ? 'checked' : ''} ${V.terms[V.pay] ? '' : 'disabled'}></label>`);
       if (priv() && token) out.push(part('Pay from', `<div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'This wallet'], ['balance', 'Starfish balance']].map(([v, t]) => `<button type="button" id="vt-src-${v}" data-vt="src" data-v="${v}" aria-pressed="${src() === v}">${t}</button>`).join('')}</div>`));
       if (priv()) out.push(`<div class="fld"><p class="sf-label">Send it to${W.account && !hopping() && V.to !== W.account ? `<button class="linkbtn" type="button" id="vt-all-to" data-vt-fill="to" data-v="${esc(W.account)}">Use my wallet</button>` : ''}</p><label class="pricein vt-addr"><textarea id="vt-to" data-vt-in="to" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="A fresh address, 0x…" aria-label="Send it to">${esc(V.to)}</textarea></label></div>`);
       else if (!token && spare(m.shares) && S.pool) out.push(tick('own', `Use my ${tok(m.shares)} first`));
@@ -364,7 +363,7 @@ export function makeVault(kind, K, D) {
   }
   // one picture: a press picks it, or, beside another task, goes to taking it out
   const tile = (id, press) => { const t = `${press ? '' : 'Buy '}${esc(D.nameOf(K.address, id))}`, on = V.picks[press]?.has(id); return `<li class="card${on ? ' on' : ''}"><button class="artlink" type="button" id="vt-n${id}" ${press ? `data-vt-id="${id}" aria-pressed="${!!on}"` : `data-vt-take="${id}"`} aria-label="${t}" title="${t}">${D.artSlot(K.address, id)}<span class="ctag" aria-hidden="true">#${id}</span></button></li>`; };
-  const tiles = (ids, room, press) => `<ul class="cards sz-s vt-cards${ids.length <= 4 ? ' few' : ''}">${ids.slice(0, room).map((id) => tile(id, press)).join('')}</ul>${ids.length > room ? `<div class="cmore"><button class="btn ghost" type="button" id="vt-more-${press || 'all'}" data-vt-room="${press ? 'room' : 'few'}">Show more <small>${ids.length - room}</small></button></div>` : ''}`;
+  const tiles = (ids, room, press) => tilesTo(ids, ids.length - room < 4 ? ids.length : room, press), tilesTo = (ids, room, press) => `<ul class="cards sz-s vt-cards${ids.length <= 4 ? ' few' : ''}">${ids.slice(0, room).map((id) => tile(id, press)).join('')}</ul>${ids.length > room ? `<div class="cmore"><button class="btn ghost" type="button" id="vt-more-${press || 'all'}" data-vt-room="${press ? 'room' : 'few'}">Show more <small>${ids.length - room}</small></button></div>` : ''}`;
   // what is inside, while the pictures above it are the wallet's own
   const gallery = () => (V.inside?.length && shelf() !== 'in' ? `<div class="vt-h"><h3>In the vault <small>${V.inside.length}</small></h3></div>${tiles(inOrder('in'), V.few)}` : '');
   function shelfHtml(side) {
@@ -416,7 +415,8 @@ export function makeVault(kind, K, D) {
     if (!V.S) {
       root.classList.toggle('solo', V.bad); root.classList.toggle('wait', !V.bad); q('.vt-px').hidden = V.bad;
       if (V.bad) { put(q('.vt-end'), '<p class="hint">The vault could not be read. <button class="linkbtn" type="button" data-vt-again="vault">Try again</button></p>'); return; }
-      const sk = (h) => `<div class="vt-sk" style="height:${h}px"></div>`; put(q('.vt-how'), sk(64)); put(q('.vt-tick'), sk(54)); put(q('.vt-top'), sk(210)); put(q('.vt-end'), '<p class="vt-hid" role="status">Reading the vault…</p>' + sk(50));
+      const wide = root.clientWidth >= 860, sk = (a, b = a) => `<div class="vt-sk" style="height:${wide ? a : b}px"></div>`;      // (each as tall as what comes in its place)
+      put(q('.vt-how'), sk(109, 102)); put(q('.vt-tick'), sk(57, 95)); put(q('.vt-at'), sk(82, 120)); put(q('.vt-top'), sk(333, 305)); put(q('.vt-end'), '<p class="vt-hid" role="status">Reading the vault…</p>' + sk(50));
       put(q('.vt-in'), `<div class="vt-h"><h3>In the vault</h3></div><ul class="cards sz-s vt-cards">${(V.early?.length ? inOrderOf(V.early).slice(0, V.few) : Array(5).fill(null)).map((id) => `<li class="card">${id === null ? '<div class="art wait"></div>' : D.artSlot(K.address, id)}</li>`).join('')}</ul>`);
       return;
     }
@@ -430,7 +430,7 @@ export function makeVault(kind, K, D) {
     if (strip !== was) strip.scrollLeft = at0;      // (drawn again, it stays where it was moved to)
     if (on && on.id !== V.card) { V.card = on.id; const x = on.parentElement.getBoundingClientRect(), y = strip.getBoundingClientRect(); if (x.left < y.left || x.right > y.right) strip.scrollLeft += x.left - y.left - (y.width - x.width) / 2; }
     q('.vt-px').hidden = !V.S.pool;
-    if (V.S.pool) { put(q('.vt-tick'), ticker()); put(q('.vt-at'), where()); drawChart(); }
+    if (V.S.pool) { put(q('.vt-tick'), ticker()); put(q('.vt-at'), where()); q('.vt-chart').classList.toggle('wait', !V.tape && !V.drawn); drawChart(); }
     if (force || !at.vtIn) put(q('.vt-top'), form());
     if (force || !at.vtCount) put(q('.vt-shelf'), side ? shelfHtml(side) : '');
     put(q('.vt-in'), gallery());
