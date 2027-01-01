@@ -62,7 +62,7 @@ jobs:
           git config user.name tacit-bot
           git config user.email tacit-bot@users.noreply.github.com
           git checkout -B crowd-refresh-auto
-          git add dapp/crowd dapp/index.html dapp/spx/index.html dapp/tac/index.html
+          git add dapp
           git commit -m 'crowd: refresca cuenta'
           git push --force origin crowd-refresh-auto
           if [ "$(gh pr list --head crowd-refresh-auto --state open --json number --jq length)" = "0" ]; then
