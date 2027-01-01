@@ -47,6 +47,7 @@ bids.intents = bids.intents.map((x) => ({ ...x, expiry: soon }));
 // does not set it against Ethereum's price, which is what the lanes and the line under them are checked for here (the old-trade wording has its own checks in trade-btc.mjs).
 const recent = Math.floor(Date.now() / 1000) - 3600;
 asset.last_trade = { ...asset.last_trade, ts: recent }; asset.mark_price = { ...asset.mark_price, ts: recent };
+const moved = recent - Math.max(...asset.trades.map((x) => x.ts)); asset.trades = asset.trades.map((x) => ({ ...x, ts: x.ts + moved }));      // (the page reads the last trade off the list: the whole list moves)
 const apiBody = (url) => (/preauth-sales/.test(url) ? sales : /bid-intents/.test(url) ? bids : asset);
 const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'tacit-node-gw.onrender.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
 
@@ -101,7 +102,7 @@ async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { 
   const browser = await chromium.launch(LAUNCH);
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
-  const seen = { rpc: [], api: [], apiT: [] };
+  const seen = { rpc: [], api: [], apiT: [], terms: [] };
   await ctx.addInitScript((h) => { try { localStorage.setItem('tacit-trade-hedge-ms', h); } catch { /* storage is a convenience */ } }, hedge);   // a cold fork is slow for every node: a hedge would only multiply its load
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     if (hangFirst && h === RPC_HOSTS[0]) return new Promise(() => {});                 // a node that never answers
@@ -115,9 +116,8 @@ async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { 
     seen.api.push(new URL(route.request().url()).pathname.replace(/^\/assets\/[0-9a-f]{64}/, '')); seen.apiT.push(Date.now());
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(apiBody(route.request().url())) });
   });
-  // The points program's terms, stubbed so a pass shows they are read: ETH swapped into TAC pays 1,000 points an ETH.
-  await ctx.route(/^https:\/\/api\.tacit\.finance\/leaderboard/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
-    body: JSON.stringify({ day: 1, programDay: 1, programDays: 90, program: { startDay: 1, days: 90, dayBudgetWei: '1111111111111111111111', rates: { zswapeth: 1000 }, weights: [{ fromDay: 1, weights: {} }] }, totalPoints: 0, dayBudgetWei: '1111111111111111111111', taking: 0, rows: [] }) }));
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/profile\//, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }));      // the account's picture
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/(market|leaderboard)\b/, (route) => { seen.terms.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); });
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
@@ -298,9 +298,7 @@ try {
   const route = (await text(p, '#route')).replace(/\s+/g, ' ');
   ok((await contrast(p, '.splitbar .pp')) >= 4.5 && (await contrast(p, '.splitbar .tp')) >= 4.5, `the split bar's labels read on the colours behind them (${(await contrast(p, '.splitbar .pp')).toFixed(2)}, ${(await contrast(p, '.splitbar .tp')).toFixed(2)})`);
   ok(/Split across two pools \+[\d.]+%/.test(route) && /Precision \d+%\s*Tacit \d+%/.test(route) && !!(await p.$('#route .splitbar')), `2 ETH is quoted as a split, drawn as a bar of the two pools with what it gains (${route.slice(0, 160)})`);
-  await until(p, () => /Points\s*[\d,]+\+ points/.test(document.querySelector('#route')?.textContent || ''), null, 60000);
-  const earned = Number(((await text(p, '#route')).match(/Points\s*([\d,]+)\+ points/) || [])[1]?.replace(/,/g, ''));
-  ok(earned > 0 && earned < 2000, `a split earns on its Precision leg only: ${earned}+ points for 2 ETH, under the 2,000 a whole buy through the Precision pool would`);
+  ok(!/points/i.test(route) && !r.seen.terms.includes('/leaderboard'), 'and nothing is promised in points, nor asked for: swaps earn none since season 1 ended');
   ok(/^[\d,]+(\.\d+)?$/.test((await text(p, '#out')).trim()) && Number((await text(p, '#out')).replace(/,/g, '')) > minTac(2), `with the TAC it pays (${await text(p, '#out')}: at least ${minTac(2).toLocaleString('en-US')}, 80% of 2 ETH at the pool's price, even after the price impact)`);
   const rows = await p.$$eval('#venues tbody tr', (t) => t.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
   ok(rows.length >= 5 && rows.length <= 7, `the quotes table holds the places that quote: the pools, the split, the private swap and the Bitcoin book (${rows.length} rows)`);
@@ -385,7 +383,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders .ob.pools [data-pool]').length >= 8, null, 150000);
   const pool = await p.$$eval('#ladders .ob.pools [data-pool]', (r) => r.map((x) => ({ side: x.dataset.pool, amt: x.dataset.amt, step: x.querySelector('.p small')?.textContent, label: x.getAttribute('aria-label'), peek: x.dataset.peek })));
   const pmid = (await text(p, '#ladders .ob.pools .ob-spread')).replace(/\s+/g, ' ');
-  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note [data-limit-open]')) && !(await p.$('#depth-note a[href^="https://zswap"]')) && !(await p.$('#ladders .ob.boards')),
+  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note [data-limit-open]')) && !(await p.$('#depth-note a[href^="https://zswap"]')),
     `the Ethereum tab draws the two pools as a ladder around their price, eight prices a side, and offers to place an order (${pmid})`);
   await p.click('#depth-note [data-limit-open]');
   ok((await p.getAttribute('#tk-type [data-type="limit"]', 'aria-pressed')) === 'true' && !(await p.$eval('#limit', (e) => e.hidden)), '"Place an order" under the book opens the ticket\'s Limit tab, on this page');
@@ -418,14 +416,18 @@ try {
   await p.click('[data-book="btc"]');
   ok(/\d+ listings \([\d,]+ TAC\), taken whole/.test(await text(p, '#depth-note')) && !(await p.$('#depth-note a')), 'with how deep the book is (the buttons beside it do what the old links did)');
   const facts = (await text(p, '#facts')).replace(/\s+/g, ' '), more = (await text(p, '#facts-more')).replace(/\s+/g, ' ');
-  ok(/21,000,000/.test(await text(p, '#about')) && /ERC-20.*0xA1313e.*TAC minted there/.test(facts) && /2,032 holders/.test(facts) && /Precision pool.*holds [\d.,]+ ETH and [\d,]+ TAC/.test(more), `the facts are live (${facts.slice(0, 120)})`);
+  ok(/private money/.test(await text(p, '#about')) && /Ethereum\s*0xA1313e.*[\d,]{7,} TAC, each minted only against TAC that left Bitcoin/.test(facts) && /Bitcoin\s*Asset f0bbe868.*sats.*traded in 24h/.test(facts) && /Precision pool.*holds [\d.,]+ ETH and [\d,]+ TAC/.test(more), `the facts are live (${facts.slice(0, 160)})`);
+  const why = (await p.$$eval('.why > div', (d) => d.map((x) => x.textContent.replace(/\s+/g, ' ').trim())));
+  ok(why.length === 4 && /^Fixed supply\s*21,000,000/.test(why[0]) && /^Shielded\s*[\d,]{6,}\s*TAC in Starfish, worth \$[\d.]+[kM]: \d+% of all on Ethereum\./.test(why[1]) && /^30-day volume\s*\$[\d.]+[kM]\s*[\d,]+ ETH of swaps on Ethereum/.test(why[2]) && /^Holders\s*2,032/.test(why[3]), `why TAC, in four live figures (${why.map((x) => x.slice(0, 44)).join(' | ')})`);
+  ok((await p.$$eval('.why a[href]', (a) => a.map((x) => x.getAttribute('href')))).join() === '/verify.html,/starfish/?asset=tac,/#/tac/bridge', 'each with where it leads');
   const lay = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { inSide: !!document.querySelector('.side > .p-info'), infoLeft: r('.p-info').left, ticketLeft: r('.p-ticket').left, farmBottom: r('.p-farm').bottom, infoTop: r('.p-info').top, }; });
   ok(lay.inSide && Math.abs(lay.infoLeft - lay.ticketLeft) < 1 && lay.infoTop >= lay.farmBottom, `on a wide page the facts sit under the farm, in the ticket's column (${JSON.stringify(lay)})`);
-  ok(!/Uniswap v4/.test(more) && /TacBuyback/.test(more) && !(await p.$eval('details.more:has(#facts-more)', (d) => d.open)), 'Uniswap v4\'s pools and the buyback are named, behind a "more" that starts closed');
+  ok(!/Uniswap v4|TacBuyback/.test(more) && !(await p.$eval('details.more:has(#facts-more)', (d) => d.open)), 'the two pools and their contracts are behind a "more" that starts closed');
 
-  const nav = await p.$eval('.sn > a:not([aria-current])', (a) => { const c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth, bg: c.backgroundColor, h: a.getBoundingClientRect().height }; });
+  // (the menu is at the side on a wide window and in the header otherwise: whichever shows)
+  const nav = await p.evaluate(() => { const a = [...document.querySelectorAll('a')].find((x) => /^(Portfolio|Rewards)$/.test(x.textContent.trim()) && x.getBoundingClientRect().height > 0), c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth, bg: c.backgroundColor, h: a.getBoundingClientRect().height }; });
   const col = await p.$eval('#venues th.opt', (a) => { const c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth }; });
-  ok(nav.display === 'flex' && nav.border === '0px' && nav.bg === 'rgba(0, 0, 0, 0)' && nav.h <= 40, `the header's links are plain links, not boxes (${JSON.stringify(nav)})`);
+  ok(nav.display === 'flex' && nav.border === '0px' && nav.bg === 'rgba(0, 0, 0, 0)' && nav.h <= 44, `the menu's links are plain links, not boxes (${JSON.stringify(nav)})`);
   ok(col.display === 'table-cell' && col.border === '0px', `and a table column that hides on phones keeps its own style (${JSON.stringify(col)})`);
   ok(r.errors.length === 0, `no page errors (${r.errors.slice(0, 3).join(' | ')})`);
   ok(r.blocked.length === 0, `nothing blocked by the page's CSP (${r.blocked.slice(0, 2).join(' | ')})`);
@@ -487,9 +489,9 @@ try {
 
     // a purchase that splits
     await q.evaluate(() => { window.__go = new Set(); new MutationObserver(() => window.__go.add(document.querySelector('#go').textContent)).observe(document.querySelector('#go'), { childList: true, characterData: true, subtree: true }); });
-    // 6 ETH: an amount that moves the price well over 10% in pools this size (about 2% an ETH on 2026-11-23), so the acceptance box is asked for (2 ETH did until the pools grew past it, then 3).
+    // 9 ETH: an amount that moves the price well over 10% in pools this size (1.3% an ETH on 2027-01-01), so the acceptance box is asked for (2 ETH did until the pools grew past it, then 3, then 6).
     // The wallet holds 10.
-    const BIG_ETH = 6;
+    const BIG_ETH = 9;
     await q.fill('#amt', String(BIG_ETH));
     await until(q, () => /Split across/.test(document.querySelector('#route')?.textContent || '') && /buy TAC/i.test(document.querySelector('#go')?.textContent || ''), null, 240000);
     ok(await q.evaluate(() => window.__go.has('Updating the quote…')), `while a new amount is quoted the button says so and waits (${await q.evaluate(() => [...window.__go].join(' / '))})`);

@@ -191,10 +191,10 @@ function rebuildBook() {
 }
 
 const BOARD_CALLS = 8;
-// An order of under 0.01 TAC (a couple of cents) is not a market: left in, it is the best price on the ladder, sets the spread and leads the route for the gas of a leg
+// An order of under 1 TAC (about a dollar) is not a market: left in, it is the best price on the ladder, sets the spread and leads the route for the gas of a leg
 // that fills nothing. It stays out unless it is the viewer's own, who can still see it and cancel it. The boards as read are kept (`zbRaw`) so that a wallet
 // connecting after the read brings its own small orders back without another read.
-const BOARD_DUST = 10n ** 16n;
+const BOARD_DUST = 10n ** 18n;
 const tidyBoards = (b) => { const keep = (o) => o.base >= BOARD_DUST || isMine(o); return { ...b, asks: b.asks.filter(keep), bids: b.bids.filter(keep) }; };
 let boardRetries = 0, boardSeq = 0, boardApplied = 0;
 async function loadBoards() {
@@ -871,7 +871,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=05449d47').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=609552d0').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));

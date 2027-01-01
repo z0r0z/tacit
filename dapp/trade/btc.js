@@ -256,6 +256,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await refreshMe();
       const ctx = await buildCtx();
       if (main !== mine) return;
+      if (prime?.side) { ctx.initialSide = prime.side; ctx.initialType = prime.type; }
       box.replaceChildren();
       ctl = market.mountBtcMarket(box, ctx);
       meTimer = setInterval(() => { if (!document.hidden && session.unlocked) refreshMe().then(() => ctl?.refresh?.({ soft: true })).catch(() => {}); }, 45e3);

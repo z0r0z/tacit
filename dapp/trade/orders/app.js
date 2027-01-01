@@ -3,7 +3,7 @@
 // The calldata and the pricing are evm-limit-orders.js and evm-dutch-orders.js (both run against a mainnet fork); this file reads, draws and sends.
 import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=d4b2bf29';
-import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=dc5b8205';
+import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=2d7b2ea0';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
 import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=2ac64ba4';
 import {
@@ -12,7 +12,13 @@ import {
 } from '/evm-dutch-orders.js?cb=7c427657';
 
 const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH_USD_FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-const BANDS = [-10, -5, -1, 0, 1, 5, 10];            // the nudges from the pool price, in percent
+// The nudges from the pool price, in percent, on the side of the pool each price belongs on: nobody is offered a button that sells under it or buys over it.
+// (Where a moving price ends is the exception: a fall that goes through the pool's price, or a climb that does, is one that is sure to be taken.)
+const BANDS = {
+  price: { sell: [0, 1, 5, 10, 25], buy: [0, -1, -5, -10, -25] },
+  from: { sell: [0, 5, 10, 25, 50], buy: [0, -5, -10, -25, -50] },
+  to: { sell: [-5, -1, 0, 1, 5], buy: [-5, -1, 0, 1, 5] },
+};
 const KEY = 'tacit-orders-v1';
 const lc = (s) => String(s || '').toLowerCase();
 const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
@@ -21,15 +27,15 @@ const pref = ls.get(KEY, {});
 // ── state ──────────────────────────────────────────────────────────────────────
 const S = {
   raw: [], rows: [], loaded: false, failed: false, truncated: false,
-  amm: null, ethUsd: null, chain: { t: 0, at: 0 }, gas: null, slowAt: 0, bal: null, weth: 0n,
+  amm: null, ethUsd: null, marketRead: false, chain: { t: 0, at: 0 }, gas: null, slowAt: 0, bal: null, weth: 0n,
   filter: ['all', 'sell', 'buy', 'mine'].includes(pref.filter) ? pref.filter : 'all', hover: null, focus: null,
-  tab: 'place', busy: false, seq: 0,
-  P: { side: pref.side === 'buy' ? 'buy' : 'sell', type: ['fixed', 'curve', 'otc'].includes(pref.type) ? pref.type : 'fixed', amt: '', price: null, from: null, to: null,
+  tab: 'place', busy: false, seq: 0, map: null, drag: null, fresh: null,
+  P: { side: pref.side === 'sell' ? 'sell' : 'buy', unit: pref.unit === 'eth' ? 'eth' : 'usd', typed: { price: '', from: '', to: '' }, type: ['fixed', 'curve', 'otc'].includes(pref.type) ? pref.type : 'fixed', amt: '', price: null, from: null, to: null,
     dur: DURATION_CHOICES.some(([v]) => v === pref.dur) ? pref.dur : '86400', stop: false, exp: EXPIRY_CHOICES.some(([v]) => v === pref.exp) ? pref.exp : '604800', partial: true,
     recip: '', rec: null, recErr: '', recBusy: false, touched: { price: false, from: false, to: false }, ack: false },
   T: { side: 'buy', amt: '', pin: null, plan: null, pool: null, poolKey: '', ack: false },
 };
-const keep = () => ls.set(KEY, { filter: S.filter, side: S.P.side, type: S.P.type, dur: S.P.dur, exp: S.P.exp });
+const keep = () => ls.set(KEY, { filter: S.filter, side: S.P.side, type: S.P.type, dur: S.P.dur, exp: S.P.exp, unit: S.P.unit });
 const chainNow = () => (S.chain.t ? S.chain.t + (wallNow() - S.chain.at) : wallNow());
 const me = () => W.account || null;
 // A region that is written again with the markup it already holds has the button or box in it replaced: a press that was landing on it is lost and so is the
@@ -88,6 +94,7 @@ async function readMarket() {
   if (ts) S.chain = { t: Number(wordAt(ts, 0)), at: wallNow() };
   if (gas) S.gas = gas;
   if (slow && feed && ts && gas) S.slowAt = Date.now();
+  S.marketRead = true;
 }
 // An order's opening ask never changes, so how much of it is filled needs that one read once, then only what is left (which the boards read already gives).
 const openingB = new Map();
@@ -118,9 +125,9 @@ function reprice() {
   S.rows = S.raw.map((x) => (x.board === 'dutch' ? dutchRow(x.l, x.l.kind, t) : swapRow(x.o, t))).filter(Boolean);
   if (S.T.pin && !S.rows.some((r) => r.key === S.T.pin)) S.T.pin = null;      // the order it named is gone: back to the best price
 }
-// What is left of an order under 0.01 TAC is the dust a run of fills leaves behind: nobody can take it for a price worth a transaction, so it is not
-// the book (not on the map, not a card, not the best ask, not a leg of the best-price plan). Its maker still sees it, to cancel and take the rest back.
-const DUST = 10n ** 16n;
+// What is left of an order under 1 TAC is the crumb a run of fills leaves behind: a price on it is not one anybody can trade at, so it is not the book (not on
+// the map, not a row, not the best price, not a leg of a fill). Its maker still sees it, to cancel and take the rest back. The price page's ladder has the same rule.
+const DUST = 10n ** 18n;
 const isMine = (r) => lc(r.maker) === lc(me());
 const visible = () => S.rows.filter((r) => visibleTo(r, me()) && (r.live || isMine(r)) && (r.tac >= DUST || isMine(r)));
 const mineRows = () => S.rows.filter(isMine);
@@ -146,6 +153,25 @@ const tacTxt = (w) => (w > 0n && w < 10n ** 16n ? '<0.01' : fmtUnits(w, 18, w >=
 const ethTxt = (w) => (w > 0n && w < 10n ** 13n ? '<0.00001' : fmtUnits(w, 18, w >= 10n ** 18n ? 3 : 5));
 // How far a price sits from the pool, signed so that + is always better for whoever takes it.
 const edge = (r) => (S.amm ? (r.kind === 'sell' ? -1 : 1) * pctFrom(f18(r.priceNow), S.amm) : null);
+const beats = (r) => (edge(r) || 0) >= 0.5;      // an order that gives whoever takes it a better price than the pool does
+const sum = (rows, k) => rows.reduce((a, r) => a + r[k], 0n);
+const worth = (w) => { const v = S.ethUsd ? (Number(w) / 1e18) * S.ethUsd : 0; return v >= 1 ? usd(v >= 100 ? Math.round(v) : v).replace(/\.00$/, '') : ''; };      // wei of ETH in dollars, whole ones from a hundred up; nothing when it is under a dollar or not known
+
+// ── a price as the ticket reads it ─────────────────────────────────────────────
+// An order's price is ETH per TAC on the boards (`S.P[f]`, 18 decimals). People think of it in dollars, so that is what the field takes, turned over at the
+// dollar price of ETH the page reads; the switch in the field takes ETH per TAC instead. A dollar price that was typed stays as typed when that rate moves, and the
+// ETH price under it follows, up to the moment the order is sent.
+const unitNow = () => (S.P.unit === 'usd' && (S.ethUsd || !S.marketRead) ? 'usd' : 'eth');
+const usd8 = () => BigInt(Math.round((S.ethUsd || 0) * 1e8));
+const fromUsd = (text) => { const v = parseUnits(String(text).replace(/^\s*\$/, ''), 18), r = usd8(); return v && v > 0n && r > 0n ? (v * 10n ** 8n) / r : null; };
+const digits4 = (x) => (x > 0 && Number.isFinite(x) ? Number(x.toPrecision(4)).toFixed(12).replace(/0+$/, '').replace(/\.$/, '') : '');
+const readPrice = (text) => (unitNow() === 'usd' ? fromUsd(text) : parseUnits(text, 18));
+const shownPrice = (f) => (S.P.typed[f] || (!S.P[f] ? '' : unitNow() === 'usd' ? digits4(f18(S.P[f]) * (S.ethUsd || 0)) : plain(S.P[f], 18)));
+// A price `pc` percent from the pool, rounded the way the field shows it, so what is placed is what is read.
+function atPct(pc) {
+  const v = S.amm * (1 + pc / 100);
+  return (unitNow() === 'usd' && S.ethUsd ? fromUsd(digits4(v * S.ethUsd)) : null) || roundSig(BigInt(Math.round(v * 1e18)));
+}
 
 function typeOf(r) {
   if (r.private) return 'Private';
@@ -156,7 +182,7 @@ function seriesOf(r, t) {
   const left = r.curve ? Math.max(0, r.curve.t1 - t) : 0, sliding = !!r.curve && left > 0;
   const p0 = f18(r.priceNow), end = r.curve ? f18(r.curve.to) : p0;
   const label = `${r.kind === 'sell' ? 'Selling' : 'Buying'} ${tacTxt(r.tac)} TAC at ${priceTxt(r.priceNow)}${S.amm ? `, ${vsPool(pctFrom(p0, S.amm))}` : ''}${sliding ? `, ${r.kind === 'sell' ? 'falling' : 'climbing'} to ${priceTxt(r.curve.to)}` : ''}`;
-  return { key: r.key, label, kind: r.kind, fixed: !sliding, p0, p1: end, t0: 0, t1: left, mine: lc(r.maker) === lc(me()), fn: sliding && r.kind === 'buy' ? (dt) => f18(unitAt(r, t + dt)) : null };
+  return { key: r.key, label, tag: `${tacTxt(r.tac)} TAC`, far: priceTxt(r.priceNow), size: Number(r.tac) / 1e18, kind: r.kind, fixed: !sliding, p0, p1: end, t0: 0, t1: left, mine: lc(r.maker) === lc(me()), fn: sliding && r.kind === 'buy' ? (dt) => f18(unitAt(r, t + dt)) : null };
 }
 
 // ── hero ───────────────────────────────────────────────────────────────────────
@@ -165,15 +191,16 @@ function paintHero() {
   if (S.amm == null) { px.textContent = '…'; return; }
   px.textContent = S.ethUsd ? usd(S.amm * S.ethUsd) : sig(S.amm, 4);
   const top = topOfBook(visible(), me()), a = ammE18();
-  // the same small-label stats as the price page's head: what the pool says, the best a taker can get from the orders on either side, how many there are
+  // the same small-label stats as the price page's head: what the pool says, the best a taker can get from the orders on either side, and what is on the boards
   const st = (label, v) => `<span class="st"><i>${label}</i> <span class="v">${v}</span></span>`;
   const best = (label, p, sign) => {
     if (!S.loaded) return st(label, '<span class="mute">…</span>');
     if (!(p && a)) return st(label, '<span class="mute">None yet</span>');
-    const pc = pctFrom(f18(p), S.amm), t = tone(sign * -pc);
-    return st(label, `<b class="num">${priceTxt(p)}</b> <span class="${t}">${vsShort(pc)}</span>`);
+    const pc = pctFrom(f18(p), S.amm), good = -sign * pc;
+    return st(label, `<b class="num">${priceTxt(p)}</b> <span class="${good >= 0.5 ? 'good' : 'mute'}">${vsShort(pc)}</span>`);
   };
-  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Buy from', top.ask, 1)}${best('Sell into', top.bid, -1)}${st('Open orders', S.loaded ? `<b class="num">${visible().filter((r) => r.live).length}</b>` : '<span class="mute">…</span>')}</span>`;
+  const open = visible().filter((r) => r.live), total = worth(sum(open, 'eth'));
+  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Cheapest seller', top.ask, 1)}${best('Best buyer', top.bid, -1)}${st('Open orders', !S.loaded ? '<span class="mute">…</span>' : `<b class="num">${open.length}</b>${open.length && total ? ` worth ${total}` : ''}`)}</span>`;
 }
 
 // ── map ────────────────────────────────────────────────────────────────────────
@@ -211,41 +238,111 @@ function paintMap() {
     : !series.length && !pv ? '<p class="chart-empty">No orders here yet. Place the first one.</p>' : null;
   if (empty) { if (host.__sig !== empty) { host.__sig = empty; host.innerHTML = empty; } return; }
   const all = pv ? [...series, pv] : series, focus = S.focus || S.hover;
-  const drawn = [host.clientWidth, host.clientHeight, focus, q4(S.amm), Math.round(S.ethUsd || 0), ...all.map(drawnAs)].join('|');
-  if (host.__sig === drawn) return;
+  const drawn = [host.clientWidth, host.clientHeight, focus, q4(S.amm), Math.round(S.ethUsd || 0), S.drag ? 'd' : '', ...all.map(drawnAs)].join('|');
+  if (host.__sig === drawn) return paintGrips();
   host.__sig = drawn;
-  drawCurves(host, { series: all, amm: S.amm, usd: S.ethUsd ? S.amm * S.ethUsd : 0, fmtUsd: usd, horizon: horizonFor(all), focus, onPick: (k) => { pickRow(k); }, onHover: (k) => { setHover(k); }, label: 'Orders against the pool price, over time' });
+  // (while a price is being dragged the scale stays as it was: an axis that moved under the hand would move the price with it)
+  S.map = drawCurves(host, { series: all, amm: S.amm, usd: S.ethUsd ? S.amm * S.ethUsd : 0, fmtUsd: usd, horizon: S.drag?.horizon || horizonFor(all), span: S.drag?.span, focus, onPick: (k) => { pickRow(k); }, onHover: (k) => { setHover(k); }, label: 'Orders against the pool price' });
+  paintGrips();
 }
+// The price of the order being written sits on the map as a grip: drag it (or use the arrow keys on it) and the ticket's price follows. A fixed price has one, a
+// moving one has where it starts and where it ends. They are elements over the drawing, kept while it is made again, so a drag is never cut off.
+const grips = $('#grips'), GRIP = { price: 'Your price', from: 'Start', to: 'End' };
+const pcOf = (f) => pctFrom(f18(S.P[f]), S.amm);
+function paintGrips() {
+  const m = S.map, list = m && S.amm != null && S.tab === 'place' ? (S.P.type === 'curve' ? ['from', 'to'] : ['price']).filter((f) => S.P[f]) : [];
+  for (const g of [...grips.children]) if (!list.includes(g.dataset.grip)) g.remove();
+  for (const f of list) {
+    let g = grips.querySelector(`[data-grip="${f}"]`);
+    if (!g) {
+      g = document.createElement('button');
+      g.type = 'button'; g.dataset.grip = f; g.setAttribute('role', 'slider'); g.setAttribute('aria-orientation', 'vertical');
+      g.innerHTML = `<span class="gw">${GRIP[f]}</span><b class="num"></b><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2 6l3-3 3 3M2 10l3 3 3-3"/></svg>`;
+      grips.append(g);
+    }
+    const pc = pcOf(f), x0 = m.x(0), x1 = m.x(m.horizon), at = f === 'price' ? (x0 + x1) / 2 : m.x(f === 'from' ? 0 : Number(S.P.dur)), t = priceTxt(S.P[f]);
+    g.className = `grip ${S.P.side}${S.drag?.f === f ? ' on' : ''}`;
+    if (g.children[1].textContent !== t) g.children[1].textContent = t;
+    const half = g.offsetWidth / 2 || 50;
+    g.style.left = `${Math.round(Math.min(Math.max(at, x0 + half + 4), Math.max(x0 + half + 4, x1 - half)))}px`; g.style.top = `${m.y(pc).toFixed(1)}px`;
+    g.setAttribute('aria-label', f === 'price' ? 'Your price' : f === 'from' ? 'The price it starts at' : 'The price it ends at');
+    g.setAttribute('aria-valuemin', String(-Math.round(m.span))); g.setAttribute('aria-valuemax', String(Math.round(m.span)));
+    g.setAttribute('aria-valuenow', pc.toFixed(1)); g.setAttribute('aria-valuetext', `${t}, ${vsPool(pc)}`);
+  }
+}
+// A price from the map, in percent from the pool. A moving order only moves one way, so its two ends stop at each other.
+function setFromMap(f, pc) {
+  const sell = S.P.side === 'sell';
+  if (S.P.type === 'curve') {
+    if (f === 'from' && S.P.to) pc = sell ? Math.max(pc, pcOf('to')) : Math.min(pc, pcOf('to'));
+    if (f === 'to' && S.P.from) pc = sell ? Math.min(pc, pcOf('from')) : Math.max(pc, pcOf('from'));
+  }
+  setBand(f, pc); updateTicket();
+}
+grips.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest('[data-grip]');
+  if (!g || e.button || !S.map) return;
+  e.preventDefault(); g.focus({ preventScroll: true }); g.setPointerCapture(e.pointerId);
+  const box = g.getBoundingClientRect();
+  S.drag = { f: g.dataset.grip, id: e.pointerId, span: S.map.span, horizon: S.map.horizon, dy: e.clientY - (box.top + box.height / 2), frame: 0, y: null };
+  g.classList.add('on');
+});
+grips.addEventListener('pointermove', (e) => {
+  const d = S.drag;
+  if (!d || d.id !== e.pointerId) return;
+  d.y = e.clientY;
+  d.frame ||= requestAnimationFrame(() => {
+    d.frame = 0;
+    if (S.drag !== d || !S.map) return;
+    const box = $('#map').getBoundingClientRect(), edgeAt = d.span * 0.97, step = d.span <= 15 ? 0.1 : d.span <= 50 ? 0.5 : 1;
+    const raw = S.map.pctAt((d.y - d.dy - box.top) * (S.map.height / box.height)), pc = Math.round(Math.min(edgeAt, Math.max(-edgeAt, raw)) / step) * step;
+    setFromMap(d.f, Math.abs(pc) < d.span * 0.025 ? 0 : pc);      // (the pool's own price holds it a little)
+  });
+});
+const dropGrip = (e) => { const d = S.drag; if (!d || d.id !== e.pointerId) return; cancelAnimationFrame(d.frame); S.drag = null; grips.querySelector('.on')?.classList.remove('on'); paintMap(); };
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) grips.addEventListener(ev, dropGrip);
+grips.addEventListener('keydown', (e) => {
+  const g = e.target.closest('[data-grip]'), by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+  if (!g || (!by && e.key !== 'Home')) return;
+  e.preventDefault();
+  setFromMap(g.dataset.grip, e.key === 'Home' ? 0 : Math.round((pcOf(g.dataset.grip) + by * (e.shiftKey ? 5 : 1)) * 10) / 10);
+});
 
-// ── cards ──────────────────────────────────────────────────────────────────────
+// ── the rows ───────────────────────────────────────────────────────────────────
+// One line an order: its price and how far that is from the pool, what is left of it, how long it is open, and the button. Only an order that beats the pool is
+// green and has the full button: the others wait for the price to come to them.
 function cardHtml(r, t) {
-  const mine = lc(r.maker) === lc(me()), sell = r.kind === 'sell', e = edge(r), left = r.curve ? Math.max(0, r.curve.t1 - t) : 0;
-  const p = f18(r.priceNow), s = seriesOf(r, t);
-  const chips = [`<span class="oc-t ${r.board === 'dutch' ? 'slide' : ''}">${typeOf(r)}</span>`];
-  if (r.private) chips.push(`<span class="oc-t pv">${mine ? `for ${esc(short(r.counterparty))}` : 'for you'}</span>`);
+  if (r.head) return headHtml(r);
+  const mine = isMine(r), sell = r.kind === 'sell', left = r.curve ? Math.max(0, r.curve.t1 - t) : 0, good = !mine && beats(r);
+  const chips = [];
+  if (r.private) chips.push(`<span class="oc-t pv">${mine ? `Private, for ${esc(short(r.counterparty))}` : 'Private, for you'}</span>`);
   if (!r.live) chips.push('<span class="oc-t off">Expired</span>');
   else if (!r.started) chips.push('<span class="oc-t off">Not started</span>');
   let line;
   if (r.curve && left > 0) line = `${sell ? 'Falls' : 'Climbs'} to <b class="num">${priceTxt(r.curve.to)}</b> in ${span(left)}`;
   else if (r.curve) line = `Rests at <b class="num">${priceTxt(r.curve.to)}</b>`;
-  else line = r.expiry > 0n ? `Open for ${span(Number(r.expiry) - t)}` : 'Open until filled';
-  const pcv = S.amm ? pctFrom(p, S.amm) : null;
-  const state = pcv == null ? '' : `<span class="oc-e ${mine ? '' : tone(e)}"${mine ? '' : ' title="Green: a better price than the pool for whoever takes it. Red: worse."'}>${vsPool(pcv)}</span>`;
-  const prog = r.filledBps > 0 ? `<div class="oc-bar" title="${(r.filledBps / 100).toFixed(1)}% filled"><i style="width:${Math.min(100, r.filledBps / 100)}%"></i></div>` : '';
-  const filled = r.filledBps > 0 ? ` · ${r.filledBps < 100 ? 'under 1' : Math.min(99, Math.round(r.filledBps / 100))}% filled` : '';
+  else line = !r.live ? 'Closed' : r.expiry > 0n ? `${span(Number(r.expiry) - t)} left` : 'Until filled';
+  const where = S.amm ? `<span class="oc-e${good ? ' good' : ''}">${vsPool(pctFrom(f18(r.priceNow), S.amm)).replace(/(above|below) the pool/, '$1<i> the pool</i>')}</span>` : '';      // (a phone leaves the words in <i> out)
+  const filled = r.filledBps > 0 ? `${r.filledBps < 100 ? 'under 1' : Math.min(99, Math.round(r.filledBps / 100))}% filled` : '';
+  const what = `${tacTxt(r.tac)} TAC at ${priceTxt(r.priceNow)}`;
   const act = mine
-    ? `<button class="btn ghost oc-b" type="button" data-act="cancel" data-key="${r.key}"${S.busy ? ' disabled' : ''}>${r.live ? 'Cancel' : 'Reclaim'}</button>`
-    : canTake(r, me()) ? `<button class="btn oc-b ${sell ? '' : 'alt'}" type="button" data-act="take" data-key="${r.key}">${sell ? 'Buy TAC' : 'Sell TAC'}</button>`
-      : `<span class="oc-na">${r.private ? 'Private offer' : 'Not open yet'}</span>`;
-  return `<article class="oc ${sell ? 'sell' : 'buy'}${mine ? ' mine' : ''}${S.T.pin === r.key ? ' pin' : ''}" data-key="${r.key}" tabindex="0" aria-label="${esc(s.label)}${mine ? ', yours' : ''}">
-    <header><span class="oc-k"><i></i>${sell ? 'Selling TAC' : 'Buying TAC'}${mine ? ' · yours' : ''}</span><span class="oc-ts">${chips.join('')}</span></header>
-    <div class="oc-p"><b class="num">${usdPx(r.priceNow) || pxTxt(r.priceNow)}</b><span> per TAC</span>${S.ethUsd ? `<em class="num">${pxTxt(r.priceNow)} ETH</em>` : ''}</div>
-    ${state}
-    <div class="oc-s" data-spark="${r.key}"></div>
-    <div class="oc-kv"><span class="num"><b>${tacTxt(r.tac)}</b> TAC</span><span class="num">${ethTxt(r.eth)} ETH</span></div>
-    <p class="oc-l">${line}${!r.partial && !r.curve ? ' · whole only' : ''}${filled}</p>
-    <div class="oc-a">${prog}${act}</div>
+    ? `<button class="linkbtn" type="button" data-copy="${esc(`${location.origin}/trade/tac/orders/?o=${r.key}`)}" aria-label="Copy the link to this order">Link</button><button class="btn ghost oc-b" type="button" data-act="cancel" data-key="${r.key}" aria-label="${r.live ? 'Cancel' : 'Reclaim'} ${what}"${S.busy ? ' disabled' : ''}>${r.live ? 'Cancel' : 'Reclaim'}</button>`
+    : canTake(r, me()) ? `<button class="btn oc-b ${good ? '' : 'alt'}" type="button" data-act="take" data-key="${r.key}" aria-label="${sell ? 'Buy' : 'Sell'} ${what}">${sell ? 'Buy' : 'Sell'}</button>`
+      : `<span class="oc-na">${r.private ? 'Private' : 'Soon'}</span>`;
+  const value = worth(r.eth);
+  return `<article class="oc ${r.kind}${mine ? ' mine' : ''}${good ? ' beats' : ''}${S.T.pin === r.key ? ' chosen' : ''}${S.fresh === r.key ? ' new' : ''}" data-key="${r.key}" tabindex="0" aria-label="${esc(seriesOf(r, t).label)}${mine ? ', yours' : ''}">
+    <div class="oc-p"><b class="num">${priceTxt(r.priceNow)}</b>${where}</div>
+    <div class="oc-kv"><b class="num">${tacTxt(r.tac)} TAC</b><span class="num">${sig(Number(r.eth) / 1e18, 4)} ETH${value ? ` · ${value}` : ''}</span></div>
+    <div class="oc-l">${mine ? `<span class="oc-k">${sell ? 'Selling' : 'Buying'}</span>` : ''}${chips.join('')}<span>${line}</span>${!r.partial && !r.curve ? '<span>Whole only</span>' : ''}${filled ? `<span>${filled}</span>` : ''}</div>
+    ${r.curve && left > 0 ? `<div class="oc-s" data-spark="${r.key}"></div>` : ''}
+    <div class="oc-a">${act}</div>
   </article>`;
+}
+// A heading over each group: yours first, then who sells and who buys, each with what there is in all.
+const HEAD = { mine: 'Yours', sell: 'Selling TAC', buy: 'Buying TAC' };
+function headHtml(h) {
+  const v = worth(h.eth), all = h.head === 'sell' ? `<b class="num">${tacTxt(h.tac)}</b> TAC for sale` : h.head === 'buy' ? `<b class="num">${sig(Number(h.eth) / 1e18, 4)}</b> ETH waiting to buy${v ? `<i> · ${v}</i>` : ''}` : '';
+  return `<div class="oh ${h.head}" data-key="${h.key}"><h3>${HEAD[h.head]}</h3><span>${all}</span></div>`;
 }
 // The cards on the page, by key. A pass makes new only the cards whose markup changed (a sliding order's price, a fill, the filter): the others keep their
 // drawing, their focus and the press that is landing on them. While a press is down no card is replaced (it would never land), and a card the keyboard is in is left as
@@ -277,7 +374,7 @@ function syncCards(host, order, t, auto = false) {
   if (!holding) { let at = host.firstElementChild; for (const r of order) { const el = cardEls.get(r.key).el; if (el === at) at = at.nextElementSibling; else host.insertBefore(el, at); } }
   for (const key of made) {
     const el = cardEls.get(key).el.querySelector('[data-spark]');
-    if (el) drawCurves(el, { series: [seriesOf(rowOf.get(key), t)], amm: S.amm, mini: true, width: 240, height: 40, span: 12 });
+    if (el) drawCurves(el, { series: [seriesOf(rowOf.get(key), t)], amm: S.amm, mini: true, width: 120, height: 30 });
   }
 }
 function paintCards(auto = false) {
@@ -289,9 +386,11 @@ function paintCards(auto = false) {
   const note = !S.loaded ? `<p class="note">${S.failed ? 'Could not read the order boards. <button type="button" class="linkbtn" data-act="reload">Try again</button>' : 'Reading the order boards…'}</p>`
     : !rows.length ? `<p class="note">${S.filter === 'mine' ? 'You have no open orders.' : 'No orders here yet.'}</p>` : null;
   if (note) { cardEls.clear(); if (host.__note !== note) { host.__note = note; host.innerHTML = note; } return; }
-  // best price first: asks cheapest first, then bids dearest first; the ones that can be taken before those that cannot (equal prices keep the boards' order)
-  const order = [...rows].sort((a, b) => (a.kind === b.kind ? (a.kind === 'sell' ? (a.priceNow < b.priceNow ? -1 : a.priceNow > b.priceNow ? 1 : 0) : (a.priceNow > b.priceNow ? -1 : a.priceNow < b.priceNow ? 1 : 0)) : a.kind === 'sell' ? -1 : 1));
-  syncCards(host, order, t, auto);
+  // yours first, then best price first: asks cheapest first, then bids dearest first (equal prices keep the boards' order)
+  const byPrice = (a, b) => (a.kind === b.kind ? (a.kind === 'sell' ? (a.priceNow < b.priceNow ? -1 : a.priceNow > b.priceNow ? 1 : 0) : (a.priceNow > b.priceNow ? -1 : a.priceNow < b.priceNow ? 1 : 0)) : a.kind === 'sell' ? -1 : 1);
+  const group = (head, list) => (list.length ? [{ key: `h-${head}`, head, tac: sum(list, 'tac'), eth: sum(list, 'eth') }, ...list.sort(byPrice)] : []);
+  const others = rows.filter((r) => !isMine(r));
+  syncCards(host, [...group('mine', rows.filter(isMine)), ...group('sell', others.filter((r) => r.kind === 'sell')), ...group('buy', others.filter((r) => r.kind === 'buy'))], t, auto);
   applyFocus();
 }
 function applyFocus() {
@@ -310,27 +409,28 @@ function pickRow(k) {
 // ── the ticket ─────────────────────────────────────────────────────────────────
 const host = $('#ticket');
 const seg = (name, items, cur, cls = '') => `<div class="seg ${cls}" role="group" data-seg="${name}">${items.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</div>`;
-const bandChips = (name) => `<div class="chips" data-chips="${name}" role="group">${BANDS.map((b) => `<button type="button" data-band="${b}" aria-pressed="false">${b === 0 ? 'Pool' : `${b > 0 ? '+' : '−'}${Math.abs(b)}%`}</button>`).join('')}</div>`;
+const bandChips = (name) => `<div class="chips" data-chips="${name}" role="group" aria-label="From the pool price">${BANDS[name][S.P.side].map((b) => `<button type="button" data-band="${b}" aria-pressed="false">${b === 0 ? 'Pool' : `${b > 0 ? '+' : '−'}${Math.abs(b)}%`}</button>`).join('')}</div>`;
 const amtChips = (name) => `<div class="chips" data-chips="${name}" role="group">${[25, 50, 75, 100].map((p) => `<button type="button" data-share="${p}" aria-pressed="false">${p === 100 ? 'Max' : `${p}%`}</button>`).join('')}</div>`;
 const field = (f, ph, unit, cls = '') => `<div class="amt ${cls}"><input data-f="${f}" inputmode="${cls === 'long' ? 'text' : 'decimal'}" placeholder="${ph}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(ph)}">${unit ? `<span class="u">${unit}</span>` : ''}</div>`;
 
+// A price: dollars per TAC, or ETH per TAC by the switch in it. The hint beside its label reads it in the other one and says how far from the pool it is.
+const priceField = (f, label) => `<div class="lbl"><span>${label}</span><span class="mute" id="${f}-h"></span></div>
+  <div class="amt px" data-of="${f}"><span class="cur" aria-hidden="true">$</span><input data-f="${f}" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"><button type="button" class="u sw" id="unit-${f}" data-act="unit"><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M2.5 5 5 2.5 7.5 5M11 13.5v-11M8.5 11 11 13.5 13.5 11"/></svg></button></div>${bandChips(f)}`;
+const TABS = [['place', 'Place an order'], ['take', 'Fill orders']];
 function placeShell() {
   const P = S.P, sell = P.side === 'sell', curve = P.type === 'curve', otc = P.type === 'otc';
-  return `${seg('tab', [['place', 'Place'], ['take', 'Take']], S.tab, 'big')}
-    ${seg('side', [['sell', 'Sell TAC'], ['buy', 'Buy TAC']], P.side)}
+  const how = curve ? `${sell ? 'Falls' : 'Climbs'} steadily until someone takes it.` : otc ? 'Only the address you name can take it.' : '';
+  return `${seg('tab', TABS, S.tab, 'big')}
+    ${seg('side', [['buy', 'Buy TAC'], ['sell', 'Sell TAC']], P.side)}
     ${seg('type', [['fixed', 'Fixed'], ['curve', sell ? 'Descending' : 'Climbing'], ['otc', 'Private']], P.type)}
+    ${how ? `<p class="note how">${how}</p>` : ''}
     <div class="lbl"><span id="amt-l">${sell ? 'TAC to sell' : 'ETH to spend'}</span><button class="linkbtn" id="bal" type="button" data-act="max" hidden></button></div>
     ${field('amt', '0.00', `<svg class="tk sm" aria-hidden="true"><use href="#tk-${sell ? 'tac' : 'eth'}"/></svg>${sell ? 'TAC' : 'ETH'}`)}
     ${amtChips('amt')}
-    ${curve ? `
-      <div class="lbl"><span>${sell ? 'Starts at' : 'Starts at'}</span><span class="mute" id="from-h"></span></div>
-      ${field('from', '0.00', 'ETH per TAC')}${bandChips('from')}
-      <div class="lbl"><span>${sell ? 'Falls to' : 'Climbs to'}</span><span class="mute" id="to-h"></span></div>
-      ${field('to', '0.00', 'ETH per TAC')}${bandChips('to')}
+    ${curve ? `${priceField('from', 'Starts at')}${priceField('to', sell ? 'Falls to' : 'Climbs to')}
       <div class="lbl"><span>Over</span></div>${seg('dur', DURATION_CHOICES, P.dur, 'sm')}
       <label class="ack"><input type="checkbox" data-f="stop"><span>Take the order down when the slide ends. Otherwise it rests at the end price until it fills or you cancel.</span></label>`
-      : `<div class="lbl"><span>Price</span><span class="mute" id="price-h"></span></div>
-      ${field('price', '0.00', 'ETH per TAC')}${bandChips('price')}`}
+      : priceField('price', 'Price per TAC')}
     ${otc ? `<div class="lbl"><span>For</span><span id="rec-s" class="mute"></span></div>${field('recip', '0x… or name.wei', '', 'long')}` : ''}
     <div class="oc-prev" id="prev" aria-hidden="true"></div>
     <div id="sum"></div>
@@ -341,7 +441,7 @@ function placeShell() {
 }
 function takeShell() {
   const T = S.T, buy = T.side === 'buy';
-  return `${seg('tab', [['place', 'Place'], ['take', 'Take']], S.tab, 'big')}
+  return `${seg('tab', TABS, S.tab, 'big')}
     ${seg('tside', [['buy', 'Buy TAC'], ['sell', 'Sell TAC']], T.side)}
     <div id="pin"></div>
     <div class="lbl"><span>${buy ? 'ETH to spend' : 'TAC to sell'}</span><button class="linkbtn" id="bal" type="button" data-act="max" hidden></button></div>
@@ -359,7 +459,6 @@ function paintTicket() {
   const P = S.P, T = S.T, i = (f) => host.querySelector(`[data-f="${f}"]`);
   if (S.tab === 'place') {
     if (i('amt')) i('amt').value = P.amt;
-    for (const f of ['price', 'from', 'to']) if (i(f)) i(f).value = P[f] ? plain(P[f], 18) : '';
     if (i('recip')) i('recip').value = P.recip;
     if (i('stop')) i('stop').checked = P.stop;
     if (i('partial')) i('partial').checked = P.partial;
@@ -370,20 +469,24 @@ function paintTicket() {
 
 // The nudges: a field that has not been touched follows the pool.
 function defaults() {
-  const P = S.P, a = ammE18();
-  if (!a) return;
-  const at = (pc) => roundSig((a * BigInt(Math.round((100 + pc) * 100))) / 10000n);
-  const sell = P.side === 'sell';
-  if (!P.touched.price) P.price = roundSig(a);
-  if (!P.touched.from) P.from = sell ? at(10) : at(-10);
-  if (!P.touched.to) P.to = roundSig(a);
+  const P = S.P, sell = P.side === 'sell';
+  if (!S.amm) return;
+  if (!P.touched.price) P.price = atPct(0);
+  if (!P.touched.from) P.from = atPct(sell ? 10 : -10);
+  if (!P.touched.to) P.to = atPct(0);
+  if (unitNow() === 'usd' && S.ethUsd) for (const f of ['price', 'from', 'to']) if (P.typed[f]) P[f] = fromUsd(P.typed[f]);      // dollars that were typed, at the rate there is now
 }
 function setBand(f, pc) {
-  const a = ammE18();
-  if (!a) return;
-  S.P[f] = roundSig((a * BigInt(Math.round((100 + pc) * 100))) / 10000n); S.P.touched[f] = true; S.P.ack = false;
-  const el = host.querySelector(`[data-f="${f}"]`);
-  if (el) el.value = plain(S.P[f], 18);
+  if (!S.amm) return;
+  const P = S.P, el = host.querySelector(`[data-f="${f}"]`);
+  P[f] = atPct(pc); P.typed[f] = ''; P.touched[f] = true; P.ack = false;
+  if (el) el.value = shownPrice(f);
+}
+// Dollars or ETH per TAC in the price fields: the price stays, rounded the way the field now shows it.
+function switchUnit() {
+  const P = S.P, to = unitNow() === 'usd' ? 'eth' : 'usd';
+  for (const f of ['price', 'from', 'to']) if (P.touched[f] && P[f]) P[f] = to === 'eth' ? roundSig(P[f], 6) : fromUsd(digits4(f18(P[f]) * (S.ethUsd || 0))) || P[f];
+  P.unit = to; P.typed = { price: '', from: '', to: '' }; keep(); updateTicket();
 }
 
 function placeView() {
@@ -448,15 +551,24 @@ function updateTicket() {
 }
 function updatePlace() {
   defaults();
-  const P = S.P, v = placeView(), a = ammE18();
+  const P = S.P, v = placeView(), unit = unitNow();
   for (const f of ['price', 'from', 'to']) {
     const el = host.querySelector(`[data-f="${f}"]`);
-    if (el && document.activeElement !== el && !P.touched[f] && P[f]) el.value = plain(P[f], 18);
+    if (!el) continue;
+    const box = el.closest('.amt'), turned = box.dataset.unit !== unit;
+    if (turned) {      // the field reads another unit than it did (or is new)
+      const sw = box.querySelector('.sw'), usdNow = unit === 'usd';
+      box.dataset.unit = unit; sw.firstElementChild.textContent = usdNow ? 'USD' : 'ETH';
+      el.setAttribute('aria-label', `${f === 'price' ? 'Price' : f === 'from' ? 'Price it starts at' : 'Price it ends at'} in ${usdNow ? 'dollars' : 'ETH'} per TAC`);
+      sw.setAttribute('aria-label', usdNow ? 'Type the price in ETH instead' : 'Type the price in dollars instead'); sw.title = sw.getAttribute('aria-label');
+      sw.disabled = !usdNow && S.marketRead && !S.ethUsd;      // (no dollar price of ETH to turn it over at)
+    }
+    if (turned || (document.activeElement !== el && !P.touched[f])) { const t = shownPrice(f); if (el.value !== t) el.value = t; }
     const chips = host.querySelector(`[data-chips="${f}"]`);
-    if (chips && a && P[f]) chips.querySelectorAll('[data-band]').forEach((c) => { c.setAttribute('aria-pressed', String(Math.abs(pctFrom(f18(P[f]), S.amm) - Number(c.dataset.band)) < 0.05)); });
+    if (chips && S.amm && P[f]) chips.querySelectorAll('[data-band]').forEach((c) => { c.setAttribute('aria-pressed', String(Math.abs(pctFrom(f18(P[f]), S.amm) - Number(c.dataset.band)) < 0.11)); });
     const h = host.querySelector(`#${f}-h`);
     if (h) {
-      if (P[f] && S.amm) { const pc = pctFrom(f18(P[f]), S.amm), t = tone((P.side === 'sell' ? 1 : -1) * pc); h.innerHTML = `<span class="px-r ${t}">${usdPx(P[f]) ? `<b class="num">${usdPx(P[f])}</b> · ` : ''}${vsPool(pc)}</span>`; } else h.innerHTML = '';
+      if (P[f] && S.amm) { const pc = pctFrom(f18(P[f]), S.amm), t = tone((P.side === 'sell' ? 1 : -1) * pc), other = unit === 'usd' ? `${pxTxt(P[f])} ETH` : usdPx(P[f]); h.innerHTML = `<span class="px-r ${t}">${other ? `<b class="num">${other}</b> · ` : ''}${vsPool(pc)}</span>`; } else h.innerHTML = '';
     }
   }
   const rs = host.querySelector('#rec-s');
@@ -465,19 +577,13 @@ function updatePlace() {
   let h = '';
   if (v?.bad) h = `<p class="note err">${esc(v.bad)}</p>`;
   else if (v) {
-    const sell = v.sell;
-    if (v.curve) {
-      const lo = sell ? v.legs.endPrice : v.legs.endPrice, hi = v.legs.startPrice;
-      h += kv('You lock', `${sell ? tacTxt(v.amt) + ' TAC' : ethTxt(v.amt) + ' ETH'}, back when you cancel`);
-      h += kv(sell ? 'You get, between' : 'You get, between', sell ? `${ethTxt(lo)} and ${ethTxt(hi)} ETH` : `${tacTxt(lo)} and ${tacTxt(hi)} TAC`);
-      h += kv('Moves over', DURATION_CHOICES.find(([x]) => x === P.dur)?.[1] || durText(Number(P.dur)));
-    } else {
-      h += kv('You lock', `${sell ? tacTxt(v.amt) + ' TAC' : ethTxt(v.amt) + ' ETH'}, back when you cancel`);
-      h += kv('You get once filled', sell ? `${ethTxt(v.legs.want)} ETH${S.ethUsd ? ` · ${usdOf(Number(v.legs.want) / 1e18)}` : ''}` : `${tacTxt(v.legs.want)} TAC`);
-      const d = worseBps(P.price, P.side);
-      if (d != null) h += kv('Against the pool', `<span class="${d >= 0 ? '' : 'err'}">${Math.abs(d) < 5 ? 'at the pool' : `${(Math.abs(d) / 100).toFixed(Math.abs(d) < 1000 ? 1 : 0)}% ${d >= 0 ? 'better' : 'worse'}`} for you</span>`);
-    }
-    if (sell) h += '<p class="note">A buyer pays in ETH on a descending order and in WETH on a fixed one. WETH is wrapped ETH, one for one: unwrap it any time.</p>';
+    const sell = v.sell, fee = worth(S.gas ? S.gas * 400000n : 0n);
+    if (v.curve) h += kv('You get', sell ? `${ethTxt(v.legs.endPrice)} to ${ethTxt(v.legs.startPrice)} ETH` : `${tacTxt(v.legs.endPrice)} to ${tacTxt(v.legs.startPrice)} TAC`);
+    else h += kv('You get once filled', sell ? `${ethTxt(v.legs.want)} ETH${S.ethUsd ? ` · ${usdOf(Number(v.legs.want) / 1e18)}` : ''}` : `${tacTxt(v.legs.want)} TAC`);
+    if (!v.curve && unit === 'usd' && P.price) h += kv('Fixed in ETH', `${pxTxt(P.price)} ETH per TAC`);      // (the order is a price in ETH: its dollars move with ETH's)
+    h += kv('You lock', `${sell ? tacTxt(v.amt) + ' TAC' : ethTxt(v.amt) + ' ETH'}, back when you cancel`);
+    if (fee) h += kv('Network fee', `about ${fee}`);
+    if (sell && !v.curve) h += '<p class="note">You are paid in WETH, which is wrapped ETH: unwrap it here any time.</p>';
   }
   host.querySelector('#sum').innerHTML = h;
   // (the box is written without its tick and ticked here: its markup then does not change when it is ticked, so ticking it does not replace it under the finger)
@@ -521,7 +627,7 @@ function venuesModule() {
 let poolTimer = 0;
 function askPool() {
   const T = S.T, b = takeBudget(), key = `${T.side}:${b}`;
-  if (!b || b <= 0n || T.pin) { clearTimeout(poolTimer); T.pool = null; T.poolKey = ''; return; }
+  if (!b || b <= 0n) { clearTimeout(poolTimer); T.pool = null; T.poolKey = ''; return; }
   if (T.poolKey === key) return;      // this amount is asked for already (or its timer is running): a repaint must not cancel that timer
   clearTimeout(poolTimer);
   T.pool = null; T.poolKey = key;
@@ -531,8 +637,8 @@ function askPool() {
       const { makeEvmTradeVenues } = await venuesModule();
       const v = makeEvmTradeVenues({ ethCall });
       const q = await v.quoteAll({ dir: T.side === 'buy' ? 'ETH_TO_TAC' : 'TAC_TO_ETH', amountIn: b, account: me() || '0x000000000000000000000000000000000000dEaD', includeZQuoter: false, includeBoards: false, includeV4: false });
-      if (seq === S.seq && T.poolKey === key) { T.pool = q.best ? { out: q.best.amountOut } : { none: true }; if (S.tab === 'take') updateTake(); }
-    } catch { if (seq === S.seq && T.poolKey === key) { T.pool = { none: true }; if (S.tab === 'take') updateTake(); } }
+      if (seq === S.seq && T.poolKey === key) { T.pool = q.best ? { out: q.best.amountOut } : { none: true }; if (S.tab === 'take') updateTicket(); }
+    } catch { if (seq === S.seq && T.poolKey === key) { T.pool = { none: true }; if (S.tab === 'take') updateTicket(); } }
   }, 350);
 }
 function updateTake() {
@@ -540,10 +646,11 @@ function updateTake() {
   computePlan(); askPool();
   const pin = T.pin ? S.rows.find((r) => r.key === T.pin) : null;
   host.querySelector('#pin').innerHTML = pin ? `<div class="callout"><span>Taking one ${typeOf(pin).toLowerCase()} order at <b class="num">${priceTxt(pin.priceNow)}</b></span><button class="linkbtn" type="button" data-act="unpin">Use best price</button></div>` : '';
+  askTake();
   const plan = T.plan, el = host.querySelector('#plan');
   const gotUnit = buy ? 'TAC' : 'ETH', payUnit = buy ? 'ETH' : 'TAC', fmtG = buy ? tacTxt : ethTxt, fmtP = buy ? ethTxt : tacTxt;
   if (!S.loaded) { el.innerHTML = '<p class="note">Reading the order boards…</p>'; return; }
-  if (!plan) { el.innerHTML = `<p class="note">${buy ? 'Spend ETH' : 'Sell TAC'} at the best price on both boards. The pool is shown beside it.</p>`; return; }
+  if (!plan) { el.innerHTML = standing(buy); return; }
   if (!plan.legs.length) { el.innerHTML = `<p class="note">${pin && !canTake(pin, me()) ? 'This order cannot be taken by this wallet.' : `No ${buy ? 'asks' : 'bids'} that fit this amount.`}${buy && !pin ? ' The pool can still fill it.' : ''}</p>`; if (!pin) renderPool(el, null); return; }
   const rowsHtml = plan.legs.map((l) => {
     const r = l.row, e = edge(r);
@@ -551,23 +658,52 @@ function updateTake() {
   }).join('');
   const avg = buy ? Number(plan.spent) / Number(plan.got) : Number(plan.got) / Number(plan.spent);
   const avgPc = S.amm ? pctFrom(avg, S.amm) : null;
-  el.innerHTML = `<table class="table plan"><thead><tr><th>Order</th><th class="r">You get</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-    <div class="kv tot"><span>You get</span><b class="num">${fmtG(plan.got)} ${gotUnit}${buy && S.ethUsd ? '' : ''}</b></div>
+  const fee = worth(S.gas ? S.gas * 200000n * BigInt(plan.legs.length) : 0n);
+  el.innerHTML = `${pin ? '' : `<table class="table plan"><thead><tr><th>Order</th><th class="r">You get</th></tr></thead><tbody>${rowsHtml}</tbody></table>`}
+    <div class="kv tot"><span>You get</span><b class="num">${fmtG(plan.got)} ${gotUnit}</b></div>
     <div class="kv"><span>You ${buy ? 'pay' : 'sell'}</span><b class="num">${fmtP(plan.spent)} ${payUnit}${plan.left > 0n ? ` <i class="mute">(${fmtP(plan.left)} left over)</i>` : ''}</b></div>
     ${avgPc != null ? `<div class="kv"><span>Average price</span><b class="num">${S.ethUsd ? usd(avg * S.ethUsd) : `${sig(avg, 4)} ETH per TAC`} · <span class="${Math.abs(avgPc) < 0.5 ? '' : (buy ? avgPc <= 0 : avgPc >= 0) ? 'ok' : 'err'}">${vsPool(avgPc)}</span></b></div>` : ''}
+    ${fee ? `<div class="kv"><span>Network fee</span><b>about ${fee}${plan.legs.length > 1 ? `, ${plan.legs.length} transactions` : ''}</b></div>` : ''}
     <div class="poolcmp" id="poolcmp"></div>`;
   renderPool(el, plan);
 }
+// What stands on a side before an amount is typed: how much there is, from what price, and when the pool has the better one, a way to it.
+function standing(buy) {
+  const rows = visible().filter((r) => r.kind === (buy ? 'sell' : 'buy') && canTake(r, me())), top = topOfBook(rows, me())[buy ? 'ask' : 'bid'];
+  const pool = S.amm && S.ethUsd ? usd(S.amm * S.ethUsd) : null, toPool = `<a href="/trade/tac/">${buy ? 'Buy' : 'Sell'} at the pool →</a>`;
+  if (!rows.length || !top) return `<p class="note">${buy ? 'Nobody is selling' : 'Nobody is bidding'} here right now. ${toPool}</p>`;
+  const pc = S.amm ? pctFrom(f18(top), S.amm) : 0, better = buy ? pc <= -0.5 : pc >= 0.5;
+  return `<div class="kv"><span>${buy ? 'For sale here' : 'Waiting to buy'}</span><b class="num">${buy ? `${tacTxt(sum(rows, 'tac'))} TAC` : `${ethTxt(sum(rows, 'eth'))} ETH`}</b></div>
+    <div class="kv"><span>Best price</span><b class="num">${priceTxt(top)} · <span class="${better ? 'ok' : ''}">${vsPool(pc)}</span></b></div>
+    ${!better && pool ? `<p class="note">The pool is at ${pool}. ${toPool}</p>` : ''}`;
+}
+// Orders can be far from the market, and a press takes them as they are: past 2% less than the pool gives for the same amount, the person is asked first.
+// (The pool's own quote when it has answered, which counts what the trade would move its price; until then, its price.)
+const TAKE_WORSE = 2;
+function takeWorse() {
+  const T = S.T, plan = T.plan;
+  if (!plan?.legs.length || !(plan.got > 0n) || !(plan.spent > 0n)) return null;
+  if (T.pool?.out > 0n && plan.spent === takeBudget()) return (1 - Number(plan.got) / Number(T.pool.out)) * 100;
+  if (!S.amm) return null;
+  return (1 - (T.side === 'buy' ? (S.amm * Number(plan.got)) / Number(plan.spent) : Number(plan.got) / Number(plan.spent) / S.amm)) * 100;
+}
+function askTake() {
+  const T = S.T, w = takeWorse(), ask = w != null && w >= TAKE_WORSE;
+  if (T.ack && (!ask || Math.abs(w - T.ackAt) > 1)) T.ack = false;      // the price moved since it was ticked: ask again
+  const el = host.querySelector('#ack');
+  el.innerHTML = ask ? `<label class="ack"><input type="checkbox" data-f="ack"><span>The pool has the better price right now. Fill ${T.plan.legs.length > 1 ? 'these orders' : 'this order'} anyway.</span></label>` : '';
+  const box = el.querySelector('[data-f="ack"]');
+  if (box) box.checked = T.ack;
+}
 function renderPool(el, plan) {
   const T = S.T, buy = T.side === 'buy', box = still(el.querySelector('#poolcmp') || (() => { const d = document.createElement('div'); d.id = 'poolcmp'; d.className = 'poolcmp'; el.append(d); return d; })());
-  if (T.pin) { box.innerHTML = ''; return; }
   if (!T.pool) { box.innerHTML = '<p class="note">Checking the pool…</p>'; return; }
   if (T.pool.none) { box.innerHTML = '<p class="note">The pool did not answer a quote for this amount.</p>'; return; }
   const gotUnit = buy ? 'TAC' : 'ETH', fmtG = buy ? tacTxt : ethTxt;
-  const orders = plan && plan.spent === takeBudget() ? plan.got : null;
-  if (orders == null) { box.innerHTML = `<div class="kv"><span>The pool gives</span><b class="num">${fmtG(T.pool.out)} ${gotUnit}</b></div>${plan && plan.left > 0n ? '<p class="note">The orders cover only part of this amount. The pool can fill all of it.</p>' : ''}<p class="note"><a href="/trade/tac/">Trade at the pool →</a></p>`; return; }
-  const diff = Number(orders - T.pool.out) / Number(T.pool.out) * 100;
-  box.innerHTML = `<div class="kv"><span>The pool gives</span><b class="num">${fmtG(T.pool.out)} ${gotUnit} <span class="${diff >= 0 ? 'ok' : 'err'}">${diff >= 0 ? 'orders pay' : 'pool pays'} ${Math.abs(diff).toFixed(Math.abs(diff) < 10 ? 2 : 1)}% more</span></b></div>${diff < 0 ? '<p class="note"><a href="/trade/tac/">Trade at the pool →</a></p>' : ''}`;
+  const orders = plan && plan.spent === takeBudget() ? plan.got : null, toPool = `<p class="note"><a href="/trade/tac/">${buy ? 'Buy' : 'Sell'} at the pool →</a></p>`;
+  if (orders == null) { box.innerHTML = `<div class="kv"><span>The pool gives</span><b class="num">${fmtG(T.pool.out)} ${gotUnit}</b></div>${plan && plan.left > 0n ? '<p class="note">The orders cover only part of this amount. The pool can fill all of it.</p>' : ''}${toPool}`; return; }
+  const a = Number(orders), b = Number(T.pool.out), diff = a >= b ? (a / b - 1) * 100 : -(b / a - 1) * 100;      // how much more the better one gives, of what the other gives
+  box.innerHTML = `<div class="kv"><span>The pool gives</span><b class="num">${fmtG(T.pool.out)} ${gotUnit} <span class="${diff >= 0 ? 'ok' : 'err'}">${diff >= 0 ? 'orders pay' : 'pool pays'} ${Math.abs(diff).toFixed(Math.abs(diff) < 10 ? 2 : 1)}% more</span></b></div>${diff < 0 ? toPool : ''}`;
 }
 function takeGo() {
   const T = S.T, buy = T.side === 'buy';
@@ -578,7 +714,8 @@ function takeGo() {
   const have = S.bal?.[buy ? 'eth' : 'tac'];
   if (have != null && b > have) return { text: `Not enough ${buy ? 'ETH' : 'TAC'}`, off: true };
   if (S.bal?.eth != null && S.gas && (buy ? b : 0n) + S.gas * 300000n > S.bal.eth) return { text: 'Leave ETH for the network fee', off: true };
-  if (!T.plan || !T.plan.legs.length) return { text: 'Nothing to take', off: true };
+  if (!T.plan || !T.plan.legs.length) return { text: 'Nothing to fill', off: true };
+  if (!T.ack && (takeWorse() ?? 0) >= TAKE_WORSE) return { text: 'Confirm the price above', off: true };
   return { text: `${buy ? 'Buy' : 'Sell'} at the best price${T.plan.legs.length > 1 ? ` · ${T.plan.legs.length} orders` : ''}`, off: false };
 }
 
@@ -644,6 +781,7 @@ async function place() {
   if (!v || v.bad) return;
   const P = { ...live };      // the ticket as it was pressed: what is built and said below is this, whatever is typed while the wallet is open
   const had = new Set(mineRows().filter((r) => r.private && r.board === 'swap').map((r) => r.key));      // the private orders there already were: the new one is not among them
+  const hadAll = new Set(mineRows().map((r) => r.key));
   let placed = false;
   await work(async () => {
     const t = Number(await (async () => { try { return BigInt(await ethCall(MULTICALL3, '0x0f28c97d')); } catch { return BigInt(chainNow()); } })());
@@ -662,6 +800,8 @@ async function place() {
     say(`<span class="ok">Order placed.</span> ${what}${P.type === 'curve' ? `, ${P.side === 'sell' ? 'falling' : 'climbing'} over ${durText(Number(P.dur))}` : ''}${P.type === 'otc' ? `, for ${esc(P.rec.name || short(P.rec.address, 6))}` : ''} · ${txLink(hash)}`);
     paintTicket();
   });
+  const born = placed && mineRows().find((r) => !hadAll.has(r.key));
+  if (born) { S.fresh = born.key; paintCards(); setTimeout(() => { S.fresh = null; }, 4000); }      // the boards are read again by now: the new row lights up
   if (placed && P.type === 'otc') {
     const sellTac = P.side === 'sell', wantTac = sellTac ? v.legs.sell : v.legs.want, wantEth = sellTac ? v.legs.want : v.legs.sell;
     shareLast(had, (r) => r.kind === (sellTac ? 'sell' : 'buy') && lc(r.counterparty) === lc(P.rec.address) && r.tac === wantTac && r.eth === wantEth).catch(() => {});
@@ -785,11 +925,11 @@ host.addEventListener('click', (e) => {
   if (sg) {
     const name = sg.parentElement.dataset.seg, v = sg.dataset.v;
     if (name === 'tab') { S.tab = v; if (v === 'take') venuesModule().catch(() => {}); paintTicket(); }
-    else if (name === 'side') { S.P.side = v; S.P.touched = { price: false, from: false, to: false }; S.P.price = S.P.from = S.P.to = null; S.P.ack = false; keep(); paintTicket(); }
+    else if (name === 'side') { if (S.P.side !== v) S.P.amt = ''; S.P.side = v; S.P.touched = { price: false, from: false, to: false }; S.P.typed = { price: '', from: '', to: '' }; S.P.price = S.P.from = S.P.to = null; S.P.ack = false; keep(); paintTicket(); }      // (the amount was in the other coin)
     else if (name === 'type') { S.P.type = v; S.P.partial = v !== 'otc'; keep(); paintTicket(); }
     else if (name === 'dur') { S.P.dur = v; keep(); host.querySelectorAll('[data-seg="dur"] button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); updateTicket(); }
     else if (name === 'exp') { S.P.exp = v; keep(); host.querySelectorAll('[data-seg="exp"] button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); updateTicket(); }
-    else if (name === 'tside') { S.T.side = v; S.T.amt = ''; S.T.pin = null; S.T.pool = null; S.T.poolKey = ''; paintTicket(); paintCards(); }
+    else if (name === 'tside') { S.T.side = v; S.T.amt = ''; S.T.pin = null; S.T.ack = false; S.T.pool = null; S.T.poolKey = ''; paintTicket(); paintCards(); }
     return;
   }
   if (band) { const f = band.parentElement.dataset.chips; setBand(f, Number(band.dataset.band)); updateTicket(); return; }
@@ -806,7 +946,8 @@ host.addEventListener('click', (e) => {
     const a = act.dataset.act;
     if (a === 'go') { if (S.tab === 'place') place(); else take(); }
     else if (a === 'max') host.querySelector('[data-share="100"]')?.click();
-    else if (a === 'unpin') { S.T.pin = null; paintCards(); updateTicket(); }
+    else if (a === 'unpin') { S.T.pin = null; S.T.ack = false; paintCards(); updateTicket(); }
+    else if (a === 'unit') switchUnit();
   }
 });
 host.addEventListener('input', (e) => {
@@ -814,14 +955,15 @@ host.addEventListener('input', (e) => {
   if (!f || e.target.type === 'checkbox') return;      // a box is read on `change`; repainting here would replace it before it is
   const P = S.P;
   if (f === 'amt') { P.amt = e.target.value; P.ack = false; }
-  else if (f === 'tamt') { S.T.amt = e.target.value; S.T.pool = null; S.T.poolKey = ''; }
+  else if (f === 'tamt') { S.T.amt = e.target.value; S.T.pool = null; S.T.poolKey = ''; S.T.ack = false; }
   else if (f === 'recip') return onRecipient(e.target.value);
-  else if (f === 'price' || f === 'from' || f === 'to') { P[f] = parseUnits(e.target.value, 18); P.touched[f] = true; P.ack = false; }
+  else if (f === 'price' || f === 'from' || f === 'to') { P.typed[f] = unitNow() === 'usd' ? e.target.value : ''; P[f] = readPrice(e.target.value); P.touched[f] = true; P.ack = false; }
   updateTicket();
 });
 host.addEventListener('change', (e) => {
   const f = e.target.dataset.f;
-  if (f === 'ack') { S.P.ack = e.target.checked; S.P.ackAt = S.P.ack ? worseBps(S.P.type === 'curve' ? S.P.to : S.P.price, S.P.side) : null; }
+  if (f === 'ack' && S.tab === 'take') { S.T.ack = e.target.checked; S.T.ackAt = takeWorse(); }
+  else if (f === 'ack') { S.P.ack = e.target.checked; S.P.ackAt = S.P.ack ? worseBps(S.P.type === 'curve' ? S.P.to : S.P.price, S.P.side) : null; }
   else if (f === 'stop') S.P.stop = e.target.checked;
   else if (f === 'partial') S.P.partial = e.target.checked;
   updateTicket();
@@ -838,11 +980,11 @@ document.addEventListener('click', (e) => {
   const f = e.target.closest('[data-filter]'), act = e.target.closest('#cards [data-act], #status [data-copy]'), cp = e.target.closest('[data-copy]');
   press(false);
   if (f) { S.filter = f.dataset.filter; keep(); paintCards(); paintMap(); return; }
-  if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => { cp.textContent = 'copied'; }, () => {}); return; }
+  if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => { const was = cp.textContent; cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = was; }, 1600); }, () => {}); return; }
   if (e.target.closest('#weth [data-act="unwrap"]')) { unwrap(); return; }      // (the unwrap line sits under the ticket, not in it)
   if (act) {
     const a = act.dataset.act, key = act.dataset.key;
-    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
+    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; S.T.ack = false; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
     else if (a === 'cancel') cancel(key);
     else if (a === 'reload') { S.failed = false; paintCards(); readBook().then(repaintAll); }
   }
@@ -890,7 +1032,7 @@ function refresh() {
   openLink();
   setTimeout(() => { venuesModule().catch(() => {}); }, 4000);
   // prices slide with the chain's clock: redraw them every few seconds; read the pool and the boards again every half minute
-  setInterval(() => { if (document.hidden) return; reprice(); paintHero(); paintCards(true); paintMap(); if (S.tab === 'take') updateTake(); }, 8000);
+  setInterval(() => { if (document.hidden) return; reprice(); paintHero(); paintCards(true); paintMap(); if (S.tab === 'take') updateTicket(); }, 8000);
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - refreshedAt > 30000) refresh(); });
 })();
