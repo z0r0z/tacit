@@ -2,7 +2,7 @@
 // public part, a pool's liquidity counted once, and each group's worth; and the same rows by asset, for the Portfolio page.
 //   node tests/portfolio.test.mjs
 import assert from 'node:assert/strict';
-import { portfolio, placeOf, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '../dapp/portfolio.js';
+import { portfolio, placeOf, byAsset, at18, marketRows, starfishRows, tideRows, mergeReads } from '../dapp/portfolio.js';
 
 let pass = 0;
 const ok = (name, c) => { assert.ok(c, name); pass++; console.log('  ok  ' + name); };
@@ -49,6 +49,10 @@ ok('the pay pool: what the key holds privately on this device', keys(g.pay).join
 ok('public tokens: what the wallet holds', keys(g.public).join() === 'tacpub,tacbtc,tacd');
 ok('on Bitcoin: BTC first, bridged notes last', keys(g.bitcoin).join() === 'btc,btc-aaaa,sats-tac,tethbtc');
 ok('rewards and loans stand apart from what is held', keys(g.earned).join() === 'pts,farm,rtac,air' && keys(g.owed).join() === 'loans');
+
+// a token may have any number of decimals, more than ether's 18 too
+ok('an amount is brought to 18 places from any other number of them', at18(5n, 6) === 5n * 10n ** 12n && at18(7n) === 7n && at18(3n * 10n ** 24n, 24) === 3n * E18);
+{ const many = byAsset(portfolio([row('devtok-xabcabcabca', 3n * 10n ** 24n, { dec: 24, label: 'FOO', meta: 'private on this device' })], { usd, amount })).assets; ok('a token with 24 decimals is an asset like the others', many.length === 1 && many[0].name === 'FOO' && many[0].v === 3n * E18 && many[0].soFar === 3n * E18); }
 
 // TAC is one row on the page and two here
 const tp = g.private.rows.find((r) => r.key === 'tac'), tu = g.public.rows.find((r) => r.key === 'tacpub');

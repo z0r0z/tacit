@@ -33,7 +33,7 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { PLACES, portfolio, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '/portfolio.js?cb=34b73627';
+import { PLACES, portfolio, byAsset, at18, marketRows, starfishRows, tideRows, mergeReads } from '/portfolio.js?cb=8e970c1d';
 import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=390d3995';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
@@ -3359,10 +3359,10 @@ const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isF
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 // An asset's links open on the asset pressed: Send on the place that holds most of it, by the name the Send card has for that place (Starfish sends from its own page). What no card can send from
 // where it is has no Send here: its row opens the page that does.
-const PF_SEND = { tac: 'tac', tacpub: 'wtac', ctac: 'ctac', devtac: 'ptac', tacbridged: 'tacb', teth: 'eth', dev: 'pp', pubeth: 'ether', btc: 'btc', cbtc: 'cbtc', cusd: 'cusd', 'devtok-usdc': 'usdc', 'devtok-usdt': 'usdt' };
+const PF_SEND = { tac: 'tac', tacpub: 'wtac', ctac: 'ctac', devtac: 'ptac', tacbridged: 'tacb', teth: 'eth', dev: 'pp', pubeth: 'ether', btc: 'btc', cbtc: 'cbtc', cusd: 'cusd' };
 const PF_ACTS = { tac: [['Bridge', '/#/chains/bridge'], ['Swap', '/#card=swap:tac:ether'], ['Shield', '/starfish/?asset=tac']], eth: [['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']], btc: [['Lock for cBTC', '/vault/#btc']] };
 function pfActs(a) {
-  const to = (r) => (r.place === 'starfish' ? r.href : PF_SEND[r.key] ? `/#card=send:${PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => r.v * 10n ** BigInt(18 - r.dec);
+  const to = (r) => (r.place === 'starfish' ? r.href : r.send || PF_SEND[r.key] ? `/#card=send:${r.send || PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => at18(r.v, r.dec);
   const most = a.rows.filter((r) => r.v > 0n && to(r)).sort((x, y) => (units(x) < units(y) ? 1 : -1))[0];
   return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || a.rows.find((r) => r.acts)?.acts || [])];
 }
@@ -3371,7 +3371,9 @@ function pfPageView() {
   const isTac = (r) => r.key === 'tac' || r.key === 'tacpub', tacRows = groups.reduce((n, g) => n + g.rows.filter(isTac).length, 0);
   const row = (r) => wbRow({ ...r, delta: isTac(r) ? (tacRows === 1 ? DASH.delta?.tac : null) : DASH.delta?.[r.key] });
   const dot = (id) => html`<i style="background:${PF_HUE[id] || 'var(--faint)'}"></i>`;
-  const settled = !reading.length && !failed.length, share = w?.all > 0 ? w.priv / w.all : 0, empty = !!w && w.all === 0 && !wbReading && !!dashId() && settled;
+  // (what is held and has no price, once the prices are in: it is in no total, and the page says so)
+  const noPrice = w ? pf.assets.filter((a) => a.rows.some((r) => !r.num && r.v > 0n && r.usd == null && !r.pricing)).map((a) => a.name) : [];
+  const settled = !reading.length && !failed.length, share = w?.all > 0 ? w.priv / w.all : 0, empty = !!w && w.all === 0 && !wbReading && !!dashId() && settled && !noPrice.length;
   // while places are still being read, what an unread one held when it was last seen stands in for it, and the total says it is not final
   const waiting = groups.filter((g) => PF_HUE[g.id]).flatMap((g) => g.rows).filter((r) => r.v == null && !r.err).reduce((n, r) => { const v = lastSeenOf(r); return n + (v ? dashRowUsd({ ...r, v }) || 0 : 0); }, 0);
   const sum = (w?.all || 0) + waiting, names = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
@@ -3379,15 +3381,15 @@ function pfPageView() {
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total${sum > 0 && reading.length ? ' so far' : ''}</span>${share >= 0.005 ? html`<span>${share >= 0.999 ? 'all private' : `${Math.min(99, Math.round(share * 100))}% private`}</span>` : ''}</div>
     ${sum > 0 ? html`<p class="ppg-big num${waiting > 0 ? ' stale' : ''}">${usdFmt(sum)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
       : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">${NFTG.m?.held(mktWho()) ? 'Only NFTs so far, shown below.' : 'Nothing held yet.'}</p>`
-      : html`<p class="ppg-big num none">—</p><p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}
-    ${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
+      : html`<p class="ppg-big num none">—</p>${noPrice.length && settled && !wbReading ? '' : html`<p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}`}
+    ${noPrice.length ? html`<p class="note">No price is known for ${names(noPrice.length > 4 ? [...noPrice.slice(0, 3), `${noPrice.length - 3} more`] : noPrice)}, so ${noPrice.length > 1 ? 'they are' : 'it is'} not in the total.</p>` : ''}${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
     <p class="note" id="dash-since"${DASH.since ? '' : ' hidden'}>${DASH.since || ''}</p></div>`;
   const amount = (r) => { const v = r.v ?? (r.err ? null : lastSeenOf(r)); return v == null ? (r.err ? '—' : '…') : r.num ? ptsFmt(v) : fmtHeld(v, r.dec, r.max); };
   // the places an asset is held in, each named once: two public balances of ether (its own and wrapped) are one amount here and a row each below
   const tags = (rows) => {
     const by = new Map();
     for (const r of rows) {
-      const one = r.v != null && !r.num, v = one ? r.v * 10n ** BigInt(18 - (r.dec ?? 18)) : null, k = one ? r.placeName : r.key, had = by.get(k);
+      const one = r.v != null && !r.num, v = one ? at18(r.v, r.dec) : null, k = one ? r.placeName : r.key, had = by.get(k);
       if (had) { had.v += v; had.max = Math.max(had.max, r.max ?? 4); } else by.set(k, { r, v, max: r.max ?? 4 });
     }
     return [...by.values()].map(({ r, v, max }) => html`<span class="ppg-tag">${dot(r.place)}${v == null ? amount(r) : fmtHeld(v, 18, max)} ${r.placeName}</span>`);
@@ -5475,7 +5477,7 @@ function xtUsdSoon(r) {
     if (!SWC.card) { hxSwap(); await swcLoad().catch(() => {}); }
     const eu = SWC.card?.ethUsd?.(), per = eu ? await xtMarket(r) : null;
     if (eu && per > 0) { r.usd = eu / per; dashSoon(); }
-  })().catch(() => {}).finally(() => { r.usdBusy = false; });
+  })().catch(() => {}).finally(() => { r.usdBusy = false; r.usdNone = r.usd == null; });
 }
 function hxOnBitcoin(a) {
   const pub = S.key?.pubHex;
@@ -11025,8 +11027,12 @@ const sharePct = (f) => (f * 100 < 0.1 ? 'under 0.1%' : pctFmt(f * 100));
 let dashQ = 0, dashSaveT = 0;
 function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on || homeStakeActive()) rerender('tac'); }); }
 const noteVals = (g, scale = 1n) => (g?.notes ? g.notes.map((n) => BigInt(n.value) * scale).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)) : null);
+// What a pay pool's token counts as, told by the token itself, as the name of a pool kept on this device is whatever it was given: the dollars are dollars here as everywhere, and the Send card sends two of them.
+const devCoin = (p) => ({ [HX_DEVK.usdc]: { kind: 'usd', send: 'usdc' }, [HX_DEVK.usdt]: { kind: 'usd', send: 'usdt' }, [SF_WALLET.dai[0]]: { kind: 'usd', label: 'DAI', icon: 'tk-dai' } })[p.token.toLowerCase()] || null;
+// The price of a token the page knows only by its address (XT), for its rows, asked for when some of it is held. `pricing`: the first answer is not in yet.
+const xtPer = (r, held) => { if (r && held) xtUsdSoon(r); return { usdPer: r?.usd ?? null, pricing: !!r?.usdBusy && r.usd == null && !r.usdNone }; };
 function dashItems() {
-  const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [];
+  const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [], wstUsd = dashPx() && TPX.v?.wst ? dashPx().eth * TPX.v.wst : null;
   if (k) {
     out.push({ key: 'teth', icon: 'tk-teth', label: 'tETH', dec: 8, max: 6, v: s ? s.eth.value + P.coming : P.coming > 0n ? P.coming : null, err: scanErr && !(P.coming > 0n), meta: s?.reading ? 'private, reading older notes…' : 'private', open: 'private', core: true, noteVals: noteVals(s?.eth) });
     let dev = null;
@@ -11040,7 +11046,8 @@ function dashItems() {
     for (const p of TOKEN_POOLS) {
       if (p.slug === 'tac') continue;
       const v = devBal(p.slug, k);
-      out.push({ key: p.slug === 'tacd' || p.slug === 'tace' ? `dev${p.slug}` : `devtok-${p.slug}`, icon: p.icon, label: p.sym, dec: p.dec ?? 18, max: 4, v, meta: 'private on this device', open: `device/${p.slug}`, show: v > 0n });
+      out.push({ key: p.slug === 'tacd' || p.slug === 'tace' ? `dev${p.slug}` : `devtok-${p.slug}`, icon: p.icon, label: p.sym, dec: p.dec ?? 18, max: 4, v, meta: 'private on this device', open: `device/${p.slug}`, show: v > 0n,
+        ...(devCoin(p) || (p.token.toLowerCase() === ADDR.wsteth.toLowerCase() ? { icon: 'tk-wsteth', usdPer: wstUsd } : xtPer(XT.by.get(p.token.toLowerCase()), v > 0n))) });
     }
     const xb = xbOf(XA.teth), xbH = xbHeld(k, XA.teth);
     if (!(xb.pub === k && xb.notes) && !xb.loading && !xb.err && (xb.asked === k || xoJournaled(k) || xbJournaled(k) || xbCacheGet(k, XA.teth))) loadBridged(false, XA.teth).then(dashSoon, () => {});
@@ -11059,7 +11066,7 @@ function dashItems() {
       if (!a.runtime) continue;
       const xr = xbOf(a), xrH = xbHeld(k, a);
       if (!(xr.pub === k && xr.notes) && !xr.loading && !xr.err && (xr.asked === k || xoJournaled(k, a) || xbJournaled(k, a) || xoArrivedLately(k, a) || xbCacheGet(k, a))) loadBridged(false, a).then(dashSoon, () => {});
-      if (xrH) out.push({ key: `xbtc-${a.key.slice(1)}`, icon: a.icon, label: a.ticker, dec: xdec(a), max: a.dp, v: xrH.v, href: `#card=bridge:xb${a.key.slice(1)}`, show: xrH.v > 0n,
+      if (xrH) out.push({ key: `xbtc-${a.key.slice(1)}`, ...xtPer(XT.by.get(a.key.slice(1)), xrH.v > 0n), icon: a.icon, label: a.ticker, dec: xdec(a), max: a.dp, v: xrH.v, href: `#card=bridge:xb${a.key.slice(1)}`, show: xrH.v > 0n,
         meta: `on Bitcoin · ${xrH.n} note${xrH.n === 1 ? '' : 's'}${xrH.ready < xrH.n ? ` · ${xrH.ready} ready to bring back` : ''}` });
     }
     if (xtH) {
@@ -11076,9 +11083,9 @@ function dashItems() {
       meta: b ? 'at your Bitcoin address' : 'open to read' });
     for (const a of b?.held || []) if (a.known && a.balance > 0n) {
       if (Object.values(XA).some((q) => (q.runtime || q === XA.teth || q === XA.cusdt) && q.id === '0x' + a.id && xbHeld(k, q)?.n)) continue;
-      const x = assetById(a.id), mk = wbMark(x), kind = x && !x.runtime && Object.hasOwn(DASH_BTC_KIND, x.ticker) ? DASH_BTC_KIND[x.ticker] : null;
+      const x = assetById(a.id), mk = wbMark(x), kind = x && !x.runtime && Object.hasOwn(DASH_BTC_KIND, x.ticker) ? DASH_BTC_KIND[x.ticker] : null, at = x?.runtime ? Object.keys(CHAIN_ASSETS).find((c) => CHAIN_ASSETS[c] === x).slice(1) : null;
       out.push({ key: `btc-${a.id.slice(0, 16)}`, ...(mk ? { icon: mk, ...(kind ? { kind } : {}) } : { mark: a.ticker, markId: a.id }), label: a.ticker, dec: a.decimals,
-        max: x ? (a.id === TAC_BTC_ID ? 2 : x.dp ?? 4) : Math.min(a.decimals, 4), v: a.balance, meta: 'on Bitcoin', ...(x?.runtime ? { href: `#card=bridge:xb${Object.keys(CHAIN_ASSETS).find((c) => CHAIN_ASSETS[c] === x).slice(1)}` } : { open: 'btc', btcAsset: a.id }), show: true });
+        max: x ? (a.id === TAC_BTC_ID ? 2 : x.dp ?? 4) : Math.min(a.decimals, 4), v: a.balance, meta: 'on Bitcoin', ...(at ? { href: `#card=bridge:xb${at}`, ...xtPer(XT.by.get(at), true) } : { open: 'btc', btcAsset: a.id }), show: true });
     }
     const sats = HELD.pub === k ? HELD.sats : null;
     for (const a of sats || []) out.push({ key: `sats-${a.ticker.toLowerCase()}`, icon: a.ticker === 'TAC' ? 'tk-tac' : 'tk-cbtc', label: a.ticker, dec: a.decimals, max: a.ticker === 'TAC' ? 2 : 6,
@@ -11098,9 +11105,8 @@ function dashItems() {
       }
       if (r.rowed ?? r.builtin) continue;
       const x = s?.[`xp${r.addr}`];
-      if (x?.value > 0n) xtUsdSoon(r);
       out.push({ key: `xp${r.addr}`, label: r.sym, icons: [xtIco(r)], dec: r.tdec, max: Math.min(6, r.tdec), v: x ? x.value : null, err: scanErr, meta: 'private', show: x?.value > 0n, noteVals: x ? noteVals(x) : null,
-        open: `send:xp${r.addr}`, usdPer: r.usd ?? null });
+        open: `send:xp${r.addr}`, ...xtPer(r, x?.value > 0n) });
     }
   }
   if (who && PUBX.who === who) {
@@ -11110,7 +11116,7 @@ function dashItems() {
     out.push({ key: 'tacd', icon: 'tk-tacd', label: 'TACD', dec: 18, max: 2, v: PUBX.tacd, meta: 'public', asset: 'tacd', show: PUBX.tacd > 0n });
     out.push({ key: 'tace', icon: 'tk-tace', label: 'TACE', dec: 18, max: 6, v: PUBX.tace, meta: 'public', asset: 'tace', show: PUBX.tace > 0n });
   }
-  out.push(...starfishRows(pvRows('starfish'), { wstUsd: dashPx() && TPX.v?.wst ? dashPx().eth * TPX.v.wst : null }), ...tideRows(pvRows('tide')), ...vaultRows());
+  out.push(...starfishRows(pvRows('starfish'), { wstUsd }), ...tideRows(pvRows('tide')), ...vaultRows());
   const pw = pointsWho(), rows = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows : null;
   if (pw.length) {
     const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) + today2Of(rows) : 0n;
@@ -11209,7 +11215,7 @@ function dashPx() {
   return v?.usdBtc && v.ethBtc ? { eth: v.usdBtc / v.ethBtc, btc: v.usdBtc, usd: 1, tac: v.mid ? v.mid * v.usdBtc / v.ethBtc : null } : null;
 }
 const DASH_BTC_KIND = { TAC: 'tac', tETH: 'eth', cBTC: 'btc', cUSD: 'usd', cUSDT: 'usd' };
-const dashKind = (it) => it.kind || (it.key.startsWith('sats-') ? (it.label === 'TAC' ? 'tac' : 'btc') : /^lpf?-/.test(it.key) || it.key === 'pubf' ? 'eth' : /^devtok-(usdc|usdt|dai)$/.test(it.key) ? 'usd' : DASH_PX[it.key]);
+const dashKind = (it) => it.kind || (it.key.startsWith('sats-') ? (it.label === 'TAC' ? 'tac' : 'btc') : /^lpf?-/.test(it.key) || it.key === 'pubf' ? 'eth' : DASH_PX[it.key]);
 function dashRowUsd(it) {
   if (it.usdPer != null) return it.v != null ? Number(it.v) / 10 ** it.dec * it.usdPer : null;
   const px = dashPx(), kind = dashKind(it);
@@ -11220,7 +11226,7 @@ function dashWorth(items) {
   if (!usd) { if (!TPX.p && S.key && Date.now() - (TPX.retryAt || 0) > 15e3) { TPX.retryAt = Date.now(); loadTacPrice(true).then(dashSoon, () => {}); } return null; }
   let all = 0, priv = 0;
   for (const it of items) {
-    if (it.usdPer != null) { if (it.v != null) { const n = Number(it.v) / 10 ** it.dec * it.usdPer; all += n; if (/^(xp0x|sf-)/.test(it.key)) priv += n; } continue; }
+    if (it.usdPer != null) { if (it.v != null) { const n = Number(it.v) / 10 ** it.dec * it.usdPer; all += n; if (/^(xp0x|sf-|devtok-)/.test(it.key)) priv += n; } continue; }
     const kind = dashKind(it), v = it.v ?? (it.key === 'tac' && (it.pub != null || it.priv != null) ? (it.pub ?? 0n) + (it.priv ?? 0n) : null);
     if (!kind || v == null) continue;
     if (usd[kind] == null) { if (v > 0n) return null; continue; }

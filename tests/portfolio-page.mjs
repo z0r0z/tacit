@@ -26,7 +26,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 let PAGE = frontPage(join(DAPP, 'index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 const at = PAGE.indexOf('const store = {'), end = PAGE.indexOf('</script>', at);
 if (at < 0 || end < 0) { console.log('FAIL   the page has the names this test hooks into'); process.exit(1); }
-PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, HELD, get CH() { return CH; }, TPX, PV, FARM, PTS, DASH, NFTG, mktWho, pvWho, paintDash, stub: (f) => { pfLoad = f; } };\n' + PAGE.slice(end);
+PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, HELD, get CH() { return CH; }, TPX, PV, FARM, PTS, DASH, NFTG, TOKEN_POOLS, tokenPoolRow, devBalSet, mktWho, pvWho, paintDash, stub: (f) => { pfLoad = f; } };\n' + PAGE.slice(end);
 // the private route as it is, but for the gallery's own fetch, which this test answers (`__nft`)
 const ROUTE = "export * from '/private-route.js?real'; export const nftFetch = () => (u) => window.__nft(u);";
 const server = http.createServer((req, res) => {
@@ -61,6 +61,7 @@ const HELP = () => { window.__say = () => {
   Object.assign(t.MKT, { who, held: [], failed: null });
   Object.assign(t.BTC, { pub, got: 3, sats: big(x.btc, E8), silent: 0n, pending: 0n, held: [], err: null, loading: null, at: Date.now() });
   Object.assign(t.HELD, { pub, at: Date.now(), sats: [], forSale: 0n, loading: null });
+  for (const p of t.TOKEN_POOLS) if (p.slug !== 'tac') t.devBalSet(p.slug, pub, big(x.pay?.[p.sym], 10n ** BigInt(p.dec)));
   const q = t.NFTG.m?.ask(t.mktWho()); q?.take(q.calls.map((c) => '0x' + BigInt(x.nfts?.[c.to.toLowerCase()] || 0).toString(16).padStart(64, '0')));      // (how many of each, by its contract)
   const rows = Object.entries(x.starfish || {}).map(([k, v]) => ({ asset: { eth: 1, tac: 2 }[k], units: String(big(v, E8)), coming: '0' }));
   const chain = { rows, err: null, p: null };
@@ -107,6 +108,15 @@ try {
   s = await seed({});
   ok(s.order === '' && /Nothing to list yet\. Swap or deposit to start\./.test(s.list) && !/press one/.test(s.list) && /Nothing is waiting on you\./.test(s.needs) && /No liquidity, farm or loan yet\./.test(s.pos), `with nothing held the page says so and where to begin (${s.list.slice(0, 80)})`);
   ok((await page.$$eval('#dash-g .wb-go', (es) => es.length)) >= 2, 'the rows stay in the page, out of sight');
+
+  // the pay pools' tokens: dollars and wstETH are worth what they are worth, and a token nobody prices is said to be out of the total (this one has more decimals than ether, too)
+  await page.evaluate(() => globalThis.__t.tokenPoolRow({ token: '0x' + 'f0'.repeat(20), sym: 'FOO', dec: 24, pool: '0x' + 'f1'.repeat(20), router: '0x' + 'f2'.repeat(20), maxRelayFee: 1n }));
+  s = await seed({ eth: 1, pay: { USDC: 5000, USDT: 2500, wstETH: 1, FOO: 3 } });
+  ok(/\$11,900/.test(s.total) && /83% private/.test(s.total) && s.assets['usd:USDC'] === '5,000 Pay pool' && s.assets[':wstETH'] === '1 Pay pool', `USDC, USDT and wstETH in the pay pools count in the total and as private (${s.total} / ${JSON.stringify(s.assets)})`);
+  ok(s.assets[':FOO'] === '3 Pay pool' && /No price is known for FOO, so it is not in the total\./.test(s.total), `a token nobody prices is listed, and the total says it is without it (${s.assets[':FOO']})`);
+  ok((await acts('usd:USDC')).Send === '/#card=send:usdc' && (await acts('usd:USDT')).Send === '/#card=send:usdt', 'and the dollars can be sent from here');
+  s = await seed({ pay: { FOO: 3 } });
+  ok(/No price is known for FOO/.test(s.total) && !/\$0|Nothing held|Nothing found/.test(s.total), `with nothing but that, the page does not say that nothing is held (${s.total})`);
 
   // points that could not be read are not none, and the last amount seen stays on record
   await page.evaluate(() => { const t = globalThis.__t, a = t.S.address.toLowerCase(); Object.assign(t.PTS, { key: a, at: Date.now(), rows: [{ addr: a, points: 4200, owed: 0n, today: 0n, share: 0, read: true }] }); t.paintDash(); });
