@@ -10,7 +10,7 @@ import { jsonRpc } from '/json-rpc.js?cb=e832415e';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
 import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=0d589b16';
 import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js?cb=82058dec';
-import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js?cb=9a63931b';
+import { makeFlow, newSession, describeNote, formatEther } from '/fixed-pool-flow.js?cb=9a63931b';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
 import { MAX_FEE_PERCENT, readFallbackGasPrice, worstCaseFee } from '/fixed-pool-paymaster.js?cb=a4e2db72';
 import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=65fe3a01';
@@ -106,16 +106,30 @@ async function pendingDeposits(boxes) {
 
 /// The note's size in wei, or an error in plain words. Nothing is read or sent.
 export function noteWei(text) {
-  let note;
-  try { note = parseNoteString(String(text || '').trim()); } catch { throw said('That is not a Tornado Cash note. It looks like tornado-eth-1-1-0x…'); }
-  if (note.chainId !== 1) throw said('That note is for another network. This takes Ethereum notes.');
-  const pool = FIXED_POOLS[1].find((p) => formatValue(p.denomination / UNIT, 4) === formatValue(parseFloat(note.amount) * 1e8, 4));
-  if (!pool || !/^tornado-eth-/i.test(String(text).trim())) throw said('This takes notes from the 0.01, 0.1, 1, 10 and 100 ETH pools.');
+  const match = /^tornado-eth-([0-9.]+)-(\d+)-0x[0-9a-fA-F]{124}$/.exec(String(text || '').trim());
+  if (!match) throw said('That is not a Tornado Cash note. It looks like tornado-eth-1-1-0x…');
+  if (match[2] !== '1') throw said('That note is for another network. This takes Ethereum notes.');
+  const pool = FIXED_POOLS[1].find((p) => formatEther(p.denomination) === match[1]);
+  if (!pool) throw said('This takes notes from the 0.01, 0.1, 1, 10 and 100 ETH pools.');
   return pool.denomination;
 }
 
-/// The notes written anywhere in `text` (a backup file, a message), each once.
-export const notesIn = (text) => [...new Set(String(text || '').match(/tornado-eth-[0-9.]+-1-0x[0-9a-fA-F]{124}(?![0-9a-fA-F])/g) || [])];
+// Backups can be prose, JSON, CSV or adjacent notes. Count unsupported prefixes without echoing their contents.
+function readNotes(text, existing = []) {
+  const seen = new Set(existing.map((x) => x.text)), fresh = [];
+  let duplicates = 0, skipped = 0;
+  const pattern = /tornado-(?:eth-[0-9.]+-1-0x[0-9a-fA-F]{124}(?=tornado-|[^\w]|$))?/g;
+  for (const [raw] of String(text || '').matchAll(pattern)) {
+    if (raw === 'tornado-') { skipped++; continue; }
+    const note = lc(raw);
+    if (seen.has(note)) { duplicates++; continue; }
+    try { fresh.push({ text: note, den: noteWei(note) }); }
+    catch { skipped++; continue; }
+    seen.add(note);
+  }
+  return { fresh, duplicates, skipped };
+}
+export const notesIn = (text) => readNotes(text).fresh.map((x) => x.text);
 const sessions = new Map();
 /// The unspent notes the connected wallet made with the Tornado Cash keychain's derivation: it signs each note number, and the chain says which exist.
 export async function findNotes(provider, account, say) {
@@ -129,7 +143,15 @@ export async function findNotes(provider, account, say) {
 const poolOf = (den) => FIXED_POOLS[1].find((p) => p.denomination === den);
 const reader = () => ({ request: ({ method, params = [] }) => node()(method, params) });
 /// Whether the note was withdrawn already.
-export const isSpent = (text) => makeFlow({ provider: reader(), account: null, chainId: 1 }).spent(poolOf(noteWei(text)), parseNoteString(text).nullifierHash);
+export async function isSpent(text) {
+  // The shared flow interprets an empty call as zero. Here we need an explicit ABI boolean.
+  const provider = { request: async (args) => {
+    const result = await reader().request(args);
+    if (typeof result !== 'string' || !/^0x0{63}[01]$/.test(result)) throw said('Could not check this note.');
+    return result;
+  } };
+  return makeFlow({ provider, account: null, chainId: 1 }).spent(poolOf(noteWei(text)), parseNoteString(text).nullifierHash);
+}
 
 // One prover and one set of pool trees for the page, so what a withdrawal needs is made ready while the person is still pasting and signing in: the prover's download when the panel
 // opens, the pool's deposits and tree when a note is recognized. Neither says anything about the note: the pool's whole history is read, through the private route.
@@ -282,7 +304,7 @@ export function mountTornado(root, env) {
   };
   // a box with ETH that is to be moved: not one that holds only its deposit's change, and not one that cannot be told yet
   const waiting = (b) => b.held >= DUST && isChange(b) === false;
-  const picked = () => S.notes.filter((x) => x.on && !x.spent);
+  const picked = () => S.notes.filter((x) => x.on && x.spent === false);
   // what a move costs, for the line under the notes. Read when the panel opens and once a minute after
   async function prices() {
     if (Date.now() - S.pricedAt < 60e3) return;
@@ -360,34 +382,54 @@ export function mountTornado(root, env) {
   }
 
   // ---- the notes
-  function addNotes(texts) {
-    const fresh = texts.filter((t) => { try { noteWei(t); return !S.notes.some((x) => x.text === t); } catch { return false; } }).map((text) => ({ text, den: noteWei(text), on: true, spent: null }));
-    S.notes.push(...fresh);
-    // said here, not after a proof: a note that is spent is marked and left out
-    for (const x of fresh) isSpent(x.text).then((v) => { x.spent = v; if (v) x.on = false; paint(); }, () => {});
-    if (fresh.length) S.done = false;
+  async function checkNotes(rows) {
+    for (const x of rows) { x.spent = null; x.on = false; }
+    paint();
+    // Bound the number of concurrent pool reads for a large backup.
+    const queue = rows.slice();
+    async function worker() {
+      while (queue.length) {
+        const x = queue.pop();
+        try { x.spent = await isSpent(x.text); } catch { x.spent = 'unknown'; }
+        x.on = x.spent === false;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(rows.length, 4) }, worker));
     paint(); warm();
-    return fresh.length;
+  }
+  function addNotes({ fresh, duplicates, skipped }) {
+    if (fresh.length) {
+      S.done = false;
+      S.notes.push(...fresh);
+      checkNotes(fresh);
+    }
+    say([`Added: ${fresh.length}.`, duplicates && `Duplicates: ${duplicates}.`, skipped && `Unsupported or incomplete: ${skipped}. Use Ethereum mainnet ETH notes.`].filter(Boolean).join(' '));
   }
   function typed(input) {
     S.note = input.value.trim();
-    const all = notesIn(S.note);
-    if (all.length) { S.note = ''; input.value = ''; say(addNotes(all) ? '' : 'That note is already in your list.'); return; }
+    const result = readNotes(S.note, S.notes);
+    if (result.fresh.length || result.duplicates) { S.note = ''; input.value = ''; addNotes(result); return; }
     if (S.note.length < 40) { say(''); return; }
-    try { noteWei(S.note); say(''); } catch (e) { say(e.message); }
+    say('No supported note found. Use a complete Ethereum mainnet ETH note.');
   }
   const find = () => act(async () => {
     const list = await findNotes(m.env.provider?.(), m.env.address(), say);
-    addNotes(list);
-    say(list.length ? '' : 'No unspent notes were made with this wallet. Paste a note, or upload your backup.');
+    if (list.length) return addNotes(readNotes(list.join(' '), S.notes));
+    say('No unspent notes were made with this wallet. Paste a note, or upload your backup.');
   });
   const upload = async (file) => {
     if (!file || S.busy) return;
     if (file.size > 5e6) return say('That file is too large to be a note backup.');
-    const texts = notesIn(await file.text().catch(() => ''));
-    if (!texts.length) return say('No Tornado Cash ETH notes were found in that file.');
-    say('');
-    addNotes(texts);
+    if (S.reading) return say('Wait for the current backup to finish reading.');
+    S.reading = true; S.painted = null; paint();
+    let contents;
+    try { contents = await file.text(); }
+    catch { return say('Could not read that backup. Try selecting the file again.'); }
+    finally { S.reading = false; S.painted = null; paint(); }
+    if (S.busy) return say('Another action is in progress. Upload the backup again afterwards.');
+    const result = readNotes(contents, S.notes);
+    if (!result.fresh.length && !result.duplicates && !result.skipped) return say('No Tornado Cash ETH notes were found in that file.');
+    addNotes(result);
   };
   // a withdrawal is not sent when its gas could be over this share of the note: it waits two minutes for gas to come down, then leaves the note as it was
   const tooDear = (x) => !!S.gas && S.gas * 100n > x.den * MAX_FEE_PERCENT;
@@ -416,11 +458,19 @@ export function mountTornado(root, env) {
   };
 
   // ---- the move
-  const start = () => act(async (w) => {
-    if (!w) throw said('Sign in to open your Starfish wallet first.');
-    S.short ||= await w.shortAddress();
-    return alone(() => run(w));
-  });
+  const moveReady = () => !S.reading && !S.notes.some((x) => x.spent === null) && picked().length > 0;
+  function start(event, signedIn) {
+    if (S.busy || !root.contains(event.currentTarget)) return;
+    // A wallet may open before the sign-in button is redrawn. Require a fresh click on Move.
+    if (signedIn !== !!m.env.wallet()) { paint(); return; }
+    if (!signedIn) return m.env.connect();
+    if (!moveReady()) return;
+    return act(async (w) => {
+      if (!w) throw said('Sign in to open your Starfish wallet first.');
+      S.short ||= await w.shortAddress();
+      return alone(() => run(w));
+    });
+  }
   // Several notes that leave together are easy to tie to one another by the time alone. Asked for, each one after the first waits its turn; nothing of it is spent until then.
   async function gapBefore(row, left) {
     const [low, high] = globalThis.__tacitV2?.tornadoGap || [10 * 60e3, 40 * 60e3];
@@ -566,10 +616,11 @@ export function mountTornado(root, env) {
     el('span', { class: 'sft-bar', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { 'data-on': i < r.step || r.step === 2, 'data-now': i === r.step && r.step < 2 && !r.bad && !r.late && !r.held && !NOT_YET.test(r.text) }))))),
     S.gap ? el('div', { class: 'sft-gap' }, el('button', { type: 'button', onclick: S.gap.go }, S.gap.left > 1 ? 'Move the rest now' : 'Move it now'), el('button', { type: 'button', onclick: S.gap.stop }, 'Stop here')) : null);
   function paintRun() { const t = root.querySelector('.sft-runs'); if (t) t.replaceWith(runTile()); else paint(); }
-  function goLabel() {
+  function goLabel(w) {
     const c = cost();
     if (S.busy) return S.run.length ? 'Moving…' : 'One moment…';
-    if (!m.env.wallet()) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
+    if (w && S.reading) return 'Reading backup…';
+    if (!w) return m.env.address() ? 'Sign to open Starfish' : 'Connect wallet';
     return c.n ? `Move ${show(c.total)} ETH to Starfish` : 'Move to Starfish';
   }
   // what deposits did not use, folded under the form: it is not a move that is waiting, and most often it is worth less than moving it costs
@@ -583,19 +634,20 @@ export function mountTornado(root, env) {
         el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
   }
   function form(w) {
-    const out = [], spent = S.notes.filter((x) => x.spent).length;
+    const out = [], spent = S.notes.filter((x) => x.spent === true).length;
     const file = el('input', { type: 'file', name: 'backup', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
     out.push(el('div', { class: 'sfm-tile' },
-      S.notes.length ? el('div', { class: 'sft-list' }, ...S.notes.map((x) => el('label', { class: 'sft-note', 'data-spent': !!x.spent },
-        el('input', { type: 'checkbox', checked: x.on, disabled: S.busy || !!x.spent, onchange: (e) => { x.on = e.target.checked; paint(); warm(); } }),
-        el('b', {}, `${show(x.den)} ETH`), el('small', {}, x.spent ? 'Already withdrawn' : `note …${x.text.slice(-6)}`)))) : null,
+      S.notes.length ? el('div', { class: 'sft-list' }, ...S.notes.map((x) => el('label', { class: 'sft-note', 'data-spent': x.spent !== false },
+        el('input', { type: 'checkbox', checked: x.on, disabled: S.busy || x.spent !== false, onchange: (e) => { x.on = e.target.checked; paint(); warm(); } }),
+        el('b', {}, `${show(x.den)} ETH`), el('small', {}, x.spent === null ? 'Checking…' : x.spent === 'unknown' ? 'Status unknown' : x.spent ? 'Already withdrawn' : `note …${x.text.slice(-6)}`)))) : null,
+      S.notes.some((x) => x.spent === 'unknown') ? el('button', { type: 'button', disabled: S.busy, onclick: () => checkNotes(S.notes.filter((x) => x.spent === 'unknown')) }, 'Retry unchecked notes') : null,
       el('label', { class: 'sft-in' }, S.notes.length ? 'Add another note' : 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste tornado-eth-…, one or several', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => typed(e.target) })),
       el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file,
       el('div', { class: 'sft-cost', 'aria-live': 'polite' }, ...costs()),
       picked().length > 1 ? el('div', { class: 'sft-spread' }, el('label', {}, el('input', { type: 'checkbox', name: 'spread', checked: S.spread, disabled: S.busy, onchange: (e) => { S.spread = e.target.checked; } }), 'Space them out, 10 to 40 minutes apart'),
         el('p', {}, 'Notes moved together are easy to link by their timing. To space them out, keep this page open until the last one leaves.')) : null,
       w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null));
-    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()));
+    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !moveReady()), onclick: (e) => start(e, !!w) }, goLabel(w)));
     out.push(el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.'));
     if (!w) return out;
     out.push(S.inbox

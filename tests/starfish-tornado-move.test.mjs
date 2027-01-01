@@ -10,11 +10,21 @@ const every = globalThis.setInterval;
 globalThis.setInterval = (f, ms) => { const t = every(f, ms); t.unref?.(); return t; };
 
 const E = 10n ** 18n, w64 = (x) => BigInt(x).toString(16).padStart(64, '0');
-const POOLS = [['0.1', 1], ['1', 2], ['10', 3]].map(([a, i]) => ({ denomination: BigInt(Math.round(Number(a) * 10)) * E / 10n, address: `0x${String(i).repeat(40)}` }));
+import { register } from 'node:module';
+// the page's modules import each other by site path ("/x.js?cb="); this maps those to dapp/
+register('data:text/javascript,' + encodeURIComponent(`const D = ${JSON.stringify(new URL('../dapp', import.meta.url).href)};
+export async function resolve(spec, ctx, next) {
+  if (spec.startsWith('/') && !spec.startsWith('//')) return next(D + spec.split('?')[0], ctx);
+  return next(spec, ctx);
+}`));
+
+const { makeFlow, formatEther } = await import('../dapp/fixed-pool-flow.js');
+const { FIXED_POOLS, parseNoteString } = await import('../dapp/fixed-pool-notes.js');
+const POOLS = FIXED_POOLS[1];
 const note = (amount, c) => `tornado-eth-${amount}-1-0x${c.repeat(124)}`;
 let T;   // this test's world
 const flow = {
-  spent: async (_p, h) => T.spent.has(h),
+  spent: async (_p, h) => T.checking ?? T.spent.has(h),
   warmPool: async ({ pool }) => { T.warmed.push(pool.address); },
   withdrawSponsored: async ({ noteText, recipient, confirm, onStep }) => {
     T.withdrawals.push({ noteText, recipient });
@@ -33,8 +43,8 @@ const stubs = {
   V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => T.sfFee, formatValue: (u, d) => String(+(Number(u) / 1e8).toFixed(d)), readV2Fee: async () => ({ assets: [{ asset: 1 }] }),
   relayQuote: async () => { if (T.relayDown) throw new Error('The relay is not answering right now.'); return { relay: '0x' + '66'.repeat(20), tip: 10n ** 14n }; },
   relaySubmit: async () => { throw Object.assign(new Error('The relay answered: busy. Press again in a minute.'), { definite: true, busy: true }); }, injectCss: () => {}, askYes: async (t) => { T.asked.push(t); return !!T.yes; },
-  parseNoteString: (t) => { const m = /^tornado-eth-([\d.]+)-(\d+)-0x([0-9a-f]{124})$/.exec(t); if (!m) throw new Error('bad'); return { chainId: Number(m[2]), amount: m[1], nullifierHash: m[3][0] }; },
-  FIXED_POOLS: { 1: POOLS }, makeFlow: () => flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
+  parseNoteString, FIXED_POOLS, formatEther,
+  makeFlow: (options) => T.realSpent ? { ...flow, spent: makeFlow(options).spent } : flow, newSession: () => ({}), describeNote: (x) => x, workerProver: () => { T.provers++; return { close() {} }; },
   MAX_FEE_PERCENT: 3n, readFallbackGasPrice: async () => ({ maxFeePerGas: 1n }), worstCaseFee: () => T.gas || 10n ** 14n,
   earnControl: () => document.createElement('div'), claimControl: () => document.createElement('div'), linkBox: async () => {},
   completeEthBox: async ({ address, maxFee, submit }) => { if (T.busy > 0) { T.busy--; await submit('0x', {}); } T.maxFee = maxFee; T.completed.push(address); T.box.set(address, { code: '0x60', bal: 0n }); },
@@ -61,6 +71,139 @@ const go = (root) => [...root.querySelectorAll('button.sfm-go')].at(-1);
 let n = 0;
 const check = async (name, f) => { await f(); n++; console.log(`ok - ${name}`); };
 
+const upload = (root, file) => {
+  const input = root.querySelector('input[name=backup]');
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  input.dispatchEvent(new window.Event('change'));
+};
+await check('backup import matches withdrawal denominations and accepts adjacent notes without rounding', async () => {
+  const good = ['0.01', '0.1', '1', '10', '100'].map((a) => note(a, 'a'));
+  assert.deepEqual(M.notesIn(good.join('')), good);
+  for (const t of good) assert.equal(formatEther(M.noteWei(t)), parseNoteString(t).amount);
+  for (const amount of ['1.0', '1..2', '1.00001', '01', '0.5', '0']) assert.throws(() => M.noteWei(note(amount, 'a')));
+  const t = good[2];
+  for (const bad of [t.slice(0, -1), t + 'f', t + 'z', t.replace('-1-0x', '-5-0x'), t.replace('eth', 'dai')]) {
+    assert.deepEqual(M.notesIn(bad), []);
+  }
+});
+await check('mixed JSON, paste and CSV count duplicates across sources and keep skipped entries out of totals', async () => {
+  world();
+  const { root, m } = mount();
+  const a = note('1', 'a'), b = note('10', 'b');
+  upload(root, { text: async () => JSON.stringify([a, note('1', 'A'), b, note('1.0', 'c'), a.slice(0, -3), b.replace('eth', 'dai')]) });
+  await until(() => /Move 11 ETH/.test(text(root)), 'mixed import');
+  assert.match(text(root), /Added: 2\. Duplicates: 1\. Unsupported or incomplete: 3/);
+  paste(root, note('1', 'A'));
+  assert.match(text(root), /Added: 0\. Duplicates: 1/);
+  paste(root, note('1..2', 'c'));
+  assert.match(text(root), /No supported note/);
+  upload(root, { text: async () => [a, b].join(',') });
+  await until(() => /Duplicates: 2/.test(text(root)), 'csv');
+  assert.equal(m.state.notes.length, 2);
+  assert.ok(!root.outerHTML.includes(a) && !JSON.stringify(localStorage).includes(a));
+  root.remove();
+});
+await check('read failures, oversized files, empty files and unsupported entries have distinct outcomes', async () => {
+  world();
+  const { root } = mount();
+  upload(root, { size: 5000001 });
+  assert.match(text(root), /too large/);
+  upload(root, { text: async () => { throw Error('private detail'); } });
+  await until(() => /Could not read/.test(text(root)), 'read error');
+  assert.doesNotMatch(text(root), /private detail/);
+  upload(root, { text: async () => '' });
+  await until(() => /No Tornado/.test(text(root)), 'empty');
+  upload(root, { text: async () => note('1.0', 'a') });
+  await until(() => /Unsupported or incomplete: 1/.test(text(root)), 'unsupported');
+  assert.equal(go(root).disabled, true);
+  root.remove();
+});
+await check('a pending backup blocks moving the old total and a second upload cannot replace it', async () => {
+  world();
+  const { root } = mount();
+  paste(root, note('1', 'a'));
+  await until(() => !go(root).disabled, 'first note');
+  let finish;
+  upload(root, { text: () => new Promise(resolve => { finish = resolve; }) });
+  assert.ok(go(root).disabled);
+  go(root).click();
+  upload(root, { text: async () => note('10', 'c') });
+  assert.match(text(root), /Wait for the current backup/);
+  finish(note('1', 'b'));
+  await until(() => /Move 2 ETH/.test(text(root)), 'updated total');
+  assert.equal(T.withdrawals.length, 0);
+  root.remove();
+});
+await check('real flow rejects missing and malformed spent replies, retries only unknown notes and waits for checks', async () => {
+  world({ realSpent: true });
+  const rpc = globalThis.__tacitV2.tornadoRpc;
+  let release;
+  const replies = [null, '0x', '0x0', '0x' + w64(2), new Error('offline'), '0x' + w64(1), new Promise(r => { release = r; })];
+  let calls = 0;
+  globalThis.__tacitV2.tornadoRpc = async (method, params) => {
+    if (method !== 'eth_call' || !POOLS.some(p => p.address === params[0].to)) return rpc(method, params);
+    calls++;
+    if (!replies.length) return '0x' + w64(0);
+    const result = replies.shift();
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  const { root, m } = mount();
+  try {
+    paste(root, [...'abcdef1'].map(c => note('1', c)).join(' '));
+    await until(() => calls === 7, 'reads');
+    assert.ok(go(root).disabled);
+    assert.ok([...root.querySelectorAll('.sft-note input')].every(i => i.disabled && !i.checked));
+    release('0x' + w64(0));
+    await until(() => !go(root).disabled, 'unspent');
+    assert.match(go(root).textContent, /Move 1 ETH/);
+    assert.equal(m.state.notes.filter(x => x.spent === 'unknown').length, 5);
+    assert.match(text(root), /Already withdrawn/);
+    [...root.querySelectorAll('button')].find(b => /Retry unchecked/.test(b.textContent)).click();
+    assert.ok(go(root).disabled);
+    await until(() => /Move 6 ETH/.test(text(root)), 'retry');
+    assert.equal(calls, 12);
+    assert.equal(T.withdrawals.length, 0);
+  } finally { globalThis.__tacitV2.tornadoRpc = rpc; root.remove(); }
+});
+for (const stage of ['ready', 'file', 'check']) {
+  await check(`an old sign-in click cannot move notes when the wallet opens before repaint (${stage})`, async () => {
+    world({ w: null });
+    const { root, m } = mount();
+    paste(root, note('1', 'a'));
+    await until(() => m.state.notes[0].spent === false, 'first note checked');
+    let finish;
+    if (stage === 'file') upload(root, { text: () => new Promise(resolve => { finish = resolve; }) });
+    if (stage === 'check') {
+      T.checking = new Promise(resolve => { finish = resolve; });
+      paste(root, note('1', 'b'));
+    }
+    const sign = go(root);
+    assert.equal(sign.textContent, 'Sign to open Starfish');
+    T.w = wallet;
+    sign.click();
+    assert.equal(m.state.busy, false);
+    assert.equal(T.connects || 0, 0);
+    assert.notEqual(go(root), sign);
+    if (stage !== 'ready') {
+      assert.ok(go(root).disabled);
+      // Exercise the action guard independently of the disabled attribute.
+      go(root).disabled = false;
+      go(root).click();
+      assert.equal(m.state.busy, false);
+      finish(stage === 'file' ? note('1', 'b') : false);
+    }
+    const count = stage === 'ready' ? 1 : 2;
+    await until(() => !go(root).disabled && go(root).textContent === `Move ${count} ETH to Starfish`, 'fresh move');
+    sign.click();
+    assert.equal(m.state.busy, false);
+    assert.equal(T.withdrawals.length, 0);
+    go(root).click();
+    await until(() => T.completed.length === count && !m.state.busy, 'explicit move');
+    assert.equal(T.withdrawals.length, count);
+    root.remove();
+  });
+}
 await check('signed out: a note is taken, its pool is warmed, and the button opens the wallet; the note is still there after signing in', async () => {
   world({ w: null });
   const { root, m } = mount();
@@ -91,7 +234,7 @@ await check('several notes pasted as one run of text move in one press, each to 
   root.remove();
 });
 await check('a note that was already withdrawn is marked and left out', async () => {
-  world({ spent: new Set(['a']) });
+  world({ spent: new Set([parseNoteString(note('1', 'a')).nullifierHash]) });
   const { root } = mount();
   paste(root, note('1', 'a') + ' ' + note('1', 'b'));
   await until(() => /Already withdrawn/.test(text(root)), 'the mark');
@@ -200,6 +343,7 @@ await check('the estimate counts what comes back: the canary of 2026-12-31 (0.1 
   await until(() => m.state.quote && m.state.gas, 'the prices');
   m.state.quote = { relay: '0x', tip: 83_326_031_335_830n }; m.state.gas = 141_303_968_664_170n;
   paste(root, note('0.1', 'a'));
+  await until(() => root.querySelector('.sft-sum'), 'checked estimate');
   const got = Number(/about ([\d.]+) ETH/.exec(root.querySelector('.sft-sum').textContent)[1]);
   assert.ok(Math.abs(got - 0.098669) < 0.0001, String(got));
   assert.match(root.querySelector('.sft-sum').textContent, /back to your box afterabout 0\.0002 ETH/);
@@ -228,6 +372,7 @@ await check('spaced out: offered for several notes, the second waits its turn an
     paste(root, note('1', 'a'));
     assert.equal(root.querySelector('input[name=spread]'), null);
     paste(root, note('1', 'b') + note('1', 'c'));
+    await until(() => root.querySelector('input[name=spread]'), 'checked notes');
     root.querySelector('input[name=spread]').click();
     await until(() => !go(root).disabled, 'ready');
     go(root).click();
