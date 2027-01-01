@@ -28,7 +28,7 @@ const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b786
 const USER2 = '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc';   // another published development account: it deploys the helper
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', small: '30', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', small: '0.03', wei: 5n * 10n ** 17n };
+const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', wei: 5n * 10n ** 17n };
 // TAC keeps a balance at solady's slot: keccak256(owner . bytes8(0) . 0x87a211a2)
 const tacSlot = (who) => cast('keccak', `0x${who.slice(2)}000000000000000087a211a2`);
 const setTac = (who, wei) => rpc('anvil_setStorageAt', [TAC, tacSlot(who), '0x' + BigInt(wei).toString(16).padStart(64, '0')]);
@@ -194,6 +194,8 @@ try {
   for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch (e) { if (i > 60) throw e; await pause(1000); } }
   born = await head();
   [liveFee, liveState] = await Promise.all(['fee', 'state'].map(async (p) => (await fetch(`https://api.tacit.finance/v2-beta/${p}`, { signal: AbortSignal.timeout(20_000) })).json()));
+  // small enough that today's fees, which go by the gas price, are more than a tenth of it
+  { const e = liveFee.assets.find((a) => a.asset === PAY.id); PAY.small = String(Number(((Number(e.depositFee) + Number(e.fee)) * 5 / 1e8).toPrecision(2))); }
   const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };
   relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
@@ -256,8 +258,9 @@ try {
   await page.click('#hop-fee summary');
   assert.match(await txt(page, '#hop-fee span'), /[\d.]+ to deposit, [\d.]+ to send, [\d.]+ to swap\./);
   assert.equal(await page.locator('#hop-high').isVisible(), false, 'no note where the fees are a small part');
-  // the figure received is the private swap's own minimum, and the slippage row (which does nothing for it) is gone
-  assert.ok((await txt(page, '#hop-line')).includes(`About ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private minimum');
+  // the figure received is what the private swap should bring, its least beside it, and the slippage row (which does nothing for it) is gone
+  assert.ok((await txt(page, '#hop-line')).includes(`About ${await txt(page, '#hx-swap #out')} ${OUT.sym}`), 'To shows the private figure');
+  assert.match(await txt(page, '#hop-line'), /At least [\d,.]+ as things stand/, 'and the least it is held to is said');
   assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
   // another token to receive keeps the address typed: dropped, the swap would pay the depositing wallet
   for (const sym of ['WBTC', OUT.sym]) {
@@ -269,7 +272,7 @@ try {
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', PAY.small);
   await until('fees over a tenth of it are called out', async () => /Fees are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-high')), 120_000, page);
-  { const num = (t) => Number(String(t).replace(/[^\d.]/g, '')), got = num(await txt(page, '#out')), worth = num(await txt(page, '#get-usd'));
+  { const num = (t) => Number(String(t).replace(/[^\d.]/g, '')), got = num(await txt(page, '#out')), worth = num((await txt(page, '#get-usd')).split('(')[0]);
     assert.ok(worth > 0 && Math.abs(worth - got) / got < 0.05, `the dollar figure under the output is the output's (${worth} for ${got} USDC)`); }
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
@@ -278,11 +281,12 @@ try {
   ok(`terms: ${await txt(page, '#hop-line')}`);
   await until('the figure', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 120_000, page);
   // set to go by itself, the line says the least it will send for (2% under), and goes back when unset
-  const about = Number((await txt(page, '#hop-line')).match(/About ([\d,.]+)/)[1].replace(/,/g, ''));
+  const about = Number((await txt(page, '#hop-line')).match(/About ([\d,.]+)/)[1].replace(/,/g, '')), held = Number((await txt(page, '#hop-line')).match(/At least ([\d,.]+)/)[1].replace(/,/g, ''));
+  assert.ok(held < about && held >= about * 0.95, `the least is a little under what it should bring: ${held} of ${about}`);
   await page.click('#hop-auto');
   await until('the least it goes by itself for', async () => /At least [\d,.]+ .*or it waits for you to confirm/.test(await txt(page, '#hop-line')), 30_000, page);
   const least = Number((await txt(page, '#hop-line')).match(/At least ([\d,.]+)/)[1].replace(/,/g, ''));
-  assert.ok(least < about && least >= about * 0.975, `2% under: ${least} of ${about}`);
+  assert.ok(least < held && least >= held * 0.975, `2% under: ${least} of ${held}`);
   await page.click('#hop-auto');
   await until('about again', async () => /About [\d,.]+/.test(await txt(page, '#hop-line')), 30_000, page);
   await until('the button offers the hop', async () => { const b = await txt(page, '#hx-swap #go'); if (/Connect/.test(b)) { await page.click('#hx-swap #go').catch(() => {}); await pause(3000); } return /^Swap privately/.test(b); }, 180_000, page);

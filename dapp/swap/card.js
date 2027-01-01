@@ -178,7 +178,7 @@ async function checkAmmRoute() {
   S.ammRoute = v;
   if (S.busy) return;
   fit('pay'); paint();
-  if (S.q && `${S.pay}>${S.get}:${kindOf(S.pay, S.get)}` !== was) requote(true);
+  if ((S.q || HOP.on) && `${S.pay}>${S.get}:${kindOf(S.pay, S.get)}` !== was) requote(true);
 }
 const listFiles = () => Promise.all([import('/swap/tokens.js?cb=73f33d2c'), import('/swap/uni-tokens.js?cb=866feaad'), import('/swap/extra-tokens.js?cb=733edd29')]);
 function loadList() {
@@ -242,9 +242,13 @@ const whoH = (a) => (a && S.toName && S.toName.addr === lc(a) ? esc(S.toName.nam
 const htmlVal = (html) => ({ html });
 const cell = (v) => (v && v.html != null ? v.html : esc(v));
 const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
+// A name typed is looked up over the private route, as a wallet's other reads are: the nodes that read this wallet's balance are not told where its money may go.
+// Each of the three readers is answered from nodes of its own (`voice`), and two have to agree.
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js')])
-  .then(([n, d]) => n.makeConfidentialNames({ call: n.makeMainnetCall(), secp: d.secp, keccak256: d.keccak_256 })).catch((e) => { namesP = null; throw e; }));
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=7506dcc8')]).then(([n, d, p]) => {
+  const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1 }));
+  return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
+}).catch((e) => { namesP = null; throw e; }));
 const tacitName = (t) => t.name || `tacit1…${String(t.pubHex).slice(-6)}`;
 const recipient = () => (S.to && !S.inP && !S.outP && lc(S.to) !== lc(W.account || '') ? S.to : null);
 const outTo = () => (kindOf(S.pay, S.get) === 'pout' ? S.to || (W.account ? lc(W.account) : null) : null);
@@ -585,6 +589,8 @@ function requote(now_ = false, quiet = false) {
   const my = ++S.seq;
   // (the aggregators still being asked about the last amount are let go: their answers are for nobody, and they count against a rate)
   quoteCut.abort(); quoteCut = new AbortController();
+  // (a private swap has its own price, paintHop: the public routes are not asked, so no node or aggregator is told this wallet, the address it pays and the amount together)
+  if (hopActive()) { S.q = null; paint(); if (now_) hopPrice(true); return; }
   const t = tokenOf(S.pay), wei = parseUnits(S.amt, t?.dec ?? 18);
   if (!wei) { S.q = null; paint(); return; }
   if (exiting()) {
@@ -649,7 +655,7 @@ async function quote(my, wei, held = null) {
     return done({ rows: [{ k: 'any', name: hop ? `${hop} → Precision pool` : 'Precision pool', note: '', out: q.tacOut, any: q, gas: GAS.any, best: true }] });
   }
   if (kind === 'out' || kind === 'in') {
-    const who = account || '0x0000000000000000000000000000000000000001', dest = recipient() || who, args = { ethCall, amountIn: wei, account: who, to: dest, slippageBps: S.slip, deadline: chainDeadline(1800), reuse: true };
+    const who = account || '0x0000000000000000000000000000000000000001', args = { ethCall, amountIn: wei, account: who, to: who, slippageBps: S.slip, deadline: chainDeadline(1800), reuse: true };
     if (kind === 'out') {
       const q = await within(R.quoteTacitToToken({ ...args, venues, tokenIn: S.pay, tokenOut: S.get }), 20e3, 'zQuoter did not answer in time. Try again.');
       if (!q) return done({ rows: [], why: `No pool trades WETH for ${get.sym} deeply enough. Sell ${pay.sym} for ETH, then swap it elsewhere.` });
@@ -662,7 +668,8 @@ async function quote(my, wei, held = null) {
     return done({ rows: [{ k: 'in', name: `${hop} → Tacit pool`, note: '', out: q.out, buy: q, gas: GAS.in, best: true }] });
   }
   if (kind === 'agg') {
-    const cut = quoteCut.signal, hide = laterOn(kind), who = hide ? PREVIEW : recipient() || account || PREVIEW, rows = [], sq = { tokenIn: S.pay, tokenOut: S.get, amountIn: wei, decIn: pay.dec, decOut: get.dec };
+    // (a quote names nobody but this wallet: another address to pay goes in at the press, which reads the route again, so the nodes are not told of it while it is typed)
+    const cut = quoteCut.signal, hide = laterOn(kind), who = hide || recipient() ? PREVIEW : account || PREVIEW, rows = [], sq = { tokenIn: S.pay, tokenOut: S.get, amountIn: wei, decIn: pay.dec, decOut: get.dec };
     const sols = hide ? [] : SV.SOLVERS.filter((v) => !(AVOID.get(v.id) > Date.now()));
     let left = 1 + sols.length, zerr = null;
     gasPrice();
@@ -1037,7 +1044,8 @@ function quotePaint() {
   const shape = laterOn(kind) && !isEth(S.pay) ? (viaToken() ? 'hop' : 'zap') : false;
   if (q && !q.busy && !q.err && !q.none && (q.lt || false) !== shape) { requote(true); return; }
   out.classList.toggle('busy', !!q?.busy); out.classList.remove('word');
-  if (r && !q.busy) { out.textContent = tidy(amtFmt(r.out, get.dec)); out.classList.remove('ph'); }
+  if (hopActive()) { }   // (the private swap's own figure: paintHop)
+  else if (r && !q.busy) { out.textContent = tidy(amtFmt(r.out, get.dec)); out.classList.remove('ph'); }
   else if (q?.busy && q.est != null) { out.textContent = tidy(amtFmt(q.est, get.dec)); out.classList.remove('ph'); }
   else if (!q?.busy) { out.textContent = '0'; out.classList.add('ph'); }
   fitSize(out);
@@ -1158,8 +1166,9 @@ function button(q, r, kind, gate) {
     if (!W.account) return ['Connect wallet', true];
     const bal = S.bal[lc(S.pay)], need = hopUnits() * 10n ** 10n + (isEth(S.pay) ? 2n * gasKeep() : 0n);
     if (bal != null && need > bal) return [`Not enough ${pay.sym}`, false];
-    if (!HOP.q || HOP.q.k !== `${S.pay}:${S.get}:${hopUnits()}`) return ['Reading the terms…', false];
-    if (HOP.q.err) return ['Try another amount or coin', false];
+    const hq = hopNow();
+    if (!hq) return ['Reading the terms…', false];
+    if (hq.err) return hq.again ? ['Try again', true] : ['Try another amount or coin', false];
     return [S.to ? `Swap privately → ${who(S.to)}` : 'Swap privately to your wallet', true, 'priv'];
   }
   if (S.toBad && !S.outP) return ['Check the address', false];
@@ -1691,48 +1700,77 @@ const laterFits = (kind) => !S.inP && !S.outP && laterPair(kind);
 const laterOn = (kind) => !hopActive() && LATER.on && laterFits(kind);
 // The private hop through Starfish (swap/hop.js): ETH, DAI or wstETH in from the wallet, out again from the private balance to the address typed, as the coin
 // picked. It is the page's "Swap privately", off until turned on here.
-const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, timer: 0 };
+const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, timer: 0, due: null, tries: 0 };
+const HOP_TRIES = 3;
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=361a6423').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=314c5479').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
-function hopPrice() {
-  const units = hopUnits(), k = `${S.pay}:${S.get}:${units}`;
-  if (!units || (HOP.asked === k && Date.now() - HOP.at < 60_000)) return;
-  if (HOP.asked !== k) HOP.q = null;   // (the same figures asked again keep the old answer on screen until the new one is in)
+const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
+// The answer for what the card holds now. A read that failed in passing counts as one still being made, until it has failed HOP_TRIES times.
+const hopNow = () => { const q = HOP.q?.k === hopKey() ? HOP.q : null; return q?.again && HOP.tries < HOP_TRIES ? null : q; };
+// Asked a moment after the last key, or at once (`now_`) when nothing is being typed.
+function hopPrice(now_ = false) {
+  const units = hopUnits(), k = hopKey();
+  if (!units) return;
+  if (HOP.asked === k && Date.now() - HOP.at < 60_000) { if (now_) HOP.due?.(); return; }
+  if (HOP.asked !== k) { HOP.q = null; HOP.tries = 0; }   // (the same figures asked again keep the old answer on screen until the new one is in)
   HOP.asked = k; HOP.at = Date.now();
   clearTimeout(HOP.timer);
-  HOP.timer = setTimeout(() => hopLoad().then((h) => h.quote(HOP_COINS[lc(S.pay)], units, hopOut(), { recent: true })).then((q) => ({ k, ...q }), (e) => ({ k, err: e?.message || String(e) })).then((q) => { if (HOP.asked === k) { HOP.q = q; paintQuote(); } }), 400);
+  const from = HOP_COINS[lc(S.pay)], out = hopOut(), passing = (e) => { throw Object.assign(e, { again: true }); };
+  const due = HOP.due = () => {
+    if (HOP.due !== due) return;
+    HOP.due = null; clearTimeout(HOP.timer);
+    // (a read that hangs is let go and asked again, as one that fails is)
+    const late = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('The terms did not arrive in time. Try again in a minute.'), { again: true })), 20_000));
+    Promise.race([hopLoad().catch(passing).then((h) => h.quote(from, units, out, { recent: true })), late])
+      .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: e?.message || String(e), again: !!e?.again })).then((q) => {
+        if (HOP.asked !== k) return;
+        if (!q.again) HOP.tries = 0;
+        else if (++HOP.tries < HOP_TRIES) HOP.timer = setTimeout(() => { if (HOP.asked === k && hopActive()) { HOP.at = 0; hopPrice(true); } }, 1500 * HOP.tries);
+        // (a figure read minutes ago is better than a word about a node: the press reads it all again before anything is sent)
+        if (q.again && HOP.q?.t && Date.now() - HOP.q.t < 300_000) return;
+        HOP.q = q; paintQuote();
+      });
+  };
+  if (now_) due(); else HOP.timer = setTimeout(due, 250);
 }
 // Starfish's own mark (the header's shape), not one coin's: the private way takes ETH, TAC, wstETH and DAI.
 const STARFISH_MARK = '<svg class="tk sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0e10"/><path transform="translate(12 12.2) scale(.72) translate(-12 -12)" fill="#fff" d="M9.9 9.7 Q12 -3 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></svg>';
 function paintHop() {
   const el = $('#hop'), able = hopAble();
-  el.hidden = !able;
+  // (the switch left on over a pair it cannot carry: said where the switch was, so a swap meant to be private never turns public without a word)
+  const shut = HOP.on && !able && !LATER.on && !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get;
+  el.hidden = !able && !shut;
   ROOT.classList.toggle('hopping', hopActive());
   hopIdle();
+  if (shut && el.dataset.k !== 'shut') {
+    el.dataset.k = 'shut'; el.classList.remove('on');
+    el.innerHTML = '<p class="hop-shut" role="status"><b>This pair swaps in public.</b> To swap privately, pay with ETH, DAI, wstETH or TAC and receive a different token, not ETH.</p>';
+  }
   if (!able) return;
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
-  const q = on && HOP.q?.k === `${S.pay}:${S.get}:${hopUnits()}` ? HOP.q : null, f = (u) => tidy(amtFmt(u * 10n ** 10n, 18));
+  const q = on ? hopNow() : null, fig = (u) => esc(HOP.mod.amount(u, tokenOf(S.get).dec));
   if (on) {
     // the last figure for this pair stays, dimmed, while another amount is priced
     const pair = `${S.pay}:${S.get}`, out = $('#out');
-    if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.floor, tokenOf(S.get).dec) };
+    if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.about, tokenOf(S.get).dec) };
     const at = q?.err || !hopUnits() || HOP.last?.pair !== pair ? '' : HOP.last.at;
     out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.toggle('busy', !q && !!at); out.classList.remove('word');
     // (and its worth is the worth of what this way delivers, not of the public quote beneath it)
     const worth = at ? usdOf(S.get, parseUnits(String(at).replace(/,/g, ''), tokenOf(S.get).dec)) : null;
-    $('#get-usd').textContent = worth != null ? `≈ ${usd(worth)}` : '';
+    const paid = q && worth != null ? usdOf(S.pay, hopUnits() * 10n ** 10n) : null, gap = paid ? worth / paid - 1 : null;
+    $('#get-usd').innerHTML = worth != null ? `≈ ${usd(worth)}${gap != null && Math.abs(gap) >= 0.0005 ? ` <span class="${gap <= BAD ? 'warn' : 'mute'}" title="Against all you put in, fees included">(${gap > 0 ? '+' : '−'}${Math.abs(gap * 100).toFixed(Math.abs(gap) >= 0.1 ? 0 : 2)}%)</span>` : ''}` : '';
     fitSize(out);
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
     : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
       // (the send pays the fee of that day, so the figure is not a promise: by itself it goes down to 2% under it, by a press it is asked again)
-      : `${HOP.auto ? `At least <b>${esc(HOP.mod.amount(q.floor * 98n / 100n, tokenOf(S.get).dec))} ${esc(get)}</b>, or it waits for you to confirm.`
-        : `About <b>${esc(HOP.mod.amount(q.floor, tokenOf(S.get).dec))} ${esc(get)}</b> at current fees. Fees can change while you wait: you confirm the final minimum before it’s sent.`} ${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
+      : `About <b>${fig(q.about)} ${esc(get)}</b> at current fees. ${HOP.auto ? `At least <b>${fig(q.floor * 98n / 100n)} ${esc(get)}</b>, or it waits for you to confirm.`
+        : `At least <b>${fig(q.floor)}</b> as things stand: both can change while you wait, and you confirm the final minimum before it’s sent.`} ${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
   const k = `${on}:${pay}:${get}`;
   if (el.dataset.k !== k) {
     el.dataset.k = k;
@@ -1781,7 +1819,8 @@ function hopWarm() {
   hopLoad().then((h) => h.warm(from)).catch(() => {});
 }
 function hopSetOn(on) {
-  HOP.on = on; HOP.asked = '';
+  HOP.on = on;
+  if (HOP.q?.err) { HOP.asked = ''; HOP.tries = 0; }   // (a figure read within the minute is shown again; a refusal is asked again)
   if (on) S.toOpen = true;   // where it goes is what the private hop is for: the address box is shown
   if (on && LATER.on) { LATER.on = false; LATER.auto = false; }
   changed(); paint();
@@ -1795,7 +1834,7 @@ function hopTick(sign = false) {
 async function hopGo() {
   const units = hopUnits(), q = HOP.q;
   if (S.toBusy || S.toBad) return;
-  if (!units || !q || q.err || q.k !== `${S.pay}:${S.get}:${units}`) { HOP.asked = ''; paint(); return; }
+  if (!units || !q || q.err || q.k !== hopKey()) { HOP.asked = ''; HOP.tries = 0; paint(); return; }
   const pay = S.pay, to = recipient() || W.account, out = hopOut();
   S.busy = true; paintQuote();
   try {
@@ -3210,7 +3249,7 @@ function applyParams(p) {
   const find = (v) => { if (!v) return null; const x = linkName(v); return x === 'teth' ? 'teth' : (listed().find((t) => nameIs(t, x) || t.addr === x)?.addr) || null; };
   // `private=swap` opens the card with "Swap privately" on. It asks for no private balance, so the sides are read as for any link.
   const hopAsk = p.get('private') === 'swap', pv = hopAsk ? null : p.get('private'), f = find(p.get('from')), t = find(p.get('to'));
-  if (hopAsk) { HOP.on = true; HOP.asked = ''; S.toOpen = true; }
+  if (hopAsk) { HOP.on = true; S.toOpen = true; }   // (read twice for one link: a price already being asked for it stands)
   const fa = p.get('from-at'), ta = p.get('to-at');
   const AT = ['pay', 'btc', ...(onChain() ? ['chain'] : [])];
   if (moving() && (AT.includes(fa) || AT.includes(ta))) {
@@ -3241,8 +3280,7 @@ function applyParams(p) {
   const a = p.get('amt');
   if (noLane) { S.note = noLane; return; }
   if (p.get('to') && !t) { S.note = { h: 'That token is not in the list, so the card opened on its default pair. Paste its address in the Get picker to add it.', cls: '' }; return; }
-  // (never let a link that asked for a private swap pass quietly as a public one)
-  if (hopAsk && !hopAble()) S.note = { h: 'This pair swaps in public. To swap privately, pay with ETH, DAI, wstETH or TAC and receive a different token, not ETH.', cls: '' };
+  // (a link that asked for a private swap of a pair that has none says so where the switch would be: paintHop)
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }
 let ASKED = null;
@@ -3498,7 +3536,7 @@ function wire() {
       return;
     }
     if (!kindOf(S.get, S.pay)) return;
-    const r = picked(), out = r && !S.q?.busy ? tidy(plain(r.out, tokenOf(S.get).dec)) : '', [p, g] = [S.pay, S.get], keep = sameMoney(p, g) && tokenOf(p)?.dec === tokenOf(g)?.dec;
+    const r = picked(), hq = hopActive() ? hopNow() : null, out = hq && !hq.err ? tidy(plain(hq.about, tokenOf(S.get).dec)) : r && !S.q?.busy ? tidy(plain(r.out, tokenOf(S.get).dec)) : '', [p, g] = [S.pay, S.get], keep = sameMoney(p, g) && tokenOf(p)?.dec === tokenOf(g)?.dec;
     [S.pay, S.get] = [g, p]; S.note = '';
     // while a price is being read the last estimate carries over; with none at all the typed figure is not read in the other coin
     const est = !out && S.q?.est ? tidy(plain(S.q.est, tokenOf(g).dec)) : '';

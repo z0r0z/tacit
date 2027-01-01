@@ -210,14 +210,18 @@ export function feedOf({ sales = [], list = [], offers = [], vaults = [], head =
 // One transaction in a vault (the API's record, worker/src/shop-vault-activity.js) in words: [{ text, tac? }], the TAC a trade was for apart from what was traded.
 export const VAULT_SAY = { habit: ['vHABIT', 'nuns'], zombi: ['vZOMBI', 'zombis'], milady: ['vMIL', 'Miladys'], aeon: ['vAEON', 'AEONs'], zorgz: ['vzzz', 'zOrgz'] };      // (held to vault-core.js VAULTS by its test)
 export function vaultSaid(r, kind, amount, nameOf = (id) => `#${id}`) {
-  const [symbol, many] = VAULT_SAY[kind], of = (ids) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} ${many}`), pair = (x) => `${amount(x[0])} ${symbol} and ${amount(x[1])} TAC`, out = [];
+  const [symbol, many] = VAULT_SAY[kind], of = (ids) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} ${many}`), pair = (x) => `${amount(x[0])} ${symbol} + ${amount(x[1])} TAC`, out = [];
+  const pool = r.add || r.rem;      // (a trade made on the way into the pool or out of it is part of that, not a purchase of its own)
+  // an NFT sold to the vault or bought from it in one transaction is said as that: the token in between is how it was done. (One for which more or less than about its token changed hands says both.)
+  const whole = (ids, x) => ids && x && !pool && 4n * BigInt(x[0]) >= BigInt(ids.length) * 10n ** 18n && BigInt(x[0]) <= 2n * BigInt(ids.length) * 10n ** 18n;
+  if (!r.out && !r.buy && whole(r.in, r.sell)) return [{ text: `${of(r.in)} sold`, tac: r.sell[1] }];
+  if (!r.in && !r.sell && whole(r.out, r.buy)) return [{ text: `${of(r.out)} bought`, tac: r.buy[1] }];
   if (r.in) out.push({ text: `${of(r.in)} put in` });
   if (r.out) out.push({ text: `${of(r.out)} taken out` });
-  const pool = r.add || r.rem;      // (a trade made on the way into the pool or out of it is part of that, not a purchase of its own)
   if (r.buy && !pool) out.push({ text: `${amount(r.buy[0])} ${symbol} bought`, tac: r.buy[1] });
   if (r.sell && !pool) out.push({ text: `${amount(r.sell[0])} ${symbol} sold`, tac: r.sell[1] });
-  if (r.add) out.push({ text: `${pair(r.add)} added to the pool` });
-  if (r.rem) out.push({ text: `${pair(r.rem)} taken from the pool` });
+  if (r.add) out.push({ text: `${pair(r.add)} to the pool` });
+  if (r.rem) out.push({ text: `${pair(r.rem)} from the pool` });
   return out;
 }
 // what the sales in a window came to, one currency at a time: { n, volume, lo, hi, median } or null

@@ -6,6 +6,6 @@ let screen = null;
 self.onmessage = ({ data }) => {
   if (data.keys) { screen = makeSpScreen(data.keys); return; }
   const hits = [];
-  data.entries.forEach((e, i) => { try { if (screen(e)) hits.push(i); } catch { /* an entry that cannot be read is not a payment */ } });
+  (data.entries || []).forEach((e, i) => { try { if (screen(e)) hits.push(i); } catch { /* an entry that cannot be read is not a payment */ } });
   self.postMessage({ id: data.id, hits });
 };

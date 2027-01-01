@@ -124,6 +124,8 @@ export function makeHops(env) {
     return value;
   };
   const fresh = (_key, read) => read();
+  // A read that failed in passing, as opposed to an answer of no: `again` tells the page to ask once more before it says a word of it.
+  const passing = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { again: true });
   const feeRead = (h) => () => h.v2.readV2Fee();
   const termsOf = (h, from) => (desk ? desk.terms(from) : h.swap.swapQuoteAny(from)), termsRead = (h, from) => () => termsOf(h, from);
   // Loads the wallet's code, and (with a coin) reads its terms, before they are needed. Nothing is signed or sent.
@@ -137,10 +139,10 @@ export function makeHops(env) {
   // What a hop of `units` of the coin `from` would pay out as `out`, and what it costs on the way. Asked before anything is sent: a coin that cannot
   // be priced, or a relay that is not taking swaps, is found here and not after the deposit.
   async function quote(from, units, out, { recent = false } = {}) {
-    const h = await load(), ask = recent ? soon : fresh;
-    const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from))]);
+    const h = await load().catch((e) => { throw passing(e); }), ask = recent ? soon : fresh;
+    const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from)).catch((e) => { throw passing(e); })]);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
-    if (!entry) { held.delete('fee'); throw new Error('The Starfish fees could not be read just now. Try again in a minute.'); }
+    if (!entry) { held.delete('fee'); throw passing(new Error('The Starfish fees could not be read just now. Try again in a minute.')); }
     // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
     const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
     if (!desk && terms.helper !== lc(h.v2.V2_CONTRACTS.liveRoute)) throw new Error('The relay names another swap contract than this page does. Reload the page.');
@@ -148,11 +150,18 @@ export function makeHops(env) {
     if (h.wm.feeCap && terms.bounty / UNIT > h.wm.feeCap(from, lands - sendFee)) throw new Error(`That is too little: running the swap costs ${fig(terms.bounty / UNIT)} ${SYM[from]} right now, more than the wallet pays on this amount.`);
     const spend = (lands - sendFee) * UNIT - terms.bounty;
     if (spend <= 0n) throw new Error(`That is too little: the fees come to ${fig(units - lands + sendFee + terms.bounty / UNIT)} ${SYM[from]} right now.`);
-    const got = desk ? await desk.price(from, spend) : await h.wm.anyOutCheck(from, out.token, spend);
+    const price = () => (desk ? desk.price(from, spend) : h.wm.anyOutCheck(from, out.token, spend));
+    let got = await price();
+    // (the pools' quotes come back empty when the nodes do not answer, too: read once more, and a coin is called one without a price only while a node is answering)
+    if (got.floor <= 0n && !desk) {
+      got = await price();
+      if (got.floor <= 0n && h.rpc && !(await h.rpc('eth_blockNumber', []).then(() => true, () => false))) throw passing(new Error('The price could not be read just now. Try again in a minute.'));
+    }
     if (got.floor <= 0n) throw new Error(`There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.`);
     if (got.thin) throw new Error(`The ${out.symbol} pools are too thin for this much. Try less.`);
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
-    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, quoted: got.quoted };
+    // `about`: what it should bring at the price of now, with the same room kept; `floor`: the least the swap is held to
+    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.

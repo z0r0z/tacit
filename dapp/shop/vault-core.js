@@ -119,6 +119,9 @@ export async function readVaults(many, kinds = Object.keys(VAULTS)) {
   }));
 }
 
+// The API's last reading of the vaults (worker/src/shop-vault-state.js) as something to ask instead of the chain: the contracts' own answers, call by call, and null for one it does not have.
+export const answersOf = (reads) => async (calls) => calls.map((c) => reads[`${c.to}:${c.data}`.toLowerCase()] ?? null);
+
 // What taking one out costs and putting one in sells for through the pool, both in TAC with every fee in. Null where the vault or pool cannot do it, or where so
 // much of the worth is lost to the fee and the price that it is no price to quote.
 const NOBODY = { address: ETH, shares: 0n, tac: 10n ** 30n, eth: 0n, lp: 0n, allow: {}, nfts: {} };
@@ -413,6 +416,8 @@ export function text(v, dp = null) {
   const places = dp ?? (whole >= 100n ? 2 : whole >= 1n ? 4 : Math.min(18, f.length - f.replace(/^0+/, '').length + 4)), frac = f.slice(0, places).replace(/0+$/, '');
   return `${n < 0n ? '-' : ''}${whole.toString().replace(/\B(?=(\d{3})+$)/g, ',')}${frac ? `.${frac}` : ''}`;
 }
+// a price as the whole shop says it: to the nearest, with fewer decimals the larger it is
+export const sayPrice = (v) => { const dp = v >= 100n * E18 ? 0 : v >= 10n * E18 ? 1 : 2; return text(v + 5n * 10n ** BigInt(17 - dp), dp); };
 export const percent = (x) => `${x >= 0.1 ? Math.round(x * 100) : (x * 100).toFixed(1).replace(/\.0$/, '')}%`;
 // what a refused call says, by the contracts' own names for it
 const SAID = { '0x7dd37f70': 'The price moved past what you allowed.', '0xbb2875c3': 'The price moved past what you allowed.', '0x203d82d8': 'It waited too long. Try again.', '0xbb55fd27': 'The price moved past what you allowed.', '0x37c8a83c': 'That is more than the pool can fill.', '0x1f2a2005': 'That amount is too small.' };

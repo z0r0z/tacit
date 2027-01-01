@@ -59,6 +59,70 @@ test('every press that clears the approval it made clears the reset too', () => 
   assert.ok((card.match(/approved = ''; zeroed = '';/g) || []).length >= 3, 'go, the wallet into a private balance, and the swap to ETH from a Pay balance');
 });
 
+// ── who is told what while a swap is only being looked at ──
+const ME = '0x' + '11'.repeat(20), PAID = '0x' + '22'.repeat(20);
+function requoting({ hop }) {
+  const S = { seq: 0, amt: '1', pay: 'eth', get: 'usdc', q: { rows: [{ k: 'agg', out: 1n }], wei: 1n } }, did = { quotes: 0, paints: 0 }, cut = new AbortController();
+  const names = { S, qTimer: 0, quoteCut: cut, clearTimeout: () => {}, setTimeout: (f) => { f(); return 1; }, moveOf: () => null, exiting: () => false, hopActive: () => hop, hopDefault: () => false, syncMove: () => null, hopPrice: () => { did.private = (did.private || 0) + 1; }, tokenOf: () => ({ dec: 18 }), parseUnits: () => 10n ** 18n,
+    paint: () => { did.paints++; }, paintQuote: () => {}, quote: async () => { did.quotes++; }, picked: () => null, now: () => 0, errWords: String, H: {} };
+  new Function(...Object.keys(names), `${fn('requote')}; requote(true);`)(...Object.values(names));
+  return { S, did, cut };
+}
+test('with "Swap privately" on, no public route is asked, the ones in flight are let go, and the public price is dropped', () => {
+  const on = requoting({ hop: true });
+  assert.deepStrictEqual([on.did.quotes, on.did.private, on.did.paints, on.S.q, on.cut.signal.aborted], [0, 1, 1, null, true]);
+  const off = requoting({ hop: false });
+  assert.deepStrictEqual([off.did.quotes, off.cut.signal.aborted], [1, true], 'switched off, the public routes are asked again');
+});
+test('a public quote is not asked with the address to be paid in it: that goes in at the press', async () => {
+  const asked = [], spy = (name) => async (a) => { asked.push([name, a]); return null; };
+  for (const kind of ['agg', 'out', 'in']) {
+    const names = { S: { seq: 1, pay: 'p', get: 'g', slip: 50 }, W: { account: ME }, kindOf: () => kind, tokenOf: () => ({ dec: 18, sym: 'X' }), laterOn: () => false, isEth: () => false, recipient: () => PAID, now: () => 0, paint: () => {}, paintQuote: () => {},
+      aheadSoon: () => {}, modsSoon: () => {}, quoteCut: new AbortController(), PREVIEW: '0x' + '0'.repeat(39) + '1', SV: { SOLVERS: [] }, AVOID: new Map(), gasPrice: () => 1n, netOf: () => 0n, within: (p) => p, chainDeadline: () => 1, ethCall: null, venues: null, GAS: {},
+      A: { bestRoute: spy('bestRoute') }, R: { quoteTacitToToken: spy('quoteTacitToToken'), quoteTokenToTacit: spy('quoteTokenToTacit') } };
+    await new Function(...Object.keys(names), `${fn('quote')}; return quote(1, 10n ** 18n);`)(...Object.values(names));
+  }
+  assert.deepStrictEqual(asked.map(([name]) => name), ['bestRoute', 'quoteTacitToToken', 'quoteTokenToTacit']);
+  for (const [name, a] of asked) { assert.ok(!Object.values(a).includes(PAID), `${name} is not told who is paid`); assert.ok(a.to, name); }
+  assert.match(fn('prepare'), /A\.bestRoute\(\{ ethCall, to: dest/, 'the press reads the route again with the address in');
+});
+
+// ── the private swap's figure: asked once, again when a read fails in passing, and never dropped ──
+function pricing(answers) {
+  const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
+  const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
+  const names = { S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+    hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
+    setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
+  const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
+  const settle = async () => { for (let i = 0; i < 12; i++) await null; };
+  return { ...it, asked, painted, clock, settle, run: async (ms) => { clock.at += ms; const due = clock.timers.filter((t) => t.at <= clock.at); clock.timers = clock.timers.filter((t) => t.at > clock.at); for (const t of due) t.f(); await settle(); } };
+}
+const figure = (about) => async () => ({ about, floor: about - 1n }), broke = async () => { throw Object.assign(new Error('The Starfish fees could not be read just now.'), { again: true }); };
+test('a private figure is asked a moment after typing, at once otherwise, and painted again and again costs nothing more', async () => {
+  const t = pricing([figure(100n), figure(200n)]);
+  t.hopPrice(); t.hopPrice(); assert.strictEqual(t.asked.length, 0, 'still typing');
+  await t.run(250); t.hopPrice(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [1, 100n]);
+  t.clock.units = 6n; t.hopPrice(); assert.strictEqual(t.hopNow(), null, 'another amount has no figure yet');
+  t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [2, 200n], 'a pick does not wait');
+  await t.run(250); assert.strictEqual(t.asked.length, 2, 'and the wait it replaced asks nothing');
+});
+test('a read that fails in passing is made again twice before a word is said of it, and then can be pressed again', async () => {
+  const t = pricing([broke, broke, broke, figure(7n)]);
+  t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()], [1, null], 'the card still says it is reading');
+  await t.run(1500); await t.run(3000); assert.strictEqual(t.asked.length, 3);
+  assert.ok(t.hopNow()?.again && /could not be read/.test(t.hopNow().err));
+  Object.assign(t.HOP, { asked: '', tries: 0 }); t.hopPrice(true); await t.settle(); assert.strictEqual(t.hopNow()?.about, 7n);
+});
+test('a figure on screen outlives a refresh that fails, and an answer of no replaces it', async () => {
+  const no = async () => { throw new Error('The USDC pools are too thin for this much. Try less.'); };
+  const t = pricing([figure(9n), broke, broke, broke, no]);
+  t.hopPrice(true); await t.settle();
+  await t.run(61_000); t.hopPrice(true); await t.settle(); await t.run(1500); await t.run(3000);
+  assert.deepStrictEqual([t.asked.length, t.hopNow()?.about], [4, 9n], 'kept, as the press reads it all again');
+  await t.run(61_000); t.hopPrice(true); await t.settle(); assert.ok(/too thin/.test(t.hopNow().err) && !t.hopNow().again);
+});
+
 // ── a press is built and sent with the slippage that stood when it was pressed ──
 test('go() keeps the slippage with the press and the swap is built with that, not the card\'s slippage after the awaits', () => {
   const go = fn('go'), prepare = fn('prepare');

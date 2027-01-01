@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=b922e5e0';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=7c532643';
+import { mountMarket } from '/shop/market.js?cb=8e9f3b5a';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=63ef79e1';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=6b83a852';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -51,7 +51,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
   };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
-  const MK = mountMarket({ state: C, esc, prices, usdText, tac: TAC, sells: (c) => sellsHere(c), nameOf: (c, id) => { wantArt(c, id); return cardName(c, id); }, onData: () => renderSoon() });
+  const MK = mountMarket({ state: C, esc, prices, usdText, tac: TAC, sells: (c) => sellsHere(c), nameOf: (c, id) => { wantArt(c, id); return cardName(c, id); }, sayVault: (v) => VC.sayPrice(v), onData: () => renderSoon() });
 
   // ── the tabs ──
   const tabs = $('#tabs'), addresses = $('#tab-addresses'), cardsEl = $('#cards'), mineEl = $('#mine');
@@ -740,7 +740,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   const isTransmuted = (collection, id) => kindOf(collection, id) === 'zorgz' && C.hybrid[String(BigInt(id))] === true;
   const transmutedBadge = (collection, id) => (isTransmuted(collection, id) ? '<small class="transmuted" title="Already used to make a Zorgified Zombi: it can never transmute again">Transmuted</small>' : '');
-  const transmutedLine = (collection, id) => (isTransmuted(collection, id) ? '<p class="cm-meta cm-transmuted">Already transmuted into a Zorgified Zombi — it can never be used for one again.</p>' : '');
+  const transmutedLine = (collection, id) => (isTransmuted(collection, id) ? '<p class="cm-meta cm-transmuted">Already transmuted into a Zorgified Zombi, so it can’t be used for one again.</p>' : '');
 
   // ── art: each card's own tokenURI, read once and kept ──
   // `first`: wanted now (a card's page, the viewer), ahead of the tiles waiting. `lite`: the picture alone will do (a tile): a zOrg's is drawn here from its number, so a
@@ -862,10 +862,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function watchArt() {
     artWatching = false;
     const want = (el) => { const k = el.dataset.art, i = k.lastIndexOf(':'); wantArt(k.slice(0, i), BigInt(k.slice(i + 1)), { lite: !el.closest('#cmodal, .gv') }); };
-    const waiting = [...document.querySelectorAll('div.art.wait[data-art]')].filter((el) => !el.closest('.kcthumb'));
+    const waiting = [...document.querySelectorAll('div.art.wait[data-art]')];
     if (!('IntersectionObserver' in window)) return waiting.forEach(want);
     artSeen?.disconnect();
-    artSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { artSeen.unobserve(e.target); want(e.target); } }, { rootMargin: '500px 200px' });
+    // (a list that scrolls by itself hides the pictures past its own edge, however near the screen they are: the next few are read with each one seen, where the browser cannot be told how far to look)
+    const next = (el) => { let li = el.closest('.vt-cards > li'); for (let i = 0; li && i < 9; i++) { li = li.nextElementSibling; const a = li?.querySelector('div.art.wait[data-art]'); if (a) { artSeen.unobserve(a); want(a); } } };
+    artSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { artSeen.unobserve(e.target); want(e.target); next(e.target); } }, { rootMargin: '500px 200px' });
     for (const el of waiting) artSeen.observe(el);
   }
   const artTag = (collection, id) => {
@@ -885,9 +887,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     draw();
     if (had.size) for (const n of el.querySelectorAll('.art[data-art]')) { const i = had.get(n.dataset.art); if (i && i !== n) { n.replaceWith(i); had.delete(n.dataset.art); } }
   }
-  // a fixed, known-good card from each collection the page draws itself, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned
-  // from the shelf (which may have none of a kind for sale right now) and never fetched
-  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 69n] };
+  // The three the page opens on: a known-good one of each (Zombi #1, zOrg #69, Zorgified #1410) exactly as its contract draws it, written into the page, so a collection's face is there with its name:
+  // never scanned from the shelf (which may have none of a kind for sale right now) and never fetched
+  const face = (svg) => `<span class="kcthumb"><img class="art" src="data:image/svg+xml,${encodeURIComponent(svg)}" alt=""></span>`;
+  const CHIP_CARD = {
+    zombi: face('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" shape-rendering="crispEdges"><rect width="480" height="480" fill="#000"/><defs><pattern id="g" x="64" y="64" width="22" height="22" patternUnits="userSpaceOnUse"><path d="M22 0H0V22" fill="none" stroke="#b8860b" stroke-opacity=".45" stroke-width="2"/></pattern></defs><rect width="480" height="480" fill="url(#g)"/><g transform="translate(64 64) scale(22)"><path fill="#b8860b" d="M4 12h1v1h-1zM4 13h1v1h-1zM4 14h1v1h-1zM4 15h1v1h-1z"/><path fill="#fff" d="M2 0h1v1h-1zM13 0h1v1h-1zM2 1h2v1h-2zM12 1h2v1h-2zM3 2h2v1h-2zM11 2h2v1h-2zM3 3h3v1h-3zM10 3h3v1h-3zM3 4h10v1h-10zM2 5h12v1h-12zM2 6h12v1h-12zM0 7h1v1h-1zM2 7h12v1h-12zM15 7h1v1h-1zM0 8h16v1h-16zM2 9h12v1h-12zM2 10h12v1h-12zM2 11h12v1h-12zM3 12h3v1h-3zM10 12h3v1h-3zM2 13h2v1h-2zM12 13h2v1h-2zM2 14h1v1h-1zM13 14h1v1h-1z"/><path fill="#000" d="M3 6h3v1h-3zM10 6h3v1h-3zM3 7h3v1h-3zM10 7h3v1h-3zM3 8h3v1h-3zM10 8h3v1h-3zM3 10h1v1h-1zM12 10h1v1h-1zM4 11h8v1h-8z"/><path fill="#ffc93c" d="M4 7h1v1h-1zM11 7h1v1h-1z"/><path fill="#b8860b" d="M2 5h12v1h-12zM1 6h1v1h-1zM1 7h1v1h-1z"/></g><path fill="none" stroke="#ffc93c" stroke-width="3" stroke-linejoin="round" shape-rendering="auto" d="M149.3 21H330.7L459 149.3V330.7L330.7 459H149.3L21 330.7V149.3Z"/></svg>'),
+    zorgz: face('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" shape-rendering="crispEdges" style="image-rendering:pixelated"><defs><linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0a0a0a"/><stop offset="100%" stop-color="#111111"/></linearGradient></defs><rect width="64" height="64" fill="url(#bg)"/><rect x="10" y="52" width="4" height="8" fill="#ff6060"/><rect x="10" y="60" width="4" height="4" fill="#ff6060" opacity="0.5"/><rect x="24" y="52" width="6" height="10" fill="#ff6060"/><rect x="26" y="62" width="4" height="2" fill="#ff6060" opacity="0.3"/><rect x="46" y="52" width="4" height="12" fill="#ff6060"/><rect x="8" y="8" width="4" height="8" fill="#ffff00"/><rect x="4" y="4" width="4" height="8" fill="#ffff00"/><rect x="0" y="0" width="4" height="6" fill="#ffff00"/><rect x="52" y="8" width="4" height="8" fill="#ffff00"/><rect x="56" y="4" width="4" height="8" fill="#ffff00"/><rect x="60" y="0" width="4" height="6" fill="#ffff00"/><rect x="16" y="8" width="4" height="4" fill="#ff6060"/><rect x="20" y="12" width="4" height="4" fill="#ff6060"/><rect x="40" y="12" width="4" height="4" fill="#ff6060"/><rect x="44" y="8" width="4" height="4" fill="#ff6060"/><rect x="16" y="16" width="32" height="4" fill="#ff6060"/><rect x="12" y="20" width="8" height="4" fill="#ff6060"/><rect x="24" y="20" width="16" height="4" fill="#ff6060"/><rect x="44" y="20" width="8" height="4" fill="#ff6060"/><rect x="8" y="24" width="48" height="4" fill="#ff6060"/><rect x="8" y="28" width="48" height="4" fill="#ff6060"/><rect x="8" y="32" width="48" height="4" fill="#ff6060"/><rect x="12" y="36" width="40" height="4" fill="#ff6060"/><rect x="16" y="40" width="32" height="4" fill="#ff6060"/><rect x="14" y="26" width="10" height="8" fill="#fff"/><rect x="40" y="26" width="10" height="8" fill="#fff"/><rect x="16" y="28" width="6" height="4" fill="#ffff00"/><rect x="42" y="28" width="6" height="4" fill="#ffff00"/><rect x="22" y="44" width="20" height="4" fill="#0a0a0a"/><rect x="20" y="42" width="4" height="4" fill="#0a0a0a"/><rect x="40" y="42" width="4" height="4" fill="#0a0a0a"/><rect x="20" y="44" width="8" height="4" fill="#ff6060"/><rect x="36" y="44" width="8" height="4" fill="#ff6060"/><rect x="12" y="48" width="8" height="4" fill="#ff6060"/><rect x="28" y="48" width="8" height="4" fill="#ff6060"/><rect x="44" y="48" width="8" height="4" fill="#ff6060"/><rect x="8" y="52" width="8" height="4" fill="#ff6060"/><rect x="48" y="52" width="8" height="4" fill="#ff6060"/><rect x="30" y="54" width="4" height="8" fill="#ffff00"/><rect x="26" y="58" width="12" height="2" fill="#ffff00"/></svg>'),
+    zorgified: face('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" shape-rendering="crispEdges"><defs><filter id="z1410" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="-2.392 -4.696 -.912 0 8 -2.392 -4.696 -.912 0 8 -2.392 -4.696 -.912 0 8 0 0 0 1 0"/><feComponentTransfer><feFuncR type="discrete" tableValues="0 .3 .65 1"/><feFuncG type="discrete" tableValues="0 .3 .65 1"/><feFuncB type="discrete" tableValues="0 .3 .65 1"/></feComponentTransfer><feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter></defs><rect width="480" height="480" fill="#000"/><image width="480" height="480" style="image-rendering:pixelated" filter="url(#z1410)" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiIHNoYXBlLXJlbmRlcmluZz0iY3Jpc3BFZGdlcyIgc3R5bGU9ImltYWdlLXJlbmRlcmluZzpwaXhlbGF0ZWQiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iYmciIHgxPSIwJSIgeTE9IjAlIiB4Mj0iMTAwJSIgeTI9IjEwMCUiPjxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNmMGYwZjAiLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNlOGU4ZTgiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIGZpbGw9InVybCgjYmcpIi8+PHJlY3QgeD0iMzAiIHk9IjAiIHdpZHRoPSI0IiBoZWlnaHQ9IjY0IiBmaWxsPSIjZjBmMGYwIi8+PHJlY3QgeD0iMzIiIHk9IjE2IiB3aWR0aD0iMiIgaGVpZ2h0PSI0MCIgZmlsbD0iI2ZmNjliNCIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMCIgeT0iMjAiIHdpZHRoPSI2NCIgaGVpZ2h0PSIyIiBmaWxsPSIjZmZmZmZmIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIwIiB5PSIzNiIgd2lkdGg9IjY0IiBoZWlnaHQ9IjEiIGZpbGw9IiNmZmMwY2IiIG9wYWNpdHk9IjAuNCIvPjxyZWN0IHg9IjQiIHk9IjI0IiB3aWR0aD0iMjAiIGhlaWdodD0iMiIgZmlsbD0iI2ZmYzBjYiIgb3BhY2l0eT0iMC4yIi8+PHJlY3QgeD0iNDAiIHk9IjQwIiB3aWR0aD0iMjAiIGhlaWdodD0iMiIgZmlsbD0iI2ZmYzBjYiIgb3BhY2l0eT0iMC4yIi8+PHJlY3QgeD0iMTYiIHk9IjgiIHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSIyMCIgeT0iMTIiIHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSI0MCIgeT0iMTIiIHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSI0NCIgeT0iOCIgd2lkdGg9IjQiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjE2IiB5PSIxNiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSIxMiIgeT0iMjAiIHdpZHRoPSI4IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSIyNCIgeT0iMjAiIHdpZHRoPSIxNiIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iNDQiIHk9IjIwIiB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iOCIgeT0iMjQiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iOCIgeT0iMjgiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iOCIgeT0iMzIiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iMTIiIHk9IjM2IiB3aWR0aD0iNDAiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjE2IiB5PSI0MCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmMwY2IiLz48cmVjdCB4PSIxNCIgeT0iMjYiIHdpZHRoPSIxMCIgaGVpZ2h0PSI4IiBmaWxsPSIjZmZmIi8+PHJlY3QgeD0iNDAiIHk9IjI2IiB3aWR0aD0iMTAiIGhlaWdodD0iOCIgZmlsbD0iI2ZmZiIvPjxyZWN0IHg9IjE2IiB5PSIyOCIgd2lkdGg9IjYiIGhlaWdodD0iNCIgZmlsbD0iI2ZmZmZmZiIvPjxyZWN0IHg9IjQyIiB5PSIyOCIgd2lkdGg9IjYiIGhlaWdodD0iNCIgZmlsbD0iI2ZmZmZmZiIvPjxyZWN0IHg9IjIyIiB5PSI0MiIgd2lkdGg9IjIwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjMDAwMDAwIi8+PHJlY3QgeD0iMjYiIHk9IjQ2IiB3aWR0aD0iMTIiIGhlaWdodD0iNCIgZmlsbD0iIzIwMDAwMCIvPjxyZWN0IHg9IjIwIiB5PSI0NCIgd2lkdGg9IjgiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjM2IiB5PSI0NCIgd2lkdGg9IjgiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjEyIiB5PSI0OCIgd2lkdGg9IjgiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjI4IiB5PSI0OCIgd2lkdGg9IjgiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjQ0IiB5PSI0OCIgd2lkdGg9IjgiIGhlaWdodD0iNCIgZmlsbD0iI2ZmYzBjYiIvPjxyZWN0IHg9IjgiIHk9IjUyIiB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iNDgiIHk9IjUyIiB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZjMGNiIi8+PHJlY3QgeD0iMzAiIHk9IjU0IiB3aWR0aD0iNCIgaGVpZ2h0PSIyIiBmaWxsPSIjZmZmZmZmIi8+PHJlY3QgeD0iMjgiIHk9IjU2IiB3aWR0aD0iOCIgaGVpZ2h0PSIyIiBmaWxsPSIjZmZmZmZmIi8+PHJlY3QgeD0iMzAiIHk9IjU4IiB3aWR0aD0iNCIgaGVpZ2h0PSIyIiBmaWxsPSIjZmZmZmZmIi8+PC9zdmc+"/><g transform="scale(7.5)"><path fill="#ffc93c" d="M29 3h1v6h-1zM29 10h1v1h-1zM33 3h1v6h-1zM33 10h1v1h-1z"/><path fill="#4a4a4a" d="M32 9h1v1h-1zM33 10h1v1h-1zM33 11h1v1h-1zM33 12h1v1h-1zM33 13h1v1h-1zM33 14h1v1h-1z"/><path fill="#7dff3a" d="M29 4h6v3h-6z"/><path fill="#000" d="M31 4h2v3h-2z"/></g><g transform="translate(318 318) scale(4.5)"><path fill="#b8860b" d="M10 12h1v1h-1zM10 13h1v1h-1zM10 14h1v1h-1z"/><path fill="#fff" d="M7 0h2v1h-2zM6 1h4v1h-4zM6 2h4v1h-4zM6 3h4v1h-4zM4 4h8v1h-8zM3 5h10v1h-10zM2 6h12v1h-12zM0 7h1v1h-1zM2 7h12v1h-12zM0 8h15v1h-15zM2 9h12v1h-12zM2 10h12v1h-12zM3 11h10v1h-10zM3 12h2v1h-2zM7 12h2v1h-2zM11 12h2v1h-2zM2 13h1v1h-1zM5 13h1v1h-1zM10 13h1v1h-1zM13 13h1v1h-1z"/><path fill="#000" d="M4 9h1v1h-1zM6 9h1v1h-1zM9 9h1v1h-1zM11 9h1v1h-1zM4 10h8v1h-8zM4 11h1v1h-1zM6 11h1v1h-1zM9 11h1v1h-1zM11 11h1v1h-1z"/><path fill="#ffc93c" d="M4 7h2v1h-2zM10 7h2v1h-2zM4 8h2v1h-2zM10 8h2v1h-2z"/></g><path fill="#ffc93c" d="M235 432h10v10h-10z"/></svg>'),
+  };
   const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
   // Milady's and AEON's are a small picture served beside the page (#1 and #380). Every other chip's picture is small flat SVG written into the page: nothing is fetched and nothing is read from the chain for a 20 px circle. Each is a crop of one
   // of the collection's own cards, traced to one path per colour (habit #5, FACE #1, Normie #1). The name services and the vanity addresses draw only
@@ -902,13 +909,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     gns: '<span class="kcthumb" title=".gwei names"><svg aria-hidden="true" viewBox="-4 -4 15 15" shape-rendering="crispEdges" fill="currentColor"><path d="M3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM2 1h1v1h-1zM6 1h1v1h-1zM2 2h1v1h-1zM6 2h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM6 4h1v1h-1zM2 5h1v1h-1zM6 5h1v1h-1zM0 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1z"/></svg></span>',
     vanity: '<span class="kcthumb" title="Vanity addresses"><svg aria-hidden="true" viewBox="-2.5 -4 13 13" shape-rendering="crispEdges"><path fill="#1b160c" d="M-2.5 -4h13v13h-13z"/><path fill="#ffc533" d="M0 0h1v1h-1zM1 0h1v1h-1zM2 0h1v1h-1zM0 1h1v1h-1zM2 1h1v1h-1zM4 1h1v1h-1zM7 1h1v1h-1zM0 2h1v1h-1zM2 2h1v1h-1zM5 2h1v1h-1zM6 2h1v1h-1zM0 3h1v1h-1zM2 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM0 4h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM4 4h1v1h-1zM7 4h1v1h-1z"/></svg></span>',
   };
-  const chipThumb = (kind) => {
-    if (CHIP_MARK[kind]) return CHIP_MARK[kind];
-    const c = CHIP_CARD[kind];
-    if (!c) return '';
-    setTimeout(() => wantArt(c[0], c[1]), 2500);        // after the cards: a 22 px circle must not take a slot from a card's picture
-    return `<span class="kcthumb">${artSlot(c[0], c[1])}</span>`;
-  };
+  const chipThumb = (kind) => CHIP_MARK[kind] || CHIP_CARD[kind] || '';
 
   // What a sale pays out, said as it is: the shop's own rate (it can be changed for a NEW listing, never for one already signed, so this is what a listing made now would pay),
   // and that a collection's creator is paid their royalty from the price as well. Nothing here is worked out by the page: the rate is read off the shop.
@@ -1178,7 +1179,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=2e0d4ddd').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=e29c70c0').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1209,26 +1210,39 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=762f416a').catch(() => {}), import('/shop/vault.js?cb=7f762c42')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=19adf66c').catch(() => {}), import('/shop/vault.js?cb=7a498d69')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
   const moved = (c, ids, here) => { if (!Array.isArray(C.mine)) return; const set = new Set(ids.map((id) => keyOf(c, id))); C.mine = C.mine.filter((m) => !set.has(keyOf(m.collection, m.tokenId))).concat(here ? ids.map((id) => ({ collection: c, tokenId: BigInt(id) })) : []); renderMine(); };
-  // every vault and what one of its NFTs costs at its pool: read once a minute at most; a node that does not answer leaves what was read last
+  // The API's last reading of the vaults (worker/src/shop-vault-state.js): one small answer for all their prices, and with `kind` what that one holds too, so its page is drawn before a node has answered.
+  // Null when it cannot be had or is old; the contracts are then read from here.
+  const VAULTS_API = 'https://api.tacit.finance/shop/vaults', keptOf = {};
+  function keptVaults(kind = '') {
+    if (Date.now() - (keptOf[kind]?.at || 0) < 20e3) return keptOf[kind].got;
+    const got = fetch(`${VAULTS_API}${kind && `?v=${kind}`}`, { signal: AbortSignal.timeout(6000) }).then((r) => r.json()).then((j) => (j?.ok && j.reads && j.age < 180e3 ? j : null)).catch(() => null);
+    keptOf[kind] = { at: Date.now(), got }; return got;
+  }
+  // on the way to a vault its code and that reading are fetched, from the moment a pointer, a finger or the keyboard is on the link
+  const toVault = (e) => { const a = e.target.closest?.('a[href*="/vault"], [data-to="vault"], [data-pane^="vault"]'); if (!a) return; import('/shop/vault-core.js?cb=19adf66c').catch(() => {}); import('/shop/vault.js?cb=7a498d69').catch(() => {}); const k = a.dataset.kind || a.getAttribute('href')?.slice(1).split('/')[0] || C.kind; keptVaults(a.dataset.pane !== 'vaults' && VAULT_KINDS.includes(k) ? k : ''); };
+  for (const ev of ['pointerover', 'focusin']) cardsEl.addEventListener(ev, toVault, { passive: true });
+  // every vault and what one of its NFTs costs at its pool: read twice a minute at most; a node that does not answer leaves what was read last
   let VC = null, vaultsAt = 0;
   async function readPrices() {
     if (Date.now() - vaultsAt < 30e3) return;
     vaultsAt = Date.now();
     try {
-      VC ||= await import('/shop/vault-core.js?cb=762f416a');
-      const got = await VC.readVaults(async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []));
+      const kept = keptVaults(); VC ||= await import('/shop/vault-core.js?cb=19adf66c');
+      const k = await kept, had = k && await VC.readVaults(VC.answersOf(k.reads)).catch(() => null);
+      const got = had && Object.values(had).every(Boolean) ? had : await VC.readVaults(async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []));
       C.vaults = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v || C.vaults?.[k] || null]));
       render();
     } catch { vaultsAt = 0; setTimeout(readPrices, 5e3); }
   }
   const vaultName = (k) => KINDS.find(([x]) => x === k)[1];
-  const vaultPrice = (v) => (v?.price != null ? `${TAC_MARK}${esc(amountText(v.price, v.price < 100n * 10n ** 18n ? 2 : 0))} TAC` : v ? 'No pool yet' : '–');
-  const vaultUsd = (v) => (v?.price != null ? usdOf(v.price, tacUsd()) : '');
+  // one price everywhere: what one costs there and what it sells for, every fee in it. Where the pool is too small to trade a whole one at a fair price, what one is worth in it
+  const inTac = (v) => `${esc(VC.sayPrice(v))} TAC`, vaultPrice = (v) => (v?.buy != null ? `${TAC_MARK}${inTac(v.buy)}` : v?.price != null ? `${TAC_MARK}about ${inTac(v.price)}` : v ? 'No pool yet' : '–');
+  const vaultUsd = (v) => { const p = v?.buy ?? v?.price; return p != null ? usdOf(p, tacUsd()) : ''; };
   // on the front of the shelf: the collections that trade in a pool, each with its price; one press opens its vault
   function drawStrip() {
     const el = part('cvaults'), own = VAULT_KINDS.includes(C.kind), on = (C.kind === 'all' || own) && C.pane === 'items';
@@ -1242,11 +1256,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // on a collection's own shelf: the vault beside the listings, with what one costs and sells for there right now
   function vaultBar(k) {
-    const v = C.vaults?.[k], tac = (x) => esc(amountText(x, x < 100n * 10n ** 18n ? 2 : 0));
-    const to = (path, words) => `<a class="btn ghost" href="#${k}/vault${path}">${words}</a>`;
-    const near = '<span class="lg">one for about</span><span class="sm">for</span>';
-    const acts = !v ? '<span class="btn ghost sk" aria-hidden="true">&nbsp;</span>'.repeat(2) : [v.buy != null ? to('/buy', `Buy ${near} ${tac(v.buy)} TAC`) : '', v.sell != null ? to('/sell', `Sell ${near} ${tac(v.sell)} TAC`) : ''].join('') || (v.price === null ? to('', 'Open the first pool') : to('', 'Open the vault') + to('/add/eth', 'Add to the pool'));
-    return `<div class="vl-bar">${chipThumb(k)}<span><b>${esc(vaultName(k))} vault</b><small>${v ? (v.held ? `${v.held.toLocaleString('en-US')} inside` : 'Nothing inside yet') + (v.price !== null && v.buy == null && v.sell == null ? ' · the pool is still small' : '') : 'Reading…'}</small></span><div>${acts}</div></div>`;
+    const v = C.vaults?.[k], to = (path, words) => `<a class="btn ghost" href="#${k}/vault${path}"><span>${words}</span></a>`, near = '<span class="lg">for </span>';
+    const acts = !v ? '<span class="btn ghost sk" aria-hidden="true">&nbsp;</span>'.repeat(2) : [v.buy != null ? to('/buy', `Buy ${near}${inTac(v.buy)}`) : '', v.sell != null ? to('/sell', `Sell ${near}${inTac(v.sell)}`) : ''].join('') || (v.price === null ? to('', 'Open the first pool') : to('', 'Open the vault') + to('/add/eth', 'Add to the pool'));
+    return `<div class="vl-bar">${chipThumb(k)}<span><b><span class="lg">${esc(vaultName(k))} vault</span><span class="sm">Vault</span></b><small>${v ? (v.held ? `${v.held.toLocaleString('en-US')} inside` : 'Nothing inside yet') + (v.price !== null && v.buy == null && v.sell == null ? ' · the pool is still small' : '') : 'Reading…'}</small></span><div>${acts}</div></div>`;
   }
   // in an NFT's own window, to its holder: the vault takes it at once
   function vaultAct(c, t) {
@@ -1254,24 +1266,35 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!VAULT_KINDS.includes(k)) return '';
     readPrices();
     const v = C.vaults?.[k];
-    return !v ? '' : `<p class="vl-now"><a class="linkbtn" href="#${k}/vault/sell/${esc(String(t))}">${v.sell != null ? `Sell to the vault now for about ${esc(amountText(v.sell, v.sell < 100n * 10n ** 18n ? 2 : 0))} TAC` : 'Put it in the vault'}</a></p>`;
+    return !v ? '' : `<p class="vl-now"><a class="linkbtn" href="#${k}/vault/sell/${esc(String(t))}">${v.sell != null ? `Sell to the vault now for ${inTac(v.sell)}` : 'Put it in the vault'}</a></p>`;
+  }
+  // where any of the same collection costs less than this listing, the vault's price for one, and the way there
+  function vaultLess(L) {
+    const k = kindOf(L.collection, L.tokenId); if (!VAULT_KINDS.includes(k)) return '';
+    readPrices();
+    const v = C.vaults?.[k], asks = L.priceTac > 0n ? Number(L.priceTac) : tacUsd() && ethUsd() ? (Number(L.priceEth) * ethUsd()) / tacUsd() : 0;
+    return v?.buy == null || Number(v.buy) >= asks ? '' : `<p class="vl-now"><a class="linkbtn" href="#${k}/vault/buy">${v.held === 1 ? 'Another' : `Any of ${v.held.toLocaleString('en-US')}`} in the vault for ${inTac(v.buy)}</a></p>`;
   }
   // an NFT the vault holds is there for the taking: what it costs, where the pool is deep enough for a whole one, and the way to it with this one picked
   function inVault(c, t, who) {
     const k = kindOf(c, t); if (!VAULT_KINDS.includes(k)) return '';
     readPrices(); const v = C.vaults?.[k];
     if (!v || typeof who !== 'string' || !sameAddress(who, v.address)) return '';
-    return `In the ${esc(vaultName(k))} vault, for anyone to take out.</p><p class="cm-act"><a class="btn" href="#${k}/vault/take/${esc(String(t))}">Take it out${v.buy != null ? ` for about ${esc(amountText(v.buy, v.buy < 100n * 10n ** 18n ? 2 : 0))} TAC` : ''}</a>`;
+    return `In the ${esc(vaultName(k))} vault, for anyone to ${v.buy != null ? 'buy' : 'take out'}.</p><p class="cm-act"><a class="btn" href="#${k}/vault/take/${esc(String(t))}">${v.buy != null ? `Buy it for ${inTac(v.buy)}` : 'Take it out'}</a>`;
   }
   function drawVaults(el) {
     readVaultActs(); const acts = feedOf({ vaults: vaultActs[''], only: 'vault', max: 12 });
     readPrices();
-    put(el, `<p class="hint">Put an NFT in and get a token for it, trade that token in a pool, or take any NFT out.</p><ul class="vl-grid">${[...VAULT_KINDS].sort((a, b) => (C.vaults?.[a]?.price == null) - (C.vaults?.[b]?.price == null)).map((k) => { const v = C.vaults?.[k], usd = vaultUsd(v); return `<li><button type="button" class="vl-card" data-kind="${k}" data-to="vault">${chipThumb(k)}<b>${esc(vaultName(k))}</b><span class="vl-price">${vaultPrice(v)}</span><small>${v ? `${usd ? `${esc(usd)} · ` : ''}${v.held ? `${v.held.toLocaleString('en-US')} inside${v.price == null ? ' · open a pool' : ''}` : 'Put the first one in'}` : 'Reading…'}</small></button></li>`; }).join('')}<li><div class="vl-card off">${chipThumb('normies')}<b>${esc(vaultName('normies'))}</b><span class="vl-price">Not open yet</span><small>Waiting on the Normies owner to allow it</small></div></li></ul>${acts.length ? `<div class="afeed only"><div class="af-h"><h3>Latest in the vaults</h3></div><ul class="feed">${acts.map(vaultRow).join('')}</ul></div>` : ''}`);
+    const named = (k, small) => `${chipThumb(k)}<span class="vl-name"><b>${esc(vaultName(k))}</b><small>${small}</small></span>`, two = (l) => `<span class="vl-two">${l.map(([t, v, u]) => `<span><i>${t}</i><b>${v}</b>${u ? `<em>${esc(u)}</em>` : ''}</span>`).join('')}</span>`, one = (words) => `<span class="vl-two one">${words}</span>`;
+    const card = (k) => { const v = C.vaults?.[k], price = (x) => [`${TAC_MARK}${inTac(x)}`, usdOf(x, tacUsd())];
+      const say = !v ? two([['Buy', '<s></s>'], ['Sell', '<s></s>']]) : v.buy != null || v.sell != null ? two([v.buy != null && ['Buy', ...price(v.buy)], v.sell != null && ['Sell', ...price(v.sell)]].filter(Boolean)) : one(v.price != null ? `Worth ${vaultPrice(v)}` : v.held ? 'No pool yet' : 'Put the first one in');
+      return `<li><a class="vl-card" href="#${k}/vault">${named(k, v ? (v.held ? `${v.held.toLocaleString('en-US')} inside` : 'Nothing inside yet') : '&nbsp;')}${say}</a></li>`; };
+    put(el, `<p class="hint">Every NFT in a vault has the same price. Buy any one you like, or sell yours in seconds.</p><ul class="vl-grid">${[...VAULT_KINDS].sort((a, b) => (C.vaults?.[a]?.price == null) - (C.vaults?.[b]?.price == null)).map(card).join('')}<li><div class="vl-card off">${named('normies', 'Not open yet')}${one('Waiting on the Normies owner to allow it')}</div></li></ul>${acts.length ? `<div class="afeed only"><div class="af-h"><h3>Latest in the vaults</h3></div><ul class="feed">${acts.map(vaultRow).join('')}</ul></div>` : ''}`);
   }
   function drawVault(el, force) {
-    if (!VM) { vault(); put(el, '<p class="hint" role="status">Opening the vault…</p>'); return; }
+    if (!VM) { vault(); put(el, `<p class="vt-hid" role="status">Opening the vault…</p><div class="vt wait pick" aria-hidden="true">${[['how', 118], ['shelf', 262], ['top', 46], ['end', 82]].map(([x, h]) => `<section class="vt-${x}"><div class="vt-sk" style="height:${h}px"></div></section>`).join('')}</div>`); return; }
     const c = colOfKind(C.kind).address;
-    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render, face: chipThumb(C.kind),
+    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render, face: chipThumb(C.kind), kept: keptVaults, rank: (id) => { const k = rankOf(c, id); return k && [k.r, k.n]; }, more: (list, html) => list.insertAdjacentHTML('beforeend', inked(html)),
       marks: { tac: TAC_MARK, eth: ETH_MARK }, usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), floor: () => cheapest(c) })).draw(el, force);
   }
 
@@ -1335,10 +1358,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = itemRows();
-    put(part('cdone'), purchaseBanner() || (!C.earnOff && C.pane !== 'vault' ? `<p class="hint">Pay in TAC and get ${BUY_PERCENT}% back, up to ${asTac(BUY_MAX)} TAC (${asTac(BUY_HABIT)} on Bad Habits). List for TAC at a fair price and earn daily.</p>` : ''));
+    put(part('cdone'), purchaseBanner() || (!C.earnOff && C.pane !== 'vault' ? `<p class="hint">Pay in TAC: ${BUY_PERCENT}% back, up to ${asTac(BUY_MAX)} TAC (${asTac(BUY_HABIT)} on Bad Habits).<span class="lg"> List for TAC at a fair price and earn daily.</span></p>` : ''));
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours' || C.pane === 'vault' || C.pane === 'vaults';
+    if (!head.hidden && VAULT_KINDS.includes(C.kind)) readPrices();      // (what its vault pays is the best offer there is, where no one offers more)
     drawStrip();
     drawNav(rows.length); drawFilters();
     if (view._pane !== C.pane) { view._pane = C.pane; view._sig = null; view.replaceChildren(); view.hidden = C.pane === 'yours'; }
@@ -1682,7 +1706,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     let floor = null;
     for (const y of C.list) { const M = y.listing, q = eth ? M.priceEth : M.priceTac; if (y.id !== id && q > 0n && kindOf(M.collection, M.tokenId) === kind && (floor === null || q < floor)) floor = q; }
     if (floor === null) return '<span class="place">The only one for sale</span>';
-    if (p <= floor) return `<span class="place low">The cheapest of ${esc(kindName(kind))}</span>`;
+    if (p <= floor) return '<span class="place low">The cheapest listed</span>';
     const times = Number((p * 10n) / floor) / 10;            // ten times the floor or more reads better as a multiple than as thousands of percent
     return `<span class="place">${times >= 10 ? `${Math.round(times).toLocaleString('en-US')}x the floor` : `${esc(pctOver(p, floor) || '+0%').replace('+', '')} over the floor`}</span>`;
   }
@@ -1703,7 +1727,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const act = warning ? `<p class="cnote" role="status">${esc(warning)}</p>`
       : paying ? `<p class="hint" role="status">You are paying for this NFT from Starfish: it goes to <code>${esc(paying.record.to)}</code>.</p>`
       : C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
-      : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
+      : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L) + vaultLess(L)}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(keyOf(L.collection, L.tokenId)))}
         <div class="cm-sale"><div class="cm-pr"><div class="cprices">${prices}</div>${floorPlace(L, x.id)}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}

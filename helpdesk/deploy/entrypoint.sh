@@ -9,10 +9,11 @@ if [ -n "${SCAN_REPO_URL:-}" ]; then
   git -C "$DATA_DIR/repo" fetch --quiet --no-tags origin 2>/dev/null || true
   if [ -d "$DATA_DIR/repo/.git" ]; then
     export SCAN_REPO="$DATA_DIR/repo"
-    # Rebuild the corpus from the repository's current docs, and check every FAQ fact against it: a FAQ that no longer matches the docs is not served.
+    # Rebuild the corpus from the repository's current docs, and check every FAQ fact against it: an answer that no longer matches the docs is not served.
     if REPO="$DATA_DIR/repo" node build-corpus.mjs /tmp/corpus.json "$SCAN_REF" > /tmp/corpus.log 2>&1; then
       cp /tmp/corpus.json /app/corpus.json; cat /tmp/corpus.log
-      node faq-check.mjs /app/corpus.json /app/faq.json || { echo "THE FAQ NO LONGER MATCHES THE DOCS: serving without it until it is reviewed"; export FAQ=off; }
+      rm -f /tmp/faq.json; node faq-check.mjs /app/corpus.json /app/faq.json /tmp/faq.json || echo "THE FAQ NO LONGER MATCHES THE DOCS: serving it without the answers named above until they are reviewed"
+      if [ -s /tmp/faq.json ]; then export FAQ_FILE=/tmp/faq.json; else export FAQ=off; fi
     else echo "corpus rebuild failed ($(tail -1 /tmp/corpus.log)); serving the docs baked into the image"; fi
   fi
 fi
