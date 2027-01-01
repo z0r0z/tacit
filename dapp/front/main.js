@@ -11751,7 +11751,7 @@ function cpgFastWords(list) {
   if (!ps.length) return 'minutes, once a provider is online · none right now';
   if (!room.length) return `minutes, once a provider has room · ${ps.length > 1 ? `all ${ps.length} are` : 'the one online is'} full right now`;
   const best = room.reduce((a, b) => (b.terms.feeBps < a.terms.feeBps || (b.terms.feeBps === a.terms.feeBps && BigInt(b.terms.flatFee) < BigInt(a.terms.flatFee)) ? b : a));
-  return `minutes · ${room.length > 1 ? 'from ' : ''}${fastFee(best.terms)} fee${ps.length > 1 ? ` · ${room.length} of ${ps.length} providers with room` : ''}`;
+  return `minutes · ${room.length > 1 ? 'from ' : ''}${fastFee(best.terms)} fee`;
 }
 function cpgLive() {
   const fx = $('#page-chains [data-fastx]');
@@ -11759,8 +11759,8 @@ function cpgLive() {
   if (!$('#page-chains [data-brx]')) return;
   brxRead().then(() => {
     for (const el of $$('#page-chains [data-brx]')) {
-      const [fee, time] = brxRows(el.dataset.brx), f = String(fee[1]);
-      const t = `${time[1]} · ${/^none:/.test(f) ? 'no Bitcoin fee, Tacit’s relay pays it' : /^in sats/.test(f) ? 'Bitcoin fee in sats' : `Bitcoin fee ${f}`}`;
+      const [fee, time] = brxRows(el.dataset.brx), f = String(fee[1]), usd = /\((\$[^)]+)\)$/.exec(f)?.[1];      // (the sats are on the next screen)
+      const t = `${time[1]} · ${/^none:/.test(f) ? 'no Bitcoin fee, Tacit’s relay pays it' : /^in sats/.test(f) ? 'Bitcoin fee in sats' : `Bitcoin fee ${usd ? `about ${usd}` : f}`}`;
       if (el.textContent !== t) el.textContent = t;
     }
   }).catch(() => {});
