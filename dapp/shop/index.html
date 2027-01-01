@@ -19,7 +19,7 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script src="/shop/early.js?cb=c86cb848"></script>
+<script src="/shop/early.js?cb=9d1bcfa8"></script>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- the shelf and its figures, asked for while the page's code is still arriving: the very addresses shop/cards-app.js (fastShelf, readSales) and shop/market.js (readMarket) read -->
@@ -28,7 +28,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=96ae9a94">
+<link rel="modulepreload" href="/shop/app.js?cb=927fefa4">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -46,7 +46,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=bfb44098">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=61646ce3">
 <link rel="modulepreload" href="/shop/cards.js?cb=47d18e85">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=1f7de6c9">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -55,9 +55,9 @@
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/shop/points-rules.js?cb=485c5864">
 <link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
-<link rel="modulepreload" href="/shop/market.js?cb=b922e5e0">
+<link rel="modulepreload" href="/shop/market.js?cb=8e9f3b5a">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=7c532643">
+<link rel="modulepreload" href="/shop/book-core.js?cb=63ef79e1">
 <link rel="modulepreload" href="/pfp.js?cb=6b83a852">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -264,7 +264,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kcthumb { display: block; width: 22px; height: 22px; border-radius: 999px; overflow: hidden; flex: none; }
 .kcthumb > svg { display: block; width: 100%; height: 100%; }
 /* the vaults: their prices across the front of the shelf, and a card each on their own page */
-.cvaults { min-height: 58px; margin-top: 8px; } .cvaults[hidden] { display: none; }
+.cvaults { min-height: 58px; margin-top: 8px; } .cvaults[hidden] { display: none; } @media (max-width: 560px) { .cdone .lg { display: none; } }
 .vl-chip.sk { cursor: default; } .vl-chip.sk :is(i, small, b) { border-radius: 5px; background: var(--skel); } .vl-chip.sk i { width: 34px; height: 34px; border-radius: 9px; } .vl-chip.sk small { width: 84px; } .vl-chip.sk b { width: 104px; } .vl-bar .btn.sk { width: 170px; border-color: var(--hair); }
 /* the view the address names, before the code that draws it (shop/early.js says it, shop/cards-app.js keeps it true) */
 html:is([data-shop="vault"], [data-shop="vaults"]) #cards > :is(.chead, .cvaults, .ctools), html[data-shop="vault"] #cards > .cdone, html:is([data-shop="activity"], [data-shop="book"]) #cards > :is(.cvaults, .ctools), html[data-shop-of="none"] #cards > .cvaults, html[data-shop]:not([data-shop="items"]) .cards.sk { display: none; }
@@ -273,24 +273,22 @@ html:is([data-shop="vault"], [data-shop="vaults"]) #cards > :is(.chead, .cvaults
 .vl-chip { flex: 0 0 auto; min-width: 190px; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 7px 14px 7px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .vl-chip .kcthumb { width: 34px; height: 34px; border-radius: 9px; } .vl-chip .kcthumb .art { border-radius: 9px; }
 .vl-chip span:not(.kcthumb) { display: grid; gap: 1px; } .vl-chip small { font-size: 12px; color: var(--mute); white-space: nowrap; } .vl-chip b { display: flex; align-items: center; gap: 5px; font-size: 14.5px; font-weight: 600; white-space: nowrap; }
-.vl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
-@media (min-width: 640px) { .vl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 1200px) { .vl-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.vl-grid .vl-card { height: 100%; box-sizing: border-box; align-content: start; }
+.vl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; } @container shop (min-width: 960px) { .vl-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .vl-chip em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--mute); }
-.vl-card { display: grid; gap: 4px; width: 100%; padding: 10px 10px 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-.vl-card .kcthumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; margin-bottom: 6px; } .vl-card .kcthumb .art { border-radius: 10px; }
-.vl-card b { font-size: 15px; } .vl-card .vl-price { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 600; } .vl-card small { font-size: 12.5px; color: var(--mute); }
+.vl-card { display: grid; gap: 10px; align-content: start; box-sizing: border-box; height: 100%; padding: 10px 10px 12px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); text-decoration: none; transition: border-color .15s; }
+.vl-card .kcthumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; } .vl-card .kcthumb .art { border-radius: 10px; } .vl-name { display: grid; gap: 1px; min-width: 0; } .vl-name b { font-size: 15px; font-weight: 600; } .vl-name small { font-size: 12.5px; color: var(--mute); }
+.vl-two { display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--hair); font-size: 14px; line-height: 1.3; } .vl-two > span { display: flex; align-items: center; gap: 6px; } .vl-two i { flex: 1; font-style: normal; color: var(--mute); } .vl-two b { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; font-weight: 600; white-space: nowrap; } .vl-two .tk { width: 14px; height: 14px; } .vl-two em { min-width: 42px; text-align: right; font-style: normal; font-size: 12.5px; color: var(--mute); } .vl-two.one { display: block; font-size: 13px; color: var(--mute); } .vl-two s { width: 78px; height: 1.1em; border-radius: 5px; background: var(--skel); } @container shop (min-width: 960px) { .vl-two em { display: none; } }
+@container shop (max-width: 619px) { .vl-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; } .vl-card { grid-template-columns: 54px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 14px 9px 9px; } .vl-two { gap: 3px; padding: 0; border: 0; } .vl-two i { flex: none; width: 28px; } .vl-two b { flex: 1; } .vl-two em { display: none; } .vl-two.one { max-width: 128px; text-align: right; } }
 .vl-chip .tk, .vl-card .tk { flex: none; margin: 0; }
-.vl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.vl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
 .vl-bar .kcthumb { width: 34px; height: 34px; border-radius: 9px; } .vl-bar .kcthumb .art { border-radius: 9px; }
 .vl-bar > span:not(.kcthumb) { display: grid; gap: 1px; } .vl-bar b { font-size: 14.5px; font-weight: 600; } .vl-bar small { font-size: 12px; color: var(--mute); }
 .vl-bar > div { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; } .vl-bar a.btn { width: auto; text-decoration: none; }
 .vl-bar .sm { display: none; }
-@media (max-width: 560px) { .vl-bar .lg { display: none; } .vl-bar .sm { display: inline; } html[data-shop-of="vault"] .cvaults { min-height: 108px; } .vl-bar > div { width: 100%; margin-left: 0; } .vl-bar .btn { flex: 1 1 0; justify-content: center; text-align: center; } }
+@media (max-width: 560px) { .vl-bar { column-gap: 8px; } .vl-bar .lg { display: none; } .vl-bar .sm { display: inline; } .vl-bar > div { gap: 6px; } .vl-bar .btn { padding-inline: 11px; } .vl-bar .btn.sk { width: 104px; } }
 .vl-now { margin: 8px 0 0; }
 @media (hover: hover) { .vl-chip:hover, .vl-card:not(.off):hover { border-color: var(--hair-2); } }
-.vl-card.off { cursor: default; align-content: start; height: 100%; box-sizing: border-box; } .vl-card.off .vl-price { color: var(--mute); font-weight: 500; }
+.vl-card.off { cursor: default; } .vl-card.off .kcthumb { opacity: .6; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; object-fit: cover; image-rendering: pixelated; }
 .kcthumb .art.pfp { image-rendering: auto; }
 
@@ -490,21 +488,21 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 /* the vault (shop/vault.js): how it works, the pool's price and chart, what to do, the NFTs to pick from, what it comes to, what is inside. A phone picks in a box that scrolls, so the button
    stays near; a wide screen keeps what it comes to in sight. */
 .vt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 4px; } .vt > *, .vt-side > *, .vt-act > * { min-width: 0; } .vt > :empty, .vt-side > :empty, .vt-act > :empty, .vt > [hidden], .vt.solo > :not(.vt-side) { display: none; } .vt.bare :is(.vt-act, .vt-top, .vt-end) { display: none; }
-/* (on a phone the pictures come between the form and what it comes to; on a wide screen those two are one card) */
-.vt-side, .vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-log { order: 7; } .vt-goal { order: 8; } .vt-foot { order: 9; }
+/* (on a phone each part follows the last, the pictures before the form where one of them is what is bought or sold; on a wide screen the form and what it comes to are one card) */
+.vt-side, .vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt.pick > .vt-shelf { order: 1; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-log { order: 7; } .vt-goal { order: 8; } .vt-foot { order: 9; }
 .vt h3 { margin: 0; font: 600 16px/1.3 var(--sans); } .vt h3 small { font-size: 13px; font-weight: 400; color: var(--mute); } .vt .sf-label { margin: 0 0 6px; } .vt .hint, .vt .btn { margin: 0; } .vt .warn, .vt .far { color: var(--warn); }
-.vt-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(168px, 1fr); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); } .vt-steps::-webkit-scrollbar { display: none; } .vt-steps > li { scroll-snap-align: start; } .vt-steps button[aria-current="true"] { box-shadow: inset 0 -2px var(--ink); } .vt-steps > li { min-width: 0; } .vt-steps > li + li { border-left: 1px solid var(--hair); }
-.vt-steps button { display: grid; gap: 8px; align-content: start; width: 100%; height: 100%; padding: 12px 10px; border: 0; background: none; color: var(--mute); font: 400 12.5px/1.4 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s; } .vt-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 13px; }
-@media (hover: hover) { .vt-steps button:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } }
-.vt-w { display: grid; gap: 1px; min-width: 0; } .vt-steps b { font-weight: 600; font-size: 13.5px; line-height: 1.3; color: var(--ink); }
-.vt-p { display: flex; align-items: center; gap: 6px; min-height: 32px; } .vt-p i { flex: none; display: block; width: 26px; height: 26px; overflow: hidden; border-radius: 7px; } .vt-p .tok { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--tile), 0 0 0 2.5px var(--ink); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
-.vt-p .tk { width: 28px; height: 28px; } .vt-p .ar { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.vt-steps { list-style: none; margin: 0; padding: 3px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 6%, transparent); } .vt-steps > li { min-width: 0; } .vt-steps > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.vt-steps button { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 7px 10px; border: 0; border-radius: 13px; background: none; color: var(--mute); font: 400 13px/1.35 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s, box-shadow .15s; } .vt-steps button[aria-current="true"] { background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); } .vt-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+@media (hover: hover) { .vt-steps button:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } }
+.vt-w { display: grid; gap: 1px; min-width: 0; } .vt-w > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vt-steps b { font-weight: 600; font-size: 14px; color: var(--ink); } .vt-steps em { font-weight: 500; color: var(--ink); } .vt-steps .vt-wait { display: inline-block; width: 74px; border-radius: 5px; background: var(--skel); }
+.vt-p { flex: none; display: flex; align-items: center; } .vt-p i, .vt-p .tk { flex: none; display: block; width: 26px; height: 26px; margin: 0; } .vt-p i { overflow: hidden; border-radius: 7px; } .vt-p .tok, .vt-p .tk { border-radius: 50%; } .vt-p > :last-child { margin-left: -9px; box-shadow: 0 0 0 2px var(--paper); } .vt-steps [aria-current="true"] .vt-p > :last-child { box-shadow: 0 0 0 2px var(--card); } .vt-p .kcthumb { width: 100%; height: 100%; border-radius: inherit; }
+.vt-p .ar { display: none; flex: none; width: 15px; height: 15px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .vt-goal { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; background: var(--tile); font-size: 13px; line-height: 1.4; color: var(--mute); } .vt-goal > .tk { flex: none; width: 32px; height: 32px; margin: 0; } .vt-goal > div { flex: 1; display: grid; gap: 6px; min-width: 0; } .vt-goal p { display: flex; justify-content: space-between; gap: 12px; margin: 0; } .vt-goal b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .vt-bar { display: block; min-width: 0; height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 11%, transparent); } .vt-bar i { display: block; width: 0; min-width: 5px; height: 100%; border-radius: inherit; background: var(--orange); transition: width .5s ease; }
 .vt-tick { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 14px; } .vt-tick .sf-label { margin: 0; }
 .vt-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; font-size: 13.5px; } .vt-now b { font: 600 27px/1.2 var(--sans); letter-spacing: -.015em; white-space: nowrap; } .vt-now .tk { width: 20px; height: 20px; margin-right: 7px; } .vt-now .up { color: var(--ok); } .vt-now .down { color: var(--err); }
 .vt-at { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin: 0; font-size: 13px; color: var(--mute); } .vt-at span { display: inline-flex; align-items: center; gap: 0 4px; min-height: 30px; white-space: nowrap; }  .vt-at a { color: var(--ink); text-underline-offset: 3px; }
-.vt-cp { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); vertical-align: middle; cursor: pointer; } .vt-cp svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } @media (hover: hover) { .vt-cp:hover { color: var(--ink); } } @media (pointer: coarse) { .vt-cp { width: 40px; height: 40px; } }
+.vt-cp { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); vertical-align: middle; cursor: pointer; } .vt-cp svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } @media (hover: hover) { .vt-cp:hover { color: var(--ink); } } @media (pointer: coarse) { .vt-cp { width: 32px; height: 40px; } } @container shop (max-width: 619px) { .vt-at { column-gap: 10px; } }
 /* its chart (trade/chart.js), in this page's own dress: the line and its glow, no columns and few rules */
 .vt-defs { position: absolute; }
 .vt-sk { border-radius: 14px; background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 9%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; } .vt-hid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .vt.wait .vt-foot { visibility: hidden; } .vt.wait .chart, .vt.wait .vt-chart { height: 180px; }
@@ -527,7 +525,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-sizes { display: flex; gap: 5px; margin: -3px -4px -3px 0; } .vt-sizes button { min-height: 26px; padding: 0 9px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--mute); font: 500 12.5px/1 var(--sans); cursor: pointer; } @media (hover: hover) { .vt-sizes button:hover { color: var(--ink); } } @media (pointer: coarse) { .vt-sizes { margin-block: -8px; } .vt-sizes button { min-height: 36px; padding: 0 12px; } } .vt-sizes button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
 .vt-form:first-child { margin-top: 0; }
 .vt-more { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 32px; padding: 0; border: 0; background: none; color: var(--mute); font: 400 14px/1.45 var(--sans); text-align: left; cursor: pointer; } .vt-more span + span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); } .vt-more span.far { color: var(--warn); } .vt-more svg { width: 16px; height: 16px; fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .vt-more[aria-expanded="true"] svg { transform: rotate(180deg); } .vt-more:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 8px; }
-@container shop (max-width: 720px) { .shop:has([data-pane="vault"][aria-selected="true"]) .cnav-r { display: none; } }
+@container shop (max-width: 720px) { .shop:has([data-pane^="vault"][aria-selected="true"]) .cnav-r { display: none; } }
 .vt-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; } .vt-out b { min-width: 0; font-weight: 500; font-size: 28px; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; color: var(--ink); } .vt-out b.none { color: var(--mute); opacity: .7; } .vt-out em { font-size: 13.5px; }
 .vt .vt-end > .vt-kv.even:first-child > div:first-child dd { font-weight: inherit; font-size: inherit; }
 .vt-top { scroll-margin: 90px 0; } .vt-top .seg small { display: block; margin-top: 1px; font-size: 11.5px; font-weight: 400; color: var(--mute); } .vt-top > .seg button { flex-direction: column; gap: 0; min-height: 44px; }
@@ -537,13 +535,14 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-log ul { list-style: none; margin: 0; padding: 0; } .vt-log li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; border-top: 1px solid var(--hair); font-size: 14px; line-height: 1.35; } .vt-log li > span:nth-child(2) { display: grid; gap: 1px; justify-items: start; } .vt-log b { font-weight: 500; } .vt-log li span > a { font-size: 12.5px; color: var(--mute); text-decoration: none; } .vt-pic { display: block; width: 40px; height: 40px; overflow: hidden; border-radius: 9px; } .vt-pic :is(.art, .kcthumb) { width: 100%; height: 100%; } .vt-paid { display: flex; align-items: center; gap: 5px; font-weight: 600; white-space: nowrap; } .vt-paid .tk { flex: none; width: 15px; height: 15px; margin: 0; } @media (hover: hover) { .vt-log li span > a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
 .vt-n { display: grid; grid-template-columns: 40px 50px 40px; border: 1px solid var(--hair-2); border-radius: 11px; overflow: hidden; } .vt-n button, .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
 .vt-n input { min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); font: 500 15px/1.2 var(--sans); text-align: center; } .vt-n button { font-size: 19px; cursor: pointer; } .vt-n button:disabled { opacity: .35; cursor: not-allowed; }
-.cards.vt-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); margin-top: 12px; } .vt-cards .card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .vt-cards .card.on .ctag { background: var(--ink); color: var(--card); } .vt-cards .card { border-radius: 12px; } .vt-cards .art { transition: transform .25s ease; } @media (hover: hover) and (prefers-reduced-motion: no-preference) { .vt-cards .artlink:hover .art { transform: scale(1.05); } }
+.cards.vt-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); margin-top: 12px; } .vt-cards .card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .vt-cards .card.on .ctag { background: var(--ink); color: var(--card); } .vt-cards .card { border-radius: 12px; } .vt-cards .rank.top { position: absolute; top: 6px; left: 6px; padding: 1px 6px; background: color-mix(in srgb, var(--card) 90%, transparent); font-size: 11px; font-weight: 500; line-height: 1.45; } .vt-cards .art { transition: transform .25s ease; } @media (hover: hover) and (prefers-reduced-motion: no-preference) { .vt-cards .artlink:hover .art { transform: scale(1.05); } }
 .vt-cards .card.on .artlink::after { content: ''; position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); } .vt-cards .card.on .artlink::before { content: ''; position: absolute; z-index: 1; top: 12px; right: 15px; width: 5px; height: 9px; border: solid var(--card); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .vt-end { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; } .vt-end .btn { min-height: 50px; } .vt-end > .vt-kv:first-child > div:first-child { align-items: baseline; } .vt-end > .vt-kv:first-child > div:first-child dd { font-weight: 600; font-size: 17px; } .vt-end > .vt-kv:first-child > div:first-child em { font-weight: 400; font-size: 13.5px; }
 .vt-kv { display: grid; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; } .vt-kv > div { display: flex; justify-content: space-between; gap: 16px; } .vt-kv dt { flex: none; color: var(--mute); } .vt-kv dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; } .vt em { color: var(--mute); font-style: normal; } .vt-kv .tk { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .vt-priv { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; } .vt-priv:has(input:checked) { border-color: var(--ink); background: var(--field); }
 .vt-priv svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--mute); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; } .vt-priv:has(input:checked) svg { stroke: var(--ink); }
 .vt-priv span { flex: 1; min-width: 0; line-height: 1.35; } .vt-priv b { display: block; font-size: 14px; font-weight: 600; } .vt-priv small { display: block; font-size: 12.5px; color: var(--mute); } .vt-priv input { flex: none; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 99px; background: color-mix(in srgb, var(--ink) 20%, transparent); -webkit-appearance: none; appearance: none; cursor: pointer; transition: background-color .15s; } .vt-priv input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--mute); transition: transform .15s; } .vt-priv input:checked { background: var(--ink); } .vt-priv input:checked::after { background: var(--card); transform: translateX(16px); } .vt-priv input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.vt-pay { display: flex; flex-wrap: wrap; gap: 8px; } .vt-pay > * { flex: 1 1 148px; } .vt-pay .vt-priv { min-height: 46px; box-sizing: border-box; gap: 8px; padding-block: 0; padding-inline: 11px; } .vt-pay .vt-priv svg { width: 20px; height: 20px; } .vt-pay .vt-priv b { white-space: nowrap; }
 .pricein.vt-addr { padding-block: 14px; } .vt-addr textarea { flex: 1; min-width: 0; padding: 0; border: 0; background: none; outline: none; resize: none; overflow: hidden; word-break: break-all; font: 500 15px/1.5 var(--mono); color: inherit; } @media (pointer: coarse) { .vt-addr textarea { font-size: 16px; } }
 .vt-chk { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; cursor: pointer; } .vt-chk input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
   .vt-sent{list-style:none;margin:10px 0 0;padding:0;font-size:12.5px;opacity:.8}
@@ -555,10 +554,11 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .vt-slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; color: var(--mute); } .vt-slip .sel::after { right: 13px; } .vt-slip select { width: auto; min-height: 38px; padding: 4px 30px 4px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--field); color: var(--ink); font: 400 14px/1.3 var(--sans); -webkit-appearance: none; appearance: none; cursor: pointer; } .vt-slip select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } @media (pointer: coarse) { .vt-slip select { font-size: 16px; } }
 .vt .nothing { gap: 6px; padding: 26px 16px; border: 1px dashed var(--hair-2); border-radius: 14px; } .vt .nothing .btn { margin-top: 8px; } .vt-end:not(:has(.vt-kv, .hint, .cnote, .vt-chk)) { padding: 0; border: 0; } .vt-foot { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.5; color: var(--mute); } .vt-foot summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; font-size: 14px; color: var(--ink); list-style: none; cursor: pointer; } .vt-foot summary::-webkit-details-marker { display: none; } .vt-foot summary::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--mute); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .15s; } .vt-foot[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
 .vt-foot > div { display: grid; gap: 10px; padding-bottom: 6px; } .vt-foot p { margin: 0; } .vt-foot ul { display: grid; gap: 6px; max-width: 70ch; margin: 0; padding: 0 0 0 18px; } .vt-foot a { color: var(--ink); }
-@container shop (max-width: 619px) { .vt { gap: 14px; } .vt-form:has(.vt-box) { gap: 10px; margin-top: 10px; } .vt-box + .vt-box { margin-top: -4px; } .vt-box { padding-block: 10px; } .vt-swap { min-height: 40px; } .vt-priv { padding-block: 8px; } .vt-end { gap: 9px; } }
-@container shop (max-width: 339px) { .vt .fld2 { grid-template-columns: minmax(0, 1fr); } .vt-steps button { padding: 10px 7px; font-size: 11.5px; } .vt-steps b { font-size: 12.5px; } }
-@container shop (max-width: 859px) { .vt-cards { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; } }
-@container shop (min-width: 620px) { .vt-steps button { padding: 12px 16px; font-size: 13px; } .vt-steps b { font-size: 15px; } .vt-p i { width: 34px; height: 34px; border-radius: 9px; } .vt-p .tk { width: 36px; height: 36px; } }
+@container shop (max-width: 619px) { .vt { gap: 12px; padding-top: 0; } .vt-steps button { min-height: 50px; padding-block: 5px; } .vt-n button, .vt-n input { min-height: 38px; } .vt-pay .vt-priv, .vt-pay .seg.wide button { min-height: 40px; } .vt-end .btn { min-height: 48px; } .vt-form:has(.vt-box) { gap: 10px; margin-top: 10px; } .vt-box + .vt-box { margin-top: -4px; } .vt-box { padding-block: 10px; } .vt-swap { min-height: 40px; } .vt-priv { padding-block: 8px; } .vt-end { gap: 9px; } }
+@container shop (max-width: 339px) { .vt .fld2 { grid-template-columns: minmax(0, 1fr); } .vt-steps button { padding-inline: 9px; } .vt-p { display: none; } }
+@container shop (max-width: 859px) { .cards.vt-cards { grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-columns: clamp(88px, 27.5%, 132px); gap: 7px; margin: 8px -2px 0; padding: 2px 26px 2px 2px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-left: 2px; scrollbar-width: none; } .vt-cards::-webkit-scrollbar { display: none; } .vt-cards > li { scroll-snap-align: start; } .cards.vt-cards.few { grid-template-rows: auto; } .vt-cards + .cmore { display: none; } .vt-end { padding: 0; border: 0; } }
+@container shop (min-width: 740px) { .vt-steps { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } .vt-steps > li:last-child:nth-child(odd) { grid-column: auto; } }
+@container shop (min-width: 960px) { .vt-steps button { gap: 12px; min-height: 64px; padding: 8px 14px; } .vt-steps b { font-size: 15px; } .vt-p { gap: 5px; } .vt-p .ar { display: block; } .vt-p i, .vt-p .tk { width: 32px; height: 32px; } .vt-p i { border-radius: 9px; } .vt-p > :last-child { margin-left: 0; box-shadow: none; } .vt-steps [aria-current="true"] .vt-p > :last-child { box-shadow: none; } .vt-p .tok, .vt-p > .tok:last-child, .vt-steps [aria-current="true"] .vt-p > .tok:last-child { border-radius: 50%; } }
 @container shop (min-width: 860px) {
   .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(6, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-shelf, .vt-in, .vt-log, .vt-foot { grid-column: 1; }
   .vt-px { order: 2; } .vt:has(> .vt-shelf:not(:empty)) > .vt-px { order: 4; } .vt-foot { align-self: start; }
@@ -1106,7 +1106,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <!-- the NFTs tab, laid out here so it is there at the first paint and nothing moves when the shelf arrives: shop/cards-app.js draws into these parts -->
     <section class="panel shop" id="cards" aria-label="NFTs for sale" aria-busy="true">
       <h2 class="sr">NFT listings</h2>
-      <div class="cdone"><p class="hint">Pay in TAC and get 20% back, up to 10 TAC (35 on Bad Habits). List for TAC at a fair price and earn daily.</p></div>
+      <div class="cdone"><p class="hint">Pay in TAC: 20% back, up to 10 TAC (35 on Bad Habits).<span class="lg"> List for TAC at a fair price and earn daily.</span></p></div>
       <div class="crail"></div>
       <div class="chead"><div class="mk-host"><dl class="mk-stats"><div><dt>For sale</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 24 h</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 7 days</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>All time</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div></dl></div></div>
       <div class="cvaults"><div class="vl-strip" aria-hidden="true"><span class="vl-chip sk"><i></i><span><small>&nbsp;</small><b>&nbsp;</b></span></span><span class="vl-chip sk"><i></i><span><small>&nbsp;</small><b>&nbsp;</b></span></span><span class="vl-chip sk"><i></i><span><small>&nbsp;</small><b>&nbsp;</b></span></span></div></div>
@@ -1164,14 +1164,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=96ae9a94"></script>
+<script type="module" src="/shop/app.js?cb=927fefa4"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=2e0d4ddd">
-<link rel="modulepreload" href="/shop/vault.js?cb=033f65d3">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=762f416a">
+<link rel="modulepreload" href="/shop/book.js?cb=53b057a9">
+<link rel="modulepreload" href="/shop/vault.js?cb=dbc0dfad">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=19adf66c">
 </template>
 <!-- warm:end -->
 </body>

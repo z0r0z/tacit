@@ -4,7 +4,7 @@
 import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=47d18e85';
 import { floorBest, liveOffers } from '/shop/offers.js?cb=3f9d83af';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=7c532643';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=63ef79e1';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -52,7 +52,7 @@ const CSS = `
 .h-sale .tk { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
 `;
 
-export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, nameOf = (c, id) => `#${id}`, nowSec = () => Math.floor(Date.now() / 1000), fetchJson = null, onData = () => {} }) {
+export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, nameOf = (c, id) => `#${id}`, nowSec = () => Math.floor(Date.now() / 1000), sayVault = (v) => priceText(v, 2), fetchJson = null, onData = () => {} }) {
   const get = fetchJson || (async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json());
   const TAC_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>', ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const M = { data: null, at: 0, busy: false, hist: {}, days: 7, strip: null, chart: null, sig: '', csig: '', hover: null, cur: null };
@@ -99,8 +99,15 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (!weiOf(v)) return cell('Floor', NONE, 'none listed');
     return cell('Floor', money(v, eth), [usd(v, eth) && esc(usd(v, eth)), !eth && weiOf(f.eth) ? `or ${esc(priceText(f.eth, 4))} ETH` : ''].filter(Boolean).join(' · '));
   }
-  function offerCell(addr, f, part) {
-    const o = offersOf(addr), b = o && (o.tac || o.eth);
+  // what the collection's vault pays for any one of them at this moment, when no offer pays more
+  function vaultPays(kind, b) {
+    const pays = C.vaults?.[kind]?.sell ?? null;
+    if (pays === null || (b?.eth && !(tacUsd() && ethUsd()))) return null;
+    return !b || Number(pays) > Number(b.pays) * (b.eth ? ethUsd() / tacUsd() : 1) ? pays : null;
+  }
+  function offerCell(addr, f, part, kind) {
+    const o = offersOf(addr), b = o && (o.tac || o.eth), pays = vaultPays(kind, b);
+    if (pays !== null) return cell('Best offer', `${mark(false)}${esc(sayVault(pays))} ${sym(false)}`, `<a class="linkbtn" href="#${esc(kind)}/vault/sell">from the vault</a>`, 'What the vault pays for any one of them right now, after every fee');
     if (!o) return cell('Best offer', NONE);
     const one = b ? null : namedOf(addr, part);
     if (one) return cell('Best offer', money(one.pays, one.eth), forOne(one));
@@ -137,12 +144,12 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
       const col = COLLECTIONS.concat(WIDE).find((c) => c.key === keyOfKind(kind));
       if (!col) return '';
       const fl = floorsFromList(filterCards(C.list || [], kind))[lc(col.address)] || { tac: null, eth: null, listed: 0 };
-      return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl, kind === 'zombi' || kind === 'zorgified' ? kind : null)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
+      return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl, kind === 'zombi' || kind === 'zorgified' ? kind : null, kind)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
     }
     // the floor and the count are this shelf's own, once it is read
     const mine = C.list ? floorsFromList(filterCards(C.list, kind))[lc(row.c)] || { tac: null, eth: null, listed: 0 } : { ...row.floor, listed: row.listed }, all = windowText(row.salesAll);
     if (C.list && !mine.listed && !row.last && !offersOf(row.c)?.tac && !offersOf(row.c)?.eth && !namedOf(row.c, row.group)) return '';      // nothing listed, sold or offered: the page says that once, below
-    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine, row.group)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} ever sold`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
+    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine, row.group, kind)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} ever sold`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
   }
 
   // ---- every collection side by side ----
@@ -282,7 +289,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const bid = C.bids ? JSON.stringify(row ? offersOf(row.c) : C.bids.length, (k, v) => (typeof v === 'bigint' ? v.toString() : k === 'bidder' || k === 'ids' ? undefined : v)) : '';
     const base = [kind, M.data?.at, M.data?.collections.length, C.list?.length, prices()?.tacUsd, prices()?.ethUsd, Math.floor(nowSec() / 60)];
     const one = C.bids && row && !offersOf(row.c).tac && !offersOf(row.c).eth ? namedOf(row.c, row.group) : null, named = one ? `${one.id}:${one.pays}:${nameOf(one.collection, String(one.ids[0]))}` : '';
-    const sig = [...base, bid, named, histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');
+    const sig = [...base, bid, named, C.vaults?.[kind]?.sell ?? '', histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');
     if (sig !== M.sig) { M.sig = sig; strip().innerHTML = stripFor(kind); }
     if (C.pane === 'activity' && csig !== M.csig) { M.csig = csig; M.hover = null; chart().innerHTML = row ? chartFor(row) : M.data || kind === 'all' ? '' : chartFor({ c: '', group: '' }); }
   }
