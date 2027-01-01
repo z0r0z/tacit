@@ -117,6 +117,9 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
   return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice, maxOpen: STARFISH_MAX_OPEN, perClient: STARFISH_PER_CLIENT });
 }
 
+/// A node's refusal as an error: `revert` when the chain itself refused the call, with what it reverted with (`data`).
+const rpcError = (e) => Object.assign(new Error(e.message || 'rpc error'), { revert: e.code === 3 || /revert/i.test(e.message || ''), ...(typeof e.data === 'string' ? { data: e.data } : {}) });
+
 /// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
 const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
 
@@ -143,7 +146,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(12_000) });
         const j = await r.json();
         if (!j.error) return j.result;
-        last = Object.assign(new Error(j.error.message || 'rpc error'), { revert: j.error.code === 3 || /revert/i.test(j.error.message || '') });
+        last = rpcError(j.error);
         if (last.revert || /already known|nonce too low/i.test(last.message)) throw last;
       } catch (e) { if (e.revert || /already known|nonce too low/i.test(e.message || '')) throw e; last = e; }
     }
@@ -160,7 +163,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(12_000) });
         const j = await r.json();
         if (!j.error) return j.result;
-        last = Object.assign(new Error(j.error.message || 'rpc error'), { revert: j.error.code === 3 || /revert/i.test(j.error.message || '') });
+        last = rpcError(j.error);
         if (last.revert) throw last;
       } catch (e) { if (e.revert) throw e; last = e; }
     }

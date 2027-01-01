@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { keccak_256, bytesToHex, secp } from '../dapp/vendor/tacit-deps.min.js';
-import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, SEEDER, TAC_ETH, BUY_NFTS, BUY_GAS, BUY_MOST, buyData, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
+import { CALLS, CORE, SWAP_ROUTER02, SWAP_TOKENS, LIVE_TOKENS, SWAP_GAS, ANNOUNCE_GAS, SEAL_MAX, SWAP_CARRIED, SEL, depositNullifier, pendingKey, signerOf, completeDigestOf, parseIntent, SEEDER, TAC_ETH, BUY_NFTS, BUY_GAS, BUY_MOST, buyData, parseSeal, encodeIntent, escrowAddress, cloneAddress, liveExecuteData, LIVE_ROUTE, TRIAL_CODE, trialSays, makeStarfishSwaps, memSwapStore, withStarfishSwaps } from '../server/starfish-swap.mjs';
 import { Refusal, decodeComplete } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -36,11 +36,22 @@ function world() {
   };
   // the router's own rule for an escrow (a clone of its box code at the intent's salt), which the relay computes for itself
   w.escrowOf = (i) => escrowAddress(encodeIntent(parseIntent(i)), IMPL);
+  const laneOf = (data) => data.slice(10 + 64, 10 + 128).slice(24);   // (of a call to the helper: the route's target)
   const estimate = (p) => {
     assert.equal(p[0].from, RELAY);
+    // a trial: the relay's own address, given code for this one question, makes the helper's call for the receiver named and reverts with what came of it (`w.pays`; a lane not in it cannot be seen)
+    if (p[0].to === RELAY) {
+      assert.equal(p[1], 'latest'); assert.deepEqual(p[2], { [RELAY]: { code: TRIAL_CODE } });
+      const d = p[0].data.slice(2), at = (k) => '0x' + d.slice(64 * k + 24, 64 * k + 64); assert.deepEqual([at(0), at(1), at(2)], [WBTC, DEST, HELPER]);
+      const lane = laneOf('0x' + d.slice(192)), paid = w.pays.get(lane); w.trials.push(lane);
+      if (paid === 'hangs') return new Promise(() => {});
+      if (Array.isArray(paid)) return new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('execution reverted'), { revert: true, data: '0x' + word(paid[1]) })), paid[0]));   // (an answer that takes its time)
+      if (paid === undefined) throw new Error('rpc method is not whitelisted');
+      throw Object.assign(new Error('execution reverted'), { revert: true, data: '0x' + (paid === null ? 'f'.repeat(64) : word(paid)) });
+    }
     if (p[0].to === HELPER) {
-      if (w.liveReverts.has(p[0].data.slice(10 + 64, 10 + 128).slice(24))) throw Object.assign(new Error('execution reverted'), { revert: true });
-      return '0x' + (w.liveGas.get(p[0].data.slice(10 + 64, 10 + 128).slice(24)) ?? w.est).toString(16);
+      if (w.liveReverts.has(laneOf(p[0].data))) throw Object.assign(new Error('execution reverted'), { revert: true });
+      return '0x' + (w.liveGas.get(laneOf(p[0].data)) ?? w.est).toString(16);
     }
     assert.equal(p[0].to, CALLS);
     const run = p[0].data.slice(2, 10) === SEL.execute;
@@ -98,7 +109,7 @@ function world() {
       w.completes.push({ data, c, job }); w.jobs.set(id, job); return job;
     },
   };
-  w.liveReverts = new Set(); w.liveGas = new Map();
+  w.liveReverts = new Set(); w.liveGas = new Map(); w.pays = new Map(); w.trials = [];
   // the boxes contract's `boxOf`, the completions the relay sent, and the Starfish node: what it was handed and what it says of each spend
   w.pending = new Set(); w.boxes = new Map(); w.boxAsks = []; w.completes = []; w.completeRefuse = null; w.order = [];
   w.nodePosts = []; w.nodeSays = null;
@@ -1150,6 +1161,49 @@ await check('a route that takes more gas than the relay sends is passed over for
   assert.equal(w.sends.length, 1, d.jobs.get(job.escrow).why);
   assert.equal(w.sends[0].data.slice(10 + 64 + 24, 10 + 128), word(2).slice(24));
   assert.equal(w.sends[0].gasCap, 2_500_000n);
+});
+
+// what each route pays when it is run, and which one goes. `pays[k]`: lane k+1's payout, null when its run fails, undefined when no endpoint would say.
+const runs = async (w, lanes, pays, gas = []) => {
+  pays.forEach((v, k) => { if (v !== undefined) w.pays.set(word(k + 1).slice(24), v); if (v === null) w.liveReverts.add(word(k + 1).slice(24)); });
+  gas.forEach((v, k) => w.liveGas.set(word(k + 1).slice(24), v));
+  const d = w.desk({ env: liveEnv, routes: quoting(lanes), liveWait: { trial: 400, rest: 200 } }), i = liveIntent(w), job = await d.submit({ intent: i }, 'a');
+  fundLive(w, i); await d.pass();
+  assert.deepEqual(w.plainSims, [], 'an ordinary node is shown nothing of it');
+  return { went: w.sends.length ? Number(BigInt('0x' + w.sends[0].data.slice(10 + 64 + 24, 10 + 128))) : null, why: d.jobs.get(job.escrow).why, trials: w.trials.length, sims: w.sealedSims.length - w.trials.length, d, job };
+};
+await check('the route that pays most goes, not the one that quotes most; one whose run fails is left for last', async () => {
+  const lanes = [lane(1, 4_000_000n), lane(2, 3_990_000n), lane(3, 3_980_000n)];
+  let r = await runs(world(), lanes, [3_950_000n, 3_985_000n, 3_970_000n]); assert.deepEqual([r.went, r.trials, r.sims], [2, 3, 1], 'seen once each, and only the one that goes is simulated');
+  r = await runs(world(), lanes, [null, 3_960_000n, 3_970_000n]); assert.deepEqual([r.went, r.sims], [3, 1]);
+  r = await runs(world(), lanes, [null, null, null]); assert.equal(r.went, null); assert.match(r.why, /no route would run/); assert.equal(r.sims, 3, 'a trial is not the last word: each is still simulated');
+  r = await runs(world(), lanes, [4_000_000n, 4_000_000n, 4_000_000n]); assert.equal(r.went, 1, 'the best quote, of those that pay the same');
+});
+await check('a route no endpoint would run is taken to pay a quarter of a percent under its quote', async () => {
+  const lanes = [lane(1, 4_000_000n), lane(2, 3_999_000n)];
+  assert.equal((await runs(world(), lanes, [undefined, undefined])).went, 1, 'none seen: by the quotes, as ever');
+  assert.equal((await runs(world(), lanes, [undefined, 3_995_000n])).went, 2); assert.equal((await runs(world(), lanes, [undefined, 3_950_000n])).went, 1, 'one that was seen to pay a good deal less does not take its place');
+  const w = world(); delete w.own.rpcSealed; w.own.rpc = ((was) => async (m, p) => { if (m === 'eth_estimateGas') { assert.notEqual(p[0].to, RELAY, 'a trial is not shown to an ordinary node'); w.plainSims.length = 0; return '0x' + w.est.toString(16); } return was(m, p); })(w.own.rpc);
+  const d = w.desk({ env: liveEnv, routes: quoting(lanes) }), i = liveIntent(w); await d.submit({ intent: i }, 'a'); fundLive(w, i); await d.pass(); assert.equal(w.sends.length, 1); assert.equal(w.trials.length, 0);
+});
+await check('a route that hangs is not waited for long once another is seen to pay', async () => {
+  const w = world(), t0 = Date.now(), slow = { ...lane(1, 4_100_000n), firm: () => new Promise(() => {}) };
+  w.pays.set(word(1).slice(24), 4_100_000n);
+  let r = await runs(w, [slow, lane(2, 4_000_000n)], [undefined, 3_990_000n]); assert.equal(r.went, 2); assert.ok(Date.now() - t0 < 2000);
+  r = await runs(world(), [lane(1, 4_000_000n), lane(2, 3_999_000n), lane(3, 3_998_000n)], [[350, 3_960_000n], [500, 3_997_000n], 'hangs']); assert.equal(r.went, 2, 'an answer that is in before the choice is made counts, however long it took');
+  r = await runs(world(), [lane(1, 4_000_000n), lane(2, 3_990_000n)], ['hangs', 'hangs']); assert.deepEqual([r.went, r.trials, r.sims], [1, 2, 1], 'nor an endpoint that does not answer a trial: the quotes stand');
+});
+await check('when the run fee does not cover the best route’s gas, one that pays nearly as much goes, and one that pays a good deal less waits', async () => {
+  const lanes = [lane(1, 4_000_000n), lane(2, 3_990_000n)], dear = 2_000_000n, light = 300_000n;   // (the fee here is worth 1,000,000 gas at 1 gwei)
+  const at = () => { const w = world(); w.prio = 0n; return w; };
+  assert.equal((await runs(at(), lanes, [4_000_000n, 3_985_000n], [dear, light])).went, 2);
+  const r = await runs(at(), lanes, [4_000_000n, 3_900_000n], [dear, light]); assert.equal(r.went, null); assert.match(r.why, /waiting for cheaper gas/);
+  assert.equal((await runs(at(), lanes, [4_000_000n, 3_900_000n], [light, light])).went, 1);
+});
+await check('a trial’s answer is what was gained, that the run fails, or nothing', () => {
+  const says = (data, revert = true) => trialSays({ revert, ...(data === undefined ? {} : { data }) });
+  assert.equal(says('0x' + word(5)), 5n); assert.equal(says('0x' + 'f'.repeat(64)), 0n);
+  for (const x of [undefined, '0x', '0x08c379a0' + word(32), '0x' + 'f'.repeat(63) + '0']) assert.equal(says(x), null); assert.equal(says('0x' + word(5), false), null);
 });
 
 await check('a price under the floor sends nothing, is not asked again at once, and comes back after the deadline', async () => {
