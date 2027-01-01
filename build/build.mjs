@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConst } from 'node:zlib';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHROME_PAGES, chromePage } from './chrome.mjs';
+import { CHROME_PAGES, bareCss, chromePage } from './chrome.mjs';
 import { livePage } from './live.mjs';
 import { firstStyles, EARLY } from './first-styles.mjs';
 
@@ -669,16 +669,18 @@ function noTile(text) {
   if (!TILE_BLOCK.test(text) || (text.match(STORY_PRELOAD) || []).length !== 7) throw new Error('index.html should have a <!-- tile:begin --> block and preload the 7 files of the story\'s picture: update noTile in build/build.mjs');
   return text.replace(TILE_BLOCK, '').replace(STORY_PRELOAD, '');
 }
-// The farm page's form, drawn by its own module (dapp/trade/farm-form.js) and written into the page, so the first paint has the form and not an empty card.
-const FARM_BLOCK = /<!-- farm-form:begin -->[\s\S]*?<!-- farm-form:end -->/;
+// The farm page's form, drawn by its own module (dapp/trade/farm-form.js) and written into the page with its styles (dapp/trade/farm-form.css), so the first paint has the form and not
+// an empty card. /rewards/ shows the same form when its row is opened, and loads both files then.
+const FARM_BLOCK = /<!-- farm-form:begin -->[\s\S]*?<!-- farm-form:end -->/, FARM_STYLES = /\/\* farm-form:begin [^*]*\*\/[\s\S]*?\/\* farm-form:end \*\//;
 const { farmHtml, FARM_PAGE } = await import('../dapp/trade/farm-form.js');
 function farmForm(write) {
-  const file = join(DAPP_DIR, 'farm', 'index.html'), before = readFileSync(file, 'utf8');
-  if (!FARM_BLOCK.test(before)) throw new Error('farm/index.html has no <!-- farm-form:begin --> block');
-  const after = before.replace(FARM_BLOCK, () => `<!-- farm-form:begin -->${farmHtml(FARM_PAGE)}<!-- farm-form:end -->`);
+  const file = join(DAPP_DIR, 'farm', 'index.html'), before = readFileSync(file, 'utf8'), css = bareCss(readFileSync(join(DAPP_DIR, 'trade', 'farm-form.css'), 'utf8'));
+  for (const re of [FARM_BLOCK, FARM_STYLES]) if (!re.test(before)) throw new Error(`farm/index.html has no ${re} block`);
+  const after = before.replace(FARM_BLOCK, () => `<!-- farm-form:begin -->${farmHtml(FARM_PAGE)}<!-- farm-form:end -->`)
+    .replace(FARM_STYLES, () => `/* farm-form:begin (trade/farm-form.css, written here by the build: edit that file) */\n${css}\n/* farm-form:end */`);
   if (after === before) return [];
   if (write) writeFileSync(file, after);
-  return ['farm/index.html does not hold the form trade/farm-form.js draws'];
+  return ['farm/index.html does not hold the form trade/farm-form.js draws, or its styles'];
 }
 // What dapp/lander/contracts.js says is live, written into the front page (build/live.mjs); /tac/ and /spx/ are made from it afterwards.
 function liveParts(write) {

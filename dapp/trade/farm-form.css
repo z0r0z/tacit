@@ -1,0 +1,77 @@
+/* The TAC/ETH form as /farm/ and /rewards/ show it (trade/farm-form.js draws it, trade/farm.js works it). The build writes these rules into /farm/, whose first paint has the form
+   (build/build.mjs farmForm); /rewards/ loads this file when its pool row is first opened. Every rule is the form's alone (.farm-host): the buttons' own look (.btn) is the page's,
+   since the wallet's sheets wear it too. */
+
+/* (its heading and its APR are said above it, by the card on /farm/ and by the row on /rewards/) */
+.farm-host #fm-h, .farm-host .fm-stats > div:first-child { display: none; }
+.farm-host .err { color: var(--err); } .farm-host .ok { color: var(--ok); }
+.farm-host .note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--mute); text-wrap: pretty; } .farm-host .note.err { color: var(--err); } .farm-host .note a { color: var(--ink); }
+.farm-host h3, .farm-host .lbl, .farm-host .fm-stats .k { font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.farm-host h3 { margin: 0 0 8px; }
+.farm-host .fm-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+.farm-host .fm-stats > div { display: grid; gap: 4px; align-content: start; padding: 13px 16px; }
+.farm-host .fm-stats > div:nth-child(n+3) { border-left: 1px solid var(--hair); }
+.farm-host .fm-stats > .note { grid-column: 1 / -1; margin: 0; padding: 13px 16px; }
+.farm-host .fm-stats b { display: flex; align-items: center; gap: 7px; font: 400 23px/1.15 var(--serif); white-space: nowrap; }
+.farm-host .fm-stats b .tk { width: 16px; height: 16px; margin: 0; }
+.farm-host .fm-stats .s { font-size: 12px; line-height: 1.5; color: var(--mute); text-wrap: pretty; }
+.farm-host .fm-stats [data-wait] { color: color-mix(in srgb, var(--mute) 60%, transparent); }
+/* what the wallet holds, and what is left in the ended farm: one bordered block, its two ways out side by side */
+.farm-host .fm-pos { display: flex; flex-wrap: wrap; column-gap: 8px; margin-top: 14px; padding: 16px; border: 1px solid var(--hair); border-radius: 14px; }
+.farm-host .fm-pos > * { flex: 1 1 100%; min-width: 0; }
+.farm-host .fm-pos > h3:not(:first-child) { margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.farm-host .fm-pos > .note { margin: 0 0 6px; }
+.farm-host .fm-pos .kv { padding: 6px 0; font-size: 13px; }
+.farm-host .fm-pos > .btn.ghost { flex: 1 1 calc(50% - 4px); min-height: 44px; margin-top: 10px; padding: 8px 12px; font-size: 12.5px; border-radius: 12px; }
+.farm-host .wd { margin: 8px 0 0; border-top: 1px solid var(--hair); padding-top: 8px; }
+.farm-host .wd > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 6px 0; font-size: 12.5px; color: var(--mute); }
+.farm-host .wd > summary::-webkit-details-marker { display: none; }
+.farm-host .wd > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .farm-host .wd[open] > summary::before { transform: rotate(90deg); }
+.farm-host .btn.sm { width: auto; min-height: 28px; margin: 0; padding: 2px 12px; font-size: 12px; letter-spacing: 0; border-radius: 999px; }
+.farm-host .wd .btn { min-height: 44px; font-size: 13px; }
+.farm-host .fm-out { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.farm-host .kv { display: flex; justify-content: space-between; gap: 12px; margin: 0; padding: 5px 0; font-size: 12.5px; color: var(--mute); }
+.farm-host .kv > span:first-child { flex: none; } .farm-host .kv b { font: 400 12.5px/1.6 var(--mono); color: var(--ink); text-align: right; overflow-wrap: anywhere; } .farm-host .kv b.err { color: var(--err); } .farm-host .kv b.ok { color: var(--ok); }
+.farm-host .kv.earned { align-items: center; } .farm-host .kv .rt { display: inline-flex; align-items: center; gap: 10px; }
+/* the form: its title and the choice of what to add on one line, then the fields */
+.farm-host .fm-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; margin-top: 18px; }
+.farm-host .fm-add > * { grid-column: 1 / -1; min-width: 0; }
+.farm-host .fm-add > h3 { grid-column: 1; margin: 0; }
+.farm-host .fm-add > #fm-mode { grid-column: 2; grid-row: 1; margin: 0 !important; }
+.farm-host .fm-add > .fm-how { margin-top: 14px; }
+.farm-host .seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, auto); gap: 2px; padding: 3px; background: var(--field); border: 1px solid var(--hair); border-radius: 999px; }
+.farm-host .seg button { min-height: 28px; padding: 2px 13px; font: 500 11.5px var(--mono); color: var(--mute); background: none; border: 0; border-radius: 999px; cursor: pointer; transition: background-color .15s, color .15s; }
+.farm-host .seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+@media (hover: hover) { .farm-host .seg button:hover:not([aria-pressed="true"]) { color: var(--ink); } }
+.farm-host .lbl { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 14px 0 6px; }
+.farm-host .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font: 11.5px var(--mono); letter-spacing: 0; text-transform: none; }
+@media (hover: hover) { .farm-host .linkbtn:hover { color: var(--ink); } }
+.farm-host .amt { display: flex; align-items: center; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; transition: border-color .15s, box-shadow .15s; }
+.farm-host .amt:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 10%, transparent); }
+.farm-host .amt:has([aria-invalid]) { border-color: var(--err); }
+.farm-host .amt input { flex: 1; min-width: 0; font: 400 30px/1.15 var(--serif); color: var(--ink); background: none; border: 0; padding: 12px 16px; outline: none; }
+.farm-host .amt .u { display: inline-flex; align-items: center; gap: 7px; margin-right: 10px; padding: 6px 12px 6px 8px; color: var(--ink); background: var(--card); border: 1px solid var(--hair); border-radius: 999px; font: 500 12.5px/1 var(--mono); white-space: nowrap; }
+.farm-host .quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.farm-host .quick button { min-height: 28px; padding: 0 11px; font: 500 11.5px/1 var(--mono); color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 999px; cursor: pointer; transition: border-color .15s, color .15s, transform .2s var(--spring); }
+@media (hover: hover) { .farm-host .quick button:hover { color: var(--ink); border-color: var(--ink); } }
+.farm-host .quick button:active { transform: scale(.95); }
+.farm-host .quick button small { font-size: 11px; margin-left: 5px; }
+.farm-host .fm-rcpt { margin: 14px 0 0; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; animation: rcpt .22s ease-out; }
+.farm-host .fm-rcpt .note { margin: 6px 0 0; } .farm-host .fm-rcpt .note:first-child { margin: 0; }
+@keyframes rcpt { from { opacity: 0; transform: translateY(-4px); } }
+.farm-host .status { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; } .farm-host .status:empty { margin: 0; } .farm-host .status a { color: var(--ink); }
+
+@media (max-width: 560px) {
+  .farm-host .fm-stats > div { gap: 3px; padding: 11px 8px 10px 11px; } .farm-host .fm-stats .k { font-size: 10px; letter-spacing: .02em; }
+  .farm-host .fm-stats b { gap: 5px; font-size: clamp(17px, 5vw, 20px); } .farm-host .fm-stats b .tk { width: 14px; height: 14px; }
+  .farm-host .fm-stats .s { font-size: 11px; line-height: 1.4; min-height: 2.8em; }      /* (two lines there, before and after they are read) */
+  .farm-host .fm-add { margin-top: 14px; }
+  .farm-host .fm-pos { padding: 14px; } .farm-host .fm-pos > .btn.ghost { flex-basis: 100%; }
+}
+/* (three figures side by side are too tight to read there) */
+@media (max-width: 359px) {
+  .farm-host .fm-stats { grid-template-columns: minmax(0, 1fr); }
+  .farm-host .fm-stats > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 12px; }
+  .farm-host .fm-stats .s { grid-column: 1 / -1; min-height: 0; } .farm-host .fm-stats > div:nth-child(n+3) { border-left: 0; border-top: 1px solid var(--hair); }
+  .farm-host .fm-add > #fm-mode { grid-column: 1 / -1; grid-row: auto; justify-self: start; margin-top: 10px !important; }
+}

@@ -157,7 +157,7 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
 // Inline, the stylesheet goes without its comments (chrome.css keeps them): every page's first paint waits for it.
-const bareCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim();
+export const bareCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim();
 const bareJs = (js) => transformSync(js, { charset: 'utf8', legalComments: 'none' }).code.trim();
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
