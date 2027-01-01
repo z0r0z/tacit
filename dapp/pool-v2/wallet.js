@@ -373,10 +373,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const made = !g, added = paid != null && !g?.paid.includes(paid);
     if (made) tied.push(g = { nfs, until: 0, paid: [] });
     if (added) g.paid.push(paid);
+    g.out ??= new Set(); // the payees this set is on its way to now (this visit's sends, not kept)
     const seq = g.seq = ++ties;
     // Even a repeat using identical notes must check the latest stored version.
     await keepTied();
     if (keptTied?.blocked) throw journalError();
+    if (paid != null) g.out.add(paid);
     const undo = async () => {
       if (g.seq !== seq || !(made || added)) return;
       if (made) { const i = tied.indexOf(g); if (i >= 0) tied.splice(i, 1); } else g.paid.splice(g.paid.indexOf(paid), 1);
@@ -464,10 +466,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       throw Object.assign(new Error('This scan is missing the notes of an earlier payment to this recipient. Check that payment and scan again with an up-to-date node. Nothing was sent this time.'), { missingPaymentInputs: true });
     }
     const reverted = same.find((g) => g.until > Date.now());
-    // the earlier ones this spend must take a note of, so that both cannot land: reverted, of unknown fate, or with a note free again. All of
-    // them: a spend takes two notes, so where no two touch every one, nothing is proven. One on its way is left to land, and the person is
-    // told of it (`inFlight`)
-    const redo = same.filter((g) => g === reverted || g.unsure || [...g.nfs].some((nf) => !pending.has(nf)));
+    // the earlier ones this spend must take a note of, so that both cannot land: all of them but those on their way (refused, reverted, of
+    // unknown fate, or from an earlier visit). A note held is not enough to say one is on its way: another spend may be what holds it. A
+    // spend takes two notes, so where no two touch every one, nothing is proven. One on its way is left to land, and the person is told of
+    // it (`inFlight`)
+    const redo = same.filter((g) => g.unsure || !g.out?.has(paid) || [...g.nfs].some((nf) => !pending.has(nf)));
     const must = redo.map((g) => g.nfs), inFlight = same.some((g) => !redo.includes(g));
     const open = new Set(); // notes of a spend of unknown fate: held out of every spend but one to the same payee
     for (const g of redo) if (g.unsure) for (const nf of g.nfs) open.add(nf);
@@ -483,13 +486,14 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       const mode = await proofMode();
       await ask({ self: true, fee: 0n, relayer: self.from, asset: BigInt(asset), amount, fn, recipient: BigInt(exit) > 0n ? String(recipient) : null, payee, ...(inFlight ? { inFlight } : {}), ...(show ?? {}) });
       const { tx, inputs } = await proveSpend({ keys, scanner, chainId, pool, asset, pay, exit, recipient, fee: 0n, relayer: self.from, caller, exitData, ...pick }, mode);
-      const { undo } = await tie(inputs, paid);
+      const { group, undo } = await tie(inputs, paid);
       const added = holdNotes(inputs);
       // a note that was held stays held if this spend is given up: only a relayed spend's hold ending, or the chain showing it spent, frees
       // it. A spend that surely never left is forgotten, so the next one need not use its notes
       const release = ({ unsent = false } = {}) => {
         const h = heldNow();
         for (const nf of unsent ? added : inputs.map((n) => n.nf)) if (!h.has(nf)) pending.delete(nf);
+        group.out.delete(paid);
         return unsent ? undo() : undefined;
       };
       return { self: true, fee: 0n, tx, call: { to, data: txCall(fn, tx) }, release };
@@ -540,6 +544,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
         let st;
         try { st = await relay.wait(sent.id, opts); } catch (e) { group.unsure = true; throw e; }
         const reverted = st.state === 'failed' && /reverted on chain/.test(st.error || '');
+        if (st.state === 'failed' || st.state === 'refused') group.out.delete(paid);
         if ((st.state === 'failed' && !reverted) || st.state === 'refused') for (const n of inputs) pending.delete(n.nf);
         else if (reverted && !group.until) { group.until = Date.now() + HELD_MS; await keepTied(); } // held here as long as the relayer holds them
         // a V2 deposit's run that reverted because V2 already holds the deposit is funded, not failed: the note was not spent
@@ -554,7 +559,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       // a submission that surely failed frees its notes; one whose fate is unknown keeps them held until a scan shows them, save for a
       // payment to the same payee tried again, which takes one of them (a relayer that has this one refuses that: "already being sent")
       if (e?.offRoute || e?.unsent) { for (const nf of added) pending.delete(nf); await undo(); } // it never left this device
-      else if (e?.rejected) for (const n of inputs) pending.delete(n.nf);
+      else if (e?.rejected) { group.out.delete(paid); for (const n of inputs) pending.delete(n.nf); }
       else group.unsure = true;
       throw built.mode === 'alone' && noAloneRelay(e) ? ownAccountOnly() : e;
     }

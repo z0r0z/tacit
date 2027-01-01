@@ -78,6 +78,10 @@ export function inputsFor({ scanner, asset, need, exclude = new Set(), first = [
   const inputs = pickInputs(free, need, first, must);
   if (inputs) return inputs;
   if (pickInputs(free, need)) {
+    // every note of an earlier payment to replace is in another spend: no amount helps until that one lands
+    if (must.some((g) => !free.some((n) => g.has(n.nf)))) {
+      throw Object.assign(new Error('An earlier payment to this address can still be sent, and its notes are in another payment that is still on its way. Wait for that to land, then try again. Nothing was sent.'), { held: true });
+    }
     // more than two earlier payments to replace: no amount makes one spend touch them all
     if (must.length > 2 && !pickInputs(free, 0n, [], must)) {
       throw Object.assign(new Error('Several earlier payments to this address can still be sent, and one spend cannot replace them all. Wait for one to land, or move one of their notes with a payment to someone else, then try again. Nothing was sent.'), { held: true });
