@@ -1,6 +1,6 @@
 // The sign-in of every page beside the front page, and its connect: the shared view (sign-in.js) in a sheet of its own.
-import { mountSignIn, pickWallet } from '/sign-in.js?cb=00000000';
-import { overlay } from '/trade/sheet.js?cb=dc9667e1';
+import { mountSignIn, pickWallet } from '/sign-in.js?cb=3f10bbdc';
+import { overlay } from '/trade/sheet.js?cb=cbbc864b';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
 export class Cancelled extends Error { constructor(m = 'Cancelled.') { super(m); this.unlockCancelled = true; } }
@@ -25,33 +25,47 @@ export function signInSheet(session, { why = '', first = 'eth', here = null } = 
   });
 }
 
-// Connects an Ethereum account to a page's wallet (trade/wallet.js). Resolves true once there is one, false when the sheet was closed without.
+// ── connecting an Ethereum account ──
 const QUIET_MS = 400;                                   // how long a wallet that already knows this site may take to say so before the sheet opens
+const within = (p) => Promise.race([Promise.resolve(p).catch(() => null), new Promise((r) => { setTimeout(r, QUIET_MS, null); })]);
+// `evm` lists the wallets here, `reach({ uuid, wc, signal })` asks one, `done()` is true once an account is connected, `onChange(fn)` says that one showed up by itself.
+function connectIn({ evm, reach, done, onChange = () => () => {} }) {
+  return new Promise((resolve) => {
+    let view = null;
+    const o = overlay({ title: 'Connect a wallet', slim: true, onClose() { off(); view?.stop(); resolve(); } });
+    const off = onChange(() => { if (done()) o.close(); });
+    view = mountSignIn(o.body, { connect: true, frame: o, onOpen: o.close, evm, open: (way, known, how) => reach(how) });
+    view.start();
+  });
+}
+
+// To a page's trade/wallet.js. Resolves true once there is an account, false when the sheet was closed without.
 export async function connectSheet(wallet) {
   const W = wallet.state, byCode = (w) => !!w.provider?.isWalletConnect, here = () => wallet.available();
   const [one, more] = here().filter((w) => !byCode(w));
-  if (one && !more) await Promise.race([wallet.connect(one, { silent: true }).catch(() => {}), new Promise((r) => { setTimeout(r, QUIET_MS); })]);
-  if (W.account) return true;
-  return new Promise((resolve) => {
-    let view = null;
-    const o = overlay({ title: 'Connect a wallet', slim: true, onClose() { off(); view?.stop(); resolve(!!W.account); } });
-    // an account that shows up meanwhile, from a wallet that was slow to say so or from another tab, is connected
-    const off = wallet.onChange(() => { if (W.account) o.close(); });
-    view = mountSignIn(o.body, {
-      connect: true, frame: o, onOpen: o.close,
-      // the wallets here under evm-wallet.js's names for them
-      evm: {
-        listProviders: () => here().map((w) => ({ uuid: w.info?.uuid, name: w.info?.name, icon: w.info?.icon, rdns: w.info?.rdns, walletConnect: byCode(w) })),
-        hasBrowserWallet: () => here().some((w) => !byCode(w)),
-        soleWallet: () => { dispatchEvent(new Event('eip6963:requestProvider')); },
-      },
-      async open(way, known, { uuid, wc, signal }) {
-        const w = here().find((x) => (wc ? byCode(x) : x.info?.uuid === uuid));
-        if (!w) throw new Error('That wallet is not in this browser any more. Reload the page.');
-        await wallet.connect(w, { signal });
-        if (!W.account) throw new Error('Your wallet shared no account. Unlock it, then try again.');
-      },
-    });
-    view.start();
+  if (one && !more) await within(wallet.connect(one, { silent: true }));
+  if (!W.account) await connectIn({
+    // the wallets here under evm-wallet.js's names for them
+    evm: {
+      listProviders: () => here().map((w) => ({ uuid: w.info?.uuid, name: w.info?.name, icon: w.info?.icon, rdns: w.info?.rdns, walletConnect: byCode(w) })),
+      hasBrowserWallet: () => here().some((w) => !byCode(w)),
+      soleWallet: () => { dispatchEvent(new Event('eip6963:requestProvider')); },
+    },
+    done: () => !!W.account, onChange: wallet.onChange,
+    async reach({ uuid, wc, signal }) {
+      const w = here().find((x) => (wc ? byCode(x) : x.info?.uuid === uuid));
+      if (!w) throw new Error('That wallet is not in this browser any more. Reload the page.');
+      await wallet.connect(w, { signal });
+      if (!W.account) throw new Error('Your wallet shared no account. Unlock it, then try again.');
+    },
   });
+  return !!W.account;
+}
+
+// To a page's evm-wallet.js. Resolves to { provider, address }, or null when the sheet was closed without.
+export async function connectEvmSheet(evm) {
+  const [one, more] = evm.listProviders().filter((w) => !w.walletConnect);
+  let got = one && !more ? await within(evm.connect({ uuid: one.uuid, quiet: true })) : null;
+  if (!got) await connectIn({ evm, done: () => !!got, async reach({ uuid, wc, signal }) { got = await evm.connect({ uuid, wc, signal }); } });
+  return got;
 }

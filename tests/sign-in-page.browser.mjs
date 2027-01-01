@@ -1,0 +1,278 @@
+// The one sign-in and the one connect sheet (dapp/sign-in.js, dapp/trade/sign-in.js) on real pages, in a real browser: the wallets here sign with real keys, the
+// passkey is a virtual authenticator with PRF, and the phone is the stand-in of wc-fake.mjs. Every request off this machine is refused.
+// Run: [PLAYWRIGHT=…] [PW_EXE=<chromium>] [SHOTS=<folder>] node tests/sign-in-page.browser.mjs
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as secp from '@noble/secp256k1';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha256';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { useWcFake } from './wc-fake.mjs';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
+const DAPP = fileURLToPath(new URL('../dapp/', import.meta.url)), SHOTS = process.env.SHOTS || '';
+secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
+const utf8 = (s) => new TextEncoder().encode(s), hex = (b) => Buffer.from(b).toString('hex'), unhex = (s) => new Uint8Array(Buffer.from(String(s).replace(/^0x/, ''), 'hex'));
+const keyOf = (name) => sha256(utf8(name));
+const addressOf = (priv) => '0x' + hex(keccak_256(secp.getPublicKey(priv, false).slice(1)).slice(12));
+function personalSign(priv, messageHex) {
+  const m = unhex(messageHex), s = secp.sign(keccak_256(secp.etc.concatBytes(utf8(`\x19Ethereum Signed Message:\n${m.length}`), m)), priv);
+  return '0x' + hex(s.toCompactRawBytes()) + (27 + s.recovery).toString(16);
+}
+function bitcoinSign(priv, text) {
+  const m = utf8(text), head = m.length < 253 ? [m.length] : [253, m.length & 255, m.length >> 8];
+  const s = secp.sign(sha256(sha256(secp.etc.concatBytes(utf8('\x18Bitcoin Signed Message:\n'), Uint8Array.from(head), m))), priv);
+  return Buffer.from([39 + s.recovery, ...s.toCompactRawBytes()]).toString('base64');
+}
+const ETH = { a: keyOf('first account'), b: keyOf('second account') };
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+const site = createServer((q, r) => {
+  let f = join(DAPP, decodeURIComponent(new URL(q.url, 'http://x').pathname));
+  if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
+  if (!f.startsWith(DAPP) || !existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' }); r.end(readFileSync(f));
+});
+await new Promise((go) => site.listen(0, '127.0.0.1', go));
+const base = `http://localhost:${site.address().port}`;
+const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
+
+// Runs before the page's own code: the wallets. `window.__w` is how the test answers for the person: 'yes' at once, 'no', or 'hold' until `__w.let()`.
+const WALLETS = `(${function wallets({ eth, btc }) {
+  const W = window.__w = { mode: 'yes', asked: [], held: [], let() { const h = W.held; W.held = []; h.forEach((f) => f()); } };
+  const person = async (what) => {
+    W.asked.push(what);
+    if (W.mode === 'hold') await new Promise((go) => W.held.push(go));
+    if (W.mode === 'no') throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
+  };
+  for (const [i, { name, rdns, account, known }] of eth.entries()) {
+    const on = {}, kept = 'wallet open ' + i; let open = !!known || !!sessionStorage.getItem(kept);
+    const provider = {
+      on(e, f) { (on[e] ||= []).push(f); return provider; }, removeListener(e, f) { on[e] = (on[e] || []).filter((x) => x !== f); return provider; },
+      async request({ method, params }) {
+        if (method === 'eth_chainId') return '0x1';
+        if (method === 'eth_accounts') return open ? [account] : [];
+        if (method === 'eth_requestAccounts') { if (!open) { await person(name + ' connect'); open = true; sessionStorage.setItem(kept, 1); } return [account]; }
+        if (method === 'personal_sign') { await person(name + ' sign'); return window.__ethSign(account, params[0]); }
+        if (method === 'eth_getCode') return '0x';
+        if (method === 'wallet_revokePermissions') { open = false; sessionStorage.removeItem(kept); return null; }
+        throw Object.assign(new Error('the method does not exist'), { code: -32601 });
+      },
+    };
+    const detail = Object.freeze({ info: { uuid: 'wallet-' + i, name, rdns, icon: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" rx="2" fill="#57c"/></svg>') }, provider });
+    if (!i) window.ethereum = provider;
+    const say = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
+    window.addEventListener('eip6963:requestProvider', say); say();
+  }
+  if (btc) {
+    let open = false;
+    window.unisat = window.unisat_wallet = { on() {}, removeListener() {}, getNetwork: async () => 'livenet', getAccounts: async () => (open ? [btc.address] : []), getPublicKey: async () => btc.pubHex,
+      async requestAccounts() { if (!open) await person('UniSat connect'); open = true; return [btc.address]; },
+      async signMessage(text) { await person('UniSat sign'); return window.__btcSign(text); } };
+  }
+}})`;
+
+async function visit(path, { eth = [], btc = false, phone = false, storage = {}, passkey = false, wc = false } = {}) {
+  const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1180, height: 800 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
+  await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
+  if (wc) await useWcFake(ctx, { account: addressOf(ETH.b) });
+  const byAddress = new Map(Object.values(ETH).map((k) => [addressOf(k), k]));
+  await ctx.exposeFunction('__ethSign', (account, message) => personalSign(byAddress.get(account), message));
+  const bk = keyOf('bitcoin account');
+  await ctx.exposeFunction('__btcSign', (text) => bitcoinSign(bk, text));
+  const BTC = { pubHex: hex(secp.getPublicKey(bk, true)), address: process.env.BTC_ADDRESS || btcAddress(bk) };
+  await ctx.addInitScript(`${WALLETS}(${JSON.stringify({ eth: eth.map((w) => ({ account: addressOf(ETH.a), ...w })), btc: btc ? BTC : null })})`);
+  await ctx.addInitScript((s) => { if (!sessionStorage.getItem('__seeded')) { sessionStorage.setItem('__seeded', '1'); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); } }, storage);
+  const page = await ctx.newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text()) && !/connect-src/.test(m.text())) errors.push(m.text()); });
+  if (passkey) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('WebAuthn.enable', { enableUI: false });
+    await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true, ...passkey } });
+  }
+  await page.goto(base + path, { waitUntil: 'load' });
+  return { ctx, page, errors };
+}
+// A mainnet segwit address of a key, by the page's own encoder is not at hand here: bech32 over hash160.
+function btcAddress(priv) {
+  const { ripemd160 } = btcAddress; const h = ripemd160(sha256(secp.getPublicKey(priv, true))), C = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const five = []; let acc = 0, bits = 0; for (const b of h) { acc = (acc << 8) | b; bits += 8; while (bits >= 5) { bits -= 5; five.push((acc >> bits) & 31); } }
+  const d = [0, ...five], poly = (v) => { let c = 1; for (const x of v) { const t = c >> 25; c = ((c & 0x1ffffff) << 5) ^ x; [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((t >> i) & 1) c ^= g; }); } return c; };
+  const exp = [3, 3, 0, 2, 3], p = poly([...exp, ...d, 0, 0, 0, 0, 0, 0]) ^ 1;
+  return 'bc1' + [...d, ...[0, 1, 2, 3, 4, 5].map((i) => (p >> (5 * (5 - i))) & 31)].map((i) => C[i]).join('');
+}
+btcAddress.ripemd160 = (await import('@noble/hashes/ripemd160')).ripemd160;
+
+let n = 0, bad = 0;
+const ok = (cond, name) => { n++; if (!cond) bad++; console.log(`${cond ? 'ok' : 'NOT OK'} ${n} - ${name}`); };
+const D = 'dialog.bsheet[open]', see = (p, s, o) => p.waitForSelector(s, { timeout: 9000, ...o });
+const title = (p) => p.locator(`${D} h2`).innerText();
+const body = async (p) => (await p.locator(`${D} .bsheet-body`).innerText()).replace(/\s+/g, ' ').trim();
+const ways = (p) => p.$$eval(`${D} [data-in]`, (b) => b.map((x) => x.dataset.in + (x.dataset.provider ? ':' + x.dataset.provider : '')));
+const closed = (p) => p.waitForFunction(() => !document.querySelector('dialog.bsheet'), null, { timeout: 9000 });
+const label = (p) => p.locator('#wallet-label').innerText();
+const shot = async (p, name) => { if (SHOTS) { await p.waitForTimeout(260); await p.screenshot({ path: join(SHOTS, `${name}.png`) }); } };
+const asked = (p) => p.evaluate(() => window.__w.asked.splice(0));
+const mode = (p, m) => p.evaluate((x) => { window.__w.mode = x; }, m);
+const heldBy = (p, what) => p.waitForFunction((w) => window.__w.held.length && window.__w.asked.at(-1) === w, what, { timeout: 9000 });
+const letGo = (p) => p.evaluate(() => window.__w.let());
+const record = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('tacit-trade-id-v1') || 'null'));
+const fits = (p) => p.evaluate((d) => { const s = document.querySelector(d), b = s.querySelector('.bsheet-body > *'), i = s.querySelector('.bsheet-in').getBoundingClientRect(), w = b.getBoundingClientRect(); return s.scrollWidth <= s.clientWidth && w.width >= i.width - 42 && document.documentElement.scrollWidth <= innerWidth; }, D);
+const MM = { name: 'MetaMask', rdns: 'io.metamask' }, RABBY = { name: 'Rabby Wallet', rdns: 'io.rabby', account: addressOf(ETH.b) };
+const signedIn = (p) => p.waitForFunction(() => document.querySelector('#wallet-label').textContent === 'Signed in', null, { timeout: 20000 });
+const shortA = (a) => a.slice(0, 6).toLowerCase();
+
+const parts = {
+  // ── connecting ──
+  async 'connect: no wallet'() {
+    for (const phone of [false, true]) {
+      const { page, ctx, errors } = await visit('/trade/', { phone, wc: true }), at = phone ? 'phone' : 'desk';
+      await page.click('#wallet-chip'); await see(page, `${D} [data-in="wc"]`); await shot(page, `connect-none-${at}`);
+      ok(await title(page) === 'Connect a wallet' && (await ways(page)).join() === 'wc:MetaMask,wc:Rainbow,wc:Trust Wallet,wc', `${at}: a browser with no wallet lists the wallet apps, and any other by WalletConnect`);
+      ok(await fits(page), `${at}: and the sheet is as wide as what is in it`);
+      await page.click(`${D} [data-in="wc"][data-provider=""]`);
+      await see(page, `${D} .wc-qr svg`, { state: 'attached' }); await shot(page, `connect-code-${at}`);
+      ok((await page.$$('dialog[open]')).length === 1, `${at}: its code shows in the same sheet`);
+      await page.click(`${D} .bsheet-side`); await see(page, `${D} [data-in="wc"]`);
+      ok(await page.evaluate(() => window.__wcfake.cancelled) === 1, `${at}: Back returns to the list and gives the code up`);
+      await page.click(`${D} [data-in="wc"][data-provider="Rainbow"]`); await see(page, `${D} [data-pair]`); await shot(page, `connect-app-${at}`);
+      await page.waitForFunction(() => window.__wcfake.approve); await page.evaluate(() => window.__wcfake.approve());
+      await closed(page);
+      ok((await label(page)).toLowerCase().startsWith(shortA(addressOf(ETH.b))), `${at}: approved on the phone, the account is connected and the sheet is gone`);
+      ok(!errors.length, `${at}: no errors (${errors.join(' | ')})`);
+      await ctx.close();
+    }
+  },
+  async 'connect: one wallet'() {
+    const { page, ctx, errors } = await visit('/trade/', { eth: [MM] });
+    await mode(page, 'hold'); await page.click('#wallet-chip'); await heldBy(page, 'MetaMask connect'); await shot(page, 'connect-wait');
+    ok(/MetaMask/.test(await body(page)) && (await ways(page)).length === 0, `one wallet is asked at once, and the sheet says so ("${await body(page)}")`);
+    await page.click(`${D} [data-cancel]`); await see(page, `${D} [data-in="eth"]`);
+    await letGo(page); await page.waitForTimeout(150);
+    ok(await label(page) === 'Connect', 'after Cancel, an approval that comes late connects nothing');
+    await page.keyboard.press('Escape'); await closed(page);
+    ok(await page.evaluate(() => document.activeElement?.id) === 'wallet-chip', 'Escape closes the sheet, and the focus is back on the chip');
+    await asked(page); await mode(page, 'yes'); await page.click('#wallet-chip');
+    await page.waitForFunction(() => /^0x/.test(document.querySelector('#wallet-label').textContent));
+    ok((await asked(page)).length === 0, 'a wallet that knows this site connects with nothing asked');
+    await page.click('#wallet-chip'); await see(page, `${D} [data-leave]`); await shot(page, 'account');
+    ok((await body(page)).toLowerCase().includes(addressOf(ETH.a)), 'the account sheet has the whole address');
+    await page.click(`${D} [data-leave]`); await page.waitForFunction(() => document.querySelector('#wallet-label').textContent === 'Connect');
+    await mode(page, 'no'); await page.click('#wallet-chip'); await see(page, `${D} [data-again]`); await shot(page, 'connect-refused');
+    ok(/Not connected/.test(await body(page)), 'a refusal is said as one');
+    await mode(page, 'yes'); await page.click(`${D} [data-again]`); await closed(page);
+    ok(/^0x/.test(await label(page)), 'and Try again asks the same wallet');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'connect: two wallets'() {
+    const { page, ctx, errors } = await visit('/trade/', { eth: [MM, RABBY], wc: true });
+    await page.click('#wallet-chip'); await see(page, `${D} [data-in="eth"]`); await shot(page, 'connect-two');
+    const w = await ways(page);
+    ok(w[0] === 'eth:wallet-0' && w[1] === 'eth:wallet-1' && !w.includes('wc:MetaMask'), `the wallets here come first, and one that is here is not offered again as an app (${w.join(', ')})`);
+    await page.click(`${D} [data-provider="wallet-1"]`); await closed(page);
+    ok((await label(page)).toLowerCase().startsWith(shortA(addressOf(ETH.b))) && (await asked(page)).join() === 'Rabby Wallet connect', 'the one chosen is the one asked');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+
+  // ── signing in ──
+  async 'sign in: an Ethereum wallet'() {
+    const { page, ctx, errors } = await visit('/fast/', { eth: [MM] });
+    await page.click('#wallet'); await see(page, `${D} [data-in="eth"]`); await shot(page, 'first-visit-desk');
+    ok((await ways(page)).join() === 'eth:wallet-0,more,new,passkey,paste', `a first visit offers the wallet here, others, and a passkey (${(await ways(page)).join(', ')})`);
+    ok(/Continue with MetaMask/.test(await body(page)) && await fits(page), 'by name');
+    await page.click(`${D} .bsheet-side`); await see(page, '#ws-help-view'); await shot(page, 'help'); await page.click(`${D} .bsheet-side`); await see(page, `${D} [data-in="eth"]`);
+    await mode(page, 'hold'); await page.click(`${D} [data-in="eth"]`);
+    await heldBy(page, 'MetaMask connect'); await shot(page, 'wait-connect'); await letGo(page);
+    await heldBy(page, 'MetaMask sign'); await shot(page, 'wait-sign-1'); const one = await body(page);
+    await letGo(page); await page.waitForFunction(() => window.__w.asked.filter((x) => /sign/.test(x)).length === 2); await page.waitForTimeout(50); await shot(page, 'wait-sign-2');
+    ok(await page.getAttribute(`${D} .si-steps`, 'aria-label') === 'Signature 2 of 2' && one !== await body(page), 'the first time it asks for two signatures, and says which one this is');
+    await page.click(`${D} [data-cancel]`); await see(page, `${D} [data-in="more"]`); await letGo(page); await page.waitForTimeout(200);
+    ok(await label(page) === 'Sign in' && !(await record(page)), 'cancelled on the second, a late signature opens nothing and keeps nothing');
+    await mode(page, 'no'); await page.click(`${D} [data-in="eth"]`); await see(page, `${D} [data-again]`); await shot(page, 'refused');
+    await mode(page, 'yes'); await page.click(`${D} [data-again]`); await closed(page); await signedIn(page);
+    const k = await record(page);
+    const want = await page.evaluate(async (account) => { const [d, p, m] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/identity-message.js')]);
+      const sig = await window.__ethSign(account, d.bytesToHex(new TextEncoder().encode(m.identityMessage({ netName: 'mainnet' })))), priv = p.prfBytesToScalar(d.sha256(d.hexToBytes(sig.slice(2))));
+      return d.bytesToHex(d.secp.getPublicKey(priv, true)); }, addressOf(ETH.a));
+    ok(k.mode === 'eth' && k.pubHex === want && k.address === addressOf(ETH.a) && !('priv' in k), 'the key is the one this signature has always opened, and only its public record is kept');
+    // the next visit
+    await asked(page); await page.click('#wallet'); await page.waitForFunction(() => document.querySelector('#wallet-label').textContent === 'Sign in');
+    await page.reload({ waitUntil: 'load' }); await mode(page, 'hold');
+    await page.click('#wallet'); await heldBy(page, 'MetaMask sign');
+    ok((await asked(page)).join() === 'MetaMask sign', 'on the next visit the press asks the wallet for its one signature, with nothing to choose first');
+    await shot(page, 'return-wait'); await page.click(`${D} [data-cancel]`); await see(page, '#ws-remembered'); await shot(page, 'return-home-desk');
+    ok(/Open your wallet/.test(await title(page)) && (await ways(page)).join() === 'known', 'and Cancel shows which wallet it was');
+    await mode(page, 'yes'); await letGo(page); await page.click(`${D} [data-in="known"]`); await closed(page); await signedIn(page);
+    ok((await record(page)).pubHex === want, 'and it opens the same key');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'sign in: a Bitcoin wallet'() {
+    const { page, ctx, errors } = await visit('/fast/', { eth: [MM], btc: true });
+    await page.click('#wallet'); await see(page, `${D} [data-in="btc"]`); await shot(page, 'first-visit-both');
+    ok(/Continue with MetaMask Ethereum .*Continue with UniSat Bitcoin/.test(await body(page)), 'with both kinds of wallet here, each says its chain');
+    await page.click(`${D} [data-in="more"]`); await see(page, '#ws-providers'); await shot(page, 'other-wallets-desk');
+    await page.click(`${D} .bsheet-side`); await see(page, '#ws-entry');
+    await page.click(`${D} [data-in="btc"]`); await closed(page); await signedIn(page);
+    const k = await record(page);
+    ok(k.mode === 'btc' && /^bc1q/.test(k.address) && k.btc.provider === 'unisat' && !/"priv"/.test(JSON.stringify(k)), 'UniSat opens a key, kept by its public record');
+    ok(!(await page.evaluate(() => performance.getEntriesByType('resource').some((r) => /\/tacit\.js|satsconnect/.test(r.name)))), 'without tacit.js or a connector library');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'sign in: a private key'() {
+    const priv = hex(keyOf('a key typed in'));
+    const { page, ctx, errors } = await visit('/fast/', { phone: true });
+    await page.click('#wallet'); await see(page, `${D} [data-in="paste"]`); await shot(page, 'first-visit-phone');
+    await page.click(`${D} [data-in="more"]`); await see(page, '#ws-providers'); await shot(page, 'other-wallets-phone'); await page.click(`${D} .bsheet-side`); await see(page, '#ws-entry');
+    await page.click(`${D} [data-in="paste"]`); await page.fill('#ws-hex', 'zz'); await page.click(`${D} [data-in="key"]`);
+    await page.waitForFunction(() => document.querySelector('#ws-key-error').textContent); await shot(page, 'paste-wrong');
+    ok(/64 characters/.test(await body(page)) && await page.getAttribute('#ws-hex', 'aria-invalid') === 'true', 'what is not a key is refused, and says what one looks like');
+    await page.fill('#ws-hex', priv); await page.press('#ws-hex', 'Enter'); await closed(page); await signedIn(page);
+    ok(!(await page.evaluate((h) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(h), priv)) && !(await record(page)), 'a key opens with Enter, and is not written down anywhere in the clear');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'sign in: a key saved in this browser'() {
+    const priv = keyOf('a saved key'), pub = hex(secp.getPublicKey(priv, true)), c = globalThis.crypto.subtle, salt = new Uint8Array(16).fill(7), iv = new Uint8Array(12).fill(9);
+    const aes = await c.deriveKey({ name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' }, await c.importKey('raw', utf8('open sesame'), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const ct = new Uint8Array(await c.encrypt({ name: 'AES-GCM', iv }, aes, priv));
+    const { page, ctx, errors } = await visit('/fast/', { eth: [MM], storage: { 'tacit-wallet-v1:mainnet': JSON.stringify({ v: 1, kdf: 'pbkdf2', iter: 200000, salt: hex(salt), iv: hex(iv), ct: hex(ct), pub }) } });
+    await page.click('#wallet'); await see(page, '#ws-pass'); await shot(page, 'passphrase');
+    await page.fill('#ws-pass', 'wrong'); await page.press('#ws-pass', 'Enter'); await page.waitForFunction(() => document.querySelector('#ws-key-error')?.textContent); await shot(page, 'passphrase-wrong');
+    ok(/did not open your key/.test(await body(page)), 'a wrong passphrase is said where it was typed, and can be typed again');
+    await page.fill('#ws-pass', 'open sesame'); await page.click('#ws-pass-go'); await closed(page); await signedIn(page);
+    ok((await record(page)).pubHex === pub, 'the right one opens the key saved here');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('tacit-wallet-v1:mainnet')).iter === 600000, null, { timeout: 15000 });
+    ok(true, 'which is then kept under today’s number of rounds');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'sign in: a passkey'() {
+    const { page, ctx, errors } = await visit('/fast/', { phone: true, passkey: {} });
+    await page.click('#wallet'); await page.click(`${D} [data-in="new"]`); await see(page, `${D} [data-later]`); await shot(page, 'keep-copy');
+    ok(await title(page) === 'Keep a copy', 'a passkey that lives on this device alone offers a copy of its key once');
+    await page.click(`${D} [data-show]`); const shown = await page.innerText(`${D} .si-key`); await shot(page, 'keep-copy-shown');
+    await page.click(`${D} [data-later]`); await closed(page); await signedIn(page);
+    const k = await record(page);
+    ok(k.mode === 'passkey' && hex(secp.getPublicKey(unhex(shown.trim()), true)) === k.pubHex, 'which is the key it opened');
+    await page.click('#wallet'); await page.reload({ waitUntil: 'load' }); await page.click('#wallet'); await closed(page).catch(() => {}); await signedIn(page);
+    ok((await record(page)).pubHex === k.pubHex, 'the next visit opens the same key with one press');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+};
+
+const only = process.argv.slice(2), todo = Object.entries(parts).filter(([name]) => !only.length || only.some((o) => name.includes(o)));
+try {
+  await Promise.all([0, 1, 2].map(async () => { while (todo.length) { const [name, run] = todo.shift(); try { await run(); } catch (e) { bad++; console.log(`NOT OK - ${name}: ${e.message.split('\n').slice(0, 4).join(' / ')}`); } } }));
+} finally { await browser.close(); site.close(); }
+console.log(`${n} checks, ${bad} failed`);
+assert.equal(bad, 0);

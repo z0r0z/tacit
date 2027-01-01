@@ -1,13 +1,13 @@
 // The wallet chip in a page's header: connects an Ethereum account, and shows the one that is connected. A page drives it through what makeConnect returns.
-import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
-import { makeWallet, UserStopped } from '/trade/wallet.js?cb=91ef0c11';
-import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
+import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=199fbefa';
+import { makeWallet, UserStopped } from '/trade/wallet.js?cb=98356153';
+import { overlay, esc } from '/trade/sheet.js?cb=cbbc864b';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 
 export { UserStopped };
 
 const soon = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
-const sheetCode = () => import('/trade/sign-in.js?cb=0ab4f3fe');
+const sheetCode = () => import('/trade/sign-in.js?cb=e3cd516f');
 
 export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, rows = () => '', wire = () => {}, leave = () => {}, busy = () => false, say = () => {}, onChange = () => {}, restore = true, rewards = true, idle = 'Connect' }) {
   const sheets = wcSheets((title, onClose) => overlay({ title, slim: true, onClose }), { qrFirst: true });
@@ -45,7 +45,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', waits ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', waits);
-    if (on) import('/pfp-ui.js?cb=3525403e').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
+    if (on) import('/pfp-ui.js?cb=741407f6').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = waits ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
@@ -56,11 +56,11 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
       ${wrong ? '<div class="kv"><span>Network</span><b>Not Ethereum <button class="linkbtn" type="button" data-switch>Switch</button></b></div>' : ''}${rows()}
       <div class="acct-do"><button class="btn ghost" type="button" data-copy>Copy address</button>${stop ? '' : '<button class="btn ghost" type="button" data-change>Change account</button>'}${rewards ? `<a class="btn ghost" href="/rewards/?q=${esc(addr)}">Rewards →</a>` : ''}<button class="btn ghost" type="button" data-leave${stop ? ' disabled' : ''}>Disconnect</button></div>${stop ? '<p class="note">Something is in progress; disconnect when it ends.</p>' : ''}`;
     const on = (s, run) => o.body.querySelector(s)?.addEventListener('click', run), face = o.body.querySelector('.acct-face img'), own = $('#wallet-pfp')?.getAttribute('src');
-    if (own) face.src = own; else import('/wallet-avatar.js?cb=00000000').then((m) => { face.src = m.walletAvatarSrc(addr); }, () => {});
+    if (own) face.src = own; else import('/wallet-avatar.js?cb=434041ab').then((m) => { face.src = m.walletAvatarSrc(addr); }, () => {});
     on('[data-switch]', (e) => { e.target.disabled = true; wallet.ensureMainnet().then(() => { o.close(); renderChip(); }, () => { e.target.disabled = false; }); });
     on('[data-copy]', (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; }));
     on('[data-change]', () => { o.close(); changeAccount(); });
-    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=3525403e').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
+    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=741407f6').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     on('[data-leave]', async () => { o.close(); await leaveAccount(); });
     wire(o.body, o.close);
   }

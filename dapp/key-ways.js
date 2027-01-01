@@ -13,8 +13,8 @@
 //   root                  a passkey gives the v2 root in the same touch (`v2Root`), for a page that uses it
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
-import { openWithBtc } from '/btc-login.js?cb=00000000';
-import { savedKey, openSaved } from '/saved-key.js?cb=00000000';
+import { openWithBtc } from '/btc-login.js?cb=c7e9e080';
+import { savedKey, openSaved } from '/saved-key.js?cb=d2577831';
 
 const bare = (s) => String(s || '').toLowerCase().replace(/^0x/, '');
 const said = (words, more) => Object.assign(new Error(words), { said: true, ...more });

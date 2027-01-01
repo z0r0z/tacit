@@ -3,10 +3,10 @@
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
-import { makeEvmWallet } from '/evm-wallet.js?cb=6cf496d9';
-import { makeKeyWays, publicPart } from '/key-ways.js?cb=00000000';
-import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=0ab4f3fe';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=46b13a90';
+import { makeEvmWallet } from '/evm-wallet.js?cb=78ac2a85';
+import { makeKeyWays, publicPart } from '/key-ways.js?cb=b8586abe';
+import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=e3cd516f';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=f3d6a703';
 
 const RECORD = 'tacit-trade-id-v1';                                           // how these pages last opened a key: public data only
 const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];

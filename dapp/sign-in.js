@@ -16,11 +16,11 @@
 //   connect: true               connects an Ethereum account and opens nothing, so only Ethereum wallets show
 //
 // start() goes straight to the wallet where there is one clear choice. It is called from the press that opened the sheet.
-import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets } from '/walletconnect.js?cb=00000000';
-import { walletAvatarSrc } from '/wallet-avatar.js?cb=00000000';
-import { stepStatus, cancellable, STILL_MS, LOST_MS } from '/sign-wait.js?cb=00000000';
-import { btcWallets } from '/btc-login.js?cb=00000000';
-import { savedKey } from '/saved-key.js?cb=00000000';
+import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets } from '/walletconnect.js?cb=199fbefa';
+import { walletAvatarSrc } from '/wallet-avatar.js?cb=434041ab';
+import { stepStatus, cancellable, STILL_MS, LOST_MS } from '/sign-wait.js?cb=1a24f63c';
+import { btcWallets } from '/btc-login.js?cb=c7e9e080';
+import { savedKey } from '/saved-key.js?cb=d2577831';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,7 +70,7 @@ export function signInError(e) {
   if (/dynamically imported module|importing a module script|failed to fetch|load failed|networkerror/i.test(m)) return 'That did not load. Check your connection and try again.';
   return m && m.length <= 260 ? m[0].toUpperCase() + m.slice(1) : 'Your wallet did not answer as expected. Try again.';
 }
-const turnedDown = (e) => !!(e?.unlockCancelled || e?.cancelled || e?.code === 4001 || e?.name === 'NotAllowedError' || (!e?.said && /\b(cancell?ed|user (rejected|denied)|no passkey selected)\b/i.test(e?.message || '')));
+const turnedDown = (e) => !!(e?.unlockCancelled || e?.userStopped || e?.cancelled || e?.code === 4001 || e?.name === 'NotAllowedError' || (!e?.said && /\b(cancell?ed|user (rejected|denied)|no passkey selected)\b/i.test(e?.message || '')));
 
 // ── how it looks ──
 const CSS = `
@@ -138,7 +138,7 @@ function wear() {
   if (!document.getElementById('si-css')) document.head.append(Object.assign(document.createElement('style'), { id: 'si-css', textContent: CSS }));
 }
 
-const row = ({ way, attrs = '', mark, name, sub = '', end = null, main = false, cls = '', label = '' }) => html`<button class="si-row${main ? ' main' : ''}${cls ? ` ${cls}` : ''}" type="button" data-in="${way}"${attrs ? svg(` ${attrs}`) : ''}${label ? html` aria-label="${label}"` : ''}>
+const row = ({ way, attrs = '', mark, name, sub = '', end = null, main = false, label = '' }) => html`<button class="si-row${main ? ' main' : ''}" type="button" data-in="${way}"${attrs ? svg(` ${attrs}`) : ''}${label ? html` aria-label="${label}"` : ''}>
   <span class="si-ic">${mark}</span><span class="si-tx">${name}${sub ? html`<small>${sub}</small>` : ''}</span>${end || svg('<span class="si-go" aria-hidden="true">›</span>')}</button>`;
 const to = (id) => `data-provider="${esc(id ?? '')}"`;
 const CHAIN = { eth: 'Ethereum', btc: 'Bitcoin' };
@@ -149,7 +149,7 @@ export function pickWallet(list, open) {
   return new Promise((resolve) => {
     let chosen = null;
     const o = open({ title: 'Choose a wallet', onClose: () => resolve(chosen) });
-    o.body.innerHTML = html`<div class="si picker">${list.map((w) => row({ way: 'pick', attrs: to(w.uuid ?? w.id), mark: walletMark(lettered(w)), name: w.name || 'Browser wallet', cls: 'way' }))}</div>`.s;
+    o.body.innerHTML = html`<div class="si">${list.map((w) => row({ way: 'pick', attrs: to(w.uuid ?? w.id), mark: walletMark(lettered(w)), name: w.name || 'Browser wallet' }))}</div>`.s;
     for (const b of o.body.querySelectorAll('[data-in]')) b.onclick = () => { chosen = b.dataset.provider; o.close(); };
   });
 }
@@ -201,7 +201,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       ${why ? html`<p class="si-why">${why}</p>` : ''}
       ${mine.map(([slot, k], i) => {
         const a = seenAddress(k), [by, what, glyph] = from(k), name = a ? `${a.slice(0, 12)}…${a.slice(-6)}` : 'Tacit wallet';
-        return row({ way: slot, main: !i, cls: 'mine', name, sub: [by, what, isHere(k) ? '· connected' : ''].filter(Boolean).join(' '), label: `${name}, opens with ${by} ${what}`,
+        return row({ way: slot, main: !i, name, sub: [by, what, isHere(k) ? '· connected' : ''].filter(Boolean).join(' '), label: `${name}, opens with ${by} ${what}`,
           mark: html`<img class="si-face" src="${walletAvatarSrc(/^0x/.test(k.address || '') ? k.address : `0x${String(k.pubHex || '').replace(/^0x/, '') || '0'}`)}" alt=""><span class="si-by">${glyph}</span>` });
       })}
       ${here && !isHere(known) && !isHere(other) ? row({ way: 'eth', attrs: 'data-here', mark: GLYPH.eth, name: `Use ${short(here.address)}`, sub: 'Connected on this page. Opens its own Tacit wallet.' }) : ''}
@@ -229,16 +229,16 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
   function wallets(way = 0) {
     const f = found(), onPhone = phone(), has = (b) => f.eth.some((w) => isBrand(w, b)), lone = connect && !f.eth.length;
     const end = (w) => GLYPH[w.chain];
-    const here = f.both.map((w, i) => row({ way: w.chain, cls: 'ws-provider way', attrs: to(w.id), mark: walletMark(w), name: w.name, end: end(w), label: `${w.name}, ${CHAIN[w.chain]}`, main: connect && !i }));
-    const pairs = f.pairs ? [...BRANDS.filter((b) => b.pairs && !has(b)), { name: 'WalletConnect', logo: 'walletconnect' }].map((b) => row({ way: 'wc', cls: 'ws-provider way', attrs: to(b.pairs ? b.name : ''), mark: logo(b.logo), name: b.pairs ? b.name : 'Any other wallet app', sub: b.pairs ? '' : 'With WalletConnect', end: GLYPH.eth })) : [];
+    const here = f.both.map((w, i) => row({ way: w.chain, attrs: to(w.id), mark: walletMark(w), name: w.name, end: end(w), label: `${w.name}, ${CHAIN[w.chain]}`, main: connect && !i }));
+    const pairs = f.pairs ? [...BRANDS.filter((b) => b.pairs && !has(b)), { name: 'WalletConnect', logo: 'walletconnect' }].map((b) => row({ way: 'wc', attrs: to(b.pairs ? b.name : ''), mark: logo(b.logo), name: b.pairs ? b.name : 'Any other wallet app', sub: b.pairs ? '' : 'With WalletConnect', end: GLYPH.eth })) : [];
     const gets = [...(onPhone ? [] : BRANDS.filter((b) => b.get && !has(b)).map((b) => ({ ...b, chain: 'eth' }))), ...(connect ? [] : BTC_BRANDS.filter((b) => !f.btc.some((w) => w.id === b.id)).map((b) => ({ ...b, chain: 'btc' })))];
     const xverse = (b) => onPhone && b.name === 'Xverse';
-    draw('wallets', { way, title: 'Connect a wallet', back: connect ? null : () => list(-1), body: html`<div class="si" id="ws-in"><div class="si picker" id="ws-providers">
+    draw('wallets', { way, title: 'Connect a wallet', back: connect ? null : () => list(-1), body: html`<div class="si" id="ws-in"><div class="si" id="ws-providers">
       ${connect && why ? html`<p class="si-why">${why}</p>` : ''}
       ${here}
       ${pairs.length ? html`${onPhone && !here.length ? '' : html`<p class="si-lbl">${onPhone ? 'Open a wallet app' : 'On your phone'}</p>`}${pairs}` : ''}
       ${lone && !pairs.length ? html`<p class="si-note">No Ethereum wallet was found in this browser.</p>` : ''}
-      ${gets.length ? html`<p class="si-lbl">Not in this browser</p>${gets.map((b) => html`<a class="si-row ws-provider" href="${xverse(b) ? `https://connect.xverse.app/browser?url=${encodeURIComponent(location.origin + location.pathname)}` : b.get}" target="_blank" rel="noopener noreferrer" data-get="${b.name}">
+      ${gets.length ? html`<p class="si-lbl">Not in this browser</p>${gets.map((b) => html`<a class="si-row" href="${xverse(b) ? `https://connect.xverse.app/browser?url=${encodeURIComponent(location.origin + location.pathname)}` : b.get}" target="_blank" rel="noopener noreferrer" data-get="${b.name}">
         <span class="si-ic">${logo(b.logo)}</span><span class="si-tx">${b.name}</span><span class="si-get">${xverse(b) ? 'Open' : 'Get'}</span></a>`)}<p class="si-note" id="ws-got" role="status" hidden>Once it is installed, reload this page.</p>` : ''}
       </div></div>` });
     for (const a of root.querySelectorAll('[data-get]')) a.addEventListener('click', () => { const n = $('#ws-got'); if (n) n.hidden = false; });
@@ -285,7 +285,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
   const askWallet = (k, again) => (wallets) => new Promise((done) => {
     draw('pick', { way: 1, title: 'Which wallet?', help: false, back: leave, body: html`<div class="si" id="ws-in">
       ${k?.address ? html`<p class="si-why">Choose the one that has ${short(k.address, k.mode === 'btc' ? 6 : 4)}.</p>` : ''}
-      ${wallets.map((w) => row({ way: 'pick', cls: 'ws-provider', attrs: to(w.uuid ?? w.id), mark: walletMark(w.walletConnect ? { logo: 'walletconnect' } : lettered(w)), name: w.name || 'Browser wallet' }))}</div>` });
+      ${wallets.map((w) => row({ way: 'pick', attrs: to(w.uuid ?? w.id), mark: walletMark(w.walletConnect ? { logo: 'walletconnect' } : lettered(w)), name: w.name || 'Browser wallet' }))}</div>` });
     for (const b of root.querySelectorAll('[data-in="pick"]')) b.onclick = () => { again(); done(b.dataset.provider); };
   });
 
@@ -308,7 +308,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       t2 = setTimeout(() => words([title, 'Nothing there? Cancel and try again. If it keeps happening, reload this page.', at]), LOST_MS);
     }
     function paint() {
-      draw('wait', { title: connect ? 'Connect a wallet' : 'Sign in', help: false, body: html`<div class="si" id="ws-in"><div class="si-wait wait" id="ws-status">
+      draw('wait', { title: connect ? 'Connect a wallet' : 'Sign in', help: false, body: html`<div class="si" id="ws-in"><div class="si-wait" id="ws-status">
         <span class="si-mark"><img src="/brand/app-icon.svg" alt=""><svg class="si-track" viewBox="0 0 104 104" aria-hidden="true"><rect x="2" y="2" width="100" height="100" rx="28" pathLength="100"/></svg>${mark ? html`<span class="si-with">${mark}</span>` : ''}</span>
         <div class="si-say" role="status"></div><ol class="si-steps" hidden><li></li><li></li></ol>
         <div class="si-do"><button class="si-link" type="button" data-cancel>Cancel</button></div></div></div>` });
@@ -319,7 +319,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
     let unpair = null;
     const code = wcSheets((title, onClose, { back }) => {
       unpair = onClose; clear();
-      draw('pair', { way: 1, title, back, help: false, body: html`<div class="si" id="ws-in"><div data-pair></div></div>` });
+      draw('pair', { way: 1, title, back: back && (() => { if (run) run.left = true; back(); }), help: false, body: html`<div class="si" id="ws-in"><div data-pair></div></div>` });
       return { body: $('[data-pair]'), close() { unpair = null; if (view === 'pair') paint(); } };
     }, { qrFirst: true });
     const release = wcAttend({

@@ -4,7 +4,7 @@
 // the price (a plain send pays 10 bps under it), and the send. The order, its box and what becomes of it are cards-private.js's.
 //
 // What is loaded or reached is passed in, so a test can stand in for it.
-import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=e111c505';
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=00000000';
 
 export const TAC_ASSET = 2;
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -17,8 +17,8 @@ const RECEIPT_MS = 30 * 60_000;
 let lib = null;
 function loadHost(who) {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'),
-    import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/private-route.js?cb=ea8c5718'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=00000000'), import('/json-rpc.js?cb=00000000'), import('/starfish/wallet/starfish-v2-wallet.js?cb=00000000'),
+    import('/starfish/wallet/starfish-v2.js?cb=00000000'), import('/private-route.js?cb=00000000'), import('/starfish/wallet/wc.js?cb=00000000'),
   ]).then(([d, ew, jr, wm, v2, pr, wc]) => {
     // the Starfish node is asked through the private route or not at all
     (globalThis.__tacitV2 ||= {}).routeFetch ||= pr.apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.')), ask: () => false });
@@ -56,7 +56,7 @@ function loadHost(who) {
     return { use, evm, factory: wm.default, core: v2.V2_CONTRACTS.chain, quote: v2.readV2Fee };
   }).catch((e) => { lib = null; throw e; }));
 }
-const pickSheet = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
+const pickSheet = (list) => import('/trade/sign-in.js?cb=00000000').then((m) => m.pickWalletSheet(list));
 
 export function makeStarfishPay({ conn, host = loadHost, kept = recall, keepRoot = keep, drop = forget, pick: sheet = pickSheet }) {
   let owner = null;                                   // the Ethereum account of the Starfish wallet in use

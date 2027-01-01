@@ -3,7 +3,7 @@
 //
 // The look of a sheet is written once, here, and worn by every page that opens one. A page keeps its own tokens (--ink --mute --card --field --hair --hair-2
 // --scrim --serif --mono --err --ok) and what is only its own (the market's wide sheet); it does not restyle the sheet.
-import { mountSheet } from '/sheet.js?cb=00000000';
+import { mountSheet } from '/sheet.js?cb=243e0ad1';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -39,7 +39,7 @@ const CSS = `
 /* every other one: a dialog */
 dialog.bsheet { position: fixed; inset: 0; box-sizing: border-box; width: min(460px, calc(100vw - 32px)); max-width: none; height: fit-content; max-height: min(90vh, 900px); max-height: min(90dvh, 900px); margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; box-shadow: var(--float, var(--sheet-shadow)); text-align: left; }
 dialog.bsheet.slim { width: min(368px, calc(100vw - 32px)); }
-dialog.bsheet[open] { animation: bsheet-rise .22s cubic-bezier(.2, .8, .2, 1); }
+dialog.bsheet[open] { display: block; animation: bsheet-rise .22s cubic-bezier(.2, .8, .2, 1); }
 dialog.bsheet[data-sheet-exiting] { pointer-events: none; }
 dialog.bsheet::backdrop { background: var(--scrim, rgba(0, 0, 0, .45)); backdrop-filter: blur(2px); }
 html:has(dialog.bsheet[open]) { overflow: hidden; }
@@ -77,7 +77,6 @@ dialog.bsheet :is(.x, .bsheet-side) { width: 40px; height: 40px; font-size: 24px
 .bsheet .acct .addr-s { font: 400 12px/1.45 var(--mono); color: var(--mute); user-select: all; }
 .bsheet .acct-do { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; margin-top: 14px; }
 .bsheet .acct-do .btn { margin: 0; min-height: 46px; padding-inline: 8px; white-space: nowrap; }
-.bsheet .hint { margin: 0 0 12px; font-size: 13px; color: var(--mute); }
 .bsheet-actions .btn { margin-top: 0; }
 .bsheet .btn { border-radius: 14px; }
 .addr-s { font-size: 11.5px; overflow-wrap: anywhere; }
@@ -112,7 +111,7 @@ export function overlay({ title, wide = false, slim = false, onClose = null }) {
 
 function dialog(title, slim, onClose) {
   const root = document.createElement('dialog');
-  root.className = `bsheet top${slim ? ' slim' : ''}`;
+  root.className = `bsheet${slim ? ' slim' : ''}`;
   root.innerHTML = '<div class="bsheet-in"><div class="bsheet-head mobile-drawer-head"><button class="bsheet-side" type="button" hidden></button><h2 tabindex="-1" autofocus></h2><button class="x" type="button" data-sheet-close aria-label="Close">×</button></div><div class="bsheet-body"></div></div>';
   const h = root.querySelector('h2'), side = root.querySelector('.bsheet-side');
   function show({ title: words, back = null, help = null }) {

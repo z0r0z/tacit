@@ -136,7 +136,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     return id ? ordered().find((p) => idOf(p.info) === id)?.provider || null : null;
   };
 
-  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
+  async function reach({ pick, silent = false, quiet = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
     hear();
     if (!selected && !providers.length) await new Promise((r) => setTimeout(r, 120));
     let provider = wc || ask || uuid ? null : selected, chosen = null, guessed = false;
@@ -163,6 +163,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     if (!provider || typeof provider.request !== 'function') throw new Error('no Ethereum wallet detected — install MetaMask, Rabby, Rainbow, or Coinbase Wallet');
     guardProvider(provider);
     let accounts = silent ? await capped(provider.request({ method: 'eth_accounts' }), 1500, []) : [];
+    if (quiet && !accounts?.length) return null;
     if (!Array.isArray(accounts) || !accounts.length) { try { onConnect?.(); } catch { } accounts = await provider.request({ method: 'eth_requestAccounts' }); }
     if (!Array.isArray(accounts) || !accounts.length) throw new Error('no accounts returned');
     const front = String(accounts[0]).toLowerCase().replace(/^0x/, '');
@@ -278,11 +279,14 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   // `direct`: the one wallet this browser has is asked at once, with no choice between it and WalletConnect: for a page that offers WalletConnect
-  // beside its button, or after a refusal. `wc`: WalletConnect by name.
-  async function connect({ pick, direct = false, wc = false } = {}) {
+  // beside its button, or after a refusal. `wc`: WalletConnect by name. `uuid`: that wallet. `quiet`: only the account it shows without a prompt, else null.
+  // `signal`: the person's Cancel, after which an answer connects nothing.
+  async function connect({ pick, direct = false, wc = false, uuid = null, quiet = false, signal = null } = {}) {
     hear();
-    const one = direct && !wc ? sole() : null;
-    const c = await reach(one?.info?.uuid && !one.provider.isWalletConnect ? { pick, uuid: one.info.uuid } : { pick, wc });
+    const one = direct && !wc && !uuid ? sole() : null;
+    const c = await reach(uuid ? { uuid, silent: quiet, quiet } : one?.info?.uuid && !one.provider.isWalletConnect ? { pick, uuid: one.info.uuid } : { pick, wc });
+    if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true });
+    if (!c) return null;
     use(c);
     return { provider: c.provider, address: c.address };
   }

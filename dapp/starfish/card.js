@@ -1,19 +1,19 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
-import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
-import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
-import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
-import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
-import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=30b6a216';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=00000000';
+import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=00000000';
+import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=00000000';
+import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=00000000';
+import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=00000000';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=00000000';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=00000000';
+import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=00000000';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
-  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=00000000'), import('/json-rpc.js?cb=00000000'), import('/starfish/wallet/starfish-v2-wallet.js?cb=00000000'), import('/starfish/wallet/wc.js?cb=00000000'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -103,7 +103,7 @@ function load() {
   }).catch((e) => { lib = null; throw e; }));
 }
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=00000000').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 // The wallet's wasm is 2 MB: fetched while the wallet asks for its signature (or while a kept wallet reopens), not after.
@@ -114,7 +114,7 @@ function warmWasm() {
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
 // The wallet's own code (about 250 kB) is fetched, not run, at the first sign that the card is about to be used, so that a press of Connect finds it here.
-const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=38695a66', '/starfish/wallet/wc.js?cb=ce260420'];
+const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=00000000', '/starfish/wallet/starfish-v2-wallet.js?cb=00000000', '/starfish/wallet/wc.js?cb=00000000'];
 let fetched = false;
 function warmCode() {
   if (fetched || lib) return;
@@ -180,12 +180,12 @@ async function resume() {
 // still for it (reward-pop.js says why a first sound does that).
 function warmCheer() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=6b58b3f5').then(({ warmChime }) => warmChime(), () => {});
+  import('/reward-pop.js?cb=00000000').then(({ warmChime }) => warmChime(), () => {});
 }
 // The front page's TAC coins (reward-pop.js), without its points figure.
 function cheer(anchor = $('sfc-go')) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=6b58b3f5').then(({ rewardPop, chime }) => {
+  import('/reward-pop.js?cb=00000000').then(({ rewardPop, chime }) => {
     // the coins first, their chime once they are on the screen: where the sound could not be opened ahead (warmCheer), a browser takes about 0.2 s to open it, and the coins do not wait
     rewardPop(anchor, { pts: 1, sound: false });
     const label = document.querySelector('body > .rpop:last-child b');
@@ -469,7 +469,7 @@ tracker?.addEventListener('sf-view', depth);
 depth();
 // wei that one wstETH costs now, from the zap
 async function rate() {
-  const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+  const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
   const read = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
   S.rate = BigInt(await read(V2_CONTRACTS.zap, `0x${WSTETH_COST}${word(10n ** 8n)}`));
   return S.rate;
@@ -536,7 +536,7 @@ async function publishName() {
   const root = S.root;
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=00000000'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -578,8 +578,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=413f164e'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=13407b36').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=00000000'), import('/starfish/wallet/box-complete.js?cb=00000000')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=00000000').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -702,7 +702,7 @@ let yld = null, yldV = null, yldAt = 0, yldLoad = null;
 function readYield() {
   if (yldLoad || Date.now() - yldAt < 60_000) return;
   yldLoad = (async () => {
-    const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+    const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
     // the Precision pool's price of one TAC in ETH, from its square-root price (token1 per token0, ETH the first)
     const [v, sp] = await Promise.all([readSfPoints(), jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: '0x0155358241411dB868BA714aE7c83A27087e3D6E', data: '0x2af1f249' }, 'latest']).then(BigInt).catch(() => 0n)]);
     const sq = Number(sp) / 1e18, tacEth = sq > 0 ? 1 / (sq * sq) : 0;
@@ -857,7 +857,7 @@ const payText = (pay, p) => (Number(pay) / 10 ** p.decimals).toLocaleString('en-
 // The DAI (wei) an amount of the pay coin buys now: the zap's own Curve view for USDC and USDT, USDS at par, as the wallet sizes it.
 async function stableOut(p, amountIn) {
   if (p.key === 'usds') return amountIn;
-  const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+  const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
   const data = `0x8f79306e${V2_CONTRACTS[p.key].slice(2).toLowerCase().padStart(64, '0')}${word(amountIn)}`;
   return BigInt(await jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: zapOf(p.key), data }, 'latest']));
 }
@@ -928,7 +928,7 @@ async function anyRead(address) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) { say.textContent = 'That is not a token address.'; paint(); return; }
   say.textContent = 'Reading the token\u2026'; paint();
   try {
-    const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+    const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
     const call = (data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: address, data }, 'latest']);
     const [sym, dec] = await Promise.all([call('0x95d89b41'), call('0x313ce567')]);
     const hex = sym.slice(2), long = hex.length >= 192 ? hex.slice(128, 128 + 2 * Number(BigInt(`0x${hex.slice(64, 128)}`))) : hex;
@@ -948,7 +948,7 @@ async function anyType(text) {
   const seq = ++anySeq;
   S.anyToken = null; S.anyQ = null; say.textContent = ''; paint();
   try {
-    const m = await import('/starfish/token-pick.js?cb=aa441e21');
+    const m = await import('/starfish/token-pick.js?cb=00000000');
     const hits = m.search(await m.tokens(), text, [...(S.asset.id === 3 ? ['0x6b175474e89094c44da98b954eedeac495271d0f'] : []), ...(S.asset.id === 4 ? ['0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0'] : [])]);
     if (seq !== anySeq) return;
     box.innerHTML = m.rowsHtml(hits);
@@ -1210,7 +1210,7 @@ let swapTimer = null;
 // Unread (a failed read), it is offered: the wallet reads the switch again itself before anything is sent.
 async function tacSwitch() {
   try {
-    const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+    const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
     const call = (data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: V2_CONTRACTS.chain, data }, 'latest']);
     const [now, later] = await Promise.all([call('0x60a0d00d'), call('0xe6fa71d8')]);
     S.tacSwitched = BigInt(later) !== 0n && BigInt(now) === BigInt(later);
@@ -1227,7 +1227,7 @@ function priceSwap() {
   swapTimer = setTimeout(async () => {
     let max = null;
     try {
-      const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+      const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
       const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
       if (S.asset.id === 2) {
         // TAC is priced by its zap, for each share of the swap that may go to the Tacit AMM
@@ -1456,7 +1456,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=582d1cc6').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=00000000').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1725,12 +1725,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=13407b36')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=00000000')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=413f164e')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=00000000')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1773,7 +1773,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=3b3ec043')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=00000000')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -1963,7 +1963,7 @@ let tvlPx = null, tvlAt = 0, tvlLoad = null;
 function readTvlPrices() {
   if (tvlLoad || Date.now() - tvlAt < 120_000) return;
   tvlLoad = (async () => {
-    const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+    const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
     const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
     const [wst, sp, q] = await Promise.all([
       call(V2_CONTRACTS.zap, `0x${WSTETH_COST}${word(10n ** 8n)}`),
@@ -2041,7 +2041,7 @@ async function confirmSpend(info) {
   const exits = (info?.kind === 'send' && info.exit && info.asset === 'ETH') || info?.kind === 'exit-and-call';
   // (a private swap pays a one-time address of this wallet's own keys: there is no recipient whose code could matter)
   if (!exits || info.back) return confirmText(info);
-  const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
+  const { jsonRpc } = await import('/json-rpc.js?cb=00000000');
   return confirmText(await withCodeNote(info, (a) => jsonRpc(URLS, walletRpcFetch(1))('eth_getCode', [a, 'latest']), { note: CARD_CODE_NOTE, ran: (a) => { S.owedWatch = [...new Set([...S.owedWatch, String(a).toLowerCase()])].slice(-8); } }));
 }
 function confirmText(info) {

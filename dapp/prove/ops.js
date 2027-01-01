@@ -2,17 +2,17 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=6cf496d9';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
-import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=225aac47';
-import { addrView } from '/address-view.js?cb=58dd4914';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=00000000';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=00000000';
+import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=00000000';
+import { addrView } from '/address-view.js?cb=00000000';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
 import { secp, keccak_256, sha256, hmac, concatBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
-import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
-import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
-import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=005b5957';
+import { makeEvmAccount } from '/evm-account.js?cb=00000000';
+import { makeEvmTx } from '/evm-tx.js?cb=00000000';
+import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=00000000';
+import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=00000000';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -62,7 +62,7 @@ let repaintPlan = null;
 async function busy(btn, fn) {
   if (btn.getAttribute('aria-busy') === 'true') return;
   btn.setAttribute('aria-busy', 'true');
-  try { await fn(); } catch (e) { toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
+  try { await fn(); } catch (e) { if (!e?.closed) toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
 }
 // A send refused because the wallet's last one is still on its way: that one's link goes on the card's status line, under the button.
 function onItsWay(btn, hash) {
@@ -98,8 +98,10 @@ async function ensureMainnet() {
   if (!(await onMainnet())) throw new Error('Switch your wallet to Ethereum, then try again.');
 }
 async function connect({ change = false } = {}) {
-  const { provider, address } = await evm[change ? 'changeAccount' : 'connect']({});
-  S.provider = provider; S.address = '0x' + address;
+  if (change && S.provider?.isWalletConnect) { await evm.disconnect(); change = false; }   // another account of a wallet app is another pairing
+  const got = change ? await evm.changeAccount() : await (await import('/trade/sign-in.js?cb=00000000')).connectEvmSheet(evm);
+  if (!got) throw Object.assign(new Error('No wallet was connected.'), { code: 4001, closed: true });
+  S.provider = got.provider; S.address = '0x' + got.address;
   paintWallet();
   return S.address;
 }
@@ -673,7 +675,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=ea8c5718')])
+  Promise.all([import('/prove/pay-relays.js?cb=00000000'), import('/private-route.js?cb=00000000')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

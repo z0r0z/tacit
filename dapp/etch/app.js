@@ -7,7 +7,7 @@ import { day } from '/trade/fmt.js?cb=5c0001b1';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=59b7a437';
 
-const BTC_MODULE = '/trade/btc.js?cb=4e1e79c1', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', SIGN_MODULE = '/trade/sign-in.js?cb=0ab4f3fe', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
+const BTC_MODULE = '/trade/btc.js?cb=ce0dc61e', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=98356153', SIGN_MODULE = '/trade/sign-in.js?cb=e3cd516f', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
 const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.
@@ -60,14 +60,10 @@ function paintMark(node, ticker, id, url) {
 const markHtml = (a) => `<span class="tk letter" style="--c:${colour(a.id)}">${esc(letters(a.ticker))}${a.logo ? `<img src="${esc(a.logo)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 
 // ── the key and tacit.js, loaded when the form is first touched ──
-function lane() {
-  return (laneP ||= (async () => {
-    const m = await import(BTC_MODULE);
-    bitcoin = m.makeBitcoin({ notify, purpose: 'etch an asset on Bitcoin', prefer: 'btc', onChange: () => { paint(); needQuote(); readSilent(); } });
-    T = await bitcoin.session.load();
-    return bitcoin;
-  })().catch((e) => { laneP = null; throw e; }));
-}
+let makeP = null;
+const door = () => (makeP ||= import(BTC_MODULE).then((m) => (bitcoin = m.makeBitcoin({ notify, purpose: 'etch an asset on Bitcoin', prefer: 'btc', onChange: () => { paint(); needQuote(); readSilent(); } })))
+  .catch((e) => { makeP = null; throw e; }));
+const lane = () => (laneP ||= door().then(async () => { T = await bitcoin.session.load(); return bitcoin; }).catch((e) => { laneP = null; throw e; }));
 function warm() {
   if (warmed) return;
   warmed = true;
@@ -186,9 +182,11 @@ async function act() {
   if (S.chain === 'eth') return actEth();
   S.working = true; paint();
   try {
-    const b = await lane();
-    if (typeof T.etchAsset !== 'function') throw new Error('Your browser has an older wallet than this page needs. Reload in a minute.');
+    const b = await door();
+    lane().catch(() => {});                                                 // asked for beside the sign-in, which does not wait for it
     if (!b.session.unlocked) { say(''); await b.signIn(); return; }
+    await lane();
+    if (typeof T.etchAsset !== 'function') throw new Error('Your browser has an older wallet than this page needs. Reload in a minute.');
     const r = read();
     if (!r.tickerOk || !r.supplyOk || !r.linkOk) return;
     const job = snapshot(r);

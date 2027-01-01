@@ -1,14 +1,14 @@
-import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=d4b2bf29';
-import { tabKeyRead, onTabKey } from '/tab-key.js?cb=46b13a90';
+import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=00000000';
+import { tabKeyRead, onTabKey } from '/tab-key.js?cb=00000000';
 import { swapSetup } from '/pool-v2/swap-providers.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=4e1e79c1';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=92a18526';
+const BTC_MODULE = '/trade/btc.js?cb=00000000';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=00000000';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=7f6b5026';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=00000000';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
 const SPLIT_LEGS = 4;
@@ -113,20 +113,17 @@ export const clockText = (at, now = nowSecs()) => {
 };
 
 export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = null, v2 = V2, v2Root = null }) {
-  let bitcoin = null, T = null, loading = null;
-  const load = () => (loading ||= (async () => {
-    const m = await import(BTC_MODULE);
-    bitcoin = m.makeBitcoin({ notify, wallet, onChange, busy, asset: { id: TETH_ID, title: 'tETH on Bitcoin', after: '' }, purpose: 'swap BTC and ETH' });
-    T = await bitcoin.session.load();
-    return T;
-  })().catch((e) => { loading = null; throw e; }));
+  let bitcoin = null, T = null, making = null, loading = null;
+  const make = () => (making ||= import(BTC_MODULE).then((m) => (bitcoin = m.makeBitcoin({ notify, wallet, onChange, busy, asset: { id: TETH_ID, title: 'tETH on Bitcoin', after: '' }, purpose: 'swap BTC and ETH' })))
+    .catch((e) => { making = null; throw e; }));
+  const load = () => (loading ||= make().then(async () => (T = await bitcoin.session.load())).catch((e) => { loading = null; throw e; }));
   onTabKey(() => { if (!bitcoin) load().then(() => onChange?.()).catch(() => {}); });
   return {
     load,
     get kept() { return !!bitcoin || !!tabKeyRead(); },
     get unlocked() { return !!bitcoin?.session.unlocked; },
     get pubHex() { return bitcoin?.session.unlocked ? bitcoin.session.key?.pubHex || null : null; },
-    async signIn() { await load(); await bitcoin.signIn(); },
+    async signIn() { await make(); load().catch(() => {}); await bitcoin.signIn(); await load(); },
     fund(o) { bitcoin?.fund(o); },
     get address() { return bitcoin?.session.unlocked ? bitcoin.session.address || null : null; },
     async tacitAddress() {
@@ -134,7 +131,7 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
         const priv = bitcoin?.session.unlocked ? T?.wallet?.priv : null;
         if (!priv) return null;
         const hex = typeof priv === 'string' ? priv : [...priv].map((b) => b.toString(16).padStart(2, '0')).join('');
-        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c1d7f532'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]);
+        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=00000000'), import('/tacit-chain-lane.js?cb=00000000').catch(() => null)]);
         let lane; try { lane = l ? l.chainLane(hex) : undefined; } catch { lane = undefined; }
         return u.unifiedAddress(hex, lane).address;
       } catch { return null; }

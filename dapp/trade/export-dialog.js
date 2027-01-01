@@ -1,7 +1,7 @@
 // tacit.js asks for a copy of a key that only this browser holds before it lists or sells with it, by showing #export-modal. On a page that has none, this is that
 // ask: a sheet over the page, closed without the box ticked by every way out of it.
-import { overlay } from '/trade/sheet.js?cb=dc9667e1';
-import { copySecret } from '/sign-in.js?cb=00000000';
+import { overlay } from '/trade/sheet.js?cb=cbbc864b';
+import { copySecret } from '/sign-in.js?cb=3f10bbdc';
 
 export function mountExportDialog() {
   if (document.getElementById('export-modal')) return;

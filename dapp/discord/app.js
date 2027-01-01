@@ -1,7 +1,7 @@
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect } from '/trade/connect.js?cb=d773cec6';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { esc } from '/trade/sheet.js?cb=cbbc864b';
 import { API, $, short, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '/discord/message.js?cb=301854f2';
 import { TAC as TAC_ERC20, FARM, POOL } from '/trade/farm-read.js?cb=e6c499d7';
