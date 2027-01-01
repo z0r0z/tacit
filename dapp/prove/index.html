@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://tacit-p1-ceremony.onrender.com https://tacit-p2-wrap.onrender.com https://tacit-p2-pool.onrender.com http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-SMOsapZyQnoF1m0ysVEX3+8rmfhBFcl5egbgS0ZNgF8='; connect-src 'self' https://tacit-p1-ceremony.onrender.com https://tacit-p2-wrap.onrender.com https://tacit-p2-pool.onrender.com http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=00000000","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/community-ops.js":"/community-ops.js?cb=00000000","/deposit-pause.js":"/deposit-pause.js?cb=00000000","/eth-nodes.js":"/eth-nodes.js?cb=00000000","/evm-pool-open-relays.js":"/evm-pool-open-relays.js?cb=00000000","/evm-pool-relays.js":"/evm-pool-relays.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/identity-message.js":"/identity-message.js?cb=00000000","/nostr-board.js":"/nostr-board.js?cb=00000000","/prove/invader.js":"/prove/invader.js?cb=00000000","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=00000000","/relay-registry-ui.js":"/relay-registry-ui.js?cb=00000000","/relay/abi.js":"/relay/abi.js?cb=00000000","/rpc-body.js":"/rpc-body.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/wallet-prompts.js":"/wallet-prompts.js?cb=00000000","/zrouter-guard.js":"/zrouter-guard.js?cb=00000000"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit prove</title>
 <meta name="description" content="Every block is private transactions, proved on someone's computer. Prove one and earn TAC.">
@@ -21,20 +24,20 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=aa4818f8">
-<link rel="modulepreload" href="/relay-route.js?cb=e240e154">
-<link rel="modulepreload" href="/private-route.js?cb=ea8c5718">
-<link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/community-prove.js?cb=df99edab">
-<link rel="modulepreload" href="/prove/view.js?cb=dbef5e15">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
-<link rel="modulepreload" href="/pfp.js?cb=6b83a852">
-<link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
-<link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
-<link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
-<link rel="modulepreload" href="/prove/phase1.js?cb=20e55627">
-<link rel="modulepreload" href="/prove/chain.js?cb=57b315d8">
+<link rel="modulepreload" href="/prove/app.js?cb=00000000">
+<link rel="modulepreload" href="/relay-route.js?cb=00000000">
+<link rel="modulepreload" href="/private-route.js?cb=00000000">
+<link rel="modulepreload" href="/evm-pool-relays.js?cb=00000000">
+<link rel="modulepreload" href="/community-prove.js?cb=00000000">
+<link rel="modulepreload" href="/prove/view.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=00000000" fetchpriority="high">
+<link rel="modulepreload" href="/prove/invader.js?cb=00000000">
+<link rel="modulepreload" href="/pfp.js?cb=00000000">
+<link rel="modulepreload" href="/prove/tabmine.js?cb=00000000">
+<link rel="modulepreload" href="/prove/saltcore.js?cb=00000000">
+<link rel="modulepreload" href="/prove/review.js?cb=00000000">
+<link rel="modulepreload" href="/prove/phase1.js?cb=00000000">
+<link rel="modulepreload" href="/prove/chain.js?cb=00000000">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -962,9 +965,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=01192449"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1331,6 +1334,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=aa4818f8"></script>
+<script type="module" src="/prove/app.js?cb=00000000"></script>
 </body>
 </html>

@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-h9JxxUjtFjDrcywg/Xx5WnqnB72Kx8tBFZHJxAAelQA='; connect-src 'self' https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/community-nodes.js":"/community-nodes.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/nodes-list.js":"/nodes-list.js?cb=00000000","/nodes-pin.js":"/nodes-pin.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit nodes</title>
 <meta name="description" content="Who reads Ethereum and Bitcoin for Tacit: the nodes the site checks, ranked by how well they answer.">
@@ -21,14 +24,14 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /nodes/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/nodes/app.js?cb=49d753aa">
-<link rel="modulepreload" href="/nodes/ui.js?cb=da52be15">
-<link rel="modulepreload" href="/nodes-list.js?cb=16e824fe">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/bulletproofs.js">
-<link rel="modulepreload" href="/bulletproofs-plus.js">
-<link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/community-nodes.js">
+<link rel="modulepreload" href="/nodes/app.js?cb=00000000">
+<link rel="modulepreload" href="/nodes/ui.js?cb=00000000">
+<link rel="modulepreload" href="/nodes-list.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=00000000" fetchpriority="high">
+<link rel="modulepreload" href="/bulletproofs.js?cb=00000000">
+<link rel="modulepreload" href="/bulletproofs-plus.js?cb=00000000">
+<link rel="modulepreload" href="/nodes-pin.js?cb=00000000">
+<link rel="modulepreload" href="/community-nodes.js?cb=00000000">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -478,9 +481,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=01192449"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -610,6 +613,6 @@ OPERATOR_KEY=&lt;private&gt; node tools/nodes-ad.mjs \
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/nodes/app.js?cb=49d753aa"></script>
+<script type="module" src="/nodes/app.js?cb=00000000"></script>
 </body>
 </html>

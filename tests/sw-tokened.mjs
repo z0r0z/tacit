@@ -68,13 +68,13 @@ try {
   });
   ok(bad.length === 0, `every kept file matches its token (${bad.length} that did not)`);
 
-  // the third visit: the server is asked for the page and the files with no token, and for no versioned file
+  // the third visit: the server is asked for the page, and for no versioned file
   hits = new Map();
   await page.reload({ waitUntil: 'load' }); await sleep(600);
   const asked = [...hits.keys()];
   const versioned = asked.filter(tokened);
   ok(versioned.length === 0, `a repeat visit asks the server for no versioned file (${versioned.join(', ') || 'none'})`);
-  ok(asked.some((k) => k === '/bridge/') && asked.some((k) => !tokened(k) && /\.js$/.test(k)), `and still asks for the page and for files with no token (${asked.length} requests)`);
+  ok(asked.some((k) => k === '/bridge/'), `and still asks for the page itself (${asked.length} request${asked.length === 1 ? '' : 's'} in all)`);
 
   // a token that does not match is passed through and never kept
   hits = new Map();

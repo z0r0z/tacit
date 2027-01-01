@@ -37,17 +37,18 @@ export function lineOf(c, { now = Date.now() / 1000, amount = String } = {}) {
   return c.rank ? { t: `Rank ${c.rank.toLocaleString('en-US')}` } : null;
 }
 // What the API sends is put into the page's own terms before anything is drawn from it: a kind it knows, an id that is a number, and each part only if it is what it should be.
-export function clean(cards) {
-  const wei = (v) => (typeof v === 'string' && /^\d{1,40}$/.test(v) && BigInt(v) > 0n ? v : null), out = [];
+// `before`: the list shown until now. What a token is called never changes, so one whose name or address did not come this time is called what it was.
+export function clean(cards, before = []) {
+  const wei = (v) => (typeof v === 'string' && /^\d{1,40}$/.test(v) && BigInt(v) > 0n ? v : null), out = [], had = new Map((before || []).map((c) => [keyOf(c), c]));
   for (const c of Array.isArray(cards) ? cards : []) {
     const kind = String(c?.kind), set = SETS[place.get(setOf(kind))], id = String(c?.tokenId);
     if (!set || !Object.hasOwn(ONE, kind) || !/^\d{1,78}$/.test(id)) continue;
-    const tac = wei(c.sale?.tac), eth = wei(c.sale?.eth);
-    out.push({ kind, tokenId: id, ...(typeof c.name === 'string' && c.name.length < 260 ? { name: c.name } : {}), ...(/^0x[0-9a-f]{40}$/i.test(c.address || '') ? { address: c.address } : {}),
-      ...(Number.isSafeInteger(c.expires) && c.expires > 0 && c.expires < 8e12 ? { expires: c.expires } : {}), ...(Number.isSafeInteger(c.rank) && c.rank > 0 ? { rank: c.rank } : {}), ...(tac || eth ? { sale: { ...(tac ? { tac } : {}), ...(eth ? { eth } : {}) } } : {}) });
+    const tac = wei(c.sale?.tac), eth = wei(c.sale?.eth), named = typeof c.name === 'string' && c.name.length < 260, at = /^0x[0-9a-f]{40}$/i.test(c.address || '');
+    const { name, address, expires } = { ...(named || at ? null : had.get(`${kind}/${id}`)), ...(named ? { name: c.name } : {}), ...(at ? { address: c.address } : {}), ...(Number.isSafeInteger(c.expires) && c.expires > 0 && c.expires < 8e12 ? { expires: c.expires } : {}) };
+    out.push({ kind, tokenId: id, ...(name ? { name } : {}), ...(address ? { address } : {}), ...(expires ? { expires } : {}), ...(Number.isSafeInteger(c.rank) && c.rank > 0 ? { rank: c.rank } : {}), ...(tac || eth ? { sale: { ...(tac ? { tac } : {}), ...(eth ? { eth } : {}) } } : {}) });
   }
-  // by collection, in the shop's order; then the rarest first, a name by its letters
-  return out.sort((a, b) => place.get(setOf(a.kind)) - place.get(setOf(b.kind)) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (a.name || '').localeCompare(b.name || '') || (a.tokenId.length - b.tokenId.length || (a.tokenId < b.tokenId ? -1 : 1)));
+  // by collection, in the shop's order; then the rarest first, a name by its letters and one that could not be read after the others
+  return out.sort((a, b) => place.get(setOf(a.kind)) - place.get(setOf(b.kind)) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || !a.name - !b.name || (a.name || '').localeCompare(b.name || '') || (a.tokenId.length - b.tokenId.length || (a.tokenId < b.tokenId ? -1 : 1)));
 }
 // The first `most` to show: some of every collection, as evenly as they go round, each collection's own first ones and all in the order of the whole
 export function firstOf(cards, most) {
@@ -156,8 +157,8 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
         if (!r.ok || !j?.ok || !Array.isArray(j.cards)) throw new Error(j?.error || `HTTP ${r.status}`);
         return j;
       }));
-      Object.assign(g, { cards: clean(got.flatMap((j) => j.cards)), floors: Object.assign({}, ...got.map((j) => j.floors)), at: Date.now(), key, short: got.some((j) => j.stale) });
-      store.set(KEEP, { who: g.who, at: g.at, key, cards: g.cards.slice(0, 400), floors: g.floors });
+      Object.assign(g, { cards: clean(got.flatMap((j) => j.cards), g.cards), floors: Object.assign({}, ...got.map((j) => j.floors)), at: Date.now(), key, short: got.some((j) => j.stale) });
+      store.set(KEEP, { who: g.who, at: g.at, key, cards: g.cards.slice(0, 2000), floors: g.floors });
     } catch { g.err = true; }
     g.busy = false;
     if (g === G) paint();

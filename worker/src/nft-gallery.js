@@ -11,7 +11,7 @@ const least = (a, b) => (!more(b) ? a : !more(a) || BigInt(b) < BigInt(a) ? b : 
 
 // rpc(method, params); cards [{ collection, tokenId }] all held by `owner`; ranks(group, ids) -> { n, ranks } | null; listings: the shop's live ones, or null
 // -> the same cards, each with its `kind`, and `name`, `expires` (seconds), `address`, `rank` and `of`, `sale` ({ tac?, eth? } in wei) where known. At most `most` names and addresses are read.
-export async function galleryCards({ rpc, cards, owner, ranks = async () => null, listings = null, most = 300 }) {
+export async function galleryCards({ rpc, cards, owner, ranks = async () => null, listings = null, most = 1000 }) {
   const who = String(owner).toLowerCase(), out = cards.map((c) => ({ collection: c.collection, tokenId: String(c.tokenId), kind: kindOf(c.collection, c.tokenId) }));
   const of = (...kinds) => out.filter((c) => kinds.includes(c.kind));
   const names = of('wns', 'gns').slice(0, most), places = of('vanity').slice(0, most);

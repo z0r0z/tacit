@@ -2,24 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://tacit-node-gw.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-+IdTYIUpRY0o9XWaLNq/ZOwRBHaAnWlCRxr8mEx/eRQ='; connect-src 'self' https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://tacit-node-gw.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/esplora-batch.js":"/esplora-batch.js?cb=00000000","/esplora-route.js":"/esplora-route.js?cb=00000000","/evm-pool-relays.js":"/evm-pool-relays.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/identity-message.js":"/identity-message.js?cb=00000000","/nostr-board.js":"/nostr-board.js?cb=00000000","/prf-wallet.js":"/prf-wallet.js?cb=00000000","/private-route.js":"/private-route.js?cb=00000000","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=00000000","/tacit-chain-root.js":"/tacit-chain-root.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/vendor/tacit-satsconnect.min.js":"/vendor/tacit-satsconnect.min.js?cb=00000000"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>tacit recover</title>
 <meta name="description" content="Recover a saved Tacit browser key."><link rel="canonical" href="https://tacit.finance/recover/"><link rel="icon" href="/favicon.svg">
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <!-- preload-roots: /recover/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/recover/app.js?cb=d7c10822">
-<link rel="modulepreload" href="/esplora-route.js">
-<link rel="modulepreload" href="/private-route.js">
-<link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/recover/core.js?cb=82a3a417">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/prf-wallet.js">
-<link rel="modulepreload" href="/tacit-chain-root.js">
-<link rel="modulepreload" href="/identity-message.js">
-<link rel="modulepreload" href="/recover/ui.js?cb=6ca48901">
+<link rel="modulepreload" href="/recover/app.js?cb=00000000">
+<link rel="modulepreload" href="/esplora-route.js?cb=00000000">
+<link rel="modulepreload" href="/private-route.js?cb=00000000">
+<link rel="modulepreload" href="/evm-pool-relays.js?cb=00000000">
+<link rel="modulepreload" href="/esplora-batch.js?cb=00000000">
+<link rel="modulepreload" href="/recover/core.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=00000000" fetchpriority="high">
+<link rel="modulepreload" href="/prf-wallet.js?cb=00000000">
+<link rel="modulepreload" href="/tacit-chain-root.js?cb=00000000">
+<link rel="modulepreload" href="/identity-message.js?cb=00000000">
+<link rel="modulepreload" href="/recover/ui.js?cb=00000000">
 <!-- preload:end -->
 <style>
 @font-face{font-family:m;src:url('/fonts/ibm-plex-mono-400-latin.woff2')}@font-face{font-family:s;src:url('/fonts/instrument-serif-400-latin.woff2')}
@@ -33,10 +36,10 @@
 header.top{display:flex;align-items:center}.tk{width:28px;height:28px;display:block;flex:none;border-radius:50%}.brand{display:inline-flex;align-items:center;gap:10px;flex:none;color:var(--i);text-decoration:none}.brand b{font:italic 400 30px/1 s,serif;letter-spacing:-.01em}.brand i{font-style:normal;font-size:12px;color:var(--m);text-transform:uppercase;letter-spacing:.12em}
 </style>
 <!-- chrome:head:begin -->
-<link rel="stylesheet" href="/chrome.css?cb=c6b55e92">
-<script src="/side-early.js?cb=01192449"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<link rel="stylesheet" href="/chrome.css?cb=00000000">
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body><div class="shell">
@@ -103,4 +106,4 @@ header.top{display:flex;align-items:center}.tk{width:28px;height:28px;display:bl
   <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
 </nav>
 <!-- chrome:foot:end -->
-</div><script type="module" src="/recover/app.js?cb=d7c10822"></script></body></html>
+</div><script type="module" src="/recover/app.js?cb=00000000"></script></body></html>

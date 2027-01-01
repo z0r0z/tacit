@@ -73,17 +73,32 @@ export function sealMemo(address, value, entropy = null) {
   return { memo, s };
 }
 
+const sharedInScript = (scan, point) => Pt.fromHex(point).multiply(scan).toRawBytes(true);
+/// What scan-fast.js checks its answers against: the same two steps in script.
+export const memoChecks = { checkShared: sharedInScript, checkKem: (kem, ct) => ml_kem768.decapsulate(ct, kem) };
+
+/// openMemo over many memos, with their key exchanges worked out together (`fast`, scan-fast.js): one entry per memo, as openMemo gives it, or undefined
+/// for one that could not be opened here. What `fast` does not answer is done in script.
+export function openMemos(memos, secret, fast = null) {
+  const whole = memos.map((m) => m instanceof Uint8Array && m.length === MEMO_LEN), at = memos.flatMap((_, i) => (whole[i] ? [i] : []));
+  let points = null, kss = null;
+  if (fast && at.length) try { points = fast.shared(secret.scan, at.map((i) => memos[i].subarray(KEM_CT, KEM_CT + 33))); kss = fast.decapsulate(secret.kem, at.map((i) => memos[i].subarray(0, KEM_CT))); } catch { points = kss = null; }
+  const known = new Map(at.map((i, k) => [i, { ecdh: points?.[k], kss: kss?.[k] }]));
+  return memos.map((m, i) => { try { return openMemo(m, secret, known.get(i)); } catch { return undefined; } });
+}
+
 /// Opens a memo with a recipient's `secret` (from `memoKeys`): → { value (bigint), s } when it is for them, else null. A memo for someone
-/// else, or one changed, gives null; ML-KEM's implicit rejection and the tag make the two indistinguishable.
-export function openMemo(memo, secret) {
+/// else, or one changed, gives null; ML-KEM's implicit rejection and the tag make the two indistinguishable. `known`: { ecdh, kss }, the two key
+/// exchanges where they have been worked out already (openMemos).
+export function openMemo(memo, secret, known = null) {
   if (!(memo instanceof Uint8Array) || memo.length !== MEMO_LEN) return null;
   const ct = memo.slice(0, KEM_CT);
   const epk = memo.slice(KEM_CT, KEM_CT + 33);
   const vct = memo.slice(KEM_CT + 33, KEM_CT + 41);
   const tag = memo.slice(KEM_CT + 41, KEM_CT + 57);
-  let ecdh;
-  try { ecdh = Pt.fromHex(epk).multiply(secret.scan).toRawBytes(true); } catch { return null; }
-  const kss = ml_kem768.decapsulate(ct, secret.kem);
+  let ecdh = known?.ecdh;
+  if (!ecdh) try { ecdh = sharedInScript(secret.scan, epk); } catch { return null; }
+  const kss = known?.kss || ml_kem768.decapsulate(ct, secret.kem);
   const { s, key } = derive(ecdh, kss, ct, epk);
   if (!sameBytes(tag, tagOf(key, epk, ct, vct))) return null;
   const st = stream(key);

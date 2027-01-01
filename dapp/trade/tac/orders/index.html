@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:47815 https://api.tacit.finance https://rpc.mainnet.succinct.xyz wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-vj9+UhRgOqNejwQ636/8U2p18TduOu0X7LG7wo5i3Kw='; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:47815 https://api.tacit.finance https://rpc.mainnet.succinct.xyz wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=00000000","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/community-nodes.js":"/community-nodes.js?cb=00000000","/deposit-pause.js":"/deposit-pause.js?cb=00000000","/eth-nodes.js":"/eth-nodes.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/nodes-list.js":"/nodes-list.js?cb=00000000","/nodes-pin.js":"/nodes-pin.js?cb=00000000","/rpc-body.js":"/rpc-body.js?cb=00000000","/rpc-pace.js":"/rpc-pace.js?cb=00000000","/tac-airdrop.js":"/tac-airdrop.js?cb=00000000","/tacit-address.js":"/tacit-address.js?cb=00000000","/trade/rpc.js":"/trade/rpc.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/wallet-prompts.js":"/wallet-prompts.js?cb=00000000","/zrouter-guard.js":"/zrouter-guard.js?cb=00000000"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit trade · TAC orders</title>
 <meta name="description" content="Fixed, descending and private orders for TAC, drawn as curves against the pool price. Take the best price across both order boards.">
@@ -21,26 +24,26 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /trade/orders/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/orders/app.js?cb=ed6378d1">
-<link rel="modulepreload" href="/trade/connect.js?cb=da72a792">
-<link rel="modulepreload" href="/walletconnect.js?cb=dc58f42a">
-<link rel="modulepreload" href="/eth-nodes.js">
-<link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/trade/wallet.js?cb=070be36f">
-<link rel="modulepreload" href="/trade/sheet.js?cb=222af970">
-<link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
-<link rel="modulepreload" href="/trade/util.js?cb=d4b2bf29">
-<link rel="modulepreload" href="/trade/rpc.js">
-<link rel="modulepreload" href="/rpc-body.js">
-<link rel="modulepreload" href="/rpc-pace.js">
-<link rel="modulepreload" href="/community-nodes.js">
-<link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
-<link rel="modulepreload" href="/trade/orders/curves.js?cb=dc5b8205">
-<link rel="modulepreload" href="/trade/orders/names.js?cb=adb40914">
-<link rel="modulepreload" href="/evm-limit-orders.js?cb=2ac64ba4">
-<link rel="modulepreload" href="/evm-dutch-orders.js?cb=7c427657">
+<link rel="modulepreload" href="/trade/orders/app.js?cb=00000000">
+<link rel="modulepreload" href="/trade/connect.js?cb=00000000">
+<link rel="modulepreload" href="/walletconnect.js?cb=00000000">
+<link rel="modulepreload" href="/eth-nodes.js?cb=00000000">
+<link rel="modulepreload" href="/wallet-prompts.js?cb=00000000">
+<link rel="modulepreload" href="/deposit-pause.js?cb=00000000">
+<link rel="modulepreload" href="/trade/wallet.js?cb=00000000">
+<link rel="modulepreload" href="/trade/sheet.js?cb=00000000">
+<link rel="modulepreload" href="/sheet.js?cb=00000000">
+<link rel="modulepreload" href="/trade/util.js?cb=00000000">
+<link rel="modulepreload" href="/trade/rpc.js?cb=00000000">
+<link rel="modulepreload" href="/rpc-body.js?cb=00000000">
+<link rel="modulepreload" href="/rpc-pace.js?cb=00000000">
+<link rel="modulepreload" href="/community-nodes.js?cb=00000000">
+<link rel="modulepreload" href="/nodes-pin.js?cb=00000000">
+<link rel="modulepreload" href="/trade/fmt.js?cb=00000000">
+<link rel="modulepreload" href="/trade/orders/curves.js?cb=00000000">
+<link rel="modulepreload" href="/trade/orders/names.js?cb=00000000">
+<link rel="modulepreload" href="/evm-limit-orders.js?cb=00000000">
+<link rel="modulepreload" href="/evm-dutch-orders.js?cb=00000000">
 <!-- preload:end -->
 <!-- style:shared:begin -->
 <style>
@@ -1051,9 +1054,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=01192449"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1184,11 +1187,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/orders/app.js?cb=ed6378d1"></script>
+<script type="module" src="/trade/orders/app.js?cb=00000000"></script>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
-<link rel="modulepreload" href="/zrouter-guard.js">
+<link rel="modulepreload" href="/evm-trade-venues.js?cb=00000000">
+<link rel="modulepreload" href="/zrouter-guard.js?cb=00000000">
 </template>
 <!-- warm:end -->
 </body>

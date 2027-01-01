@@ -1,0 +1,23 @@
+# The two slow steps of finding one's own notes, for the browser: secp256k1 shared points and ML-KEM-768 decapsulation, a batch at a time.
+# Built by ./build.sh into dapp/vendor/tacit-scan.js; tests/scan-fast.test.mjs holds it to the JavaScript it stands in for.
+[package]
+name = "tacit-scan"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+k256 = { version = "0.13", default-features = false, features = ["arithmetic", "alloc"] }
+ml-kem = { version = "0.2", default-features = false, features = ["zeroize"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

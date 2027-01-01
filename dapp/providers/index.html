@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://api.tacit.finance https://tacit-btc-pool-mainnet.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud https://tacit-api.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-tVqM3JjnL6zisRkWTYOw7KYoj1Wg3a11ptySDFk4Yjc='; worker-src 'self' blob:; connect-src 'self' https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://api.tacit.finance https://tacit-btc-pool-mainnet.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud https://tacit-api.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/adaptor-btc-lock.js":"/adaptor-btc-lock.js?cb=00000000","/adaptor-signature.js":"/adaptor-signature.js?cb=00000000","/adaptor-xswap.js":"/adaptor-xswap.js?cb=00000000","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=00000000","/bulletproofs.js":"/bulletproofs.js?cb=00000000","/deposit-pause.js":"/deposit-pause.js?cb=00000000","/eth-nodes.js":"/eth-nodes.js?cb=00000000","/evm-pool-relays.js":"/evm-pool-relays.js?cb=00000000","/fastbridge-bl.js":"/fastbridge-bl.js?cb=00000000","/fastbridge-board.js":"/fastbridge-board.js?cb=00000000","/fastbridge-http.js":"/fastbridge-http.js?cb=00000000","/fastbridge-price.js":"/fastbridge-price.js?cb=00000000","/help/widget.js":"/help/widget.js?cb=00000000","/nostr-board.js":"/nostr-board.js?cb=00000000","/pool-v2/deployments.js":"/pool-v2/deployments.js?cb=00000000","/pool-v2/swap-providers.js":"/pool-v2/swap-providers.js?cb=00000000","/private-route.js":"/private-route.js?cb=00000000","/prove/invader.js":"/prove/invader.js?cb=00000000","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=00000000","/rpc-body.js":"/rpc-body.js?cb=00000000","/sealed-request.js":"/sealed-request.js?cb=00000000","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=00000000","/wallet-prompts.js":"/wallet-prompts.js?cb=00000000"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit providers</title>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -24,34 +27,34 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /providers/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/providers/app.js?cb=009a5f16">
-<link rel="modulepreload" href="/fast/discover.js?cb=72074be1">
-<link rel="modulepreload" href="/fastbridge-http.js">
-<link rel="modulepreload" href="/fastbridge-client.js?cb=b6b97ab6">
-<link rel="modulepreload" href="/fastbridge-bl.js">
-<link rel="modulepreload" href="/adaptor-xswap.js">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/bulletproofs.js">
-<link rel="modulepreload" href="/bulletproofs-plus.js">
-<link rel="modulepreload" href="/adaptor-signature.js">
-<link rel="modulepreload" href="/adaptor-btc-lock.js">
-<link rel="modulepreload" href="/fastbridge-price.js">
-<link rel="modulepreload" href="/fastbridge-mailbox.js?cb=ac593593">
-<link rel="modulepreload" href="/sealed-request.js">
-<link rel="modulepreload" href="/fastbridge-board.js">
-<link rel="modulepreload" href="/fastbridge-board-client.js?cb=b3c3ac03">
-<link rel="modulepreload" href="/swap/atomic-market.js?cb=7f6b5026">
-<link rel="modulepreload" href="/fastbridge-rate.js?cb=b392f6cc">
-<link rel="modulepreload" href="/eth-nodes.js">
-<link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/rpc-body.js">
-<link rel="modulepreload" href="/swap/atomic-probe.js?cb=7dc40016">
-<link rel="modulepreload" href="/pool-v2/swap-providers.js">
-<link rel="modulepreload" href="/pool-v2/deployments.js">
-<link rel="modulepreload" href="/private-route.js">
-<link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/prove/invader.js">
+<link rel="modulepreload" href="/providers/app.js?cb=00000000">
+<link rel="modulepreload" href="/fast/discover.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-http.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-client.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-bl.js?cb=00000000">
+<link rel="modulepreload" href="/adaptor-xswap.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=00000000" fetchpriority="high">
+<link rel="modulepreload" href="/bulletproofs.js?cb=00000000">
+<link rel="modulepreload" href="/bulletproofs-plus.js?cb=00000000">
+<link rel="modulepreload" href="/adaptor-signature.js?cb=00000000">
+<link rel="modulepreload" href="/adaptor-btc-lock.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-price.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-mailbox.js?cb=00000000">
+<link rel="modulepreload" href="/sealed-request.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-board.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-board-client.js?cb=00000000">
+<link rel="modulepreload" href="/swap/atomic-market.js?cb=00000000">
+<link rel="modulepreload" href="/fastbridge-rate.js?cb=00000000">
+<link rel="modulepreload" href="/eth-nodes.js?cb=00000000">
+<link rel="modulepreload" href="/wallet-prompts.js?cb=00000000">
+<link rel="modulepreload" href="/deposit-pause.js?cb=00000000">
+<link rel="modulepreload" href="/rpc-body.js?cb=00000000">
+<link rel="modulepreload" href="/swap/atomic-probe.js?cb=00000000">
+<link rel="modulepreload" href="/pool-v2/swap-providers.js?cb=00000000">
+<link rel="modulepreload" href="/pool-v2/deployments.js?cb=00000000">
+<link rel="modulepreload" href="/private-route.js?cb=00000000">
+<link rel="modulepreload" href="/evm-pool-relays.js?cb=00000000">
+<link rel="modulepreload" href="/prove/invader.js?cb=00000000">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -524,9 +527,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=01192449"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -640,6 +643,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/providers/app.js?cb=009a5f16"></script>
+<script type="module" src="/providers/app.js?cb=00000000"></script>
 </body>
 </html>
