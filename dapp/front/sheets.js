@@ -1267,7 +1267,7 @@ async function devWalletOn(chainId) {
   const m = await getDeviceMods(), c = DEVICE_CHAINS.find((x) => x.chainId === chainId);
   const keys = await (await import('/pq-keys.js')).withPqKeys(m.evmPoolKeys(m.zk, walletPriv()), walletPriv());
   return m.makeEvmPoolWallet({ zk: m.zk, keys, keeper: c.keeper, prove: null,
-    chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
+    chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.poolRpc(c), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
 }
 async function holdingProveNow() {
   lsKv.set(HOLD_CONSENT, '1');
@@ -1573,7 +1573,7 @@ function renderDevice(el) {
         if (dest === 'addr' || dest === 'v1') ({ h, done } = await devOutSend({ run, c, amount, dest, to: toEl?.value, self: walletRoute(), maxFee, step }));
         else {
           const W2 = await deviceWallet();
-          h = keeperTx(await W2.bridgeOut({ toChainId: l2.chainId, amount, maxFee, now: chainNow(), l2Rpc: (await getDeviceMods()).jsonRpc(l2.rpc), onStep: step }), 1, `Move ${fmt(amount, 18, 6)} ETH to ${chainFull(l2.chainId)}`);
+          h = keeperTx(await W2.bridgeOut({ toChainId: l2.chainId, amount, maxFee, now: chainNow(), l2Rpc: (await getDeviceMods()).poolRpc(l2), onStep: step }), 1, `Move ${fmt(amount, 18, 6)} ETH to ${chainFull(l2.chainId)}`);
           devWalletOn(l2.chainId).then((w) => w.watchReceive()).catch(() => {});
           done = `On its way to ${chainFull(l2.chainId)}.`;
         }
@@ -3843,6 +3843,7 @@ render.borrow = () => {
       borrow.onclick = () => busy(borrow, (run) => {
         only(at(4));
         const a = { sats: putUp(), debtValue: parseUnits(debt.value || debt.placeholder, 8) };
+        a.ratio = a.sats && a.debtValue ? Number(usdOf(a.sats) * 10000n / a.debtValue) / 100 : null;      // (as the line above it says)
         return pub ? BWX.borrowPublic(run, () => at(4), a) : BWX.borrowHeld(run, () => at(4), { ...a, self: !!$('#bw-pts')?.checked });
       });
     }

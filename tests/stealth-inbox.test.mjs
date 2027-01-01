@@ -401,4 +401,40 @@ await t('a key whose paying address names its one-time address in the registry i
   assert.equal(await quietCheck(w2.ctx), null);
 });
 
+await t('registering says it is registered once the transaction is in a block, and one that failed is not', async () => {
+  const w = world(); let land; w.ctx.waitTx = (h) => { w.calls.push(['waitTx', h]); return new Promise((ok, no) => { land = { ok, no }; }); };
+  const { root, ui } = mount(w); await ui.registration();
+  const note = () => root.querySelector('#st-note').textContent;
+  const going = ui.register(); for (let i = 0; i < 20; i++) await tick();
+  assert.deepEqual(w.calls.at(-1), ['waitTx', '0x' + 'ee'.repeat(32)]); assert.match(note(), /^Sent: transaction .*Waiting for it to be in a block/); assert.equal(ui.state.reg, 'none', 'nobody is told it is registered yet');
+  land.ok({}); await going; assert.match(note(), /^Registered\./); assert.equal(ui.state.reg, 'same');
+  const w2 = world(); w2.ctx.waitTx = async () => { throw new Error('The transaction reverted.'); };
+  const m2 = mount(w2); await m2.ui.registration(); await m2.ui.register();
+  assert.equal(m2.ui.state.reg, 'none'); assert.match(m2.root.querySelector('#st-note').textContent, /reverted/);
+});
+
+await t('a payment moves only while the wallet it was paid to is the open one: with another opened meanwhile nothing is signed or sent', async () => {
+  const w = world(), { root, ui } = mount(w);
+  await ui.scan(); w.calls.length = 0;
+  w.ctx.walletPriv = () => new Uint8Array(32).fill(0x43);
+  ui.state.dest[SW.checksum(ethPay.to)] = '0x' + '77'.repeat(20);
+  for (const go of [() => ui.reshield(SW.checksum(tacPay.to)), () => ui.sendEth(SW.checksum(ethPay.to))]) {
+    await go(); assert.match(root.querySelector('#st-note').textContent, /Another Tacit wallet is open now\. Nothing was moved/);
+    assert.ok(!w.calls.some((c) => ['submit', 'sendRaw', 'sendTx'].includes(c[0])), JSON.stringify(w.calls));
+  }
+  w.ctx.walletPriv = () => PRIV; await ui.sendEth(SW.checksum(ethPay.to));
+  assert.ok(w.calls.some((c) => c[0] === 'sendRaw'), 'and with the first one back it goes');
+});
+
+await t('a sheet opened again is its own: a scan still running for the wallet before does not write over it', async () => {
+  const w = world(); w.dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  let go; const first = { ...w.ctx, logRpc: (m, p) => (m === 'eth_getLogs' ? new Promise((r) => { go = () => r(w.ctx.rpc(m, p)); }) : w.ctx.rpc(m, p)) };
+  const a = openStealthInbox(first), scanning = a.scan(); for (let i = 0; i < 20 && !go; i++) await tick();
+  const other = new Uint8Array(32).fill(0x43), b = openStealthInbox({ ...w.ctx, walletPriv: () => other, pubHex: '03' + '43'.repeat(32) });
+  await tick(); go(); await scanning; await tick();
+  assert.equal(a.state.hits.length, 2);
+  assert.equal(w.doc.getElementById('st-meta').textContent, SR.stealthKeys(other).st); assert.equal(b.state.hits.length, 0);
+  assert.ok(!w.doc.getElementById('sheet-stealth').querySelector('[data-reshield]'), 'the payments of the wallet before are not on it');
+});
+
 console.log(`${n} passed`);

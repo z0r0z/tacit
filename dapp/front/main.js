@@ -58,7 +58,7 @@ import { mountActivityPreview } from '/activity-preview.js?cb=1dfe53e2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
-import { apiFetch } from '/private-route.js';
+import { apiFetch, keeperFetch, walletRpcFetch } from '/private-route.js';
 // What this page asks of the relay's API goes by the private route, set here before anything is asked. The plain URL is the one esplora-route.js and the wallet's modules import, so the page runs one copy.
 // Background voucher requests have a route fetch of their own with no direct path: one the route cannot carry fails and waits for the next tick.
 globalThis.__tacitRelayFetch ||= apiFetch();
@@ -577,7 +577,12 @@ const walletOnMainnet = () => {
   return WALLET_CHAIN.id === 1 ? p : null;
 };
 const WALLET_NODE = walletNode(walletOnMainnet);
+// A read that names something only this person holds (a one-time address, a Bitcoin lock, a proof not sent yet) goes to the wallet-read gateway of the private road, and to nothing else: a node asked
+// in the open, the connected wallet's own among them, would learn whose it is. With the road down it fails, and is never taken for "none" (private-route.js `sensitive`).
+const OWN_ROAD = [];
+const ownReader = lazy(async () => (await import('/json-rpc.js')).jsonRpc(ETH_NODES, walletRpcFetch(1, { sensitive: () => true })));
 async function rpc(method, params, urls = RPCS) {
+  if (urls === OWN_ROAD) return (await ownReader())(method, params);
   const mainnet = urls === RPCS || urls === ETH_LOG_NODES;
   try { return await hedgedRpc(mainnet ? [...urls, WALLET_NODE] : urls, method, params, { health: RPC_HEALTH, hedgeMs: 1500, timeoutMs: 30e3, lastTimeoutMs: 60e3 }); }
   catch (e) { if (e.revert) throw e; throw Object.assign(new Error(e?.message && !/no RPC answered/.test(e.message) ? e.message : 'Ethereum is unreachable'), { cause: e }); }
@@ -1101,7 +1106,7 @@ async function openCheck(j) {
   try {
     const t = await getUx(), st = await t.relay.status(j.id.slice(4));
     if (![...OPENISH, 'proven'].includes(st?.status) || !st.publicValues || !st.proof || !Array.isArray(st.memos)) return;
-    await rpc('eth_call', [{ to: t.cfg.pool, data: t.settleCalldata({ publicValues: st.publicValues, proof: st.proof, memos: st.memos }) }, 'latest']);
+    await rpc('eth_call', [{ to: t.cfg.pool, data: t.settleCalldata({ publicValues: st.publicValues, proof: st.proof, memos: st.memos }) }, 'latest'], OWN_ROAD);
   } catch (e) { if (/29b3c833|PoolReserveMismatch/i.test(`${e?.data?.data || e?.data || ''} ${e?.message || ''}`)) proofMoved(j.id.slice(4)); }
 }
 const settleFrom = (t, { label, nest = null, say: tell, finishes = null, already = false }) => async (x) => {
@@ -2176,7 +2181,8 @@ async function stealthCtx() {
   const cfg = cf.tacitChain();
   return [m, {
     walletPriv, pubHex: S.key.pubHex, checkTo: recipientOf,
-    rpc: (k, p) => rpc(k, p), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
+    // (what a one-time address holds and may do is asked on the private road alone. A transaction it signed is not carried there: it goes to a node, and not through the connected wallet's)
+    rpc: (k, p) => rpc(k, p, k === 'eth_sendRawTransaction' ? [...RPCS] : OWN_ROAD), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
     chainId: 1,   // an ETH sweep is signed for Ethereum, whatever a node says its chain is
     chainClient,
     shieldBack: async (units) => {
@@ -2185,8 +2191,8 @@ async function stealthCtx() {
     },
     // the address registered is the one that sends the registration: the connected wallet, or this key's own address when it pays
     payingAccount: async () => { const a = payer() === 'tacit' ? S.acct?.address : S.wallet || S.address; if (!a) throw new Error('no wallet connected'); return a; },
-    sendTx: (o) => sendTx(o),
-    sendRaw: (raw) => rpc('eth_sendRawTransaction', [raw]),
+    sendTx: (o) => sendTx(o), waitTx: (h) => waitTx(h),
+    sendRaw: (raw) => rpc('eth_sendRawTransaction', [raw], [...RPCS]),
     blocks: cfg?.blocks || null, scanFrom: cfg?.seatsFrom || 0,
     storage: { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } },
     txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
@@ -2201,7 +2207,7 @@ async function stealthCtx() {
       const keys = await withPq(m.evmPoolKeys(m.zk, walletPriv()));
       const W = m.makeEvmPoolWallet({
         zk: m.zk, keys, keeper: c.keeper, store: null, partial: true, signer,
-        chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
+        chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.poolRpc(c), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
         prove: async (input) => (await prover(provingNote))(input),
       });
       const h = await W.deposit({ amount, onStep });
@@ -4064,6 +4070,7 @@ const noteLanded = (wei) => {
 function resetPrivate() { fastForget(); tfForget(); for (const k of Object.keys(FLASH)) delete FLASH[k]; P.scan = null; P.scanning = null; P.full = null; P.err = null; P.coming = 0n; DEV.W = null; DEV.bal = null; DEV.key = null; DEV.quote = null; DEV.gq = {}; DEV.err = null; DEV.self = false; Object.assign(TK, { W: null, key: null, bal: null, at: 0, err: null, syncing: null, keys: null, quote: null, qFail: 0, self: false }); Object.assign(LOCK, { rec: null, state: null, lm: null, bonds: [], list: [], pick: null, found: null, repayOver: null, q: null, gone: null, unlockAsk: null, swept: null }); Object.assign(LK, { at: 0, pub: null, mine: [], back: [], scanning: null }); Object.assign(BTC, { pub: null, at: 0, err: null, share: null, sp: null, held: [], got: 0, part: false });
   try { for (const x of Object.values(HOLD.byKey)) x.w = {}; FARM.positions = null; FARM.wtac = null; FARM.left = null; FARM.jm = null; FARM.auto = {}; FARM.paid = null; for (const k of Object.keys(JOIN)) delete JOIN[k]; } catch { }
   dropTacitKey();
+  $('sheet-stealth')?.remove();      // Private receive shows, and moves, what the wallet it was opened for was paid
   pvReset();
   if (!S.key) { tabKeyClear(); try { sessionStorage.removeItem('tacit-tac-seen-v1'); } catch { } }
   chainReset();
@@ -4466,9 +4473,12 @@ async function wrapNow({ run, x, via = payer(), status, line, anchor, sheet = 'e
     scanPrivate(true).then(after).catch(() => {});
   }
 }
+// A name typed is looked up on the private road, as the swap card looks one up: no node is told whom this person is about to pay. Each of the three readers is answered from nodes of its own (`voice`),
+// and two have to agree.
 const getNames = lazy(async () => {
-  const { makeConfidentialNames, makeMainnetCall } = await import('/confidential-names.js?cb=5a3ba07b');
-  return makeConfidentialNames({ call: makeMainnetCall(), secp, keccak256: keccak_256 });
+  const { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS } = await import('/confidential-names.js?cb=5a3ba07b');
+  const rpcs = MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
+  return makeConfidentialNames({ call: makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp, keccak256: keccak_256 });
 });
 async function resolveTo(raw) {
   const names = await getNames();
@@ -6438,11 +6448,11 @@ async function usdtBackRows(t, arrives) {
 }
 const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: DEPOSITS_PAUSED ? 'send' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
-  const [zkm, wm, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
+  const [zkm, wm, pm, pos, road] = await Promise.all([
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'), import('/pool-road.js?cb=00000000'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
-  return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash };
+  return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash, ...road.onRoad(wm) };      // (every pool wallet made here asks its relay by the private road: pool-road.js)
 });
 const hexOf = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
 const gzOf = (name) => /\.(wasm|zkey)$/.test(name) && typeof DecompressionStream === 'function';
@@ -6592,7 +6602,7 @@ async function deviceWallet() {
   if (DEV.W && DEV.key === S.key.pubHex + DEV.chain.chainId) return DEV.W;
   DEV.W = m.makeEvmPoolWallet({
     zk: m.zk, keys, keeper: c.keeper, store: lsKv, partial: true,
-    chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
+    chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.poolRpc(c), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
     prove: async (input) => (await prover(provingNote))(input),
   });
   DEV.key = S.key.pubHex + c.chainId; DEV.bal = null; DEV.behind = null;
@@ -6775,7 +6785,7 @@ function loadHeld(force = false) {
     await poolSyncInWorker(c, { partial: true });
     const m = await getDeviceMods();
     const W = m.makeEvmPoolWallet({ zk: m.zk, keys: await withPq(m.evmPoolKeys(m.zk, priv)), keeper: c.keeper, store: lsKv, prove: null, partial: true,
-      chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
+      chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.poolRpc(c), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
     const s = await W.sync();
     if (S.key?.pubHex === pub) { devBalSet(c.chainId, pub, s.balance, !!s.behind); dashSoon(); }
     if (S.key?.pubHex === pub && s.behind) devBackfill(c, W);
@@ -6869,7 +6879,7 @@ async function tokenWallet(p = DEV.tok) {
   if (TK.W && TK.key === S.key.pubHex + p.slug) return TK.W;
   TK.W = m.makeEvmPoolWallet({
     zk: m.zk, keys, keeper: p.keeper || null, store: lsKv,
-    chain: { ...tokCfg(p), rpc: m.jsonRpc(p.rpc) },
+    chain: { ...tokCfg(p), rpc: m.poolRpc(p) },
     prove: async (input) => (await prover(provingNote))(input),
   });
   TK.key = S.key.pubHex + p.slug; TK.bal = null; TK.quote = null; TK.qFail = 0;
@@ -10247,12 +10257,14 @@ async function lockStatuses(t, locks) {
   const r = await multicall(locks.flatMap((l) => {
     const op = strip(outpointOf(t, l));
     return [{ to: ADDR.pool, data: SEL.cbtcLockVBtc + op }, { to: ADDR.engine, data: SEL.escrowSufficient + op + word(l.vBtc) }, { to: ADDR.pool, data: SEL.cbtcMinted + op }];
-  }));
+  }), 'latest', OWN_ROAD);      // (it names the key's own Bitcoin locks)
   const w = (i) => (r[i] ? wordAt(r[i], 0) : 0n);
   return locks.map((l, i) => ({ recorded: w(3 * i) === BigInt(l.vBtc), bonded: w(3 * i + 1) === 1n, minted: w(3 * i + 2) === 1n || !!l.minted }));
 }
 const followLock = (list) => list.find((l) => LOCK.pick && lockId(l) === LOCK.pick) || list.find((l) => !l.minted) || list[list.length - 1] || null;
-const lockNext = (l) => (l.minted ? 'minted' : !l.bonded ? 'post its bond' : !l.recorded ? 'waiting for its proof' : 'ready to mint');
+// what was last read of a lock whose state could not be read now: it is not "no bond yet"
+const lockKept = (l) => { const was = LOCK.list.find((x) => lockId(x) === lockId(l)); return was?.recorded != null ? { recorded: was.recorded, bonded: was.bonded, minted: was.minted || !!l.minted } : { minted: !!l.minted, unread: true }; };
+const lockNext = (l) => (l.minted ? 'minted' : l.unread ? 'could not be read right now' : !l.bonded ? 'post its bond' : !l.recorded ? 'waiting for its proof' : 'ready to mint');
 const BONDS = { pub: null, acc: '', at: 0, data: null, p: null };
 const bondSeen = () => `tacit-lite-bonds-seen-v1:${S.key?.pubHex}`, bondAck = () => `tacit-lite-bonds-ack-v1:${S.key?.pubHex}`;
 const bondVia = (acct) => (S.acct && acct === S.acct.address.toLowerCase() ? 'tacit' : S.wallet && acct === S.wallet.toLowerCase() ? 'wallet' : null);
@@ -10537,7 +10549,7 @@ async function readBorrow(fresh, current) {
     if (!(s?.spent || s?.redeemed)) locks = [...(locks || []), cached];
   }
   locks = locks || [];
-  const status = await lockStatuses(t, locks).catch(() => locks.map((l) => ({ minted: !!l.minted })));
+  const status = await lockStatuses(t, locks).catch(() => locks.map(lockKept));
   if (!same()) return;
   LOCK.list = locks.map((l, i) => ({ ...l, ...status[i] }));
   const next = followLock(LOCK.list);
@@ -10568,7 +10580,7 @@ async function readBorrow(fresh, current) {
         { to: ADDR.engine, data: SEL.cdpRatioBps },
         { to: ADDR.pool, data: SEL.cbtcMinted + strip(op) },
         { to: ADDR.engine, data: SEL.escrowTotal + strip(op) },
-      ]),
+      ], 'latest', OWN_ROAD),
     ]);
     const w = (i) => calls[i] ? wordAt(calls[i], 0) : 0n;
     st.height = lockStatus?.confirmed ? lockStatus.block_height : null;
@@ -10650,6 +10662,32 @@ async function freshPosition(t, priv, c, where) {
   say(where(), 'Finding your next position key…');
   return LN.fresh(t, priv, c);
 }
+// What a lock's bond still needs, read at the press and from no node older than the last thing this page saw land: figures from before a bond landed would post a second one beside it, which comes back
+// only when the lock is redeemed. No more goes than what was shown; with the price up since, what is still missing shows as the next top-up.
+async function bondNow(t, rec, st) {
+  const calls = [{ to: ADDR.engine, data: SEL.requiredEscrow + word(rec.vBtc) }, { to: ADDR.engine, data: SEL.escrowTotal + strip(outpointOf(t, rec)) }, { to: ADDR.multicall, data: SEL.blockNumber }];
+  const { r } = await readFrom(seenFloor(), async (block) => { const r = await multicall(calls, block, OWN_ROAD); return { r, at: r[2] ? Number(wordAt(r[2], 0)) : null }; });
+  const need = r[0] ? wordAt(r[0], 0) : 0n;
+  if (!need || !r[1]) throw new Error('The bond size could not be read. Try again in a few minutes.');
+  const have = wordAt(r[1], 0), { gap } = bondGap(need, have);
+  if (have >= need) return { done: true, wst: 0n, eth: 0n };
+  const eth = wordAt(await ethCall(ADDR.wsteth, SEL.stEthPerWst + word(gap)), 0), less = (a, b) => (a < b ? a : b);
+  return { done: false, wst: less(gap, st.gapWst), eth: less(eth, st.payEth) };
+}
+// What BTC is worth to the engine right now, in dollars with 8 decimals; and a loan is opened at the price of the moment: with BTC down more than 3% since the card said how safe the loan is, the person
+// is told and decides again on the new figures.
+async function btcUsd(sats) {
+  const h = await (await getUx()).ethCall(ADDR.engine, '0x' + SEL.btcToUsd + word(sats)).catch(() => null);
+  if (!h) throw new Error('The BTC price could not be read, so the loan cannot be sized yet. Try again in a few minutes.');
+  return wordAt(h, 0);
+}
+function loanFell(debt, usd, shown) {
+  const now = Number(usd * 10000n / debt) / 100;
+  if (!shown || now >= shown * 0.97) return;
+  loadBorrow(true).then(() => { rerender('borrow'); hxBwUpdate(); }, () => {});
+  throw new Error(`BTC fell since this was shown: the loan would open at ${Math.floor(now)}%, not ${Math.round(shown)}%. Nothing was sent. Check the amount and press again.`);
+}
+const bondDone = async (where) => { say(where(), html`<span class="ok">The bond is posted already.</span> Nothing more was sent.`); await settleBorrow(); };
 const BWX = {
   async fund(where, sats) {
     const st = LOCK.state, rec = st?.rec;
@@ -10715,7 +10753,9 @@ const BWX = {
     try {
       const t = await getUx(), acct = S.acct.address;
       if (!st.payEth) throw new Error('The bond size could not be read. Try again in a few minutes.');
-      const bal = BigInt(await rpc('eth_getBalance', [acct, 'latest'])), gap = ((st.payEth + BF.gas) * 105n) / 100n - bal;
+      const due = await bondNow(t, rec, st);
+      if (due.done) return await bondDone(where);
+      const bal = BigInt(await rpc('eth_getBalance', [acct, 'latest'])), gap = ((due.eth + BF.gas) * 105n) / 100n - bal;
       if (gap > 0n) {
         if (!S.wallet) { const was = payer(); await connect(); if (was === 'tacit' && payer() !== 'tacit') setPayer('tacit'); }
         say(where(), `Confirm ${fmt(gap, 18, 5)} ETH to this key’s address in your wallet…`);
@@ -10725,7 +10765,7 @@ const BWX = {
         await waitTx(h);
       }
       run.check();
-      const hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithETH + strip(outpointOf(t, rec)), value: st.payEth, via: 'tacit', label: `${st.have ? 'Top up' : 'Post'} the bond for ${fmt(BigInt(rec.vBtc), 8, 8)} BTC` });
+      const hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithETH + strip(outpointOf(t, rec)), value: due.eth, via: 'tacit', label: `${st.have ? 'Top up' : 'Post'} the bond for ${fmt(BigInt(rec.vBtc), 8, 8)} BTC` });
       say(where(), html`Posting the bond… ${txLink(hash)}`);
       await waitTx(hash);
       say(where(), html`<span class="ok">Bond posted.</span> ${txLink(hash)} Mint once the lock is proven.`);
@@ -10741,20 +10781,22 @@ const BWX = {
       let hash;
       if (use === 'wst') {
         if (!st.gapWst) throw new Error('The bond size could not be read. Try again in a few minutes.');
-        if (st.wst == null || st.wst < st.gapWst) throw new Error(`${your()} holds ${st.wst == null ? 'no' : fmt(st.wst, 18, 5)} wstETH; the bond needs ${fmt(st.gapWst, 18, 5)}. Post it with ETH instead.`);
+        const due = await bondNow(t, rec, st);
+        if (due.done) return await bondDone(where);
+        if (st.wst == null || st.wst < due.wst) throw new Error(`${your()} holds ${st.wst == null ? 'no' : fmt(st.wst, 18, 5)} wstETH; the bond needs ${fmt(due.wst, 18, 5)}. Post it with ETH instead.`);
         const deadline = BigInt(chainNow() + 1800);
-        const sig = await permitSig({ token: ADDR.wsteth, name: 'Wrapped liquid staked Ether 2.0', spender: ADDR.escrow, value: st.gapWst, deadline, status: where() });
+        const sig = await permitSig({ token: ADDR.wsteth, name: 'Wrapped liquid staked Ether 2.0', spender: ADDR.escrow, value: due.wst, deadline, status: where() });
         run.check();
-        hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithPermit + op + word(st.gapWst) + word(deadline) + word(BigInt(sig.v)) + strip(sig.r) + strip(sig.s), label: `${label}, in wstETH` });
+        hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithPermit + op + word(due.wst) + word(deadline) + word(BigInt(sig.v)) + strip(sig.r) + strip(sig.s), label: `${label}, in wstETH` });
       } else {
         if (!st.payEth) throw new Error('The bond size could not be read. Try again in a few minutes.');
-        if (bondNoWallet()) {
-          await connect({ key: false });
-          run.check();
-          const bal = S.wallet ? BigInt(await rpc('eth_getBalance', [S.wallet, 'latest'])) : null;
-          if (bal != null && bal < st.payEth) throw new Error(`Your wallet holds ${fmt(bal, 18, 5)} ETH; the bond is ${fmt(st.payEth, 18, 5)} ETH, plus its network fee.`);
-        }
-        hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithETH + op, value: st.payEth, label });
+        const fresh = bondNoWallet();
+        if (fresh) { await connect({ key: false }); run.check(); }
+        const due = await bondNow(t, rec, st);
+        if (due.done) return await bondDone(where);
+        const bal = fresh && S.wallet ? BigInt(await rpc('eth_getBalance', [S.wallet, 'latest'])) : null;
+        if (bal != null && bal < due.eth) throw new Error(`Your wallet holds ${fmt(bal, 18, 5)} ETH; the bond is ${fmt(due.eth, 18, 5)} ETH, plus its network fee.`);
+        hash = await sendTx({ to: ADDR.escrow, data: SEL.postEscrowWithETH + op, value: due.eth, label });
       }
       say(where(), html`Posting the bond… ${txLink(hash)}`);
       await waitTx(hash);
@@ -10785,7 +10827,9 @@ const BWX = {
     try {
       if (!debtValue) throw new Error('Enter how much cUSD to borrow.');
       if (!st.usd) throw new Error('The BTC price could not be read, so the loan cannot be sized yet. Try again in a few minutes.');
-      if (debtValue * st.ratio > st.usd * 10000n) throw new Error(`That is below the ${Number(st.ratio) / 100}% floor. Borrow less.`);
+      const usd = await btcUsd(st.rec.vBtc);
+      if (debtValue * st.ratio > usd * 10000n) throw new Error(`That is below the ${Number(st.ratio) / 100}% floor. Borrow less.`);
+      loanFell(debtValue, usd, Number(st.usd * 10000n / debtValue) / 100);
       const n = st.cbtc;
       if (!n) throw new Error('Your cBTC note is not visible yet. Refresh in a moment.');
       if (taken(kNote(n))) throw new Error('Your cBTC is in an action still going through. Borrow once it is done.');
@@ -10793,21 +10837,22 @@ const BWX = {
       await BWX.open(run, where, { n, debtValue, self });
     } catch (e) { sayErr(where(), e); }
   },
-  async borrowHeld(run, where, { sats, debtValue, self }) {
+  async borrowHeld(run, where, { sats, debtValue, self, ratio = null }) {
     const st = LOCK.state;
     try {
       if (!sats) throw new Error('Enter how much cBTC to put up.');
       if (!debtValue) throw new Error('Enter how much cUSD to borrow.');
       if (!st.px) throw new Error('The BTC price could not be read, so the loan cannot be sized yet. Try again in a few minutes.');
-      const t = await getUx(), usd = wordAt(await t.ethCall(ADDR.engine, '0x' + SEL.btcToUsd + word(sats)), 0);
+      const t = await getUx(), usd = await btcUsd(sats);
       if (debtValue * st.ratio > usd * 10000n) throw new Error(`That is below the ${Number(st.ratio) / 100}% floor. Borrow less, or put up more cBTC.`);
+      loanFell(debtValue, usd, ratio);
       let n = freeNotes(P.scan?.cbtc?.notes).sort(byValue).find((x) => BigInt(x.value) === sats);
       if (n) run.take(kNote(n));
       else n = await noteFor(run, t, walletPriv(), sats, (x) => BigInt(x.value) === sats, where(), 'cbtc');
       await BWX.open(run, where, { n, debtValue, self });
     } catch (e) { sayErr(where(), e); }
   },
-  async borrowPublic(run, where, { sats, debtValue }) {
+  async borrowPublic(run, where, { sats, debtValue, ratio = null }) {
     const st = LOCK.state;
     try {
       if (!sats) throw new Error('Enter how much tacBTC to put up.');
@@ -10815,8 +10860,9 @@ const BWX = {
       if (!st.px) throw new Error('The BTC price could not be read, so the loan cannot be sized yet. Try again in a few minutes.');
       const t = await getUx(), priv = walletPriv(), c = t.cfg.collateralEngine, amount = sats * 10n ** 10n;
       if (!t.cfg.router) throw new Error('The router that takes a deposit and a loan in one transaction is not set up for this pool.');
-      const usd = wordAt(await t.ethCall(ADDR.engine, '0x' + SEL.btcToUsd + word(sats)), 0);
+      const usd = await btcUsd(sats);
       if (debtValue * st.ratio > usd * 10000n) throw new Error(`That is below the ${Number(st.ratio) / 100}% floor. Borrow less, or put up more tacBTC.`);
+      loanFell(debtValue, usd, ratio);
       CSEND.pubAt = 0;
       const held = (await readPublicTac())?.cbtc ?? 0n;
       if (held < amount) throw new Error(`${your().replace(/^./, (x) => x.toUpperCase())} holds ${fmt(held, 18, 8)} tacBTC, less than the ${fmt(amount, 18, 8)} asked for.`);
@@ -11441,7 +11487,7 @@ function dashDue(k) {
     if (other.length) {
       const named = other.filter((g) => g.ticker).map((g) => `${fmt(g.value, g.dec, 4)} ${shownAs(g.ticker)}`), more = other.length - named.length;
       const what = [...named, ...(more ? [more === 1 ? 'another asset' : `${more} other assets`] : [])];
-      due.push([`This key also holds ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]} privately, which this page has no sheet for. Spend ${other.length === 1 ? 'it' : 'them'} on tacit.finance.`, null, 'tacit.finance ↗', 'https://tacit.finance/']);
+      due.push([`This key also holds ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]} privately, which this page has no sheet for. Take ${other.length === 1 ? 'it' : 'them'} out on the classic page.`, null, 'Classic page ↗', '/classic.html#tab=confidential-pool']);
     }
   }
   if (!k) {
@@ -13151,13 +13197,14 @@ async function hxBorrowQuote(units) {
 }
 const HX_BWR = [['250', 'At 250%', 'safest'], ['200', 'At 200%', 'balanced'], ['175', 'At 175%', 'the most']];
 async function hxHeldQuote(units) {
-  await Promise.all([hxRatios(), loadTacPrice().catch(() => {}), S.key && !LOCK.state ? (HX.bwLoadP ||= loadBorrow().catch(() => {}).finally(() => { HX.bwLoadP = null; })) : null]);
+  const old = () => !LOCK.state || Date.now() - (LOCK.state.at || 0) > 60e3;
+  await Promise.all([hxRatios(), loadTacPrice().catch(() => {}), S.key && old() ? (HX.bwLoadP ||= loadBorrow().catch(() => {}).finally(() => { HX.bwLoadP = null; })) : null]);
   const st = S.key ? LOCK.state : null, floor = HXR.ratio || (st?.ratio ? Number(st.ratio) / 100 : null), liq = HXR.liq, ratio = Math.max(Number(HX.bwr || 200), floor || 0);
-  const usd8 = !units ? 0n : st?.px ? units * st.px / 10n ** 8n : TPX.v?.usdBtc ? BigInt(Math.round(Number(units) / 1e8 * TPX.v.usdBtc * 1e8)) : null;
+  const usd8 = !units ? 0n : st?.px && !old() ? units * st.px / 10n ** 8n : TPX.v?.usdBtc ? BigInt(Math.round(Number(units) / 1e8 * TPX.v.usdBtc * 1e8)) : null;
   if (usd8 == null || !floor) throw new Error('no price');
   const debt = usd8 * 100n / BigInt(Math.round(ratio)) / 10n ** 6n * 10n ** 6n, held = S.key && P.scan && !P.scan.reading ? spendable('cbtc') : null, over = held != null && !!units && units > held;
   const liqAt = debt && liq ? Number(debt) * liq / 100 / Number(units) : null;
-  return { out: units && !over ? fmt(debt, 8, 2) : units ? '—' : null, debt, go: S.key ? 'Borrow cUSD' : 'Sign in to borrow', warn: over,
+  return { out: units && !over ? fmt(debt, 8, 2) : units ? '—' : null, debt, ratio, go: S.key ? 'Borrow cUSD' : 'Sign in to borrow', warn: over,
     line: over ? `You hold ${fmt(held, 8, 8)} cBTC privately.` : '',
     rc: [liqAt ? ['Liquidation', `if BTC falls under $${Math.round(liqAt).toLocaleString('en-US')}`, '', `Liquidation starts at ${liq}%; the engine lends down to ${floor}%`] : liq ? ['Liquidation', `from ${liq}%`] : null,
       ['Collateral', 'your cBTC, private'], ['Repay', 'any time']] };
@@ -13168,7 +13215,7 @@ async function hxHeldGo() {
   await busy($('#hx-go'), async (run) => {
     delete FLASH['hx-bw-s'];
     if (!LOCK.state) { try { await loadBorrow(true); } catch (e) { return sayErr(where(), e); } }
-    await BWX.borrowHeld(run, where, { sats: units, debtValue: q.debt, self: false });
+    await BWX.borrowHeld(run, where, { sats: units, debtValue: q.debt, self: false, ratio: q.ratio });
   });
   loadBorrow(true).then(() => { hxBwUpdate(); dashSoon(); }, () => {});
 }
@@ -14353,7 +14400,7 @@ const HXD = {};
 function hxDevFee(p) {
   const c = HXD[p.slug] ||= { fee: null, at: 0, p: null };
   if (c.p || Date.now() - c.at < (c.fee == null ? 5e3 : 60e3)) return c.p || Promise.resolve(c.fee);
-  return (c.p = fetch(`${p.keeper}/quote?gas=700000`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null))
+  return (c.p = keeperFetch(`${p.keeper}/quote?gas=700000`, { signal: AbortSignal.timeout(20e3) }).then((r) => (r.ok ? r.json() : null))
     .then((q) => { c.fee = q && q.pool && q.pool.toLowerCase() === p.pool.toLowerCase() && /^\d+$/.test(String(q.fee)) ? BigInt(q.fee) : null; }, () => { c.fee = null; })
     .finally(() => { c.at = Date.now(); c.p = null; }).then(() => c.fee));
 }

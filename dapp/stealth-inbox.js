@@ -24,7 +24,7 @@ const said = (e) => /insufficient funds/i.test(String(e?.message || e)) ? 'Not e
 export const PRIVACY_NOTE = 'A payment to your meta-address lands at a fresh one-time address that only your keys can find. Anyone can still see the amount and when it was sent. Registering your meta-address to a wallet address is public, so people can look it up, but it does not show which payments are yours.';
 
 /// ctx: { walletPriv() → Uint8Array (throws when the wallet is locked), pubHex, rpc(method, params), logRpc?(method, params), chainClient() → client,
-/// shieldBack(units) → { back, release }, payingAccount() → address, sendTx({ to, data, label }) → hash, sendRaw(raw) → hash, blocks (TacitBlocks or null),
+/// shieldBack(units) → { back, release }, payingAccount() → address, sendTx({ to, data, label }) → hash, waitTx?(hash) → its receipt (throws when it failed), sendRaw(raw) → hash, blocks (TacitBlocks or null),
 /// scanFrom (a block), storage { get(k), set(k, v) }, txUrl(hash) → url, toast?(text), doc?, pq?() → whether scheme 3 is on, loadPq?() → stealth-receive-pq.js }
 export function openStealthInbox(ctx) {
   const doc = ctx.doc || globalThis.document;
@@ -36,7 +36,10 @@ export function openStealthInbox(ctx) {
     doc.body.appendChild(d);
     d.querySelector('[data-close]').addEventListener('click', () => d.close?.());
   }
-  const ui = makeInbox(ctx, d.querySelector('#stealth-body'));
+  // a body of its own for each opening: one opened before, still scanning or moving something for the wallet of its time, writes into the body it had
+  const old = d.querySelector('#stealth-body'), body = old.cloneNode(false);
+  old.replaceWith(body);
+  const ui = makeInbox(ctx, body);
   if (!d.open) d.showModal?.();
   ui.paint();
   ui.ready.then(() => ui.registration());
@@ -106,6 +109,7 @@ export function makeInbox(ctx, root) {
     try {
       await feeCheck(S.pq.registerCalldataPq(S.pqKeys.meta));
       const h = await ctx.sendTx({ to: SW.REGISTRY, data: S.pq.registerCalldataPq(S.pqKeys.meta), label: 'Register your post-quantum stealth meta-address' });
+      await minedOf(h);
       S.regPq = 'same';
       say(`Registered under scheme 3. Senders who choose a post-quantum one-time address for ${short(S.regAddr)} now pay one only you can find. Transaction ${short(h, 8)}.`);
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
@@ -120,6 +124,12 @@ export function makeInbox(ctx, root) {
     } catch { return; }
     if (bal < need) throw new Error(`Registering takes about ${fmtEth(need)} ETH in network fees, and ${short(S.regAddr)} holds ${fmtEth(bal)} ETH. Add a little ETH to it and try again.`);
   }
+  // registered once the transaction is in a block: until then a sender who types the address is told it has no meta-address, or pays the one it had
+  async function minedOf(h) {
+    if (!ctx.waitTx) return;
+    say(`Sent: transaction ${short(h, 8)}. Waiting for it to be in a block…`);
+    await ctx.waitTx(h);
+  }
   async function register() {
     if (S.busy) return;
     S.busy = 'register'; say('Checking the network fee…');
@@ -127,6 +137,7 @@ export function makeInbox(ctx, root) {
       await feeCheck(SR.registerCalldata(keys.meta));
       say('Confirm it in your wallet…');
       const h = await ctx.sendTx({ to: SW.REGISTRY, data: SR.registerCalldata(keys.meta), label: 'Register your stealth meta-address' });
+      await minedOf(h);
       S.reg = 'same';
       say(`Registered. Senders who type ${short(S.regAddr)} now pay a one-time address. Transaction ${short(h, 8)}.`);
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
@@ -192,7 +203,9 @@ export function makeInbox(ctx, root) {
     S.depCost = S.sendCost != null ? (S.sendCost / 21_300n) * (SR.DEPOSIT_GAS ?? 600_000n) : null;
   }
   const moveMinimum = () => (S.terms ? SW.moveMinimumWei(S.terms.sweepFee, S.terms.minUnits) : null);
+  // the key of one payment, only while the wallet it was paid to is the one that is open: a move takes the funds to the open wallet's own balance
   const hitOf = async (addr) => {
+    if (SR.stealthKeys(ctx.walletPriv()).meta !== keys.meta) throw new Error('stealth: another Tacit wallet is open now. Nothing was moved. Close this and open Private receive again');
     const h = S.hits.find((x) => x.stealthAddress === addr);
     if (h.scheme !== 3) return { ...h, stealthPrivateKey: SR.oneTimeKey(keys, h.ephemeralPublicKey, h.stealthAddress) };
     if (!(await pqLoad())) throw new Error('stealth: post-quantum receive is off on this node, so this payment cannot be opened here');

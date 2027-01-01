@@ -164,7 +164,7 @@ function feeReader(answers) {
   const log = { fetched: 0 }, clock = { now: 1_000_000 };
   const scope = {
     HXD: {}, Date: { now: () => clock.now }, AbortSignal,
-    fetch: async () => { const a = answers[Math.min(log.fetched++, answers.length - 1)]; if (a === 'down') throw new TypeError('Failed to fetch'); return a; },
+    fetch: () => { throw new Error('the relay is asked through the private route only'); }, keeperFetch: async () => { const a = answers[Math.min(log.fetched++, answers.length - 1)]; if (a === 'down') throw new TypeError('Failed to fetch'); return a; },
   };
   const f = new Function('scope', `with (scope) { ${between('function hxDevFee', 'const hxDevKeep')}\nreturn { hxDevFee }; }`)(new Proxy(scope, { has: (t, k) => typeof k === 'string' && k in t }));
   const p = { slug: 1, keeper: 'https://k.test', pool: POOL };
