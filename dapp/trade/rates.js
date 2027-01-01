@@ -37,12 +37,12 @@ export function thin(pts) {
   for (let k = pts.length - 1; k >= 0; k--) { const p = pts[k]; if (!last || p[0] <= 0 || last[0] - p[0] >= gapAt(end[0] - p[0], STEP) / 2) { out.push(p); last = p[0] > 0 ? p : last; } }
   return out.slice(0, MAX_KEPT).reverse();
 }
-// The rate at `t`: on the line between the rounds on either side of it; before the first, the first; after the last, the last.
+// The rate at `t`: on the line between the rounds on either side of it; before the first, the first; after the last, or with no time given, the last.
 export function rateAt(pts, t) {
   if (!pts?.length) return null;
   const end = pts[pts.length - 1];
   if (t <= pts[0][1]) return pts[0][2];
-  if (t >= end[1]) return end[2];
+  if (!(t < end[1])) return end[2];
   let lo = 0, hi = pts.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][1] <= t) lo = m; else hi = m; }
   const [, a, p] = pts[lo], [, b, q] = pts[hi];

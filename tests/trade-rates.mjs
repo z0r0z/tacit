@@ -52,6 +52,7 @@ const makeStore = () => { const m = new Map(); return { m, getItem: (k) => m.get
   const pts = [[1, 100, 10], [2, 200, 20], [3, 300, 40]];
   assert.equal(rateAt(pts, 150), 15); assert.equal(rateAt(pts, 250), 30); assert.equal(rateAt(pts, 200), 20);
   assert.equal(rateAt(pts, 5), 10, 'before the first: the first'); assert.equal(rateAt(pts, 999), 40, 'after the last: the last');
+  assert.equal(rateAt(pts), 40, 'with no time given: the last (a book\'s ask and bid are prices of now)');
   assert.equal(rateAt([], 5), null); assert.equal(rateAt(null, 5), null);
   assert.equal(backTo([[900, NOW - 10 * DAY, 1], [1000, NOW, 1]], NOW - 10 * DAY), 100, 'a kept round that old says how far back it is');
   const far = backTo([[900, NOW - 10 * DAY, 1], [1000, NOW, 1]], NOW - 20 * DAY); assert.ok(far >= 200 && far <= 240, `else the pace of the kept ones (${far})`);

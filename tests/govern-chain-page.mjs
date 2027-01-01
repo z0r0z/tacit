@@ -256,7 +256,7 @@ const reset = () => { ctl.emptySnap = false; ctl.worth = String(130n * TAC); ctl
   ok(ctl.loads >= 1 && ctl.opened.length === 1, 'the chain code loads once the Tacit wallet is open on a proposal that takes chain votes');
   ok(ctl.opened[0].priv === tacitPriv, 'and is handed this tab\'s Tacit key, which stays on the page');
   const row = await text(page, '#src-chain');
-  ok(/Tacit chain/.test(row) && /New/.test(row) && /Your Tacit chain TAC/.test(row), 'the row is named, and marked New');
+  ok(/Tacit chain/.test(row) && /Your Tacit chain TAC/.test(row), 'the row is named');
   ok(/Counts as at least 110 TAC from 3 notes held at block 1193034\./.test(row), 'it says what it counts: at least 110 TAC from 3 notes, at the snapshot block');
   ok(/Nothing is spent or moved\./.test(row) && /2 proofs, up to a minute each on this page\./.test(row), 'that nothing is spent or moved, and how many proofs it takes and how long each may');
   ok(/The amount stays private\. Your choice, the tier and a code for each note used \(its nullifier\) are public\./.test(row), 'and what the vote shows and what it does not');

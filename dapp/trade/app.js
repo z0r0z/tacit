@@ -8,7 +8,7 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
-import { makeRates } from '/trade/rates.js?cb=d68e6696';
+import { makeRates } from '/trade/rates.js?cb=809e0f14';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
 import { mountDepth } from '/trade/depth.js?cb=3e92735f';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
@@ -328,7 +328,8 @@ function tickFmt(unit, lane) {
   if (unit === 'usd') return (step) => { const d = Math.max(2, placesOf(step)); return (v) => `$${v.toFixed(d)}`; };
   return lane === 'btc' ? (step) => { const d = placesOf(step); return (v) => `${grp(v, d)} sats`; } : (step) => { const d = placesOf(step); return (v) => `${v.toFixed(d)} ETH`; };
 }
-const inUnit = (lane, unit) => (lane === 'btc' ? (v, t) => (unit === 'usd' && D.btcUsd ? (v * btcUsdAt(t)) / 1e8 : v) : (v, t) => (unit === 'usd' ? ethUsdAt(t) / v : 1 / v));
+// (a price with no date is one of now: what the book asks and bids)
+const inUnit = (lane, unit) => (lane === 'btc' ? (v, t = now()) => (unit === 'usd' && D.btcUsd ? (v * btcUsdAt(t)) / 1e8 : v) : (v, t = now()) => (unit === 'usd' ? ethUsdAt(t) / v : 1 / v));
 const RANGE_SET = [['1D', 1], ['1W', 7], ['1M', 30], ['3M', 90]];
 function spanDays(lane) {
   if (lane === 'btc') { const ts = (D.btc?.trades || []).map((t) => Number(t.ts)).filter(Number.isFinite); return ts.length ? (now() - Math.min(...ts)) / 86400 : 0; }
