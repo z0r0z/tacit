@@ -30,18 +30,34 @@
 #sheet-wallet .mobile-drawer-head { --wallet-header-button-offset: calc(var(--wallet-row-radius) - var(--drawer-header-button-size) / 2); }
 #sheet-wallet .mobile-drawer-head > :is(#ws-back, #ws-help) { margin-inline-start: var(--wallet-header-button-offset); }
 #sheet-wallet .mobile-drawer-head > [data-close] { margin-inline-end: var(--wallet-header-button-offset); }
-#sheet-wallet:has(#w-tacit) .mobile-drawer-head { --drawer-header-side: calc(2 * var(--drawer-header-button-size)); }
-#sheet-wallet .mobile-drawer-head > .share { grid-area: close; justify-self: start; margin: 0; }
 
 /* The wallet sheet: the sign-in (sign-in.js brings its own styles) and the open wallet */
 #sheet-wallet { --wallet-row-radius: 14px; }
 #sheet-wallet .sheet-head { animation: none; }
 html:has(:is(#sheet-wallet, #sheet-wc)[open]) { overflow: hidden; }
 dialog#sheet-wallet[data-wallet-fits] { overflow: clip; }
-#sheet-wallet:not(:has(#w-tacit)) .sheet-head .share { display: none; }
+#sheet-wallet .sheet-head .share { display: none; }
 #sheet-wallet #w-tacit { margin: 0 0 12px; padding: 14px; }
-#ws-on { margin: 12px 0 0; text-align: center; }
-#ws-on:empty, #wallet-body:has(.si-wait) #ws-on { display: none; }
+#w-tacit .kv .chs { vertical-align: -3px; margin-left: 2px; }
+:is(#ws-on, .w-on) { margin: 12px 0 0; text-align: center; }
+:is(#ws-on, .w-on):empty, #wallet-body:has(.si-wait) #ws-on { display: none; }
+
+/* The open wallet's rows: one to go to, the others open in place */
+.w-fold, .w-go { border-top: 1px solid var(--hair); }
+.w-go { margin-top: 10px; }
+.w-fold > summary, .w-go { display: flex; align-items: center; gap: 10px; min-height: 50px; color: var(--ink); font-size: 14px; text-decoration: none; list-style: none; cursor: pointer; }
+.w-fold > summary::-webkit-details-marker { display: none; }
+.w-fold > summary > span, .w-go > span:first-child { margin-right: auto; }
+.w-fold > summary small { font-size: 12px; text-align: right; color: var(--mute); }
+.w-fold > summary small.warn { color: var(--warn); }
+.w-fold > summary::after, .w-go::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 1px 0 3px; border: solid var(--mute); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -2px; }
+.w-go::after { rotate: -45deg; translate: -1px 0; }
+.w-fold[open] > summary::after { rotate: 225deg; translate: 0 2px; }
+.w-fold > :last-child:not(summary) { margin-bottom: 18px; }
+.w-fold > summary + .note { margin-top: 0; }
+.w-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; font-size: 13px; color: var(--ink); }
+.w-set small { display: block; font-size: 12px; color: var(--mute); }
+.w-set .link { flex: none; }
 .wallet-recovery { display: flex; align-items: center; justify-content: center; min-height: 44px; }
 @media (prefers-reduced-motion: no-preference) {
   #sheet-wc[open] { animation: wallet-dialog-in 180ms var(--ease); }
