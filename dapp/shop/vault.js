@@ -4,11 +4,13 @@
 // price that moved past them is refused by the contracts, and nothing is taken.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
   sharesFor, costOf, toSell, coveredBy, priceOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=762f416a';
+import { vaultSaid } from '/shop/book-core.js?cb=28a7325a';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
 
 const FRESH = 12e3, WAIT = 1800, ROOM = 60, FEW = 12;      // how old a reading may be (ms), how long a sent call stands (s), how many tiles are drawn at a time, and how many of the vault's beside another task
 const FAR = 0.05, ASK = 0.15;                             // the part of its worth a trade may lose to the fee and the price before it is coloured, and asked about
+const ACTIVITY = 'https://api.tacit.finance/shop/vault/activity?v=', LOG = 30e3, LINES = 8;      // what has happened in the vault, read once by the API (worker/src/shop-vault-activity.js), never by a visitor
 const GAS = 2n * 10n ** 15n;                              // what "all my ETH" leaves for the network fee
 const BLOCK = '0x42cbb15c', LOOK = 14400n;                // the block a reading was made at; how many blocks of a pool's trades are read one by one (two days)
 const EASE = 5;                                           // the price is held through a quiet stretch, and curves to a trade over the last five points of 120
@@ -115,6 +117,26 @@ export function makeVault(kind, K, D) {
     const start = Math.ceil((had?.start ?? Date.now() / 1000 - Number(LOOK) * 12) / 14400) * 14400, young = tape.coarse[0].n > 0 && tape.coarse.reduce((n, b) => n + b.n, 0) === trades.length, cut = young ? 0 : start; V.logs.start = start;
     const join = (bars, period) => [...bars.filter((b) => b.t < cut), ...T.rollup(trades.filter((x) => x.t >= cut), period)];
     return { fine: join(tape.fine, 300), coarse: join(tape.coarse, 14400) };
+  }
+  // ── activity ──
+  // The API's own record, asked again every half minute while this is looked at. One it does not give leaves what was there, and before the first there is no section.
+  let acts = null, actAt = 0, actWait = null, actAll = false;
+  async function readActs() {
+    if (!root?.isConnected || Date.now() - actAt < LOG) return;
+    actAt = Date.now(); clearTimeout(actWait); actWait = setTimeout(readActs, LOG);
+    if (document.hidden) return;
+    try { const r = await fetch(ACTIVITY + kind, { signal: AbortSignal.timeout(8000) }), j = r.ok ? await r.json() : null; if (Array.isArray(j?.rows)) { acts = j.rows; paintActs(); } } catch { /* asked again */ }
+  }
+  const ago = (ts) => { const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < DAY ? `${Math.round(s / 3600)} h ago` : s < 2 * DAY ? 'yesterday' : `${Math.round(s / DAY)} days ago`; };
+  const figure = (x) => { const v = BigInt(x); return text(v, v >= 100n * E18 ? 0 : v >= E18 ? 2 : 4); };
+  function actLine(r) {
+    const pics = (ids) => `<span class="vt-pics">${ids.slice(0, 5).map((id) => { const n = esc(D.nameOf(K.address, id)); return `<a href="#${kind}/${id}" aria-label="${n}" title="${n}">${D.artSlot(K.address, id)}</a>`; }).join('')}${ids.length > 5 ? `<small>+${ids.length - 5}</small>` : ''}</span>`;
+    const words = vaultSaid(r, kind, figure).map((x) => (x.tac ? `${x.text} for ${figure(x.tac)} TAC` : x.text)).join(' · ');
+    return `<li>${r.in || r.out ? pics(r.in || r.out) : ''}<span>${esc(words[0]?.toUpperCase() + words.slice(1))}</span><a class="vt-when" href="https://etherscan.io/tx/${/^0x[0-9a-f]{64}$/i.test(r.tx) ? r.tx : ''}" target="_blank" rel="noopener noreferrer">${ago(Number(r.ts))}</a></li>`;
+  }
+  function paintActs() {
+    if (!root?.isConnected || !acts) return;
+    put(q('.vt-log'), acts.length ? `<div class="vt-h"><h3>Activity</h3></div><ul>${acts.slice(0, actAll ? acts.length : LINES).map(actLine).join('')}</ul>${!actAll && acts.length > LINES ? `<div class="cmore"><button class="btn ghost" type="button" data-vt-acts="1">Show more <small>${acts.length - LINES}</small></button></div>` : ''}` : '');
   }
   // `force`: a reading begun now, not one already under way. What a node does not answer leaves the page as it was, and is asked again.
   async function read(force = false) {
@@ -551,6 +573,7 @@ export function makeVault(kind, K, D) {
     root.addEventListener('click', (e) => {
       const d = e.target.closest('button')?.dataset, side = V.S && shelf(); if (!d) return;
       if (d.vtGo) { go(); return; }
+      if (d.vtActs) { actAll = true; paintActs(); return; }
       if (d.vtAgain === 'mine') { D.scan(); return; }
       if (d.vtAgain) { V.at = 0; V.bad = false; read(); paint(true); return; }
       if (d.hopSend || d.hopDrop || 'hopSign' in d) { if (d.hopDrop) hops().then((h) => h.remove(d.hopDrop)); else if (d.hopSend) hops().then((h) => h.send(d.hopSend, true)); else hopTick(true); return; }
@@ -593,14 +616,14 @@ export function makeVault(kind, K, D) {
   }
   function draw(view, force = false) {
     if (!root) {
-      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-side"><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-goal" aria-label="Next TAC buyback"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><details class="vt-foot"><summary>How it works</summary><div></div></details><svg class="vt-defs" width="0" height="0" aria-hidden="true"><linearGradient id="vt-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7931a" stop-opacity=".2"/><stop offset="1" stop-color="#f7931a" stop-opacity="0"/></linearGradient></svg>' });
+      root = Object.assign(document.createElement('div'), { className: 'vt', innerHTML: '<section class="vt-how" aria-label="How it works"></section><div class="vt-side"><div class="vt-act"><section class="vt-top" aria-label="What to do"></section><section class="vt-end" aria-label="What it comes to"></section></div><section class="vt-goal" aria-label="Next TAC buyback"></section></div><section class="vt-shelf" aria-label="Pick"></section><section class="vt-px" aria-label="Price" hidden><div class="vt-tick"></div><div class="vt-chart"></div><p class="vt-at"></p></section><section class="vt-in" aria-label="In the vault"></section><section class="vt-log" aria-label="Activity"></section><details class="vt-foot"><summary>How it works</summary><div></div></details><svg class="vt-defs" width="0" height="0" aria-hidden="true"><linearGradient id="vt-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7931a" stop-opacity=".2"/><stop offset="1" stop-color="#f7931a" stop-opacity="0"/></linearGradient></svg>' });
       wire();
     }
     if (root.parentElement !== view) view.replaceChildren(root);
     if (C.ask && !C.busy) { V.want = C.ask; C.ask = null; }
     const who = W.account || null;
     if (who !== V.who) { if (V.who) { V.amount = V.tac = V.eth = V.shares = V.price = ''; V.picks.my.clear(); } V.who = who; V.me = null; V.at = 0; }      // (a first connect keeps what a link picked)
-    paint(force); read();
+    paint(force); paintActs(); read(); readActs();
   }
   return { draw };
 }

@@ -174,6 +174,7 @@ import { handleQday } from './qday-board.js';
 import { handlePqStats } from './pq-count.js';
 import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
 import { makeShopShelf } from './shop-shelf.js';
+import { makeVaultActivity, SETS as VAULT_SETS } from './shop-vault-activity.js';
 import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
 import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
@@ -702,7 +703,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/shop/points', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/pool-v2/relay/info', '/pool-v2/relay/quote', '/pool-v2/relay/submit', '/pool-v2/relay/status', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/shop/points', '/shop/vault/activity', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/pool-v2/relay/info', '/pool-v2/relay/quote', '/pool-v2/relay/submit', '/pool-v2/relay/status', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -5197,6 +5198,26 @@ async function handleVanityShelf(req, env, url, cors) {
   const v = await shelf.view();
   if (!v) return jsonResponse({ ok: false, error: 'the shelf is still being read; try again in a minute' }, 503, nostore);
   return jsonResponse(v, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+// What has happened in the shop's NFT vaults (worker/src/shop-vault-activity.js): read once from our own node and kept, GET /shop/vault/activity?v=<kind> gives one vault's newest rows, without v every vault's.
+let _vaultAct = null;
+const vaultActivity = (env) => (_vaultAct ||= makeVaultActivity({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+}));
+async function handleVaultActivity(req, env, url, cors, ctx) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const kind = url.searchParams.get('v') || '';
+  if (kind && !Object.hasOwn(VAULT_SETS, kind)) return jsonResponse({ ok: false, error: 'no such vault' }, 404, nostore);
+  const act = vaultActivity(env);
+  ctx?.waitUntil?.(act.tick());      // (a look brings it up to the head, at most once a minute; the answer does not wait)
+  const v = await act.view(kind);
+  if (!v) return jsonResponse({ ok: false, error: 'still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
 }
 async function handleShopBoard(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
@@ -31105,6 +31126,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
     if (url.pathname === '/shop/points' || url.pathname === '/shop/points/credits') return handleShopPoints(req, env, url, cors);
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
+    if (url.pathname === '/shop/vault/activity') return handleVaultActivity(req, env, url, cors, ctx);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/chat' || url.pathname.startsWith('/chat/')) return handleChat(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
@@ -34593,6 +34615,7 @@ export default {
     ctx.waitUntil(nftHistoryTick(env).catch((e) => _logCronError(env, 'nftHistory', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
+    ctx.waitUntil(vaultActivity(env).tick());      // what has happened in the NFT vaults (shop-vault-activity.js)
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
     ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.

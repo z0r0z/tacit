@@ -13,8 +13,8 @@ import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, de
 import { olderOwn } from '/evm-limit-orders.js';
 import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
 import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
-import { mountMarket } from '/shop/market.js?cb=e9861faf';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS } from '/shop/book-core.js?cb=1ef21fe0';
+import { mountMarket } from '/shop/market.js?cb=c464cce6';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=28a7325a';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=6b83a852';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -85,7 +85,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (push) history.replaceState(null, '', C.tab === 'cards' ? here() + hashOf(C) : '#addresses');
     if (C.tab !== 'cards' && C.view) { C.view = null; C.pick = null; renderModal(); }
     document.dispatchEvent(new CustomEvent('shop-tab', { detail: C.tab }));   // the Addresses tab's shelf is read only once it is shown (shop/app.js)
-    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readEarn(); readRanks(); readBids(); readColSales(); render(force); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
+    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readEarn(); readRanks(); readBids(); readColSales(); readVaultActs(); render(force); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
   }
   // what the address asks for, at the first look and when Back or Forward is pressed
   function route() {
@@ -168,6 +168,18 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const j = await (await fetch(`${SALES_API}?c=${k}&limit=50`, { signal: AbortSignal.timeout(8000) })).json();
       if (j?.ok && Array.isArray(j.sales)) { C.colSales[k] = j.sales.filter(goodSale); render(); }
     } catch { C.colAt[k] = 0; }
+  }
+  const VAULT_ACTS_API = 'https://api.tacit.finance/shop/vault/activity';
+  // what has happened in the vaults (the API's record), for the feed: of the collection chosen, or of all of them. Without it the feed is whole in everything else.
+  const vaultActs = {}, vaultAt = {}, vaultKey = () => (VAULT_KINDS.includes(C.kind) ? C.kind : C.kind === 'all' ? '' : null);
+  async function readVaultActs() {
+    const k = vaultKey();
+    if (k === null || C.pane !== 'activity' || Date.now() - (vaultAt[k] || 0) < 30e3) return;
+    vaultAt[k] = Date.now();
+    try {
+      const j = await (await fetch(`${VAULT_ACTS_API}${k && `?v=${k}`}`, { signal: AbortSignal.timeout(8000) })).json();
+      if (j?.ok && Array.isArray(j.rows)) { vaultActs[k] = j.rows.map((r) => ({ v: k, ...r })).filter((r) => VAULT_KINDS.includes(r.v) && /^0x[0-9a-f]{64}$/i.test(r.tx)); render(); }
+    } catch { vaultAt[k] = 0; }
   }
   const salesHere = () => { const col = colOfKind(C.kind); return (col && C.colSales[lcAddr(col.address)]) || C.sales?.sales || []; };
   // one card's last sale: from the feed when it is in it, otherwise asked of the API once (null: it has not sold here)
@@ -1177,7 +1189,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=44fa1b96').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=911ee4b0').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1208,7 +1220,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=762f416a').catch(() => {}), import('/shop/vault.js?cb=d11acdfa')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=762f416a').catch(() => {}), import('/shop/vault.js?cb=ca81e402')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1274,8 +1286,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // every live offer, for one NFT or for any of a collection, and one line of the feed
   const liveNow = () => liveOffers(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere });
   const WORD = { sale: 'Sold', list: 'Listed', offer: 'Offer' };
+  const shareText = (x) => amountText(BigInt(x), BigInt(x) >= 10n ** 20n ? 0 : BigInt(x) >= 10n ** 18n ? 2 : 4);
+  // a line from a vault opens that vault
+  const vaultRow = (e) => {
+    const said = vaultSaid(e.row, e.vault, shareText), tac = said.find((x) => x.tac)?.tac, words = said.map((x) => x.text).join(' · ');
+    return `<li><a class="fe vault" href="#${e.vault}/vault"><span class="sale-art">${e.id === null ? chipThumb(e.vault) : artSlot(colOfKind(e.vault).address, e.id)}</span><span class="fk vault">Vault</span><span class="fn">${esc(words[0].toUpperCase() + words.slice(1))}</span><span class="cprice">${tac ? `${TAC_MARK}${esc(shareText(tac))} TAC` : ''}</span><span class="fw">${esc(agoText(e.at))}</span></a></li>`;
+  };
   const feedName = (e) => (e.id === null ? `Any ${esc(colOf(e.c))} NFT` : esc(cardName(e.c, e.id)));
-  const feedRow = (e) => `<li><button class="fe" type="button" ${e.id === null ? `data-mk-kind="${esc(collectionOf(e.c)?.key || '')}" data-to="book"` : `data-any="${esc(e.c)}:${esc(e.id)}"`}><span class="sale-art">${e.id === null ? chipThumb(collectionOf(e.c)?.key) : artSlot(e.c, e.id)}</span><span class="fk ${e.kind}">${WORD[e.kind]}</span><span class="fn">${feedName(e)}</span><span class="cprice">${e.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(e.price, e.eth ? 5 : 4))} ${e.eth ? 'ETH' : 'TAC'}</span><span class="fw">${esc(agoText(e.at))}</span></button></li>`;
+  const feedRow = (e) => e.kind === 'vault' ? vaultRow(e) : `<li><button class="fe" type="button" ${e.id === null ? `data-mk-kind="${esc(collectionOf(e.c)?.key || '')}" data-to="book"` : `data-any="${esc(e.c)}:${esc(e.id)}"`}><span class="sale-art">${e.id === null ? chipThumb(collectionOf(e.c)?.key) : artSlot(e.c, e.id)}</span><span class="fk ${e.kind}">${WORD[e.kind]}</span><span class="fn">${feedName(e)}</span><span class="cprice">${e.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(e.price, e.eth ? 5 : 4))} ${e.eth ? 'ETH' : 'TAC'}</span><span class="fw">${esc(agoText(e.at))}</span></button></li>`;
 
   // ── what happened: the floor and the sales on it, what traded, and everything as one feed ──
   function drawActivity(el) {
@@ -1284,11 +1302,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (col) { if (a.firstChild !== MK.chart()) { a._sig = null; a.replaceChildren(MK.chart()); } }
     else put(a, '');
     put(el.querySelector('.astats'), salesStatsHtml());
-    const here = (c, id) => C.kind === 'all' || (id === null ? sameAddress(c, col.address) : kindOf(c, id) === C.kind), all = feedOf({ sales: salesHere(), list: C.list, offers: liveNow(), head: C.head, only: C.feed, max: 400 }).filter((e) => here(e.c, e.id));
-    const seg = `<div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['sale', 'Sales'], ['list', 'Listings'], ['offer', 'Offers']].map(([k, t]) => `<button type="button" data-feed="${k}" aria-pressed="${C.feed === k}">${t}</button>`).join('')}</div>`;
+    readVaultActs();
+    const vk = vaultKey(), only = vk === null && C.feed === 'vault' ? 'all' : C.feed;
+    const here = (e) => e.kind === 'vault' || C.kind === 'all' || (e.id === null ? sameAddress(e.c, col.address) : kindOf(e.c, e.id) === C.kind), all = feedOf({ sales: salesHere(), list: C.list, offers: liveNow(), vaults: vk === null ? [] : vaultActs[vk], head: C.head, only, max: 400 }).filter(here);
+    const seg = `<div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['sale', 'Sales'], ['list', 'Listings'], ['offer', 'Offers'], ...(vk === null ? [] : [['vault', 'Vaults']])].map(([k, t]) => `<button type="button" data-feed="${k}" aria-pressed="${only === k}">${t}</button>`).join('')}</div>`;
     const rows = all.slice(0, C.feedRoom);
     put(el.querySelector('.afeed'), `<div class="af-h"><h3>Latest</h3>${seg}</div>${rows.length ? `<ul class="feed">${rows.map(feedRow).join('')}</ul>${all.length > rows.length ? `<button class="btn ghost" type="button" data-feedmore="1">Show more <small>${all.length - rows.length}</small></button>` : ''}` : `<p class="hint">${C.sales ? 'Nothing yet.' : 'Reading what sold…'}</p>`}`,
-      [C.feed, C.kind, C.feedRoom, all.length, tacUsd(), ...rows.map((e) => `${e.kind}${e.c}${e.id}${e.at}${feedName(e)}${agoText(e.at)}`)].join());
+      [C.feed, C.kind, C.feedRoom, all.length, tacUsd(), ...rows.map((e) => (e.kind === 'vault' ? `${e.tx}${agoText(e.at)}` : `${e.kind}${e.c}${e.id}${e.at}${feedName(e)}${agoText(e.at)}`))].join());
   }
 
   // A redraw between a press and its release takes the button from under the finger, and the click with it: a refresh waits for the press to end (a second and a half at most, for a
@@ -2833,7 +2853,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }
   });
-  setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy) { readShelf(); readSales(); readEarn(); readBids(); readColSales(); } }, 60e3);
+  setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy) { readShelf(); readSales(); readEarn(); readBids(); readColSales(); readVaultActs(); } }, 60e3);
   // an offer that rises pays more every second: what is said of it is worked out again while one is on the page
   setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy && (C.pane === 'book' || C.view) && (C.bids || []).some((b) => b.endPrice > b.startPrice && nowSec() < b.startTime + b.duration)) render(); }, 15e3);
   route();

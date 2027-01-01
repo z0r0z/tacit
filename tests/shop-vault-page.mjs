@@ -91,6 +91,7 @@ async function open(chain, { plain = false, connected = true, batch = false, ind
     if (url.host !== 'localhost') {
       let q = null; try { q = JSON.parse(req.postData() || 'null'); } catch { /* not a node's */ }
       if (q && [q].flat()[0]?.method) { if (lag) await new Promise((done) => setTimeout(done, lag)); const r = ({ id, method, params }) => { try { return { jsonrpc: '2.0', id, result: chain.answer(method, params) }; } catch (e) { return { jsonrpc: '2.0', id, error: { code: e.code || -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } }; return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? q.map(r) : r(q)) }); }
+      if (url.pathname === '/shop/vault/activity' && chain.acts) return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, to: 1, rows: chain.acts }) });
       if (url.pathname === '/nft/holdings' && index) { const who = lower(url.searchParams.get('owner')); return route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: [...chain.holder].filter(([, o]) => lower(o) === who).map(([i]) => ({ collection: HABIT, tokenId: String(i) })).concat(index === 'stale' ? [{ collection: HABIT, tokenId: '999' }] : []) }) }); }
       return route.fulfill({ status: req.method() === 'OPTIONS' ? 204 : 404, headers });
     }
@@ -129,6 +130,16 @@ async function ways(page, id) {
 }
 const near = (v, dp) => V.text(v + 5n * 10n ** BigInt(17 - dp), dp), pressed = async (p, ...ids) => { for (const id of ids) { const card = !await p.page.locator(`#vt-${id}`).count() && { 'mode-buy': 'out', 'mode-sell': 'in', 'mode-pool': await p.page.locator('#vt-do-earn').count() ? 'earn' : 'trade' }[id]; assert.equal(await p.page.getAttribute(card ? `#vt-do-${card}` : `#vt-${id}`, card ? 'aria-current' : 'aria-pressed'), 'true', id); } };
 const checks = {
+  async 'activity is the API’s own record, a line for each transaction, and nothing when it does not answer'() {
+    const c = makeChain({}), tx = (n) => '0x' + String(n).padStart(64, '0'), ts = Math.floor(Date.now() / 1000) - 7200;
+    c.acts = [{ tx: tx(1), ts, block: 2, out: ['7'], buy: [String(21n * E / 20n), String(98n * E)] }, ...Array.from({ length: 9 }, (_, i) => ({ tx: tx(i + 2), ts, block: 1, sell: [String(E / 2n), String(40n * E)] }))];
+    const p = await open(c, { connected: false }); await p.is('#7 taken out · 1.05 vHABIT bought for 98 TAC', '.vt-log'); assert.equal(await p.page.locator('.vt-log li').count(), 8); assert.equal(await p.page.locator('.vt-log li a[title]').count(), 1); assert.match(await p.txt('.vt-log'), /2 h ago/);
+    await p.page.click('[data-vt-acts]'); assert.equal(await p.page.locator('.vt-log li').count(), 10);
+    // the shop's Activity tab has the same lines, each a way to that vault
+    await p.page.click('[data-pane="activity"]'); await p.is('#7 taken out · 1.05 vHABIT bought', '.afeed'); await p.page.click('[data-feed="vault"]'); assert.equal(await p.page.locator('.afeed li a.fe.vault[href="#habit/vault"]').count(), 10);
+    await p.close();
+    const q = await open(makeChain({}), { connected: false }); await q.page.waitForTimeout(1500); assert.equal(await q.txt('.vt-log'), ''); await q.close();
+  },
   async 'how it works is told in this vault’s own figures, each step opens its task, and the bar fills as the fees come in'() {
     const v = { supply: 9n * E, held: 10n }, due = V.toSell(v);
     for (const [saved, now, said] of [[0n, '0', /^Next TAC buyback Every nun taken out adds to it\.$/], [due / 4n + 1n, '25', /^Next TAC buyback 25% Every nun/], [due - 1n, '99', /^Next TAC buyback \d+(\.\d+)?% Every nun/], [due, '100', /^Next TAC buyback 100% A nun goes on sale next, and the ETH buys TAC\.$/]]) {

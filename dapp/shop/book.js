@@ -1,7 +1,7 @@
 // The shop's order book, the page's side: the listings and the standing offers of one collection as a ladder with the gap between them, how many cards there are at each price as a
 // picture, the rising offers as lines climbing towards the cheapest listing, and the same picture under the offer form while a price is typed. Loaded when it is first looked at
 // (shop/cards-app.js). What it shows is worked out in shop/book-core.js (pure, tested); it reads nothing and sends nothing: every press goes back to the page.
-import { askLevels, bidLevels, spreadOf, isLow, underText, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=1ef21fe0';
+import { askLevels, bidLevels, spreadOf, isLow, underText, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=28a7325a';
 
 const CSS = `
 .bk { display: grid; gap: 18px; }
