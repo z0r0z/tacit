@@ -318,7 +318,7 @@ function renderLanes() {
 }
 
 const chartHost = $('#chart');
-const chart = mountChart(chartHost, (h, rows) => paintRead(h, rows), { onSelect: (w) => { S.sel = w; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = null; paintRead(); } });
+const chart = mountChart(chartHost, (h, rows) => { S.read = h ? { h, rows } : null; paintRead(); }, { onSelect: (w) => { S.sel = w; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = null; paintRead(); } });
 function priceFmt(unit, lane) {
   if (unit === 'usd') return (v) => usd(v);
   return lane === 'btc' ? (v) => `${satsFmt(v)} sats` : (v) => `${sig(v)} ETH`;
@@ -408,8 +408,8 @@ function spanText(t0, t1) {
   return `${fmtLocalTime(t0, true)} ${fmtLocalTime(t0)}${one ? ' to ' : ` to ${fmtLocalTime(t1, true)} `}${fmtLocalTime(t1)} · ${len}`;
 }
 const chgHtml = (chg) => { const up = chg >= 0.0005, down = chg <= -0.0005; return html`<span class="chg ${up ? 'up' : down ? 'down' : 'mute'}">${up ? '▲' : down ? '▼' : ''} ${pct(chg).slice(1)}</span>`; };
-function paintRead(h = null, rows = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, { h = null, rows = null } = S.read || {};
   let out = '';
   if (V?.lane === 'cmp') {
     const at = (id) => rows?.find((r) => r.s.id === id)?.b.close, e = h ? at('eth') : V.ethNow, b = h ? at('btc') : V.btcNow, g = e > 0 && b > 0 ? b / e - 1 : null;
