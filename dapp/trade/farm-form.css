@@ -4,6 +4,7 @@
 
 /* (its heading and its APR are said above it, by the card on /farm/ and by the row on /rewards/) */
 .farm-host #fm-h, .farm-host .fm-stats > div:first-child { display: none; }
+.farm-host [hidden] { display: none !important; }
 .farm-host .err { color: var(--err); } .farm-host .ok { color: var(--ok); }
 .farm-host .note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--mute); text-wrap: pretty; } .farm-host .note.err { color: var(--err); } .farm-host .note a { color: var(--ink); }
 .farm-host h3, .farm-host .lbl, .farm-host .fm-stats .k { font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }

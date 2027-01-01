@@ -32,7 +32,7 @@
 <link rel="preconnect" href="https://tacit-points-s2.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=8306909b">
+<link rel="modulepreload" href="/farm/app.js?cb=79b069e5">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -49,8 +49,8 @@
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
-<link rel="modulepreload" href="/trade/farm.js?cb=bed29b57">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=c80fdf8a">
+<link rel="modulepreload" href="/trade/farm.js?cb=b3ad0d0e">
 <link rel="modulepreload" href="/trade/farm-form.js?cb=c59f6a72">
 <!-- preload:end -->
 <style>
@@ -132,6 +132,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 
 /* farm-form:begin (trade/farm-form.css, written here by the build: edit that file) */
 .farm-host #fm-h, .farm-host .fm-stats > div:first-child { display: none; }
+.farm-host [hidden] { display: none !important; }
 .farm-host .err { color: var(--err); } .farm-host .ok { color: var(--ok); }
 .farm-host .note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--mute); text-wrap: pretty; } .farm-host .note.err { color: var(--err); } .farm-host .note a { color: var(--ink); }
 .farm-host h3, .farm-host .lbl, .farm-host .fm-stats .k { font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
@@ -405,7 +406,6 @@ html[data-sec] #sec-head[data-also] { display: block; }
 html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
 html[data-sec="tac/vote"] .hero { padding: 0; }
 html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }
-html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p {
   position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
   width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
@@ -621,6 +621,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=8306909b"></script>
+<script type="module" src="/farm/app.js?cb=79b069e5"></script>
 </body>
 </html>

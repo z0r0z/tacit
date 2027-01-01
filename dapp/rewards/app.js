@@ -1,15 +1,13 @@
-import { secp, keccak_256 } from '/vendor/tacit-deps.min.js';
-import { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS, NameError } from '/confidential-names.js?cb=5a3ba07b';
+import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeTacAirdrop } from '/tac-airdrop.js';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
-import { rpc as readRpc } from '/trade/util.js?cb=d4b2bf29';
+import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
-import { batchReads } from '/trade/batch.js';
+import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
 import { rememberOwed } from '/trade/rewards-dot.js?cb=220b00bc';
-import { readTasks, readBtcHold, readBtcPool, starfishView } from '/rewards/earn.js?cb=9f54ad80';
-import { POINTS_S2, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=22946704';
+import { readTasks, starfishView } from '/rewards/earn.js?cb=ef700683';
+import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=c80fdf8a';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
@@ -17,20 +15,29 @@ const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937
 // Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
 // the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
 const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
-const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90, POT2_DAY = 1232n * 10n ** 18n;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days. Up to 1,232 TAC a day in all: Starfish 666, TAC/ETH pool liquidity 333, proof mining 133.33, .wei names 100 (this is only what shows before the service answers: the live pots are read, see pot2())
+const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days (what its pots pay a day is the service's to say, see POTS)
 const SOON2 = 'Season 2 starts December 22', COUNTING2 = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), soon = window.requestIdleCallback || ((f) => setTimeout(f, 300));
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
 const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } });
-const names = makeConfidentialNames({ call: makeMainnetCall({}), secp, keccak256: keccak_256 });
 const call = batchReads(({ to, data, from }) => readRpc('eth_call', [{ to: to.toLowerCase(), data, ...(from ? { from: from.toLowerCase() } : {}) }, 'latest'], undefined, { health })
   .catch((e) => { throw e?.revert ? Object.assign(e, { code: 3 }) : e; }));
-const air = makeTacAirdrop({ call, keccak256: keccak_256 });
+// What only a lookup needs (the names, the airdrop's list, the hash an address's checksum is made with) is not part of the page's first load: it comes when the page is idle, or with
+// the first lookup, whichever is sooner.
+let finding = null;
+const finder = () => (finding ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/confidential-names.js?cb=5a3ba07b'), import('/tac-airdrop.js'), import('/tacit-address.js')])
+  .then(([{ secp, keccak_256 }, N, A]) => ({ keccak_256, NameError: N.NameError, names: N.makeConfidentialNames({ call: N.makeMainnetCall({}), secp, keccak256: keccak_256 }), air: A.makeTacAirdrop({ call, keccak256: keccak_256 }) }))
+  .catch((e) => { finding = null; throw e; }));
+const air = {
+  status: (address) => finder().then((f) => f.air.status(address), () => ({ reason: 'error' })),
+  claim: (...a) => finder().then((f) => f.air.claim(...a)),
+  claimTo: (...a) => finder().then((f) => f.air.claimTo(...a)),
+};
 const within = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(20e3)]) : AbortSignal.timeout(20e3));
 const get = (path, signal) => fetch(`${API}/${path}`, { signal: within(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 // A points read tries twice (a cold service answers the second time) and says why the last try failed.
@@ -51,7 +58,7 @@ async function readJson(path, signal, why) {
 }
 const connect = makeConnect({
   describe: 'Farm TAC, and look up and claim the airdrop and points.',
-  rewards: false,
+  rewards: false, idle: 'Sign in',
   busy: () => claiming,
   say: (html, bad) => wsay(html, bad),
   onChange: () => onWallet(),
@@ -72,10 +79,12 @@ function tac(wei, dp = 2) {
 }
 const day = (sec) => new Date(sec * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function checksumOk(a) {
+async function checksumOk(a) {
   const body = a.slice(2);
   if (body === body.toLowerCase() || body === body.toUpperCase()) return true;
-  const h = Array.from(keccak_256(new TextEncoder().encode(body.toLowerCase())), (x) => x.toString(16).padStart(2, '0')).join('');
+  const f = await finder().catch(() => null);
+  if (!f) throw new Error('Could not check that address. Try again.');
+  const h = Array.from(f.keccak_256(new TextEncoder().encode(body.toLowerCase())), (x) => x.toString(16).padStart(2, '0')).join('');
   return [...body.toLowerCase()].every((c, i) => (parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c) === body[i]);
 }
 
@@ -94,15 +103,12 @@ function keep(key, make, signal = null) {
 
 function identify(raw) {
   const s = raw.trim();
-  if (/^0x[0-9a-fA-F]{40}$/.test(s)) {
-    if (!checksumOk(s)) throw new Error('That address has a bad checksum. Check it for typos.');
-    return Promise.resolve({ address: s.toLowerCase(), name: null });
-  }
+  if (/^0x[0-9a-fA-F]{40}$/.test(s)) return checksumOk(s).then((ok) => { if (!ok) throw new Error('That address has a bad checksum. Check it for typos.'); return { address: s.toLowerCase(), name: null }; });
   if (/^\S+\.\S+$/.test(s)) {
     const n = s.toLowerCase();
     return keep(`name:${n}`, async () => {
-      let r;
-      try { r = await names.resolveAddress(n); } catch (e) { throw new Error(e instanceof NameError ? e.message : 'Could not read that name. Try again.'); }
+      let f = null, r;
+      try { f = await finder(); r = await f.names.resolveAddress(n); } catch (e) { throw new Error(f && e instanceof f.NameError ? e.message : 'Could not read that name. Try again.'); }
       if (!r) throw new Error(`${n} has no address set.`);
       return { address: r.address, name: r.name };
     });
@@ -154,20 +160,19 @@ function readSeason2(address, signal) {
     } catch { return null; }
   }, signal);
 }
-// Season 2's public figures, each read once and shared by everything on the page that shows it (the pots carry no address, so they are read from the service as the
-// landing page reads them; what does carry one, an address's points, goes through the API like the rest of this page): the Starfish bucket with the points ledger,
-// the TAC/ETH pool's campaign, and the day's pots added up.
-const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { credentials: 'omit', signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const sfNow2 = () => keep('sf2', () => readSfPoints().then((v) => (v?.bucket || v?.ledger ? v : null)));
+// Season 2's public figures, each read once and shared by everything on the page that shows it (they carry no address, so they are read from the service as the landing page reads
+// them; what does carry one, an address's points, goes through the API like the rest of this page). The page's head asks for them before this script is here, and a plain fetch of the
+// same address is what takes up its answer.
+const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const sfBucket2 = () => keep('sfb2', () => readSfBucket());
+const sfNow2 = () => keep('sf2', () => readSfPoints(sfBucket2()).then((v) => (v?.bucket || v?.ledger ? v : null)));
 const lpNow2 = () => keep('lp2', () => readLpS2());
-// The day's pots as season 2's service has them now: Starfish, the TAC/ETH pool, proof mining and the base pot (.wei names). Null until all four have answered.
-const pot2 = () => keep('pot2', async () => {
-  const [v, lp, mine, lb] = await Promise.all([sfNow2().catch(() => null), lpNow2().catch(() => null), getPot('mine'), getPot('leaderboard?day=today&limit=1')]);
-  const day = (x) => (x?.enabled && x.terms?.dailyWei ? big(x.terms.dailyWei) : 0n);
-  if (!v?.bucket || !lp || !mine || !lb?.program) return null;
-  const parts = { starfish: day(v.bucket), lp: day(lp), mine: day(mine), wei: big(lb.program.dayBudgetWei) };
-  return { total: parts.starfish + parts.lp + parts.mine + parts.wei, parts };
-});
+// The day's four pots, each read on its own, in wei: 0 for one that pays nothing now, null for one that could not be read.
+const potOf = (x) => (!x ? null : x.enabled && x.terms?.dailyWei ? big(x.terms.dailyWei) : 0n);
+const POTS = {
+  starfish: () => sfBucket2().then(potOf), lp: () => lpNow2().then(potOf), mine: () => keep('mine2', () => getPot('mine')).then(potOf),
+  wei: () => keep('base2', () => getPot('leaderboard?day=today&limit=1')).then((b) => (b?.program ? big(b.program.dayBudgetWei) : null)),
+};
 const day2 = (now = Date.now()) => Math.floor((now - START2) / 86400e3) + 1;
 // Season 2's days settle 30 minutes after midnight UTC (the service's grace): when today's points become claimable.
 const settle2 = (now = Date.now()) => START2 + (Math.floor((now - START2) / 86400e3) + 1) * 86400e3 + 30 * 60e3;
@@ -217,13 +222,15 @@ const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n)
 // Before season 2's first day the row says when it starts; from then on, with nothing to show yet (its service has said nothing, or has nothing for this address
 // in a published list yet), it says points are still being counted, with a total of 0 when the service answered: a quiet line, never an error.
 const num2 = (x) => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(1) : x.toFixed(2));
+// (words that stay together on a line)
+const nb = (s) => s.replace(/ /g, '\u00a0');
 // "Earning now": a line for each thing this address is doing that season 2 pays for.
 function todayKv2(x) {
   if (!x) return '';
   const rows = [];
-  if (x.sf) rows.push(`<div><dt>Starfish points</dt><dd class="num">${esc(num2(x.sf.points))} unlocked${x.sf.unlocking > 0 ? ` · ${esc(num2(x.sf.unlocking))} unlocking` : ''}${x.sf.perDay != null ? ` · ≈ ${esc(num2(x.sf.perDay))} TAC a day` : ''}</dd></div>`);
+  if (x.sf) rows.push(`<div><dt>Starfish points</dt><dd class="num">${[`${num2(x.sf.points)} unlocked`, x.sf.unlocking > 0 && `${num2(x.sf.unlocking)} unlocking`, x.sf.perDay != null && `≈ ${num2(x.sf.perDay)} TAC a day`].filter(Boolean).map((s) => esc(nb(s))).join('\u00a0· ')}</dd></div>`);
   // (shares worth under a dollar are dust: no line; under the minimum, the line says why they earn nothing)
-  if (x.pool && x.pool.usd >= 1) rows.push(`<div><dt>TAC/ETH pool</dt><dd class="num">$${esc(num2(x.pool.usd))} of shares · ${x.pool.perDay != null ? `≈ ${esc(num2(x.pool.perDay))} TAC a day` : `under the $${esc(String(Math.round(x.pool.min)))} that earns`}</dd></div>`);
+  if (x.pool && x.pool.usd >= 1) rows.push(`<div><dt>TAC/ETH pool</dt><dd class="num">${esc(nb(`$${num2(x.pool.usd)} of shares`))}\u00a0· ${esc(nb(x.pool.perDay != null ? `≈ ${num2(x.pool.perDay)} TAC a day` : `under the $${Math.round(x.pool.min)} that earns`))}</dd></div>`);
   if (x.wei > 0n) rows.push(`<div><dt>.wei names</dt><dd class="num">≈ ${tac(x.wei)} TAC today so far</dd></div>`);
   return rows.join('');
 }
@@ -241,8 +248,8 @@ function season2Row(s, address, now = Date.now(), x = extra2For(address)) {
   const lines = todayKv2(x), earning = lines ? `<div class="x"><p class="xh">Earning now</p><dl class="kv">${lines}</dl></div>` : '';
   // nothing earned yet: with something earning, the row says when its first TAC lands; with nothing, one quiet line
   if (!(s.earned > 0n)) return !started ? lone('Season 2', SOON2) : earning ? `<div class="rw s2">${head2(now)}${figure(0, '0', 'TAC')}<p class="st mute clock">${clock2(now)}</p>${earning}</div>` : `<div class="rw none s2">${head2(now)}<p class="st mute">Nothing earned yet</p></div>`;
-  // (earned, claimed and to claim: the figure is what is left, so the line under it is said only once something has been claimed)
-  const sums = s.unread ? `<p class="st mute">${tac(s.earned)} TAC earned · what is left to claim is unavailable right now</p>` : s.claimed > 0n ? `<p class="st mute">${tac(s.earned)} TAC earned · ${tac(s.claimed)} TAC claimed${s.owed > 0n ? ` · ${tac(s.owed)} TAC to claim` : ''}</p>` : '';
+  // (the figure is what is left to claim; what it came to in all is said under it once some of it has been claimed)
+  const sums = s.unread ? `<p class="st mute">${tac(s.earned)} TAC earned · what is left to claim is unavailable right now</p>` : s.claimed > 0n ? `<p class="st mute">${tac(s.earned)} TAC earned · ${tac(s.claimed)} TAC claimed</p>` : '';
   const act = s.owed <= 0n ? '' : s.unread ? '<button class="act" type="button" data-again="2">Check again</button>' : wallet.available().length ? claimUi('points2', `Claim ${tac(s.owed)} TAC`, address, '/#points', tac(s.owed), s.owed) : '';
   return `<div class="rw s2">${head2(now)}${figure(Number(s.owed > 0n ? s.owed : s.earned) / 1e18, tac(s.owed > 0n ? s.owed : s.earned), 'TAC')}<p class="st mute clock">${clock2(now)}</p>${sums}${act}${earning}</div>`;
 }
@@ -252,7 +259,7 @@ let primedAt = 0;
 function prime() {
   if (Date.now() - primedAt < 300e3) return;
   primedAt = Date.now();
-  for (const u of MAINNET_RPCS.slice(0, 3)) fetch(u, { method: 'POST', headers: { 'content-type': bodyType(u) }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).catch(() => {});
+  for (const u of ETH_NODES.slice(0, 3)) fetch(u, { method: 'POST', headers: { 'content-type': bodyType(u) }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).catch(() => {});
 }
 
 let boardP = null, boardAt = 0;
@@ -343,6 +350,8 @@ function farmRow(address) {
   return `<div class="rw"><h3>Old farm<span class="tag">ended</span></h3>${figure(Number(m.earned) / 1e18, tac(m.earned, 4), 'TAC')}<p class="st mute">${esc(worth)} · its own rewards ended 19 Dec${m.staked > 0n ? ', and a stake still counts for season 2’s pool reward' : ''}</p>`
     + `<button class="act" type="button" data-open-farm>${mine && m.earned > 0n ? 'Claim in the pool' : 'Open the pool'}</button></div>`;
 }
+// what is to claim, added up: said when there is more than one part to it (a single one is the figure in its own row)
+const totLine = (parts) => { const owed = parts.filter((v) => v > 0n); return owed.length > 1 ? `<b class="num">${esc(tac(owed.reduce((a, b) => a + b)))}</b>TAC to claim` : ''; };
 let tot = { address: null, air: null, pts: null, pts2: null, farm: null, bad: false, badP: false, bad2: false };
 // season 2's part, from its reading (null: it could not be read)
 const total2 = (s2) => { tot.pts2 = owed2(s2); tot.bad2 = !s2; paintTotal(); };
@@ -352,7 +361,7 @@ function paintTotal() {
   const sum = tot.air + tot.pts + (tot.pts2 ?? 0n) + tot.farm, bad = tot.bad || tot.badP || tot.bad2;
   if (tot.pts2 == null && sum === 0n) return;      // nothing so far, and season 2 has not answered yet
   if (!bad && tot.pts2 != null && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
-  paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : bad ? '' : 'Nothing to claim yet');
+  paint('#tot', sum > 0n ? totLine([tot.air, tot.pts, tot.pts2 ?? 0n, tot.farm]) : bad ? '' : 'Nothing to claim yet');
   paintNext(sum === 0n && !bad);
 }
 let farmNow = null;
@@ -420,8 +429,7 @@ function paintSeen(address) {
     if (v.s1) paint('#c-pts', pointsRow(v.s1, address));
     if (v.air) paint('#c-air', airdropRow(v.air, address));
     for (const id of ['#c-pts2', '#c-pts', '#c-air']) $(id)?.firstElementChild?.classList.add('seen');
-    const sum = (v.s1?.owed || 0n) + (v.s2?.state === 'live' ? v.s2.owed : 0n) + (v.air?.claimable ? BigInt(v.air.amountWei) : 0n);
-    if (v.s1 && v.s2 && sum > 0n) $('#tot').innerHTML = `<b class="num">${esc(tac(sum))}</b>TAC to claim`;
+    if (v.s1 && v.s2) $('#tot').innerHTML = totLine([v.s1.owed, owed2(v.s2), v.air?.claimable ? BigInt(v.air.amountWei) : 0n]);
   } catch { return false; } finally { asSeen = false; }
   return true;
 }
@@ -618,11 +626,12 @@ function noteFarm(f, lp, px) {
   const poolUsd = f && px?.ethUsd > 0 ? (Number(f.r0) + Number(f.r1) * f.tacEth) / 1e18 * px.ethUsd : 0;
   const apr = on && poolUsd > 0 ? lpAprOf(lp, poolUsd, f.tacEth * px.ethUsd) : null;
   $('#farm-apr').textContent = apr != null ? aprText(apr) : f || lp ? '—' : '';
-  $('#farm-d').innerHTML = on ? `${dot(true)}${tac(big(lp.terms.dailyWei), 0)} TAC a day · nothing to stake` : lp ? `${dot(false)}No liquidity reward right now` : 'Hold the pool’s shares';
+  $('#farm-d').innerHTML = on ? `${dot(true)}${tac(big(lp.terms.dailyWei), 0)} TAC a day · nothing to stake` : lp ? `${dot(false)}No liquidity reward right now` : 'TAC every day · nothing to stake';
 }
 let PRIV = [], PROG = null;
+// every pool of the private farms' program, paying or not, by its coins: what the positions in it are named and marked with
+const programPools = (prog) => (prog?.pools || []).map((p) => { const k = String(p.pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse(); return { pid: Number(p.pid), name: k.join(' / '), icons: k.map((x) => x.toLowerCase()) }; });
 function paintPrivate(list) {
-  PRIV = list;
   const host = $('#farms'), h = list.map((x) => `<a class="ern" data-priv href="/#farm/private-${x.pid}">${pairIcons(x.icons)}<span class="rt"><b>${esc(x.name)}</b><small>${dot(true)}Private · ${Math.round(x.perDay).toLocaleString('en-US')} TAC a day</small></span><span class="ra"><b class="apr">${aprText(x.apr)}</b><small>APR now</small></span><span class="go o">Farm</span></a>`).join('');
   if (host.__priv === h) return;
   host.__priv = h;
@@ -649,25 +658,20 @@ $('#farms').addEventListener('click', (e) => {
   row.open = true; row.scrollIntoView({ behavior: 'smooth', block: 'start' });
   openFarms().then((f) => f?.choose(pid));
 });
-// The list's heading says the season and its day, and what all of it can pay a day; each row carries its own pot, as the service has them now.
-function notePots(p) {
-  const d = day2();
-  $('#pts-s').innerHTML = d >= 1 && d <= DAYS2 ? `${dot(true)}Season 2 · Day ${d} of ${DAYS2}` : d > DAYS2 ? `${dot(false)}Season 2 has ended` : SOON2;
-  $('#pts-f').textContent = p && d >= 1 && d <= DAYS2 ? `up to ${tac(p.total, 0)} TAC a day` : '';
+// The list's heading says the season and its day, and what all of it can pay a day once its four pots are read; each row's own pot shows as soon as it is.
+const pots = {};
+function notePots(got = {}) {
+  Object.assign(pots, got);
+  const d = day2(), on = d >= 1 && d <= DAYS2, all = Object.keys(POTS).map((k) => pots[k]);
+  $('#pts-s').innerHTML = on ? `${dot(true)}Season 2 · Day ${d} of ${DAYS2}` : d > DAYS2 ? `${dot(false)}Season 2 has ended` : SOON2;
+  $('#pts-f').textContent = on && all.every((v) => v != null) ? `up to ${tac(all.reduce((a, b) => a + b, 0n), 0)} TAC a day` : '';
   $('#pts-bar').style.width = `${Math.max(0, Math.min(100, d / DAYS2 * 100)).toFixed(1)}%`;
-  if (p) for (const [id, k] of [['#sf-f', 'starfish'], ['#mine-f', 'mine'], ['#wei-f', 'wei']]) $(id).textContent = p.parts[k] > 0n ? tac(p.parts[k], 0) : '—';
+  for (const [id, k] of [['#sf-f', 'starfish'], ['#mine-f', 'mine'], ['#wei-f', 'wei']]) if (pots[k] != null) $(id).textContent = pots[k] > 0n ? tac(pots[k], 0) : '—';
 }
 // the tasks row shows only while the tasks are open and have TAC left
 const noteTasks = (t) => { const open = !!t && !(t.endSec && Date.now() / 1000 >= t.endSec) && t.left > 0n; $('#tk-row').hidden = !open; if (open) $('#tk-f').textContent = tac(t.left, 0); };
-const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
-const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
-// the NFT shop's rewards are part of season 2 from its ninth day (30 December): the row says when until then, and goes once the API says they are off
-const SHOP2 = START2 + 8 * 86400e3;
-function noteShop(v, now = Date.now()) {
-  const soon = now < SHOP2;
-  if (v) $('#nft-row').hidden = !soon && v.on === false;
-  $('#nft-d').textContent = soon ? 'From 30 Dec: buy with TAC for TAC back, or list a card to earn daily · Bad Habits earn most' : 'Buy with TAC for TAC back, or list a card to earn daily · Bad Habits earn most';
-}
+// the NFT shop's row stays unless the API says its rewards are off
+const noteShop = (v) => { if (v) $('#nft-row').hidden = v.on === false; };
 // Starfish deposits earn points, and season 2 pays TAC for each point that unlocks: the row says what a new deposit comes to at today's deposits and prices, and opens
 // onto this account's points (the one looked up, else the wallet's) and the board. The ledger lists every account, so an account is found here and no address is sent.
 let sfNow = null, sfRate = null;
@@ -676,14 +680,14 @@ const pctN = (x) => (x >= 10 ? Math.round(x).toLocaleString('en-US') : x.toFixed
 function paintStarfishMine() {
   const el = $('#sf-b');
   if (!el) return;
-  if (!sfNow) { el.innerHTML = '<p class="st mute">Deposits into Starfish earn points that unlock day by day, and season 2 pays TAC for each one.</p><p class="more"><a href="/starfish/">Open Starfish →</a></p>'; return; }
+  const open = '<a class="act" href="/starfish/">Open Starfish</a>';
+  if (!sfNow) { el.innerHTML = `<p class="st mute">Deposits into Starfish earn points that unlock day by day, and season 2 pays TAC for each one.</p>${open}`; el.__h = ''; return; }
   const who = $('#out').dataset.address || (W.account ? W.account.toLowerCase() : null), list = sfNow.accounts;
   const i = list.findIndex((a) => a.address === who), m = list[i];
   const row = (a, k) => `<li${a.address === who ? ' class="me"' : ''}><button type="button" data-q="${esc(a.address)}"><span class="k">#${k}</span><span class="a">${addrFlat(a.address, 4, 6)}</span><b class="num">${sfN(a.points + a.unlocking)}</b></button></li>`;
   const mine = !who ? '' : `<p class="st sf-me">${addrView(who, 4, 6)} · ${m ? `<b class="num">${sfN(m.points)}</b> points${m.unlocking > 0 ? ` · ${sfN(m.unlocking)} more unlocking` : ''} · #${i + 1} of ${list.length}` : 'no Starfish points yet'}</p>`;
-  const h = `<p class="st mute">A deposit earns points that unlock daily over ${sfNow.unlockDays} days, and each day’s pot is shared by the points unlocking that day.${sfRate ? ` At today’s deposits that comes to about ${pctN(sfRate.total)}% of a deposit back in TAC over the ${sfRate.days} days (${pctN(sfRate.apr)}% a year at that pace): an estimate, and it falls as deposits grow.` : ''}</p>${mine}`
-    + (list.length ? `<p class="xh">Points board</p><ol class="board">${list.slice(0, 10).map((a, k) => row(a, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(m, i + 1)}` : ''}</ol>` : '')
-    + '<p class="more"><a href="/starfish/">Open Starfish →</a></p>';
+  const h = `<p class="st mute">A deposit earns points that unlock daily over ${sfNow.unlockDays} days, and each day’s pot is shared by the points unlocking that day.${sfRate ? ` At today’s deposits that is a pace of about ${pctN(sfRate.apr)}% a year, and it falls as deposits grow.` : ''}</p>${open}${mine}`
+    + (list.length ? `<p class="xh">Points board</p><ol class="board">${list.slice(0, 10).map((a, k) => row(a, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(m, i + 1)}` : ''}</ol>` : '');
   if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
 }
 function noteStarfish(v, f) {
@@ -703,36 +707,33 @@ function earnAgain() {
   clearTimeout(earnTimer);
   earnTimer = setTimeout(() => { if (!document.hidden) { kept.delete('farm'); readEarn(); } else earnAgain(); }, 120e3);
 }
-const TETH_END = 1798416000e3;   // the tETH-on-Bitcoin pockets' last second (27 Dec 2026 23:59:59 UTC): not asked about after it
 const program = () => keep('prog', () => get('farm/program?network=mainnet'));
 function readEarn() {
   earnAgain();
   const facts = farmFacts().catch(() => null), px = spotNow().catch(() => null), lp = lpNow2().catch(() => null), sf = sfNow2().catch(() => null);
+  notePots();
+  for (const [k, read] of Object.entries(POTS)) read().then((v) => { if (v != null) notePots({ [k]: v }); }, () => {});
   Promise.all([facts, lp, px]).then(([f, l, x]) => noteFarm(f, l, x));
-  notePots(null); pot2().then((p) => { if (p) notePots(p); }, () => {});
   Promise.all([sf, facts]).then(([v, f]) => noteStarfish(v, f));
-  readTasks(json).then(noteTasks, () => noteTasks(null));
-  noteShop(null); get('shop/points').then(noteShop, () => {});
-  if (Date.now() < TETH_END) { readBtcHold(json).then(noteBtcHold, () => {}); readBtcPool(json).then(noteBtcPool, () => {}); }
+  soon(() => { readTasks(json).then(noteTasks, () => noteTasks(null)); get('shop/points').then(noteShop, () => {}); });
 }
 // The private farms' program (their rewards ended on 19 Dec; positions are still harvested and unbonded here): read when the page is idle, and again by the panel
 function readProgram() {
-  return Promise.all([program(), spotNow().catch(() => null), farmFacts().catch(() => null)]).then(([prog, px, f]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px || {})); }, () => paintPrivate([]));
+  return Promise.all([program(), spotNow().catch(() => null), farmFacts().catch(() => null)]).then(([prog, px, f]) => { PROG = prog; PRIV = programPools(prog); paintPrivate(privateFarms(prog, f?.tacEth || 0, px || {})); }, () => paintPrivate([]));
 }
 
-const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
 const farm = $('#farm'), farmSum = $('#farm-s'), farmNote = $('#farm-note');
 let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+// (a stylesheet asked for by a part that is opened, and waited for, so the part is not drawn without it)
+const styles = (href) => new Promise((done) => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href }); l.onload = l.onerror = done; document.head.append(l); });
+const ethCall = (to, data, block = 'latest', o = {}) => readRpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=bed29b57'), import('/trade/util.js?cb=d4b2bf29'), import('/evm-trade-venues.js?cb=59ea4223'),
-    call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
-    .then(([{ mountFarm }, U, E]) => {
-      const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
-      const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=b3ad0d0e'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
+    .then(([{ mountFarm }]) => {
       const done = () => { react('up', 3000); said('Farm updated'); showFarm(); farmChanged(); };
-      return mountFarm($('#farm-host'), { ethCall, batch, rpc: U.rpc, api: U.api, wallet, W, connect: () => connect.connect(), fmtUnits: U.fmtUnits, parseUnits: U.parseUnits, esc, usd: U.usd, ethUsd: () => ethUsd, txLink, onDone: done, refarm: true });
+      return mountFarm($('#farm-host'), { ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc: readRpc, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => ethUsd, txLink, onDone: done });
     })
     .catch((e) => { farmUi = null; throw e; });
 }
@@ -837,13 +838,9 @@ async function switchAccount() {
 }
 
 const input = $('#q'), go = $('#go'), out = $('#out'), hints = $('#hints'), recent = $('#recent'), note = $('#note');
-// a phone's bar is too narrow for the whole placeholder; the chips and the label still say which names work
-const fullHint = input.placeholder, phone = matchMedia('(max-width: 480px)');
-const hint = () => { input.placeholder = phone.matches ? '0x address or name.eth' : fullHint; };
-hint(); phone.addEventListener('change', hint);
 const said = (t) => { note.textContent = ''; setTimeout(() => { note.textContent = t; }, 30); };
-const recents = () => { try { const l = JSON.parse(store.get(RECENT) || '[]'); return Array.isArray(l) ? l.filter((x) => typeof x === 'string').slice(0, 6) : []; } catch { return []; } };
-const remember = (q) => store.set(RECENT, JSON.stringify([q, ...recents().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 6)));
+const recents = () => { try { const l = JSON.parse(store.get(RECENT) || '[]'); return Array.isArray(l) ? l.filter((x) => typeof x === 'string').slice(0, 3) : []; } catch { return []; } };
+const remember = (q) => store.set(RECENT, JSON.stringify([q, ...recents().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 3)));
 function showRecent() {
   const l = recents(), empty = !out.innerHTML && !input.value.trim(), own = empty && !W.account ? '<button type="button" class="chip own" data-own>Connect wallet</button>' : '';
   recent.innerHTML = empty && (l.length || own) ? `${own}${l.map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${q.length > 22 ? addrFlat(q, 4, 6) : esc(q)}</button>`).join('')}${l.length ? '<button type="button" class="chip x" data-clear aria-label="Clear recent lookups">×</button>' : ''}` : '';
@@ -918,6 +915,7 @@ async function run(raw) {
 let pause = 0, was = 0;
 input.addEventListener('input', () => {
   clearTimeout(pause);
+  if (!out.innerHTML) unreserve();
   const v = input.value.trim(), jumped = Math.abs(v.length - was) > 1;
   was = v.length;
   showHints(v); showRecent();
@@ -963,9 +961,21 @@ document.addEventListener('click', async (e) => {
   }
 });
 
-const asked = new URLSearchParams(location.search).get('q');
-if (asked) { input.value = asked; run(asked); } else { showRecent(); if (matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true }); }
-(window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => { prime(); connect.restore().then(() => { if (!W.account && !out.innerHTML) unreserve(); }); readProgram(); });
+// A link's lookup is made at once. A wallet connected here before is asked for its account at once too, and that is looked up as it answers: its place is kept meanwhile (the script in
+// the head), and given back to the chips when no account comes. What was typed or pressed before this script was here is acted on now.
+const asked = new URLSearchParams(location.search).get('q'), root = document.documentElement, pressed = 'press' in root.dataset;
+if (asked) { input.value = asked; run(asked); }
+else {
+  if (!('lookup' in root.dataset)) showRecent();
+  if (input.value.trim()) input.dispatchEvent(new Event('input'));
+  if (matchMedia('(pointer: fine)').matches && document.activeElement === document.body) input.focus({ preventScroll: true });
+}
+connect.restore().then(() => {
+  if (W.account) return;
+  if (!out.innerHTML) { unreserve(); showRecent(); }
+  if (pressed) connect.connect();
+});
+soon(() => { prime(); finder().catch(() => {}); readProgram(); });
 // the side menu's place was kept from the first paint (the script in the head): if the menu has not come, the page takes the room back
-setTimeout(() => { const d = document.documentElement; if (!d.dataset.sidebar) delete d.dataset.side; }, 6000);
+setTimeout(() => { if (!root.dataset.sidebar) delete root.dataset.side; }, 6000);
 readEarn();

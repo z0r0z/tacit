@@ -59,9 +59,12 @@ export const lpAprOf = (lp, poolUsd, tacUsd, nowSec) => { const per = lpPerUsd(l
 // at the TAC a point is worth now. The day's points are taken as what is still unlocking over the days it unlocks in (a read of the ledger, not a promise); a deposit earns for
 // those days only, so this is an annual rate while it unlocks. Null where any piece is missing.
 const jget = (u) => fetch(u, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-export const readSfPoints = async () => {
-  const [bucket, a, b] = await Promise.all([jget(`${POINTS_S2}/sfbucket`), jget(`${POINTS_S2}/starfish`), jget(`${POINTS}/starfish`)]);
-  return { bucket, ledger: a?.terms ? a : b?.terms ? b : null };
+export const readSfBucket = () => jget(`${POINTS_S2}/sfbucket`);
+// The pot with the points ledger. `bucket` is a reading of the pot already under way, for a page that shows the pot without waiting for the ledger. Season 1's service is asked for the
+// ledger only when season 2's has none.
+export const readSfPoints = async (bucket = readSfBucket()) => {
+  const [pot, now] = await Promise.all([bucket, jget(`${POINTS_S2}/starfish`)]), ledger = now?.terms ? now : await jget(`${POINTS}/starfish`);
+  return { bucket: pot, ledger: ledger?.terms ? ledger : null };
 };
 // What a wallet's unlocking Starfish points are paid a day: its share of the day's unlock, at the TAC a point is worth now (the pot over the day's points, never above the cap).
 // `unlocking` is the wallet's points still to unlock; the ledger's total gives the day's points. Null where any piece is missing.

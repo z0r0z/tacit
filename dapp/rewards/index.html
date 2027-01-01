@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-StUrv23gYlEaKur2A254fYh7zvAYbpzizhujpP/s6dk='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-points-s2.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-z35a1kNG2KCiNDaAo+U/01bE2P2etzS7FHVUZ/hjOGs='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-points-s2.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit rewards</title>
 <meta name="description" content="Claim your TAC rewards and see what Tacit pays today: Starfish deposits, pool liquidity, proving, .wei names and the NFT shop.">
@@ -18,8 +18,9 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script>try{var d=document.documentElement,L=localStorage;var q=/[?&]q=./.test(location.search);if(q||L.getItem('tacit-trade-wallet'))d.dataset.lookup=q?'q':'';if(matchMedia('(min-width: 960px)').matches)d.dataset.side=L.getItem('tacit-sidebar')==='icon'?'icon':'expanded'}catch(e){}</script>
+<script>try{var d=document.documentElement,L=localStorage;var q=/[?&]q=./.test(location.search);if(q||L.getItem('tacit-trade-wallet'))d.dataset.lookup=q?'q':'';if(matchMedia('(min-width: 960px)').matches)d.dataset.side=L.getItem('tacit-sidebar')==='icon'?'icon':'expanded'}catch(e){}addEventListener('click',function(e){if(e.target.closest('[data-own],#wallet-chip'))document.documentElement.dataset.press=''})</script>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -29,18 +30,19 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://eth-mainnet.nodereal.io" crossorigin>
-<link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
+<!-- the day's pots, asked for before the script that shows them is here: the same addresses, asked the same way, in rewards/app.js and trade/lp-campaign.js -->
+<link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/sfbucket">
+<link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/lp">
+<link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/mine">
+<link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/leaderboard?day=today&amp;limit=1">
+<link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/starfish" fetchpriority="low">
 <!-- preload-roots: /rewards/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=e257e5b2">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/confidential-names.js?cb=5a3ba07b">
-<link rel="modulepreload" href="/tacit-address.js">
-<link rel="modulepreload" href="/rpc-body.js">
+<link rel="modulepreload" href="/rewards/app.js?cb=ccd31725">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/tac-airdrop.js">
+<link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
@@ -54,8 +56,8 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/trade/rewards-dot.js?cb=220b00bc">
-<link rel="modulepreload" href="/rewards/earn.js?cb=9f54ad80">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
+<link rel="modulepreload" href="/rewards/earn.js?cb=ef700683">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=c80fdf8a">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <!-- preload:end -->
 <style>
@@ -64,76 +66,72 @@
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
 
+/* (the ground, card, field, ink and hairlines are chrome.css's, for every page that wears the header) */
 :root {
-  --paper: #E8E0CC; --card: #F2EBD4; --field: #FAF6EA;
-  --ink: #1A1A1A; --mute: #625C4F;
-  --hair: rgba(26,26,26,.12); --hair-2: rgba(26,26,26,.28);
   --orange: #f7931a; --ok: #0a7234; --warn: #9a4a00; --err: #b8341d;
   --scrim: rgba(26,26,26,.36); --sheet-shadow: 0 40px 90px -40px rgba(0,0,0,.6);
   --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  --spring: cubic-bezier(.2, .8, .2, 1);
   --tap: 44px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #15130E; --card: #1F1C15; --field: #191711;
-    --ink: #EDE5CF; --mute: #A39B85;
-    --hair: rgba(237,229,207,.12); --hair-2: rgba(237,229,207,.28);
-    --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c;
-    --scrim: rgba(0,0,0,.6);
-    color-scheme: dark;
-  }
+  :root { --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c; --scrim: rgba(0,0,0,.6); color-scheme: dark; }
 }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body {
-  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: hidden;
+  font: 14px/1.55 var(--sans, var(--mono)); letter-spacing: -.01em; overflow-x: hidden;
   background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
   padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.num { font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; } .kv .num, .st .num { font-variant-numeric: normal; }       /* (the Grotesk's tabular figures set a comma as wide as a digit) */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: 16px; top: -64px; z-index: 100; padding: 10px 16px; background: var(--ink); color: var(--paper); border-radius: 8px; text-decoration: none; font-size: 13px; transition: top .15s; }
 .skip:focus { top: 12px; }
 .tk { width: 28px; height: 28px; display: block; flex: none; border-radius: 50%; }
-.shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; }
+.tk.sm { width: 18px; height: 18px; } .tk.xs { width: 14px; height: 14px; }
+.pairtk { display: inline-flex; flex: none; } .pairtk .tk + .tk { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+/* (the page fills the screen, so the footer sits at the bottom of an empty one) */
+.shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+#main { flex: 1; outline: none; }
 
 /* header */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
-.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
-/* one centred column: the title, the bar, what it finds */
+/* one centred column: the bar, what it finds, then what pays */
 .find, .earn { max-width: 640px; margin: 0 auto; }
-.find { padding: clamp(20px, 6vh, 64px) 0 0; text-align: center; }
-.find h1 { font: 400 clamp(42px, 7vw, 64px)/.95 var(--serif); letter-spacing: -.025em; margin: 0 0 52px; }
-.find h1 em { font-style: italic; }
+.find { padding-top: 54px; text-align: center; }
 #f { position: relative; }
-.bar { position: relative; z-index: 1; display: flex; align-items: center; background: var(--field); border: 1px solid var(--hair-2); border-radius: 16px; text-align: left; transition: border-color .15s; }
-.bar:focus-within { border-color: var(--ink); }
+.bar { position: relative; z-index: 1; display: flex; align-items: center; background: var(--field); border: 1px solid var(--hair-2); border-radius: 16px; text-align: left; transition: border-color .15s, box-shadow .15s; }
+.bar:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 10%, transparent); }
 .bar:has(input[aria-invalid="true"]) { border-color: var(--err); }
-.bar input { flex: 1; min-width: 0; font: 400 16px/1.4 var(--mono); color: var(--ink); background: none; border: 0; padding: 16px 16px; outline: none; }
+.bar input { flex: 1; min-width: 0; font: 400 16px/1.4 var(--mono); text-overflow: ellipsis; color: var(--ink); background: none; border: 0; padding: 16px; outline: none; }
 .bar input::placeholder { color: var(--mute); opacity: .8; }
-.bar button { flex: none; width: var(--tap); height: var(--tap); margin-right: 4px; display: grid; place-items: center; font: 20px/1 var(--mono); color: var(--ink); background: none; border: 0; cursor: pointer; }
+.bar button { flex: none; width: var(--tap); height: var(--tap); margin-right: 4px; display: grid; place-items: center; font: 20px/1 var(--mono); color: var(--ink); background: none; border: 0; border-radius: 12px; cursor: pointer; }
 .bar button:disabled { opacity: .35; cursor: default; }
-@media (pointer: coarse) { .bar input { font-size: 16px; } }
-
-.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0 0; min-height: 0; }
-.chips:empty { display: none; }
-#recent:not([data-ready]) { display: flex; min-height: var(--tap); } html[data-lookup="q"] #recent:not([data-ready]) { display: none; }       /* the row of chips has its place before the script says what goes in it */
-.chip { font: 400 13px/1 var(--mono); color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; padding: 9px 14px; min-height: 36px; cursor: pointer; transition: border-color .15s, background .15s; }
-.chip:hover { border-color: var(--ink); background: var(--field); }
+/* one row under the bar: the wallet and what was looked up before, or the names a word could be. It keeps its place until there is an answer, so nothing below moves as one types;
+   more than fits is a swipe away */
+.chips { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; min-height: var(--tap); margin: 14px 0 0; }
+#recent { flex-wrap: nowrap; justify-content: flex-start; min-height: calc(var(--tap) + 8px); margin: 10px 0 -4px; padding: 4px 0; overflow-x: auto; scrollbar-width: none; } #recent::-webkit-scrollbar { display: none; }
+#recent > * { flex: none; } #recent > :first-child { margin-left: auto; } #recent > :last-child { margin-right: auto; }
+#hints:empty, #hints:not(:empty) + #recent:empty, .find:has(#out:not(:empty)) #recent:empty, html[data-lookup] #recent:not([data-ready]) { display: none; }
+.chip { font: 400 13px/1 var(--mono); white-space: nowrap; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; padding: 9px 14px; min-height: 36px; cursor: pointer; transition: border-color .15s, background .15s; }
 .chip.x { color: var(--mute); border-color: transparent; padding: 9px 10px; }
-/* the ninja peeks over the bar: a thumbs up and a nod, then a wink, for something to claim; a thumbs down and a shake for nothing */
+.chip.own { min-height: var(--tap); padding: 0 22px; color: var(--paper); background: var(--ink); border-color: var(--ink); font-weight: 500; }
+@media (hover: hover) { .chip:hover { border-color: var(--ink); background: var(--field); } .chip.own:hover { background: var(--ink); opacity: .88; } }
+
+/* the ninja peeks over the bar: a thumbs up and a nod, then a wink, for something to claim; a thumbs down and a shake for nothing
+   (drawn from the mascot's own picture: 192px WebP, 8 KB, shown 64px wide) */
 .nin { position: absolute; right: 10px; bottom: calc(100% - 8px); width: 64px; height: 64px; z-index: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-/* the ninja drawn from the mascot's own picture (192px WebP, 8 KB: it is drawn 64px wide) */
-.nin .head { position: absolute; inset: 0; background: url('/rewards/ninja-graphite.webp') center bottom / contain no-repeat; transform: translateY(17px); transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.nin .head { position: absolute; inset: 0; background: url('/rewards/ninja-graphite.webp') center bottom / contain no-repeat; transform: translateY(17px); transform-origin: 50% 100%; transition: transform .35s var(--spring); }
 .nin.wink .head { background-image: url('/rewards/ninja-graphite-wink.webp'); }
 .nin:hover .head { transform: translateY(9px); }
 .nin[data-mood="think"] .head { transform: translateY(10px); animation: think 1s ease-in-out infinite; }
@@ -147,241 +145,155 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .emo.pop { animation: emo 2.8s cubic-bezier(.2, .9, .2, 1) both; }
 @keyframes emo { 0% { transform: scale(0) rotate(-24deg); opacity: 0; } 10% { transform: scale(1.4) rotate(8deg); opacity: 1; } 22% { transform: scale(1) rotate(0); } 78% { transform: translateY(-4px); opacity: 1; } 100% { transform: translateY(-16px); opacity: 0; } }
 @media (prefers-color-scheme: dark) { .nin .head { filter: drop-shadow(0 0 .7px rgba(237, 229, 207, .75)) drop-shadow(0 0 .7px rgba(237, 229, 207, .75)); } }
-.done { margin: 0 0 14px; padding: 14px 18px; background: var(--card); border: 1px solid var(--ok); border-radius: 14px; color: var(--ink); }
-.done b { color: var(--ok); font-weight: 500; }
-.done a { margin-left: 10px; }
-.note-claim { margin: 0 0 14px; text-align: center; }
-button.act { border: 0; font-family: var(--mono); font-size: 14px; cursor: pointer; }
-button.act:disabled { opacity: .6; cursor: default; transform: none; }
-/* what TAC is for: one quiet line under the bar */
-.uses { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 4px; margin: 18px 0 0; font-size: 13px; color: var(--mute); }
-.uses span { margin-right: 10px; }
-.uses a { padding: 9px 9px; color: inherit; text-decoration: none; transition: color .15s; }
-.uses a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.wmsg { margin: 12px 0 0; min-height: 0; color: var(--mute); text-align: center; }
-.wmsg:empty { display: none; }
-.wmsg.bad { color: var(--warn); }
-.wl { margin: -6px 0 16px; text-align: center; color: var(--mute); }
-.wl:empty { display: none; }
-.wl .ok { color: var(--ok); }
-.wl button { font: inherit; color: var(--ink); background: none; border: 0; padding: 4px 0; margin-left: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.bsheet .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 50px; margin-top: 14px; padding: 10px 16px; font: 500 14px var(--mono); text-decoration: none; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 12px; cursor: pointer; transition: box-shadow .15s; }
-@media (hover: hover) { .bsheet .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
-.bsheet .btn:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: not-allowed; }
-.bsheet .btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); }
-@media (hover: hover) { .bsheet .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
-/* putting TAC to work: the Precision farm (trade/farm.js) in one card that opens once there is TAC to farm */
-.tk.sm { width: 18px; height: 18px; } .tk.xs { width: 14px; height: 14px; } .tk.inl { display: inline-block; vertical-align: -3px; margin-right: 5px; }
-.pairtk { display: inline-flex; flex: none; } .pairtk .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 2px var(--card); }
-.fm-in { padding: 2px 20px 20px; text-align: left; } .fm-note { margin: 0 0 10px; font-size: 12.5px; color: var(--warn); text-align: left; } .fm-note:empty { display: none; }
-.farm-host .eyebrow, .farm-host #fm-h { display: none; }
-.farm-host .fm-prog { display: none; }   /* the private farms are the rows below; the module lists them too */
-.rows.ways li { grid-template-columns: 1fr; gap: 2px; } .ways a { color: var(--ink); } .rows.ways .m { text-align: left; }
-.farm-host .note { font-size: 12.5px; color: var(--mute); margin: 12px 0 0; text-align: left; } .farm-host .note a { color: var(--ink); }
-.farm-host .err { text-align: left; } .farm-host .ok { color: var(--ok); }
-.farm-host h3 { margin: 0 0 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.farm-host .seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, auto); border: 1px solid var(--hair-2); border-radius: 10px; overflow: hidden; }
-.farm-host .seg button { min-height: 34px; padding: 4px 13px; background: none; border: 0; cursor: pointer; color: var(--mute); font: 12.5px var(--mono); }
-.farm-host .seg button + button { border-left: 1px solid var(--hair-2); }
-.farm-host .seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
-.farm-host .seg.big { display: grid; grid-auto-columns: minmax(0, 1fr); margin-bottom: 14px; } .farm-host .seg.big button { min-height: 40px; font-size: 13px; }
-.farm-host .lbl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--mute); margin: 14px 0 6px; }
-.farm-host .amt { display: flex; align-items: center; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
-.farm-host .amt:focus-within { border-color: var(--ink); }
-.farm-host .amt input { flex: 1; min-width: 0; font: 400 32px/1.15 var(--serif); color: var(--ink); background: none; border: 0; padding: 10px 14px; outline: none; }
-.farm-host .amt .u { display: inline-flex; align-items: center; gap: 8px; padding: 0 14px 0 4px; color: var(--mute); white-space: nowrap; }
-.farm-host .kv { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: 12.5px; color: var(--mute); padding: 5px 0; }
-.farm-host .kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; } .farm-host .kv b.err { color: var(--err); }
-.farm-host .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 50px; margin-top: 14px; padding: 10px 16px; font: 500 14px var(--mono); text-decoration: none; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 12px; cursor: pointer; transition: box-shadow .15s; }
-@media (hover: hover) { .farm-host .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
-.farm-host .btn:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: not-allowed; }
-.farm-host .btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); }
-.bsheet .btn.ghost:disabled, .farm-host .btn.ghost:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); border-color: var(--hair); }   /* a quiet button that cannot be pressed looks it */
-@media (hover: hover) { .farm-host .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
-.farm-host .btn.sm { width: auto; min-height: 28px; padding: 2px 12px; font-size: 12px; margin: 0; border-radius: 8px; }
-.farm-host .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font: 12px var(--mono); }
-.farm-host .linkbtn:hover { color: var(--ink); }
-.farm-host .status { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; text-align: left; } .farm-host .status:empty { margin-top: 0; } .farm-host .status a { color: var(--ink); }
-.farm-host .fm-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0 0 12px; }
-.farm-host .fm-stats > div { display: grid; gap: 2px; } .farm-host .fm-stats .k { font-size: 11px; color: var(--mute); } .farm-host .fm-stats b { font-weight: 500; font-size: 17px; } .farm-host .fm-stats .s { font-size: 11.5px; color: var(--mute); }
-.farm-host .fm-pos, .farm-host .fm-add { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 14px; }
-.farm-host .fm-how { margin: 12px 0 0; }
-.farm-host .fm-rcpt { margin: 12px 0 0; padding: 10px 12px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; }
-.farm-host .fm-rcpt .note { margin: 6px 0 0; }
-.farm-host .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; cursor: pointer; }
-.farm-host .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
-.farm-host .ack input:not([type="checkbox"]) { width: 72px; height: auto; margin: 0; padding: 6px 8px; font: 500 16px var(--mono); color: var(--ink); background: transparent; border: 1px solid var(--err); border-radius: 8px; }
-.farm-host .fm-out { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .farm-host .fm-out .seg button { min-height: 30px; padding: 2px 10px; font-size: 12px; }
-.farm-host .kv.earned { align-items: center; } .farm-host .kv .rt { display: inline-flex; align-items: center; gap: 10px; }
-.farm-host .wd { margin: 6px 0 0; border-top: 1px solid var(--hair); padding-top: 6px; }
-.farm-host .wd > summary { cursor: pointer; list-style: none; font-size: 12.5px; color: var(--mute); display: flex; align-items: center; gap: 6px; padding: 6px 0; }
-.farm-host .wd > summary::-webkit-details-marker { display: none; }
-.farm-host .wd > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .farm-host .wd[open] > summary::before { transform: rotate(90deg); }
-/* the page fills the screen, so the footer sits at the bottom of an empty one */
-.shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-#main { flex: 1; outline: none; }
-.chip.own { min-height: var(--tap); padding: 0 22px; color: var(--paper); background: var(--ink); border-color: var(--ink); font-weight: 500; } .chip.own:hover { background: var(--ink); opacity: .88; }
-.st.pill { display: inline-block; padding: 1px 11px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 12.5px; margin-top: 10px; }
-@media (max-width: 560px) { .act { display: flex; justify-content: center; width: 100%; min-height: 50px; } .card { padding: 20px 18px 18px; } .fm-in { padding: 2px 16px 18px; } }
-/* claiming to another address, adding TAC to the wallet, where the detail lives */
-.to { margin: 6px 0 0; } .to .linkbtn, .done .linkbtn { background: none; border: 0; padding: 4px 0; cursor: pointer; color: var(--mute); font: 13px var(--mono); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } .to .linkbtn:hover, .done .linkbtn:hover { color: var(--ink); }
-.done .linkbtn { margin-left: 14px; }
-.toform { display: flex; gap: 8px; margin: 8px 0 0; } .toform[hidden] { display: none; }
-.toform input { flex: 1; min-width: 0; font: 400 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; padding: 0 12px; min-height: var(--tap); outline: none; } .toform input:focus { border-color: var(--ink); }
-.toform .act { margin: 0; white-space: nowrap; }
-.more { margin: 14px 0 0; font-size: 13px; } .more a { color: var(--mute); } .more a:hover { color: var(--ink); }
-/* the TAC token's address, where it is easy to find: the whole of it on a wide screen, copied or opened on Etherscan */
-.tok { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 10px; margin: 4px 0 0; font-size: 12.5px; color: var(--mute); }
-.tok .tk { width: 16px; height: 16px; } .tok code { font: inherit; color: var(--ink); } .tok .short { display: none; }
-.tok button, .tok a { font: inherit; color: var(--mute); background: none; border: 0; padding: 8px 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } .tok button:hover, .tok a:hover { color: var(--ink); }
-@media (max-width: 560px) { .tok { gap: 0 6px; } .tok .tk { display: none; } .tok .full { display: none; } .tok .short { display: inline; } }
-/* the folds under a result: points by day, the leaderboard */
-.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; color: var(--mute); padding: 8px 0 2px; }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .fold[open] > summary::before { transform: rotate(90deg); }
-.fold > summary:hover { color: var(--ink); }
-.fold-b { padding: 4px 0 8px; }
-.rows, .board { list-style: none; margin: 4px 0 0; padding: 0; }
-.rows li { display: grid; grid-template-columns: 1fr auto minmax(8ch, auto); gap: 14px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--hair); }
-.rows .m { color: var(--mute); text-align: right; font-size: 12.5px; }
-.board li { border-top: 1px solid var(--hair); } .board li.gap { text-align: center; color: var(--mute); padding: 2px 0; }
-.board button { display: grid; grid-template-columns: 4ch 1fr auto; gap: 14px; align-items: baseline; width: 100%; padding: 8px 0; font: inherit; color: var(--ink); text-align: left; background: none; border: 0; cursor: pointer; }
-.board button:hover .a { text-decoration: underline; text-underline-offset: 3px; } .board .k { color: var(--mute); }
-.board li.me { background: var(--field); } .board li.me button { padding-left: 8px; padding-right: 8px; }
 #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; }
-#out { margin-top: 28px; text-align: left; min-height: 1px; }
-.err { color: var(--err); margin: 0; text-align: center; }
-.who { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 0 0 20px; text-align: center; }
-.who b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; word-break: break-all; }
-.who > span { color: var(--mute); font-size: 13px; }
-.acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: -8px 0 18px; }
-.acts a, .acts button { font: 400 13px/1.4 var(--mono); color: var(--mute); background: none; border: 0; padding: 6px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.acts a:hover, .acts button:hover { color: var(--ink); }
-.card { background: var(--card); border: 1px solid var(--hair); border-radius: 16px; padding: 22px 24px 20px; margin: 0 0 14px; animation: rise .38s cubic-bezier(.2, .7, .2, 1) both; }
-#c-pts .card { animation-delay: .06s; }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-.card h2 { margin: 0 0 6px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.big { margin: 0; font: 400 clamp(38px, 7vw, 54px)/1 var(--serif); letter-spacing: -.02em; }
-.big small { font: 400 15px var(--mono); letter-spacing: 0; color: var(--mute); margin-left: 8px; }
-.st { margin: 8px 0 0; }
-.st.ok { color: var(--ok); }
-.st.warn { color: var(--warn); }
-.st.mute { color: var(--mute); }
-.kv { margin: 14px 0 0; display: grid; gap: 4px; }
-.kv div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-top: 1px solid var(--hair); }
-.kv dt { color: var(--mute); }
-.kv dd { margin: 0; text-align: right; }
-.act { display: inline-flex; align-items: center; min-height: var(--tap); margin-top: 12px; padding: 0 18px; font-weight: 500; color: var(--paper); background: var(--ink); border-radius: 12px; text-decoration: none; transition: transform .15s; }
-.act:hover { transform: translateY(-1px); }
-.both { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0; padding: 0 24px 18px; }
-.both .act { margin-top: 0; }
-.both .mute { font-size: 13px; color: var(--mute); }
+
+/* buttons: the page's own and the wallet sheets' (.btn), a claim's (.act), and the quiet ones that read as links */
+.btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 54px; margin-top: 16px; padding: 10px 16px; font: 500 14.5px/1.2 var(--mono); letter-spacing: .01em; text-decoration: none; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: box-shadow .15s, transform .2s var(--spring); }
+.btn:active:not(:disabled) { transform: scale(.985); }
+.btn:disabled { color: var(--mute); background: color-mix(in srgb, var(--ink) 4%, transparent); border-color: var(--hair); cursor: not-allowed; }
+.btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); } .btn.ghost:disabled { color: var(--mute); border-color: var(--hair); }
+.act { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 12px; padding: 0 20px; font: 500 14px/1.2 var(--mono); color: var(--paper); background: var(--ink); border: 0; border-radius: 14px; text-decoration: none; cursor: pointer; transition: box-shadow .15s, transform .2s var(--spring); }
+.act:active:not(:disabled) { transform: scale(.985); } .act:disabled { opacity: .6; cursor: default; }
+@media (hover: hover) { .act:hover:not(:disabled), .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
+.linkbtn, .acts a, .acts button, .wl button, .tok a, .tok button { padding: 6px 0; font: inherit; font-size: 13px; color: var(--mute); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; transition: color .15s; }
+@media (hover: hover) { .linkbtn:hover, .acts a:hover, .acts button:hover, .wl button:hover, .tok a:hover, .tok button:hover { color: var(--ink); } }
+
+/* words under things */
+.note { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); } .note a { color: var(--ink); } .note.err { color: var(--err); }
+.err { color: var(--err); } #out > .err { margin: 0; text-align: center; text-wrap: balance; }
+.st { margin: 8px 0 0; text-wrap: pretty; } .st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.mute { color: var(--mute); } .st b { font-weight: 500; }
+.more { margin: 14px 0 0; font-size: 13px; } .more a { color: var(--mute); } @media (hover: hover) { .more a:hover { color: var(--ink); } }
+.wmsg { margin: 12px 0 0; color: var(--mute); text-align: center; } .wmsg:empty { display: none; } .wmsg.bad { color: var(--warn); }
+.sd { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--mute); vertical-align: 1px; } .sd.on { background: var(--ok); }
 .sk { display: inline-block; height: 1em; width: 10ch; background: var(--hair); vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
-/* what pays TAC: the farms first, then the other ways to earn, one row each; a row with a body opens in place, the rest lead to their page */
-.earn { margin-top: 40px; text-align: left; }
-.sec { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 0 0 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.sec span { font-weight: 400; letter-spacing: 0; text-transform: none; } .sec > span { white-space: nowrap; }
-.lst { margin: 0 0 30px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; }
-/* a row's hover keeps to the list's corners (the list is not clipped: an open farm's form may reach past it) */
-.lst > .ern:first-child > summary, .lst > a.ern:first-child, .lst > span.ern:first-child { border-radius: 15px 15px 0 0; }
-.lst > .ern:last-child:not([open]) > summary, .lst > a.ern:last-child, .lst > span.ern:last-child { border-radius: 0 0 15px 15px; }
-.lst > .ern:only-child:not([open]) > summary, .lst > a.ern:only-child, .lst > span.ern:only-child { border-radius: 15px; }
+
+/* what the bar finds: who it is, then one panel with what is theirs to claim (the airdrop, the points, the farm) and the total on top */
+#out { text-align: left; } #out:not(:empty), html[data-lookup] #out { margin-top: 26px; }
+/* the place of an answer that is on its way, so the lists below do not move when it arrives (the script in the head) */
+html[data-lookup] #out { min-height: 410px; }
+html[data-lookup] #out:empty::before { content: ''; display: block; height: 410px; background: var(--card); border: 1px solid var(--hair); border-radius: 20px; animation: pulse 1.2s ease-in-out infinite; }
+.who { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 0 0 14px; text-align: center; }
+.who b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; word-break: break-all; }
+.who > span { font: 400 13px/1.4 var(--mono); color: var(--mute); }
+.acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; margin: -6px 0 14px; }
+.wl { margin: -6px 0 16px; text-align: center; color: var(--mute); } .wl:empty { display: none; } .wl .ok { color: var(--ok); } .wl button { margin-left: 12px; color: var(--ink); }
+.note-claim { margin: 0 0 14px; text-align: center; }
+.done { margin: 0 0 14px; padding: 14px 18px; background: var(--card); border: 1px solid var(--ok); border-radius: 16px; } .done b { color: var(--ok); font-weight: 500; } .done a { margin-left: 10px; } .done .linkbtn { margin-left: 14px; }
+.card { margin: 0 0 14px; background: var(--card); border: 1px solid var(--hair); border-radius: 20px; animation: rise .38s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.sec, .yh h2, .rw h3, .xh { font: 500 11px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.yh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; padding: 12px 24px 11px; }
+.yh h2 { margin: 0; }
+.yh .tot { margin: 0; min-height: 30px; color: var(--mute); } .yh .tot b { margin-right: 6px; font: 400 28px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
+.both { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0; padding: 0 24px 18px; } .both .act { margin-top: 0; } .both .mute { font-size: 13px; color: var(--mute); }
+.rw { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 18px; align-items: start; padding: 16px 24px 18px; border-top: 1px solid var(--hair); }
+.rw h3 { grid-column: 1; margin: 0 0 2px; }
+.rw h3 .tag { display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 10px; letter-spacing: .06em; vertical-align: 1px; } .rw h3 .tag.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.rw .fig { grid-column: 2; grid-row: 1 / span 2; justify-self: end; align-self: start; margin: 0; text-align: right; font: 400 clamp(30px, 5.4vw, 38px)/1 var(--serif); letter-spacing: -.01em; } .rw .fig small { margin-left: 6px; font: 400 13px var(--sans, var(--mono)); letter-spacing: 0; color: var(--mute); }
+.rw .st { grid-column: 1; margin: 0; } .rw.none .st, .rw.past .st, .rw .x, .rw .toform, .rw .fold { grid-column: 1 / -1; }
+.rw .act { grid-column: 2; grid-row: 3 / span 2; justify-self: end; align-self: start; margin-top: 6px; }
+.rw .to { grid-column: 1; grid-row: 3 / span 2; align-self: center; margin: 6px 0 0; }
+.rw .kv { margin-top: 10px; } .rw .xh { margin: 14px 0 0; } .rw .xh + .kv { margin-top: 4px; }
+.rw.none { padding-block: 14px; } .rw.next .act { grid-row: 1 / span 2; align-self: center; margin: 0; } .rw.seen .fig { opacity: .78; }       /* (a row drawn from the last look is a shade lighter until the fresh reading takes its place) */
+#c-pts2 .rw.ld { min-height: 150px; } #c-pts .rw.ld { min-height: 120px; }
+.toform { display: flex; gap: 8px; margin: 8px 0 0; } .toform[hidden] { display: none; }
+.toform input { flex: 1; min-width: 0; font: 400 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; padding: 0 12px; min-height: var(--tap); outline: none; } .toform input:focus { border-color: var(--ink); } .toform .act { margin: 0; white-space: nowrap; }
+@media (pointer: coarse) { .toform input { font-size: 16px; } }       /* (under 16px iOS zooms the page in when the field is focused, and leaves it zoomed) */
+@media (min-width: 561px) { .rw .act { min-width: 212px; } }
+.kv { margin: 14px 0 0; display: grid; }
+.kv div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--hair); }
+.kv dt { flex: none; max-width: 60%; color: var(--mute); } .kv dt .pairtk { vertical-align: middle; margin-right: 8px; } .kv dt .pairtk .tk { width: 20px; height: 20px; }
+.kv dd { margin: 0; text-align: right; text-wrap: balance; }
+/* the folds under a result, and the boards: points by day, the leaderboards */
+.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; color: var(--mute); padding: 8px 0 2px; } .fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .fold[open] > summary::before { transform: rotate(90deg); } @media (hover: hover) { .fold > summary:hover { color: var(--ink); } }
+.fold-b { padding: 4px 0 8px; }
+.rows, .board { list-style: none; margin: 4px 0 0; padding: 0; } .rows b, .board b { font-weight: 500; }
+.rows li { display: grid; grid-template-columns: 1fr auto minmax(8ch, auto); gap: 14px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--hair); } .rows .m { color: var(--mute); text-align: right; font-size: 12.5px; }
+.board li { border-top: 1px solid var(--hair); } .board li.gap { text-align: center; color: var(--mute); padding: 2px 0; }
+.board button { display: grid; grid-template-columns: 4ch 1fr auto; gap: 14px; align-items: baseline; width: 100%; padding: 8px 0; font: 400 13px/1.5 var(--mono); color: var(--ink); text-align: left; background: none; border: 0; cursor: pointer; } .board .k { color: var(--mute); }
+@media (hover: hover) { .board button:hover .a { text-decoration: underline; text-underline-offset: 3px; } }
+.board li.me { margin: 0 -10px; padding: 0 10px; background: var(--field); border-radius: 8px; }
+
+/* What pays TAC: a row each, in the same columns all the way down: what it is, what it pays, the way in, and a mark that turns where the row opens in place. */
+.earn { margin-top: 44px; text-align: left; }
+.sec { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 0 0 10px; }
+.sec > span { font: 400 13px/1.4 var(--sans, var(--mono)); letter-spacing: 0; text-transform: none; }
+.sec b { display: inline-block; min-width: 130px; margin-left: 12px; font-weight: 500; color: var(--ink); text-align: right; }       /* (its place is kept, so the day beside it does not move when the day's TAC is read) */
+#pts-s { display: inline-block; min-width: 150px; }       /* (the day is written in by the script) */
+#earn { outline: none; scroll-margin-top: 16px; }
+/* the season's days, as a line under the list's heading */
+.sbar { height: 3px; margin: -2px 0 12px; border-radius: 2px; background: var(--hair); overflow: hidden; }
+.sbar i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--ok); transition: width .7s cubic-bezier(.2, .7, .2, 1); }
+.lst { margin: 0 0 30px; background: var(--card); border: 1px solid var(--hair); border-radius: 20px; }
+.ern { display: block; color: var(--ink); text-decoration: none; } .ern[hidden] { display: none; }
 .lst > .ern + .ern { border-top: 1px solid var(--hair); }
-.ern { display: block; color: var(--ink); text-decoration: none; }
-.ern > summary, a.ern, span.ern { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 12px 20px; cursor: pointer; list-style: none; transition: background-color .15s; }
+.ern > summary, a.ern, span.ern { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto 96px 8px; align-items: center; column-gap: 14px; min-height: 78px; padding: 12px 22px 12px 20px; cursor: pointer; list-style: none; transition: background-color .15s; }
 .ern > summary::-webkit-details-marker { display: none; }
 span.ern { cursor: default; }
-.ern[hidden] { display: none; }
-.ern > summary > :first-child, a.ern > :first-child, span.ern > :first-child { flex: none; width: 50px; }
-.ern .rt { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.3; }
+/* (a row's hover keeps to the list's corners: the list is not clipped, since an open farm's form may reach past it) */
+.lst > .ern:first-child > summary, .lst > a.ern:first-child { border-radius: 19px 19px 0 0; }
+.lst > .ern:last-child:not([open]) > summary, .lst > a.ern:last-child { border-radius: 0 0 19px 19px; }
+.ern > summary > *, a.ern > * { grid-row: 1; }
+.ern .rt { grid-column: 2; display: grid; gap: 2px; min-width: 0; }
 .ern .rt b { font: 400 22px/1.15 var(--serif); letter-spacing: -.01em; }
-.ern .rt small { font-size: 12px; color: var(--mute); }
+.ern .rt small { font-size: 13px; line-height: 1.4; color: var(--mute); text-wrap: pretty; } .ern .rt small span + span:not(:empty)::before { content: ' · '; }
 .ern .tag { display: inline-block; margin-left: 9px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: 999px; font: 500 10.5px/1.3 var(--mono); letter-spacing: .04em; color: var(--ok); vertical-align: 4px; }
-.ern.hi > .ico { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
-.ern .rt small span + span:not(:empty)::before { content: ' · '; }
-.kv dt .pairtk { vertical-align: middle; margin-right: 8px; } .kv dt .pairtk .tk { width: 20px; height: 20px; }
-.sd { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--mute); vertical-align: 1px; } .sd.on { background: var(--ok); }
-.ern .ra { flex: none; display: grid; justify-items: end; text-align: right; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.ern .ra b { font: 500 17px/1.25 var(--mono); min-width: 5ch; }
-.ern .ra b.apr:not(:empty) { color: var(--ok); }
-.ern .ra small { font-size: 11px; color: var(--mute); }
-.ern .ra b:empty + small { display: none; }
-.ern .go { flex: none; padding: 9px 16px; border: 1px solid var(--hair-2); border-radius: 999px; font: 500 13px/1 var(--mono); color: var(--paper); background: var(--ink); border-color: var(--ink); transition: background-color .15s, color .15s, border-color .15s; }
+/* (a figure's place is there from the start, with a dash in it until it is read) */
+.ern .ra { grid-column: 3; display: grid; justify-items: end; gap: 2px; min-width: 88px; text-align: right; white-space: nowrap; }
+.ern .ra b { font: 400 25px/1.1 var(--serif); letter-spacing: 0; } .ern .ra b.apr:not(:empty) { color: var(--ok); } .ern .ra b:empty::before { content: '–'; color: color-mix(in srgb, var(--mute) 60%, transparent); }
+.ern .ra small { font-size: 12px; line-height: 1.4; color: var(--mute); }
+.ern .go { grid-column: 4; padding: 11px 0; border: 1px solid var(--ink); border-radius: 999px; font: 500 13px/1 var(--mono); text-align: center; text-decoration: none; color: var(--paper); background: var(--ink); transition: border-color .15s, opacity .15s; }
+.ern[open] > summary .go { visibility: hidden; }       /* (an open row has its own way in, in the part that opened) */
 .ern .go.o { color: var(--ink); background: transparent; border-color: var(--hair-2); }
-.ern .cv, a.ern::after { content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px 0 -4px; border-right: 1.5px solid var(--mute); border-bottom: 1.5px solid var(--mute); transform: rotate(-45deg); transition: transform .15s; }
-.ern[open] > summary .cv { transform: rotate(45deg); }
-a.ern::after { display: none; }
-.ern.wait .ra, .ern.wait .go { opacity: .4; }
-.ern .sk { width: 9ch; }
-.ico { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); }
-.ico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ern > summary > .ico, a.ern > .ico, span.ern > .ico { width: 28px; margin-right: 22px; }
-.ern .pairtk .tk { width: 28px; height: 28px; }
-.ern > .fm-in { border-top: 1px solid var(--hair); padding-top: 16px; }
-@media (hover: hover) { .ern > summary:hover, a.ern:hover { background: var(--field); } a.ern:hover .go.o, .ern > summary:hover .go.o { border-color: var(--ink); } .ern > summary:hover .go:not(.o) { opacity: .88; } }
+.ern .cv, a.ern::after { content: ''; grid-column: 5; grid-row: 1; width: 8px; height: 8px; border-right: 1.5px solid var(--mute); border-bottom: 1.5px solid var(--mute); transform: rotate(-45deg); transition: transform .15s; }
+.ern[open] > summary .cv { transform: translateY(-2px) rotate(45deg); }
+.ico { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); } .ico svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ern.hi > .ico { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
+.ern .pairtk .tk { width: 27px; height: 27px; }
+.ern > .fm-in { padding: 16px 22px 20px 20px; border-top: 1px solid var(--hair); text-align: left; }
+.fm-in > :first-child, .fm-in > :first-child > :first-child { margin-top: 0; } .fm-in > .board > :first-child { border-top: 0; } .fm-in .act + .st { margin-top: 18px; }
+.ern .fm-note { margin: 0 0 10px; color: var(--warn); } .fm-note:empty { display: none; }
+@media (hover: hover) { .ern > summary:hover, a.ern:hover { background: var(--field); } a.ern:hover .go.o, .ern > summary:hover .go.o { border-color: var(--ink); } .ern > summary:hover .go:not(.o), a.ern:hover .go:not(.o) { opacity: .88; } }
 .ern > summary:focus-visible, a.ern:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-@media (max-width: 560px) {
-  .ern > summary, a.ern, span.ern { gap: 10px; padding: 12px 16px; }
-  .ern .go { display: none; }
-  a.ern::after { display: block; }
-  .ern > summary > :first-child, a.ern > :first-child, span.ern > :first-child { width: 44px; }
-  .ern .pairtk .tk { width: 24px; height: 24px; }
-  .ern > summary > .ico, a.ern > .ico, span.ern > .ico { width: 28px; margin-right: 16px; }
-  .ern .rt b { font-size: 20px; }
-  .ern.hi .ra small { max-width: 11ch; }
-}
-.ern .fm-in .fold { margin-top: 8px; }
-.ern .ways-t { margin: 0 0 4px; }
+/* (what has ended is smaller: nothing to gain there, only what is left to take out) */
+.lst.old > .ern > summary, .lst.old > span.ern { min-height: 60px; padding-block: 9px; }
+.lst.old .rt { grid-column: 2 / 5; } .lst.old .rt b { font-size: 18px; } .lst.old .ico { width: 26px; height: 26px; margin-left: 2px; } .lst.old .ico svg { width: 14px; height: 14px; }
 
-/* what the account has to claim: the airdrop, the points, the farm; one panel with the total on top */
-.yours { padding: 0; margin: 0 0 14px; }
-.yh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 18px 24px 14px; }
-.yh h2 { margin: 0; }
-.yh .tot { margin: 0; min-height: 30px; color: var(--mute); }
-.yh .tot b { font: 400 28px/1 var(--serif); letter-spacing: -.02em; color: var(--ink); margin-right: 6px; }
-.rw { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 18px; align-items: start; padding: 16px 24px 18px; border-top: 1px solid var(--hair); }
-.rw h3 { grid-column: 1; margin: 0; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.rw .fig { grid-column: 2; grid-row: 1 / span 2; justify-self: end; align-self: start; margin: 0; text-align: right; font: 400 clamp(30px, 5.4vw, 38px)/1 var(--serif); letter-spacing: -.02em; }
-.rw .fig small { font: 400 13px var(--mono); letter-spacing: 0; color: var(--mute); margin-left: 6px; }
-.rw .st { grid-column: 1; margin: 0; text-wrap: pretty; }
-.rw .st.pill { justify-self: start; margin-top: 4px; }
-.rw .act { grid-column: 2; grid-row: 3 / span 2; justify-self: end; align-self: start; margin-top: 6px; }
-.rw .x, .rw .toform, .rw .fold { grid-column: 1 / -1; }
-.rw .to { grid-column: 1; grid-row: 3 / span 2; align-self: center; margin: 6px 0 0; }
-@media (min-width: 561px) { .rw .act { min-width: 212px; justify-content: center; } }
-.rw .kv { margin-top: 10px; }
-.rw.none { padding: 14px 24px; }
-.rw.next .act { grid-row: 1 / span 2; align-self: center; margin: 0; }
-.rw.none .st { grid-column: 1 / -1; margin-top: 2px; }
-@media (max-width: 560px) { .yh { display: block; padding: 16px 18px 10px; } .yh .tot { margin-top: 2px; } .rw { padding: 14px 18px 16px; grid-template-columns: minmax(0, 1fr); } .rw .fig { grid-column: 1; grid-row: auto; justify-self: start; text-align: left; margin: 2px 0 4px; } .rw .act { grid-column: 1; grid-row: auto; justify-self: stretch; } .rw .to { grid-row: auto; } .rw.next .act { grid-row: auto; margin-top: 8px; } .rw.none { padding: 12px 18px; } }
+/* what TAC is for, and the token's own address, where it is easy to find */
+.uses { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 4px; margin: 0; color: var(--mute); }
+.uses span { margin-right: 8px; } .uses a { padding: 9px; color: inherit; text-decoration: none; transition: color .15s; }
+@media (hover: hover) { .uses a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
+.tok { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 10px; margin: 2px 0 0; font-size: 13px; color: var(--mute); }
+.tok .tk { width: 16px; height: 16px; } .tok code { font: 400 12.5px/1.5 var(--mono); color: var(--ink); } .tok .short { display: none; } .tok button, .tok a { padding: 8px 4px; }
+
+@media (max-width: 560px) {
+  .act { width: 100%; }
+  .yh { padding: 10px 18px 9px; } .both { padding: 0 18px 16px; }
+  .rw { grid-template-columns: minmax(0, 1fr); padding: 14px 18px 16px; } .rw.none { padding-block: 12px; }
+  .rw .fig { grid-column: 1; grid-row: auto; justify-self: start; text-align: left; margin: 2px 0 4px; } .rw .act { grid-column: 1; grid-row: auto; justify-self: stretch; } .rw .to { grid-row: auto; } .rw.next .act { grid-row: auto; margin-top: 8px; }
+  .toform { flex-wrap: wrap; }
+  .ern > summary, a.ern, span.ern { grid-template-columns: 44px minmax(0, 1fr) auto 8px; column-gap: 10px; min-height: 84px; padding: 11px 18px 11px 14px; }
+  .ern .go { display: none; } .ern .cv, a.ern::after { grid-column: 4; } .lst.old .rt { grid-column: 2 / 4; }
+  .ern .rt b { font-size: 21px; } .ern .ra { min-width: 70px; } .ern .ra b { font-size: 23px; } .ern.hi .ra small { max-width: 11ch; white-space: normal; text-wrap: balance; }
+  .ern .pairtk .tk { width: 25px; height: 25px; } .ern > .fm-in { padding: 14px 16px 18px; }
+  .tok { gap: 0 6px; } .tok .tk, .tok .full { display: none; } .tok .short { display: inline; }
+}
+/* (the season's day and its TAC a day, which the script writes, go under the heading on a phone: both lines have their place from the start, so the list under them does not drop) */
+@media (max-width: 460px) { .sec b { min-width: 0; margin-left: 8px; text-align: left; } #earn { min-height: 37px; } }
+@media (max-width: 340px) {
+  .sec > span { font-size: 12px; }
+  .ern > summary, a.ern, span.ern { grid-template-columns: 34px minmax(0, 1fr) auto 8px; column-gap: 8px; padding-inline: 12px; }
+  .ern .pairtk .tk { width: 20px; height: 20px; } .ico { width: 28px; height: 28px; }
+}
 /* the side menu's place, kept from the first paint on a wide screen: chrome.js mounts the menu a moment later, and the whole page jumped right when it did.
    (the script in the head says which width; once the menu is there its own sheet takes over, and app.js lets go if it never comes) */
 @media (min-width: 960px) {
   :root[data-side]:not([data-sidebar]) { padding-left: 220px; } :root[data-side="icon"]:not([data-sidebar]) { padding-left: 64px; }
   :root[data-side]:not([data-sidebar]) header.top .brand, :root[data-side]:not([data-sidebar]) header.top .sn { visibility: hidden; }
 }
-/* the place of an answer that is on its way, so the lists below do not move when it arrives (the script in the head) */
-html[data-lookup] #out { min-height: 410px; }
-html[data-lookup] #out:empty::before { content: ''; display: block; height: 410px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; animation: pulse 1.2s ease-in-out infinite; }
-#c-pts2 .rw.ld { min-height: 150px; } #c-pts .rw.ld { min-height: 120px; }
-/* a row's title carries its state beside it; a row drawn from the last look is a shade lighter until the fresh reading takes its place */
-.rw h3 .tag { display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 10.5px; letter-spacing: .06em; vertical-align: 1px; }
-.rw h3 .tag.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
-.xh { margin: 14px 0 0; font: 500 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.rw .xh + .kv { margin-top: 4px; } .rw .kv dd { text-wrap: balance; }
-.rw.past .st { grid-column: 1 / -1; }
-.rw.seen .fig { opacity: .78; }
-/* the season's days, as a line under the list's heading */
-.sec span b { margin-left: 10px; font-weight: 500; color: var(--ink); } .sec span b:empty { display: none; }
-/* on a phone the season's day and its TAC a day, which the script writes, go under the heading: the heading holds both lines from the start, so the list under it does not drop */
-@media (max-width: 430px) { #earn { min-height: 36px; } }
-.sbar { height: 3px; margin: -2px 0 12px; border-radius: 2px; background: var(--hair); overflow: hidden; }
-.sbar i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--ok); transition: width .7s cubic-bezier(.2, .7, .2, 1); }
-#earn { outline: none; scroll-margin-top: 16px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-/* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
-@media (pointer: coarse) { .toform input { font-size: 16px; } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -573,7 +485,6 @@ html[data-sec] #sec-head[data-also] { display: block; }
 html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
 html[data-sec="tac/vote"] .hero { padding: 0; }
 html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }
-html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p {
   position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
   width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
@@ -666,16 +577,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="tk-cusd" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><path d="M16.5 7 L15.5 25" stroke="#16a34a" stroke-width="2.7" stroke-linecap="round"/><path d="M18.9 13 C 18.9 10.3 13.1 10.3 13.1 13.2 C 13.1 15.5 18.9 16.4 18.9 19.4 C 18.9 22.3 13.1 22.3 13.1 19.6" fill="none" stroke="#16a34a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="tk-tacd" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M16.5 7 L15.5 25" stroke="#f7931a" stroke-width="2.7" stroke-linecap="round"/><path d="M18.9 13 C 18.9 10.3 13.1 10.3 13.1 13.2 C 13.1 15.5 18.9 16.4 18.9 19.4 C 18.9 22.3 13.1 22.3 13.1 19.6" fill="none" stroke="#f7931a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="tk-tace" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#f7931a" stroke-width="2.2" stroke-linecap="round"/></symbol>
-    <symbol id="tk-usdc" viewBox="0 0 32 32"><g fill="none"><circle fill="#2775CA" cx="16" cy="16" r="16"/><g fill="#FFF"><path d="M20.022 18.124c0-2.124-1.28-2.852-3.84-3.156-1.828-.243-2.193-.728-2.193-1.578 0-.85.61-1.396 1.828-1.396 1.097 0 1.707.364 2.011 1.275a.458.458 0 00.427.303h.975a.416.416 0 00.427-.425v-.06a3.04 3.04 0 00-2.743-2.489V9.142c0-.243-.183-.425-.487-.486h-.915c-.243 0-.426.182-.487.486v1.396c-1.829.242-2.986 1.456-2.986 2.974 0 2.002 1.218 2.791 3.778 3.095 1.707.303 2.255.668 2.255 1.639 0 .97-.853 1.638-2.011 1.638-1.585 0-2.133-.667-2.316-1.578-.06-.242-.244-.364-.427-.364h-1.036a.416.416 0 00-.426.425v.06c.243 1.518 1.219 2.61 3.23 2.914v1.457c0 .242.183.425.487.485h.915c.243 0 .426-.182.487-.485V21.34c1.829-.303 3.047-1.578 3.047-3.217z"/><path d="M12.892 24.497c-4.754-1.7-7.192-6.98-5.424-11.653.914-2.55 2.925-4.491 5.424-5.402.244-.121.365-.303.365-.607v-.85c0-.242-.121-.424-.365-.485-.061 0-.183 0-.244.06a10.895 10.895 0 00-7.13 13.717c1.096 3.4 3.717 6.01 7.13 7.102.244.121.488 0 .548-.243.061-.06.061-.122.061-.243v-.85c0-.182-.182-.424-.365-.546zm6.46-18.936c-.244-.122-.488 0-.548.242-.061.061-.061.122-.061.243v.85c0 .243.182.485.365.607 4.754 1.7 7.192 6.98 5.424 11.653-.914 2.55-2.925 4.491-5.424 5.402-.244.121-.365.303-.365.607v.85c0 .242.121.424.365.485.061 0 .183 0 .244-.06a10.895 10.895 0 007.13-13.717c-1.096-3.46-3.778-6.07-7.13-7.162z"/></g></g></symbol>
-    <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
-    <symbol id="c-base" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><circle cx="16" cy="16" r="6.6" fill="#3c78ff"/></symbol>
-    <symbol id="c-rh" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M21.6 8.6C15.2 8.9 11 13 10.3 22.2L12.6 20.4C13.4 17.6 15.4 15.2 18.4 13.6C16.4 15.4 15 17.4 14.4 19.8C18.6 19.2 21.2 15.6 21.6 8.6Z" fill="#c8f23a"/></symbol>
   </defs>
 </svg>
 <div class="shell">
 
   <header class="top">
-    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>rewards</i></a>
+    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
@@ -711,7 +618,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </details>
         </nav>
       <!-- chrome:nav:end -->
-      <button class="chip" id="wallet-chip" type="button" aria-label="Connect a wallet"><span class="dot" id="wallet-dot"></span><span id="wallet-label">Connect</span></button>
+      <button class="chip" id="wallet-chip" type="button" aria-label="Sign in"><span class="dot" id="wallet-dot"></span><span id="wallet-label">Sign in</span></button>
     </div>
   </header>
 
@@ -719,46 +626,43 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <!-- chrome:sec:begin -->
     <div class="sh" id="sec-head" data-of="rewards"><h1 tabindex="-1">Rewards</h1><p>What is yours to claim, and what pays TAC today.</p></div>
     <!-- chrome:sec:end -->
-    <section class="find" aria-labelledby="find-h">
-      <h1 id="find-h">tacit <em>rewards</em></h1>
+    <section class="find" aria-label="Look up an account">
       <form id="f" role="search" novalidate>
         <div class="nin" id="ninja" data-mood="idle" aria-hidden="true"><span class="emo" id="emo"></span><span class="head"></span></div>
         <label class="sr" for="q">An address, or a name ending in .eth, .wei or .gwei</label>
-        <div class="bar"><input id="q" name="q" type="text" placeholder="0x address, name.eth, name.wei or name.gwei" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search"><button type="submit" id="go" aria-label="Look up">→</button></div>
+        <div class="bar"><input id="q" name="q" type="text" placeholder="0x address, .eth or .wei" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search"><button type="submit" id="go" aria-label="Look up">→</button></div>
       </form>
       <div class="chips" id="hints" aria-label="Complete the name"></div>
-      <div class="chips" id="recent" aria-label="Recent lookups"></div>
+      <div class="chips" id="recent" aria-label="Your wallet, and recent lookups"><button type="button" class="chip own" data-own>Connect wallet</button></div>
       <p class="wmsg" id="wmsg" role="status" aria-live="polite"></p>
       <div id="out"></div>
     </section>
 
     <section class="earn" aria-labelledby="earn">
-      <h2 class="sec" id="earn" tabindex="-1">Earn TAC <span><span id="pts-s">Season 2</span><b id="pts-f"></b></span></h2>
+      <h2 class="sec" id="earn" tabindex="-1">Earn TAC <span><span id="pts-s"><i class="sd on"></i>Season 2</span><b id="pts-f"></b></span></h2>
       <div class="sbar" aria-hidden="true"><i id="pts-bar"></i></div>
       <div class="lst" id="farms">
         <details class="ern" id="sf-row">
-          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span><span class="rt"><b>Starfish</b><small id="sf-d">Private deposits earn points that pay TAC</small></span><span class="ra"><b id="sf-f"></b><small>TAC a day</small></span><span class="cv" aria-hidden="true"></span></summary>
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span><span class="rt"><b>Starfish</b><small id="sf-d">Private deposits earn points that pay TAC</small></span><span class="ra"><b id="sf-f"></b><small>TAC a day</small></span><a class="go" href="/starfish/">Deposit</a><span class="cv" aria-hidden="true"></span></summary>
           <div class="fm-in" id="sf-b"></div>
         </details>
         <details class="ern fm" id="farm">
-          <summary><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="rt"><b>TAC / ETH pool</b><small><span id="farm-d">Hold the pool’s shares</span><span id="farm-s"></span></small></span><span class="ra"><b class="apr" id="farm-apr"></b><small>a year, in TAC</small></span><span class="go">Add</span><span class="cv" aria-hidden="true"></span></summary>
+          <summary><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="rt"><b>TAC / ETH pool</b><small><span id="farm-d">TAC every day · nothing to stake</span><span id="farm-s"></span></small></span><span class="ra"><b class="apr" id="farm-apr"></b><small>a year, in TAC</small></span><span class="go">Add</span><span class="cv" aria-hidden="true"></span></summary>
           <div class="fm-in"><p class="note fm-note" id="farm-note" role="status"></p><div class="farm-host" id="farm-host"></div><p class="more fm-alt"><a href="/farm/">The pool’s own page →</a></p></div>
         </details>
-        <a class="ern hi" id="nft-row" href="/shop/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 9l3 11 3-11"/></svg></span><span class="rt"><b>NFT shop<span class="tag">New</span></b><small id="nft-d">Buy with TAC for TAC back, or list a card to earn daily · Bad Habits earn most</small></span><span class="ra"><b>20%</b><small>back, up to 10 TAC</small></span><span class="go">Shop</span></a>
-        <a class="ern" id="mine-row" href="/prove/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span><span class="rt"><b>Proof mining</b><small>Prove Bitcoin blocks and mine salts with your own machine</small></span><span class="ra"><b id="mine-f"></b><small>TAC a day</small></span><span class="go o">Prove</span></a>
-        <a class="ern" id="wei-row" href="https://wei.domains/" target="_blank" rel="noopener noreferrer"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M4 12h16M4 16.5h9"/><circle cx="18" cy="16.5" r="1.4"/></svg></span><span class="rt"><b>.wei names</b><small id="wei-d">Register a name that points at your Tacit address</small></span><span class="ra"><b id="wei-f"></b><small>TAC a day</small></span><span class="go o">Register</span></a>
+        <a class="ern hi" id="nft-row" href="/shop/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 9l3 11 3-11"/></svg></span><span class="rt"><b>NFT shop<span class="tag">New</span></b><small>Buy with TAC, or list a card and earn daily. Bad&nbsp;Habits earn most.</small></span><span class="ra"><b>20%</b><small>back, up to 10 TAC</small></span><span class="go">Shop</span></a>
+        <a class="ern" id="mine-row" href="/prove/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span><span class="rt"><b>Proof mining</b><small>Prove Bitcoin blocks or mine salts on your machine</small></span><span class="ra"><b id="mine-f"></b><small>TAC a day</small></span><span class="go o">Prove</span></a>
+        <a class="ern" id="wei-row" href="https://wei.domains/" target="_blank" rel="noopener noreferrer"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M4 12h16M4 16.5h9"/><circle cx="18" cy="16.5" r="1.4"/></svg></span><span class="rt"><b>.wei names</b><small>A name that points at your Tacit address</small></span><span class="ra"><b id="wei-f"></b><small>TAC a day</small></span><span class="go o">Register</span></a>
         <a class="ern" id="tk-row" href="/tasks/" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><span class="rt"><b>Tasks</b><small>Small jobs paid in TAC</small></span><span class="ra"><b id="tk-f"></b><small>TAC left</small></span><span class="go o">Open</span></a>
-        <a class="ern" id="tb-row" href="/#/chains/bridge" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h3.7a2 2 0 0 1 0 4H9.5h4.2a2 2 0 0 1 0 4H9.5M10 8v8M11.5 6.5V8m0 8v1.5"/></svg></span><span class="rt"><b>tETH on Bitcoin</b><small><span id="tb-what">Bridge tETH to Bitcoin and hold it there: TAC each day</span><span id="tb-back"></span></small></span><span class="ra"><b id="tb-f"></b><small>TAC a day per tETH</small></span><span class="go o">Bridge</span></a>
-        <a class="ern" id="tbl-row" href="/swap/#pool" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg></span><span class="rt"><b>tETH in the Bitcoin pool</b><small><span id="tbl-what">Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH</span></small></span><span class="ra"><b id="tbl-f"></b><small>TAC a day per tETH</small></span><span class="go o">Add</span></a>
       </div>
       <h2 class="sec">Ended <span>what they earned stays claimable</span></h2>
-      <div class="lst" id="more">
+      <div class="lst old" id="more">
         <details class="ern" id="lb">
           <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg></span><span class="rt"><b>Season 1</b><small>23 Sep to 21 Dec · the final standings</small></span><span class="cv" aria-hidden="true"></span></summary>
           <div class="fm-in" id="lb-b"></div>
         </details>
         <details class="ern" id="pf-row">
-          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/></svg></span><span class="rt"><b>Farms</b><small>Rewards ended 19 Dec · harvest and unbond your private positions</small></span><span class="cv" aria-hidden="true"></span></summary>
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/></svg></span><span class="rt"><b>Farms</b><small>Ended 19 Dec · harvest and unbond your private positions</small></span><span class="cv" aria-hidden="true"></span></summary>
           <div class="fm-in"><div id="pf-mine"><p class="more">Your positions in the private farms.</p><button class="act" type="button" data-pf="open">Show mine</button></div></div>
         </details>
         <span class="ern" id="air-row"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/></svg></span><span class="rt"><b>Airdrop</b><small>Closed 20 Dec 2026</small></span></span>
@@ -795,6 +699,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=e257e5b2"></script>
+<script type="module" src="/rewards/app.js?cb=ccd31725"></script>
 </body>
 </html>
