@@ -6,7 +6,7 @@
 // Two ephemeral events (relays pass these on and do not keep them), each signed with a key made for it alone:
 //   request  kind 21501  tags x = the gateway key id (not p: relays hold a p tag to 32 bytes), t = tacit-route-v1, expiration (NIP-40), nonce (NIP-13, REQ_BITS)  content: the envelope, base64
 //   reply    kind 21502  tags e = the request's id, t = tacit-route-v1, expiration                                         content: the sealed answer, base64
-import { secp, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
+import { secp, sha256, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 import { signSchnorr, verifySchnorr } from './bulletproofs.js';
 import { eventId, powBits, NOSTR_RELAYS } from './nostr-board.js';
 
@@ -37,15 +37,38 @@ function finish(ev, priv) {
   return ev;
 }
 
-// The request event for an envelope, signed with a key made for it, its id mined to `bits`.
-export function makeRequestEvent(bytes, { nowSec = Math.floor(Date.now() / 1000), bits = REQ_BITS, randomKey = defaultKey } = {}) {
+// Finds the nonce that gives `ev` an id of `bits` leading zero bits. The nonce stands before the envelope in what is hashed, so each of the thousands of tries hashes
+// the whole of it: the browser's own hasher does that off the page's thread, TRIES at a time. Where there is none (a page not served over https), it is done here a few
+// milliseconds at a time, and the page goes on answering in between.
+const TRIES = 32, DIGITS = 8;
+async function mine(ev, bits, signal) {
+  const nonce = ev.tags.find((t) => t[0] === 'nonce'), subtle = globalThis.crypto?.subtle, digits = (n) => String(n).padStart(DIGITS, '0');
+  nonce[1] = digits(0);
+  const text = JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]), at = text.indexOf('["nonce","') + 10, buf = new TextEncoder().encode(text);      // (all of it plain ASCII: a place in the text is a place in the bytes)
+  const put = (n) => { const d = digits(n); for (let i = 0; i < DIGITS; i++) buf[at + i] = d.charCodeAt(i); return buf; };
+  const good = (hash) => powBits(bytesToHex(new Uint8Array(hash))) >= bits;
+  for (let n = 0; ;) {
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    if (subtle) {
+      const hashes = await Promise.all(Array.from({ length: TRIES }, (_, i) => subtle.digest('SHA-256', put(n + i))));      // (each call takes its own copy of the bytes)
+      const hit = hashes.findIndex(good);
+      if (hit >= 0) { nonce[1] = digits(n + hit); return; }
+      n += TRIES;
+    } else {
+      for (const t0 = Date.now(); Date.now() - t0 < 8; n++) if (good(sha256(put(n)))) { nonce[1] = digits(n); return; }
+      await new Promise((r) => setTimeout(r));
+    }
+  }
+}
+// The request event for an envelope, signed with a key made for it, its id mined to `bits`. One envelope is mined at a time.
+let mining = Promise.resolve();
+export async function makeRequestEvent(bytes, { nowSec = Math.floor(Date.now() / 1000), bits = REQ_BITS, randomKey = defaultKey, signal } = {}) {
   if (!(bytes instanceof Uint8Array) || bytes.length > MAX_ENVELOPE) throw new Error('route-nostr: too large for the relays');
   const priv = newKey(randomKey);
   const ev = { pubkey: xonly(priv), created_at: nowSec, kind: REQ_KIND, tags: [['x', kidOfEnvelope(bytes)], ['t', TAG], ['expiration', String(nowSec + WINDOW_SEC)], ['nonce', '0', String(bits)]], content: toB64(bytes) };
-  for (let n = 0; ; n++) {
-    ev.tags[3][1] = String(n);
-    if (powBits(eventId(ev)) >= bits) break;
-  }
+  const mined = mining.then(() => mine(ev, bits, signal));
+  mining = mined.catch(() => {});
+  await mined;
   return finish(ev, priv);
 }
 
@@ -85,13 +108,14 @@ export function readReply(ev, requestId) {
   } catch { return null; }
 }
 
-// carry(envelopeBytes, { signal }) → the sealed answer's bytes. The request goes to every relay, each asked for the answer first (these events
-// are not kept, so a relay told afterwards has nothing to give); the first answer back wins. It throws when none comes in `timeoutMs`.
+// carry(envelopeBytes, { signal, check }) → the sealed answer's bytes. The request goes to every relay, each asked for the answer first (these events
+// are not kept, so a relay told afterwards has nothing to give); the first answer back that passes `check` wins (anyone who sees a request can post something
+// under its id, so an answer that does not open is passed over and the real one waited for). It throws when none comes in `timeoutMs`.
 // `WS`: a WebSocket constructor (the browser's; `ws` on a server; a stand-in in tests).
 export function makeNostrCarrier({ relays = NOSTR_RELAYS, WS = globalThis.WebSocket, timeoutMs = 12000, bits = REQ_BITS, now = () => Date.now(), randomKey } = {}) {
   if (!relays?.length) throw new Error('route-nostr: needs a relay');
-  async function carry(bytes, { signal } = {}) {
-    const ev = makeRequestEvent(bytes, { nowSec: Math.floor(now() / 1000), bits, ...(randomKey ? { randomKey } : {}) });
+  async function carry(bytes, { signal, check = null } = {}) {
+    const ev = await makeRequestEvent(bytes, { nowSec: Math.floor(now() / 1000), bits, signal, ...(randomKey ? { randomKey } : {}) });
     const sub = 'tr' + Math.random().toString(36).slice(2, 10);
     const sockets = new Set();
     let timer;
@@ -110,7 +134,9 @@ export function makeNostrCarrier({ relays = NOSTR_RELAYS, WS = globalThis.WebSoc
       ws.onclose = () => reject(new Error(`relay ${url} closed`));
       ws.onmessage = (m) => {
         let x; try { x = JSON.parse(typeof m.data === 'string' ? m.data : ''); } catch { return; }
-        if (x[0] === 'EVENT' && x[1] === sub) { const r = readReply(x[2], ev.id); if (r) resolve(r); }
+        if (x[0] !== 'EVENT' || x[1] !== sub) return;
+        const r = readReply(x[2], ev.id);
+        if (r) Promise.resolve(check ? check(r) : true).then(() => resolve(r), () => { /* not the answer */ });
       };
     });
     try {
