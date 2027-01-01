@@ -41,6 +41,10 @@ export function tacitKit(tacit, { rangeProve = bppRangeProve, encodePayload = ta
 }
 
 // `claimTo`: the script a claim's note goes to, in place of the wallet's own address (the wallet still opens it from its key)
+// The least a lock of plain sats holds: below this a claim or a refund at 100 sat/vB would leave less than dust. Whoever quotes a swap for
+// sats keeps to it (pool-v2/swap.js, fastbridge-lp/v2/service.mjs), so that no other leg is locked for one that cannot be made.
+export const SATS_LOCK_MIN = 20_000;
+
 export function makeAdaptorBtcTx({ prims, kit, claimTo = null }) {
   const { wallet, DUST } = prims;
   const own = prims.p2wpkhScript(wallet.pub);
@@ -215,7 +219,6 @@ export function makeAdaptorBtcTx({ prims, kit, claimTo = null }) {
   // kit. Each returns the shape of a pair with nothing to commit (`commitHex` null, the transaction as `revealTx` / `revealHex`),
   // so a record and a broadcast treat it as they do a pair. The fee of a claim or a refund comes out of the lock output itself:
   // the claimer needs no coin of its own, and a refund needs none either.
-  const SATS_LOCK_MIN = 20_000;   // below this a claim or a refund at 100 sat/vB would leave less than dust
   const satsValue = (amount) => {
     const v = Number(amount);
     if (!Number.isSafeInteger(v) || v < SATS_LOCK_MIN) throw new Error(`adaptor-btc-tx: a sats lock holds at least ${SATS_LOCK_MIN} sats`);

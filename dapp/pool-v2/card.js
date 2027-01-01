@@ -147,7 +147,8 @@ const CSS = `.pv2{border:1px solid var(--line,#ddd);border-radius:12px;padding:1
 .pv2 h2{margin:0;font-size:1.1rem}.pv2 .pv2-bal{font-size:1.4rem;font-variant-numeric:tabular-nums}
 .pv2 form{display:grid;gap:6px}.pv2 label{font-size:.85rem}.pv2 input,.pv2 textarea{font:inherit;padding:6px 8px;width:100%;box-sizing:border-box}
 .pv2 input[type=checkbox]{width:auto;margin:0 6px 0 0;padding:0}.pv2 .pv2-self{display:flex;align-items:baseline}
-.pv2 textarea{height:3.2em;font-family:ui-monospace,monospace;font-size:.75rem;resize:none}.pv2 .pv2-row{display:flex;gap:8px}
+.pv2 textarea{height:3.2em;font-family:ui-monospace,monospace;font-size:.75rem;resize:none}.pv2 .pv2-row{display:flex;flex-wrap:wrap;gap:8px}
+.pv2 .pv2-row input{flex:1 1 0;min-width:6em}.pv2 .pv2-row button{flex:none;max-width:100%;overflow-wrap:normal}
 .pv2 .pv2-st{min-height:1.3em;font-size:.85rem}.pv2 .pv2-st.err{color:#b3261e}`;
 
 /** `fetchRpc` with an end: a read that fails or says nothing for `waitMs` is asked once more, then said in words. Without this a node that
