@@ -87,8 +87,6 @@ function errMsg(e) {
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
   if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy right now. Try again in a moment.';
   if (/timed? ?out|timeout|aborted due to timeout/i.test(m)) return 'The network took too long to answer. Try again.';
-  if (/previously derived a different Tacit identity|ETH signature changed/i.test(m)) return 'This account opened a different Tacit key on this device before. Switch to that account in your wallet, or open your key another way.';
-  if (/non-canonical \(high-s\) signature/i.test(m)) return 'The wallet’s signature came back in a form Tacit does not use, so nothing was opened. Reconnect the wallet and try again.';
   let t = m.split('\n')[0].replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay');
   t = t.charAt(0).toUpperCase() + t.slice(1);
   if (t.length <= 240) return t;
@@ -215,9 +213,18 @@ function letGo(why) {
   session.lock(); log(why);
 }
 const LINKED = 'Someone sent you a payment. Sign in to check it.', linked = () => { const h = parseHash(); return !!(h.sp || h.st); };
-function signIn() {
+// a key this tab already holds opens with no sign-in
+let resuming = false;
+async function resume() {
+  resuming = session.opening; paintChip();
+  try { await session.ready(); } catch (e) { log(errMsg(e), 'error'); }
+  resuming = false; paintChip();
+}
+async function signIn() {
+  if (session.opening) await resume();
+  if (session.opening || session.unlocked) return;
   session.load().catch(() => { /* said when the key opens */ });
-  return signInSheet(session, { first: 'btc', why: linked() ? LINKED : '' }).catch(() => { /* closed without one */ });
+  await signInSheet(session, { first: 'btc', why: linked() ? LINKED : '' }).catch(() => { /* closed without one */ });
 }
 function paintWhy() { $('connect-why').textContent = linked() ? LINKED : 'The same wallet as on the rest of tacit.finance. Signing in is free and sends nothing.'; }
 async function ensureKey() { if (!session.unlocked) throw fail('Your wallet was locked, so this stopped. Open it again to continue.'); }
@@ -277,11 +284,12 @@ function renderIdentity() {
 }
 
 function paintChip() {
-  const pub = pubNow(), known = !pub && session.known();
+  const pub = pubNow(), wait = resuming, known = !pub && (session.opening || session.known());
   $('chip-dot').className = 'dot' + (pub ? ' on' : '');
-  $('chip-label').textContent = pub ? short(T.wallet.address(), 6) : known ? 'Open wallet' : 'Sign in';
+  $('chip-label').textContent = pub ? short(T.wallet.address(), 6) : wait ? 'Opening…' : known ? 'Open wallet' : 'Sign in';
   $('chip').setAttribute('aria-label', pub ? `Wallet ${T.wallet.address()}` : $('chip-label').textContent);
-  $('btn-signin').textContent = known ? 'Open your wallet' : 'Sign in';
+  $('btn-signin').textContent = wait ? 'Opening your wallet…' : known ? 'Open your wallet' : 'Sign in';
+  $('btn-signin').disabled = wait;
 }
 function toWallet() {
   if (!pubNow()) return signIn();
@@ -1039,7 +1047,7 @@ async function boot() {
   poolStatus();
   probeIndex();
   setInterval(() => { if (!document.hidden) poolStatus(); }, 60_000);
-  await session.ready().catch((e) => log(errMsg(e), 'error'));
+  await resume();
 }
 
 boot();

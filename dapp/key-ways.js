@@ -14,7 +14,7 @@
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { openWithBtc } from '/btc-login.js?cb=4e7aa71f';
-import { savedKey, openSaved } from '/saved-key.js?cb=d2577831';
+import { savedKey, openSaved } from '/saved-key.js?cb=7e76c30c';
 
 const bare = (s) => String(s || '').toLowerCase().replace(/^0x/, '');
 const said = (words, more) => Object.assign(new Error(words), { said: true, ...more });
@@ -29,12 +29,12 @@ export const publicPart = ({ priv, v2Root, ...rest }) => rest;
 
 export function makeKeyWays({ evm }) {
   const canPasskey = () => { if (!isPasskeyAvailable()) throw said('Passkeys need a browser that supports them.'); };
-  function touched(r, { known, label, signal, root, more }) {
+  function touched(r, { known, label, signal, root }) {
     const priv = bytesToHex(r.priv), v2Root = root ? r.v2Root : null;
     r.priv.fill(0);
     if (!root) r.v2Root?.fill(0);
     live(signal);
-    const k = expected(known, { mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId, ...(v2Root ? { v2Root } : {}), ...more });
+    const k = expected(known, { mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId, backedUp: r.backedUp ?? null, ...(v2Root ? { v2Root } : {}) });
     const m = loadPrfMap();
     m[label] = { credentialId: r.credentialId, pubkey: r.pubHex, createdAt: m[label]?.createdAt || Date.now(), lastUsed: Date.now() };
     savePrfMap(m);
@@ -83,7 +83,7 @@ export function makeKeyWays({ evm }) {
       let label = 'Tacit', n = 1;
       while (m[label]) label = `Tacit ${++n}`;
       const r = await prfRegister(label, { signal });
-      return touched(r, { label, signal, root, more: { backedUp: r.backedUp ?? null } });
+      return touched(r, { label, signal, root });
     },
 
     local: (known, o = {}) => saved('local', null, known, o),

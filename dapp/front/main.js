@@ -12,7 +12,7 @@ import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } fro
 import { assertNotPausedDeposit, DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
 import * as ETHN from '/eth-nodes.js';
 import { hedgedRpc, nodeHealth } from '/trade/rpc.js';
-import { prfBytesToScalar, isPasskeyAvailable } from '/prf-wallet.js';
+import { prfBytesToScalar } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=00000000';
 import { makeRescanGate } from '/rescan-gate.js?cb=00000000';
 import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=00000000';
@@ -350,7 +350,6 @@ const errText = (e) => {
   if (walletDeclined(e)) return declinedWords(e);
   if (e?.code === -32002 || /already (pending|processing)|request of type .{0,200} pending/i.test(m)) return 'Your wallet already has a request open. Answer it there, then try again.';
   if (/chain.{0,200}not approved|does not support 'wallet_switchEthereumChain'/i.test(m)) return 'Your wallet app did not allow that network. Switch to it in the app, or disconnect and connect again.';
-  if (/no ethereum wallet detected/i.test(m)) return `No Ethereum wallet found in this browser. Open this page in your wallet’s own browser, or install MetaMask, Rabby or Rainbow.${isPasskeyAvailable() ? ' Or use a passkey.' : ''}`;
   const r = revertText(e);
   if (r) return r;
   if (/reverted:? 0x[0-9a-f]{64}/i.test(m)) return 'Ethereum refused this step, so nothing moved. Press again.';
@@ -389,8 +388,6 @@ const errText = (e) => {
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
   if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
   if (/timed? ?out|timeout/i.test(m)) return 'The network took too long to answer. Try again.';
-  if (/previously derived a different Tacit identity/i.test(m)) return 'This account opened a different Tacit wallet on this device before. Switch to that account in your wallet, or open yours another way.';
-  if (/non-canonical \(high-s\) signature/i.test(m)) return 'The wallet’s signature came back in a form Tacit does not use, so nothing was opened. Reconnect the wallet and try again.';
   const t = calmText(m.replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay'));
   if (t.length <= 240) return t;
   const cut = t.slice(0, 240), end = cut.lastIndexOf('. ');
@@ -17180,7 +17177,7 @@ if (poolV2Enabled()) {
     sec.setAttribute('aria-label', 'Private pool v2');
     const at = $('#dash');
     if (at) at.after(sec); else document.body.append(sec);
-    const host = { getRoot: () => r.v2RootOf(S.key, cr.keptRoot), getProvider: () => window.ethereum ?? null, resign: v2Resign, canResign: v2CanResign, signedIn: () => !!S.key, signIn: () => $('#wallet')?.click() };
+    const host = { getRoot: () => r.v2RootOf(S.key, cr.keptRoot), getProvider: () => evm.provider(), resign: v2Resign, canResign: v2CanResign, signedIn: () => !!S.key, signIn: () => $('#wallet')?.click() };
     let shownFor;
     // again only when the sign-in, or whether it gives a root, has changed
     PV2.remount = () => { const k = `${S.key?.pubHex ?? ''}:${r.v2RootOf(S.key, cr.keptRoot) ? 1 : 0}`; if (k === shownFor) return; shownFor = k; m.mountPoolV2Card(sec, host); };

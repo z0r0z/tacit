@@ -1,8 +1,8 @@
 // The key session of the Bitcoin market: trade/key.js's, with tacit.js under it, which builds and signs what the market sends. tacit.js is loaded for this visit,
 // beside the sign-in and not before it, and the open key sits in its wallet object until it is locked.
-import { makeKeySession } from '/trade/key.js?cb=b13f6e21';
+import { makeKeySession } from '/trade/key.js?cb=3dc8a7ad';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { mountExportDialog } from '/trade/export-dialog.js?cb=c44bdf0a';
+import { mountExportDialog } from '/trade/export-dialog.js?cb=9491218e';
 import { makeEvmAccount } from '/evm-account.js';
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
@@ -61,6 +61,7 @@ export function makeBtcSession({ moved = null, busy = null, record = undefined, 
     async ready() { await Promise.race([S.ready(), new Promise((r) => { setTimeout(r, KEPT_MS); })]); if (S.unlocked) await put(); },
     get evmAddress() { return evmAddress; }, get T() { return TS.T; }, get key() { return held; },
     get unlocked() { return !!(held && held === S.key && TS.T?.wallet.priv); },
+    get opening() { return S.unlocked && !this.unlocked; },            // a key is open and tacit.js does not have it yet
     get address() { return held && TS.T ? TS.T.wallet.address() : null; },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };

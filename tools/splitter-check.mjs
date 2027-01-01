@@ -73,7 +73,7 @@ await page.exposeFunction('__wallet', async (method, params) => {
   if (method === 'eth_sendTransaction') { sent.push(params[0]); return chain('eth_sendTransaction', [{ ...params[0], from: account }]); }
   return chain(method, params);
 });
-await page.addInitScript(() => { window.ethereum = { request: ({ method, params }) => window.__wallet(method, params || []), on() {}, removeListener() {} }; });
+await page.addInitScript(() => { window.__heard = []; window.ethereum = { request: ({ method, params }) => window.__wallet(method, params || []), on(event, fn) { if (event === 'accountsChanged') window.__heard.push(fn); }, removeListener() {} }; });
 
 const until = (fn, arg, ms = 30000) => page.waitForFunction(fn, arg, { timeout: ms });
 const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
@@ -176,7 +176,7 @@ try {
 
   // ── an account that is not the owner ──
   account = A1;
-  await page.evaluate(() => { document.querySelector('#wallet-chip').click(); });
+  await page.evaluate((a) => { for (const fn of window.__heard) fn([a]); }, A1);                   // the wallet moves to another account, and says so
   await until(() => /7099/i.test(document.querySelector('#wallet-label').textContent));
   ok(!/owner/.test(await text('#wallet-label')), 'not the owner: the chip does not say owner');
   ok(await page.$eval('#p-edit .btn:not(.ghost)', (b) => b.disabled) && /Only the owner/.test(await text('#p-edit')), 'not the owner: the change button is off and the page says who can change it');

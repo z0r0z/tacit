@@ -49,7 +49,6 @@ const errText = (e) => {
   if (e?.code === -32002 || /already (pending|processing)|request of type .* pending/i.test(m)) return 'Your wallet already has a request open. Answer it there, then try again.';
   if (/chain.*not approved|does not support 'wallet_switchEthereumChain'/i.test(m)) return 'Your wallet app did not allow Ethereum. Disconnect, then connect again.';
   if (/insufficient funds/i.test(m)) return 'Not enough ETH in that wallet for the network fee.';
-  if (/no Ethereum wallet detected/i.test(m)) return 'No Ethereum wallet found in this browser. Open this page in your wallet’s own browser, or install MetaMask, Rabby or Rainbow.';
   if (/does not match the canonical chain/i.test(m)) return 'The relay’s newest block is not the block the explorer has at that height (a reorg, or an explorer running behind). Tacit’s header relay returns it to Bitcoin’s main chain on its next run. Nothing was sent.';
   if (/^esplora /.test(m)) return 'Could not read Bitcoin’s blocks from the explorer. Try again in a moment.';
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';

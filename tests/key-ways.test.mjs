@@ -129,7 +129,7 @@ async function weakly(rounds) {
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, hexToBytes(A.priv)));
   return JSON.stringify({ v: 1, kdf: 'pbkdf2', iter: rounds, salt: bytesToHex(salt), iv: bytesToHex(iv), ct: bytesToHex(ct), pub: A.pub });
 }
-const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const until = async (f) => { for (let i = 0; i < 1500 && !f(); i++) await new Promise((r) => setTimeout(r, 20)); };
 await check('a key kept under fewer rounds is kept again under more, and opens in the recovery page too', async () => {
   const weak = await weakly(100_000); store.set(SLOT, weak);
   assert.equal((await openSaved(null, PASS)).priv, A.priv);

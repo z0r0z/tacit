@@ -1,8 +1,8 @@
 // The sign-in of every page beside the front page, and its connect: the shared view (sign-in.js) in a sheet of its own.
-import { mountSignIn, pickWallet } from '/sign-in.js?cb=cfb364fd';
+import { mountSignIn, pickWallet } from '/sign-in.js?cb=bae59c34';
 import { announceWalletConnect, wcOffered, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { overlay } from '/trade/sheet.js?cb=222af970';
-import { makeKeyWays, publicPart } from '/key-ways.js?cb=2c483763';
+import { makeKeyWays, publicPart } from '/key-ways.js?cb=084adf00';
 import { knownWallets } from '/tacit-wallet-known.js?cb=498aaae3';
 import { bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 

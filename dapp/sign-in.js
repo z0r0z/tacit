@@ -21,7 +21,7 @@ import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets, wcWarm } from '/walletc
 import { walletAvatarSrc } from '/wallet-avatar.js?cb=434041ab';
 import { stepStatus, cancellable, STILL_MS, LOST_MS } from '/sign-wait.js?cb=1a24f63c';
 import { btcWallets } from '/btc-login.js?cb=4e7aa71f';
-import { savedKey } from '/saved-key.js?cb=d2577831';
+import { savedKey, savedKeys } from '/saved-key.js?cb=7e76c30c';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -64,9 +64,6 @@ export function signInError(e) {
   if (e?.said) return e.message;
   const m = String(e?.shortMessage || e?.message || e || '').replace(/\s+/g, ' ').trim();
   if (e?.code === -32002 || /already (pending|processing)|request of type .{0,200} pending/i.test(m)) return 'Your wallet already has a request open. Answer it there, then try again.';
-  if (/no ethereum wallet detected/i.test(m)) return 'No Ethereum wallet was found in this browser. Open this page in your wallet’s own browser, or sign in another way.';
-  if (/no accounts returned/i.test(m)) return 'Your wallet shared no account. Unlock it, then try again.';
-  if (/previously derived a different Tacit identity/i.test(m)) return 'Your wallet signed differently from when it opened your Tacit wallet before, so nothing was opened. Your funds are safe. Use the same wallet app and account as before.';
   if (/has no PRF|PRF (not supported|result not returned)/i.test(m)) return 'This passkey can’t open a wallet here. Save it with iCloud Keychain, Google Password Manager or a security key, or use a wallet instead.';
   if (/dynamically imported module|importing a module script|failed to fetch|load failed|networkerror/i.test(m)) return 'That did not load. Check your connection and try again.';
   return m && m.length <= 260 ? m[0].toUpperCase() + m.slice(1) : 'Your wallet did not answer as expected. Try again.';
@@ -174,7 +171,8 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
   const hereWallet = (f = found()) => (here.wc ? { chain: 'eth', name: 'WalletConnect', logo: 'walletconnect' } : f.eth.find((w) => w.id === here.uuid) || { chain: 'eth', name: 'Browser wallet' });
   const throughHere = () => (here.wc ? { wc: true } : { uuid: here.uuid });
   const ready = (k) => (k.mode === 'eth' ? evm.hasBrowserWallet() || wcKept() : k.mode === 'btc' ? btcWallets().length > 0 : k.mode === 'passkey' ? canPasskey : !!savedKey(k.mode === 'ext' ? k.address : null));
-  const saved = () => (connect || known?.mode === 'local' || other?.mode === 'local' ? null : savedKey());
+  // the keys saved in this browser that no wallet remembered here opens already
+  const saved = () => (connect ? [] : savedKeys().map((s) => ({ mode: s.address ? 'ext' : 'local', ...s })).filter((s) => ![known, other].some((k) => k?.mode === s.mode && lc(k.address || '') === (s.address || ''))));
 
   // ── the views ──
   function draw(name, { title, body, back = null, help = true, focus = null, way = 0 }) {
@@ -192,19 +190,21 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
     if (focus) $(focus)?.focus({ preventScroll: true }); else if (way || held) frame?.focus?.();
   }
   const recover = connect ? '' : html`<a class="si-link wallet-recovery" href="/recover/" target="_blank" rel="noopener noreferrer" aria-label="Can’t find your wallet? Open recovery in a new tab">Can’t find your wallet?</a>`;
-  // the wallets opened in this browser before, each by its address and by what opens it
+  // one Tacit wallet, by its address and by what opens it
+  function ownRow(way, k, more = {}) {
+    const [by, what, glyph] = { eth: ['Ethereum', short(k.address), GLYPH.eth], btc: ['Bitcoin', short(k.address, 6), GLYPH.btc], ext: ['Key funded by', short(k.address, 6), GLYPH.btc], passkey: ['Passkey', k.label || 'Tacit', GLYPH.pass], local: ['Key saved in this browser', '', GLYPH.pass] }[k.mode] || ['Tacit key', '', GLYPH.pass];
+    const a = seenAddress(k), name = a ? `${a.slice(0, 12)}…${a.slice(-6)}` : 'Tacit wallet';
+    return row({ way, name, sub: [by, what, isHere(k) ? '· connected' : ''].filter(Boolean).join(' '), label: `${name}, opens with ${by} ${what}`, ...more,
+      mark: html`<img class="si-face" src="${walletAvatarSrc(/^0x/.test(k.address || '') ? k.address : `0x${String(k.pubHex || '').replace(/^0x/, '') || '0'}`)}" alt=""><span class="si-by">${glyph}</span>` });
+  }
+  // the wallets opened in this browser before
   function home(way = 0) {
     if (!known && !other) return list(way);
     const mine = [['known', known], ['other', other]].filter(([, k]) => k);
     if (isHere(other) && !isHere(known)) mine.reverse();
-    const from = (k) => ({ eth: ['Ethereum', short(k.address), GLYPH.eth], btc: ['Bitcoin', short(k.address, 6), GLYPH.btc], ext: ['Key funded by', short(k.address, 6), GLYPH.btc], passkey: ['Passkey', k.label || 'Tacit', GLYPH.pass], local: ['Key saved in this browser', '', GLYPH.pass] })[k.mode] || ['Tacit key', '', GLYPH.pass];
     draw('home', { way, title: mine.length > 1 ? 'Choose a wallet' : 'Open your wallet', body: html`<div class="si" id="ws-in"><div class="si" id="ws-remembered">
       ${why ? html`<p class="si-why">${why}</p>` : ''}
-      ${mine.map(([slot, k], i) => {
-        const a = seenAddress(k), [by, what, glyph] = from(k), name = a ? `${a.slice(0, 12)}…${a.slice(-6)}` : 'Tacit wallet';
-        return row({ way: slot, main: !i, name, sub: [by, what, isHere(k) ? '· connected' : ''].filter(Boolean).join(' '), label: `${name}, opens with ${by} ${what}`,
-          mark: html`<img class="si-face" src="${walletAvatarSrc(/^0x/.test(k.address || '') ? k.address : `0x${String(k.pubHex || '').replace(/^0x/, '') || '0'}`)}" alt=""><span class="si-by">${glyph}</span>` });
-      })}
+      ${mine.map(([slot, k], i) => ownRow(slot, k, { main: !i }))}
       ${here && !isHere(known) && !isHere(other) ? row({ way: 'eth', attrs: 'data-here', mark: GLYPH.eth, name: `Use ${short(here.address)}`, sub: 'Connected on this page. Opens its own Tacit wallet.' }) : ''}
       <div class="si-links"><button class="si-link" id="ws-other" type="button" data-go="list">Other ways to sign in</button></div>${recover}</div></div>` });
   }
@@ -222,7 +222,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       ${row({ way: 'more', mark: GLYPH.wallet, name: shown.length ? 'Other wallets' : 'Connect a wallet', sub: shown.length ? '' : 'MetaMask, Rabby, Xverse and more', main: !shown.length && !canPasskey, attrs: 'id="ws-connect"' })}
       ${shown.length ? pass : ''}
       <div class="si-links">${canPasskey ? html`<button class="si-link" type="button" data-in="passkey">Already have a passkey? <b>Sign in</b></button>` : ''}
-        <button class="si-link" type="button" data-in="paste">Use a private key</button>${saved() ? html`<button class="si-link" type="button" data-in="local">Open saved wallet</button>` : ''}</div>
+        <button class="si-link" type="button" data-in="paste">Use a private key</button>${saved().length ? html`<button class="si-link" type="button" data-in="saved">Open saved wallet</button>` : ''}</div>
       ${recover}</div></div>` });
   }
 
@@ -245,6 +245,11 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       </div></div>` });
     if (onPhone && f.pairs) wcWarm();
     for (const a of root.querySelectorAll('[data-get]')) a.addEventListener('click', () => { const n = $('#ws-got'); if (n) n.hidden = false; });
+  }
+
+  // more than one key saved in this browser: which one
+  function savedList(way = 1) {
+    draw('saved', { way, title: 'Saved in this browser', back: () => list(-1), body: html`<div class="si" id="ws-in">${saved().map((k) => ownRow('kept', k, { attrs: to(k.address) }))}</div>` });
   }
 
   function helpView() {
@@ -373,7 +378,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
     if (run || gone) return false;
     const held = hold();
     if (held) { note(held); return false; }
-    const from = { list, wallets }[view] || home, stepBack = returnTo || (() => from(-1)), quiet = way === 'key' || way === 'local' || way === 'ext';
+    const from = { list, wallets, saved: savedList }[view] || home, stepBack = returnTo || (() => from(-1)), quiet = way === 'key' || way === 'local' || way === 'ext';
     const shown = quiet ? null : waiting({ way: way === 'passkey' || way === 'newPasskey' ? way : connect ? 'connect' : 'account', name, mark, app });
     const mine = run = cancellable((signal) => open(way, k, { signal, askPass, pick: askWallet(k, () => shown?.paint()), ...opts, onStep: (x, i) => shown?.step(x, i) }));
     mine.signal.addEventListener('abort', () => shown?.drop(), { once: true });
@@ -407,7 +412,10 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
     if (way === 'paste') return paste(1);
     if (way === 'known' || way === 'other') return remembered(way === 'known' ? known : other);
     if (way === 'key') return go('key', $('#ws-hex').value);
-    if (way === 'local') return go('local', null);
+    if (way === 'saved' || way === 'kept') {
+      const keys = saved(), k = way === 'kept' ? keys.find((x) => (x.address || undefined) === id) : keys.length === 1 && keys[0];
+      return k ? go(k.mode, k.address ? { address: k.address } : null) : savedList(1);
+    }
     if (way === 'passkey' || way === 'new') return go(way === 'new' ? 'newPasskey' : 'passkey', null, {}, { mark: GLYPH.pass });
     if ('here' in b.dataset) return go('eth', { address: here.address }, throughHere(), called(hereWallet()));
     if (way === 'wc') {

@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=3f09467c';
+import { makeConnect } from '/trade/connect.js?cb=1d9ff554';
 import { $, esc, short, word, strip, fmtUnits, parseUnits, rpc, ethCall } from '/trade/util.js?cb=d4b2bf29';
 import { SALE, FROM_BLOCK, TOTAL, FACE, LOCK_DAYS } from '/face/config.js?cb=aa6672a5';
 import { pixelText, ghost, blocks } from '/face/pixel.js?cb=2a763b38';

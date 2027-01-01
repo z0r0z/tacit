@@ -40,6 +40,8 @@ globalThis.document = { hidden: false, addEventListener() {} };
 let n = 0;
 const load = async () => { delete globalThis[SYM]; return import('../dapp/tab-key.js?load=' + (++n)); };
 const settle = () => new Promise((r) => setTimeout(r, 60));
+const until = async (f) => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 25)); await settle(); };
+const kept = () => until(() => store.has('tacit-tab-key-v2'));
 const PRIV = 'ab'.repeat(32), REC = { mode: 'key', priv: PRIV, pubHex: '02' + 'cd'.repeat(32), address: '0x' + 'ef'.repeat(20), label: 'x' };
 const dump = () => [...store.values()].join('\n');
 let failed = 0;
@@ -49,7 +51,7 @@ await test('a written key reads back at once, and session storage never holds ke
   const m = await load();
   m.tabKeyWrite(REC);
   assert.equal(m.tabKeyRead().priv, PRIV, 'synchronous read');
-  await settle();
+  await kept();
   assert.ok(store.has('tacit-tab-key-v2'), 'sealed record stored');
   assert.ok(!store.has('tacit-tab-key-v1'));
   assert.ok(!dump().includes(PRIV) && !dump().includes(REC.address) && !dump().includes(REC.pubHex), 'no field in the clear');
@@ -83,12 +85,12 @@ await test('a plain record from an older build is taken, removed and sealed', as
   const m = await load();
   assert.equal(m.tabKeyRead().priv, PRIV);
   assert.ok(!store.has('tacit-tab-key-v1'), 'plain copy gone at once');
-  await settle();
+  await kept();
   assert.ok(store.has('tacit-tab-key-v2')); assert.ok(!dump().includes(PRIV));
   m.tabKeyClear(); await settle();
 });
 await test('a changed ciphertext opens nothing and is cleared', async () => {
-  const m = await load(); m.tabKeyWrite(REC); await settle();
+  const m = await load(); m.tabKeyWrite(REC); await kept();
   const env = JSON.parse(store.get('tacit-tab-key-v2')); env.ct = env.ct.replace(/^../, (h) => (h === '00' ? '01' : '00'));
   store.set('tacit-tab-key-v2', JSON.stringify(env));
   const m2 = await load();
@@ -96,14 +98,14 @@ await test('a changed ciphertext opens nothing and is cleared', async () => {
   assert.equal(store.has('tacit-tab-key-v2'), false);
 });
 await test('a record idle past the limit is not opened', async () => {
-  const m = await load(); m.tabKeyWrite(REC); await settle();
+  const m = await load(); m.tabKeyWrite(REC); await kept();
   const env = JSON.parse(store.get('tacit-tab-key-v2')); env.at -= m.IDLE + 1;
   store.set('tacit-tab-key-v2', JSON.stringify(env));
   assert.equal((await load()).tabKeyRead(), null);
 });
 await test('rows left by tabs that never cleared are pruned after a week', async () => {
   rows.set('stale', { key: {}, at: Date.now() - 8 * 86400e3 });
-  const m = await load(); m.tabKeyWrite(REC); await settle(); await settle();
+  const m = await load(); m.tabKeyWrite(REC); await until(() => !rows.has('stale'));
   assert.equal(rows.has('stale'), false);
   m.tabKeyClear(); await settle();
 });

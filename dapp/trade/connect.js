@@ -1,13 +1,13 @@
 // The wallet chip in a page's header: connects an Ethereum account, and shows the one that is connected. A page drives it through what makeConnect returns.
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
-import { makeWallet, UserStopped } from '/trade/wallet.js?cb=98356153';
+import { makeWallet, UserStopped } from '/trade/wallet.js?cb=070be36f';
 import { overlay, esc } from '/trade/sheet.js?cb=222af970';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 
 export { UserStopped };
 
 const soon = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
-const sheetCode = () => import('/trade/sign-in.js?cb=81ce445c');
+const sheetCode = () => import('/trade/sign-in.js?cb=7a308a93');
 
 export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, rows = () => '', wire = () => {}, leave = () => {}, busy = () => false, say = () => {}, onChange = () => {}, restore = true, rewards = true, idle = 'Connect' }) {
   const sheets = wcSheets((title, onClose) => overlay({ title, slim: true, onClose }), { qrFirst: true });

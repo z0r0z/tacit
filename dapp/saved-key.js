@@ -2,6 +2,7 @@
 // of the others was made for one Bitcoin account (`address`), which funds it.
 //
 //   savedKey(address)               -> { pubHex, address } of the key kept there, or null
+//   savedKeys()                     -> every one kept here, the browser's own first
 //   openSaved(address, passphrase)  -> { priv, pubHex }; rejects with { wrong: true } when the passphrase does not open it
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
@@ -20,6 +21,12 @@ async function cipher(passphrase, salt, iterations, use) {
 export function savedKey(address = null) {
   const pub = String(parse(read(address))?.pub || '').toLowerCase();
   return /^0[23][0-9a-f]{64}$/.test(pub) ? { pubHex: pub, address: address || null } : null;
+}
+
+export function savedKeys() {
+  const by = `${slot()}:by:`, at = [null];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(by)) at.push(k.slice(by.length)); } } catch { /* storage is off */ }
+  return at.map((address) => savedKey(address)).filter(Boolean);
 }
 
 export async function openSaved(address, passphrase) {

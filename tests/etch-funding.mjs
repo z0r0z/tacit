@@ -91,9 +91,9 @@ async function fresh(w = {}) {
 }
 async function signIn(page, way) {
   await page.click('#go');
-  await page.waitForSelector(`.bsheet [data-in="${way}"]`);
-  await page.click(`.bsheet [data-in="${way}"]`);
-  await page.waitForFunction(() => !document.querySelector('.bsheet'));
+  await page.waitForSelector(`dialog.bsheet [data-in="${way}"]`);
+  await page.click(`dialog.bsheet [data-in="${way}"]`);
+  await page.waitForFunction(() => !document.querySelector('dialog.bsheet'));
 }
 
 console.log('A key opened with a Bitcoin wallet, with no sats:');
