@@ -519,7 +519,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     let next = 0;
     for (const l of logs) {
       if (String((l.topics || [])[0] || '').toLowerCase() !== T || String(l.address || pool).toLowerCase() !== pool) continue;
-      const ev = evmLog.decodeLog(l);
+      const [ev] = evmLog.decodeLogs([l]);      // (kept by the log, for the read that follows)
       if (!ev || Number(ev.firstLeafIndex) !== next) return false;
       next += ev.leaves.length;
     }
@@ -718,23 +718,42 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   // whole blocks below `at`) lets a caller that asks again for a larger `upTo` carry on from where it stopped instead of reading every leaf again; the value
   // is the same either way, and the same as before the state existed, so a checkpoint kept by an older page is still read.
   const _enc = new TextEncoder();
+  // SHA-256 as the browser does it where it can (off this thread, and many times faster than the one in script), else the script's: one value, so what either wrote the other reads.
+  const _browserSha = async (b) => { const c = globalThis.crypto; return c && c.subtle ? new Uint8Array(await c.subtle.digest('SHA-256', b)) : null; };
+  const _shaHex = async (text) => { const b = _enc.encode(text); return _hex((await _browserSha(b).catch(() => null)) || sha256(b)); };
+  // hands the thread back for a moment, without the second's wait a timer has in a background tab
+  const _handBack = () => new Promise((r) => { if (typeof MessageChannel === 'undefined') return setTimeout(r, 0); const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
   function _leavesBlock(leaves, from, to) {
     let s = '';
     for (let j = from; j < to; j++) { const l = leaves[j]; s += lc(l.leaf) + '|' + (typeof l.memo === 'string' ? l.memo : JSON.stringify(l.memo ?? '')) + ';'; }
     return _enc.encode(s);
   }
-  const _fold = (h, b) => { const c = new Uint8Array(32 + b.length); c.set(h); c.set(b, 32); return sha256(c); };
+  const _joined = (h, b) => { const c = new Uint8Array(32 + b.length); c.set(h); c.set(b, 32); return c; };
+  const _fold = (h, b) => sha256(_joined(h, b));
+  // takes `state` over the whole blocks below `upTo` with the browser's own hash; what it does not do (no such hash here, or it failed) _leavesDigest does
+  async function _foldAhead(leaves, upTo, state) {
+    try {
+      while (state.at + 256 <= upTo) {
+        const h = await _browserSha(_joined(state.h, _leavesBlock(leaves, state.at, state.at + 256)));
+        if (!h) return;
+        state.h = h; state.at += 256;
+      }
+    } catch { }
+  }
   function _leavesDigest(leaves, upTo, state = { at: 0, h: new Uint8Array(32) }) {
     while (state.at + 256 <= upTo) { state.h = _fold(state.h, _leavesBlock(leaves, state.at, state.at + 256)); state.at += 256; }
     return _hex(state.at < upTo ? _fold(state.h, _leavesBlock(leaves, state.at, upTo)) : state.h);
   }
-  function _loadMemoCk(key, leaves) {
+  async function _loadMemoCk(key, leaves, state) {
     if (typeof localStorage === 'undefined') return null;
     try {
       const o = JSON.parse(localStorage.getItem(key) || 'null');
       if (!o || o.v !== 1 || !Number.isInteger(o.upTo) || o.upTo < 1 || o.upTo > leaves.length || !Array.isArray(o.mine)) return null;
-      return o.digest === _leavesDigest(leaves, o.upTo) ? o : null;
-    } catch { return null; }
+      await _foldAhead(leaves, o.upTo, state);
+      if (o.digest === _leavesDigest(leaves, o.upTo, state)) return o;
+    } catch { }
+    state.at = 0; state.h = new Uint8Array(32);      // (the leaves are not the ones it was made of: the scan begins at the first, and so do its checkpoints)
+    return null;
   }
   // `upTo` below the end of the leaves is a partial checkpoint: a scan cut short keeps how far it got (everything below it opened or ruled out) and the next one
   // starts there; it is read back by _loadMemoCk like any other, whose digest says whether the leaves below it are still the same.
@@ -802,7 +821,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     return promise;
   }
   let _forgets = 0;
-  const forget = () => { _forgets++; _ahead.who = null; _ahead.pieces = []; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
+  const forget = () => { _forgets++; _ahead.who = null; _ahead.pieces = []; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); _notMine.clear(); };
   _keyForgetters.add(forget);
   const _lockVBtcCache = new Map();
   async function _cbtcLockVBtcMany(outputs) {
@@ -1051,7 +1070,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       all.set(lf, { value: BigInt(n.value), blinding: n.blinding, secret: n.secret, asset: n.asset, owner: n.owner, cx: n.cx, cy: n.cy, leaf: n.leaf, leafIndex, nullifier: nu(n, n.leaf), source, ...extra });
       return true;
     };
-    const _ck = _ckKey(id.pubHex), covered = deep ? null : _loadMemoCk(_ck, leaves);
+    // (the digest of the leaves, as far as the checkpoint's check took it: the checkpoints this scan writes carry on from there, so every leaf is read once)
+    const _ck = _ckKey(id.pubHex), ckState = { at: 0, h: new Uint8Array(32) }, covered = deep ? null : await _loadMemoCk(_ck, leaves, ckState);
     const quick = recent > 0 && !covered;
     if (quick) { cbtc = false; bridge = false; }
     const emptyLeaves = leaves.filter((l) => l && (!l.memo || l.memo === '0x'));
@@ -1062,9 +1082,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (btcHist) btcHist.catch(() => {});
 
     const held = leaves.filter(Boolean);
-    // a partial checkpoint stops at a whole block of 256 leaves, so the digest of what is kept is carried on from the one before and every leaf is read once
-    let ckAt = 0, ckUpTo = 0;
-    const ckState = { at: 0, h: new Uint8Array(32) };
+    // a partial checkpoint stops at a whole block of 256 leaves, so the digest of what is kept is carried on from the one before
+    let ckAt = 0, ckUpTo = covered ? covered.upTo : 0;
     const keepProgress = quick ? null : ({ upTo, mine }) => {
       const now = Date.now(), at = upTo - (upTo % 256);
       if (now - ckAt < 2500 || at <= ckUpTo) return;
@@ -3022,14 +3041,14 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   // load, 2026-11-26). They are held only as what the nodes said, with a digest that tells a copy cut short or damaged in storage from a whole one (which is then read from the
   // nodes again and replaced), and the lock scan below still checks the set it builds against the lock tree's count and root on chain.
   const _inputsKey = () => `lockinputs|${cfg.chainId}|${String(cfg.pool).toLowerCase()}`;
-  const _digestOf = (items) => _hex(sha256(new TextEncoder().encode(items.map(([h, i]) => `${h}:${i}`).join(','))));
+  const _digestOf = (items) => _shaHex(items.map(([h, i]) => `${h}:${i}`).join(','));
   let _inputsLoaded = null, _inputsSavedAt = 0, _inputsSavedN = 0;
   function _loadTxInputs() {
     return _inputsLoaded ||= (async () => {
       if (!_kept) return;
       try {
         const rec = await _kept.get(_inputsKey());
-        if (rec && rec.v === 1 && Array.isArray(rec.items) && rec.d === _digestOf(rec.items)) {
+        if (rec && rec.v === 1 && Array.isArray(rec.items) && rec.d === await _digestOf(rec.items)) {
           for (const it of rec.items) {
             const h = Array.isArray(it) ? it[0] : null, i = Array.isArray(it) ? it[1] : null;
             if (typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h) && typeof i === 'string' && /^0x[0-9a-f]*$/i.test(i) && !_txInputs.has(h)) _txInputs.set(h, i);
@@ -3042,7 +3061,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   function _keepTxInputs() {
     if (!_kept || _txInputs.size <= _inputsSavedN || Date.now() - _inputsSavedAt < 20000) return;
     _inputsSavedAt = Date.now(); _inputsSavedN = _txInputs.size;
-    Promise.resolve().then(() => { const items = [..._txInputs]; return _kept.put(_inputsKey(), { v: 1, d: _digestOf(items), items }); }).catch(() => {});
+    Promise.resolve().then(async () => { const items = [..._txInputs]; return _kept.put(_inputsKey(), { v: 1, d: await _digestOf(items), items }); }).catch(() => {});
   }
   let _lockSetAt = null;
   async function scanLockSet(opts = {}) {
@@ -3112,7 +3131,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
 
   async function scanStealthLocks({ walletPriv, opts } = {}) {
     const set = await scanLockSet(opts);
-    const mine = await _flagSpentLocks(_openReceivedLocks(walletPriv, set));
+    const mine = await _flagSpentLocks(await _openReceivedLocks(walletPriv, set));
     return {
       mine,
       lockSetRoot: set.lockSetRoot,
@@ -3125,32 +3144,48 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     const c = set.lockMemoCandidates && set.lockMemoCandidates[i];
     return (c && c.length ? c : [set.lockMemos[i]]).filter(Boolean);
   };
-  function _openReceivedLocks(walletPriv, set) {
-    const { tree, lockLeaves } = set;
-    const recipientSpendPrivHex = _bytesHex(identity(walletPriv).priv);
-    const mine = [];
-    for (let i = 0; i < lockLeaves.length; i++) {
-      for (const memoHex of _lockMemosAt(set, i)) {
+  // A key's locks among the pool's, each memo opened at most once while the key is open: almost all of them are another's, and that does not change, but every look (one a minute while the page is
+  // in view, for what was sent to the key and again for what it sent) tried them all. What is kept is which are not the key's, by leaf and memo; forget, above, drops it with the key. They are
+  // opened in slices, so the page draws and answers meanwhile.
+  const _notMine = new Map();
+  async function _openLocks(side, walletPriv, set, open) {
+    const wk = `${side}|${lc(identity(walletPriv).pubHex)}`, tried = _notMine.get(wk) || _notMine.set(wk, new Set()).get(wk), out = [];
+    let t0 = Date.now();
+    for (let i = 0; i < set.lockLeaves.length; i++) {
+      const leaf = set.lockLeaves[i];
+      for (const m of _lockMemosAt(set, i)) {
+        const at = `${lc(leaf)}|${m}`;
+        if (tried.has(at)) continue;
+        if (Date.now() - t0 > 12) { await _handBack(); t0 = Date.now(); }
         try {
-          const m = _airdrop.openStealthMemo({ recipientSpendPriv: recipientSpendPrivHex, leaf: lockLeaves[i], memoHex });
-          if (!m) continue;
-          const { oneTimePriv } = _stealth.recoverOneTimeKey({ recipientSpendPriv: recipientSpendPrivHex, ephemeralPub: m.ephemeralPub });
-          const { path } = tree.rootAndPath(i);
-          mine.push({ ...m, oneTimePriv, leaf: lockLeaves[i], lIndex: i, lPath: path });
+          const o = open(leaf, m);
+          if (!o) { tried.add(at); continue; }
+          out.push({ ...o, leaf, lIndex: i, lPath: set.tree.rootAndPath(i).path });
           break;
         } catch { }
       }
     }
-    return mine;
+    return out;
   }
-
+  function _openReceivedLocks(walletPriv, set) {
+    const recipientSpendPriv = _bytesHex(identity(walletPriv).priv);
+    return _openLocks('in', walletPriv, set, (leaf, memoHex) => {
+      const m = _airdrop.openStealthMemo({ recipientSpendPriv, leaf, memoHex });
+      return m && { ...m, oneTimePriv: _stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub: m.ephemeralPub }).oneTimePriv };
+    });
+  }
+  // the same locks with whether each was spent, a few asked at a time; null where that could not be read
   async function _flagSpentLocks(locks) {
-    const out = [];
-    for (const l of locks) {
-      let spent = null;
-      try { spent = await _mappingFlag(LOCK_SPENT_SLOT, pool.nullifier(l.leaf)); } catch { spent = null; }
-      out.push({ ...l, spent });
-    }
+    const out = new Array(locks.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, locks.length) }, async () => {
+      while (next < locks.length) {
+        const i = next++;
+        let spent = null;
+        try { spent = await _mappingFlag(LOCK_SPENT_SLOT, pool.nullifier(locks[i].leaf)); } catch { }
+        out[i] = { ...locks[i], spent };
+      }
+    }));
     return out;
   }
 
@@ -3165,15 +3200,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (!v) throw new Error('the node gave no value for a storage read');
     return BigInt(v) !== 0n;
   }
-  async function _openSentLocks(walletPriv, { tree, lockLeaves, lockMemos, lockMemoCandidates }) {
-    const opened = recovery().openSentLocks({ senderPriv: _bytesHex(identity(walletPriv).priv), lockLeaves, lockMemos, lockMemoCandidates });
-    const out = [];
-    for (const o of opened) {
-      let spent = null;
-      try { spent = await _mappingFlag(LOCK_SPENT_SLOT, pool.nullifier(o.leaf)); } catch { spent = null; }
-      out.push({ ...o, lPath: tree.rootAndPath(o.lIndex).path, spent });
-    }
-    return out;
+  async function _openSentLocks(walletPriv, set) {
+    const senderPriv = _bytesHex(identity(walletPriv).priv), R = recovery();
+    return _flagSpentLocks(await _openLocks('out', walletPriv, set, (leaf, m) => R.openSentLocks({ senderPriv, lockLeaves: [leaf], lockMemos: [m] })[0]));
   }
 
   async function stealthClaim({ walletPriv, lockRecord, lockSetRoot, fee = 0n, selfRelay = false, selfSettle = null, waitOpts } = {}) {
@@ -4187,7 +4216,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       try {
         const set = await scanLockSet({ events: evs, ...(head != null ? { toBlock: head } : {}) });
         d.locks = { attempted: true, lockLeaves: set.lockLeaves.length, verifiedAgainstPool: set.verified, locksWithoutMemo: set.lockMemos.filter((m) => !m).length };
-        receivedLocks = await _flagSpentLocks(_openReceivedLocks(walletPriv, set));
+        receivedLocks = await _flagSpentLocks(await _openReceivedLocks(walletPriv, set));
         sentLocks = await _openSentLocks(walletPriv, set);
         d.locks.sent = sentLocks.length; d.locks.received = receivedLocks.length;
         d.locks.unspentSent = sentLocks.filter((l) => l.spent === false).length;
