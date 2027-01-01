@@ -3165,14 +3165,16 @@ const wbMark = (x) => (x?.runtime ? x.icon : x && Object.hasOwn(WB_MARK, x.ticke
 // The name a row's last-seen amount is kept under: TAC's private part has its own beside the whole, so the one is never shown as the other.
 const seenKey = (r) => (r.key === 'tac' && r.place === 'private' ? 'tacpriv' : r.key);
 const lastSeenOf = (r) => (r.num || r.sealed || (r.ring && r.key.startsWith('lp-')) ? null : big(DASH.base?.v?.[seenKey(r)]?.v));
+// An amount in a list of what is held: one that is there but rounds to nothing is said to be less than the least shown, as a 0 would say there is none.
+const fmtHeld = (v, dec = 18, max = 4) => { const t = fmt(v, dec, max); return t === '0' && BigInt(v) > 0n ? `<${max ? `0.${'0'.repeat(max - 1)}1` : '1'}` : t; };
 const wbRow = (r) => {
   const tk = (i) => icoHtml(i);
   const mark = r.icons ? html`<span class="pair${r.ring ? ' farm' : ''}">${r.icons.map(tk)}</span>` : r.mark ? html`<span class="tk letter" style="--c:${markColor(r.markId)}" aria-hidden="true">${r.mark.slice(0, 2).toUpperCase()}</span>` : tk(r.icon);
-  const show = (x) => html`${r.num ? ptsFmt(x) : fmt(x, r.dec, r.max)}${r.unit ? html` <small>${r.unit}</small>` : ''}`;
+  const show = (x) => html`${r.num ? ptsFmt(x) : fmtHeld(x, r.dec, r.max)}${r.unit ? html` <small>${r.unit}</small>` : ''}`;
   const seen = r.v == null && !r.err ? DASH.base?.v?.[seenKey(r)]?.v : null, prev = seen == null ? null : r.num ? (Number.isFinite(Number(seen)) ? Number(seen) : null) : big(seen);
   const v = r.v != null ? show(r.v) : prev != null ? html`<span class="stale">${show(prev)}</span>` : r.err || r.lazy ? '—' : html`<span class="sk" style="--w:7ch"></span>`;
   const nn = r.noteVals?.length || 0, said = 'note' in r ? r.note : r.meta;
-  const parts = [r.delta ? html`<span class="${r.delta.up ? 'up' : ''}">${r.delta.up ? '+' : '−'}${r.delta.txt}</span>` : '', said || '', r.pending ? `${fmt(r.pending, r.dec, r.max)} arriving` : '', nn > 0 ? `${nn} note${nn === 1 ? '' : 's'}` : ''].filter(Boolean);
+  const parts = [r.delta ? html`<span class="${r.delta.up ? 'up' : ''}">${r.delta.up ? '+' : '−'}${r.delta.txt}</span>` : '', said || '', r.pending ? `${fmtHeld(r.pending, r.dec, r.max)} arriving` : '', nn > 0 ? `${nn} note${nn === 1 ? '' : 's'}` : ''].filter(Boolean);
   const meta = r.err ? (r.errAt ? `${r.errAt} · could not read right now` : 'could not read right now') : html`${parts.map((x, i) => html`${i ? ' · ' : ''}${x}`)}`;
   const usd = r.v != null ? dashRowUsd(r) : null;
   const body = html`<span class="wb-k">${mark}${r.label}${r.live ? html`<span class="dot live"></span>` : ''}</span><span class="wb-v num">${v}</span><span class="wb-m">${meta}</span><span class="wb-u num">${usd != null ? usdSmall(usd) : ''}</span>`;
@@ -3349,7 +3351,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 // The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
 const NFTG = { m: null, bad: false };
-const nftReady = lazy(() => import('/front/gallery.js?cb=8cd715cc').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+const nftReady = lazy(() => import('/front/gallery.js?cb=7e338dd6').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
   patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
@@ -3380,12 +3382,21 @@ function pfPageView() {
       : html`<p class="ppg-big num none">—</p><p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}
     ${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
     <p class="note" id="dash-since"${DASH.since ? '' : ' hidden'}>${DASH.since || ''}</p></div>`;
-  const amount = (r) => { const v = r.v ?? (r.err ? null : lastSeenOf(r)); return v == null ? (r.err ? '—' : '…') : r.num ? ptsFmt(v) : fmt(v, r.dec, r.max); };
+  const amount = (r) => { const v = r.v ?? (r.err ? null : lastSeenOf(r)); return v == null ? (r.err ? '—' : '…') : r.num ? ptsFmt(v) : fmtHeld(v, r.dec, r.max); };
+  // the places an asset is held in, each named once: two public balances of ether (its own and wrapped) are one amount here and a row each below
+  const tags = (rows) => {
+    const by = new Map();
+    for (const r of rows) {
+      const one = r.v != null && !r.num, v = one ? r.v * 10n ** BigInt(18 - (r.dec ?? 18)) : null, k = one ? r.placeName : r.key, had = by.get(k);
+      if (had) { had.v += v; had.max = Math.max(had.max, r.max ?? 4); } else by.set(k, { r, v, max: r.max ?? 4 });
+    }
+    return [...by.values()].map(({ r, v, max }) => html`<span class="ppg-tag">${dot(r.place)}${v == null ? amount(r) : fmtHeld(v, 18, max)} ${r.placeName}</span>`);
+  };
   // a place that holds none of an asset is left out of it, and an asset no place holds out of the list: unless some is arriving, or it was there at the last visit
   const gone = (r) => r.v === 0n && !(r.pending > 0n) && !(isTac(r) ? tacRows === 1 && DASH.delta?.tac : DASH.delta?.[r.key]);
   const asset = (a) => {
     const open = PFP.open === a.id, acts = open ? pfActs(a) : [], none = a.rows.every(gone), held = none ? a.rows : a.rows.filter((r) => !gone(r)), rows = [...held, ...a.rows.filter((r) => !held.includes(r))];
-    return html`<li data-k="a:${a.id}"${none ? ' hidden' : ''}><button class="ppg-row" type="button" data-pf-open="${a.id}" aria-expanded="${open ? 'true' : 'false'}"><span class="ppg-ic">${pfMark(a)}</span><span><b>${a.name}</b>${PF_FULL[a.id] ? html` <span class="ppg-full">${PF_FULL[a.id]}</span>` : ''}<span class="ppg-tags">${held.map((r) => html`<span class="ppg-tag">${dot(r.place)}${amount(r)} ${r.placeName}</span>`)}</span></span><span class="ppg-r num"><b${a.v == null ? html` class="stale"` : ''}>${a.v != null ? fmt(a.v, a.dec, a.max) : a.soFar > 0n ? fmt(a.soFar, a.dec, a.max) : '—'}</b>${a.usd != null && a.usd >= 0.005 ? html`<small>${usdFmt(a.usd)}</small>` : ''}</span></button><ul class="wbal ppg-more"${open ? '' : ' hidden'}>${rows.map((r) => row({ ...r, note: pfWhere(r), errAt: r.placeName, gone: !held.includes(r) }))}</ul>${acts.length ? html`<div class="ppg-acts">${acts.map(([t, href]) => html`<a class="ppg-go" href="${href}">${t}</a>`)}</div>` : ''}</li>`;
+    return html`<li data-k="a:${a.id}"${none ? ' hidden' : ''}><button class="ppg-row" type="button" data-pf-open="${a.id}" aria-expanded="${open ? 'true' : 'false'}"><span class="ppg-ic">${pfMark(a)}</span><span><b>${a.name}</b>${PF_FULL[a.id] ? html` <span class="ppg-full">${PF_FULL[a.id]}</span>` : ''}<span class="ppg-tags">${tags(held)}</span></span><span class="ppg-r num"><b${a.v == null ? html` class="stale"` : ''}>${a.v != null ? fmtHeld(a.v, a.dec, a.max) : a.soFar > 0n ? fmtHeld(a.soFar, a.dec, a.max) : '—'}</b>${a.usd != null && a.usd >= 0.005 ? html`<small>${usdFmt(a.usd)}</small>` : ''}</span></button><ul class="wbal ppg-more"${open ? '' : ' hidden'}>${rows.map((r) => row({ ...r, note: pfWhere(r), errAt: r.placeName, gone: !held.includes(r) }))}</ul>${acts.length ? html`<div class="ppg-acts">${acts.map(([t, href]) => html`<a class="ppg-go" href="${href}">${t}</a>`)}</div>` : ''}</li>`;
   };
   const listed1 = pf.assets.some((a) => !a.rows.every(gone));
   const go = (r, word) => (r.href ? html`<a class="ppg-go" href="${r.href}">${word}</a>` : r.open ? html`<button class="ppg-go" type="button" data-dash-open="${r.open}">${word}</button>` : '');
@@ -3406,7 +3417,7 @@ function pfPageView() {
   const moving = listed().filter((x) => !actDone(x)).length;
   needs.push(...calm);
   if (moving) needs.push(html`<div class="ppg-need" data-k="moving"><span>${moving} thing${moving === 1 ? '' : 's'} in motion</span><button class="ppg-go" type="button" data-pf-act>Follow</button></div>`);
-  const positions = [...pf.positions, ...pf.owed];
+  const positions = [...pf.positions, ...pf.owed], earned = pf.earned.filter((r) => !(r.v === 0n && !r.live));      // (a reward of nothing is not listed)
   // liquidity in the vault tokens' markets is read apart from the rest (loadMarkets): until it is, or when it could not be, the card says so rather than "none"
   const mw = mktWho().join(), mkFailed = !!mw && MKT.failed === mw, mkReading = !!mw && !mkFailed && MKT.who !== mw;
   const soon = reading.length || wbReading, none = (all, some, out) => (!dashId() ? out : settled ? all : soon ? some : 'Nothing found in the places that could be read.');
@@ -3418,7 +3429,7 @@ function pfPageView() {
   </div><div>
     <div class="ppg-card ppg-o2"><h2>Needs you</h2>${needs.length ? html`<div class="ppg-needs">${needs}</div>` : html`<p class="note">${none('Nothing is waiting on you.', 'Nothing so far. Still reading.', 'Open a wallet to see what is waiting on you.')}</p>`}</div>
     <div class="ppg-card ppg-o4"><h2>Positions</h2>${positions.length ? html`<ul class="wbal">${positions.map(row)}</ul>${pf.owed.length ? html`<p class="note">Loans and vaults are listed here, not counted in the total.</p>` : ''}${mkNote}` : mkFailed ? mkNote : mkReading ? html`<p class="note">Reading your liquidity…</p>` : html`<p class="note">${none('No liquidity, farm or loan yet.', 'None so far. Still reading.', 'Your liquidity, farms and loans show here.')} <a href="/farm/">Farm</a></p>`}</div>
-    ${pf.earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${pf.earned.map(row)}</ul></div>` : ''}
+    ${earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${earned.map(row)}</ul></div>` : ''}
   </div></div><section class="ppg-card ppg-nft" data-k="nft" data-live aria-labelledby="nf-h" hidden></section>`;
 }
 // The view is put in place node by node. Whatever says the same as before stays the element it was, so the focus, a button held down or a line being copied outlives a read that lands meanwhile: written

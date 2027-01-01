@@ -48,8 +48,9 @@ test('a vault token is worth its pool\'s price, and a share of the pool its part
   // where the page puts them: an asset of its own, public, and a position
   const usd = (r) => (r.v == null ? null : r.usdPer != null ? Number(r.v) / 1e18 * r.usdPer : r.kind === 'tac' ? Number(r.v) / 1e18 * PX.tac : null), pf = byAsset(portfolio(rows, { usd }));
   assert.deepEqual(pf.assets.map((a) => [a.name, a.rows[0].placeName, a.rows[0].note]), [['vHABIT', 'Public', 'Bad Habits vault'], ['vMIL', 'Public', 'Milady Maker vault']]); assert.deepEqual(pf.positions.map((p) => p.label), ['vHABIT / TAC']);
-  const wait = vaultRows({ tokens: {}, shares: { habit: 5n }, vaults: null }, PX)[0], bad = vaultRows({ tokens: {}, shares: { habit: 5n }, vaults: null, failed: true }, PX)[0];
+  const wait = vaultRows({ tokens: {}, shares: { habit: 5n * E18 }, vaults: null }, PX)[0], bad = vaultRows({ tokens: {}, shares: { habit: 5n * E18 }, vaults: null, failed: true }, PX)[0];
   assert.equal(wait.v, null); assert.equal(wait.err, false); assert.equal(bad.err, true);
+  assert.deepEqual(vaultRows({ tokens: { habit: 10n ** 14n }, shares: { habit: 1000n }, vaults: null }, PX), [], 'what is left over when all of it was moved is not a holding');
 });
 
 test('what the API sends is checked, put in order and named', () => {

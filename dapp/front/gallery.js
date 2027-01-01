@@ -83,13 +83,15 @@ export function readOf(out, holders, pools) {
   }));
   return got;
 }
+// (what is left over when a vault's token or a pool's shares were all moved, less than either is shown to, is not held)
+const some = (v) => v > 10n ** 14n;
 // The page's rows for what is held in the vaults: a vault's token, worth its pool's price, and shares of that pool, worth their part of both sides in TAC. `vaults`: what readVaults found, by kind.
 export function vaultRows({ tokens = {}, shares = {}, vaults = null, failed = false } = {}, px = null) {
   const out = [], face = (k) => (k === 'milady' || k === 'aeon' ? `I:/shop/pfp-${k}.jpg` : `L:${VAULTS[k].vault}:${VAULTS[k].symbol.replace(/^v/, '')}`);
   for (const k of KINDS) {
     const v = VAULTS[k], pool = vaults?.[k]?.pool, one = pool ? Number(priceOf(pool)) / 1e18 : null, href = `/shop/#${k}/vault`;
-    if (tokens[k] > 0n) out.push({ key: `nfv-${k}`, icon: face(k), label: v.symbol, dec: 18, max: 4, v: tokens[k], usdPer: one != null && px?.tac ? one * px.tac : null, meta: 'public', where: `${TITLE[k]} vault`, href, show: true, acts: [['Open the vault', href]] });
-    if (shares[k] > 0n) {
+    if (some(tokens[k])) out.push({ key: `nfv-${k}`, icon: face(k), label: v.symbol, dec: 18, max: 4, v: tokens[k], usdPer: one != null && px?.tac ? one * px.tac : null, meta: 'public', where: `${TITLE[k]} vault`, href, show: true, acts: [['Open the vault', href]] });
+    if (some(shares[k])) {
       const q = pool ? quoteRemove(pool, shares[k]) : null;
       out.push({ key: `publ-nfv-${k}`, icons: [face(k), 'tk-tac'], label: `${v.symbol} / TAC`, kind: 'tac', unit: 'TAC', dec: 18, max: 2, v: q ? q.tac + q.shares * priceOf(pool) / E18 : null, err: !q && (failed || !!vaults), noDelta: true, show: true, href, meta: 'public', where: 'public' });
     }
@@ -162,7 +164,7 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
   }
   // what one of the vaults' tokens is worth now, for a wallet that holds some: the vaults' and pools' own answers, read the way the page reads any contract
   async function value() {
-    const g = G, kinds = KINDS.filter((k) => g.held.tokens[k] > 0n || g.held.shares[k] > 0n);
+    const g = G, kinds = KINDS.filter((k) => some(g.held.tokens[k]) || some(g.held.shares[k]));
     if (!kinds.length || g.vBusy) return;
     g.vBusy = true;
     try {
@@ -283,7 +285,7 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
     ask(holders) { sync(holders); const who = [...holders], pools = { ...G.pools }; return { calls: callsFor(who, pools), take: (out) => take(out, who, pools) }; },
     // the page's own rows for what is held in the vaults, and where the read of all this stands for the page's total: 'reading', 'failed' (a vault's price), or null
     rows: (holders) => (G.held && holders.join().toLowerCase() === G.who ? vaultRows({ ...G.held, vaults: G.vaults, failed: G.vErr }, px()) : []),
-    state: (holders) => (!G.held || holders.join().toLowerCase() !== G.who ? 'reading' : !KINDS.some((k) => G.held.tokens[k] > 0n || G.held.shares[k] > 0n) ? null : G.vErr ? 'failed' : G.vaults ? null : 'reading'),
+    state: (holders) => (!G.held || holders.join().toLowerCase() !== G.who ? 'reading' : !KINDS.some((k) => some(G.held.tokens[k]) || some(G.held.shares[k])) ? null : G.vErr ? 'failed' : G.vaults ? null : 'reading'),
     // how many NFTs they hold, as far as the chain has said
     held: (holders) => (G.held && holders.join().toLowerCase() === G.who ? total() : 0),
     // put in its place on the page (`node` is the page's own, and may be another one each time); `holders` is whose page it is now

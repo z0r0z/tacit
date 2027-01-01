@@ -56,7 +56,7 @@ const HELP = () => { window.__say = () => {
   const t = globalThis.__t, E18 = 10n ** 18n, E8 = 10n ** 8n, who = t.mktWho().join(), pub = t.S.key.pubHex, never = new Promise(() => {}), none = (id) => ({ id, value: 0n, notes: [] }), big = (n, one) => BigInt(Math.round((n || 0) * 1e6)) * one / 1000000n;
   Object.assign(t.TPX, { at: Date.now(), v: { mid: 0.0005, ethBtc: 30, usdBtc: 60000, wst: 1.2 } });      // ether $2,000, TAC $1
   Object.assign(t.TACB, { who, erc: big(x.tac, E18), err: null });
-  Object.assign(t.PUBX, x.unread ? { who: null } : { who, eth: big(x.eth, E18), tacbtc: 0n, tacusd: 0n, tacd: big(x.tacd, E18), tace: 0n });
+  Object.assign(t.PUBX, x.unread ? { who: null } : { who, eth: big(x.eth, E18), tacbtc: 0n, tacusd: 0n, tacd: big(x.tacd, E18), tace: big(x.tace, E18) });
   Object.assign(t.FARM, { q: null, errs: x.unread ? { who: t.S.address, precision: null, program: null } : t.FARM.errs });
   Object.assign(t.MKT, { who, held: [], failed: null });
   Object.assign(t.BTC, { pub, got: 3, sats: big(x.btc, E8), silent: 0n, pending: 0n, held: [], err: null, loading: null, at: Date.now() });
@@ -102,6 +102,8 @@ try {
   // what is held nowhere is not listed
   s = await seed({ eth: 1.5, tac: 0 });
   ok(s.order === 'eth' && s.assets.eth === '1.5 Public' && !/0%/.test(s.total), `a place with none of an asset, and an asset held nowhere, are left out (${JSON.stringify(s.assets)} / ${s.total})`);
+  s = await seed({ eth: 1.5, tace: 0.25, tac: 0.001 });
+  ok(s.assets.eth === '1.75 Public' && s.assets.tac === '<0.01 Public', `a place is named once for an asset, with all it holds there, and an amount too small to show is not called 0 (${JSON.stringify(s.assets)})`);
   s = await seed({});
   ok(s.order === '' && /Nothing to list yet\. Swap or deposit to start\./.test(s.list) && !/press one/.test(s.list) && /Nothing is waiting on you\./.test(s.needs) && /No liquidity, farm or loan yet\./.test(s.pos), `with nothing held the page says so and where to begin (${s.list.slice(0, 80)})`);
   ok((await page.$$eval('#dash-g .wb-go', (es) => es.length)) >= 2, 'the rows stay in the page, out of sight');
