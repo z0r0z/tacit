@@ -16,7 +16,7 @@ import { secp, sha256, hmac, bytesToHex, hexToBytes } from '../vendor/tacit-deps
 import { deriveLock, claimSecret } from '../adaptor-btc-lock.js';
 import { jointLock } from '../btcswap.js';
 import * as M from '../musig2.js';
-import { txToJson, txFromJson } from '../adaptor-btc-tx.js';
+import { txToJson, txFromJson, SATS_LOCK_MIN } from '../adaptor-btc-tx.js';
 import { pointTerms, escrowLockExit, ethFirstLockExit, claimAllowed, btcClaimReasons, MIN_CSV, ETH_FIRST_MIN_SECS } from './exits.js';
 import { STATE, NO_MEMO, finalLockReasons, readLocks, claimedSecret, stateOf, broadcastRaw, gasWeiFor, gasAddress, ESCROW_GAS, TIP_WEI } from './escrow.js';
 import { makeSwapStore } from './swap-store.js';
@@ -73,7 +73,9 @@ export function makeSwapClient(cfg) {
   function checkQuote(q, dir) {
     if (!q || q.dir !== dir || String(q.chainId) !== String(chainId) || lower(q.escrow) !== esc) fail('The provider quoted another chain, direction or escrow. Nothing was sent.');
     const sats = BigInt(q.sats), units = BigInt(q.units), csv = Number(q.csvBlocks);
-    if (!(sats > 546n) || !(units > 0n)) fail('The provider quoted no amount. Nothing was sent.');
+    if (!(sats > 0n) || !(units > 0n)) fail('The provider quoted no amount. Nothing was sent.');
+    // the Bitcoin lock is never made for less, so neither side locks anything for a swap under it
+    if (sats < BigInt(SATS_LOCK_MIN)) fail(`A swap is for at least ${SATS_LOCK_MIN.toLocaleString('en-US')} sats, and this one is for ${sats.toLocaleString('en-US')}. Nothing was sent.`, { tooSmall: true });
     if (units > maxUnits) fail(`One swap is at most ${Number(maxUnits) / 1e8} ETH. Nothing was sent.`, { tooLarge: true });
     if (!Number.isInteger(csv) || csv < MIN_CSV || csv > MAX_CSV) fail('The provider asks a Bitcoin timelock outside what this page takes. Nothing was sent.');
     if (!(Number(q.expiresAt) > now())) fail('That quote has run out. Ask again.', { requote: true });
@@ -472,7 +474,7 @@ export function makeSwapClient(cfg) {
     return wallet.withdraw({ recipient: gasOf(rec).address, asset: ASSET.ETH, units });
   }
 
-  return { quote, startB2e, startE2b, pump, recover, fundGas, records: () => store.all(), store, gasAddressOf: (rec) => gasOf(rec).address };
+  return { quote, costUnits: costUnitsOf, startB2e, startE2b, pump, recover, fundGas, records: () => store.all(), store, gasAddressOf: (rec) => gasOf(rec).address };
 }
 
 /** The provider's HTTP API (fastbridge-lp/v2/server.mjs). `fetchImpl` is the page's own (private-route) fetch where it has one. */

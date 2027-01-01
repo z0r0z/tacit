@@ -14,5 +14,5 @@
   "tickSecs": 20,
   "dataDir": "fastbridge-lp/v2/data",
   "maxFeeCapWei": "200000000000",
-  "policy": { "spreadBps": 50, "minSats": 10000, "maxUnits": 25000000, "maxOpen": 5 }
+  "policy": { "spreadBps": 50, "minSats": 20000, "maxUnits": 25000000, "maxOpen": 5 }
 }
