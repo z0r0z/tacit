@@ -2151,7 +2151,7 @@ async function go(direct = false) {
     if (t === 'withdraw' && !to) throw inField('sfc-to', 'Enter the Ethereum address or name to withdraw to.');
     // a .wei, .gwei or .eth name stands for the Ethereum address it points to: the wallet reads it, and the confirmation shows both
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw inField('sfc-to', 'Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
-    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw inField('sfc-to', classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
+    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !PAYS_NAME.test(to)) throw inField('sfc-to', classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
     // a coin a swap bought is being brought in right now (a proof is being made on this device): this one waits its turn
     for (let i = 0; psOn()?.busy() && i < 360 && mine === flow; i++) { if (!i) say('Finishing a step of your swap first\u2026'); await new Promise((ok) => setTimeout(ok, 500)); }
@@ -2484,6 +2484,15 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   if (handed) { S.tab = 'deposit'; $('sfc-amt').value = handed; }
   // and a link can open a tab (the landing's Send)
   if (!S.move && !handed && ['send', 'swap', 'withdraw', 'receive'].includes(asked.get('tab'))) { S.tab = asked.get('tab'); S.payStable = null; }
+  // The front page's Send leaves who is paid, and how much, in this tab's storage: neither is for a link, which a server's log keeps. Taken once; nothing is sent until the button here is pressed.
+  try {
+    const from = JSON.parse(sessionStorage.getItem('tacit-starfish-send-v1') || 'null');
+    sessionStorage.removeItem('tacit-starfish-send-v1');
+    if (from && Date.now() - from.at < 600_000 && ['send', 'withdraw'].includes(S.tab) && from.asset === S.asset.key) {
+      if (/^\d{1,12}(\.\d{1,8})?$/.test(from.amt || '')) $('sfc-amt').value = from.amt;
+      if (typeof from.to === 'string' && from.to.length < 3000) $('sfc-to').value = from.to;
+    }
+  } catch { }
   if (S.tab === 'swap' && !PS_COINS.includes(S.asset.id)) S.asset = assetOf('eth');
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);
