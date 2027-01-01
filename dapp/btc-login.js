@@ -279,17 +279,12 @@ export async function payWithBtc({ to, sats, btc = null, pick = null, look = pla
     const r = await ask(w, 'sendTransfer', { recipients: [{ address: to, amount: leather ? String(n) : n }], ...(leather ? { network: 'mainnet' } : {}) });
     return r?.txid;
   };
-  // Leather connects with a prompt of its own, so one that opened the key is asked to pay without it
-  const direct = leather && btc?.providerId === LEATHER && btc.address ? { address: btc.address } : null;
-  let from = mainnet(direct || await account(w, { quiet: true }) || await account(w));
+  // A wallet pays from the account it has in front, so the one looked at has to be in front still. Leather tells only by its connect prompt, which comes first.
+  const from = mainnet(await account(w, { quiet: true }) || await account(w));
   await look(from.address);
-  let txid;
-  try { txid = await send(); } catch (e) {
-    if (!direct || !e.away) throw e;
-    from = mainnet(await account(w));
-    await look(from.address);
-    txid = await send();
-  }
+  const now = leather ? from : await account(w, { quiet: true });
+  if (now ? now.address !== from.address : w.id === UNISAT) throw say(`${w.name} is on another account than the one whose coins were checked. Nothing was sent. Try again.`);
+  const txid = await send();
   if (!/^[0-9a-f]{64}$/i.test(String(txid || ''))) throw say(`${w.name} did not say what it sent. Check its activity before you send again.`);
   return { txid: String(txid).toLowerCase(), address: from.address, name: w.name };
 }
