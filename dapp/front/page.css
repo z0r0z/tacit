@@ -1215,7 +1215,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
     & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 74px; }
     & .hero h1 { font-size: clamp(46px, 13.4vw, 68px); } & .hero-t > .sub { margin-top: 12px; font-size: 16px; }
     & .hero-go { margin-top: 20px; } & .hero-go .btn { flex: 1; }
-    & .hero-pl { max-width: none; margin-top: 16px; } & .hero-pl .hero-pl-n { display: none; } & .hero-pl > :is(button, a):not([hidden]) { gap: 10px; min-height: 44px; } & .hero-pl b { width: 78px; font-size: 18px; } & .hero-pl a i { display: none; }
+    & .hero-pl { max-width: none; margin-top: 16px; } & .hero-pl .hero-pl-n { display: none; } & .hero-pl > :is(button, a):not([hidden]) { gap: 10px; min-height: 44px; } & .hero-pl b { width: 78px; font-size: 18px; }
     &.hx-on .hero { grid-template: "go" auto "card" auto / minmax(0, 1fr); align-content: start; }
     &.hx-on .hero-t { display: none; } &.hx-on .hero-go { margin: 0 0 6px; } & .hero > #hx { justify-self: center; margin-top: 0; }
     & .ld { height: calc(520vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * (var(--hero-h, 100svh - 84px))); }
@@ -1224,7 +1224,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
     & .hero { padding-bottom: 68px; } & .hero-pl { margin-top: 10px; } & .hero-pl a { display: none !important; } & .hero h1 { font-size: 38px; } & .hero-t > .sub { margin-top: 8px; font-size: 15px; line-height: 1.4; } & .hero-go { margin-top: 14px; }
   }
   /* on a phone the help desk's button waits half off the window's edge over a row (help/widget.js, .hw-peek), 10px past the page's gutter: the rows end short of it */
-  @media (max-width: 560px) { & .hero-pl > :is(button, a):not([hidden]) { padding-right: 12px; } }
+  @media (max-width: 560px) { & .hero-pl > :is(button, a):not([hidden]) { padding-right: 12px; } & .hero-pl a i { display: none; } }
 }
 @keyframes hx-turn { from { opacity: 0; transform: perspective(1400px) rotateY(-86deg) scale(.94); } 30% { opacity: 1; } to { opacity: 1; transform: perspective(1400px); } }
 @media (prefers-reduced-motion: reduce) { html.hx-turn .hero > #hx { animation: none !important; } }

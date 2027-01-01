@@ -77,7 +77,7 @@ test('season 2 before and after its first day: the neutral line says when it sta
   assert.equal(norm(m.season2Row(zero, USER, first)), '<div class="rw none s2"><h3>Season 2<span class="tag on">Day 1 of 90</span></h3><p class="st mute">Nothing earned yet</p></div>');
   // and with something earning: a total of 0, when the day settles, and what is earning
   const html = norm(m.season2Row(zero, USER, first, { sf: { points: 2, unlocking: 30, perDay: 0.5 }, pool: null, wei: 0n }));
-  assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 1 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute clock">Today’s TAC is claimable in 25 h \(00:30 UTC\)<\/p><div class="x"><p class="xh">Earning now<\/p><dl class="kv"><div><dt>Starfish points<\/dt><dd class="num">2\.0 unlocked · 30\.0 unlocking · ≈ 0\.50 TAC a day<\/dd><\/div><\/dl><\/div><\/div>$/);
+  assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 1 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute clock">Today’s TAC is claimable in 25 h \(00:30 UTC\)<\/p><div class="x"><p class="xh">Earning now<\/p><dl class="kv"><div><dt>Starfish points<\/dt><dd class="num"><span class="by">2\.0 unlocked · 30\.0 unlocking<\/span> <b>≈ 0\.50 TAC a day<\/b><\/dd><\/div><\/dl><\/div><\/div>$/);
   assert.doesNotMatch(html, /button|<a |warn|could not|error|unavailable|starts December/i);
   assert.equal(m.owed2(zero), 0n); assert.equal(m.claimed2(zero), 0n);
   const wrong = norm(m.season2Row({ state: 'wrong' }, USER, first));
@@ -301,12 +301,12 @@ test('with no wallet to press with, season 2 shows its amounts and no claim', as
 test('what this address is earning now: a line for each thing season 2 pays it for, dust left out, and shares under the minimum say so', () => {
   const m = mod();
   assert.equal(m.todayKv2(null), ''); assert.equal(m.todayKv2({ sf: null, pool: null, wei: 0n }), '');
-  assert.equal(norm(m.todayKv2({ sf: { points: 10.3, unlocking: 46.8, perDay: 0.04 }, pool: null, wei: 0n })), '<div><dt>Starfish points</dt><dd class="num">10.3 unlocked · 46.8 unlocking · ≈ 0.04 TAC a day</dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: { points: 10.3, unlocking: 46.8, perDay: 0.04 }, pool: null, wei: 0n })), '<div><dt>Starfish points</dt><dd class="num"><span class="by">10.3 unlocked · 46.8 unlocking</span> <b>≈ 0.04 TAC a day</b></dd></div>');
   assert.equal(norm(m.todayKv2({ sf: { points: 1234.4, unlocking: 0, perDay: null }, pool: null, wei: 0n })), '<div><dt>Starfish points</dt><dd class="num">1,234 unlocked</dd></div>', 'nothing unlocking, and no rate read: neither is said');
-  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 250, min: 20, perDay: 1.25 }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num">$250 of shares · ≈ 1.3 TAC a day</dd></div>');
-  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 12.5, min: 20, perDay: null }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num">$12.5 of shares · under the $20 that earns</dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 250, min: 20, perDay: 1.25 }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num"><span class="by">$250 of shares</span> <b>≈ 1.3 TAC a day</b></dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 12.5, min: 20, perDay: null }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num"><span class="by">$12.5 of shares</span> <b>under the $20 that earns</b></dd></div>');
   assert.equal(m.todayKv2({ sf: null, pool: { usd: 0.4, min: 20, perDay: null }, wei: 0n }), '', 'shares worth under a dollar are dust: no line');
-  assert.equal(norm(m.todayKv2({ sf: null, pool: null, wei: 3n * E18 / 2n })), '<div><dt>.wei names</dt><dd class="num">≈ 1.5 TAC today so far</dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: null, wei: 3n * E18 / 2n })), '<div><dt>.wei names</dt><dd class="num"><b>≈ 1.5 TAC today so far</b></dd></div>');
   const all = m.todayKv2({ sf: { points: 1, unlocking: 2, perDay: 3 }, pool: { usd: 100, min: 20, perDay: 2 }, wei: E18 });
   assert.deepEqual([...all.matchAll(/<dt>([^<]+)<\/dt>/g)].map((x) => x[1]), ['Starfish points', 'TAC/ETH pool', '.wei names'], 'in that order');
   assert.doesNotMatch(all, /<script|<a |<button/);

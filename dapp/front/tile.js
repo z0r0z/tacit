@@ -57,12 +57,23 @@ export function sfAmount(raw, pool, pay) {
   if (fraction.length > places) return { error: `Use at most ${places} decimal places for this deposit.` };
   return { amount: (whole || '0') + (fraction ? '.' + fraction : '') };
 }
+/** What is wrong with the amount, under its field: in the place and shape front/main.js has for the same (amountHint), so each takes up what the other said. */
+function amountSays(input, text) {
+  const row = input.closest('.fm'), next = row?.nextElementSibling;
+  let n = next?.matches('[data-amt-hint]') ? next : null;
+  if (!text) { if (n) { n.remove(); input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); } return; }
+  if (!n) { n = document.createElement('p'); n.className = 'note err'; n.dataset.amtHint = ''; n.id = `${input.id}-hint`; n.setAttribute('role', 'status'); row.after(n); }
+  n.textContent = text;
+  input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', n.id);
+  input.focus();
+}
 /** Where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`). */
 export function linkOf(s, input) {
   const p = poolOf(s.pool), [pk] = payOf(p, s.pay), q = new URLSearchParams();
   const { amount, error } = sfAmount(input?.value ?? s.amt, p, pk);
   input?.setCustomValidity(error || '');
-  if (error) { input?.reportValidity(); return null; }
+  if (input) amountSays(input, error);
+  if (error) return null;
   if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (amount) q.set('amt', amount); return `/starfish/?${q}`; }
   if (amount) { q.set('enter', amount); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
   const qs = q.toString();
@@ -140,7 +151,17 @@ export function wireTile(box, api, signal) {
     else if (t.id === 'sf-go') go();
     else api.ask('sfw' in t.dataset ? 'withdraw' : 'sfv1' in t.dataset ? 'v1' : 'pay');
   });
-  on('input', (e) => { if (e.target.id !== 'sf-amt') return; e.target.setCustomValidity(''); api.amount(e.target.value); });
+  on('input', (e) => {
+    if (e.target.id !== 'sf-amt') return;
+    const s = api.get(), p = poolOf(s.pool);
+    e.target.setCustomValidity('');
+    if (!sfAmount(e.target.value, p, payOf(p, s.pay)[0]).error) amountSays(e.target, '');
+    api.amount(e.target.value);
+  });
+  // the page the button leads to: what it is made of is fetched once the card is being used, and the page itself as the button is reached for
+  const next = (f) => import('/next-page.js').then(f, () => {}), to = () => linkOf(api.get());
+  on('pointerdown', (e) => { if (e.target.closest?.('#sf-go')) next((m) => m.ask(to())); else next((m) => m.warm(to()?.split('?')[0])); });
+  on('pointerover', (e) => { if (e.pointerType === 'mouse' && !api.get().amt && e.target.closest?.('#sf-go')) next((m) => m.ask(to())); });
   on('change', (e) => { if (e.target.id !== 'sf-coin') return; const s = api.get(), k = e.target.value; if (k === payOf(poolOf(s.pool), s.pay)[0]) return; api.set({ ...pickPool(s.pool, k) }); focus('.coin[data-pk="sf-coin"]'); });
   on('keydown', (e) => {
     if (e.target.id === 'sf-amt') { if (e.key === 'Enter') { e.preventDefault(); go(); } return; }
@@ -177,4 +198,7 @@ function early() {
   for (const ev of ['pointerdown', 'keydown']) box.addEventListener(ev, () => { TILE.touched = true; }, on);
   wireTile(box, { get: () => TILE, set, amount: (v) => { TILE.amt = v; }, ask: (what) => { TILE.then = what; } }, off.signal);      // its own code opens these: done when main.js is there
 }
-if (typeof document !== 'undefined') early();
+if (typeof document !== 'undefined') {
+  early();
+  window.addEventListener('load', () => setTimeout(() => import('/next-page.js').then((m) => m.follow(), () => {}), 2000), { once: true });
+}

@@ -159,4 +159,8 @@ addEventListener('keydown', (e) => {
 });
 paint();
 readAll();
+// a button of the form or Sign in, pressed before this script was here to answer (the page's head keeps which): it is pressed now
+const early = window.early; window.early = null;
+early?.click();
+setTimeout(() => import('/next-page.js').then((m) => m.follow(), () => {}), 3000);
 addEventListener('visibilitychange', () => { if (!document.hidden && !form.busy() && S.read) readAll(); });

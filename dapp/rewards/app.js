@@ -224,14 +224,15 @@ const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n)
 const num2 = (x) => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(1) : x.toFixed(2));
 // (words that stay together on a line)
 const nb = (s) => s.replace(/ /g, '\u00a0');
-// "Earning now": a line for each thing this address is doing that season 2 pays for.
+// "Earning now": a line for each thing this address is doing that season 2 pays for: what it pays, beside what that rests on (on a phone, over it).
+const earns = (name, by, pay) => `<div><dt>${name}</dt><dd class="num">${pay && by ? `<span class="by">${esc(by)}</span> ` : ''}${pay ? `<b>${esc(nb(pay))}</b>` : esc(by)}</dd></div>`;
 function todayKv2(x) {
   if (!x) return '';
   const rows = [];
-  if (x.sf) rows.push(`<div><dt>Starfish points</dt><dd class="num">${[`${num2(x.sf.points)} unlocked`, x.sf.unlocking > 0 && `${num2(x.sf.unlocking)} unlocking`, x.sf.perDay != null && `≈ ${num2(x.sf.perDay)} TAC a day`].filter(Boolean).map((s) => esc(nb(s))).join('\u00a0· ')}</dd></div>`);
+  if (x.sf) rows.push(earns('Starfish points', `${num2(x.sf.points)} unlocked${x.sf.unlocking > 0 ? ` · ${num2(x.sf.unlocking)} unlocking` : ''}`, x.sf.perDay != null ? `≈ ${num2(x.sf.perDay)} TAC a day` : ''));
   // (shares worth under a dollar are dust: no line; under the minimum, the line says why they earn nothing)
-  if (x.pool && x.pool.usd >= 1) rows.push(`<div><dt>TAC/ETH pool</dt><dd class="num">${esc(nb(`$${num2(x.pool.usd)} of shares`))}\u00a0· ${esc(nb(x.pool.perDay != null ? `≈ ${num2(x.pool.perDay)} TAC a day` : `under the $${Math.round(x.pool.min)} that earns`))}</dd></div>`);
-  if (x.wei > 0n) rows.push(`<div><dt>.wei names</dt><dd class="num">≈ ${tac(x.wei)} TAC today so far</dd></div>`);
+  if (x.pool && x.pool.usd >= 1) rows.push(earns('TAC/ETH pool', `$${num2(x.pool.usd)} of shares`, x.pool.perDay != null ? `≈ ${num2(x.pool.perDay)} TAC a day` : `under the $${Math.round(x.pool.min)} that earns`));
+  if (x.wei > 0n) rows.push(earns('.wei names', '', `≈ ${tac(x.wei)} TAC today so far`));
   return rows.join('');
 }
 const inTime2 = (ms) => { const m = Math.max(1, Math.round(ms / 60e3)); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
@@ -976,6 +977,7 @@ connect.restore().then(() => {
   if (pressed) connect.connect();
 });
 soon(() => { prime(); finder().catch(() => {}); readProgram(); });
+setTimeout(() => import('/next-page.js').then((m) => m.follow(), () => {}), 3000);
 // the side menu's place was kept from the first paint (the script in the head): if the menu has not come, the page takes the room back
 setTimeout(() => { if (!root.dataset.sidebar) delete root.dataset.side; }, 6000);
 readEarn();

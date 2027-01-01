@@ -204,7 +204,8 @@ html[data-lookup] #out:empty::before { content: ''; display: block; height: 410p
 .kv { margin: 14px 0 0; display: grid; }
 .kv div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--hair); }
 .kv dt { flex: none; max-width: 60%; color: var(--mute); } .kv dt .pairtk { vertical-align: middle; margin-right: 8px; } .kv dt .pairtk .tk { width: 20px; height: 20px; }
-.kv dd { margin: 0; text-align: right; text-wrap: balance; }
+.kv dd { margin: 0; text-align: right; text-wrap: balance; } .kv dd b { font-weight: 500; } .kv .by { margin-right: 10px; color: var(--mute); }
+@media (max-width: 560px) { .kv dd:has(.by) { display: grid; } .kv .by { order: 1; margin: 0; font-size: 13px; } }
 /* the folds under a result, and the boards: points by day, the leaderboards */
 .fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; color: var(--mute); padding: 8px 0 2px; } .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .fold[open] > summary::before { transform: rotate(90deg); } @media (hover: hover) { .fold > summary:hover { color: var(--ink); } }

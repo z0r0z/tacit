@@ -14,11 +14,15 @@ const root = document.documentElement, hero = document.querySelector('.hero');
 const CARD_LINK = /^#(?:card=|(?:shield|earn)\/)/;      // the links that open the card, as front-route.js has them
 const opened = () => root.classList.contains('hx-on');
 let send = null, started = false, near = false, at = -1, on = -2;
-const words = band?.querySelector('.ld-steps');
+const words = band?.querySelector('.ld-steps'), first = hero?.querySelector('.hero-t');
+let head = 0;                                                    // where the first screen's words begin, down from the top of the picture (kept while the card stands in their place)
 /** The canvas, and where the words begin and end on it: the picture takes the room they leave (scene.js). Under the top menu they have not yet moved over for the side one. */
 const size = () => {
   const c = canvas.getBoundingClientRect(), w = words.getBoundingClientRect(), over = root.dataset.menu === 'top' && innerWidth >= 960 ? 110 : 0;
-  return { width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820, top: Math.round(w.top - c.top), right: Math.round(w.right - c.left) + over };
+  if (first?.offsetParent) head = Math.round(first.getBoundingClientRect().top - band.getBoundingClientRect().top);
+  // (past .38 of the height the three have all the room they want, wherever the words are)
+  return { width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820, top: Math.round(w.top - c.top), right: Math.round(w.right - c.left) + over,
+    head: Math.min(head || Infinity, Math.round(canvas.clientHeight * 0.38)) };
 };
 /** Where the worker starts from. The front page is cross-origin isolated, and such a page may only start a worker that is sent with an embedder policy of its own, which this file
  *  is not: Chrome refused it, and the picture was drawn on the page's thread. A worker started from a blob has the page's policy, and what it imports is an ordinary load. */
@@ -166,7 +170,7 @@ if (band && canvas && steps.length) {
   addEventListener('resize', onScroll);
   // the words too: the picture is there before their fonts are, and they say where it may be
   fit = new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); });
-  fit.observe(canvas); fit.observe(words);
+  fit.observe(canvas); fit.observe(words); if (first) fit.observe(first);
   new IntersectionObserver((es) => { near = es.at(-1).isIntersecting; if (near) start(); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
   scrolled();
   // A page opened on the story (its first screen is part of it) starts the picture now. The watcher above says so only once the page has had
