@@ -164,7 +164,10 @@ const runs = {
 
     // what Starfish holds is sent from its own page
     await p.evaluate(SEED, ALL);
-    await pick(p, 'sfeth'); await put(p, '#hx-amt', '0.25'); await put(p, '#hx-rcpt', T2);
+    await pick(p, 'sfeth'); await put(p, '#hx-rcpt', T2);
+    await p.click('#hx-bal');
+    ok(await until(p, () => document.querySelector('#hx-amt').value === '2.4996' && /^They get/.test(window.__say().see)), `Max leaves room for the fee, which is on top: 2.5 less 0.0004 (${(await say(p)).amt})`);
+    await put(p, '#hx-amt', '0.25');
     ok(await until(p, () => /about 0\.\d+ ETH, on top/.test(window.__say().see)), `Starfish's fee is read and shown (${(await say(p)).see})`);
     await Promise.all([p.waitForURL(/\/starfish\//, { timeout: 30000, waitUntil: 'commit' }), p.click('#hx-go')]);
     ok(p.url() === `${BASE}/starfish/?tab=send&asset=eth`, `it is handed to Starfish, with neither the amount nor the address in the link (${p.url().replace(BASE, '')})`);
