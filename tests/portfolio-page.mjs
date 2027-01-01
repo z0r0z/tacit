@@ -31,7 +31,7 @@ PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, H
 const ROUTE = "export * from '/private-route.js?real'; export const nftFetch = () => (u) => window.__nft(u);";
 const server = http.createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (req.url === '/private-route.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(ROUTE); }
+  if (path === '/private-route.js' && !req.url.endsWith('?real')) { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(ROUTE); }
   let f = join(DAPP, path);
   if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
   if (path !== '/' && !existsSync(f)) { res.writeHead(404); return res.end('not found'); }

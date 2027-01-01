@@ -9,7 +9,7 @@ import {
 } from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 // preload-later:begin
-for (const u of ["/private-route.js?cb=ea8c5718","/evm-pool-relays.js","/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=ea8c5718","/evm-pool-relays.js?cb=8f2af592","/json-rpc.js?cb=e832415e","/eth-nodes.js?cb=42749e42","/wallet-prompts.js?cb=8e3022e0","/deposit-pause.js?cb=dd2e862c","/rpc-pace.js?cb=6394c88d","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js?cb=97254d69","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/nostr-board.js?cb=da974721"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const $ = (id) => document.getElementById(id);

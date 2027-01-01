@@ -106,7 +106,7 @@ test('the page keeps to its contract: a title, a strict CSP naming only the API,
   const doc = new JSDOM(PAGE).window.document;
   assert.equal(doc.title, 'tacit nodes');
   const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content;
-  assert.match(csp, /connect-src 'self' https:\/\/api\.tacit\.finance;/); assert.doesNotMatch(csp, /connect-src[^;]*\shttps:(\s|;)/); assert.match(csp, /script-src 'self';/);
+  assert.match(csp, /connect-src 'self' https:\/\/api\.tacit\.finance;/); assert.doesNotMatch(csp, /connect-src[^;]*\shttps:(\s|;)/); assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+';/);   // (the one inline script is the import map the build writes, pinned by its hash)
   assert.deepEqual([...doc.querySelectorAll('main h2')].map((h) => h.textContent), ['Run a node', 'How the app uses them']);
   assert.ok(doc.getElementById('lb') && doc.getElementById('only'));
   const text = doc.querySelector('main').textContent;

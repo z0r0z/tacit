@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tacit-praxis-ceremony.onrender.com https://tacit-points.onrender.com https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-/zLzAySXO3x2elIy8zZ0GhaV9Ikm23dmEzb57lzNqbg='; worker-src 'self'; connect-src 'self' https://tacit-praxis-ceremony.onrender.com https://tacit-points.onrender.com https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<!-- importmap:begin -->
+<script type="importmap">{"imports":{"/help/widget.js":"/help/widget.js?cb=1517449b","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69"}}</script>
+<!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit praxis</title>
 <meta name="description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
@@ -30,7 +33,7 @@
 <link rel="modulepreload" href="/praxis/app.js?cb=b14482b8">
 <link rel="modulepreload" href="/praxis/receipt.js?cb=3ee17087">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
-<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=97254d69" fetchpriority="high">
 <link rel="modulepreload" href="/pfp.js?cb=6b83a852">
 <link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
 <!-- preload:end -->
