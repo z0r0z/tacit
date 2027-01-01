@@ -30807,6 +30807,9 @@ function buildSatsSendTx({ inputs, recipientScript, recipientValue, changeScript
   };
 }
 
+// The Bitcoin fee a payment of amountSats to recipientAddr would pay now. Signs and sends nothing.
+function quoteSatsSend(recipientAddr, amountSats) { return buildAndBroadcastSatsSend({ recipientAddr, amountSats, preview: true }); }
+
 function satsSendFeeMargin(previewFee) { return Math.max(100, Math.ceil(previewFee / 10)); }
 
 // sweep: { minOut } sends every spendable coin worth its own fee (the address's coins and its silent payments) to this key's own address as one coin, after one fee, and refuses a result under minOut;
@@ -30921,6 +30924,7 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
     e.feeRose = true;
     throw e;
   }
+  if (preview) return { fee, amount: amt };
 
   const recheck = await scanHoldings();
   if (recheck && recheck instanceof Map) {
@@ -63581,7 +63585,7 @@ export {
   hash160, recordOpening,
   p2wpkhScript, TAP_NUMS, modN,
   buildAndBroadcastCXfer, buildAndBroadcastCEtch, buildAndBroadcastCMint,
-  buildAndBroadcastSatsSend, planSatsSweep, satsSendFeeMargin,
+  buildAndBroadcastSatsSend, quoteSatsSend, planSatsSweep, satsSendFeeMargin,
   ensureSatsFunded,
   _verifyAutoFulfilFundingTx as verifyAutoFulfilFundingTx,
   dropIdFromRevealTxid, dropKernelMsg, dropReclaimMsg,
