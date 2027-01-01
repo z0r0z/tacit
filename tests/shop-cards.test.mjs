@@ -293,7 +293,7 @@ test('the vanity picture is an image address a browser can read: UTF-8, no base6
 test('the API shelf becomes the page\'s listings and back, and a row that is not whole is left out', () => {
   const x = { id: idOf(1), listing: { ...L, tokenId: 7n, expiry: 1900000000n }, sig: SIG, block: 5 };
   const rows = listingRows([x]);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['block', 'collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
   assert.equal(rows[0].tokenId, '7'); assert.equal(typeof rows[0].priceTac, 'string');
   const back = listingsFromApi(JSON.parse(JSON.stringify(rows)));
   assert.equal(back.length, 1); assert.equal(back[0].id, x.id); assert.equal(back[0].sig, SIG);

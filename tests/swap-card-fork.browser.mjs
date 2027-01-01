@@ -2,6 +2,7 @@
 // The swap card, pressed in a browser, against an anvil fork of Ethereum mainnet. The page is the card's test harness (tests/swap-harness/);
 // every node the card asks is the fork, everything else off this machine is refused (so no solver is asked: the routes are the onchain ones),
 // and the wallet is a fresh account the fork signs for. Needs foundry's `anvil` and a mainnet RPC that serves state. Nothing leaves the fork.
+// One section gives the card an aggregator of its own (0x's address, answered here), which names more than its route pays, and then cannot fill at all: ONLY=next runs that alone.
 //
 //   node tests/swap-card-fork.browser.mjs          # FORK_RPC=<url>  PORT=8617  SHOTS=<dir>  PLAYWRIGHT=<path to playwright-core>
 import http from 'node:http';
@@ -11,6 +12,8 @@ import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { SNWAP_EXECUTORS } from '../dapp/zrouter-guard.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', 'dapp'), SH = join(HERE, 'swap-harness');
@@ -47,7 +50,7 @@ const balanceOf = async (t, a) => BigInt(await rpc('eth_call', [{ to: t, data: '
 const allowance = async (t, a, s) => BigInt(await rpc('eth_call', [{ to: t, data: '0xdd62ed3e' + word(a) + word(s) }, 'latest']));
 
 const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
-let nodeDown = false;
+let nodeDown = false, zeroX = null;   // `zeroX`: { price, firm }, what the stand-in aggregator answers; null, it is refused like the rest
 async function account() {
   const me = '0x' + randomBytes(20).toString('hex'), sent = [], signed = [];
   await rpc('anvil_setBalance', [me, '0x' + (50n * 10n ** 18n).toString(16)]);
@@ -75,6 +78,7 @@ async function account() {
       const a = await fetch(NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
       return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await a.text().then((x) => { if (process.env.DEBUG) { const j = JSON.parse(body), y = JSON.parse(x); console.log('rpc', Date.now() - t0, [j].flat().map((c) => c.method + ' ' + (c.params?.[0]?.to || '') + ' ' + String(c.params?.[0]?.data || '').slice(0, 10)).join(','), [y].flat().find((c) => c.error)?.error?.message?.slice(0, 90) || ''); } return x; }) });
     }
+    if (zeroX && u.hostname === 'api.zfi.wei.is' && u.pathname.startsWith('/0x/')) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(/\/price$/.test(u.pathname) ? { buyAmount: String(zeroX.price) } : zeroX.firm || {}) });
     return r.abort();
   });
   await ctx.exposeFunction('__wallet', async (method, params) => {
@@ -118,13 +122,65 @@ async function shownMin(page, dec) {
   const [i, f = ''] = m[1].replace(/,/g, '').split('.');
   return BigInt(i) * 10n ** BigInt(dec) + BigInt((f + '0'.repeat(dec)).slice(0, dec));
 }
+const cardSays = async (page) => `The card says: button "${await goText(page)}", out "${await page.$eval('#out', (x) => x.textContent.trim()).catch(() => '')}", routes "${await page.$eval('#rows', (x) => x.textContent.replace(/\s+/g, ' ').trim()).catch(() => '')}", "${await page.$eval('#q', (x) => x.textContent.replace(/\s+/g, ' ').trim()).catch(() => '')}"`;
+const until = (page, what, f) => page.waitForFunction(f, null, { timeout: 90000 }).catch(async (e) => { throw new Error(`${what}: ${e.message} ${await cardSays(page)}`); });
 async function press(page) {
   await page.click('#go');
-  await page.waitForFunction(() => /Done|did not|Nothing (was|else)|nothing was|failed|moved|could not|not enough/.test(document.querySelector('#q')?.textContent || ''), null, { timeout: 120000 });
+  await page.waitForFunction(() => /Done|did not|Nothing (was|else)|nothing was|failed|moved|could not|not enough/.test(document.querySelector('#q')?.textContent || ''), null, { timeout: 180000 })
+    .catch(async (e) => { throw new Error(`the press: ${e.message} ${await cardSays(page)}`); });
   return page.$eval('#q', (e) => e.textContent.replace(/\s+/g, ' ').trim());
 }
 
 try {
+  console.log('an aggregator that names more than it pays is ranked by what it pays; one that cannot fill at the press gives way to the next best route, in the same press');
+  {
+    const c = await account(), units = (x) => { const [i, f = ''] = x.replace(/,/g, '').split('.'); return BigInt(i) * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18)); };
+    const figure = () => c.page.$eval('#out', (e) => e.textContent.trim()), best = () => c.page.$eval('#rows [aria-checked="true"]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+    const listen = () => c.page.evaluate(() => { window.__said = []; window.__tops = []; window.__ear?.disconnect(); (window.__ear = new MutationObserver(() => { window.__said.push(document.querySelector('#q')?.textContent || ''); const o = document.querySelector('#out'); if (!o.classList.contains('busy')) window.__tops.push(o.textContent.trim()); })).observe(document.querySelector('#sw'), { childList: true, subtree: true, characterData: true, attributes: true }); });
+    // the stand-in's router: it makes the one call its calldata carries (a transfer of the coin bought, out of what it holds), so it pays exactly what is asked of it until it runs dry
+    const LANE = '0x' + '5a'.repeat(20), FWD = Object.keys(SNWAP_EXECUTORS).find((a) => SNWAP_EXECUTORS[a] === '0x');
+    await rpc('anvil_setCode', [LANE, '0x' + '36 6020 90 03 80 6020 6000 37 6000 6000 82 6000 6000 6000 35 5a f1 15 601e 57 00 5b 6000 6000 fd'.replace(/ /g, '')]);
+    const stock = (coin, v) => rpc('anvil_setStorageAt', [coin, '0x' + Buffer.from(keccak_256(Buffer.from(word(LANE) + BigInt(coin === DAI ? 2 : 9).toString(16).padStart(64, '0'), 'hex'))).toString('hex'), '0x' + v.toString(16).padStart(64, '0')]);
+    const pays = (coin, v, named) => ({ buyAmount: String(named), transaction: { to: LANE, data: '0x' + word(coin) + 'a9059cbb' + word(FWD) + v.toString(16).padStart(64, '0') } });
+    for (const [from, to, amt, out, dec] of [['ETH', 'DAI', '1', DAI, 18n], ['DAI', 'USDC', '1500', USDC, 6n]]) {
+      zeroX = null; await stock(out, 10n ** 30n);
+      await open(c.page, `/swap/?from=${from}&to=${to}&amt=${amt}`);
+      await connectAndQuote(c.page);
+      const own = units(await figure()) / 10n ** (18n - dec), named = (own * 1004n) / 1000n, paid = (own * 1002n) / 1000n;
+      zeroX = { price: named, firm: pays(out, paid, named) };
+      await listen();
+      await c.page.fill('#amt', `${amt}.0`);
+      await until(c.page, '0x is the best, run', () => /0x.*tested.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+      const shown = units(await figure()) / 10n ** (18n - dec), tops = await c.page.evaluate(() => window.__tops), first = tops.findIndex((t) => t && units(t) / 10n ** (18n - dec) === own), claim = tops.slice(Math.max(first, 0)).find((t) => t && units(t) / 10n ** (18n - dec) > (paid * 10005n) / 10000n);
+      ok(shown <= paid && shown * 10005n >= paid * 10000n && !claim, `${from} to ${to}: 0x names ${Number(named) / 10 ** Number(dec)} and pays ${Number(paid) / 10 ** Number(dec)}: the card shows ${await figure()}, and once our own route is in, never the price named (${await best()}; seen: ${[...new Set(tops)].join(', ')})`);
+      await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+      const go = async (what, more) => {
+        const min = await shownMin(c.page, Number(dec)), before = c.sent.length, had = await balanceOf(out, c.me);
+        await listen();
+        const said = await press(c.page), heard = await c.page.evaluate(() => window.__said.join(' | ')), got = (await balanceOf(out, c.me)) - had, sent = c.sent.slice(before);
+        ok(/Done/.test(said) && min > 0n && got >= min, `${what}: ${amt} ${from} paid ${Number(got) / 10 ** Number(dec)} ${to}, at least the ${Number(min) / 10 ** Number(dec)} shown (${said.slice(0, 90)})`);
+        await more({ got, heard, sent, swaps: sent.filter((t) => t.to.toLowerCase() === ZROUTER).length, approvals: sent.filter((t) => t.data.startsWith('0x095ea7b3')).length });
+      };
+      const over = (heard) => (/[^|]*so this goes through [^|]*/.exec(heard) || [''])[0].trim().slice(0, 170);
+      if (from === 'ETH') {
+        await go('the route that was run is the one sent', ({ got, swaps }) => { ok(got === paid && swaps === 1, `it paid to the last unit what it was seen to pay (${got})`); });
+        zeroX.firm = null;   // (the card has cleared the amount; typed again, 0x is ranked by what it paid a moment ago, and its route is read at the press)
+        await c.page.fill('#amt', amt);
+        await until(c.page, '0x is the best again', () => /0x.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+        await until(c.page, 'the button is ready again', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+        await go('no route from 0x any more', ({ heard, swaps }) => { ok(/0x has no route for this right now, so this goes through /.test(heard) && swaps === 1, `and it said why it went another way (${over(heard)})`); });
+      } else {
+        await stock(out, 0n);
+        await go('0x dried up since it was run', ({ heard, swaps, approvals, sent }) => { ok(/0x would fail, so this goes through /.test(heard) && swaps === 1 && approvals === 1, `and it said why, with one approval for both routes (${over(heard)}; ${sent.length} transactions)`); });
+      }
+      await shot(c.page, `next-${from}`);
+    }
+    ok(!c.page.errs.length, `no page errors ${c.page.errs.join(' | ')}`);
+    zeroX = null;
+    await c.ctx.close();
+  }
+  if (process.env.ONLY === 'next') throw Object.assign(new Error('only this was asked for'), { only: true });
+
   const a = await account(), { page, me } = a;
 
   console.log('ETH to DAI');
@@ -198,7 +254,7 @@ try {
   await shot(page, 'dip');
 
   ok(!page.errs.length && !b.page.errs.length, `no page errors ${[...page.errs, ...b.page.errs].join(' | ')}`);
-} catch (e) { fail++; console.log('FAIL -', e.message.slice(0, 600)); }
+} catch (e) { if (!e.only) { fail++; console.log('FAIL -', e.message.slice(0, 600)); } }
 finally { await browser.close(); server.close(); anvil.kill(); }
 console.log(`\n${pass} passed, ${fail} failed.`);
 process.exit(fail ? 1 : 0);

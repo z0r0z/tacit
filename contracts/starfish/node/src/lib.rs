@@ -17,11 +17,11 @@ pub mod serve;
 pub mod sham;
 
 use relation::Remembered;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::marker::PhantomData;
 use tacit_block_v2::nf_tree::NfTree;
 use tacit_block_v2::{
-    apply, forced_spend, list_hash, memo_hash, plan, run, BlockData, BlockIn, BlockOut, NfMember, NfWitness, Relation, SpendIn, State,
+    apply, forced_spend, h64, list_hash, memo_hash, nf_record, plan, run, BlockData, BlockIn, BlockOut, NfMember, NfWitness, Relation, SpendIn, State,
     ASSETS, BLOCK_WORDS, DEPOSIT_LEN, EXIT_LEN, MEMO_LEN, MIGRATION_LEN, MIGRATION_TOTAL_LEN, NO_CAP, TREE_DEPTH,
 };
 
@@ -89,6 +89,57 @@ impl<R: Relation> NoteTree<R> {
             }
             (lo, hi) = (plo, phi);
         }
+    }
+}
+
+/// The nullifier tree with a few keys entered on top of it, the tree itself left as it is: the records and nodes the entries change are
+/// kept here and every other one is read from the tree, so a trial block costs what its own keys cost, not a copy of the tree.
+struct NfOverlay<'a> {
+    base: &'a NfTree,
+    size: u64,
+    records: HashMap<u64, ([u8; 32], [u8; 32])>,
+    /// The values entered here, with their records' indices.
+    entered: BTreeMap<[u8; 32], u64>,
+    nodes: HashMap<(usize, u64), [u8; 32]>,
+}
+
+impl<'a> NfOverlay<'a> {
+    fn new(base: &'a NfTree) -> NfOverlay<'a> {
+        NfOverlay { base, size: base.records.len() as u64, records: HashMap::new(), entered: BTreeMap::new(), nodes: HashMap::new() }
+    }
+
+    fn path(&self, i: u64) -> Vec<[u8; 32]> {
+        let mut p = self.base.path(i);
+        for (d, sib) in p.iter_mut().enumerate() {
+            if let Some(n) = self.nodes.get(&(d, (i >> d) ^ 1)) {
+                *sib = *n;
+            }
+        }
+        p
+    }
+
+    fn put(&mut self, i: u64, value: [u8; 32], next: [u8; 32]) {
+        self.records.insert(i, (value, next));
+        let mut cur = nf_record(&value, &next);
+        for (d, sib) in self.path(i).iter().enumerate() {
+            let at = i >> d;
+            self.nodes.insert((d, at), cur);
+            cur = if at & 1 == 1 { h64(sib, &cur) } else { h64(&cur, sib) };
+        }
+    }
+
+    /// Enters `v`, which is not in the tree, and returns the witness a block carries for it: `NfTree::insert`'s.
+    fn insert(&mut self, v: &[u8; 32]) -> NfWitness {
+        let below = |m: &BTreeMap<[u8; 32], u64>| m.range(..*v).next_back().map(|(k, i)| (*k, *i));
+        let (low_value, low_index) = below(&self.base.by_value).max(below(&self.entered)).expect("the head record is below every nullifier");
+        let low_next = self.records.get(&low_index).map_or_else(|| self.base.records[low_index as usize].1, |r| r.1);
+        let low_path = self.path(low_index);
+        self.put(low_index, low_value, *v);
+        let slot_path = self.path(self.size);
+        self.put(self.size, *v, low_next);
+        self.entered.insert(*v, self.size);
+        self.size += 1;
+        NfWitness { low_value, low_next, low_index, low_path, slot_path }
     }
 }
 
@@ -325,7 +376,7 @@ impl<R: Relation> Node<R> {
         if keys.iter().any(|k| self.spent(k)) {
             return Err("a note or deposit it spends is spent".into());
         }
-        let mut nf = self.nf.clone();
+        let mut nf = NfOverlay::new(&self.nf);
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nf.insert(k)).collect();
         let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), skipped: skipped.to_vec(), queued: queued.to_vec(), members, nfw, time, fee_to, caps: self.caps };
         let (next, out, data) = apply::<Remembered<R>>(&input.prev, &input.own, &input.skipped, &input.queued, &input.members, &input.nfw, time, fee_to, self.caps)?;

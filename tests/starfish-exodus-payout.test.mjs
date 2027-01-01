@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { keccak_256 } from '@noble/hashes/sha3';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
@@ -46,9 +47,9 @@ const reset = (over = {}) => {
   store = new Map([['tacit-v2-exodus-payout:cafe', TO]]);
   asked.length = 0;
 };
-T.configure({
-  owner: () => TO,
-  readAt: async (to, data) => {
+const TOKENS = new Set(['TAC()', 'tacToken()', 'SWITCHED_TAC()', 'DAI()', 'WSTETH()', 'BOX_IMPL()'].map((sig) => Buffer.from(keccak_256(new TextEncoder().encode(sig))).subarray(0, 4).toString('hex')));
+const readChain = async (to, data) => {
+  if (TOKENS.has(data.slice(2, 10))) return '0x' + word(BigInt('0x' + '70'.repeat(20)));
     const sel = data.slice(2, 10), a = to.toLowerCase();
     if (a === CORE && sel === '054f7d9c') return '0x' + word(chain.frozen ? 1 : 0);
     if (a === CORE && sel === '47885781') { assert.equal(data.slice(10), COMMITMENT); return '0x' + word(chain.committed); }
@@ -71,7 +72,12 @@ T.configure({
       return '0x';
     }
     throw new Error(`unexpected read ${to} ${data.slice(0, 10)}`);
-  },
+};
+T.configure({
+  owner: () => TO,
+  keccak: keccak_256,
+  readAt: readChain,
+  readEach: (to, data) => Promise.all((chain.endpoints || [readChain, readChain, readChain]).map((r) => r(to, data).catch(() => null))),
   getBlock: async (tag) => ({ number: tag === 'latest' ? '0x100' : tag, timestamp: '0x' + chain.now.toString(16) }),
   sendTx: async (tx) => {
     const sel = strip(tx.data).slice(0, 8);
@@ -296,4 +302,49 @@ test('with the page\'s other leaders as sources: a wrong state or witness from o
     globalThis.fetch = realFetch; T.configure({ exodusSources: undefined });
     leaderState = () => '0x' + Buffer.from(STATE).toString('hex'); leaderWitness = (nf) => witness(nf);
   }
+});
+
+// ── recovery reads, from several endpoints ──
+const nobodyAsked = (keysSeen) => assert.deepEqual(keysSeen, [], 'nothing was asked yet');
+const watchKeys = () => { const seen = []; const spy = async (to, data) => { if (data.includes(BINDKEY) || data.includes(NK)) seen.push(data); return readChain(to, data); }; T.configure({ readAt: spy }); return seen; };
+const honest = (over) => async (to, data) => {
+  const sel = data.slice(2, 10);
+  if (sel === '054f7d9c') return '0x' + word(over.frozen ?? 1);
+  if (sel === '47885781') return '0x' + word(over.committed ?? chain.committed);
+  return readChain(to, data);
+};
+
+test('the status follows what most endpoints say about the freeze', async () => {
+  reset(); const seen = watchKeys();
+  try {
+    chain.endpoints = [readChain, honest({ frozen: 0 }), honest({ frozen: 0 })];
+    assert.equal((await T.exodusStatus(wallet)).stage, 'committed');
+    nobodyAsked(seen);
+  } finally { T.configure({ readAt: readChain }); }
+});
+
+test('a bind is built once most endpoints show the commitment', async () => {
+  reset(); const seen = watchKeys(); let built = 0;
+  const w = { ...wallet, exodusBindCall: (...a) => { built++; return wallet.exodusBindCall(...a); } };
+  try {
+    chain.endpoints = [readChain, honest({ committed: 0 }), honest({ committed: 0 })];
+    assert.equal((await T.exodusStatus(w)).stage, 'committed');
+    store = new Map();
+    await assert.rejects(T.exodus(w, TO, { pollMs: 1 }), /do not agree that your recovery commitment is on chain\. Nothing was sent/);
+    assert.equal(built, 0); nobodyAsked(seen);
+    assert.deepEqual(chain.sent.map((t) => strip(t.data).slice(0, 8)), ['47885781'], 'the commitment alone was sent');
+  } finally { T.configure({ readAt: readChain }); }
+});
+
+test('too few endpoints answering is not agreement, and one that lags behind does not stop an exit', async () => {
+  reset(); const seen = watchKeys(), down = async () => { throw new Error('down'); };
+  try {
+    chain.endpoints = [readChain, down, down];
+    assert.equal((await T.exodusStatus(wallet)).stage, 'committed'); nobodyAsked(seen);
+    chain.endpoints = [readChain, readChain, honest({ committed: 0, frozen: 0 })];
+    assert.equal((await T.exodusStatus(wallet)).stage, 'bound');
+    store = new Map(); chain.sent = [];
+    await T.exodus(wallet, TO, { pollMs: 1 });
+    assert.deepEqual(chain.sent.map((t) => strip(t.data).slice(0, 8)), ['47885781', 'aabbccdd'], 'committed, then bound');
+  } finally { T.configure({ readAt: readChain }); }
 });

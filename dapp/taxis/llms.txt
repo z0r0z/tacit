@@ -18,7 +18,7 @@ Demos as data: https://tacit.finance/taxis/demos.json
 ## What is shipped
 
 - Gates on mainnet: balance (an Ethereum account holds at least an amount of ETH), payment (a Bitcoin payment of at least a price reaches a script), spent coin (a named Bitcoin coin is spent).
-- Next: a storage gate (one field of one contract’s storage slot). In development: txBTC. Deployment pending: the Tacit V2 bridge.
+- Next: a storage gate (one field of one contract’s storage slot). In development: txBTC (its first lock is on mainnet: https://tacit.finance/taxis/#txbtc). Deployment pending: the Tacit V2 bridge.
 
 ## Lock sats to an Ethereum balance
 

@@ -10,7 +10,7 @@ const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.lengt
 
 export function placeOf(it) {
   const k = it.key;
-  if (/^(lpf?|publ|tidelp)-/.test(k) || k === 'pubf') return 'lp';
+  if (/^(?:(?:lpf?|publ|tidelp)-|lpx0x)/.test(k) || k === 'pubf') return 'lp';
   if (k.startsWith('sf-')) return 'starfish';
   if (k.startsWith('tide-')) return 'tide';
   if (EARNED.has(k)) return 'earned';
@@ -88,10 +88,11 @@ export function portfolio(items, { usd = () => null, amount = (v) => String(v), 
   const by = Object.fromEntries(PLACES.map(([id]) => [id, []])), pools = new Map();
   for (const it of items || []) {
     if (it.key === 'tac') {
-      const priv = it.priv ?? null, pub = it.v != null && priv != null ? it.v - priv : null;
+      // its two parts come from two reads (the pool's, and the wallet's own balance), and one of them being out, or failed, says nothing of the other
+      const priv = it.priv ?? null, pub = it.pub ?? (it.v != null && priv != null ? it.v - priv : null);
       const base = { ...it, meta: '', note: '' };
-      if (hasKey) by.private.push({ ...base, v: priv, place: 'private' });
-      if (!hasKey || pub == null || pub > 0n) by.public.push({ ...base, key: 'tacpub', kind: 'tac', v: pub, noteVals: null, place: 'public' });
+      if (hasKey) by.private.push({ ...base, v: priv, err: priv == null && !!(it.privErr ?? it.err), place: 'private' });
+      if (!hasKey || pub == null || pub > 0n) by.public.push({ ...base, key: 'tacpub', kind: 'tac', v: pub, err: pub == null && !!(it.pubErr ?? it.err), noteVals: null, place: 'public' });
       continue;
     }
     const lp = /^(lpf?)-(.+)$/.exec(it.key);

@@ -29,6 +29,8 @@ const lightFirst = (hosts, method) => {
 // A node that says when its allowance comes back ('retry in 51528 s', data.retryAfter) is believed, up to an hour: BuidlGuidl's cap is on every visitor of this site together, so a
 // probe every few minutes from every browser can only fail. Not exported: this file is served without a cache token, and a page may hold it older than the one that imports it.
 const toldMs = (e) => { const s = Number(e?.data?.retryAfter) || Number(/retry in ~?(\d+)\s*s\b/i.exec(String(e?.message || ''))?.[1]); return Number.isFinite(s) && s > 0 ? s * 1000 : null; };
+// An eth_call that ran through the gas it was given: an answer about that call, and no sign of a node in trouble. (A node that refuses the gas itself says 'gas required exceeds', and does rest.)
+const SPENT = /^(?:execution )?out of gas$/i;
 const SHARED = new WeakMap(), PAGE = {};
 export function nodeHealth({ now = () => Date.now(), store = null, key = 'tacit-rpc-rest-v1', strict = false, shared = false } = {}) {
   const scope = shared ? (typeof shared === 'object' || typeof shared === 'function' ? shared : PAGE) : null;
@@ -83,7 +85,7 @@ export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeo
         (e) => {
           clearTimeout(timer); ctrls.delete(ctrl); live--; if (over) return;
           if (e.revert) return finish(reject, e);
-          if (health && (!e.rpc || health.strict || LIMITED.test(e.message))) { const kind = ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down'; health.fail(h, kind, kind === 'quota' ? toldMs(e) : null); }
+          if (health && (!e.rpc || (health.strict && !SPENT.test(e.message)) || LIMITED.test(e.message))) { const kind = ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down'; health.fail(h, kind, kind === 'quota' ? toldMs(e) : null); }
           last = e; if (next < list.length) launch(); else if (!live) { if (softNull) finish(resolve, null); else finish(reject, last); }
         },
       );

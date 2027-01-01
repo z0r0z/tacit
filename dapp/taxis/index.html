@@ -23,11 +23,12 @@
 <link rel="icon" type="image/svg+xml" href="/taxis/mark.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=908a0374">
-<link rel="modulepreload" href="/taxis/ui.js?cb=a6520b5a">
-<link rel="modulepreload" href="/taxis/tracker.js?cb=6ef4ad76">
+<link rel="modulepreload" href="/taxis/app.js?cb=20b8d3af">
+<link rel="modulepreload" href="/taxis/ui.js?cb=ee988cd7">
+<link rel="modulepreload" href="/taxis/tracker.js?cb=25ce4e53">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
+<link rel="modulepreload" href="/taxis/txbtc.js?cb=4584d910">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -263,6 +264,15 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .deep > summary + .sec { border-top: 0; margin-top: 30px; padding-top: 0; }
 .deep + .credits { margin-top: 44px; }
 .demo:last-child { padding-bottom: 6px; }
+/* txBTC: a lock's steps beside the picture its token draws on chain */
+.txl h3 { margin-bottom: 18px; }
+.txl-b { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 24px; align-items: start; }
+.txl figure { margin: 0; font-size: 11.5px; color: var(--mute); }
+.txl img { display: block; width: 100%; height: auto; border-radius: 12px; margin-bottom: 6px; }
+.txl .s > div { grid-template-columns: 10.5em minmax(0, 1fr); }
+.txl .facts { margin-top: 16px; }
+@media (max-width: 760px) { .txl-b { grid-template-columns: minmax(0, 1fr); } .txl figure { max-width: 220px; } }
+@media (max-width: 640px) { .txl .s > div { grid-template-columns: 1fr; } }
 
 /* the technology: a spec sheet, a term and its line */
 .tech { display: grid; border-top: 1px solid var(--hair); }
@@ -730,7 +740,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=b6c1cdf8"></script>
+<script type="module" src="/chrome.js?cb=f7c0411a"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -814,6 +824,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
       <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
+    </section>
+
+    <section class="sec" id="txbtc" aria-labelledby="tx-h">
+      <h2 id="tx-h"><a class="self" href="#txbtc">txBTC on mainnet</a></h2>
+      <p class="lead">Bitcoin as a token on Ethereum, one unit a satoshi. Each coin sits in a lethe: its key is made in shares, sealed to the token&rsquo;s burn, then forgotten. Experimental software, small amounts. Each step below is read from the chain.</p>
+      <div class="demos" id="txbtc-list"><p class="mute">Reading the chain&hellip;</p></div>
+      <noscript><p>This section needs JavaScript: it is read from the chain.</p></noscript>
     </section>
 
     <section class="sec" id="guide" aria-labelledby="gd-h">
@@ -1036,7 +1053,7 @@ python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-
         </li>
         <li>
           <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
-          <span><b class="gn">txBTC</b><span class="gf">Bitcoin as a token on Ethereum, backed by Taxis locks.</span></span>
+          <span><b class="gn">txBTC</b><span class="gf">Bitcoin as a token on Ethereum, backed by Taxis locks. <a href="#txbtc">The first lock is on mainnet</a>.</span></span>
           <span class="pf">In development</span>
         </li>
         <li>
@@ -1248,6 +1265,6 @@ python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=908a0374"></script>
+<script type="module" src="/taxis/app.js?cb=20b8d3af"></script>
 </body>
 </html>

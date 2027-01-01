@@ -292,7 +292,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["request", "Request", "/#/payments/request", ""],
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
-      ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
+      ["overview", "Overview", "/#/chains/overview", "TAC crosses today. Tacit V2 carries ETH and tokens next."],
       ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT, either way, with no provider fee."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Back with Tacit V2."],
       ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Bring over, merge or split your TAC on Bitcoin, and follow notes still moving."],

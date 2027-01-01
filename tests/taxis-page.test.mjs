@@ -15,6 +15,7 @@ const ui = await import('../dapp/taxis/ui.js');
 const trk = await import('../dapp/taxis/tracker.js');
 const lf = await import('../dapp/taxis/life.js');
 const dec = await import('../dapp/taxis/decode.js');
+const tx = await import('../dapp/taxis/txbtc.js');
 
 const read = (p) => readFileSync(new URL(`../dapp/taxis/${p}`, import.meta.url), 'utf8');
 const PAGE = read('index.html');
@@ -710,7 +711,7 @@ const BANNED = [
 test('words the page never uses: zero-knowledge, private, privacy, proven, a rehearsal, hardening plans, yield or advice', () => {
   for (const [name, text] of Object.entries(COPY)) for (const [re, what] of BANNED) { const m = re.exec(text); assert.equal(m, null, `${name} says "${m?.[0]}" (${what})`); }
   assert.deepEqual(Object.keys(COPY), ['the page', 'demos.json', ...JS_FILES], 'the page, the data file and every script were read');
-  assert.deepEqual([...JS_FILES].sort(), ['app.js', 'decode.js', 'life.js', 'tracker.js', 'ui.js'], 'a new script is a decision, made on purpose');
+  assert.deepEqual([...JS_FILES].sort(), ['app.js', 'decode.js', 'life.js', 'tracker.js', 'txbtc.js', 'ui.js'], 'a new script is a decision, made on purpose');
 });
 
 // generated from the files when this test was written; a new entry is a decision, made on purpose
@@ -745,6 +746,12 @@ const PUBLIC_HEX = new Set([
   'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513',
   'e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd',
   'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
+  // txBTC's first lock: its NFT contract, its mint, and the event topics txbtc.js filters by
+  'e09d4a69928b3cf70dc8809a062215b1864e90a4',
+  '208b460bc2dccaaaa69d7f3510ce136069a5debe1e413445168e3eda43c1af60',
+  '2022440f50631d636ef51e9ece9d4188f8acca12f949b0a5f038d1a40450bd65',
+  'c54e58b354929a6a4a12e153f2a98c4c92566087d94655f6ad67b9fdfdf500ff',
+  'ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
 ]);
 const PUBLIC_STATEMENTS = new Set([
   'eeb16ec0a47517c571f1b3a47afe064c97d7db45e72ee9522dc2bf51a8d017eb',
@@ -763,7 +770,7 @@ const PUBLIC_ADDRESSES = new Set([
 // the ceremony's two chain manifests and its circuit file: the only storage ids the page may name
 const PUBLIC_CIDS = new Set(['QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2', 'QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9', 'QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc']);
 test('nothing of the production lock is on the page: every long hex string, Bitcoin address and storage id is one of the public demos\u2019', () => {
-  const DECIMAL = new Set(dec.EXAMPLES.map((e) => e.input));
+  const DECIMAL = new Set([...dec.EXAMPLES.map((e) => e.input), ...DATA.txbtc.map((l) => l.id)]);
   for (const [name, raw] of Object.entries({ 'the page': OWN, 'demos.json': read('demos.json'), ...Object.fromEntries(JS_FILES.map((f) => [f, read(f)])) })) {
     const t = raw.replace(/\?cb=[0-9a-f]{8}/g, '');
     for (const m of t.matchAll(/(?<![0-9a-fA-F])[0-9a-fA-F]{40,}(?![0-9a-fA-F])/g)) {
@@ -807,7 +814,7 @@ test('the page loads nothing from a third party and links out only to the paper,
   assert.ok(!/@import|url\(\s*['"]?https?:/i.test(OWN), 'no stylesheet or font from elsewhere');
 });
 
-test('reads go the site\u2019s way: the one fetch is the data file; Ethereum through the wallet route, no Bitcoin read of its own; no other way out', () => {
+test('reads go the site\u2019s way: the one fetch is the data file; Ethereum through the wallet route, Bitcoin through the site\u2019s route; no other way out', () => {
   const code = Object.fromEntries(JS_FILES.map((f) => [f, read(f)]));
   const fetches = [];
   for (const [f, s] of Object.entries(code)) for (const m of s.matchAll(/\bfetch\s*\(\s*([^,)]*)/g)) fetches.push(`${f}: ${m[1].trim()}`);
@@ -817,7 +824,8 @@ test('reads go the site\u2019s way: the one fetch is the data file; Ethereum thr
   for (const [f, s] of Object.entries(code)) { for (const m of s.matchAll(/\bfrom\s+'([^']+)'/g)) statics.push([f, m[1]]); for (const m of s.matchAll(/\bimport\(\s*'([^']+)'\s*\)/g)) dynamics.push(m[1]); }
   for (const [f, spec] of statics) assert.match(spec, /^\/taxis\/[a-z-]+\.js\?cb=[0-9a-f]{8}$/, `${f} imports only the page's own modules`);
   assert.deepEqual(dynamics.map((x) => x.replace(/\?cb=[0-9a-f]{8}$/, '')).sort(), ['/json-rpc.js', '/private-route.js']);
-  assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.ok(!/esplora/i.test(code['app.js']), 'the page reads no Bitcoin chain data of its own');
+  assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.ok(!/esplora/i.test(code['app.js']), 'app.js reads no Bitcoin chain data itself');
+  assert.match(code['tracker.js'], /esploraFetch\(\)/); assert.ok(!/allowDirect|mempool\.space|blockstream/.test(code['tracker.js'] + code['txbtc.js']), 'never straight to an explorer');
   assert.deepEqual(trk.RPC_URLS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth']);
   assert.match(code['app.js'], /credentials: 'omit'/);
 });
@@ -918,4 +926,32 @@ test('llms.txt: none of the words the page never uses; the addresses, hex string
   for (const m of LLMS.matchAll(/(?<![0-9a-fA-F])[0-9a-fA-F]{40,}(?![0-9a-fA-F])/g)) assert.ok(PUBLIC_HEX.has(m[0].toLowerCase()), `llms.txt: a hex string not on the public list: ${m[0].slice(0, 16)}\u2026`);
   assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\/ipfs\/|filebase/i.test(LLMS), 'no storage id: downloads.json in the gist has them');
   assert.ok(!/\/Users\/|\.tacit|keychain/i.test(LLMS));
+});
+
+// ---- txBTC ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+const LOCK = { txid: 'a'.repeat(4), sats: 100000n, mintBlock: 10, mintTx: 't', escrowed: false, burned: false, supply: 0n, complete: true, out: { spent: false, read: true }, paid: 5 };
+const states = (x) => tx.lockView({ ...LOCK, ...x }).steps.map((s) => s.state).join(' ');
+
+test('txbtc: a step is done only when the chain says so; a read that is missing is never "not yet" done', () => {
+  assert.equal(states({}), 'done done pending pending pending pending');
+  assert.equal(states({ escrowed: true }), 'done done done pending pending pending');
+  assert.equal(states({ escrowed: true, supply: 100000n }), 'done done done done pending pending');
+  assert.equal(states({ burned: true }), 'done done pending pending done pending', 'burned is not claimed');
+  assert.equal(states({ burned: true, out: { spent: true, confirmed: false, read: true } }), 'done done pending pending done active');
+  assert.equal(states({ burned: true, out: { spent: true, confirmed: true, read: true } }), 'done done pending pending done done');
+  assert.equal(states({ out: { spent: true, confirmed: true, read: true } }), 'done done pending pending pending active', 'a spend with no burn is not a redemption');
+  assert.equal(states({ out: null }), 'done done pending pending pending unread');
+  assert.equal(states({ burned: true, complete: false }), 'done done unread unread done pending');
+  assert.equal(states({ burned: true, deposit: { tx: 'x', block: 11 }, wrap: { tx: 'y', block: 12 } }), 'done done done done done pending');
+});
+
+test('txbtc: the data file lists locks of the right shape; amounts read in BTC; only a base64 SVG is taken as a picture', () => {
+  assert.ok(DATA.txbtc.length >= 1 && DATA.txbtc.every(tx.isLock));
+  assert.deepEqual([tx.fmtBtc(100000n), tx.fmtBtc(100000000n), tx.fmtBtc(1n)], ['0.001', '1', '0.00000001']);
+  const abi = (s) => '0x' + (32n).toString(16).padStart(64, '0') + BigInt(s.length).toString(16).padStart(64, '0') + Buffer.from(s).toString('hex').padEnd(Math.ceil(s.length / 32) * 64, '0');
+  const uri = (image) => 'data:application/json;base64,' + Buffer.from(JSON.stringify({ image })).toString('base64');
+  assert.equal(tx.pictureOf(abi(uri('data:image/svg+xml;base64,PHN2Zz4='))), 'data:image/svg+xml;base64,PHN2Zz4=');
+  for (const bad of ['https://example.com/x.svg', 'data:text/html;base64,PHA+', 'data:image/svg+xml;base64,"><script>']) assert.equal(tx.pictureOf(abi(uri(bad))), null, bad);
+  assert.equal(tx.pictureOf('0x'), null);
 });

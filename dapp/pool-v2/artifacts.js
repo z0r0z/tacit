@@ -14,12 +14,14 @@ export function sourcesOf(url) {
   return [...new Set([String(url), ...(m ? GATEWAYS.map((g) => g + m[1]) : [])])];
 }
 
+/** The most one pinned file may be: the proving key is about 33 MB, so this leaves room and still stops a source that never ends. */
+const MAX_BYTES = 512 * 1024 * 1024;
 const hostOf = (u) => { try { return new URL(u, globalThis.location?.href).host || u; } catch { return String(u); } };
 const hexOf = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
 const sha256Hex = async (b) => hexOf(await crypto.subtle.digest('SHA-256', b));
 
-/** One source's bytes, given up when nothing arrives for `stallMs`. */
-async function download(url, { fetchImpl, stallMs, onProgress }) {
+/** One source's bytes, given up when nothing arrives for `stallMs` or more than `maxBytes` arrive (a source cannot fill the page's memory before the hash check). */
+async function download(url, { fetchImpl, stallMs, maxBytes, onProgress }) {
   const ac = new AbortController();
   let stall = null;
   const arm = () => { clearTimeout(stall); stall = setTimeout(() => ac.abort(), stallMs); };
@@ -28,23 +30,27 @@ async function download(url, { fetchImpl, stallMs, onProgress }) {
     const r = await fetchImpl(url, { signal: ac.signal, cache: 'force-cache' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const total = Number(r.headers.get('content-length')) || 0, reader = r.body.getReader(), parts = [];
+    if (total > maxBytes) { ac.abort(); throw new Error('larger than the allowed size'); }
     let got = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      arm(); parts.push(value); got += value.length; onProgress?.(got, total);
+      got += value.length;
+      if (got > maxBytes) { ac.abort(); throw new Error('larger than the allowed size'); }
+      arm(); parts.push(value); onProgress?.(got, total);
     }
     const bytes = new Uint8Array(got);
     let o = 0;
     for (const c of parts) { bytes.set(c, o); o += c.length; }
     return bytes;
   } catch (e) {
+    if (e?.message === 'larger than the allowed size') throw e;
     throw ac.signal.aborted ? new Error(`stopped sending for ${Math.round(stallMs / 1e3)} s`) : e;
   } finally { clearTimeout(stall); }
 }
 
 /** The file at `url` whose sha256 is `sha` (hex), from the cache or the first source that sends it whole. */
-export async function fetchPinned(url, sha, { fetchImpl = (...a) => fetch(...a), caches = globalThis.caches, stallMs = 30e3, onProgress } = {}) {
+export async function fetchPinned(url, sha, { fetchImpl = (...a) => fetch(...a), caches = globalThis.caches, stallMs = 30e3, maxBytes = MAX_BYTES, onProgress } = {}) {
   const want = String(sha).toLowerCase().replace(/^0x/, '');
   if (!/^[0-9a-f]{64}$/.test(want)) throw new Error('pool-v2: a pinned file needs its sha256');
   const key = `/pool-v2/artifact/${want}`;
@@ -59,7 +65,7 @@ export async function fetchPinned(url, sha, { fetchImpl = (...a) => fetch(...a),
   const why = [];
   for (const src of sourcesOf(url)) {
     try {
-      const b = await download(src, { fetchImpl, stallMs, onProgress });
+      const b = await download(src, { fetchImpl, stallMs, maxBytes, onProgress });
       if ((await sha256Hex(b)) !== want) { why.push(`${hostOf(src)}: not the pinned file`); continue; }
       if (cache) await cache.put(key, new Response(b)).catch(() => {});
       return b;

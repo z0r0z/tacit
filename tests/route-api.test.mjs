@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { createTacitServer } from '../server/harness.mjs';
-import { makeApiSealed, senderAddress, API_CARRIED } from '../server/sealed-api.mjs';
+import { makeApiSealed, senderAddress, API_CARRIED, SWAP_LP_CARRIED } from '../server/sealed-api.mjs';
+import { makeV2NodeProxy } from '../server/v2-node.mjs';
+import { makeHttpServer } from '../fastbridge-lp/lib/http.mjs';
 import { makeForwarder, senderToken } from '../worker-relay/src/lib/evm-pool-forwarder.js';
 import { newGatewayKey, gatewayKeys } from '../dapp/sealed-request.js';
 
@@ -22,7 +24,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -37,7 +39,7 @@ const API_DIRECT = `http://127.0.0.1:${srv.address().port}`;
 
 // a forwarder in front of it, with the sender key
 const SECRET = 'c'.repeat(64);
-const fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
+let fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
 let callerIp = '203.0.113.7', forwarderUp = true, forwarderDelay = 0, dropReply = false, outageGate = null, blocked = 0; const direct = [];
 const realFetch = globalThis.fetch;
 // what the forwarder still has in hand: a read the page gave up on is carried all the same, and would be counted in the check after it
@@ -321,7 +323,7 @@ await check('Tide checks fee waivers privately for the four pool slots only', as
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
-  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
   assert.deepEqual(page, gate);
@@ -472,6 +474,42 @@ await check('Tide routes all four relay quotes privately and excludes neighborin
     assert.ok(!worker.some((req) => req.path.startsWith('/tide-move/')));
     assert.equal(direct.length, 0);
   } finally { callerIp = previousIp; }
+});
+
+await check('the swap provider behind the API is asked through the road alone: it sees the API and a token\'s address, and nothing of it ever goes straight', async () => {
+  reset();
+  const previousIp = callerIp; callerIp = '192.0.2.99';
+  const seen = [];
+  const lp = makeHttpServer({ handle: async (q) => { seen.push({ method: q.method, path: q.path, client: q.client, body: q.body }); return { status: 200, body: { lp: true } }; }, proxySecret: 's3', clientIp: { header: 'x-tacit-v2-client' }, limits: { default: [120, 60] } });
+  await new Promise((r) => lp.listen(0, '127.0.0.1', r));
+  const lpUrl = `http://127.0.0.1:${lp.address().port}`;
+  const proxy = makeV2NodeProxy({ url: lpUrl, prefix: '/swap-lp', carried: SWAP_LP_CARRIED, env: { TACIT_NODE_PROXY_SECRET: 's3' }, peers: [], what: 'the swap provider' });
+  const srv2 = createTacitServer({ workerModule, env: {}, driver: { get: async () => null }, ctxFactory: { makeCtx: () => ({ waitUntil() {}, passThroughOnException() {} }), pending: new Set() }, sealed: makeApiSealed({ env: {}, secret: apiKey, forwarders: ['127.0.0.1'] }), swapLp: proxy });
+  await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
+  const fwd2 = makeForwarder({ gateways: { a: `http://127.0.0.1:${srv2.address().port}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
+  const saved = fwd; fwd = fwd2;
+  try {
+    const g = swapLpFetch({ now: () => clock });
+    const post = (body) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const txid = 'ab'.repeat(32), lock = '0x' + 'cd'.repeat(32), base = 'https://api.test/swap-lp/v2';
+    assert.equal(SWAP_LP_BASE, 'https://api.tacit.finance/swap-lp');
+    for (const [path, init] of [['/info'], ['/quote', post({ dir: 'b2e', sats: '1' })], ['/swaps', post({ quoteId: 'x' })], [`/swaps/${txid}-0`], [`/swaps/${lock}`],
+      [`/swaps/${lock}/nonce`, post({ a: 1 })], [`/swaps/${lock}/sign`, post({ a: 2 })], [`/swaps/${lock}/refund`, post({})]]) {
+      const r = await g(base + path, init);
+      assert.equal(r.status, 200, path); assert.deepEqual(await r.json(), { lp: true });
+    }
+    assert.deepEqual(seen.map((s) => s.path), ['/v2/info', '/v2/quote', '/v2/swaps', `/v2/swaps/${txid}-0`, `/v2/swaps/${lock}`, `/v2/swaps/${lock}/nonce`, `/v2/swaps/${lock}/sign`, `/v2/swaps/${lock}/refund`]);
+    assert.ok(seen.every((s) => s.client.startsWith('fd00:')), 'the provider counts a token\'s address');
+    assert.ok(!JSON.stringify(seen).includes('192.0.2'), 'no address reached the provider');
+    assert.equal(direct.length, 0);
+    assert.equal((await realFetch(`${lpUrl}/v2/info`)).status, 403, 'and the provider serves no one but the API');
+    // another path, another host: refused, not sent
+    for (const u of [`${base}/admin`, `${base}/swaps/../info`, 'https://other.test/swap-lp/v2/info', 'https://api.test/stats']) await assert.rejects(g(u), (e) => e.message === SWAP_LP_DOWN);
+    // the road down: it fails, it does not ask, nothing goes straight
+    forwarderUp = false; reset(); seen.length = 0;
+    for (const [path, init] of [['/info'], ['/quote', post({})], [`/swaps/${lock}/sign`, post({})]]) await assert.rejects(swapLpFetch({ now: () => clock })(base + path, init), (e) => e.message === SWAP_LP_DOWN && e.routeDown);
+    assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(seen.length, 0);
+  } finally { fwd = saved; forwarderUp = true; callerIp = previousIp; srv2.close(); lp.close(); clock += 61_000; }
 });
 
 srv.close(); globalThis.fetch = realFetch;

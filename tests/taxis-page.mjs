@@ -53,7 +53,9 @@ let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('ok -', name); } catch (e) { failed++; console.log('not ok -', name, '\n ', e.message); } };
 
 // ---- the stand-in for /private-route.js (walletRpcFetch): it answers from window.__eth(method, params) and counts the calls
-const STUB_ROUTE = `export const walletRpcFetch = () => async (url, init) => {
+const STUB_ROUTE = `export const ROUTE = { api: { url: 'https://api.invalid' } };
+export const esploraFetch = () => async () => { throw new TypeError('down'); };
+export const walletRpcFetch = () => async (url, init) => {
   window.__ethCalls = (window.__ethCalls || 0) + 1;
   if (window.__ethDown) throw new TypeError('down');
   const one = (c) => ({ jsonrpc: '2.0', id: c.id, result: window.__eth(c.method, c.params) });

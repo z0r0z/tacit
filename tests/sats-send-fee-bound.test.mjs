@@ -33,6 +33,7 @@ const ownScript = bytesToHex(T.p2wpkhScript(T.wallet.pub));
 const P = { txid: 'a7'.repeat(32), vout: 0, value: 60000, status: { confirmed: true, block_height: 100 } };
 const coin = (t, value) => ({ txid: t.repeat(32), vout: 0, value, status: { confirmed: true, block_height: 100 } });
 let COINS = [P];
+let RATE = 2;
 
 const broadcasts = [];
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
@@ -45,7 +46,7 @@ globalThis.fetch = async (input, opts = {}) => {
   if (u.includes('/scripthash/')) return json([]);
   if (u.endsWith(`/address/${addr}/utxo`)) return json(COINS);
   if (/\/outspend\/\d+$/.test(u)) return json({ spent: false });
-  if (u.endsWith('/v1/fees/recommended')) return json({ fastestFee: 2, halfHourFee: 2, hourFee: 1, economyFee: 1, minimumFee: 1 });
+  if (u.endsWith('/v1/fees/recommended')) return json({ fastestFee: RATE, halfHourFee: RATE, hourFee: RATE > 2 ? RATE : 1, economyFee: 1, minimumFee: 1 });
   const m = /\/tx\/([0-9a-f]{64})$/.exec(u);
   const own = m && COINS.find((c) => c.txid === m[1] && c !== P);
   if (own) return json({ txid: own.txid, version: 2, locktime: 0, vin: [{ txid: 'ee'.repeat(32), vout: 0, witness: ['00'.repeat(71), '02' + '11'.repeat(32)], prevout: { scriptpubkey_type: 'v0_p2wpkh', value: own.value + 1000 } }], vout: [{ scriptpubkey: ownScript, scriptpubkey_type: 'v0_p2wpkh', scriptpubkey_address: addr, value: own.value }], status: own.status });
@@ -118,6 +119,32 @@ console.log('\nSweeping coins into one');
   ok('a silent payment counts toward the one coin', pv2.ok && pv2.n === 2 && pv2.sp === 1 && pv2.total === 5500 && pv2.out === 5000 && pv2.picked === undefined);
   const r2 = await T.buildAndBroadcastSatsSend({ sweep: { minOut: 1000 }, maxFee: 500 });
   ok('and is spent with the address\'s own coin', r2.inputsSpent.length === 2 && r2.recipientValue === 5000 && broadcasts.length === before + 2);
+}
+
+console.log('\nThe most one payment can carry (the Bitcoin sheet\'s Max)');
+{
+  const quote = (to) => T.buildAndBroadcastSatsSend({ sweep: { send: true, to }, preview: true });
+  const P2TR = 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr';
+  // A rate at which the 500-sat floor no longer hides the sizes; the clock moves past the cached rate.
+  RATE = 10;
+  const realNow = Date.now; Date.now = () => realNow() + 120_000;
+  // Five coins each round, fresh ones (a sent coin stays spent), so the fee is over its floor.
+  const five = (t) => { COINS = [1, 2, 3, 4, 5].map((i) => coin(`${t}${i}`, 10000)).concat({ ...coin(`${t}6`, 9000), status: { confirmed: false } }); T.invalidateUtxoCache?.(); };
+  five('a');
+  const before = broadcasts.length;
+  const small = await quote(TO), large = await quote(P2TR), unknown = await quote(null);
+  ok('only confirmed coins are counted, and nothing is sent', small.ok && small.n === 5 && small.total === 50000 && small.out === small.total - small.fee && broadcasts.length === before);
+  ok('a taproot output costs more, and is assumed until the address is known', large.fee > small.fee && unknown.out === large.out);
+  for (const [to, t, q] of [[TO, 'a', small], [P2TR, 'b', large]]) {
+    five(t);
+    const r = await T.buildAndBroadcastSatsSend({ recipientAddr: to, amountSats: q.out });
+    ok(`the quoted amount sends, with no change (${to.slice(0, 4)}…)`, r.recipientValue === q.out && r.changeValue === 0 && r.fee === q.fee && r.inputsSpent.length === 5);
+  }
+  // A small confirmed coin that costs more than it adds is taken before a large unconfirmed one: the amount must still go.
+  COINS = [coin('f1', 30000), coin('f2', 600), { ...coin('f3', 20000), status: { confirmed: false } }]; T.invalidateUtxoCache?.();
+  const r = await T.buildAndBroadcastSatsSend({ recipientAddr: TO, amountSats: 48100 });
+  ok('an amount the worthwhile coins cover is sent without the coin that costs more than it adds', r.recipientValue === 48100 && r.inputsSpent.length === 2 && r.inputsSpent.reduce((a, u) => a + u.value, 0) === 50000 && r.fee === 1900);
+  Date.now = realNow;
 }
 
 console.log(`\n${pass} passed, ${fail} failed.`);

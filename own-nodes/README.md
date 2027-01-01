@@ -240,6 +240,18 @@ On the box, `docker compose down` stops everything without touching chain data.
   executes the blocks since the snapshot), run `tools/node-check.mjs` and trace a ~70-day-old block through `/k/<KEY>/eth`, then restore `ETH_UPSTREAM`.
   Rolling back after the delete is the same download again (~1 h).
 
+## Silent-payment index
+
+`sp-index` reads each block from bitcoind and publishes, per transaction with a taproot output, the public data a wallet multiplies by its own scan
+key. The Bitcoin sheet's **Scan now** reads it from `https://<NODE_HOST>/sp/…`. It is sent the same bytes whoever asks and learns nothing about which
+payment is whose. To start it on a box that is already running:
+
+    cd /opt/tacit && git pull --ff-only
+    mkdir -p /srv/chain/sp-index && chown 1000:1000 /srv/chain/sp-index
+    cd own-nodes && docker compose --profile btc up -d --build sp-index && docker compose up -d --force-recreate caddy
+
+The first fill starts at `SP_START_HEIGHT`; `curl https://<NODE_HOST>/sp/tip` shows how far it is.
+
 ## Checkpoints
 
 `checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block

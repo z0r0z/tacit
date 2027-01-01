@@ -39,6 +39,12 @@ ok(share([privEth, row('btc-3cba71e1114af183', 100_000_000n, { kind: 'eth' })]) 
 // the shielded pool on Bitcoin is private
 ok(share([row('sats-tac', 10_000_000_000n, { label: 'TAC' }), row('btc', 1000n)]) > 0.99, 'Secret Sats (the shielded pool) count as private');
 
+// TAC's two parts are read apart: what is known of it counts while the other part is out, and a share of a token's pool is private liquidity
+ok(dashWorth([row('tac', null, { dec: 18, priv: null, pub: 40n * E18 })]).all === 40, 'public TAC counts while the pool is still being read');
+ok(dashWorth([row('tac', null, { dec: 18, priv: 30n * E18, pub: null })]).priv === 30, 'and private TAC while the wallet is');
+ok(dashWorth([row('tac', null, { dec: 18, priv: null, pub: null })]).all === 0, 'neither part read counts for nothing');
+ok(share([row('lpx0x' + 'ab'.repeat(20), E18, { dec: 18, kind: 'eth' }), row('pubeth', E18, { dec: 18, kind: 'eth' })]) === 0.5, 'a share of a token\'s private pool counts as private');
+
 // whatever the Portfolio files under On Bitcoin is not private, but for the shielded pool
 for (const key of ['btc', 'btc-3cba71e1114af183', 'tethbtc', 'tacbridged', 'usdtbtc', 'xbtc-0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c']) {
   const it = row(key, 100_000_000n, { kind: 'eth', meta: 'on Bitcoin' });

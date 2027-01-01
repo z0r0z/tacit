@@ -35,7 +35,7 @@ const fetchImpl = async (u, init) => {
 const relay = makeRelay({ api: R.api, chainId: Number(chainId), fetchImpl });
 const prove = makeProver({ snarkjs, wasm: WASM, zkey: ZKEY, singleThread: true });
 const rootA = new Uint8Array(32).fill(0xa1), rootB = new Uint8Array(32).fill(0xb0);
-const make = (root) => createPoolV2Wallet({ root, chainId, pool, deployBlock, rpc, relay, prove });
+const make = (root) => createPoolV2Wallet({ root, chainId, pool, deployBlock, rpc, relay, prove, layout: 'bls' }); // the DEV verifier is the pool's verifier
 const alice = make(rootA), bob = make(rootB);
 const call = async (method, path, body) => {
   const r = await fetch(R.api + path, method === 'POST' ? { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -74,6 +74,7 @@ async function account(st, fee) {
 }
 
 // 1. Alice shields three notes of 0.05 ETH from her account
+await alice.sync();
 for (let i = 0; i < 3; i++) { const c = alice.shieldCall(ETH, 5_000_000n, UNIT); await send(accounts[1], c.to, c.data, c.value); }
 await alice.sync();
 assert.equal(alice.balance(ETH), 15_000_000n);
@@ -103,6 +104,7 @@ step('a private send lands through the API and the sender', `${Date.now() - t0} 
 //    Alice withdraws too (queued); then the loop runs and both go out together on consecutive nonces
 await R.pause();
 const payee = '0x00000000000000000000000000000000000b0b03';
+await rpc('anvil_mine', ['0x42']); await R.tick(); await R.tick();
 const s3 = await bob.withdraw({ recipient: payee, asset: ETH, units: 300_000n });
 assert.equal(s3.state, 'queued');
 const bob2 = make(rootB);
@@ -133,6 +135,7 @@ step('a second spend of a note being sent is refused; two queued spends go out o
 await alice.sync();
 const before6 = alice.balance(ETH);
 await R.pause();
+await rpc('anvil_mine', ['0x42']); await R.tick(); await R.tick();
 const s6 = await alice.withdraw({ recipient: payee, asset: ETH, units: 100_000n });
 assert.equal(s6.state, 'queued');
 assert.equal(alice.balance(ETH) < before6, true, 'its notes are held while it is open');
