@@ -57,6 +57,27 @@ test('a log range the node will not give leaves the answer stale, not empty-and-
   assert.equal(r.stale, true); assert.deepEqual(r.cards, [], 'nothing could be found, and the page is told it is not sure');
 });
 
+test('an index too far behind is not caught up with while the page waits: the newest transfers alone are searched, and the answer says it is not all', async () => {
+  const owners = { [`${Z}:10`]: ME, [`${Z}:11`]: ME }, logs = [{ address: Z, topics: ['0xddf', ta(OTHER), ta(ME), w(11)] }];
+  const far = chain({ owners, logs }), r = await reconcileHoldings({ rpc: far.rpc, sets, owner: ME, h: idx([]), chunk: 100, maxChunks: 10 });      // (1,064 blocks behind, 1,000 allowed)
+  assert.equal(far.calls.logs, 1); assert.deepEqual(r.cards.map((c) => c.tokenId), ['11']); assert.equal(r.stale, true);
+  const near = chain({ owners, logs }); await reconcileHoldings({ rpc: near.rpc, sets, owner: ME, h: idx([]), chunk: 100, maxChunks: 11 }); assert.equal(near.calls.logs, 11, 'within reach, every range since is read');
+});
+
+test('a list as long as the collection\'s own count is complete, however it was found', async () => {
+  const c = chain({ owners: { [`${Z}:10`]: ME }, logs: [{ address: Z, topics: ['0xddf', ta(OTHER), ta(ME), w(10)] }] });
+  const r = await reconcileHoldings({ rpc: c.rpc, sets, owner: ME, h: { cards: [], blocks: {} } });
+  assert.deepEqual(r.cards, [{ collection: Z, tokenId: '10' }]); assert.equal(r.stale, false, 'and a collection the index has not read at all is no reason to doubt it');
+});
+
+test('collections that disagree are searched side by side', async () => {
+  const c = chain({ owners: { [`${Z}:10`]: ME, [`${G}:5`]: ME }, logs: [{ address: Z, topics: ['0xddf', ta(OTHER), ta(ME), w(10)] }, { address: G, topics: ['0xddf', ta(OTHER), ta(ME), w(5)] }] });
+  let now = 0, most = 0;
+  const rpc = async (m, p) => { if (m !== 'eth_getLogs') return c.rpc(m, p); most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 5)); now--; return c.rpc(m, p); };
+  const r = await reconcileHoldings({ rpc, sets, owner: ME, h: idx([]) });
+  assert.equal(most, 2); assert.deepEqual(r.cards.map((x) => x.collection), [Z, G], 'and come in the order of the collections'); assert.equal(r.stale, false);
+});
+
 test('only the collection that disagrees is searched', async () => {
   const c = chain({ owners: { [`${Z}:10`]: ME, [`${G}:5`]: ME }, logs: [{ address: Z, topics: ['0xddf', ta(OTHER), ta(ME), w(10)] }] });
   const r = await reconcileHoldings({ rpc: c.rpc, sets, owner: ME, h: idx([[G, 5]]) });
