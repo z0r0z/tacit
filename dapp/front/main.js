@@ -291,12 +291,6 @@ function toast(msg, bad = false, ms = bad ? 7000 : 4200) {
   return () => el.remove();
 }
 const copy = (text, done = 'Copied') => Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => toast(done), () => toast(`Could not copy: ${text}`, true));
-const passDialog = $('#pass-dialog'), passModal = $('#pass-modal');
-new MutationObserver(() => {
-  const on = passModal.style.display && passModal.style.display !== 'none';
-  if (on && !passDialog.open) passDialog.showModal(); else if (!on && passDialog.open) passDialog.close();
-}).observe(passModal, { attributes: true, attributeFilter: ['style'] });
-passDialog.addEventListener('cancel', (e) => { e.preventDefault(); $('#pass-cancel').click(); });
 const REVERTS = {
   '3a81d6fc': 'Someone registered that name first.',
   'cba3a53b': 'The name’s one-minute wait has not passed yet. Try again in a moment.',
