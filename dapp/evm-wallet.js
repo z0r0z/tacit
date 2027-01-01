@@ -585,5 +585,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, keptV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
+  // The wallet in use, under listProviders()'s name for it: { uuid }, or { wc: true } for a wallet app. Null while there is none.
+  const using = () => { const p = active || selected; return !p ? null : p.isWalletConnect ? { wc: true } : { uuid: providers.find((x) => x.provider === p)?.info?.uuid || 'injected' }; };
+  return { provider, using, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, keptV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

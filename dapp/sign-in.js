@@ -14,9 +14,10 @@
 //   hold()                      while the page is in the middle of something a new sign-in would disturb: what to say about it, else nothing
 //   secret()                    the open key in hex, for the copy a passkey kept on one device asks for
 //   connect: true               connects an Ethereum account and opens nothing, so only Ethereum wallets show
+//   instead                     with `connect`, the page's way on without a wallet: { name, sub, go() }
 //
 // start() goes straight to the wallet where there is one clear choice. It is called from the press that opened the sheet.
-import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets } from '/walletconnect.js?cb=199fbefa';
+import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets, wcWarm } from '/walletconnect.js?cb=dc58f42a';
 import { walletAvatarSrc } from '/wallet-avatar.js?cb=434041ab';
 import { stepStatus, cancellable, STILL_MS, LOST_MS } from '/sign-wait.js?cb=1a24f63c';
 import { btcWallets } from '/btc-login.js?cb=c7e9e080';
@@ -154,7 +155,7 @@ export function pickWallet(list, open) {
   });
 }
 
-export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, hold = () => '', secret = null, why = '', first = 'eth', connect = false, ...who }) {
+export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, hold = () => '', secret = null, why = '', first = 'eth', connect = false, instead = null, ...who }) {
   wear();
   let { known = null, other = null, here = null } = who;
   let view = 'list', run = null, gone = false, drawn = '', late = 0, wipe = () => {};
@@ -240,7 +241,9 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
       ${lone && !pairs.length ? html`<p class="si-note">No Ethereum wallet was found in this browser.</p>` : ''}
       ${gets.length ? html`<p class="si-lbl">Not in this browser</p>${gets.map((b) => html`<a class="si-row" href="${xverse(b) ? `https://connect.xverse.app/browser?url=${encodeURIComponent(location.origin + location.pathname)}` : b.get}" target="_blank" rel="noopener noreferrer" data-get="${b.name}">
         <span class="si-ic">${logo(b.logo)}</span><span class="si-tx">${b.name}</span><span class="si-get">${xverse(b) ? 'Open' : 'Get'}</span></a>`)}<p class="si-note" id="ws-got" role="status" hidden>Once it is installed, reload this page.</p>` : ''}
+      ${instead ? html`<p class="si-lbl">Without a wallet</p>${row({ way: 'instead', mark: GLYPH.pass, name: instead.name, sub: instead.sub })}` : ''}
       </div></div>` });
+    if (onPhone && f.pairs) wcWarm();
     for (const a of root.querySelectorAll('[data-get]')) a.addEventListener('click', () => { const n = $('#ws-got'); if (n) n.hidden = false; });
   }
 
@@ -400,6 +403,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
   function press(b, event) {
     const way = b.dataset.in, id = b.dataset.provider || undefined;
     if (way === 'more') return wallets(1);
+    if (way === 'instead') { onOpen(); return instead.go(); }
     if (way === 'paste') return paste(1);
     if (way === 'known' || way === 'other') return remembered(way === 'known' ? known : other);
     if (way === 'key') return go('key', $('#ws-hex').value);

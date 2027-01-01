@@ -1,6 +1,6 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=3114de98';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=7a2637d3';
 import { overlay, esc } from '/trade/sheet.js?cb=cbbc864b';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=e3cd516f';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=846f1f16';
 import { btcWallets, btcPayer, payWithBtc } from '/btc-login.js?cb=c7e9e080';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';

@@ -38,6 +38,10 @@ export function wcAttend(view) {
   attending = view;
   return () => { if (attending === view) attending = null; };
 }
+// Whether this page offers wallet apps, and its library fetched ahead of a press: a phone opens the app only from the press itself.
+let announced = null;
+export const wcOffered = () => !!announced;
+export const wcWarm = () => { announced?.warm(); };
 
 export function encodePairingQr(qrcode, uri, branded) {
   const encode = (version, correction) => {
@@ -142,7 +146,7 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, bra
   const announce = () => { if (others.size || !window.ethereum) window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail })); };
   window.addEventListener('eip6963:requestProvider', announce);
   announce();
-  return { provider, disconnect, warm: () => { load().catch(() => {}); } };
+  return (announced = { provider, disconnect, warm: () => { load().catch(() => {}); } });
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

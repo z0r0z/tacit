@@ -1,4 +1,4 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=d773cec6';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=27a5d79c';
 import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
 import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
@@ -75,7 +75,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=710acb11').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=6251dcdb').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 

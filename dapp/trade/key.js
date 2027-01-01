@@ -3,9 +3,10 @@
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
-import { makeEvmWallet } from '/evm-wallet.js?cb=78ac2a85';
+import { makeEvmWallet } from '/evm-wallet.js?cb=7b867259';
 import { makeKeyWays, publicPart } from '/key-ways.js?cb=b8586abe';
-import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=e3cd516f';
+import { wcKept } from '/walletconnect.js?cb=dc58f42a';
+import { signInSheet, pickWalletSheet, offerApps, Cancelled } from '/trade/sign-in.js?cb=846f1f16';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=f3d6a703';
 
 const RECORD = 'tacit-trade-id-v1';                                           // how these pages last opened a key: public data only
@@ -63,6 +64,8 @@ export function makeKeySession({ moved = null, busy = null } = {}) {
     try { set(kept); } catch { tabKeyClear(); }
   })().catch(() => { }).finally(() => { adopting = null; }));
   const restored = adopt();
+  // a wallet app paired here holds the key of a page that does not offer wallet apps itself too: offered once the page has had its say
+  if (wcKept()) setTimeout(offerApps, 0);
   onTabKey(adopt);
   evm.onLate(adopt);
   return {

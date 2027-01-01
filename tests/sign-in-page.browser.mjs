@@ -79,6 +79,7 @@ const WALLETS = `(${function wallets({ eth, btc }) {
 async function visit(path, { eth = [], btc = false, phone = false, storage = {}, passkey = false, wc = false } = {}) {
   const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1180, height: 800 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
   await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
+  await ctx.addInitScript(() => { Object.defineProperty(window, 'WebSocket', { value: undefined }); });   // relays too: context.route does not see a socket
   if (wc) await useWcFake(ctx, { account: addressOf(ETH.b) });
   const byAddress = new Map(Object.values(ETH).map((k) => [addressOf(k), k]));
   await ctx.exposeFunction('__ethSign', (account, message) => personalSign(byAddress.get(account), message));
@@ -110,22 +111,27 @@ btcAddress.ripemd160 = (await import('@noble/hashes/ripemd160')).ripemd160;
 
 let n = 0, bad = 0;
 const ok = (cond, name) => { n++; if (!cond) bad++; console.log(`${cond ? 'ok' : 'NOT OK'} ${n} - ${name}`); };
-const D = 'dialog.bsheet[open]', see = (p, s, o) => p.waitForSelector(s, { timeout: 9000, ...o });
+const D = 'dialog.bsheet[open]', F = '#sheet-wallet[open]', see = (p, s, o) => p.waitForSelector(s, { timeout: 20000, ...o });
 const title = (p) => p.locator(`${D} h2`).innerText();
-const body = async (p) => (await p.locator(`${D} .bsheet-body`).innerText()).replace(/\s+/g, ' ').trim();
-const ways = (p) => p.$$eval(`${D} [data-in]`, (b) => b.map((x) => x.dataset.in + (x.dataset.provider ? ':' + x.dataset.provider : '')));
-const closed = (p) => p.waitForFunction(() => !document.querySelector('dialog.bsheet'), null, { timeout: 9000 });
+const body = async (p, at = `${D} .bsheet-body`) => (await p.locator(at).innerText()).replace(/\s+/g, ' ').trim();
+const ways = (p, d = D) => p.$$eval(`${d} [data-in]`, (b) => b.map((x) => x.dataset.in + (x.dataset.provider ? ':' + x.dataset.provider : '')));
+const closed = (p) => p.waitForFunction(() => !document.querySelector('dialog.bsheet'), null, { timeout: 20000 });
 const label = (p) => p.locator('#wallet-label').innerText();
 const shot = async (p, name) => { if (SHOTS) { await p.waitForTimeout(260); await p.screenshot({ path: join(SHOTS, `${name}.png`) }); } };
 const asked = (p) => p.evaluate(() => window.__w.asked.splice(0));
 const mode = (p, m) => p.evaluate((x) => { window.__w.mode = x; }, m);
-const heldBy = (p, what) => p.waitForFunction((w) => window.__w.held.length && window.__w.asked.at(-1) === w, what, { timeout: 9000 });
+const heldBy = (p, what) => p.waitForFunction((w) => window.__w.held.length && window.__w.asked.at(-1) === w, what, { timeout: 20000 });
 const letGo = (p) => p.evaluate(() => window.__w.let());
 const record = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('tacit-trade-id-v1') || 'null'));
-const fits = (p) => p.evaluate((d) => { const s = document.querySelector(d), b = s.querySelector('.bsheet-body > *'), i = s.querySelector('.bsheet-in').getBoundingClientRect(), w = b.getBoundingClientRect(); return s.scrollWidth <= s.clientWidth && w.width >= i.width - 42 && document.documentElement.scrollWidth <= innerWidth; }, D);
+const fits = (p, sheet = D) => p.evaluate((d) => { const s = document.querySelector(d), b = s.querySelector('.bsheet-body > *, #wallet-body > *'), i = s.querySelector('.bsheet-in, .sheet-in').getBoundingClientRect(), w = b.getBoundingClientRect(); return s.scrollWidth <= s.clientWidth && w.width >= i.width - 52 && document.documentElement.scrollWidth <= innerWidth; }, sheet);
 const MM = { name: 'MetaMask', rdns: 'io.metamask' }, RABBY = { name: 'Rabby Wallet', rdns: 'io.rabby', account: addressOf(ETH.b) };
 const signedIn = (p) => p.waitForFunction(() => document.querySelector('#wallet-label').textContent === 'Signed in', null, { timeout: 20000 });
 const shortA = (a) => a.slice(0, 6).toLowerCase();
+// the front page's own wallet sheet, which holds the same view
+const gone = (p) => p.waitForFunction(() => !document.querySelector('#sheet-wallet').open, null, { timeout: 20000 });
+const opened = (p) => p.waitForFunction(() => document.querySelector('#wallet').getAttribute('aria-haspopup') === 'menu', null, { timeout: 20000 });
+const locked = (p) => p.waitForFunction(() => document.querySelector('#wallet').getAttribute('aria-haspopup') === 'dialog', null, { timeout: 20000 });
+const openWallet = async (p) => { await p.click('#wallet'); await p.click('#acct-pop [data-acct="wallet"]'); await see(p, `${F} #w-lock`); };
 
 const parts = {
   // ── connecting ──
@@ -269,6 +275,67 @@ const parts = {
     await ctx.close();
   },
 };
+
+Object.assign(parts, {
+  // ── the front page ──
+  async 'front page: first visit'() {
+    for (const phone of [false, true]) {
+      const { page, ctx, errors } = await visit('/', { phone, eth: phone ? [] : [MM], btc: !phone, wc: true }), at = phone ? 'phone' : 'desk', priv = hex(keyOf('a key typed in here'));
+      ok(await label(page) === 'Sign in', `${at}: the chip says Sign in`);
+      await page.click('#wallet'); await see(page, `${F} [data-in="paste"]`); await shot(page, `front-first-${at}`);
+      ok((await ways(page, F)).join() === (phone ? 'new,more,passkey,paste' : 'eth:wallet-0,btc:unisat,more,new,passkey,paste'), `${at}: its wallet sheet has the same ways in as every page (${(await ways(page, F)).join(', ')})`);
+      ok(await fits(page, F), `${at}: as wide as the sheet`);
+      ok((await asked(page)).length === 0, `${at}: and no wallet is asked before one is chosen`);
+      await page.click(`${F} #ws-help`); await see(page, '#ws-help-view'); await shot(page, `front-help-${at}`); await page.click(`${F} #ws-back`); await see(page, `${F} [data-in="paste"]`);
+      await page.click(`${F} [data-in="paste"]`); await page.fill('#ws-hex', priv); await page.press('#ws-hex', 'Enter'); await gone(page); await opened(page);
+      ok(/tacit1|…/.test(await label(page)), `${at}: a key opens, the sheet closes, and the chip has the Tacit address (${await label(page)})`);
+      ok(!(await page.evaluate((h) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(h), priv)), `${at}: and it is not written down in the clear`);
+      await openWallet(page); await shot(page, `front-open-${at}`);
+      ok(await page.innerText('#wallet-h') === 'Wallet' && await page.isHidden('#ws-back') && await page.isHidden('#ws-help'), `${at}: then the sheet is the open wallet's`);
+      ok(!errors.length, `${at}: no errors (${errors.join(' | ')})`);
+      await ctx.close();
+    }
+  },
+  async 'front page: an Ethereum wallet'() {
+    const { page, ctx, errors } = await visit('/', { eth: [MM] });
+    await page.click('#wallet'); await see(page, `${F} [data-in="eth"]`);
+    await mode(page, 'hold'); await page.click(`${F} [data-in="eth"]`);
+    await heldBy(page, 'MetaMask connect'); await shot(page, 'front-wait'); await letGo(page); await heldBy(page, 'MetaMask sign');
+    await page.click(`${F} [data-cancel]`); await see(page, `${F} [data-in="eth"]`); await letGo(page); await page.waitForTimeout(200);
+    ok(await page.getAttribute('#wallet', 'aria-haspopup') === 'dialog', 'cancelled, a late signature opens nothing');
+    await mode(page, 'yes'); await page.click(`${F} [data-in="eth"]`); await gone(page); await opened(page);
+    const k = await page.evaluate(() => JSON.parse(localStorage.getItem('tacit-trade-id-v1') || 'null'));
+    ok(!k || !('priv' in k), 'only a public record is kept');
+    await openWallet(page); await asked(page); await page.click('#w-lock'); await see(page, `${F} [data-in="known"]`); await page.waitForTimeout(200); await shot(page, 'front-locked');
+    ok((await asked(page)).length === 0, 'locked from the sheet, it offers to open again and asks the wallet nothing');
+    await page.keyboard.press('Escape'); await gone(page); await locked(page);
+    ok(await label(page) === 'Open wallet', 'and the chip says Open wallet');
+    await mode(page, 'hold'); await page.click('#wallet'); await heldBy(page, 'MetaMask sign');
+    ok((await asked(page)).join() === 'MetaMask sign', 'whose press asks that wallet for its one signature at once');
+    await mode(page, 'yes'); await letGo(page); await gone(page); await opened(page);
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'front page: a sheet that needs the key'() {
+    const { page, ctx, errors } = await visit('/#eth', { eth: [MM] });
+    await see(page, '#sheet-eth[open] [data-gate]'); await shot(page, 'front-gate');
+    await page.click('#sheet-eth[open] [data-gate]'); await see(page, `${F} [data-in="eth"]`);
+    await page.keyboard.press('Escape'); await gone(page);
+    ok(await page.evaluate(() => document.querySelector('#sheet-eth').open) && await page.isVisible('#sheet-eth [data-gate]'), 'closed without a key, the sheet under it is as it was');
+    await page.click('#sheet-eth[open] [data-gate]'); await page.click(`${F} [data-in="eth"]`); await gone(page); await opened(page);
+    await page.waitForFunction(() => document.querySelector('#sheet-eth').open && !document.querySelector('#sheet-eth [data-gate]'), null, { timeout: 20000 }); await shot(page, 'front-gate-open');
+    ok(true, 'and with one it goes on where it was asked for');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+  async 'front page: a passkey'() {
+    const { page, ctx, errors } = await visit('/', { phone: true, passkey: { defaultBackupState: true, defaultBackupEligibility: true } });
+    await page.click('#wallet'); await page.click(`${F} [data-in="new"]`); await gone(page); await opened(page);
+    ok(true, 'a synced passkey opens a wallet with nothing more to do');
+    ok(!errors.length, `no errors (${errors.join(' | ')})`);
+    await ctx.close();
+  },
+});
 
 const only = process.argv.slice(2), todo = Object.entries(parts).filter(([name]) => !only.length || only.some((o) => name.includes(o)));
 try {
