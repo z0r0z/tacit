@@ -320,9 +320,27 @@ try {
 
   }
 
-  // (TAC's pools as the market left them: after the trades above two of them can pay the same, and then the press finds the one that did not dip)
   await rpc('evm_revert', [natural]);
   console.log('a price that dips a little between the quote and the press');
+  {
+    const c = await account();
+    await standInRouter(); await holds(DAI, LANE, 10n ** 30n); zeroX = null;
+    await open(c.page, '/swap/?from=ETH&to=DAI&amt=1');
+    await connectAndQuote(c.page);
+    const own = (await shownMin(c.page, 18)) * 1007n / 1000n, dip = (own * 997n) / 1000n;
+    zeroX = { price: own, firm: pays(DAI, own, own) };
+    await c.page.fill('#amt', '1.0');
+    await until(c.page, '0x is the best, run', () => /0x.*tested.*best/.test(document.querySelector('#rows [aria-checked="true"]')?.textContent || ''));
+    await until(c.page, 'the button is ready', () => /^(Swap|Buy|Sell)\b/.test(document.querySelector('#go').textContent.trim()) && !document.querySelector('#go').disabled);
+    const least = await shownMin(c.page, 18), calm = c.sent.length;
+    await holds(DAI, LANE, dip); zeroX.firm = pays(DAI, dip, dip);   // (what was quoted can no longer be paid: 0.3% less can, by the route as it is read again)
+    const said = await press(c.page), got = await balanceOf(DAI, c.me);
+    ok(/Done/.test(said) && got === dip && got >= least && c.sent.length === calm + 1, `quoted ${Number(own) / 1e18} DAI, the route could only pay 0.3% less: it was read again and sent in that press, for ${Number(got) / 1e18}, at least the ${Number(least) / 1e18} shown (${said.slice(0, 120)})`);
+    ok(!c.page.errs.length, `no page errors ${c.page.errs.join(' | ')}`);
+    zeroX = null;
+    await c.ctx.close();
+  }
+  console.log('another account sells into a pool the quote reads, before the press');
   await open(page, '/swap/?from=ETH&to=TAC&amt=1');
   await connectAndQuote(page);
   await press(page);
@@ -342,7 +360,8 @@ try {
   ok(await balanceOf(TAC, b.me) < tacBefore, `the second account sold into the pool the quote reads (${ways})`);
   const said3 = await press(page);
   const got = (await balanceOf(USDC, me)) - had, shownOut = (min3 * 1000n) / 995n;
-  ok(got < shownOut, `the price did dip: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted`);
+  // (TAC has more than one pool: the press can find one that did not dip, and then it pays what was quoted)
+  console.log(`  (${got < shownOut ? 'the price did dip' : 'the press found a pool that had not dipped'}: ${Number(got) / 1e6} against ${Number(shownOut) / 1e6} quoted)`);
   ok(/Done/.test(said3) && got >= min3, `it swapped for ${Number(got) / 1e6} USDC, at least the ${Number(min3) / 1e6} shown before the dip (${said3.slice(0, 120)})`);
   await shot(page, 'dip');
 
