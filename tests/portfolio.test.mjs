@@ -56,8 +56,22 @@ ok('TAC is split: its private part with the private tokens, the rest public', tp
 ok('the notes behind it stay with the private part', tp.noteVals?.length === 1 && tu.noteVals == null);
 ok('and both are counted as TAC', usd(tp) === 4500 && tu.kind === 'tac' && tu.usd === 1500);
 
+// TAC's two parts are two reads (the pool's, and the wallet's own balance): each stands on its own, whatever became of the other
+const tacParts = (more) => { const g1 = by(portfolio([row('tac', null, { priv: null, core: true, ...more })], { usd, amount })); return [g1.private.rows[0], g1.public.rows[0]]; };
+{
+  const [p, u] = tacParts({ pub: 3000n * E18 });
+  ok('the public part shows while the pool is still being read', u.v === 3000n * E18 && u.usd === 1500 && !u.err && p.v === null && !p.err);
+  const [p2, u2] = tacParts({ pub: 3000n * E18, privErr: true, err: true });
+  ok('and when the pool could not be read, which is said of the private part alone', u2.v === 3000n * E18 && !u2.err && p2.v === null && p2.err === true);
+  const [p3, u3] = tacParts({ priv: 9000n * E18, pub: null, pubErr: true, err: true });
+  ok('the private part shows when the wallet could not be read', p3.v === 9000n * E18 && !p3.err && u3.v === null && u3.err === true);
+  const g4 = by(portfolio([row('tac', 9000n * E18, { priv: 9000n * E18, pub: 0n, core: true })], { usd, amount }));
+  ok('a public part that is none has no row', keys(g4.private).join() === 'tac' && !g4.public);
+}
+
 // a pool's liquidity is one row
 const lp0 = g.lp.rows.find((r) => r.key === 'lp-0'), lp1 = g.lp.rows.find((r) => r.key === 'lp-1'), pf = g.lp.rows.find((r) => r.key === 'pubf');
+ok('a share of a token\'s own pool is liquidity, not a token held', placeOf(row('lpx0x' + 'ab'.repeat(20), E18, { meta: 'pool share, private' })) === 'lp' && placeOf(row('xp0x' + 'ab'.repeat(20), E18, { meta: 'private' })) === 'private');
 ok('a pool farmed in part is one row worth both parts, saying how much of each', g.lp.rows.length === 3 && lp0.v === 7n * E18 / 10n && lp0.note === '0.6 farming · 0.1 not farmed' && lp0.ring === true && lp0.open === 'farm/private-0');
 ok('a pool with nothing farming says so, without the ring', lp1.v === E18 / 4n && lp1.note === 'not farmed' && lp1.ring === false);
 ok('the public farm is named as that', pf.note === 'public farm' && pf.place === 'lp');

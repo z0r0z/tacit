@@ -45,15 +45,48 @@ logs = [dep, spendLog(9n, nf, 2n)]; head = 10n; // the spend is in block 9
 await w.sync();
 assert.equal(w.balance(ETH), 0n, 'the spend is read');
 
-// block 9 is reorganised away and the spend is not mined again (it was replaced, or its sender dropped it): the note is unspent on chain
+// an answer without the spend while block 9 is young says nothing: a node a block behind gives the same answer. The note stays spent
 logs = [dep]; head = 11n;
 await w.sync();
-assert.equal(w.balance(ETH), 100n, 'the note is unspent on chain, and the wallet still has it spent');
-// and it stays right when the spend does come back in a later block, then is final
-logs = [dep, spendLog(12n, nf, 2n)]; head = 13n;
-await w.sync();
-assert.equal(w.balance(ETH), 0n, 'the spend mined again in block 12');
-head = 100n; logs = [dep, spendLog(12n, nf, 2n)];
+assert.equal(w.balance(ETH), 0n, 'one answer without a young spend does not bring the note back');
+logs = [dep, spendLog(9n, nf, 2n)]; head = 12n;
 await w.sync();
 assert.equal(w.balance(ETH), 0n);
+
+// block 9 is reorganised away and the spend is not mined again (it was replaced, or its sender dropped it): the note is unspent on chain.
+// Once block 9 is 64 old, two reads in a row without the spend bring the note back
+logs = [dep]; head = 72n;
+await w.sync();
+assert.equal(w.balance(ETH), 0n, 'block 9 is 63 old: still young');
+head = 73n;
+await w.sync();
+assert.equal(w.balance(ETH), 0n, 'the first read at depth without it');
+head = 74n;
+await w.sync();
+assert.equal(w.balance(ETH), 100n, 'the second: the note is unspent on chain, and the wallet has it again');
+// and it stays right when the spend does come back in a later block, then is final
+logs = [dep, spendLog(80n, nf, 2n)]; head = 81n;
+await w.sync();
+assert.equal(w.balance(ETH), 0n, 'the spend mined again in block 80');
+head = 200n;
+await w.sync();
+assert.equal(w.balance(ETH), 0n);
+logs = [dep]; head = 300n; // settled: a later answer without it changes nothing
+await w.sync();
+head = 301n;
+await w.sync();
+assert.equal(w.balance(ETH), 0n);
+
+// a spend read at the tip and reorganised away while the wallet was closed: the next visit reads its block again whatever its age
+{
+  const sc = new Scanner(me, { fromBlock: DEPLOY });
+  logs = [dep, spendLog(9n, nf, 2n)];
+  await sc.sync(rpc, P, 10n);
+  assert.equal(sc.balance(ETH), 0n);
+  const later = Scanner.restore(me, JSON.parse(JSON.stringify(sc.snapshot())), { fromBlock: DEPLOY });
+  logs = [dep];
+  await later.sync(rpc, P, 5_000n);
+  await later.sync(rpc, P, 5_001n);
+  assert.equal(later.balance(ETH), 100n, 'not dropped by age alone');
+}
 console.log('ok - pool-v2 zero-output reorg');

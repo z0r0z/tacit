@@ -13,6 +13,16 @@
 //                                                                (32 bytes) ‖ pool (20 bytes)); deposit k's rho = prf64(at, "tacit-pool-v2-deposit-rho"
 //                                                                ‖ BE32(k)) mod r
 //   cache      prf(seed, "tacit-pool-v2-cache" ‖ chain id ‖ pool) seals the scan this device keeps for one pool (wallet.js); never leaves it
+//   (a note that comes with a memo takes its rho from the memo's shared secret and the pool, memo.js: no key of the wallet's is in it)
+//   redeem     prf(prf(seed, "tacit-pool-v2-txbtc-redeem"), "tacit-pool-v2-txbtc-redeem-r" ‖ S)   the secret r a txBTC lock is opened with,
+//                                                                one per lock: S is the lock's statement (exits.js), which names the chain,
+//                                                                the gate and the lock, so the wallet finds r again from its key and the chain
+//   btc note   prf64(prf(seed, "tacit-pool-v2-btc-note"), "tacit-pool-v2-btc-note-at" ‖ chain id (32 bytes) ‖ gate (20 bytes) ‖ BE32(k))
+//              mod (n − 1) + 1                                    secp256k1 scalar: the wallet's own Bitcoin key k at one bridge gate (0 unless another
+//                                                                is asked for), the key a cross-out to oneself is minted to (wallet.js crossOut). Its
+//                                                                x-only public key is the P2TR output key and the note's key as it is, with no Taproot
+//                                                                tweak: that is the key the Bitcoin side has sign (btc-envelopes.js). From the root, the
+//                                                                chain id and the gate's address alone, so a wallet rebuilt from its key has it again
 //
 // Deposits (`shield`, a box, the adapter, an escrow side) are numbered: the wallet finds its own by matching each Shielded event's `inner`
 // against deposits 0 .. (highest found + GAP), so it recovers them from keys alone and they need no memo. The numbers start at 0 in every
@@ -27,7 +37,7 @@ import { secp, sha256, concatBytes, bytesToHex, hexToBytes } from '../vendor/tac
 import { ml_kem768 } from '../vendor/tacit-pq.min.js';
 import { R } from './poseidon2-bls.js';
 import { npkOf, innerOf } from './model.js';
-import { prf, prf64, scalar, felt, SCAN_LEN, KEM_EK } from './memo.js';
+import { prf, prf64, scalar, felt, rhoOf, SCAN_LEN, KEM_EK } from './memo.js';
 
 export const ADDRESS_VERSION = 1;
 export const ADDRESS_LEN = 1 + 32 + SCAN_LEN + KEM_EK + 4;
@@ -50,10 +60,11 @@ export const deploymentBytes = ({ chainId, pool } = {}) => {
 };
 
 /**
- * Every key the wallet holds, from the root. `at` ({ chainId, pool }): the pool its deposits are numbered in; without it the keys have
- * no deposits (depositRho and depositInner throw).
+ * Every key the wallet holds, from the root. `at` ({ chainId, pool }): the pool its notes are in; without it the keys have no deposits
+ * and read no memo's note (depositRho, depositInner and memoRho throw). `unboundRho`: the first preview's rule for a memo's rho, which
+ * names no pool (memo.js).
  */
-export function poolKeys(root, at = null) {
+export function poolKeys(root, at = null, { unboundRho = false } = {}) {
   const seed = seedFromRoot(root);
   const nk = felt(prf64(seed, 'tacit-pool-v2-nk'));
   if (nk === 0n) throw new Error('pool-v2: a zero nullifier key'); // 2^-255
@@ -64,16 +75,37 @@ export function poolKeys(root, at = null) {
   const npk = npkOf(nk);
   const bytes = addressBytes({ npk, scan, ek });
   const here = at ? prf(deposit, 'tacit-pool-v2-deposit-at', deploymentBytes(at)) : null;
+  const redeem = prf(seed, 'tacit-pool-v2-txbtc-redeem');
+  const btcNote = prf(seed, 'tacit-pool-v2-btc-note');
   const depositRho = (k) => {
     if (!here) throw new Error('pool-v2: deposits are numbered in one pool: poolKeys(root, { chainId, pool })');
     return felt(prf64(here, 'tacit-pool-v2-deposit-rho', be32(k)));
   };
   return {
     nk, npk, scanPriv, scan, ek,
+    /** The pool these keys read and make notes in, as deploymentBytes (null without `at`). */
+    at: at ? deploymentBytes(at) : null,
     decaps: (ct) => ml_kem768.decapsulate(ct, dk),
     spend: prf(seed, 'tacit-pool-v2-spend-rand'),
     /** The key the scan this device keeps for the pool is sealed with (null without `at`). */
     cache: at ? prf(seed, 'tacit-pool-v2-cache', deploymentBytes(at)) : null,
+    /** The redeemer's secret r for the txBTC lock whose statement is `statement` (exits.js taxisRedeemKey); shown to nobody before the lock is opened. */
+    redeemSecret: (statement) => {
+      if (!(statement instanceof Uint8Array) || !statement.length) throw new Error("pool-v2: a redeem secret is for one lock's statement");
+      return prf(redeem, 'tacit-pool-v2-txbtc-redeem-r', statement);
+    },
+    /** The secret (32 bytes) of this wallet's own Bitcoin key `k` at the bridge gate `gate` on chain `chainId`: what a cross-out to oneself is
+     * minted to and what later signs for that note on Bitcoin, the x-only public key being used as it is (no Taproot tweak). */
+    bitcoinNotePriv: ({ chainId, gate } = {}, k = 0) => {
+      if (!/^0x[0-9a-fA-F]{40}$/.test(String(gate)) || !(BigInt(chainId ?? 0) > 0n)) throw new Error('pool-v2: a Bitcoin note key is for one gate: { chainId, gate }');
+      if (!Number.isInteger(k) || k < 0 || k > 0x7fffffff) throw new Error('pool-v2: Bitcoin note keys are numbered from 0');
+      return word(scalar(prf64(btcNote, 'tacit-pool-v2-btc-note-at', word(chainId), hexToBytes(String(gate).slice(2).toLowerCase()), be32(k))));
+    },
+    /** The rho of the note a memo with shared secret `s` comes with, in this pool: the recipient's and the sender's are the same (memo.js rhoOf). */
+    memoRho: (s) => {
+      if (!at) throw new Error('pool-v2: a note is in one pool: poolKeys(root, { chainId, pool })');
+      return rhoOf(s, unboundRho ? null : deploymentBytes(at));
+    },
     /** Deposit k's rho and the inner its note names. */
     depositRho,
     depositInner: (k) => innerOf(npk, depositRho(k)),

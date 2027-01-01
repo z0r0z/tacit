@@ -37,6 +37,8 @@
 contracts/starfish/*/target
 contracts/starfish/wallet/pkg
 # worker-relay/Dockerfile.fastbridge-lp: the fast bridge liquidity provider
+# worker-relay/Dockerfile.swap-provider-v2: the pool v2 swap provider
+!dapp/pool-v2
 !fastbridge-lp
 # what a provider run from a checkout keeps there (its key, config, swap records and wallet cache) is never part of an image
 fastbridge-lp/config.json

@@ -7,7 +7,7 @@
 <!-- One page, one module: /front/main.js, which /tac/ and /spx/ load too (build/build.mjs keeps its ?cb= token). script-src
      allows same-origin files, and one inline script by its hash: the routing script below, which the build writes in from front-route.js and pins.
      The tacit chain's leader origin (TACIT_CHAIN_PAGE.leader in the module) is put in connect-src by tools/tacit-chain-golive.mjs. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-xB5RIe5MqdOPK5o2N4Pgtm+1Ohx+seUAw3ufuewNDEs=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://node.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-praxis-ceremony.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-WK+kGcUECjpwSKG2MKGszeJ3NZMvEYuGPqu3HJeGuho=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://node.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-praxis-ceremony.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=9df4dcb2">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=73483c35">
+<link rel="modulepreload" href="/front/main.js?cb=6058c115">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -79,7 +79,7 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=519af5a7">
+<link rel="modulepreload" href="/portfolio.js?cb=34b73627">
 <link rel="modulepreload" href="/px-strip.js?cb=390d3995">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -107,24 +107,24 @@
 <link rel="modulepreload" href="/private-route.js">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/spx/tide-open.js?cb=63442255">
-<link rel="modulepreload" href="/spx/tide.js?cb=3bb54509">
-<link rel="modulepreload" href="/private-route.js?cb=015c5669">
+<link rel="modulepreload" href="/spx/tide-open.js?cb=20963555">
+<link rel="modulepreload" href="/spx/tide.js?cb=3123023f">
+<link rel="modulepreload" href="/private-route.js?cb=7506dcc8">
 <link rel="modulepreload" href="/json-rpc.js?cb=e832415e">
 <link rel="modulepreload" href="/spx/tide-lp.js?cb=699770c1">
-<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=f36072fd">
+<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=2134a6d4">
 <link rel="modulepreload" href="/pool-v2/root.js">
 <link rel="modulepreload" href="/sealed-request.js?cb=274657ce">
 <!-- preload:end -->
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/swap/card.js?cb=f58417a1">
+<link rel="modulepreload" href="/swap/card.js?cb=85bd6159">
 <link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
 <link rel="modulepreload" href="/trade/util.js?cb=d4b2bf29">
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
 <link rel="modulepreload" href="/swap/route.js?cb=34f9fb59">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/swap/aggregate.js?cb=e8ac4b69">
+<link rel="modulepreload" href="/swap/aggregate.js?cb=51f537d2">
 <link rel="modulepreload" href="/swap/solvers.js?cb=402d2784">
 <link rel="modulepreload" href="/swap/link.js?cb=00bf0557">
 <link rel="modulepreload" href="/swap/route-name.js?cb=2a0317f3">
@@ -1161,6 +1161,7 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .wbal .wb-k .tk.letter { font-size: 8px; }
 .wbal .wb-v { grid-column: 2; font: 500 15px var(--mono); text-align: right; }
 .wbal .wb-m { grid-column: 1; padding-left: 28px; font-size: 12px; color: var(--mute); }
+.wbal .wb-k:has(.pair) ~ .wb-m { padding-left: 41px; }
 .wbal .wb-m .chs { vertical-align: -3px; }
 .wbal .wb-u { grid-column: 2; text-align: right; font-size: 12px; color: var(--mute); }
 .keyrow .keyacts { display: flex; gap: 14px; flex: none; }
@@ -1440,14 +1441,14 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 @media (scripting: none) { .ld, .ld-in { position: static; height: auto; } .ld-c { display: none; } .ld-steps { gap: 40px; } .ld-step, .ld-step > * { grid-area: auto; opacity: 1; transform: none; } }
 
 /* ── TAC's page (/tac/): this page drawn as TAC's own, the landing's sections out of the way while it shows ── */
-html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
+html[data-page="tac"] :is(.hero, #dash, #pool-v2, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
 .tpg { max-width: 600px; margin: 0 auto; padding: 36px 0 8px; }
 /* ── the Portfolio as a page (/#portfolio): what is held, by asset, the landing's sections out of the way while it shows. Two columns: the total and
    the assets, then what waits on the holder, their positions and what they have earned. On a narrow window the columns fold into one, in that order. ── */
 html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
 /* ── a section's view of this page (chrome.js marks <html data-sec>): the card held to one thing, its own tabs and the landing around it out of the way;
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
-html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
+html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #pool-v2, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
 /* (beside the Bridge section's own tabs: the line over the card and the links to Bitcoin notes and to providing say again what the head and the tabs say) */
 html[data-sec="chains/bridge"] #hx :is(#hx-lead, #hx-brl a[href="/tac/#notes"], #hx-lp-br) { display: none; }
 html:is([data-sec="chains/bridge"], [data-sec="tac/bridge"]) #hx .hx-more, html[data-sec="menu/"] .hero { display: none !important; }
@@ -1474,35 +1475,33 @@ html:is([data-sec="defi/stake"], [data-sec="tac/stake"]) .tcd-tabs { grid-templa
 html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) :is(.tpg > :not(#tpg-where, #tpg-notes, #tpg-side, #tpg-act), #tpg-side > :not(#tpg-notes), #tac-bal, #tpg-where > summary, #tpg-br > summary) { display: none !important; }   /* the notes card sits in the side column (#tpg-side): the column stays, the rest of it goes */
 html:is([data-sec="chains/notes"], [data-sec="tac/notes"])[data-page="tac"] .tpg > * { max-width: 720px; }
 html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 0; }
-/* ── Chains overview: decisions first. The tools keep their own pages; this page says which one matches the job. ── */
-.cpg { max-width: 980px; margin: 0 auto; padding: 4px 0 40px; }
-/* Every way between the chains, in two columns by direction: a row is what you have, its buttons the ways it can go, each with its time and fee */
-.cpg-dirs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.cpg-dir { display: flex; flex-direction: column; padding: 18px 18px 8px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.cpg-dir header { padding: 0 2px 12px; border-bottom: 1px solid var(--hair); }
-.cpg-dir h2 { display: flex; align-items: center; gap: 10px; margin: 0; font: 400 24px/1.15 var(--serif); letter-spacing: -.01em; }
-.cpg-dir header p { margin: 4px 0 0; font-size: 12.5px; color: var(--mute); }
-.cpg-m { display: inline-flex; align-items: center; gap: 4px; } .cpg-m .tk { width: 20px; height: 20px; } .cpg-m i { font: normal 13px/1 var(--mono); color: var(--mute); }
+/* ── Chains overview: Tacit V2 first, then TAC on the original bridge. The tools keep their own pages. ── */
+.cpg { display: grid; gap: 14px; max-width: 980px; margin: 0 auto; padding: 4px 0 40px; }
+/* a card each: a row is what moves, its buttons the ways it can go (a dashed one is not open yet) */
+.cpg-card { padding: 18px 18px 8px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.cpg-card header { padding: 0 2px 12px; border-bottom: 1px solid var(--hair); }
+.cpg-card h2 { display: flex; align-items: center; gap: 10px; margin: 0; font: 400 24px/1.15 var(--serif); letter-spacing: -.01em; }
+.cpg-card header p { margin: 4px 0 0; font-size: 12.5px; color: var(--mute); }
+.cpg-tag { padding: 3px 10px; font: 500 12px/1.4 var(--sans); letter-spacing: 0; color: var(--mute); border: 1px solid var(--hair-2); border-radius: 999px; }
+.cpg-tag.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.cpg-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
 .cpg-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 2px; }
-.cpg-row + .cpg-row { border-top: 1px solid var(--hair); }
 .cpg-a { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 9px; align-items: center; }
 .cpg-a .tk { grid-row: 1 / span 2; width: 28px; height: 28px; }
 .cpg-a b { font-weight: 500; font-size: 15px; } .cpg-a small { grid-column: 2; font-size: 12px; color: var(--mute); }
-.cpg-a:not(:has(.tk)) b, .cpg-a:not(:has(.tk)) small { grid-column: 1 / -1; }
 .cpg-go { display: flex; flex-wrap: wrap; gap: 6px; }
 .cpg-opt { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; color: inherit; text-decoration: none; background: color-mix(in srgb, var(--ink) 3%, var(--card)); border: 1px solid var(--hair); border-radius: 12px; transition: border-color .15s, background-color .15s; }
 .cpg-opt b { font-weight: 500; font-size: 13.5px; } .cpg-opt b::after { content: ' →'; color: var(--mute); }
-.cpg-opt small, .cpg-sub { font: 400 11.5px/1.4 var(--mono); color: var(--mute); }
-.cpg-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
-.cpg-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 6px; color: var(--ink); font-size: 13px; font-weight: 500; text-decoration: none; background: color-mix(in srgb, var(--ink) 3%, var(--card)); border: 1px solid var(--hair); border-radius: 99px; transition: border-color .15s; }
-.cpg-chip .tk { width: 20px; height: 20px; }
-.cpg-sub { width: 100%; padding-left: 2px; }
-@media (hover: hover) { .cpg-opt:hover, .cpg-chip:hover { border-color: var(--ink); } }
-.cpg-opt:focus-visible, .cpg-chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-.cpg-note { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 16px 4px 0; font-size: 13px; color: var(--mute); }
+.cpg-opt.off { background: none; border-style: dashed; } .cpg-opt.off b::after { content: none; }
+.cpg-opt small { font: 400 11.5px/1.4 var(--mono); color: var(--mute); }
+.cpg-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 2px; padding: 10px 0 8px; font-size: 13px; border-top: 1px solid var(--hair); }
+.cpg-foot a { color: var(--ink); font-weight: 500; }
+@media (hover: hover) { a.cpg-opt:hover { border-color: var(--ink); } }
+.cpg-opt:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.cpg-note { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 2px 4px 0; font-size: 13px; color: var(--mute); }
 .cpg-note a { flex: none; color: var(--ink); font-weight: 500; }
-@media (max-width: 760px) { .cpg-dirs { grid-template-columns: 1fr; } }
-@media (max-width: 420px) { .cpg { padding-top: 0; } .cpg-dir { padding: 16px 14px 6px; } .cpg-row { grid-template-columns: 1fr; gap: 8px; } .cpg-note { flex-direction: column; align-items: flex-start; gap: 6px; } }
+@media (max-width: 760px) { .cpg-rows { grid-template-columns: 1fr; } .cpg-row + .cpg-row { border-top: 1px solid var(--hair); } }
+@media (max-width: 420px) { .cpg { padding-top: 0; } .cpg-card { padding: 16px 14px 6px; } .cpg-row { grid-template-columns: 1fr; gap: 8px; } .cpg-note { flex-direction: column; align-items: flex-start; gap: 6px; } }
 .ppg { padding: 28px 0 8px; }
 .ppg-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 22px; }
 .ppg-head h1 { font: 400 clamp(40px, 6vw, 56px)/1 var(--serif); letter-spacing: -.02em; margin: 0; }
@@ -1522,8 +1521,8 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .ppg-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 999px; font-size: 11.5px; color: var(--mute); white-space: nowrap; }
 .ppg-tag i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ppg-list { list-style: none; margin: 0; padding: 0; }
+.ppg-list { border-bottom: 1px solid var(--hair); }
 .ppg-list > li { border-top: 1px solid var(--hair); }
-.ppg-list > li:last-child { border-bottom: 1px solid var(--hair); }
 .ppg-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 14px 4px; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
 .ppg-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 10px; }
 .ppg-row .ppg-ic { display: grid; place-items: center; }
@@ -2938,7 +2937,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement("link");
         tac.rel = "modulepreload";
-        tac.href = "/front/tac.js?cb=69b5d542";
+        tac.href = "/front/tac.js?cb=50e33f2a";
         document.head.appendChild(tac);
       }
     }
@@ -3224,7 +3223,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=b6c1cdf8"></script>
+<script type="module" src="/chrome.js?cb=f7c0411a"></script>
 <!-- chrome:head:end -->
 <link rel="stylesheet" href="/tac/tide/tide.css?cb=b719ab6b">
 </head>
@@ -3376,40 +3375,36 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="ppg-head"><div><h1 id="ppg-h" tabindex="-1">Portfolio</h1><p>Everything you hold, by asset. Where it sits is the small print.</p></div><button class="link" type="button" id="ppg-re">Refresh</button></div>
     <div id="ppg-body"></div>
   </section>
-  <section class="cpg" id="page-chains" aria-label="Every way between Bitcoin and Ethereum">
-    <div class="cpg-dirs">
-      <section class="cpg-dir in" aria-labelledby="cpg-in-h">
-        <header><h2 id="cpg-in-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>Bitcoin to Ethereum</h2><p>Arrives private on Ethereum.</p></header>
+  <section class="cpg" id="page-chains" aria-label="Ways between Bitcoin and Ethereum">
+    <section class="cpg-card" aria-labelledby="cpg-v2-h">
+      <header><h2 id="cpg-v2-h">Tacit V2 <span class="cpg-tag">Alpha</span></h2><p>Private ETH and tokens to Bitcoin, and back. A proof crosses, not your coins.</p></header>
+      <div class="cpg-rows">
         <div class="cpg-row">
-          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC</b><small>for private ETH</small></span>
-          <div class="cpg-go"><a class="cpg-opt" href="/btc/"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
+          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH and tokens</b><small>to Bitcoin and back</small></span>
+          <div class="cpg-go"><span class="cpg-opt off" data-v2="bridge"><b>Opening next</b><small>contracts are on Ethereum mainnet</small></span></div>
         </div>
         <div class="cpg-row">
-          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>as private TAC</small></span>
+          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC ⇄ ETH</b><small>swap</small></span>
+          <div class="cpg-go"><a class="cpg-opt" href="/btc/" data-v2="swap"><b>Returns with V2</b><small>open swaps still finish or refund</small></a></div>
+        </div>
+      </div>
+      <p class="cpg-foot"><a href="https://github.com/src-company/tacit-v2/blob/main/whitepaper/tacit-v2.pdf" target="_blank" rel="noopener noreferrer">V2 whitepaper ↗</a><a href="https://github.com/src-company/tacit-v2/blob/main/DEPLOYMENTS.md" target="_blank" rel="noopener noreferrer">Contracts ↗</a></p>
+    </section>
+    <section class="cpg-card" aria-labelledby="cpg-tac-h">
+      <header><h2 id="cpg-tac-h">TAC <span class="cpg-tag on">Open</span></h2><p>Crosses on the original bridge, both ways.</p></header>
+      <div class="cpg-rows">
+        <div class="cpg-row">
+          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>To Ethereum</b><small>arrives as private TAC</small></span>
           <div class="cpg-go"><a class="cpg-opt" href="/#/chains/bridge" data-br="btc"><b>Standard</b><small data-brx="in">a few hours · Bitcoin fee in sats</small></a><a class="cpg-opt" href="/fast/"><b>Fast</b><small data-fastx>minutes · a provider’s quoted fee</small></a></div>
         </div>
         <div class="cpg-row">
-          <span class="cpg-a"><b>Other tokens</b><small>tETH, cBTC, cUSD, USDT</small></span>
-          <div class="cpg-go"><div class="cpg-chips"><a class="cpg-chip" href="/#/chains/bridge" data-br="tb"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</a><a class="cpg-chip" href="/#/chains/bridge" data-br="kb"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</a><a class="cpg-chip" href="/#/chains/bridge" data-br="ub"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</a><a class="cpg-chip" href="/#/chains/bridge" data-br="ut"><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg>USDT</a></div><small class="cpg-sub" data-brx="in">a few hours · Bitcoin fee in sats</small></div>
-        </div>
-      </section>
-      <section class="cpg-dir out" aria-labelledby="cpg-out-h">
-        <header><h2 id="cpg-out-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>Ethereum to Bitcoin</h2><p>Arrives at your Bitcoin address.</p></header>
-        <div class="cpg-row">
-          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small>for BTC</small></span>
-          <div class="cpg-go"><a class="cpg-opt" href="/btc/?dir=e2b"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
-        </div>
-        <div class="cpg-row">
-          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>from private TAC</small></span>
+          <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>To Bitcoin</b><small>from private or wallet TAC</small></span>
           <div class="cpg-go"><a class="cpg-opt" href="/#/chains/bridge" data-br="tac"><b>Standard</b><small data-brx="out">a few hours, at most a day</small></a></div>
         </div>
-        <div class="cpg-row">
-          <span class="cpg-a"><b>Other tokens</b><small>held privately</small></span>
-          <div class="cpg-go"><div class="cpg-chips"><a class="cpg-chip" href="/#/chains/bridge" data-br="eth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</a><a class="cpg-chip" href="/#/chains/bridge" data-br="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</a><a class="cpg-chip" href="/#/chains/bridge" data-br="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</a><a class="cpg-chip" href="/#/chains/bridge" data-br="cusdt"><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg>USDT</a></div><small class="cpg-sub" data-brx="out">a few hours, at most a day</small></div>
-        </div>
-      </section>
-    </div>
-    <p class="cpg-note"><span>TAC already on Bitcoin, in notes? See them, merge or split them, or follow ones still moving.</span><a href="/tac/?v=notes#bridge">Bitcoin notes →</a></p>
+      </div>
+      <p class="cpg-foot"><a href="/tac/?v=notes#bridge">Your TAC notes on Bitcoin →</a></p>
+    </section>
+    <p class="cpg-note"><span>Holding tETH, cBTC, cUSD or USDT from the original bridge? It still moves them.</span><a href="/#/chains/bridge" data-br="tb">Move them →</a></p>
   </section>
   <section class="hero" aria-labelledby="hero-h">
     <section id="mobile-home" class="mh" aria-labelledby="mh-title" hidden>
@@ -3462,7 +3457,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b>Exit</b><span>to ETH, TAC or LP, at any account</span></li>
       </ul>
       <div class="tt-hold" id="tac-tide-hold" role="status"><b>Opening the pool</b><span>Reading the Tide Pool from Ethereum…</span><i aria-hidden="true"></i></div>
-      <script type="module" async src="/spx/tide-open.js?cb=63442255"></script>
+      <script type="module" async src="/spx/tide-open.js?cb=20963555"></script>
       <script src="/tac/tide/tac-wait.js?cb=10a2e38b" defer></script>
     </div>
     <div class="hero-go">
@@ -3842,7 +3837,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </defs>
 </svg>
 <script type="module" src="/lander/lander.js?cb=9df4dcb2"></script>
-<script type="module" src="/front/main.js?cb=73483c35"></script>
+<script type="module" src="/front/main.js?cb=6058c115"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>

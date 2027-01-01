@@ -9,7 +9,7 @@ import { rpc, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ag
 import { nodeHealth, hedgeDelay } from '/trade/rpc.js';
 import * as R from '/swap/route.js?cb=34f9fb59';
 import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=b2233769';
-import * as A from '/swap/aggregate.js?cb=e8ac4b69';
+import * as A from '/swap/aggregate.js?cb=51f537d2';
 import * as SV from '/swap/solvers.js?cb=402d2784';
 import { linkName, linkSides } from '/swap/link.js?cb=00bf0557';
 import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
@@ -42,8 +42,9 @@ const addrWord = (a) => strip(a).toLowerCase().padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
 
 const NODES = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1.rpc.thirdweb.com', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
-// (zQuoter's whole-market scan: our own node refuses it and the keyed public one is over its quota, so the two that run it natively at any gas)
-const SCAN_NODES = ['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'];
+// (zQuoter's whole-market scan: our own node refuses it and the keyed public one is over its quota, so the two that run it natively at any gas. The second leaves
+// about one scan in six unanswered, so it is the one that backs up the first.)
+const SCAN_NODES = ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const memory = (() => { try { return localStorage; } catch { return null; } })();
 const health = nodeHealth({ store: memory }), scanHealth = nodeHealth({ store: memory, key: 'tacit-rpc-rest-scan-v1', strict: true });
 const WALLET_READS = new Set(['eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth_blockNumber', 'eth_getCode', 'eth_getTransactionReceipt']);
@@ -53,7 +54,7 @@ const walletNode = {
   send: (m, p) => W.prov.request({ method: m, params: p }),
 };
 const light = (method, params) => rpc(method, params, [...NODES, walletNode], { health, hedgeMs: hedgeDelay(1000) });
-const heavy = (method, params) => rpc(method, params, SCAN_NODES, { health: scanHealth, hedgeMs: hedgeDelay(800) });
+const heavy = (method, params) => rpc(method, params, SCAN_NODES, { health: scanHealth, hedgeMs: hedgeDelay(800), timeoutMs: 6e3, lastTimeoutMs: 9e3 });
 export const ethCall = (to, data, block = 'latest', o = {}) => (o.gas ? heavy : light)('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: '0x' + BigInt(o.value).toString(16) } : {}), ...(o.gas ? { gas: o.gas } : {}) }, block, ...(o.state ? [o.state] : [])]);
 export const batch = async (calls) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls)), calls.length);
 const venues = makeEvmTradeVenues({ ethCall, keccak256: keccak_256 });
@@ -95,7 +96,26 @@ function rowPts(x, q) {
 }
 const laterPts = (q, r) => (!q || r?.hop ? null : ptsFor('dev', laterDeposit(q)));
 const ptsSaid = (p, word = true) => (p ? `${p.floor ? '' : '≈ '}${Math.round(p.pts).toLocaleString('en-US')}${p.floor ? '+' : ''}${word ? ' points' : ''}` : '');
-const AVOID = new Map();
+// An aggregator whose route for a pair would fail is left out of that pair for five minutes, and of no other.
+const AVOID = new Map(), pairOf = (id, pay = S.pay, get = S.get) => `${id} ${lc(pay)}>${lc(get)}`;
+const shun = (id, pay, get) => AVOID.set(pairOf(id, pay, get), Date.now() + 5 * 60e3), shunned = (id, pay, get) => AVOID.get(pairOf(id, pay, get)) > Date.now();
+// A used-up allowance. KyberSwap gives a browser 4 requests a minute, and its refusal of the next one reaches the page as a dropped connection: three are spent on prices,
+// and the fourth is left for the press, which asks it for the transaction. It rests for a minute when it drops one, as any aggregator does that says it is busy (429):
+// asked again at once it would only refuse again.
+const ASKS = { kyber: 3 }, ASK_LOG = new Map(), RESTS = new Map();
+function askable(v) {
+  const t = Date.now();
+  if (shunned(v.id) || RESTS.get(v.id) > t) return false;
+  if (!ASKS[v.id]) return true;
+  const recent = (ASK_LOG.get(v.id) || []).filter((x) => t - x < 60e3), room = recent.length < ASKS[v.id];
+  ASK_LOG.set(v.id, room ? [...recent, t] : recent);
+  return room;
+}
+const watched = (v) => ({ ...v, price: async (q, signal) => {
+  if (RESTS.get(v.id) > Date.now()) return null;
+  try { return await v.price(q, signal); }
+  catch (e) { if (!signal?.aborted && (ASKS[v.id] || /^busy 429/.test(e?.message))) RESTS.set(v.id, Date.now() + 60e3); throw e; }
+} });
 const poolNet = (q) => netOfFees(q?.impact, q?.pools);
 const poolFloor = (x, slip = S.slip, net = 0) => floorOf(x, Math.max(Number(slip) || 0, poolSlipBps(net)));
 const BOTH = 'Both pools';
@@ -243,10 +263,11 @@ const htmlVal = (html) => ({ html });
 const cell = (v) => (v && v.html != null ? v.html : esc(v));
 const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
 // A name typed is looked up over the private route, as a wallet's other reads are: the nodes that read this wallet's balance are not told where its money may go.
-// Each of the three readers is answered from nodes of its own (`voice`), and two have to agree.
+// Each of the three readers is answered from nodes of its own (`voice`), and two have to agree. A route that is down fails the lookup, which is made afresh when asked again:
+// the name is never given to a node in the open (`sensitive`).
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=015c5669')]).then(([n, d, p]) => {
-  const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1 }));
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=7506dcc8')]).then(([n, d, p]) => {
+  const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
   return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
 }).catch((e) => { namesP = null; throw e; }));
 const tacitName = (t) => t.name || `tacit1…${String(t.pubHex).slice(-6)}`;
@@ -446,7 +467,7 @@ function paintMove() {
   go.className = `go${isPrivAt(atOf('get')) ? ' priv' : ''}`;
   if (!S.busy) say(q.line ? `<span class="${q.warn ? 'warn' : ''}">${esc(q.line)}</span>` : '');
 }
-function clearTo() { S.toAsked = false; S.to = null; S.toBad = ''; S.toName = null; S.toBusy = false; S.toTacit = null; S.toTacitBad = ''; S.toTacitBusy = false; S.toOpen = false; $('#to-in').value = ''; }
+function clearTo() { S.toAsked = false; S.to = null; S.toBad = ''; S.toName = null; S.toBusy = false; S.toTacit = null; S.toTacitBad = ''; S.toTacitBusy = false; S.toOpen = false; $('#to-in').value = ''; HOP.to = ''; }
 function fit(changed) {
   if (kindOf(S.pay, S.get)) return;
   if (placed()) { mend(changed); return; }
@@ -670,15 +691,18 @@ async function quote(my, wei, held = null) {
   if (kind === 'agg') {
     // (a quote names nobody but this wallet: another address to pay goes in at the press, which reads the route again, so the nodes are not told of it while it is typed)
     const cut = quoteCut.signal, hide = laterOn(kind), who = hide || recipient() ? PREVIEW : account || PREVIEW, rows = [], sq = { tokenIn: S.pay, tokenOut: S.get, amountIn: wei, decIn: pay.dec, decOut: get.dec };
-    const sols = hide ? [] : SV.SOLVERS.filter((v) => !(AVOID.get(v.id) > Date.now()));
+    const sols = hide ? [] : SV.SOLVERS.filter(askable).map(watched);
     let left = 1 + sols.length, zerr = null;
     gasPrice();
     const put = (r) => { const i = rows.findIndex((x) => x.k === r.k); if (i < 0) rows.push(r); else rows[i] = r; };
-    const show = () => { if (!rows.length || my !== S.seq) return; rows.sort((a, b) => netOf(b) - netOf(a)); rows.forEach((x, i) => { x.best = i === 0; }); done({ rows: rows.slice(), more: sols.length ? left : 0, part: left > 0 }); };
+    const show = () => { if (!rows.length || my !== S.seq) return; rows.sort((a, b) => netOf(b) - netOf(a)); rows.forEach((x, i) => { x.best = i === 0; });
+      // (a nearly empty pool can answer first, far under the market: it is not shown while a better one may still come)
+      if (left > 0 && (vsMarket({ wei }, rows[0]) ?? 0) <= GATE) return;
+      done({ rows: rows.slice(), more: sols.length ? left : 0, part: left > 0 }); };
     const settle = (r) => { left--; if (r) put(r); show(); };
     const zRow = (zq) => ({ k: 'agg', name: zq.name, note: 'onchain', out: zq.out, min: zq.min, agg: zq, gas: GAS[zq.kind] || GAS.split, at: now() });
     await Promise.all([
-      within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); } }), 20e3, 'zQuoter did not answer in time. Try again.')
+      within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); }, quick: true, patience: 2500 }), 20e3, 'zQuoter did not answer in time. Try again.')
         .then((zq) => settle(zq ? zRow(zq) : null), (e) => { zerr = e; settle(null); }),
       ...(sols.map((v) => SV.priceOf(v, sq, 3500, cut).then((p) => settle(p ? { k: `sv:${p.id}`, name: p.name, note: '', out: p.out, sv: { id: p.id, ctx: p.ctx }, gas: GAS.snwap } : null)))),
     ]);
@@ -1314,7 +1338,7 @@ async function go() {
   if (!W.account) { await H.connect(); return; }
   if (kind === 'zap' && !H.key?.session?.unlocked) { await H.connect({ key: true }); return; }
   if (PENDING) { S.busy = true; paintQuote(); const held = await pendingHolds().catch(() => true); S.busy = false; paintQuote(); if (held) return; }
-  const from = W.account, P = { kind, r, q: S.q, wei: S.q.wei, slip: S.slip, floor: (r.out * BigInt(10000 - S.slip)) / 10000n, pay: S.pay, get: S.get, to: recipient() };
+  const from = W.account, P = { kind, r, q: S.q, wei: S.q.wei, slip: S.slip, floor: (r.out * BigInt(10000 - S.slip)) / 10000n, pay: S.pay, get: S.get, to: recipient(), hold: S.hold };
   if (S.toBad) return;
   if (['tac', 'any', 'in', 'out', 'agg'].includes(P.kind) && !isEth(P.pay)) { S.busy = true; const plan = await relayPlan(from).catch(() => null); S.busy = false; if (plan) { await relayGo(P, from, plan); return; } }
   S.busy = true; approved = ''; zeroed = ''; paintQuote();
@@ -1326,7 +1350,7 @@ async function go() {
     const tx = await prepare(P, from);
     if (!tx) return;
     before = await beforeP;
-    say(P.to ? `Confirm the swap in your wallet. It sends the ${esc(tokenOf(P.get).sym)} to ${whoH(P.to)}.` : 'Confirm the swap in your wallet.');
+    say((P.said || '') + (P.to ? `Confirm the swap in your wallet. It sends the ${esc(tokenOf(P.get).sym)} to ${whoH(P.to)}.` : 'Confirm the swap in your wallet.'));
     const h = await wallet.sendTx({ to: tx.to, data: tx.data, value: tx.value || 0n, from, label: 'Swap' });
     say(`Sent ${txLink(h)}. Waiting for it to land…`);
     live('Swap sent');
@@ -1404,8 +1428,10 @@ async function relayGo(P, from, plan) {
     say('No ETH needed: reading the price and the fee…');
     RELAY_MODE = { amountIn: P.wei };
     let tx, amt;
-    try { tx = await prepare({ ...P, to: dest }, relay); amt = RELAY_MODE.amountIn; } finally { RELAY_MODE = null; }
+    const sent = { ...P, to: dest };
+    try { tx = await prepare(sent, relay); amt = RELAY_MODE.amountIn; } finally { RELAY_MODE = null; }
     if (!tx) return;
+    P.r = sent.r;
     if (tx.value && BigInt(tx.value) !== 0n) throw new Error('This route sends ETH, so it cannot be paid for in TAC. Nothing was sent.');
     const call = { to: tx.to, data: tx.data }, min = P.floor;
     const permitTok = !!GR.PERMIT_TOKENS[lc(P.pay)], bal = (k) => S.bal[k] ?? 0n;
@@ -1422,7 +1448,7 @@ async function relayGo(P, from, plan) {
     let inPermit = GR.NO_PERMIT, feePermit = GR.NO_PERMIT, p2 = GR.NO_P2;
     const dl = chainNow() + 900;
     const beforeP = P.to ? null : balanceNow(P.get, from).catch(() => null);
-    say(`Sign the swap in your wallet. ${feeTxt} pays the network fee: no ETH is needed.`);
+    say(`${sent.said || ''}Sign the swap in your wallet. ${feeTxt} pays the network fee: no ETH is needed.`);
     if (permitTok) {
       const nonceOf = async (t) => wordAt(await ethCall(t, '0x7ecebe00' + addrWord(from)), 0);
       const sp = async (t, value) => { const td = GR.permitTypedData({ token: t, owner: from, value, nonce: await nonceOf(t), deadline: dl }); return { value: String(value), deadline: String(dl), ...GR.splitSig(await signTyped(td, from)) }; };
@@ -1514,24 +1540,8 @@ async function prepare(P, from) {
     const q = await within(R.quoteTokenToTacit({ ethCall, token: P.pay, tokenOut: P.get, amountIn: P.wei, account: from, to: dest, slippageBps: P.slip, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.');
     if (!q || q.out < P.floor) return moved();
     tx = R.buildTokenToTacit({ quote: q, account: from, to: dest, minOut: floorFor(q.out), access: await anyAccess(q, from) });
-  } else if (P.kind === 'agg' && P.r.sv) {
-    const v = SV.solverOf(P.r.sv.id), pt = tokenOf(P.pay), gt = tokenOf(P.get);
-    say('Reading the price again…');
-    const f = await SV.firm(v.id, { tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, decIn: pt.dec, decOut: gt.dec, slippageBps: P.slip }, P.r.sv.ctx);
-    if (!f) { say(`${esc(v.name)} has no route for this right now. Nothing was sent; the quote above is the new one.`, '', true); S.busy = false; requote(true); return null; }
-    if (f.out != null && f.out < P.floor) return moved();
-    const min = floorFor(f.out ?? P.floor);
-    const call = SV.snwapCall({ tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, to: dest, minOut: min, fwd: v.fwd, router: f.router, data: f.data });
-    const why = checkSnwapCall(call.data, { to: dest, tokenIn: P.pay, tokenOut: P.get, amount: P.wei, minOut: min, executor: v.fwd });
-    if (why) { AVOID.set(v.id, Date.now() + 5 * 60e3); say(`${esc(v.name)}’s route was refused (${esc(why)}). Nothing was sent; the next best route is shown.`, '', true); S.busy = false; S.hold = false; requote(true); return null; }
-    const access = isEth(P.pay) ? null : await anyAccess({ token: P.pay, maxIn: P.wei, deadline: dl }, from, { permit2: false });
-    tx = snwapTx(call, P, access);
   } else if (P.kind === 'agg') {
-    const shown = P.r.agg;
-    P.reused = !!shown && now() - (P.r.at || 0) <= 90 && lc(shown.to) === lc(dest) && lc(shown.refundTo) === lc(from) && shown.amountIn === P.wei && lc(shown.tokenIn) === lc(P.pay) && lc(shown.tokenOut) === lc(P.get) && shown.slippageBps === P.slip;
-    const q = P.reused ? shown : await atMin((slippageBps) => within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, P.r.min, P.slip);
-    if (!q || q.out < P.floor || q.min < (P.r.min ?? P.floor)) return moved();
-    tx = await aggTx(q, from);
+    return prepareAgg(P, from, dl, dest);
   } else if (P.kind === 'zap') {
     const q = await atMin((slippageBps) => within(buyQuote({ to: from, tokenOut: P.get, amount: P.wei, slippageBps, deadline: dl }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.amountOut, (x) => x.amountLimit, P.r.min, P.slip);
     if (!q || q.amountOut < P.floor || q.amountLimit < (P.r.min ?? P.floor)) return moved();
@@ -1541,12 +1551,74 @@ async function prepare(P, from) {
   say('Checking it first…');
   const sim = await venues.simulate({ tx, from });
   if (!sim.ok) {
-    if (readFail(sim.error) || /timed out|did not answer/i.test(String(sim.error?.message || ''))) throw Object.assign(new Error(`${unsent('The swap could not be checked just now')} Try again in a moment.`), { html: true });
-    if (P.r.sv) { AVOID.set(P.r.sv.id, Date.now() + 5 * 60e3); say(`${unsent(`${esc(tokenOf(P.get).sym)} through ${esc(P.r.name)} would fail`)} The next best route is shown.`, '', true); S.busy = false; S.hold = false; requote(true); return null; }
-    if (P.reused) { say(`${unsent('The price moved')} It is read again: check it and press once more.`, '', true); S.busy = false; requote(true); return null; }
+    if (unread(sim.error)) throw Object.assign(new Error(`${unsent('The swap could not be checked just now')} Try again in a moment.`), { html: true });
     throw Object.assign(new Error(`${unsent('This swap would fail')} Try a smaller amount or try again.`), { html: true });
   }
   return tx;
+}
+const unread = (e) => readFail(e) || /timed out|did not answer/i.test(String(e?.message || ''));
+// The public swap at the press: the route on screen, read again, held to the least the card showed, checked, and run against the chain before the wallet is asked. When it cannot be filled
+// after all, the next best one that still pays that least takes its place (AGG_TRIES routes at most), so nobody presses again over one aggregator's bad minute. A route picked by hand is not
+// exchanged for another. One signature or approval serves them all: each takes the same amount through the same router.
+const AGG_TRIES = 3;
+async function prepareAgg(P, from, dl, dest) {
+  const first = P.r, least = first.min ?? P.floor, pt = tokenOf(P.pay), gt = tokenOf(P.get), avoid = (r) => shun(r.sv.id, P.pay, P.get);
+  const line = [first, ...(P.hold ? [] : P.q?.rows || []).filter((r) => r.k !== first.k && (r.sv || r.agg) && r.out >= P.floor && !(r.sv && shunned(r.sv.id, P.pay, P.get))).sort((a, b) => netOf(b) - netOf(a))]
+    .slice(0, AGG_TRIES).map((r) => ({ r }));
+  const alone = line.length === 1;
+  // one route, read again: what it pays and how to send it, or why not (`no`)
+  const solver = async (r) => {
+    const v = SV.solverOf(r.sv.id), f = await SV.firm(v.id, { tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, decIn: pt.dec, decOut: gt.dec, slippageBps: P.slip }, r.sv.ctx, line.length ? 6000 : 10000);
+    if (!f) return { no: 'has no route for this right now' };
+    if (f.out != null && f.out < P.floor) return { no: 'moved below the least you accept', moved: true };
+    const cut = ((f.out ?? P.floor) * BigInt(10000 - P.slip)) / 10000n, min = cut > P.floor ? cut : P.floor;
+    const call = SV.snwapCall({ tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, to: dest, minOut: min, fwd: v.fwd, router: f.router, data: f.data });
+    const why = checkSnwapCall(call.data, { to: dest, tokenIn: P.pay, tokenOut: P.get, amount: P.wei, minOut: min, executor: v.fwd });
+    if (why) { avoid(r); return { no: `was refused (${why})`, refused: why }; }
+    return { out: f.out ?? r.out, make: async (access) => snwapTx(call, P, access) };
+  };
+  const pools = async (r, again) => {
+    const shown = r.agg;
+    const still = !again && !!shown && now() - (r.at || 0) <= 90 && lc(shown.to) === lc(dest) && lc(shown.refundTo) === lc(from) && shown.amountIn === P.wei && lc(shown.tokenIn) === lc(P.pay) && lc(shown.tokenOut) === lc(P.get) && shown.slippageBps === P.slip && shown.min >= least;
+    const q = still ? shown : await atMin((slippageBps) => within(A.bestRoute({ ethCall, to: dest, refundTo: from, tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, slippageBps, deadline: dl, quick: true, patience: 4000 }), 20e3, 'zQuoter did not answer in time. Nothing was sent; try again.'), (x) => x.out, (x) => x.min, least, P.slip);
+    if (!q || q.out < P.floor || q.min < least) return { no: 'moved below the least you accept', moved: true };
+    return { out: q.out, still, make: (access) => aggTx(q, from, access) };
+  };
+  let access = null, last = null, why = '', moved = true;
+  while (line.length) {
+    const { r, again } = line.shift();
+    let t;
+    try { t = r.sv ? await solver(r) : await pools(r, again); } catch (e) { t = { no: 'did not answer', err: e }; }
+    if (!t.no) {
+      if (!isEth(P.pay)) access ||= await anyAccess({ token: P.pay, maxIn: P.wei, deadline: dl }, from, { permit2: false });
+      const tx = await t.make(access);
+      if (!RELAY_MODE) {
+        say('Checking it first…');
+        const sim = await venues.simulate({ tx, from });
+        if (!sim.ok && unread(sim.error)) throw Object.assign(new Error(`${unsent('The swap could not be checked just now')} Try again in a moment.`), { html: true });
+        if (!sim.ok && t.still) { line.unshift({ r, again: true }); continue; }   // (the quote on screen was sent as it was read: read again before another is looked for)
+        if (!sim.ok) { if (r.sv) avoid(r); t = { no: 'would fail', fails: true }; }
+      }
+      if (!t.no) {
+        if (r !== first) {
+          P.r = { ...r, out: t.out }; P.said = `${esc(first.name)} ${esc(why)}, so this goes through ${esc(r.name)}: about ${tidy(amtFmt(t.out, gt.dec))} ${esc(gt.sym)}. `;
+          const row = S.q?.rows?.find((x) => x.k === r.k); if (row) { row.out = t.out; S.pick = r.k; paintQuote(); }
+        }
+        return tx;
+      }
+    }
+    if (r === first) why = t.no;
+    last = { ...t, r }; moved &&= !!t.moved;
+    if (line.length) say(`${esc(r.name)} ${esc(t.no)}. Trying ${esc(line[0].r.name)}…`);
+  }
+  const over = (m) => { say(m, '', true); S.busy = false; S.hold = false; requote(true); return null; };
+  if (moved) return over(`${unsent('The price moved below the least you accept')} The quote above is the new one.`);
+  if (!alone) return over(`${unsent('None of the routes for this swap would go through just now')} The prices are read again.`);
+  if (last.refused) return over(`${esc(first.name)}’s route was refused (${esc(last.refused)}). ${unsent()} The next best route is shown.`);
+  if (last.fails && first.sv) return over(`${unsent(`${esc(gt.sym)} through ${esc(first.name)} would fail`)} The next best route is shown.`);
+  if (last.fails) throw Object.assign(new Error(`${unsent('This swap would fail')} Try a smaller amount or try again.`), { html: true });
+  if (last.err) throw last.err;
+  return over(`${esc(first.name)} ${esc(last.no)}. ${unsent()} The quote above is the new one.`);
 }
 async function withAccess({ tx, make, from, dl, permit }) {
   const acc = await R.readAccess({ ethCall, token: R.TAC, owner: from, spender: tx.approval.spender });
@@ -1582,9 +1654,9 @@ async function tacitAccess(token, amount, from, dl) {
   return signedOr(async () => ({ kind: 'permit', value: amount, deadline: dl, ...R.splitSig(await signTyped(R.permitTyped({ token, name: 'Tacit Token', version: '1', owner: from, spender: R.ZROUTER, value: amount, nonce: acc.nonce, deadline: dl }), from)) }),
     async () => { await approve(token, R.ZROUTER, amount, from, acc.allowed); return { kind: 'approved' }; });
 }
-async function aggTx(q, from) {
+async function aggTx(q, from, access = null) {
   if (isEth(q.tokenIn)) return { to: R.ZROUTER, data: q.callData, value: q.value };
-  const access = await anyAccess({ token: q.tokenIn, maxIn: q.amountIn, deadline: q.deadline }, from, { permit2: false });
+  access ||= await anyAccess({ token: q.tokenIn, maxIn: q.amountIn, deadline: q.deadline }, from, { permit2: false });
   const legs = R.accessLegs(access, q.tokenIn, q.amountIn, 'aggTx');
   return { to: R.ZROUTER, data: legs.length ? R.encMulticall([...legs, ...A.legsOf(q.callData)]) : q.callData, value: q.value };
 }
@@ -1689,7 +1761,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=56fca37c').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=935a22bf').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 // New private swaps go through Starfish (swap/hop.js). The older way, through the V1 pool, takes no new ones; a swap already started through it keeps
 // its row and its buttons. (A test of that older flow sets globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on' before the card is mounted.)
@@ -1700,12 +1772,19 @@ const laterFits = (kind) => !S.inP && !S.outP && laterPair(kind);
 const laterOn = (kind) => !hopActive() && LATER.on && laterFits(kind);
 // The private hop through Starfish (swap/hop.js): ETH, DAI or wstETH in from the wallet, out again from the private balance to the address typed, as the coin
 // picked. It is the page's "Swap privately", off until turned on here.
-const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, timer: 0, due: null, tries: 0 };
+const HOP = { on: false, auto: false, q: null, asked: '', at: 0, lib: null, mod: null, all: null, timer: 0, due: null, tries: 0, to: '' };
 const HOP_TRIES = 3;
 const hopAble = () => !S.inP && !S.outP && !FLOW && !moveOf() && !exiting() && S.pay !== S.get && !!HOP_COINS[lc(S.pay)] && (HOP_COINS[lc(S.get)] !== 1);
 const hopActive = () => HOP.on && hopAble();
+// An address typed for a private swap (`HOP.to`) is not one to pay in the open, from this wallet: it leaves the box when the switch goes off and when the pair stops fitting, and is put back
+// if the pair fits again. One typed for a public swap is left alone.
+function hopTo(on = HOP.on) {
+  const box = $('#to-in'), typed = box.value.trim();
+  if (on && hopAble()) { if (HOP.to && !typed) { S.toOpen = true; box.value = HOP.to; box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
+  if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
+}
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=e610d1f4').then((m) => { HOP.mod = m; return m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows }); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=5cc0ed0b').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -1820,6 +1899,7 @@ function hopWarm() {
 }
 function hopSetOn(on) {
   HOP.on = on;
+  hopTo();
   if (HOP.q?.err) { HOP.asked = ''; HOP.tries = 0; }   // (a figure read within the minute is shown again; a refusal is asked again)
   if (on) S.toOpen = true;   // where it goes is what the private hop is for: the address box is shown
   if (on && LATER.on) { LATER.on = false; LATER.auto = false; }
@@ -1842,6 +1922,7 @@ async function hopGo() {
     const h = await hopLoad();
     say('Sign the Starfish message if your wallet asks, then confirm the deposit.');
     await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor });
+    clearTo(); S.toOpen = true;   // (the next one, private or not, is asked where it goes)
     S.amt = ''; S.q = null; S.seq++; S.busy = false; HOP.asked = ''; changed(); paint();
     say('<span class="ok">Deposit sent.</span> Follow it above; you can leave and come back.', '', true);
     paintHopRows();
@@ -3206,6 +3287,7 @@ function choose(side, k) {
     setAt(side, at); if (side === 'pay') S.pay = real; else S.get = real;
     if (!mend(side)) { Object.assign(S, { at: back.at, inP: back.inP, outP: back.outP, pay: back.pay, get: back.get }); LATER.on = back.later; return; }
     if (side === 'get' && !(HOP.on && atOf('get') === 'wallet')) clearTo();   // (a private swap's address is where it pays, whatever token: never dropped by changing the token)
+    if (HOP.on) hopTo();
     if (LATER.on) laterUp();
     if (!sameCoin(back.pay, S.pay)) S.amt = '';
     S.amt = fitAmt(S.amt);
@@ -3214,6 +3296,7 @@ function choose(side, k) {
     return;
   }
   keepAmt(() => { if (side === 'pay') { S.pay = k; fit('pay'); } else { S.get = k; fit('get'); } });
+  if (HOP.on) hopTo();
   S.q = null; S.pick = null; S.hold = false; changed(); paint(); requote(true);
 }
 
@@ -3395,7 +3478,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=28993655'), import('/btc/add-eth.js?cb=b604e76d'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=a01b540f'), import('/btc/add-eth.js?cb=b604e76d'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3432,7 +3515,7 @@ function probeAtomic() {
     try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }
-  ATOM.probing = import('/swap/atomic-probe.js?cb=2251820e').then((m) => m.probeAtomic()).catch(() => false).then(settle);
+  ATOM.probing = import('/swap/atomic-probe.js?cb=7dc40016').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
 }
 function arrows(box, attr) {
   box.addEventListener('keydown', (e) => {
@@ -3530,7 +3613,7 @@ function wire() {
     if (placed()) {
       const pa = atOf('pay'), ga = atOf('get'), [p, g] = [S.pay, S.get];
       if (!pairOk(g, ga, p, pa)) return;
-      setAt('pay', ga); setAt('get', pa); S.pay = g; S.get = p; S.q = null; S.mq = null; S.note = ''; clearTo(); if (!sameMoney(p, g) || tokenOf(p)?.dec !== tokenOf(g)?.dec) S.amt = '';
+      setAt('pay', ga); setAt('get', pa); S.pay = g; S.get = p; S.q = null; S.mq = null; S.note = ''; if (HOP.on) hopTo(); if (!hopActive() && !HOP.to) clearTo(); if (!sameMoney(p, g) || tokenOf(p)?.dec !== tokenOf(g)?.dec) S.amt = '';
       if (FLOW) { setFlowNow(FLOW === 'shield' ? 'withdraw' : 'shield'); H.onFlow?.(FLOW); }
       changed(); paint(); requote(true);
       return;
@@ -3548,6 +3631,7 @@ function wire() {
   $('#to-in').addEventListener('input', (e) => {
     S.note = '';
     const raw = e.target.value.trim();
+    HOP.to = hopActive() ? raw : '';
     if (!S.outP && !(laterPool() && raw && !/^0x/i.test(raw))) {
       clearTimeout(tacitT); S.toTacit = null; S.toTacitBad = ''; S.toTacitBusy = false; S.toName = null; S.toBusy = false;
       if (!isName(raw)) { const r = recipientOf(raw); S.to = r.addr; S.toBad = r.bad; if (S.to) proverSoon(); paint(); return; }
@@ -3556,7 +3640,7 @@ function wire() {
         let to = null, bad = '';
         let name = null;
         try { const r = await (await names()).resolveAddress(raw); if (!r) bad = `${raw} does not point at an address.`; else { const v = recipientOf(r.address); to = v.addr; bad = v.bad; if (to) name = { name: r.name, addr: to }; } }
-        catch (err) { bad = String(err?.message || err).slice(0, 200); }
+        catch (err) { namesP = null; bad = String(err?.message || err).slice(0, 200); }
         if ($('#to-in').value.trim() !== raw) return;
         S.to = to; S.toBad = bad; S.toName = name; S.toBusy = false; if (S.to) proverSoon(); paint();
       }, 400);
@@ -3679,7 +3763,9 @@ export function mountSwapCard(root, host = {}) {
   setInterval(tick, 30e3);
   hopTick();
   if (hopKept()) paintHopRows();
-  setInterval(() => { if (!document.hidden && ROOT.isConnected) hopTick(); }, 30e3);
+  // (a hop set to send itself on is looked at with the tab in the background too: that is where a page left open for it usually is)
+  setInterval(() => { if (ROOT.isConnected && (!document.hidden || HOP.all?.goes())) hopTick(); }, 30e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ROOT.isConnected) hopTick(); });
   setInterval(() => { if (!document.hidden && ROOT.isConnected) readBlend(); }, 30e3);
   document.addEventListener('visibilitychange', tick);
   return {
