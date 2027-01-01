@@ -496,6 +496,7 @@ const betaSources = new Set([
   'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr',
   'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682',
   ...(appPin ? [appPin] : []),
+  'https://tacit.wei.limo/',      // the app file as the page `tacit.wei` names serves it: compared with SHA256SUMS on 2027-01-02, the same bytes
 ]);
 
 function allowedDocsLink(href) {
@@ -576,7 +577,7 @@ async function bootTracker(kept, opts = {}) {
   }
   const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
   // the page keeps its own document and timers: what it still draws when the test has seen enough does not reach for a global that is gone, and it starts nothing more
-  writeFileSync(file, 'const { document, setTimeout, setInterval } = globalThis.__sftPage;\n' + src);
+  writeFileSync(file, 'const { document, setTimeout, setInterval, Event } = globalThis.__sftPage;\n' + src);
   const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-live"></section><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
   const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
   const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
@@ -588,7 +589,7 @@ async function bootTracker(kept, opts = {}) {
   let over = false;
   const loose = (start) => (...a) => { if (over) return null; const t = start(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
   globalThis.setInterval = loose(realInterval); globalThis.setTimeout = loose(realTimeout);
-  globalThis.__sftPage = { document: dom.window.document, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
+  globalThis.__sftPage = { document: dom.window.document, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, Event: dom.window.Event };
   const root = dom.window.document.getElementById('sf-tracker'), views = [];
   root.addEventListener('sf-view', () => views.push({ height: root.dataset.height, landed: root.dataset.landed, notes: root.dataset.notes }));      // the dataset is set before the event, the drawing after it
   try {
@@ -736,15 +737,72 @@ test('a first visit draws the newest blocks from the newest range alone, then re
     return { ranges, saved, events, root };
   };
   const all = Array.from({ length: H }, (_, i) => i + 1), a = await run(all);
-  assert.deepEqual(a.ranges.slice(0, 1), [40_001], 'the newest 20,000 blocks alone, first');
-  assert.deepEqual(a.ranges.slice(1, 5), [0, 20_000, 40_000, 60_000], 'then every range, from the start');
+  assert.deepEqual(a.ranges.slice(0, 2), [41_001, 50_501], 'the newest 19,000 blocks alone, first');
+  assert.deepEqual(a.ranges.slice(2, 9), [0, 9_500, 19_000, 28_500, 38_000, 47_500, 57_000], 'then every range, from the start');
   assert.deepEqual(a.events.slice(0, 3), ['round', 'round', 'save'], 'the first round keeps nothing');
   assert.equal(a.saved[0], H, 'and what is kept is the whole scan');
   assert.match(a.root.textContent, /of 60 blocks read/);
   // too few landings in the newest range to fill the strip: the rest is read in the same round, and the scan is whole
   const b = await run(all.filter((h) => h < 41 || h > 55));
-  assert.deepEqual(b.ranges.slice(0, 4), [40_001, 0, 20_000, 40_000]);
+  assert.deepEqual(b.ranges.slice(0, 7), [41_001, 50_501, 0, 9_500, 19_000, 28_500, 38_000]);
   assert.equal(b.events[1], 'save');
+});
+
+// A chain of `H` blocks, one every 990 Ethereum blocks, as a node answers for it. `over(method, params, next)` can stand in front of it.
+async function chainOf(H, over = (m, p, next) => next(m, p)) {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const head = TRACKER.startBlock + (H + 1) * 990, hx = (n) => '0x' + n.toString(16), L = lists(2, 1, 0), pvOf = (h) => pubWords({ 12: BigInt(1_798_000_000 + h * 1000) }), at = (h) => TRACKER.startBlock + h * 990;
+  const all = Array.from({ length: H }, (_, i) => i + 1), ranges = [], legs = Object.keys(TRACKER.legs).length;
+  const node = async (method, params) => {
+    if (method === 'eth_blockNumber') return hx(head);
+    if (method === 'eth_getCode') return '0x60';
+    if (method === 'eth_getLogs') { const a = Number(params[0].fromBlock), b = Number(params[0].toBlock); ranges.push([a - TRACKER.startBlock, b - a + 1]); return all.filter((h) => at(h) >= a && at(h) <= b).map((h) => landLog(h, pvOf(h), hx(at(h)))); }
+    if (method === 'eth_getTransactionReceipt') { const h = Number(BigInt(params[0])) - 1000; return { gasUsed: '0x10', logs: [{ ...pubLog(h, pvOf(h), L, hx(at(h))), address: TRACKER.chain, blockTimestamp: hx(1_798_000_000 + h * 1000) }] }; }
+    if (method === 'eth_call') return aggAnswer([w(H), w(1_798_060_000), w(0), w(0), w(0), w(0), w(0), w(0), w(5), ...C.ASSETS.flatMap(() => [w(1), w(1) + w(1), w(0)]), w(3600), w(legs), ...Array.from({ length: legs }, (_, i) => w(i + 1))].slice(0, Number(BigInt('0x' + params[0].data.slice(10 + 64, 10 + 128)))));
+    throw new Error(method);
+  };
+  return { head, at, ranges, TRACKER, pvOf, L, hx, rpc: (m, p) => over(m, p, node) };
+}
+const lastOf = (json) => JSON.parse(json).landed.map((x) => (Array.isArray(x) ? x : x.height ?? x));
+
+test('the tab shown again while the first round still reads starts no second one beside it: what is kept is the whole scan, never the newest blocks alone', async () => {
+  let blocks = 0, slow = true; const saved = [], beside = [];
+  const c = await chainOf(60, async (m, p, next) => {
+    if (m === 'eth_blockNumber') { blocks++; beside.push(slow); }
+    if (m === 'eth_getTransactionReceipt' && slow) {
+      if (blocks === 1 && beside.length === 1) { beside.push('shown'); document.dispatchEvent(new Event('visibilitychange')); }
+      await new Promise((r) => { const t = globalThis.setTimeout(r, 1300); t?.unref?.(); }); slow = false;
+    }
+    return next(m, p);
+  });
+  await bootTracker(null, { views: 2, shown: true, saved: (v) => saved.push(lastOf(v).length), rpc: c.rpc });
+  assert.equal(beside[1], 'shown', 'the tab was shown again in the first round'); assert.ok(beside.slice(2).every((x) => x === false), 'the next round began after the first was done');
+  assert.equal(saved[0], 60, 'the first thing kept is all of it');
+});
+
+test('a browser that kept only the newest blocks reads the history again from the start, and is whole after', async () => {
+  const c = await chainOf(60), S0 = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map() };
+  for (let h = 41; h <= 60; h++) { const d = C.decodeLanded(landLog(h, c.pvOf(h), c.hx(c.at(h)))); S0.landed.set(h, d); S0.published.set(h, { height: h, publicValues: c.pvOf(h), counts: { spends: 2, notes: 4, deposits: 1, exits: 0 }, volume: { in: [1n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] }, outs: [], tx: d.tx, block: d.block }); S0.times.set(d.block, 1_798_000_000 + h * 1000); }
+  const json = K.toJson(K.toLocal(S0, c.TRACKER.startBlock, c.head - 64, null)), saved = [];
+  await bootTracker(json, { views: 2, shown: true, saved: (v) => saved.push(lastOf(v).length), rpc: c.rpc });
+  assert.equal(c.ranges[0][0], 0, 'from the first block'); assert.equal(saved.at(-1), 60);
+});
+
+test('a log range a node refuses is halved until it answers, and the history comes in whole', async () => {
+  const saved = [], c = await chainOf(60, async (m, p, next) => { if (m === 'eth_getLogs' && Number(p[0].toBlock) - Number(p[0].fromBlock) + 1 > 5000) throw new Error('block range too large'); return next(m, p); });
+  await bootTracker(null, { views: 2, shown: true, saved: (v) => saved.push(lastOf(v).length), rpc: c.rpc });
+  assert.ok(c.ranges.length && c.ranges.every(([, n]) => n <= 5000)); assert.equal(saved.at(-1), 60);
+});
+
+test('a first read that fails says the chain was not read: no empty pools, no "opens soon", and the figures the page shows are left alone', async () => {
+  for (const rpc of [async () => { throw new Error('no node'); }, (await chainOf(60, async (m, p, next) => (m === 'eth_getCode' ? '0x' : next(m, p)))).rpc]) {
+    const { root } = await bootTracker(null, { views: 1, shown: true, io: (o, e) => { if (e.id === 'sf-tracker') { Object.assign(e.dataset, { height: '60', landed: '1798060000' }); queueMicrotask(() => o.cb([{ isIntersecting: true }])); } }, rpc });
+    const text = root.textContent;
+    assert.match(text, /reconnecting to Ethereum/i); assert.match(text, /not read yet/i);
+    assert.doesNotMatch(text, /opens soon|Nothing has landed yet|once the first block lands/i);
+    assert.deepEqual([...root.querySelectorAll('.sft-apool .amt')].map((e) => e.textContent), ['--', '--', '--', '--']);
+    assert.deepEqual([root.dataset.height, root.dataset.landed], ['60', '1798060000']);
+  }
 });
 
 test('the asset rows show only what each pool holds: no cap text and no cap bar, whatever the caps are', async () => {

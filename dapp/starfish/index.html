@@ -385,6 +385,7 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
    stays put on the right, runs to the edge and fades into the band on its other sides, and the parts
    pass up the left. The story's clock runs on through all of them, so each scene turns into the next. */
 .how { position: relative; scroll-margin-top: 0; }
+html { overflow-x: clip; }      /* (100vw counts the scrollbar where one takes room, so a band of it would end a few pixels past the edge) */
 .story { position: relative; margin: 0 calc(50% - 50vw); padding: 0 max(24px, calc(50vw - 560px)); background: #0c0d0f; color: #eef1ed; color-scheme: dark;
   --fg: #eef1ed; --dim: #a3aba6; --ac: #9bd0b0; --line: rgba(238, 241, 237, .16); --line-2: rgba(238, 241, 237, .09);
   display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); column-gap: 30px; }

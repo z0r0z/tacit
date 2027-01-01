@@ -4,8 +4,8 @@ The Starfish beta app is one HTML file. You can keep a copy, check it, and open 
 and your own leader, instead of trusting a website to hand you the code each time. This guide is for users and for researchers who want to verify what
 they run. It covers the beta only (see [what the file leaves out](../build/tacit-v2-dapp/README.md#not-in-this-file)).
 
-A copy of the file on Ethereum, as an ERC-8244 page of the tacit.wei line, is being prepared. Nothing is stored on chain yet; this guide says
-"when it is deployed" where that would matter.
+The same file is also stored on Ethereum, as the ERC-8244 page that the name `tacit.wei` points to: <https://tacit.wei.limo/> serves it, and its hash is
+the one in `SHA256SUMS`.
 
 ## 1. Get the file and check it
 
@@ -222,8 +222,9 @@ are classical; the file as a whole is not described as post-quantum here.
   full scan with no block request to the leader) and against a mainnet fork. The commands are in the
   [build README](../build/tacit-v2-dapp/README.md#tests).
 
-## 7. A copy on Ethereum (being prepared)
+## 7. A copy on Ethereum
 
-The docs page and its "For researchers" section can be built into a self-contained snapshot for storing on chain as an ERC-8244 page; the tooling is in
-[build/starfish-docs-onchain](../build/starfish-docs-onchain/README.md). A page of the tacit.wei line that serves this app file is also being prepared.
-Neither is deployed. When one is, `html()` on its contract returns the exact bytes, and its hash is in the page's manifest.
+This app file is stored on Ethereum as an ERC-8244 page: the name `tacit.wei` points to its contract, `html()` there returns the exact bytes, and
+<https://tacit.wei.limo/> serves them, so a copy can be fetched and hashed against `SHA256SUMS` with no Tacit server involved.
+The docs page and its "For researchers" section can be built into a self-contained snapshot for storing the same way; the tooling is in
+[build/starfish-docs-onchain](../build/starfish-docs-onchain/README.md). That one is not deployed.

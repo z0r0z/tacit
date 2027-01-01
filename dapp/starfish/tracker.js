@@ -49,7 +49,7 @@ function assetTable(d, wait) {
     const row = el('div', 'sft-arow'); row.setAttribute('role', 'row'); row.dataset.asset = a.name;
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)));
+    pool.append(el('span', 'amt', a.inChain == null ? '--' : wait ? '0' : fmtAmt(a.inChain)));
     row.append(name, pool);
     const f = flows[i], e = earn[i];
     [['deposited', f.dep], ['exited', f.out], ['to lander', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });
@@ -100,7 +100,7 @@ function statsPanel(d, wait) {
   sec.append(el('h3', null, 'block stats'));
   if (none) {
     const pend = wait ? null : pendingText((d.assets || []).map((a) => a.pending));
-    const lede = el('p', 'sft-lede', wait ? 'Block statistics appear once the first block lands.' : 'Waiting for the first block.' + (pend ? ` Deposits waiting to land: ${pend}.` : ''));
+    const lede = el('p', 'sft-lede', d.reconnect ? 'Block statistics appear once the chain is read.' : wait ? 'Block statistics appear once the first block lands.' : 'Waiting for the first block.' + (pend ? ` Deposits waiting to land: ${pend}.` : ''));
     sec.append(lede);
     if (!wait) { const ln = el('p', 'sft-statlinks'); ln.append(chainLinks()); sec.append(ln); }
   }
@@ -109,7 +109,7 @@ function statsPanel(d, wait) {
   const tiles = statTiles(s, wait ? {} : { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded }).filter((x) => !['blocks', 'gap', 'legs', 'gasSpend'].includes(x.key));
   tiles.splice(3, 0, { key: 'forced', label: 'forced in', value: String(s.forced), dim: none });
   for (const t of tiles) {
-    if (t.key === 'gas') { t.label = 'avg gas to land'; t.sub = none ? '' : 'after ~20M to settle the Ziren proof'; }
+    if (t.key === 'gas') { t.label = 'avg gas to land'; t.sub = none ? '' : 'after ~18M to settle the Ziren proof'; }
     const c = el('div', 'sft-stat' + (t.dim ? ' dim' : '')); c.dataset.stat = t.key;
     c.append(el('b', null, t.value), el('i', null, t.label));
     if (t.sub || t.since != null) { const sub = el('small', null, t.sub); if (t.since != null) sub.append(ageSpan(t.since, d.now)); c.append(sub); }
@@ -139,7 +139,7 @@ function hero(d, wait) {
   h.append(head);
   const big = el('div', 'sft-big');
   const cell = (k, v, live, since) => { const c = el('div', 'sft-cell'); const b = el('b', null, v); if (live) b.setAttribute('aria-live', 'polite'); else if (since != null) { b.dataset.since = since; b.setAttribute('aria-live', 'off'); } c.append(b, el('i', null, k)); return c; };
-  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes created', '0'), cell('median time between blocks', '--'));
+  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes created', d.reconnect ? '--' : '0'), cell('median time between blocks', '--'));
   else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes created', String(d.totals.notes)), (() => { const g = statTiles(statsOf(d.rows), {}).find((x) => x.key === 'gap'); return g ? cell(g.label, g.value) : cell('note inputs so far', String(d.totals.spends)); })());
   h.append(big);
   return h;
@@ -152,7 +152,7 @@ function blockLog(d, wait) {
   for (const h of ['block', 'carried', 'gas to land', 'landed', 'tx']) { const c = el('span', null, h); c.setAttribute('role', 'columnheader'); head.append(c); }
   t.append(head);
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
-  if (!rows.length) { t.append(el('p', 'sft-none', 'Nothing has landed yet.')); return t; }
+  if (!rows.length) { t.append(el('p', 'sft-none', d.reconnect ? 'Not read yet.' : 'Nothing has landed yet.')); return t; }
   for (const r of rows) {
     const what = [plural(r.spends, 'note input', 'note inputs'), r.deposits ? plural(r.deposits, 'deposit', 'deposits') : '', r.exits ? plural(r.exits, 'exit', 'exits') : '', r.forced ? r.forced + ' forced in' : ''].filter(Boolean).join(', ');
     const row = el('div', 'sft-lrow'); row.setAttribute('role', 'row');
@@ -168,7 +168,7 @@ function blockLog(d, wait) {
 function health(d, wait) {
   const dl = el('dl', 'sft-health');
   const item = (k, v, cls) => { const w = el('div', cls || ''); const dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.append(v); w.append(el('dt', null, k), dd); dl.append(w); };
-  if (wait) { item('chain', 'opens soon', 'dim'); return dl; }
+  if (wait) { item('chain', d.reconnect ? 'not read yet' : 'opens soon', 'dim'); return dl; }
   for (const l of d.legs) item(l.name === 'Ziren' ? 'Ziren leg (hash-based)' : `${l.name} leg`, l.enabled ? 'accepting every block' : 'dropped', l.enabled ? 'on' : 'mg');
   const waiting = Math.max(0, (d.queued || 0) - (d.queueDone || 0));
   item('forced queue', waiting ? plural(waiting, 'entry waiting', 'entries waiting') : 'empty', waiting ? '' : 'on');
@@ -182,6 +182,7 @@ function health(d, wait) {
 // the hero's status word follows the chain: "Soon" until a block lands, then the live state
 function status(d, wait) {
   const s = document.getElementById('sf-state'); if (!s) return;
+  if (d.reconnect) return;      // (as it was)
   const st = wait ? 'soon' : pillState(d.live);
   s.dataset.state = st;
   const t = s.querySelector('.txt'); if (t) t.textContent = PILL_TEXT[st];
@@ -194,11 +195,12 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   root.setAttribute('aria-busy', 'false');
   root.setAttribute('aria-label', 'Starfish tracker');
   const wait = !!d.notLive;
-  if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
+  if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: d.reconnect ? null : 0n, cap: null }));
   status(d, wait);
   // the page's live strip and its block clip (glyphs.js) read the headline figures from here, and the card its deposit count (card.js, once every block is read)
   // notes: while older blocks are still being read the count is partial, so the strip waits for the whole of it
-  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals || d.indexing ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
+  // (a read that failed says nothing of the chain: what the headline read put there stays)
+  if (!d.reconnect) Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals || d.indexing ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
   root.dispatchEvent(new Event('sf-view'));
   const next = el('div');      // the new picture, built apart and laid over what is drawn: a section that did not change stays as it is (patchChildren)
   next.append(hero(d, wait));
@@ -270,30 +272,34 @@ async function restore() {
       if (t != null) S.times.set(l.block, t);
       if (g != null) S.gas.set(l.tx, g);
     }
-    S.scanned = Math.max(S.scanned, k.safe);
+    if (!k.recs.length || S.landed.has(1)) S.scanned = Math.max(S.scanned, k.safe);      // (kept without the first block, it was not the whole scan: read again from the start)
     return k.state || null;
   } catch { return null; }
 }
 function keep(B, state) { store.save(S, B - SAFE, state).catch(() => {}); }
 
-const RANGE = 20000;
-async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
+const RANGE = 9500;      // what each of the nodes answers for (eth-nodes.js: one of them under 10,000 blocks), so the history comes with the private route down too
+async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range; one a node refuses is halved
+  const one = async (a, b) => {
+    try { return await r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(b) }]); }
+    catch (e) { if (b - a < 600) throw e; const m = Math.floor((a + b) / 2); return (await one(a, m)).concat(await one(m + 1, b)); }
+  };
   const parts = [];
-  for (let a = from; a <= to; a += RANGE) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + RANGE - 1)) }]));
+  for (let a = from; a <= to; a += RANGE) parts.push(one(a, Math.min(to, a + RANGE - 1)));
   return (await Promise.all(parts)).flat();
 }
 
 // landings since the last scan, then the newest blocks not read yet, each from its landing receipt (its lists, its gas and, on our node, its time in one answer),
 // then history a chunk a round; resolves to the rows read so far. A block whose receipt does not come in three tries, or holds no Published log, is read from
 // its Published log, and a time a log did not carry from its block, as before.
-const FIRST = TRACKER.strip + 1, CHUNK = 32;
+const FIRST = TRACKER.strip + 1, CHUNK = 32, RECENT = 2 * RANGE;
 async function history(r, B) {
   const from = TRACKER.startBlock ? scanFrom(S.landed, S.scanned, TRACKER.startBlock) : Math.max(S.scanned + 1, B - 50000);
-  const scan = async (a, b) => { for (const l of await logs(r, [TOPIC.Landed], a, b)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); } };
+  const scan = async (a, b) => { for (const l of await logs(r, [TOPIC.Landed], a, b)) { const d = decodeLanded(l), had = S.landed.get(d.height); if (had && had.words !== d.words) S.published.delete(d.height); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); } };
   // a browser that has read nothing yet reads the newest range alone and draws it: the first picture is of the newest blocks, and the weeks before them were most of its
   // wait. The scan is not counted as done (`partial`, and `scanned` stays where it was), so the next round, a moment later, reads all of it as ever, and nothing is kept
   // for another visit until it has.
-  const recent = B - RANGE + 1;
+  const recent = B - RECENT + 1;
   S.partial = !S.landed.size && recent > from;
   await scan(S.partial ? recent : from, B);
   if (S.partial && S.landed.size < FIRST) { await scan(from, recent - 1); S.partial = false; }
@@ -364,7 +370,7 @@ async function round() {
   const historyP = history(r, B);
   for (const p of [codeP, stateP, historyP]) p.catch(() => {});      // each is looked at below, once the chain's code is known to be there
   const code = await codeP;
-  if (!code || code === '0x') return { notLive: 'x', now };
+  if (!code || code === '0x') throw new Error('the node that answered does not have the chain contract');      // (the chain is deployed: TRACKER.live. One node behind, or without state, is a failed read)
   FIXED.code = true;
   const res = await stateP;
   const got = (i) => { if (!res[i].ok) throw new Error('a chain read failed'); return res[i].data; };
@@ -425,16 +431,19 @@ function headlines(first) {      // (the first is read even in a tab opened behi
   headlineTimer = setTimeout(headlines, HEADLINE_MS);
 }
 
-let timer = null, last = null, armed = false;
+let timer = null, last = null, armed = false, going = false;
 const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
 async function go() {
   // while history comes in, the next chunk is read in a moment rather than at the next poll; a round that read nothing new waits for the poll
-  try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(S.partial ? 100 : last.indexing && S.gained > 0 ? CATCH_UP_MS : TRACKER.pollMs); }
+  // one at a time: a round started beside another (the tab shown again) would mark the scan whole while the first had read only the newest blocks, and those alone would be kept
+  if (going) return schedule(1000);
+  going = true;
+  try { last = await round(); view(last); schedule(S.partial ? 100 : last.indexing && S.gained > 0 ? CATCH_UP_MS : TRACKER.pollMs); }
   catch {
-    if (last && !last.notLive) { last.error = true; view(last); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
+    if (last) { last.error = true; view(last); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
     schedule(TRACKER.pollMs * 2);
-  }
+  } finally { going = false; }
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (armed) schedule(500); else if (headlineTimer) headlines(); });
 // ages ("12m ago") count on between reads: every element carrying the time it counts from (`data-since`, unix seconds) is redrawn each second
