@@ -1,6 +1,11 @@
 (function () {
   // the sheets the first paint does not wait for are asked for as print ones (index.html): each is the screen's as soon as it is here
   document.addEventListener('load', function (e) { var l = e.target; if (l && l.tagName === 'LINK' && l.rel === 'stylesheet' && l.media === 'print') l.media = 'all'; }, true);
+  // Sign in, pressed before the page's module could answer: the button says so, and is answered when it is here (front/main.js)
+  document.addEventListener('click', function (e) {
+    var w = e.target.closest && e.target.closest('#wallet');
+    if (w && !w.onclick) { window.__walletAsk = 1; document.getElementById('wallet-label').textContent = 'Opening…'; }
+  }, true);
   // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
   var rail = false;
   try { if (localStorage.getItem('tacit-sidebar') === 'icon') { rail = true; document.documentElement.dataset.rail = 'icon'; } } catch (e) {}
@@ -101,8 +106,6 @@
       var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
       else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
-      var w = e.target.closest && e.target.closest('#wallet');
-      if (w && !w.onclick) { window.__walletAsk = 1; document.getElementById('wallet-label').textContent = 'Opening…'; }      // Sign in, pressed before the module could answer: it says so, and is answered when it is here (front/main.js)
     }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {

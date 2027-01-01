@@ -2268,13 +2268,6 @@ a.opt { color: inherit; text-decoration: none; }
 .eth-line b { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 12px; margin-left: auto; }
 .kv.pf { margin-top: 10px; }
 dialog.layer { width: min(460px, calc(100vw - 32px)); }
-#pass-modal .pass-hint { font-size: 12px; min-height: 18px; margin-top: 4px; color: var(--mute); }
-#pass-modal .pass-hint.error { color: var(--err); }
-#pass-modal .pass-hint.ok { color: var(--ok); }
-.picker { display: grid; gap: 8px; }
-.picker button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; cursor: pointer; text-align: left; transition: border-color .15s; }
-@media (hover: hover) { .picker button:hover { border-color: var(--ink); } }
-.picker img { width: 28px; height: 28px; }
 .wc-qr { width: min(264px, 100%); margin: 6px auto 18px; padding: 14px; background: #fff; border: 1px solid var(--hair); }
 .wc-qr svg { display: block; width: 100%; height: auto; }
 
@@ -3618,7 +3611,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </div>
 </dialog>
 
-<!-- ── layers above a sheet: wallet picker and passphrase prompt (the prompt's ids are tacit.js's contract) ── -->
+<!-- ── layers above a sheet ── -->
 <dialog class="sheet layer" id="asset-card" aria-labelledby="asset-h">
   <div class="sheet-in">
     <div class="sheet-head">
@@ -3645,20 +3638,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <div class="sheet-in">
     <div class="sheet-head mobile-drawer-head"><button class="x mobile-drawer-close" id="wc-back" type="button" aria-label="Back" hidden><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><h2 id="wc-h" tabindex="-1" autofocus>Scan with phone</h2><button class="x mobile-drawer-close" type="button" data-close aria-label="Close">×</button></div>
     <div id="wc-body"></div>
-  </div>
-</dialog>
-<dialog class="sheet layer" id="pass-dialog" aria-labelledby="pass-title">
-  <div id="pass-modal" style="display:none">
-    <form id="pass-form" class="sheet-in">
-      <div class="sheet-head"><h2 id="pass-title">Unlock</h2></div>
-      <p class="note" id="pass-reason"></p>
-      <label class="lbl" id="pass-label-1" for="pass-input-1">passphrase</label>
-      <div class="amt text"><input type="password" id="pass-input-1" autocomplete="new-password"></div>
-      <div class="pass-hint" id="pass-hint-1" aria-live="polite"></div>
-      <div id="pass-field-2"><label class="lbl" for="pass-input-2">repeat</label><div class="amt text"><input type="password" id="pass-input-2" autocomplete="new-password"></div><div class="pass-hint" id="pass-hint-2" aria-live="polite"></div></div>
-      <p class="note" id="pass-warn">There is no reset. Forget it and only your key backup gets you back in.</p>
-      <div class="row2"><button class="btn ghost" id="pass-cancel" type="button">Cancel</button><button class="btn" id="pass-submit" type="submit">Continue</button></div>
-    </form>
   </div>
 </dialog>
 

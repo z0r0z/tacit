@@ -68,8 +68,7 @@ try {
   ok(!(await page.locator('#hx .chg').count()) && !(await page.locator('#hx-lpl').count()), 'no "Change" list and no private LP link');
   await page.fill('#hx-amt', '0.25');
   await page.click('#hx-go');
-  await page.getByRole('button', { name: 'Fork wallet' }).click({ timeout: 15000 });
-  await page.getByText('Choose a wallet').waitFor({ state: 'hidden', timeout: 15000 });
+  await page.waitForFunction(() => !/^Connect/.test(document.querySelector('#hx-go')?.textContent.trim() || 'Connect') && !document.querySelector('dialog[open]'), null, { timeout: 15000 });      // the one wallet here is asked at once
   ok(await page.waitForFunction(() => /Precision pool[\s\S]*\d+(\.\d+)?%/.test(document.querySelector('#hx [data-hxr]')?.innerText || ''), null, { timeout: 30000 }).then(() => true, () => false), 'the farm row shows its APR (season 2 points rate), not 0.0%');
   await page.click('#hx-go');
   ok(await page.waitForFunction(() => /The shares are in your wallet|not in your wallet yet|were not found|would fail/.test(document.querySelector('#hx')?.innerText || ''), null, { timeout: 90000 }).then(() => true, () => false), 'it finishes');

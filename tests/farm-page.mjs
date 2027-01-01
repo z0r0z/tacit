@@ -184,10 +184,7 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
   page.on('console', (m) => { if (m.type() === 'error') { const x = m.text(); if (/Failed to load resource/.test(x)) return; (/Content Security Policy|Refused to/i.test(x) ? blocked : errors).push(x); } });
   await page.goto(`http://127.0.0.1:${WEB}/farm/${hash}`, { waitUntil: 'load' });
   if (wallet) {
-    await page.click('#wallet-chip');
-    await until(page, () => document.querySelector('#wallet-dot')?.classList.contains('on') || !!document.querySelector('.bsheet .picker .way'));
-    const row = page.locator('.bsheet .picker .way', { hasText: 'Stub wallet' });
-    if (await row.count()) await row.first().click();
+    await page.click('#wallet-chip');      // the one wallet here: it connects with nothing to choose
     await until(page, () => document.querySelector('#wallet-dot')?.classList.contains('on') && !document.querySelector('.bsheet'));
   }
   return { browser, page, errors, blocked, st };

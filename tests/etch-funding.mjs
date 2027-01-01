@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// dapp/etch/ with its real wallet door (/trade/btc.js, its sign-in sheet and its Add sats sheet) and only the key session and tacit.js behind it stubbed: how a key
-// that holds sats at its address, sats in silent payments, a Bitcoin wallet's sats, or none, gets to an etch.
+// dapp/etch/ with its real wallet door (/trade/btc.js, its sign-in sheet, its Add sats sheet and the payment from a Bitcoin wallet, btc-login.js) and only the key
+// session and tacit.js behind it stubbed: how a key that holds sats at its address, sats in silent payments, a Bitcoin wallet's sats, or none, gets to an etch. The
+// Bitcoin wallet is a stand-in for UniSat in the page.
 //   checks: opening the key with a Bitcoin wallet and then funding from that wallet in one press (the wallet's own transfer to the key's address); a key opened another
 //   way is offered the address alone; silent payments are counted, shown and moved to the address by the etch's own press; a balance that has arrived since it was read
 //   is not spent on by the press that finds it (the button changes and waits); coming back to the page reads the balance again.
@@ -28,7 +29,7 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 
 // The key session and tacit.js: a key opened through the sheet, a few sats, and the calls the page makes recorded.
 const SESSION = `
-const W = window.__w = { calls: [], sats: 0, silent: 0, need: 4000 };
+const W = window.__w;
 const rec = (name, args) => W.calls.push({ name, args });
 const ADDR = 'bc1qtestaddress0000000000000000000000000';
 let key = null; const listeners = new Set(); const emit = () => listeners.forEach((f) => f());
@@ -37,28 +38,37 @@ const T = {
   hash160: () => new Uint8Array(20), bytesToHex: () => 'ab'.repeat(20),
   getUtxos: async () => (W.sats ? [{ txid: 'ee'.repeat(32), vout: 0, value: W.sats }] : []),
   scanHoldings: async () => new Map(), bridgedAtTaproot: () => { if (W.readFails > 0) { W.readFails--; throw new Error('the read failed'); } return Promise.resolve({ count: 0 }); },
-  extWallet: {
-    state: null,
-    connectDefault: async () => { rec('connect', {}); T.extWallet.state = { provider: 'sats-connect', address: W.testnet ? 'tb1qext' : 'bc1qext' }; return T.extWallet.state; },
-    sendSats: async (to, n) => { rec('sendSats', { to, n }); if (W.refuse) throw new Error('User rejected the request'); W.sats += n; return 'ab'.repeat(32); },
-  },
   etchQuote: async () => { if (W.slow) await new Promise((r) => setTimeout(r, W.slow)); return { rate: 5, fee: 2100, need: W.need }; },
   silentSats: async () => W.silent,
   gatherSats: async (n) => { rec('gather', n); W.sats += n; W.silent -= n; return 'dd'.repeat(32); },
   etchAsset: async (o) => { rec('etch', { ticker: o.ticker, supply: String(o.supply), decimals: o.decimals }); return { commitTxid: 'c1'.repeat(32), revealTxid: 'e2'.repeat(32), assetIdHex: 'a7'.repeat(32), metadataPinned: true, supplyPublished: true }; },
 };
-const opener = (mode) => async () => { key = { mode, pubHex: '02' + 'ab'.repeat(32), address: 'bc1qext' }; if (mode === 'btc') T.extWallet.state = { provider: 'sats-connect', address: 'bc1qext' }; emit(); };
+const opener = (mode) => async () => {
+  key = { mode, pubHex: '02' + 'ab'.repeat(32), ...(mode === 'btc' ? { address: W.account, btc: { provider: 'unisat', address: W.account } } : {}) };
+  if (mode === 'btc') W.shared = true;
+  emit();
+  return key;
+};
 export const short = (a) => a;
 export class Cancelled extends Error { constructor() { super('Cancelled.'); this.unlockCancelled = true; } }
 export function makeBtcSession() {
   return {
     load: async () => T, get T() { return T; }, get key() { return key; }, get unlocked() { return !!key; }, get address() { return key ? ADDR : null; },
-    known: () => null, other: () => null, passkeyAvailable: () => !!W.pk, btcSeen: () => !W.noBtc, ethAvailable: () => true,
-    turn: (fn) => Promise.resolve().then(fn),
+    ready: async () => {}, known: () => null, other: () => null, priv: () => new Uint8Array(32).fill(1),
+    evm: { listProviders: () => [{ uuid: 'an-ethereum-wallet', name: 'Test Wallet' }], hasBrowserWallet: () => true, canPair: () => false, soleWallet: () => null, warm() {} },
     open: { btc: opener('btc'), eth: opener('eth'), passkey: opener('passkey'), newPasskey: opener('passkey') },
     lock() { key = null; emit(); }, onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 }`;
+// what the run sets up before the page's own code: the sats, and the Bitcoin wallet
+const SETUP = (w) => {
+  const W = window.__w = { calls: [], sats: 0, silent: 0, need: 4000, shared: false, account: w.testnet ? 'tb1qext' : 'bc1qext', ...w }, rec = (name, args) => W.calls.push({ name, args });
+  if (!w.noBtc) window.unisat = {
+    on() {}, removeListener() {}, signMessage: async () => { throw new Error('not asked for here'); }, getPublicKey: async () => null,
+    getAccounts: async () => (W.shared ? [W.account] : []), requestAccounts: async () => { rec('connect', {}); W.shared = true; return [W.account]; },
+    sendBitcoin: async (to, n) => { rec('sendSats', { to, n }); if (W.refuse) throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); W.sats += n; return 'ab'.repeat(32); },
+  };
+};
 
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
@@ -81,12 +91,11 @@ async function fresh(w = {}) {
   // (before the wallet is asked to send, the sheet reads the wallet's coins for TAC through public explorers (trade/ext-notes.js), which this run cannot reach: with the
   // read failing the sheet sends nothing, as it should. Here the wallet holds plain sats only, so the send is reached)
   await page.route(/\/trade\/ext-notes\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const notesAt = async () => ({ carriers: [], coins: 0 });' }));
+  await page.addInitScript(SETUP, w);
   await page.goto(`${BASE}/etch/`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#tk');
   await type(page, '#tk', 'orange');
   await type(page, '#sup', '1000');
-  await page.waitForFunction(() => window.__w);
-  await page.evaluate((o) => Object.assign(window.__w, o), w);
   return { page, errs };
 }
 async function signIn(page, way) {
@@ -106,7 +115,7 @@ console.log('A key opened with a Bitcoin wallet, with no sats:');
   await page.click('#go');
   await page.waitForSelector('.bsheet [data-send]');
   ok(/Add sats/.test(await text(page, '.bsheet h2')), 'a sheet opens');
-  ok((await text(page, '.bsheet [data-send]')) === 'Send 5,000 sats (≈ $5.00) from your Bitcoin wallet', 'offering that wallet’s own transfer, in whole 500s and not under 5,000, with what it is worth');
+  ok((await text(page, '.bsheet [data-send]')) === 'Send 5,000 sats (≈ $5.00) from UniSat', 'offering that wallet’s own transfer, in whole 500s and not under 5,000, with what it is worth');
   ok(/bc1qtestaddress/.test(await text(page, '.bsheet .addr')) && !!(await page.$('.bsheet [data-copy]')), 'beside the address to copy');
   await page.waitForSelector('.bsheet svg.qr');
   await shot(page, 'fund-sheet');
@@ -124,7 +133,7 @@ console.log('A key opened with a Bitcoin wallet, with no sats:');
   await page.click('.bsheet [data-send]');
   await page.waitForFunction(() => window.__w.calls.some((c) => c.name === 'sendSats'));
   const s = (await calls(page, 'sendSats'))[0].args;
-  ok(s.to === 'bc1qtestaddress0000000000000000000000000' && s.n === 5000, 'the wallet is asked for 5,000 sats to the key’s address');
+  ok(s.to === 'bc1qtestaddress0000000000000000000000000' && s.n === 5000 && (await calls(page, 'connect')).length === 0, 'the wallet that opened the key is asked for 5,000 sats to the key’s address, in one prompt');
   await page.waitForFunction(() => !document.querySelector('.bsheet'), null, { timeout: 20000 });
   ok(true, 'the sheet closes once the address shows them');
   await page.waitForFunction(() => document.querySelector('#go').textContent === 'Etch ORANGE');
@@ -153,7 +162,7 @@ console.log('\nA key opened another way:');
   await page.waitForFunction(() => document.querySelector('#go').textContent === 'Add sats');
   await page.click('#go');
   await page.waitForSelector('.bsheet [data-send]');
-  ok(/^Send 5,000 sats \(≈ \$5\.00\) from your Bitcoin wallet$/.test(await text(page, '.bsheet [data-send]')), 'is offered a Bitcoin wallet to send from, as one opened with a Bitcoin wallet is');
+  ok(/^Send 5,000 sats \(≈ \$5\.00\) from UniSat$/.test(await text(page, '.bsheet [data-send]')), 'is offered the Bitcoin wallet here to send from, as one opened with a Bitcoin wallet is');
   ok((await calls(page, 'connect')).length === 0, 'which is not connected until it is asked for');
   await page.click('.bsheet [data-send]');
   await page.waitForFunction(() => window.__w.calls.some((c) => c.name === 'sendSats'));
@@ -296,22 +305,22 @@ console.log('\nSats sent from somewhere else:');
 
 console.log('\nThe first sign-in:');
 {
-  const { page } = await fresh({ pk: true });
+  const { page } = await fresh();
   await page.click('#go');
-  await page.waitForSelector('.bsheet [data-in]');
+  await page.waitForSelector('dialog.bsheet [data-in]');
   await shot(page, 'signin-sheet');
-  const ways = await page.$$eval('.bsheet [data-in]', (b) => b.map((x) => x.dataset.in));
-  ok(ways[0] === 'btc' && (await page.$eval('.bsheet [data-in="btc"]', (b) => b.classList.contains('main'))), 'a Bitcoin wallet in the browser comes first, as the way in');
-  ok(/Sign in to etch an asset on Bitcoin\. One signature or a passkey; nothing to back up/.test(await text(page, '.bsheet .lede-s')), 'the sheet says what it is for, and that there is nothing to back up');
-  ok(/^No wallet yet\? Create one/.test(await text(page, '.bsheet [data-in="new"]')), 'and a visitor with no wallet is shown the way to make one');
+  const ways = await page.$$eval('dialog.bsheet [data-in]', (b) => b.map((x) => x.dataset.in));
+  ok(ways[0] === 'btc' && ways[1] === 'eth' && (await page.$eval('dialog.bsheet [data-in="btc"]', (b) => b.classList.contains('main'))), `a Bitcoin wallet in the browser comes first, as the way in (${ways.join(', ')})`);
+  ok((await text(page, 'dialog.bsheet .si-why')) === 'Sign in to etch an asset on Bitcoin.', 'the sheet says what it is for');
+  ok(/^Create with a passkey/.test(await text(page, 'dialog.bsheet [data-in="new"]')), 'and a visitor with no wallet is shown the way to make one');
   await page.close();
 }
 {
   const { page } = await fresh({ noBtc: true });
   await page.click('#go');
-  await page.waitForSelector('.bsheet [data-in]');
-  const ways = await page.$$eval('.bsheet [data-in]', (b) => b.map((x) => x.dataset.in));
-  ok(ways[0] === 'eth' && !(await page.$eval('.bsheet [data-in="btc"]', (b) => b.classList.contains('main'))), 'with none, the Ethereum wallet leads and the Bitcoin one is not pushed');
+  await page.waitForSelector('dialog.bsheet [data-in]');
+  const ways = await page.$$eval('dialog.bsheet [data-in]', (b) => b.map((x) => x.dataset.in));
+  ok(ways[0] === 'eth' && !ways.includes('btc'), `with none, the Ethereum wallet leads and no Bitcoin one is offered (${ways.join(', ')})`);
   await page.close();
 }
 

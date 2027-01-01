@@ -59,9 +59,6 @@ try {
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   await page.goto(`http://127.0.0.1:${WEB}/farm/`, { waitUntil: 'load' });
   await page.click('#wallet-chip');
-  await page.waitForFunction(() => document.querySelector('#wallet-dot')?.classList.contains('on') || !!document.querySelector('.bsheet .picker .way'), null, { timeout: 15000 });
-  const row = page.locator('.bsheet .picker .way', { hasText: 'Fork wallet' });
-  if (await row.count()) await row.first().click();
   await page.waitForFunction(() => document.querySelector('#wallet-dot')?.classList.contains('on') && !document.querySelector('.bsheet'), null, { timeout: 15000 });
   ok(await page.waitForFunction(() => document.querySelector('#fm-mode [data-fm="eth"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 20000 }).then(() => true, () => false), 'the real page, signed in with no TAC, starts on ETH only');
   const ethBefore = BigInt((await rpc('eth_getBalance', [USER, 'latest'])).result);

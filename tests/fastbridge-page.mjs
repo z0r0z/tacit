@@ -153,7 +153,7 @@ try {
     await shot('fast-signed-out');
     await page.click('#fx-go');
     await page.waitForSelector('.bsheet', { timeout: 5000 });
-    ok(/Open your Tacit wallet/.test(await text(page, '.bsheet')), 'the key sheet opens from the button');
+    ok(/Sign in to bridge or provide TAC/.test(await text(page, '.bsheet')), 'the sign-in sheet opens from the button, and says what for');
     await shot('fast-key-sheet');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.bsheet', { state: 'detached', timeout: 5000 }).catch(() => {});

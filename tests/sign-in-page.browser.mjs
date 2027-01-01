@@ -277,8 +277,10 @@ const parts = {
     await page.click(`${D} [data-in="kept"][data-provider="${at[1]}"]`); await see(page, '#ws-pass'); await page.fill('#ws-pass', 'third'); await page.press('#ws-pass', 'Enter'); await closed(page); await signedIn(page);
     const k = await record(page);
     ok(k.mode === 'ext' && k.pubHex === pubOf(two) && k.address === at[1], 'and the one chosen opens with its own passphrase');
-    await page.click('#wallet'); await page.reload({ waitUntil: 'load' }); await page.click('#wallet'); await see(page, '#ws-pass'); await page.fill('#ws-pass', 'third'); await page.press('#ws-pass', 'Enter'); await closed(page); await signedIn(page);
-    ok((await record(page)).pubHex === pubOf(two), 'the next visit offers that one first');
+    await page.click('#wallet'); await page.reload({ waitUntil: 'load' }); await page.click('#wallet'); await see(page, `${D} [data-in="other"]`);
+    ok((await ways(page)).join() === 'known,other' && /Key funded by bc1q/.test(await page.innerText(`${D} [data-in="other"]`)), 'the next visit offers it beside the key the site has of its own');
+    await page.click(`${D} [data-in="other"]`); await see(page, '#ws-pass'); await page.fill('#ws-pass', 'third'); await page.press('#ws-pass', 'Enter'); await closed(page); await signedIn(page);
+    ok((await record(page)).pubHex === pubOf(two), 'and it opens the same one');
     ok(!errors.length, `no errors (${errors.join(' | ')})`);
     await ctx.close();
   },
@@ -473,7 +475,7 @@ Object.assign(parts, {
 // ── every page with a wallet button: one press, one sheet, the same ways in, and the wallet apps on a phone. Where the button is drawn with the page, the press comes before its scripts do ──
 const CONNECTS = ['/trade/', '/trade/tac/', '/trade/tac/orders/', '/teth/', '/cbtc/', '/farm/', '/rewards/', '/shop/', '/pq/', '/splitter/', '/discord/', '/tasks/', '/chat/', '/face/', '/govern/', '/relay/', '/vault/', '/prove/'];
 const SIGNS = ['/', '/tac/', '/tac/tide/', '/spx/', '/pepe/', '/bold/', '/fast/', '/btc/', '/pay/', '/pay/eth/', '/sats/', '/swap/'];
-const LATER = ['/shop/', '/pq/', '/splitter/', '/discord/', '/tasks/', '/face/', '/govern/', '/vault/'];      // the button comes with the scripts
+const LATER = ['/shop/', '/pq/', '/splitter/', '/discord/', '/tasks/', '/face/', '/govern/', '/vault/', '/rewards/'];      // the button comes with the scripts, or the page has no side-early.js
 for (const path of [...CONNECTS, ...SIGNS]) parts[`every page: ${path}`] = async () => {
   const { page, ctx, errors, release } = await visit(path, { phone: true, wc: true, held: true }), at = '#wallet-chip, button#wallet, #chip', open = 'dialog[open]', words = () => page.locator(`${open} h2`).first().innerText();
   await see(page, at, { state: 'attached' });

@@ -22,13 +22,13 @@
 //          by its recipient
 //   lookfor LOCAL=1 POOL_STUB=1, transfer index and Bitcoin explorers stubbed: the shielded TAC balance's refresh also looks through the
 //          asset's transfer index for payments to the key, says what came of it, and counts the transfers it could not read
-//   firstrun no network: a first visit sees the front page's ways in in its order, a failed way in is said beside the options, and
-//          every module a page preloads is fetched once
-//   wc     no network: WalletConnect on /pay, /pay/eth and /tac over a stand-in for its bundle (tests/wc-fake.mjs): with no wallet in the browser the ways in are the front page's and
-//          the Ethereum wallet option names WalletConnect, a wallet app opens the key with two signatures (the page says "Approve in your wallet" while each waits),
-//          a reload opens it again through the kept session, Disconnect ends the session and locks the key
-//   saved  no network: the key saved in this browser, behind a passphrase, opens on /pay/ and /pay/eth/ through the passphrase
-//          dialog (Escape closes it quietly, a wrong passphrase asks again)
+//   firstrun no network: on a first visit the browser's wallet leads the ways in, or a passkey where there is none, a refused request is said in
+//          the sheet, and every module a page preloads is fetched once
+//   wc     no network: WalletConnect on /pay, /pay/eth and /tac over a stand-in for its bundle (tests/wc-fake.mjs): with no wallet in the browser "Connect a wallet" lists
+//          the wallet apps, one opens the key with two signatures (the sheet says where to approve while each waits), a reload opens it again through the kept
+//          session, Disconnect ends the session and locks the key
+//   saved  no network: the key saved in this browser, behind a passphrase, opens on /pay/ and /pay/eth/ (Escape closes the sheet quietly,
+//          a wrong passphrase asks again)
 //   points no network: the TAC points card on /pay/eth/ across the seasons, on a fixed clock with the Tacit services, the chain's nodes and the wallet stood in for: season 1's wording
 //          and three figures through December 21; from December 22 season 2's wording and two figures, with the TAC season 2's own service and its own distributor say is owed added to
 //          season 1's (a service that fails, answers empty, names no distributor or another one adds nothing); after its 90 days nothing is promised, and what is owed is still counted;
@@ -52,8 +52,6 @@ const ONLY = new Set((process.argv[2] || 'live,hub,firstrun,wc,saved,points,fork
 const SHOTS = process.env.SHOTS || null;
 const WEB = 21000 + Math.floor(Math.random() * 2000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// the ways into a Tacit wallet on a first visit, in the front page's order (signIn() in index.html)
-const WAYS_IN = 'Ethereum wallet · Bitcoin wallet · Passkey · No wallet yet? Create one';
 let failed = 0;
 const ok = (c, m) => { console.log(`${c ? '  ✓' : '  ✗'} ${m}`); if (!c) failed++; };
 
@@ -104,15 +102,19 @@ async function page(browser, { viewport = { width: 1280, height: 900 }, colorSch
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|favicon|blocked by CORS policy/.test(m.text())) errors.push(m.text()); });
   return { ctx, p, errors };
 }
-// Under a link's card (a request, or a payment by link) the way in is one line that opens the wallet sheet.
+// Signed out, the page has one button, which opens the sign-in sheet every page has (dapp/sign-in.js).
+const GATE = '#form [data-gate]', SIGN = 'dialog.bsheet[open]';
+const waysOf = (p) => p.$$eval(`${SIGN} [data-in]`, (b) => b.map((x) => x.dataset.in).join());
 const openKey = async (p, key) => {
-  const id = (await p.$('#g-open')) ? 'ws' : 'g';
-  if (id === 'ws') await p.click('#g-open');
-  await p.click(`#${id}-in [data-in="paste"]`);
-  await p.fill(`#${id}-hex`, key);
-  await p.click(`#${id}-in [data-in="key"]`);
+  await p.click(GATE);
+  await p.waitForSelector(`${SIGN} [data-in]`);
+  if (await p.$(`${SIGN} #ws-other`)) await p.click(`${SIGN} #ws-other`);
+  await p.click(`${SIGN} [data-in="paste"]`);
+  await p.fill('#ws-hex', key);
+  await p.click(`${SIGN} [data-in="key"]`);
   await p.waitForSelector('#tabs:not([hidden])');
 };
+const lockKey = async (p) => { await p.click('#wallet'); await p.click('#w-lock'); await p.waitForSelector(GATE); };
 // A QR code (the ETH page's Receive by default), drawn to a canvas in the page, decoded here when jsQR is installed
 // (JSQR=<its path>).
 let jsQR = null;
@@ -146,7 +148,7 @@ try {
     for (const [name, vp, cs] of [['desktop', { width: 1280, height: 900 }, 'light'], ['phone', { width: 390, height: 844 }, 'light'], ['phone-dark', { width: 390, height: 844 }, 'dark']]) {
       const { ctx, p, errors } = await page(browser, { viewport: vp, colorScheme: cs });
       await p.goto(URL_);
-      await p.waitForSelector('#g-in');
+      await p.waitForSelector(GATE);
       ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: no sideways scroll`);
       await shot(p, `gate-${name}`);
       ok(!errors.length, `${name}: no page errors ${errors.join(' | ')}`);
@@ -154,7 +156,7 @@ try {
     }
     const { ctx, p, errors } = await page(browser);
     await p.goto(URL_ + '#pay=bp1qqqq&amount=0.01&chain=robinhood');
-    await p.waitForSelector('#g-open');
+    await p.waitForSelector(GATE);
     ok(await p.evaluate(() => document.querySelector('#chains [aria-selected="true"]').textContent.startsWith('Robinhood')), 'payment link picks the chain');
     if (KEY) {
       await openKey(p, KEY);
@@ -223,8 +225,8 @@ try {
       const card = (await r.p.textContent('#req')).replace(/\s+/g, ' ');
       ok(/0\.01 ETH/.test(card) && /on Base/.test(card) && /coffee & cake/.test(card) && await r.p.$('#req-wallet') && await r.p.$('#req-priv'), `request card: ${card.slice(0, 120)}`);
       await r.p.click('#req-priv');
-      await r.p.waitForSelector('#sheet-wallet[open] #ws-in', { timeout: 10e3 }).catch(() => {});
-      ok(!!(await r.p.$('#sheet-wallet[open] #ws-in')) && !(await r.p.$('#form #g-in')), 'pay privately without a wallet opens the wallet sheet; under the card the way in is one line');
+      await r.p.waitForSelector(`${SIGN} [data-in]`, { timeout: 10e3 }).catch(() => {});
+      ok(!!(await r.p.$(`${SIGN} [data-in]`)) && !(await r.p.$('#form [data-in]')), 'pay privately without a wallet opens the sign-in sheet; under the card the way in is one button');
       await shot(r.p, 'request-phone');
       ok(!r.errors.length, `request page: no page errors ${r.errors.join(' | ')}`);
       await r.ctx.close();
@@ -245,11 +247,11 @@ try {
     console.log('relay (mainnet, spends funds)');
     const { ctx, p, errors } = await page(browser, { init: `localStorage.setItem('tacit-pay-chain-v1', JSON.stringify(${JSON.stringify(process.env.CHAIN || 'robinhood')}))` });
     await p.goto(URL_);
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     await openKey(p, process.env.KEY2);
     await p.click('#tabs [data-tab="receive"]');
     const to = (await p.textContent('.addr code')).trim();
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, process.env.KEY);
     await p.click('#tabs [data-tab="send"]');
     await p.waitForFunction(() => !document.querySelector('#chains [aria-selected="true"] .sk'), null, { timeout: 180e3 });
@@ -260,7 +262,7 @@ try {
     await p.click('#f-go');
     await p.waitForFunction(() => /Sent/.test(document.querySelector('#status').textContent) || document.querySelector('#status .err'), null, { timeout: 900e3 });
     ok(/Sent/.test(await p.textContent('#status')), `relayed private send (${Math.round((Date.now() - t0) / 1000)} s): ${(await p.textContent('#status')).trim()}`);
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, process.env.KEY2);
     await p.waitForFunction(() => [...document.querySelectorAll('.rows li')].some((l) => /Received privately/.test(l.textContent)) && !/rebuilding/.test(document.querySelector('#recover-at').textContent), null, { timeout: 300e3 }).catch(() => {});
     const rows = await p.$$eval('.rows li', (x) => x.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
@@ -290,7 +292,7 @@ try {
     const origin = new URL(URL_).origin, { ctx, p, errors } = await page(browser, { colorScheme: 'dark' });
     const text = async (sel) => ((await p.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
     await p.goto(origin + '/pay/#tac/move');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     await openKey(p, process.env.KEY);
     await p.waitForSelector('#f-lots', { timeout: 120e3 });
     await p.waitForFunction(() => !/Reading the market/.test(document.querySelector('#f-lots')?.textContent || ''), null, { timeout: 180e3 });
@@ -324,7 +326,7 @@ try {
     const pub = bytesToHex(secp.getPublicKey(process.env.KEY.replace(/^0x/, ''), true));
     const TAKE = '450bad1e3be9db7f8ad05f016b4acbb10ef2b0a2bda5aca63215a931895bc57b', PAID = '804b2f168c0e83f3bfcdb48cdf68310de8e781294683b464da5cccb804f73273';
     await p.goto(origin + '/pay/#btc');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     await p.evaluate(({ k, v }) => localStorage.setItem(k, JSON.stringify(v)), { k: 'tacit-pay-poolpay-v1:' + pub, v: [{ id: 'poolact1', to: 'bc1qvc8cvyhvare7xwg2rnws8etxaf2zk5grz8lgx3', script: '0014660f0000000000000000000000000000000051', sats: '3300', units: '2000000000', counter: 1, state: 'paid', txid: TAKE, vout: 0, paidTx: PAID, at: Date.now() }] });
     await openKey(p, process.env.KEY);
     const rows = () => p.$$eval('#act-body li', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
@@ -345,7 +347,7 @@ try {
     const TO = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
     const UNI = 'tacit1qzzs9xyupdmvk43ew87un0hnrmqxcdtq7vjf6mhfuhvrc4mz2ktwqhm0qdk5lnmv6yyy73yd0mccau2em5n66y5a0pyh3xfuhzwmf8g39kctxqngxmx5kxhvt2xqfmf4rufjqgcrgplldjykhww6nnq83gv2kcplcplm0hgggeadk2kqtqtqrk6qpedvat59c6sdeam6ankwjfjgldpjp05v82lv45dajuwype9n88tfdv4d0ta6qyvd9zzzwq58ed9pq75emyyf75';
     await p.goto(origin + '/pay/#btc');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     await openKey(p, process.env.KEY);
     await p.waitForFunction(() => !document.querySelector('#bal .sk'), null, { timeout: 180e3 });
     const rcpt = async (re, ms = 120e3) => { await p.waitForFunction((s) => new RegExp(s).test(document.querySelector('#f-rcpt')?.textContent || ''), re.source, { timeout: ms }).catch(() => {}); return text('#f-rcpt'); };
@@ -415,7 +417,7 @@ try {
       ok(p.url() === origin + '/pay/eth/' + old, `an old ETH tab link ${old} opens on /pay/eth/: ${p.url()}`);
     }
     for (const mine of ['#btc', '#tac', '#sp=' + 'ab'.repeat(32)]) {
-      await p.goto(origin + '/pay/' + mine); await p.waitForSelector('#g-in');
+      await p.goto(origin + '/pay/' + mine); await p.waitForSelector(GATE);
       ok(/\/pay\/(#|$)/.test(p.url()) && !/\/pay\/eth/.test(p.url()), `the hub's own ${mine.slice(0, 6)} link stays on the hub`);
     }
     if (/^https:/.test(URL_)) {                                                   // a route on the host, not a file
@@ -424,7 +426,7 @@ try {
       ok(!!(await p.$('#chains')), '/pay/wei/ serves the ETH page');
     }
     await p.goto(origin + '/pay/');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     ok((await p.$eval('#modes [data-mode="btc"]', (a) => a.getAttribute('aria-current'))) === 'page', 'BTC is the default');
     await openKey(p, process.env.KEY);
     await p.waitForFunction(() => !document.querySelector('#bal .sk'), null, { timeout: 180e3 });
@@ -517,22 +519,18 @@ try {
         });
         p.on('request', (r) => { const u = new URL(r.url()); if (u.origin === origin && /\.js$/.test(u.pathname)) seen.set(u.pathname, (seen.get(u.pathname) || 0) + 1); });
         await p.goto(origin + path);
-        await p.waitForSelector('#g-in');
+        await p.waitForSelector(GATE);
         await sleep(1500);
         const twice = [...seen].filter(([, n]) => n > 1).map(([u]) => u);
         ok(!twice.length, `${path}${wallet ? ' (wallet)' : ''}: each module is fetched once ${twice.join(' ')}`);
-        await p.click('#wallet'); await p.waitForSelector('#sheet-wallet[open] .opt');
-        const order = await p.$$eval('#sheet-wallet .opt .opt-t', (x) => x.map((e) => e.textContent.trim()));
-        if (!wallet) {
-          ok(order.join(' · ') === WAYS_IN, `${path}: with no wallet in the browser the ways in are the front page's, in its order: ${order.join(' · ')}`);
-          await p.click('#sheet-wallet [data-in="btc"]');
-          await p.waitForSelector('#sheet-wallet .opts-err:not([hidden])');
-          ok(/No Bitcoin wallet found/.test(await p.textContent('#sheet-wallet .opts-err')) && !(await p.$('.toast')), `${path}: the missing wallet is said beside the options, not in a toast`);
-        } else {
-          ok(order.join(' · ') === WAYS_IN, `${path}: with a wallet in the browser the order is the same: ${order.join(' · ')}`);
-          await p.click('#sheet-wallet [data-in="eth"]');
-          await p.waitForSelector('#sheet-wallet .opts-err:not([hidden])');
-          ok(/Cancelled in your wallet/.test(await p.textContent('#sheet-wallet .opts-err')), `${path}: a refused signature is said beside the options`);
+        await p.click('#wallet'); await p.waitForSelector(`${SIGN} [data-in]`);
+        const order = await waysOf(p);
+        if (!wallet) ok(order === 'new,more,passkey,paste', `${path}: with no wallet in the browser a passkey leads (${order})`);
+        else {
+          ok(order === 'eth,more,new,passkey,paste', `${path}: with a wallet in the browser, it leads (${order})`);
+          await p.click(`${SIGN} [data-in="eth"]`);
+          await p.waitForSelector(`${SIGN} [data-again]`);
+          ok(/^Sign-in cancelled/.test(await p.textContent(`${SIGN} .si-say`)) && !(await p.$('.toast')), `${path}: a refused request is said in the sheet, which offers to try again`);
         }
         ok(!errors.length, `${path}: no page errors ${errors.join(' | ')}`);
         await ctx.close();
@@ -548,37 +546,35 @@ try {
     const KEY = Buffer.from('7'.repeat(63) + '1', 'hex'), origin = new URL(URL_).origin;
     const ADDR = '0x' + Buffer.from(keccak_256(secp.getPublicKey(KEY, false).slice(1)).slice(12)).toString('hex');
     const personalSign = (hex) => { const m = Buffer.from(hex.replace(/^0x/, ''), 'hex'); const sg = secp.sign(keccak_256(Buffer.concat([Buffer.from(`\x19Ethereum Signed Message:\n${m.length}`), m])), KEY); return '0x' + sg.toCompactHex() + (27 + sg.recovery).toString(16); };
-    for (const { path, chip, sheet } of [{ path: '/pay/', chip: '#wallet', sheet: '#sheet-wallet' }, { path: '/pay/eth/', chip: '#wallet', sheet: '#sheet-wallet' }, { path: '/tac/', chip: '#wallet-chip', sheet: '#connect-sheet' }]) {
+    for (const { path, sheet } of [{ path: '/pay/', sheet: SIGN }, { path: '/pay/eth/', sheet: SIGN }, { path: '/tac/', sheet: '#sheet-wallet[open]' }]) {
       const asked = [], waiting = [];
       const { ctx, p, errors } = await page(browser, { route: async (c) => { await c.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort()); } });
       await useWcFake(ctx, { account: ADDR });
       await p.exposeFunction('__wcRequest', async (method, params) => {
         if (method !== 'personal_sign') return undefined;                      // reads (eth_getCode) go to the chain's own node through WalletConnect, not to the wallet app
         asked.push(method);
-        waiting.push(await p.evaluate(() => document.querySelector('#sheet-wc[open] #wc-h')?.textContent || '').catch(() => ''));
+        waiting.push(await p.evaluate(() => document.querySelector('dialog[open] .si-say')?.textContent || '').catch(() => ''));
         return personalSign(params[0]);
       });
+      const opened = () => p.waitForFunction(() => /^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60e3 });
       await p.goto(origin + path);
-      await p.waitForSelector(chip);
-      await p.click(chip); await p.waitForSelector(`${sheet}[open] .opt`);
-      const order = await p.$$eval(`${sheet} .opt .opt-t`, (x) => x.map((e) => e.textContent.trim()));
-      const eth = await p.$eval(`${sheet} [data-in="eth"] .opt-m`, (e) => e.textContent);
-      ok(order.join(' · ') === WAYS_IN && /WalletConnect/.test(eth), `${path}: with no wallet in the browser the ways in are the front page's, and the Ethereum wallet option names WalletConnect (${order.join(' · ')})`);
-      await p.click(`${sheet} [data-in="eth"]`);
-      await p.waitForSelector('#sheet-wc[open] .wc-qr svg');
-      ok(/Connect a wallet app/.test(await p.textContent('#wc-h')) && /Copy link/.test(await p.textContent('#wc-body')), `${path}: the pairing sheet shows a code and a link to copy`);
+      await p.click('#wallet'); await p.click(`${sheet} [data-in="more"]`);
+      const apps = await p.$$eval(`${sheet} [data-in="wc"]`, (x) => x.map((e) => e.dataset.provider).join());
+      ok(apps === 'MetaMask,Rainbow,Trust Wallet,', `${path}: with no wallet in the browser, "Connect a wallet" lists the wallet apps, and any other by WalletConnect (${apps})`);
+      await p.click(`${sheet} [data-in="wc"][data-provider=""]`);
+      await p.waitForSelector(`${sheet} .wc-qr svg`);
+      ok(/Copy link/.test(await p.textContent(sheet)) && (await p.$$('dialog[open]')).length === 1, `${path}: its code shows in the same sheet, with a link to copy`);
       await p.evaluate(() => window.__wcfake.approve());
-      await p.waitForFunction(() => /^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60e3 });
+      await opened();
       const first = await p.textContent('#wallet-label');
-      ok(!(await p.$('#sheet-wc[open]')) && asked.join(' ') === 'personal_sign personal_sign' && waiting.every((t) => t === 'Approve in your wallet'), `${path}: the wallet app opens the key with two signatures, and the page says where to approve (${first.slice(0, 18)}…)`);
+      ok(!(await p.$('dialog[open]')) && asked.join(' ') === 'personal_sign personal_sign' && waiting.every((t) => /Approve the request in .+ on your phone/.test(t)), `${path}: the wallet app opens the key with two signatures, and the sheet says where to approve (${first.slice(0, 18)}…)`);
       asked.length = 0;
-      await p.reload(); await p.waitForSelector(chip);
-      await p.click(chip); await p.waitForSelector(`${sheet}[open] [data-in="known"]`);
-      await p.click(`${sheet} [data-in="known"]`);
-      await p.waitForFunction(() => /^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60e3 });
-      ok((await p.textContent('#wallet-label')) === first && (await p.evaluate(() => window.__wcfake.pairs)) === 0 && asked.join(' ') === 'personal_sign', `${path}: a reload opens the same key through the kept session, no new pairing (${asked.join(' ')})`);
-      await p.click(chip); await p.waitForSelector('#w-wc-off');
-      await p.click('#w-wc-off');
+      await p.reload(); await p.click('#wallet');
+      await opened();
+      ok((await p.textContent('#wallet-label')) === first && (await p.evaluate(() => window.__wcfake.pairs)) === 0 && asked.join(' ') === 'personal_sign', `${path}: after a reload one press opens the same key through the kept session, no new pairing (${asked.join(' ')})`);
+      await p.click('#wallet'); await p.waitForSelector('#sheet-wallet[open] #w-wc-off, #acct-pop:not([hidden])');
+      if (await p.$('#acct-pop:not([hidden])')) await p.click('#acct-pop [data-acct="wallet"]');
+      await p.click('#sheet-wallet[open] #w-wc-off, #sheet-wallet[open] [data-wc-off]');
       await p.waitForFunction(() => !/^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 30e3 });
       ok((await p.evaluate(() => window.__wcfake.disconnected)) === 1, `${path}: Disconnect ends the session and locks the key it opened`);
       ok(!errors.some((e) => !/ERR_FAILED|net::/.test(e)), `${path}: no page errors ${errors.join(' | ').slice(0, 200)}`);
@@ -587,8 +583,8 @@ try {
   }
 
   if (ONLY.has('saved')) {
-    // The key saved in this browser, behind a passphrase, opens on both pages through the passphrase dialog: no network.
-    console.log('saved key (/pay and /pay/eth, passphrase dialog)');
+    // The key saved in this browser, behind a passphrase, opens on both pages: no network.
+    console.log('saved key (/pay and /pay/eth)');
     const origin = new URL(URL_).origin, PASS = 'correct horse battery staple 123';
     for (const path of ['/pay/', '/pay/eth/']) {
       const { ctx, p, errors } = await page(browser, { route: (c) => c.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort()) });
@@ -604,26 +600,21 @@ try {
         return pub;
       }, PASS);
       await p.reload();
-      await p.waitForSelector('#g-in [data-in="known"]');
-      ok(/saved in this browser/i.test(await p.textContent('#g-in [data-in="known"]')), `${path}: Continue offers the saved key`);
-      const toasts = () => p.$$eval('.toast', (x) => x.map((e) => e.textContent));
-      await p.click('#g-in [data-in="known"]');
-      await p.waitForSelector('#pass-dialog[open]', { timeout: 30e3 });
-      ok(true, `${path}: the passphrase dialog opens`);
+      await p.click(GATE);
+      ok(!!(await p.waitForSelector('#ws-pass', { timeout: 30e3 }).catch(() => null)), `${path}: the button asks for that key's passphrase`);
       await p.keyboard.press('Escape');
-      await p.waitForFunction(() => !document.querySelector('#pass-dialog').open, null, { timeout: 10e3 });
+      await p.waitForFunction(() => !document.querySelector('dialog[open]'), null, { timeout: 10e3 });
       await sleep(500);
-      ok(!(await toasts()).some((t) => /passphrase modal|cancel/i.test(t)) && !(await p.$('#wallet-dot.on')), `${path}: Escape closes it quietly and leaves the wallet locked`);
-      await p.click('#g-in [data-in="known"]');
-      await p.waitForSelector('#pass-dialog[open]');
-      await p.fill('#pass-input-1', 'not the passphrase at all');
-      await p.press('#pass-input-1', 'Enter');
-      await p.waitForFunction(() => /wrong passphrase/i.test(document.querySelector('#pass-hint-1')?.textContent || ''), null, { timeout: 30e3 });
-      ok(true, `${path}: a wrong passphrase says so and asks again`);
-      await p.fill('#pass-input-1', PASS);
-      await p.press('#pass-input-1', 'Enter');
+      ok(!(await p.$('.toast')) && !(await p.$('#wallet-dot.on')), `${path}: Escape closes it quietly and leaves the wallet locked`);
+      await p.click(GATE);
+      await p.fill('#ws-pass', 'not the passphrase at all');
+      await p.press('#ws-pass', 'Enter');
+      await p.waitForFunction(() => document.querySelector('#ws-key-error')?.textContent && !document.querySelector('#ws-pass').disabled, null, { timeout: 30e3 });
+      ok(true, `${path}: a wrong passphrase says so and asks again (${await p.textContent('#ws-key-error')})`);
+      await p.fill('#ws-pass', PASS);
+      await p.press('#ws-pass', 'Enter');
       await p.waitForFunction(() => /^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60e3 });
-      ok(!(await p.$eval('#pass-dialog', (d) => d.open)), `${path}: the right passphrase opens the key: ${await p.textContent('#wallet-label')}`);
+      ok(!(await p.$('dialog[open]')), `${path}: the right passphrase opens the key: ${await p.textContent('#wallet-label')}`);
       ok(!errors.some((e) => !/ERR_FAILED|net::/.test(e)), `${path}: no page errors ${errors.join(' | ').slice(0, 200)}`);
       await ctx.close();
     }
@@ -881,7 +872,7 @@ try {
     };
     const { ctx, p, errors } = await page(browser, { route });
     await p.goto(new URL(URL_).origin + '/pay/#tac');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     await openKey(p, '7e57'.padEnd(64, '1'));
     const refresh = async (want) => {
       await p.waitForFunction(() => document.querySelector('#bal-re')?.textContent.trim() === 'refresh', null, { timeout: 180e3 });
@@ -953,12 +944,12 @@ try {
     await p.goto(URL_);
     const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const other = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     // The other key's pool address, read by opening it first.
     await openKey(p, other);
     await p.click('#tabs [data-tab="receive"]');
     const otherBp = await p.textContent('.addr code');
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, key);
     await p.waitForSelector('details.adv');
     await p.evaluate(() => { const d = document.querySelector('details.adv'); d.open = true; d.dispatchEvent(new Event('toggle')); });
@@ -1031,14 +1022,14 @@ try {
     ok(/was not to/.test(wrong), `and proves nothing about another address: ${wrong}`);
     await q.close();
     // The recipient's key alone finds the payment.
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, other);
     await p.waitForFunction(() => document.querySelectorAll('.rows li').length >= 1, null, { timeout: 900e3 });
     const theirs = await p.$$eval('.rows li', (x) => x.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
     ok(theirs.some((r) => /^Received privately ?\+0\.004 ETH/.test(r)), `the recipient’s key finds it: ${theirs[0]}`);
     // Get paid by someone with only an ordinary wallet: they pay the request link; the payee takes it in.
     const link = await getPaidLink(p, '0.003', 'fork test');
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await p.goto(link.replace(/^https?:\/\/[^/]+/, new URL(URL_).origin));
     await p.waitForSelector('#req-wallet');
     await p.click('#req-wallet');
@@ -1144,7 +1135,7 @@ try {
     await p.goto(URL_);
     const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const other = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     ok(await p.isVisible('#assets [data-tok="usdc"]') && await p.isVisible('#assets [data-tok="usdt"]') && await p.isVisible('#assets [data-tok="tac"]'), 'on Ethereum the page offers ETH and the USDC, USDT and TAC pools');
     await openKey(p, other);
     await p.click('#assets [data-tok="usdc"]');
@@ -1153,7 +1144,7 @@ try {
     await p.click('#f-acopy');
     const otherTacit = await p.evaluate(() => navigator.clipboard.readText());
     ok(/^tacit1/.test(otherTacit), `a token pool's Receive shows the one Tacit address (${otherAddr})`);
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, key);
     await p.evaluate(() => document.querySelector('#wallet-label').click()); await p.click('#w-conn'); await p.click('#sheet-wallet [data-close]');
     await p.click('#assets [data-tok="usdc"]');
@@ -1240,7 +1231,7 @@ try {
       await rpc('anvil_setBalance', [ACCT, eth0]);
     }
     // a request for 25 USDC, from the other key, paid from a wallet by someone with no Tacit key
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, other);
     await p.click('#assets [data-tok="usdc"]');
     await p.click('#tabs [data-tab="receive"]');
@@ -1248,7 +1239,7 @@ try {
     await p.click('#f-rcopy');
     const link = await p.evaluate(() => navigator.clipboard.readText());
     ok(/#pay=tacit1.+asset=usdc.+amount=25/.test(link), `a payment link names USDC and the amount (${link.slice(0, 90)}…)`);
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await p.goto(link.replace(/^https?:\/\/[^/]+/, new URL(URL_).origin));
     await p.waitForSelector('#req-wallet');
     ok(/25 USDC/.test((await p.textContent('#req')).replace(/\s+/g, ' ')), `the request reads 25 USDC (${(await p.textContent('#req .req-a')).trim()})`);
@@ -1332,7 +1323,7 @@ try {
     await p.goto(URL_);
     const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const other = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     const toks = () => p.$$eval('#assets:not([hidden]) [data-tok]', (bs) => bs.map((b) => b.dataset.tok).join(','));
     ok(await toks() === ',usdc,usdt,wsteth', `on Base the page offers ETH and Base's USDC, USDT and wstETH pools (${await toks()})`);
     await p.click('#chain-4663');
@@ -1345,7 +1336,7 @@ try {
     await p.click('#tabs [data-tab="receive"]');
     await p.click('#f-acopy');
     const otherTacit = await p.evaluate(() => navigator.clipboard.readText());
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, key);
     await p.evaluate(() => document.querySelector('#wallet-label').click()); await p.click('#w-conn'); await p.click('#sheet-wallet [data-close]');
     await p.click('#assets [data-tok="usdc"]');
@@ -1375,7 +1366,7 @@ try {
     await p.waitForFunction(() => /Withdrew/.test(document.querySelector('#status').textContent) || document.querySelector('#status .err'), null, { timeout: 600e3 });
     ok(/Withdrew 50 USDC/.test(await p.textContent('#status')) && (await usdcOf('0x' + '33'.repeat(20))) - before3 === 50n * 10n ** 6n && relays.length === 2, `a withdrawal of exactly 50 USDC on Base, sent by the relay: ${(await p.textContent('#status')).trim()}`);
     // a request for 25 USDC on Base, from the other key, paid from a wallet by someone with no Tacit key
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, other);
     await p.click('#assets [data-tok="usdc"]');
     await p.click('#tabs [data-tab="receive"]');
@@ -1383,7 +1374,7 @@ try {
     await p.click('#f-rcopy');
     const link = await p.evaluate(() => navigator.clipboard.readText());
     ok(/#pay=tacit1.+asset=usdc.+amount=25.+chain=base/.test(link), `the payment link names USDC, the amount and Base (…${link.slice(-40)})`);
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await p.click('#chain-1');
     await p.goto(link.replace(/^https?:\/\/[^/]+/, new URL(URL_).origin));
     await p.waitForSelector('#req-wallet');
@@ -1459,12 +1450,12 @@ try {
     const text = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g, ' ').trim();
     const { ctx, p, errors } = await page(browser, { init, route });
     await p.goto(URL_);
-    await p.waitForSelector('#g-in');
+    await p.waitForSelector(GATE);
     const key = hexKey(), other = hexKey();
     await openKey(p, other);
     await p.click('#tabs [data-tab="receive"]');
     const otherBp = (await p.textContent('.addr code')).trim();
-    await p.click('#wallet'); await p.click('#w-lock'); await p.click('#sheet-wallet [data-close]');
+    await lockKey(p);
     await openKey(p, key);
     await p.evaluate(() => document.querySelector('#wallet-label').click()); await p.click('#w-conn'); await p.click('#sheet-wallet [data-close]');
     await p.click('#tabs [data-tab="deposit"]');

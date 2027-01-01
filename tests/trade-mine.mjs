@@ -239,7 +239,7 @@ try {
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-k]') && document.querySelector('.bsheet.wide .bm input'), null, 180000);
   await p.click('.bsheet .bm >> text=Connect a wallet');
   await p.waitForSelector(`${SHEET} [data-in]`, { timeout: 30000 });
-  const lead = await p.$eval(`${SHEET} [data-in]`, (b) => ({ t: b.textContent.replace(/\s+/g, ' '), k: b.dataset.in, main: b.classList.contains('main') }));
+  const lead = await p.$eval(`${SHEET} [data-in]`, (b) => ({ t: b.textContent.replace(/\s+/g, ' ').trim(), k: b.dataset.in, main: b.classList.contains('main') }));
   ok(lead.k === 'eth' && lead.main && /^Continue with Test Wallet ?0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}, connected here/.test(lead.t), `with no key opened before, the sheet's sign-in leads with the wallet connected on the page (${lead.t.slice(0, 80)})`);
   await p.click(`${SHEET} [data-in="eth"]`);
   await until(p, () => !document.querySelector('dialog.bsheet'), null, 60000);

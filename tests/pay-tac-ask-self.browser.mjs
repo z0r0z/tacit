@@ -101,11 +101,10 @@ async function stubbed(answer) {
 async function run(answer) {
   const { A, to, seen, b, page, errors, down } = await stubbed(answer);
   await page.goto(ORIGIN + '/pay/#tac');
-  await page.waitForSelector('#g-in [data-in="paste"]', { state: 'attached' });
-  await page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
-  await page.click('#g-in [data-in="paste"]');
-  await page.fill('#g-hex', A);
-  await page.click('#g-in [data-in="key"]');
+  await page.click('#form [data-gate]');
+  await page.click('dialog.bsheet [data-in="paste"]');
+  await page.fill('#ws-hex', A);
+  await page.click('dialog.bsheet [data-in="key"]');
   await page.waitForSelector('#tabs:not([hidden])');
   await page.waitForFunction(() => /^1(\.0+)?$/.test((document.querySelector('#bal .v')?.textContent || '').trim()), null, { timeout: 60e3 });
   ok(true, `${answer}: the stubbed shielded balance reads 1 TAC`);
@@ -156,8 +155,6 @@ async function runTac() {
   await page.goto(ORIGIN + '/tac/#pool/send');
   await page.waitForSelector('#wallet', { timeout: 30e3 });
   await page.click('#wallet');
-  await page.waitForSelector('#ws-in [data-in="paste"]', { state: 'attached' });
-  await page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', A);
   await page.click('#ws-in [data-in="key"]');

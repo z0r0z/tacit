@@ -215,8 +215,7 @@ async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }
   return { page, errs, csp, signed };
 }
 async function connect(page) {
-  await page.click('#side-connect');
-  await page.click('.bsheet .way:has-text("Test wallet")');
+  await page.click('#side-connect');      // the one wallet here connects with nothing to choose
   await page.waitForSelector('#side-connect', { state: 'detached' });
 }
 const text = (page, sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => null);
@@ -469,8 +468,8 @@ let id2;
 {
   const { page } = await open(poor, '#delegate');
   await page.click('#dg-side a[data-dg="form"]');
-  await page.waitForSelector('.bsheet .way:has-text("Test wallet")', { timeout: 10e3 });
-  ok(true, 'Delegate your vote, on the delegate page with no wallet connected, opens the wallet sheet');
+  await page.waitForSelector('#side-connect', { state: 'detached', timeout: 10e3 });
+  ok(true, 'Delegate your vote, on the delegate page with no wallet connected, connects the wallet first');
   await page.context().close();
 }
 

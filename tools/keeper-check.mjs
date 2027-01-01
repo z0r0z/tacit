@@ -167,11 +167,11 @@ if (want.includes('wc')) {
   const { browser, page, wcAsked } = await run('wc', { proof: rec(), wc: true });
   ok(/Connect/.test(await page.textContent('#wallet-label')), 'with no wallet in the browser the chip asks to connect');
   await page.click('#wallet');
-  await page.waitForSelector('#sheet-wc[open] .wc-qr svg', { timeout: 15000 });
-  ok(/Connect a wallet app/.test(await page.textContent('#wc-h')), 'it opens WalletConnect’s pairing sheet');
+  await page.click('dialog.bsheet [data-in="wc"][data-provider=""]');
+  ok(!!(await page.waitForSelector('dialog.bsheet .wc-qr svg', { state: 'attached', timeout: 15000 }).catch(() => null)), 'it lists the wallet apps, and WalletConnect shows its code');
   await page.evaluate(() => window.__wcfake.approve());
   await page.waitForFunction((w) => document.querySelector('#wallet-label')?.textContent === w, `${WALLET.slice(0, 6)}…${WALLET.slice(-4)}`, { timeout: 15000 });
-  ok(!(await page.$('#sheet-wc[open]')), 'the wallet app connects and the sheet goes');
+  ok(!(await page.$('dialog[open]')), 'the wallet app connects and the sheet goes');
   await page.click('#btn-proof');
   await page.waitForFunction(() => /Landed/.test(document.querySelector('#proof-status')?.textContent || ''), null, { timeout: 15000 });
   const sent = wcAsked.filter((r) => r.method === 'eth_sendTransaction');
