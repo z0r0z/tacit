@@ -1,7 +1,7 @@
 // TAC's Bitcoin pool in TAC's home (dapp/tac/pool.js) in a DOM, under a page's key: its four tabs; Send pays through secret.js's payPrivately
 // with the pool wallet of the page's key and the relay's fee capped at a quarter over the one shown, and stops above the balance with the fee
 // before anything; Max leaves the fee; a claim link keeps its secret on this device before it pays, then lists the link; a claim someone sent
-// is swept into the key's pool address; Shield and Withdraw tell the page its TAC on Bitcoin moved; a key change lets go of what was read.
+// is swept into the key's pool address; an empty pool leads to Shield; Shield and Withdraw tell the page its TAC on Bitcoin moved; a key change lets go of what was read.
 // secret.js, claim.js, sats.js and tacit.js are stubs.
 //   node tests/tac-pool-panel.test.mjs
 
@@ -214,6 +214,27 @@ assert.doesNotMatch(st('tp-wait'), /holds no note/);
 refusedNow = [];
 await click('tp-refresh');
 assert.equal($('tp-wait').hidden, true);
+
+// Nothing in the pool: the balance line says so and leads to Shield, and a press that would spend from it says what to do first
+{
+  const held = notes.splice(0), made = calls.create.length, paid = calls.pay.length;
+  await click('tp-refresh');
+  assert.equal(st('tp-bal'), 'No TAC in the Bitcoin pool yet · Shield some');
+  assert.equal($('tp-bal').querySelector('a').getAttribute('href'), '/tac/#pool/shield');
+  type('tp-claim-amt', '5'); await click('tp-claim-go');
+  assert.equal(st('tp-st-claim-make'), 'Nothing shielded yet. Shield some TAC first.');
+  type('tp-send-to', 'tacit1someone'); type('tp-send-amt', '5'); await click('tp-send-go');
+  assert.equal(st('tp-st-send'), 'Nothing shielded yet. Shield some TAC first.');
+  assert.deepEqual([calls.create.length, calls.pay.length], [made, paid], 'and nothing is made or paid');
+  joiningNow = 7n * TAC;
+  await click('tp-refresh');
+  assert.equal(st('tp-bal'), '0 TAC shielded, in 0 notes · +7 TAC joining, waiting for Bitcoin to confirm it', 'a first shield on its way is not told to shield some');
+  joiningNow = 0n; notes.push(...held);
+  for (const k of ['claim', 'send']) type(`tp-${k}-amt`, '');
+  type('tp-send-to', '');
+  await click('tp-refresh');
+  assert.match(st('tp-bal'), /50 TAC shielded, in 2 notes/);
+}
 
 // Receive: the page's Tacit address and the key's pool address
 await click('tp-t-receive');

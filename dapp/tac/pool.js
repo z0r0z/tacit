@@ -202,6 +202,7 @@ export function makeTacPool(ctx) {
   const joiningLine = () => (S?.shieldLine ? S.shieldLine(pend()?.shields) : '') || 'counts after 3 Bitcoin confirmations';
   const refusedShields = () => pend()?.refused ?? [];
   const liveNotes = () => liveAll().filter((n) => BigInt(n.value) > 0n);
+  const nothingIn = () => unlocked() && shielded.read && shieldedTotal() === 0n && joiningTotal() === 0n, NOTHING_IN = 'Nothing shielded yet. Shield some TAC first.';
   const liveValues = () => liveNotes().map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
 
   async function loadPublic(quiet = false) {
@@ -299,7 +300,9 @@ export function makeTacPool(ctx) {
     const n = liveNotes().length;
     el.textContent = !unlocked() ? 'Open your Tacit wallet to see what you hold here.'
       : !shielded.read ? 'Reading your shielded notes…'
+      : nothingIn() ? 'No TAC in the Bitcoin pool yet'
       : `${fmt(shieldedTotal())} TAC shielded, in ${n} note${n === 1 ? '' : 's'}`;
+    if (nothingIn()) el.append(' · ', Object.assign(document.createElement('a'), { className: 'link', href: '/tac/#pool/shield', textContent: 'Shield some' }));
     const joining = joiningTotal();
     if (joining > 0n) el.append(` · +${fmt(joining)} TAC joining, ${joiningLine()}`);
     if (unlocked() && shielded.read && !shielded.loading && n > 2) {
@@ -480,6 +483,7 @@ export function makeTacPool(ctx) {
     const amount = parseUnits(q('tp-send-amt').value);
     if (amount <= 0n) throw new Error('Enter an amount above zero.');
     if (!shielded.notes.length) await loadShielded();
+    if (nothingIn()) throw new Error(NOTHING_IN);
     if (amount + relayFeeUnits() > shieldedTotal()) throw new Error(relayFeeUnits() > 0n ? `More than your shielded balance with the relay’s ${fmt(relayFeeUnits())} TAC fee.` : 'More than your shielded balance.');
     const r = await S.payPrivately(T, { poolWallet: wallet(), to, amount, asset: S.TAC_ASSET_MAINNET, anchor, maxFee: feeCap(), say: (m) => say('tp-st-send', m), askSelf: askSelfPost('tp-st-send') }).catch(feeMoved);
     if (r.wait) return waitBox('tp-st-send', r, (tip) => doSend(tip));
@@ -501,6 +505,7 @@ export function makeTacPool(ctx) {
     const amount = parseUnits(q('tp-exit-amt').value);
     if (amount <= 0n) throw new Error('Enter an amount above zero.');
     if (!shielded.notes.length) await loadShielded();
+    if (nothingIn()) throw new Error(NOTHING_IN);
     if (amount > shieldedTotal()) throw new Error('More than your shielded balance.');
     const r = await S.exitToWallet(T, { poolWallet: wallet(), amount, asset: S.TAC_ASSET_MAINNET, anchor, say: (m) => say('tp-st-exit', m) });
     if (r.wait) return waitBox('tp-st-exit', r, (tip) => doExit(tip));
@@ -516,7 +521,7 @@ export function makeTacPool(ctx) {
     if (shielded.loading) await shieldedP; else if (!shielded.notes.length) await loadShielded();
     if (relayLive == null) await loadRelay();
     const total = shieldedTotal() - (field === 'tp-exit-amt' ? 0n : relayFeeUnits());
-    if (total <= 0n) return say(statusId, 'Nothing shielded yet. Shield some TAC first.');
+    if (total <= 0n) return say(statusId, NOTHING_IN);
     q(field).value = fmtPlain(total);
     q(field).dispatchEvent(new Event('input', { bubbles: true }));
     say(statusId, '');
@@ -621,6 +626,7 @@ export function makeTacPool(ctx) {
     const amount = parseUnits(q('tp-claim-amt').value);
     if (amount <= 0n) throw new Error('Enter an amount above zero.');
     if (!shielded.notes.length) await loadShielded();
+    if (nothingIn()) throw new Error(NOTHING_IN);
     if (amount + relayFeeUnits() > shieldedTotal()) throw new Error(relayFeeUnits() > 0n ? `More than your shielded balance with the relay’s ${fmt(relayFeeUnits())} TAC fee.` : 'More than your shielded balance.');
     const pin = q('tp-claim-pin').value.trim();
     let secret = null;
