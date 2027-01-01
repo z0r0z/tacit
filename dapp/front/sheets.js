@@ -1881,6 +1881,44 @@ function loadPlain() {
 }
 let MOVE_SATS = 5000n;
 const NOTES_MAX = 10;
+// Silent payments: the key's scan of our node's tweak index. One at a time, resuming where the last one stopped; it has a line of its own under Receive (#bt-sp),
+// so it goes on while the sheet is used for something else.
+const SPSCAN = { p: null, pub: null, at: 0, stop: null, msg: null };
+function paintSpScan() {
+  const el = $('#bt-sp'); if (!el) return;
+  sayLive(el, SPSCAN.pub === S.key?.pubHex && SPSCAN.msg ? SPSCAN.msg : '');
+  const b = $('[data-sp-stop]', el); if (b) b.onclick = () => SPSCAN.stop?.abort();
+}
+function scanSilent() {
+  const pub = S.key?.pubHex;
+  if (!pub) return Promise.resolve(null);
+  if (SPSCAN.p && SPSCAN.pub === pub) return SPSCAN.p;
+  SPSCAN.stop?.abort();                                             // another wallet's
+  const stop = new AbortController(), mine = () => SPSCAN.stop === stop;
+  const tell = (m) => { if (mine()) { SPSCAN.msg = m; paintSpScan(); } };
+  Object.assign(SPSCAN, { pub, stop, msg: 'Looking for silent payments…' });
+  const STOPPED = 'Stopped looking for silent payments. The next scan carries on from here.';
+  let found = [];
+  const p = withKey((t) => t, pub).then((t) => t.scanSilentPaymentsViaIndex({
+    signal: stop.signal, turn: (fn) => withKey(fn, pub),
+    onProgress: (x) => tell(html`Looking for silent payments<span aria-hidden="true" data-tick>: ${x.blocks.toLocaleString('en-US')} of ${(x.to - x.from + 1).toLocaleString('en-US')} blocks</span>… <button class="link" type="button" data-sp-stop>Stop</button>`),
+  })).then(async (r) => {
+    found = r.found;
+    const sats = found.reduce((a, x) => a + BigInt(x.sats || 0), 0n);
+    tell(found.length ? html`<span class="ok">Found ${fmt(sats, 8, 8)} BTC in silent payments.</span>` : stop.signal.aborted ? STOPPED : 'No new silent payments.');
+    if (found.length && S.key?.pubHex === pub) { toast(`Found ${fmt(sats, 8, 8)} BTC in silent payments`); await loadBtc(true).catch(() => {}); rerender('btc'); }
+  }, () => tell(stop.signal.aborted ? STOPPED : 'Silent payments could not be looked for just now. Try again in a minute.'))
+    .finally(() => { if (mine()) Object.assign(SPSCAN, { p: null, at: Date.now() }); });
+  SPSCAN.p = p;
+  paintSpScan();
+  return p;
+}
+// After a first scan (Scan now), opening the sheet or refreshing it picks up the blocks since.
+function catchUpSilent(now = false) {
+  const pub = S.key?.pubHex;
+  if (!pub || (SPSCAN.pub === pub && (SPSCAN.p || (!now && Date.now() - SPSCAN.at < 5 * 60e3)))) return;
+  withKey((t) => t.spIndexLastScanned(), pub).then((last) => { if (last && S.key?.pubHex === pub) scanSilent(); }).catch(() => {});
+}
 async function lookForShielded(status) {
   try {
     const { found, failed } = await scanShielded(status);
@@ -1913,11 +1951,13 @@ render.btc = () => {
     <div class="status" role="status" id="btc-status"></div>`);
   const status = $('#btc-status');
   if (BTC.err) sayErr(status, BTC.err);
+  if (b?.got === 3) catchUpSilent();
   wireSub(el, 'btcm', (m) => { BTC.mode = m; keep($('#sheet-btc'), render.btc); });
   const re = $('#btc-re');
   if (re) re.onclick = () => busy(re, async () => {
     const retry = !!(BTC.err || !b);
     BTC.err = null; await loadBtc(true);
+    catchUpSilent(true);
     if (!retry && !BTC.err) await lookForShielded(status);
     rerender('btc');
   });
@@ -2146,19 +2186,21 @@ function btcReceive(f, status, b) {
     ${keyRow('Bitcoin address', plain, 'Bitcoin address', 'From any wallet or exchange. What arrives here is public. This is the address that pays the fees of a bridge to Bitcoin.', { id: true, qr: true })}
     ${plain ? html`<p class="note" style="margin-bottom:18px">Find yourself: <a href="https://tacitscan.io/address/${plain}" target="_blank" rel="noopener noreferrer">your TAC and Tacit assets on tacitscan ↗</a></p>` : ''}
     ${keyRow('Ethereum address', S.acct?.address || '', 'Ethereum address', 'From any wallet or exchange, on Ethereum. What arrives here is public. This key’s own address; it can also pay Ethereum gas if you choose it.')}
-    ${keyRow('Tacit address', S.key.tacit, 'Tacit address', 'From other Tacit wallets only: ETH arrives in your private balance, BTC as a silent payment (open the sender’s link to add it), and TAC with its amount hidden. An ordinary wallet or an exchange cannot send to it.', { fold: 90, id: true })}
+    ${keyRow('Tacit address', S.key.tacit, 'Tacit address', 'From other Tacit wallets only: ETH arrives in your private balance, BTC as a silent payment (found by the sender’s link or a scan), and TAC with its amount hidden. An ordinary wallet or an exchange cannot send to it.', { fold: 90, id: true })}
     ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key the Bitcoin and Tacit addresses are made from, for a Send box that asks for a key.')}
-    ${keyRow('Silent payments', BTC.sp, 'Silent payment address', 'From any wallet that sends silent payments (BIP‑352). This page does not scan Bitcoin for them: paste the transaction id below to add one.', { fold: 90, id: true })}
+    ${keyRow('Silent payments', BTC.sp, 'Silent payment address', 'From any wallet that sends silent payments (BIP‑352). Scan now looks through the last week of blocks, on this device; after that, new ones are picked up when you open this.', { fold: 90, id: true })}
     <div class="lbl sep"><span>Got a payment link or transaction id?</span></div>
     <div class="amt text"><input id="bt-chk" placeholder="Payment link or transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Payment link"><button class="link" type="button" id="bt-chk-go">Check</button></div>
-    <p class="note">Silent and shielded payments are found from the link their sender shares. Shielded TAC is also found by a scan. <button class="link" type="button" id="bt-scan">Scan now</button></p>`);
+    <p class="note">A payment link from the sender finds a payment at once. A scan also finds silent payments and shielded TAC. <button class="link" type="button" id="bt-scan">Scan now</button></p>
+    <p class="note" role="status" id="bt-sp"></p>`);
+  paintSpScan();
   const pub = S.key.pubHex;
   if (!BTC.sp) withKey((t) => t.walletSilentPaymentAddress()).then((sp) => { if (S.key?.pubHex !== pub) return; BTC.sp = sp; if (f.isConnected) rerender('btc'); }).catch(() => {});
   const go = $('#bt-chk-go'), scan = $('#bt-scan');
   const run = (raw) => busy(go, async () => { try { await checkBtcPayment(raw, status); rerender('btc'); } catch (e) { sayErr(status, e); } });
   go.onclick = () => run($('#bt-chk').value);
   $('#bt-chk').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } };
-  scan.onclick = () => busy(scan, async () => { await lookForShielded(status); rerender('btc'); });
+  scan.onclick = () => { scanSilent(); busy(scan, async () => { await lookForShielded(status); rerender('btc'); }); };
   if (BTC.check) { const c = BTC.check; BTC.check = null; run(`#${c.kind}=${c.txid}`); }
 }
 async function checkBtcPayment(raw, status) {

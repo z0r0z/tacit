@@ -1,0 +1,5 @@
+*
+!dapp/package.json
+!dapp/bip352.js
+!dapp/vendor/tacit-deps.min.js
+!own-nodes/sp-index/index.mjs

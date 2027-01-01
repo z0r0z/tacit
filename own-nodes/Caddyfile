@@ -20,6 +20,9 @@
 		header Cache-Control "public, max-age=300"
 		file_server
 	}
+	handle /sp/* {
+		reverse_proxy sp-index:10000
+	}
 	handle {
 		reverse_proxy gateway:8080 {
 			# exactly one address, the one that connected to us: a client cannot write itself a fresh budget by sending its own header
