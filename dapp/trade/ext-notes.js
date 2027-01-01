@@ -35,27 +35,33 @@ async function getJson(url, fetchImpl) {
   if (!r.ok) throw new Error(`${r.status}`);
   return r.json();
 }
+const unread = (cause = null, words = 'the coins of your Bitcoin wallet could not be read just now') => Object.assign(new Error(words), { cause, scanFailed: true });
 // one read from the first explorer that answers
 async function read(path, { fetchImpl, bases }) {
   let last = null;
   for (const b of bases) { try { return await getJson(`${b}${path}`, fetchImpl); } catch (e) { last = e; } }
-  throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { cause: last, scanFailed: true });
+  throw unread(last);
 }
 
 export async function notesAt(address, opts = {}) {
-  // the address's coins and their transactions are read through the private route (dapp/esplora-route.js) and, when the road fails, not read: the check fails and nothing is sent. A caller that names its fetch (a test) reads with that.
-  const route = opts.fetchImpl ? null : await import('/esplora-route.js').then((m) => m.esploraRoute('bc'), (e) => { throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { cause: e, scanFailed: true }); });
+  // The address's coins and their transactions are read through the private route (dapp/esplora-route.js) and, when the road fails, not read: the check fails and nothing is sent. A caller that
+  // names its fetch (a test) reads with that.
+  const road = opts.fetchImpl ? null : await import('/esplora-route.js').catch((e) => { throw unread(e); }), route = road?.esploraRoute('bc');
   const { fetchImpl = route ? route.fetchImpl : (...a) => fetch(...a), bases = route ? route.bases : BASES } = opts;
-  if (!/^(bc1|[13])[0-9a-zA-Z]{20,90}$/.test(String(address || ''))) throw Object.assign(new Error('your Bitcoin wallet gave no mainnet address'), { scanFailed: true });
+  if (!/^(bc1|[13])[0-9a-zA-Z]{20,90}$/.test(String(address || ''))) throw unread(null, 'your Bitcoin wallet gave no mainnet address');
   const coins = await read(`/address/${address}/utxo`, { fetchImpl, bases });
-  if (!Array.isArray(coins)) throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { scanFailed: true });
-  if (coins.length > MAX_COINS) throw Object.assign(new Error('your Bitcoin wallet holds too many coins to check here'), { scanFailed: true });
-  const txs = new Map(), carriers = [];
-  for (const c of coins) {
-    const txid = String(c && c.txid || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(txid)) throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { scanFailed: true });
-    if (!txs.has(txid)) txs.set(txid, await read(`/tx/${txid}`, { fetchImpl, bases }));
-    if (hasEnvelope(txs.get(txid))) carriers.push({ txid, vout: Number(c.vout), value: Number(c.value) });
-  }
-  return { carriers, coins: coins.length };
+  if (!Array.isArray(coins)) throw unread();
+  if (coins.length > MAX_COINS) throw unread(null, 'your Bitcoin wallet holds too many coins to check here');
+  const madeBy = (c) => String(c?.txid || '').toLowerCase(), ids = [...new Set(coins.map(madeBy))], marked = new Set();
+  if (!ids.every((t) => /^[0-9a-f]{64}$/.test(t))) throw unread();
+  // the road takes many reads in one request (esplora-batch.js); without it they go a few at a time
+  const tx = async (t) => {
+    const r = route && await Promise.resolve(road.esploraBatchRead(`/tx/${t}`)).catch(() => null);
+    return r?.ok ? r.json() : read(`/tx/${t}`, { fetchImpl, bases });
+  };
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(ids.length, route ? ids.length : 6) }, async () => {
+    while (next < ids.length) { const t = ids[next++]; if (hasEnvelope(await tx(t))) marked.add(t); }
+  }));
+  return { carriers: coins.filter((c) => marked.has(madeBy(c))).map((c) => ({ txid: madeBy(c), vout: Number(c.vout), value: Number(c.value) })), coins: coins.length };
 }

@@ -1,27 +1,21 @@
 import { declinedWords } from '../wallet-prompts.js';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '../tab-key.js';
+import { makeBtcSession } from '/trade/btc-session.js?cb=00000000';
+import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=00000000';
+import { btcWallets, payWithBtc } from '/btc-login.js?cb=00000000';
+import { savedKey } from '/saved-key.js?cb=00000000';
+import { copySecret } from '/sign-in.js?cb=00000000';
+import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
-const TACIT_URL = '/tacit.js?cb=adcd56c7';
-const SECRET_URL = '/sats/secret.js?cb=c6b38ca4';
-const ETH_URL = '/sats/eth.js?cb=10eb1231';
+const SECRET_URL = '/sats/secret.js?cb=00000000';
+const ETH_URL = '/sats/eth.js?cb=00000000';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
-const SHARED_NET = 'tacit-network-v1';
-const PREV_NET = 'tacit-sats-prev-net-v1';
-const SESSION = 'tacit-sats-session-v1';
-const IDENTITY = (net) => `tacit-sats-id-v1:${net}`;
-const SHARED_WALLET_KEYS = [
-  'tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
-  ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`]),
-];
+const RECORD = 'tacit-sats-id-v2';                          // how this page last opened a key (tacit-wallet-known.js): public data only
 const SP_INDEX_URL = { mainnet: null };
 const DUST = 546;
 const POLL_MS = 20_000;
 const KNOWN_ASSETS = { mainnet: [] };
 const TOKEN_SEND_SATS = 3000;
-const PRF_MAP = 'tacit-prf-v1';
-const KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193';
-const KNOWN_IDS = ['tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1', 'tacit-tac-id-v1'];
 const FETCH_MS = 20_000;
 
 const $ = (id) => document.getElementById(id);
@@ -32,8 +26,7 @@ const store = {
   json(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
 };
 
-let T = null;
-let loading = null;
+let T = null;                                               // tacit.js, once it is here, with its calls counted
 let scanAbort = null;
 const listeners = new Set();
 
@@ -82,7 +75,7 @@ function isCancel(e) { return !!(e && (e.unlockCancelled || e.name === 'UnlockCa
 
 function errMsg(e) {
   if (isCancel(e) || e?.name === 'NotAllowedError') return 'Cancelled.';
-  if (e?.user) return String(e.message);
+  if (e?.user || e?.said) return String(e.message);
   const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
   if (e?.code === 4001 || /user (rejected|denied|cancel)|rejected by user|rejected the request|request rejected|denied transaction|no wallet selected/i.test(m)) return declinedWords(e);
   if (/insufficient sats|no plain-sats|not enough (?:signet )?sats/i.test(m)) return 'Not enough sats for this and its Bitcoin fee.';
@@ -156,8 +149,7 @@ function counted(m) {
 }
 async function settle() { while (inflight.size) await Promise.allSettled([...inflight]); }
 let keyGen = 0;
-let tabKeyMeta = null;
-const pubNow = () => (T?.wallet.pub ? T.bytesToHex(T.wallet.pub) : null);
+const pubNow = () => session.key?.pubHex || null;
 
 function parseHash() {
   const h = new URLSearchParams(location.hash.replace(/^#/, ''));
@@ -174,27 +166,11 @@ function parseHash() {
 function netPref() { return 'mainnet'; }
 function curNet() { return T ? T.NET.name : netPref(); }
 
-function claimSharedNet() {
-  if (store.get(PREV_NET, sessionStorage) === null && store.get(SHARED_NET) !== netPref()) {
-    store.set(PREV_NET, store.get(SHARED_NET) ?? '', sessionStorage);
-  }
-  store.set(SHARED_NET, netPref());
-}
-
-function releaseSharedNet() {
-  const prev = store.get(PREV_NET, sessionStorage);
-  if (prev === null) return;
-  if (prev === '') store.del(SHARED_NET); else store.set(SHARED_NET, prev);
-  store.del(PREV_NET, sessionStorage);
-}
-
 function renderNet() {
   show('mainnet-note', true);
   $('foot-net').textContent = 'tacit sats · mainnet';
   renderScan();
   renderSendLabels();
-  const ph = $('secret-placeholder');
-  if (ph) ph.textContent = 'Connect a wallet above to start. Shield, pay and withdraw TAC in the pool; each step is one Bitcoin transaction.';
 }
 
 const indexState = { net: null, tip: null, ok: false };
@@ -220,451 +196,97 @@ function renderScan() {
   $('receive-note').textContent = 'Private payments can’t be looked up by address. Scan, and this device checks recent payments itself, so no server learns which are yours. Or paste the link the sender gives you.';
 }
 
-function loadTacit() {
-  if (T) return Promise.resolve(T);
-  if (!loading) {
-    log('Loading wallet…');
-    claimSharedNet();
-    globalThis.__TACIT_NO_INIT__ = true;
-    loading = import(TACIT_URL).then((m) => {
-      T = counted(m);
-      log('');
-      renderNet();
-      mountSecret();
-      mountEth();
-      return m;
-    }).catch((e) => {
-      loading = null;
-      releaseSharedNet();
-      throw fail('Could not load the wallet code. Reload and try again. (' + errMsg(e) + ')');
-    });
-  }
-  return loading;
+// ── the wallet: the market pages' session (trade/btc-session.js), which opens the key and puts it in tacit.js, and the sheet every page signs in with ──
+// The record this page kept of its last wallet before it used the site's: read into the one it keeps now.
+function adoptOldRecord() {
+  const r = store.json('tacit-sats-id-v1:mainnet');
+  if (!r || store.get(RECORD)) return;
+  const k = { eth: () => ({ address: '0x' + String(r.address).replace(/^0x/, ''), pubHex: r.pubkey }), btc: () => ({ address: r.btc.address, pubHex: r.btc.tacitPubkey, btc: r.btc }),
+    ext: () => ({ address: r.ext.address, pubHex: savedKey(r.ext.address)?.pubHex, ext: r.ext }), local: () => ({ pubHex: savedKey()?.pubHex }),
+    passkey: () => ({ label: r.label, credentialId: r.credentialId, pubHex: r.pubkey }) }[r.mode]?.();
+  if (k?.pubHex) store.set(RECORD, JSON.stringify({ mode: r.mode, ...k }));
 }
+try { adoptOldRecord(); } catch { /* an old record that cannot be read is not one to offer */ }
 
-async function keepShared(fn) {
-  const snap = SHARED_WALLET_KEYS.map((k) => [k, store.get(k)]);
-  const theirs = new Set(), seen = (e) => { if (e.storageArea === localStorage) theirs.add(e.key); };
-  window.addEventListener('storage', seen);
-  try { return await fn(); }
-  finally {
-    window.removeEventListener('storage', seen);
-    for (const [k, v] of snap) { if (theirs.has(k) || theirs.has(null)) continue; (v === null ? store.del(k) : store.set(k, v)); }
-  }
+const session = makeBtcSession({ record: RECORD, busy: () => !!(working || moving() || inflight.size), settled: settle, moved: letGo });
+// The wallet that opened the key moved to another account, or sat idle: locked here too, once a payment under way is done with the key.
+function letGo(why) {
+  if (moving()) { setTimeout(letGo, 500, why); return; }
+  session.lock(); log(why);
 }
-
-function saveIdentity(rec) { store.set(IDENTITY(T.NET.name), JSON.stringify(rec)); store.set(SESSION, '1'); }
-function readIdentity() { return store.json(IDENTITY(curNet())); }
-
-// The rest of the modern dapp keeps one unlocked wallet for this browser tab.
-// Join that session on mainnet only: signet derives a different identity and
-// must never replace the mainnet handoff. The record lives in sessionStorage,
-// expires with the shared idle policy, and is cleared by every explicit lock.
-function keepTabKey() {
-  if (T?.NET?.name !== 'mainnet' || !T.wallet?.priv || !T.wallet?.pub) return;
-  const rec = readIdentity() || {};
-  tabKeyWrite({
-    mode: rec.mode || tabKeyMeta?.mode || T.wallet.mode || 'local',
-    priv: T.bytesToHex(T.wallet.priv),
-    pubHex: T.bytesToHex(T.wallet.pub),
-    address: rec.address || rec.ext?.address || rec.btc?.address || tabKeyMeta?.address,
-    label: rec.label || tabKeyMeta?.label,
-    credentialId: rec.credentialId || tabKeyMeta?.credentialId,
-  });
+const LINKED = 'Someone sent you a payment. Sign in to check it.', linked = () => { const h = parseHash(); return !!(h.sp || h.st); };
+function signIn() {
+  session.load().catch(() => { /* said when the key opens */ });
+  return signInSheet(session, { first: 'btc', why: linked() ? LINKED : '' }).catch(() => { /* closed without one */ });
 }
+function paintWhy() { $('connect-why').textContent = linked() ? LINKED : 'The same wallet as on the rest of tacit.finance. Signing in is free and sends nothing.'; }
+async function ensureKey() { if (!session.unlocked) throw fail('Your wallet was locked, so this stopped. Open it again to continue.'); }
 
-async function restoreTabKey() {
-  if (T?.NET?.name !== 'mainnet') return false;
-  const k = tabKeyRead();
-  if (!k) return false;
-  try {
-    // An Ethereum-derived key remains valid only while the account that
-    // opened it is still selected. A passive read never opens a wallet popup;
-    // while no provider can prove the account this page stays closed; another
-    // account lets the key go, and a wallet that has not answered yet does not.
-    if (k.mode === 'eth') {
-      const want = String(k.address || '').toLowerCase();
-      const providers = new Set(window.ethereum?.request ? [window.ethereum] : []);
-      const announced = (e) => { if (e.detail?.provider?.request) providers.add(e.detail.provider); };
-      window.addEventListener('eip6963:announceProvider', announced);
-      try {
-        window.dispatchEvent(new Event('eip6963:requestProvider'));
-        await new Promise((r) => setTimeout(r, 120));
-      } finally { window.removeEventListener('eip6963:announceProvider', announced); }
-      const answers = await Promise.all([...providers].map((p) => Promise.race([p.request({ method: 'eth_accounts' }).catch(() => []), new Promise((r) => setTimeout(r, 4000, []))])));
-      if (!answers.some((accounts) => Array.isArray(accounts) && accounts.some((a) => String(a).toLowerCase() === want))) {
-        if (answers.some((accounts) => accounts?.length)) tabKeyClear();
-        return false;
-      }
-    }
-    const { secp } = await import('/vendor/tacit-deps.min.js');
-    if (tabKeyRead()?.priv !== k.priv) return false;
-    const priv = T.hexToBytes(k.priv);
-    const pub = secp.getPublicKey(priv, true);
-    T.wallet.priv = priv;
-    T.wallet.pub = pub;
-    if (T.bytesToHex(T.wallet.pub).toLowerCase() !== String(k.pubHex).toLowerCase()) throw new Error('tab wallet changed');
-    tabKeyMeta = k;
-    T.wallet.mode = k.mode === 'passkey' || k.mode === 'eth' || k.mode === 'btc' ? k.mode : null;
-    if (k.mode === 'passkey' && T.prfWallet) T.prfWallet.state = { label: k.label, credentialId: k.credentialId, pubkey: k.pubHex };
-    if (k.mode === 'eth' && k.address) T.ethWallet.state = { address: String(k.address).toLowerCase().replace(/^0x/, ''), pubkey: k.pubHex };
-    keyGen++;
-    try { T.invalidateHoldingsCache?.({ fromPoll: true }); } catch {}
-    return true;
-  } catch {
-    try { T.wallet.priv?.fill?.(0); } catch {}
-    T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null;
-    tabKeyClear();
-    return false;
-  }
-}
+let openPub = null;
+session.onChange(() => {
+  const pub = session.unlocked ? pubNow() : null;
+  if (pub === openPub) return;
+  openPub = pub; keyGen++;
+  if (!pub) return closed();
+  if (!T) { T = counted(session.T); renderNet(); mountSecret(); mountEth(); }
+  opened();
+});
 
-function blobPub(boundAddr = null) {
-  const key = `tacit-wallet-v1:${T.NET.name}${boundAddr ? `:by:${boundAddr.toLowerCase()}` : ''}`;
-  try {
-    const j = JSON.parse(store.get(key) || 'null');
-    return j && /^0[23][0-9a-f]{64}$/.test(j.pub || '') ? T.hexToBytes(j.pub) : null;
-  } catch { return null; }
-}
-
-function hasLocalWallet() {
-  return !!store.get(`tacit-wallet-v1:${netPref()}`);
-}
-
-function restore() {
-  const w = T.wallet;
-  const rec = readIdentity();
-  if (!rec) return false;
-  const okPub = (h) => /^0[23][0-9a-f]{64}$/.test(h || '');
-  if (rec.mode === 'eth' && okPub(rec.pubkey) && rec.address) {
-    T.ethWallet.state = { address: rec.address, pubkey: rec.pubkey };
-    w.pub = T.hexToBytes(rec.pubkey); w.mode = 'eth';
-  } else if (rec.mode === 'btc' && okPub(rec.btc?.tacitPubkey) && rec.ext?.address) {
-    T.btcWallet.state = rec.btc; T.extWallet.state = rec.ext;
-    w.pub = T.hexToBytes(rec.btc.tacitPubkey); w.mode = 'btc';
-  } else if (rec.mode === 'ext' && rec.ext?.address) {
-    const pub = blobPub(rec.ext.address);
-    if (pub) { T.extWallet.state = rec.ext; w.pub = pub; w.mode = null; }
-  } else if (rec.mode === 'local') {
-    const pub = blobPub();
-    if (pub) { w.pub = pub; w.mode = null; }
-  } else if (rec.mode === 'passkey' && okPub(rec.pubkey) && rec.label && T.prfWallet) {
-    T.prfWallet.state = { label: rec.label, credentialId: rec.credentialId, pubkey: rec.pubkey };
-    w.pub = T.hexToBytes(rec.pubkey); w.mode = 'passkey';
-  }
-  return !!w.pub;
-}
-
-async function ensureKey() {
-  if (!T?.wallet.pub) throw fail('Connect a wallet first.');
-  if (T.wallet.priv) return;
-  const before = pubNow();
-  await keepShared(() => T.ensurePrivkey());
-  if (pubNow() !== before) { keyGen++; try { T.invalidateHoldingsCache?.({ fromPoll: true }); } catch {} }
-  unlocked();
-}
-
-const CONNECT_IDS = ['btn-known', 'btn-passkey', 'btn-passkey-restore', 'btn-create', 'btn-import', 'btn-import-go', 'btn-eth', 'btn-xverse', 'btn-unisat', 'btn-btc'];
-function connectButtons() { return CONNECT_IDS.map($).filter(Boolean); }
-
-function clearSession() {
-  const w = T.wallet;
-  try { w.priv?.fill?.(0); } catch {}
-  w.priv = null; w.pub = null; w.mode = null;
-  tabKeyMeta = null;
-  T.extWallet.state = null; T.ethWallet.state = null; T.btcWallet.state = null;
-  if (T.prfWallet) T.prfWallet.state = null;
-  keyGen++;
-  try { T.invalidateHoldingsCache?.({ fromPoll: true }); } catch {}
-}
-
-async function signIn(fn) {
-  if (moving()) throw fail('Wait for the step in progress to finish, then sign in.');
-  if (inflight.size) { log('Waiting for the balance read to finish…'); await settle(); log(''); }
-  return fn();
-}
-
-function expectKey(pubHex) {
-  if (!pubHex || pubNow() === String(pubHex).toLowerCase()) return;
-  clearSession();
-  throw fail('That opened a different Tacit key than the one tacit.finance has open, so nothing was changed. Choose that account in your wallet, or open your key another way.');
-}
-
-const passkeyOk = () => !!(window.isSecureContext && window.PublicKeyCredential);
-function savedPasskey() {
-  const m = store.json(PRF_MAP) || {};
-  const labels = Object.keys(m).sort((a, b) => (m[b]?.lastUsed || 0) - (m[a]?.lastUsed || 0));
-  return labels.length ? labels[0] : null;
-}
-
-async function usePasskey({ restore = false, label = null, expect = null } = {}) {
-  await loadTacit();
-  if (!passkeyOk() || !T.prfWallet) throw fail('Passkeys need a secure (https) page and a browser that supports them.');
-  await keepShared(async () => {
-    clearSession();
-    const saved = label || savedPasskey();
-    if (restore) await T.prfWallet.login({});
-    else if (saved) await T.prfWallet.login({ label: saved });
-    else await T.prfWallet.register('Tacit');
-    expectKey(expect);
-    const s = T.prfWallet.state;
-    saveIdentity({ mode: 'passkey', label: s.label, credentialId: s.credentialId, pubkey: s.pubkey });
-  });
-  unlocked();
-  log('Passkey wallet ready. Your passkey is the backup.');
-  await connected();
-}
-
-async function importKey() {
-  const hex = $('import-key').value.trim().toLowerCase().replace(/^0x/, '');
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw fail('A Tacit key is 64 hex characters.');
-  await loadTacit();
-  const { secp } = await import('/vendor/tacit-deps.min.js');
-  let pubHex;
-  try { pubHex = T.bytesToHex(secp.getPublicKey(T.hexToBytes(hex), true)); } catch { throw fail('That is not a valid Tacit key.'); }
-  const saved = blobPub();
-  const same = !!saved && pubHex === T.bytesToHex(saved);
-  if (saved && !same && !confirm(`This browser already keeps a different Tacit key for ${T.NET.name}, the one tacit.finance opens here. Restoring replaces it, and only that key's own backup opens it again. Continue?`)) return;
-  await keepShared(async () => {
-    clearSession();
-    await T.wallet.setPriv(hex);
-  });
-  store.set('tacit-backup-ack-v1:' + T.bytesToHex(T.wallet.pub), '1');
-  saveIdentity({ mode: 'local' });
-  $('import-key').value = '';
-  show('import-row', false);
-  log('Wallet restored.');
-  await connected();
-}
-
-async function linkExt(connect) {
-  await loadTacit();
-  const av = T.extWallet.available();
-  if (connect === 'unisat' ? !av.unisat : !av.satsConnect) {
-    throw fail(`${connect === 'unisat' ? 'UniSat' : 'Xverse or Leather'} isn’t installed in this browser.`);
-  }
-  await keepShared(async () => {
-    clearSession();
-    const st = connect === 'unisat' ? await T.extWallet.connectUnisat() : await T.extWallet.connectSatsConnect();
-    assertWalletNet(st);
-    const ext = { ...T.extWallet.state };
-    await T.wallet.load(st.address);
-    saveIdentity({ mode: 'ext', ext });
-  });
-  log('Linked. Your wallet funds a Tacit key kept in this browser.');
-  await connected();
-  if (!isBackedUp()) openBackup();
-}
-
-async function openExt(k) {
-  await loadTacit();
-  await keepShared(async () => {
-    clearSession();
-    T.extWallet.state = { ...k.ext };
-    await T.wallet.load(k.address);
-    expectKey(k.pubHex);
-    saveIdentity({ mode: 'ext', ext: { ...k.ext } });
-  });
-  log('Opened. Your wallet funds a Tacit key kept in this browser.');
-  await connected();
-}
-
-async function linkBtcId(prior = null) {
-  await loadTacit();
-  const av = T.extWallet.available();
-  if (!av.unisat && !av.satsConnect) throw fail('No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat, or use a passkey.');
-  await linkBtc(() => T.extWallet.connectDefault(), prior);
-}
-
-async function createWallet({ expect = null } = {}) {
-  await loadTacit();
-  const existed = !!blobPub();
-  await keepShared(async () => {
-    clearSession();
-    await T.wallet.load();
-    expectKey(expect);
-  });
-  saveIdentity({ mode: 'local' });
-  log(existed ? 'Wallet unlocked.' : 'Wallet created. Back up its key.');
-  await connected();
-  if (!isBackedUp()) openBackup();
-}
-
-function assertWalletNet(st) {
-  const addr = String(st.address || '').toLowerCase();
-  const want = T.NET.name;
-  const isMain = addr.startsWith('bc1') || /^[13]/.test(addr);
-  if ((want === 'mainnet') !== isMain) {
-    T.extWallet.state = null;
-    throw fail(`Your wallet is on ${isMain ? 'mainnet' : 'a test network'}. Switch it to ${want}, or switch this page.`);
-  }
-}
-
-async function linkBtc(connect, prior = null) {
-  await keepShared(async () => {
-    clearSession();
-    const st = await connect();
-    assertWalletNet(st);
-    if (prior?.address && st.address !== prior.address) {
-      T.extWallet.state = null;
-      throw fail(`Switch your Bitcoin wallet to ${short(prior.address, 6)}, the account your Tacit wallet was opened with.`);
-    }
-    const ext = { ...T.extWallet.state };
-    const prev = prior?.btc ? { mode: 'btc', btc: prior.btc } : readIdentity();
-    T.btcWallet.state = prev?.mode === 'btc' && prev.btc?.address === st.address ? prev.btc : null;
-    try {
-      if (T.btcWallet.state) await T.btcWallet.login(); else await T.btcWallet.enroll();
-      expectKey(prior?.pubHex);
-      saveIdentity({ mode: 'btc', btc: T.btcWallet.state, ext });
-      log('Linked. Your Tacit key comes from your wallet’s signature.');
-    } catch (e) {
-      if (!e?._btcNonDeterministic || prior) { T.extWallet.state = null; throw e; }
-      log('This wallet signs differently each time, so it funds a Tacit key kept in this browser instead.');
-      T.btcWallet.state = null;
-      T.extWallet.state = ext;
-      T.wallet.mode = null;
-      await T.wallet.load(st.address);
-      saveIdentity({ mode: 'ext', ext });
-    }
-  });
-  await connected();
-  if (!isBackedUp()) openBackup();
-}
-
-async function linkEth(prior = null) {
-  await loadTacit();
-  if (!T.ethWallet.available()) throw fail('No Ethereum wallet found in this browser.');
-  await keepShared(async () => {
-    clearSession();
-    const prev = readIdentity();
-    if (prior?.address) {
-      const address = String(prior.address).toLowerCase().replace(/^0x/, '');
-      T.ethWallet.state = { address, pubkey: String(prior.pubHex).toLowerCase() };
-      await T.ethWallet.login({ address });
-      expectKey(prior.pubHex);
-    } else await T.ethWallet.login();
-    if (prev?.mode === 'eth' && prev.address === T.ethWallet.state.address && prev.pubkey !== T.ethWallet.state.pubkey) {
-      clearSession();
-      throw fail('This account signed differently than last time, so it would open a different wallet. Nothing was changed.');
-    }
-    saveIdentity({ mode: 'eth', address: T.ethWallet.state.address, pubkey: T.ethWallet.state.pubkey });
-  });
-  log('Linked. Same key as on tacit.finance.');
-  await connected();
-}
-
-let knownMod = null;
-function knownWallet() {
-  if (netPref() !== 'mainnet' || !knownMod) return null;
-  try { return knownMod.knownWallets(KNOWN_IDS).primary || null; } catch { return null; }
-}
-function loadKnown() {
-  if (knownMod || netPref() !== 'mainnet') return;
-  import(KNOWN_URL).then((m) => { knownMod = m; refreshCreateLabel(); paintChip(); }).catch(() => {});
-}
-const viaKnown = (k) => ({ eth: `Ethereum ${short(k.address || '', 6)}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `the key ${short(k.address || '', 6)} funds`,
-  passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser' })[k.mode] || 'your wallet';
-
-async function continueKnown() {
-  const k = knownWallet();
-  if (!k) throw fail('No Tacit wallet is open on tacit.finance in this browser. Choose a way in below.');
-  if (k.mode === 'passkey') return usePasskey({ label: k.label, expect: k.pubHex });
-  if (k.mode === 'eth') return linkEth(k);
-  if (k.mode === 'btc') return linkBtcId(k);
-  if (k.mode === 'ext' && k.ext?.address) return openExt(k);
-  if (k.mode === 'local') return createWallet({ expect: k.pubHex });
-  throw fail('Open that wallet with the way you used on tacit.finance, below.');
-}
-
-function via() {
-  const w = T.wallet;
-  if (w.mode === 'eth') return `Ethereum 0x${short(T.ethWallet.state?.address || '', 6)}`;
-  if (w.mode === 'btc') return `Bitcoin wallet ${short(T.btcWallet.state?.address || '', 6)}`;
-  if (w.mode === 'passkey') return 'Passkey';
-  if (w.ext?.address) return `Tacit key, funded by ${short(w.ext.address, 6)}`;
-  return 'Tacit key in this browser';
-}
-
-function isBackedUp() {
-  const w = T.wallet;
-  if (w.mode === 'eth' || w.mode === 'btc' || w.mode === 'passkey') return true;
-  return store.get('tacit-backup-ack-v1:' + T.bytesToHex(w.pub)) === '1';
-}
-
+// a key that only this browser has, until the person says they kept a copy
+const ACK = () => 'tacit-backup-ack-v1:' + pubNow();
+const isBackedUp = () => !/^(local|ext)$/.test(session.key?.mode) || store.get(ACK()) === '1';
 function openBackup() {
-  if (!T.wallet.priv) return;
-  $('backup-key').textContent = T.bytesToHex(T.wallet.priv);
-  show('backup', true);
+  hideBackup(); show('backup', true);
+  $('backup-why').textContent = /^(local|ext)$/.test(session.key.mode) ? 'Your key is saved in this browser only, so clearing its data loses the wallet. Keep a copy somewhere private, like a password manager.'
+    : 'Whoever has this key holds your funds. Keep the copy somewhere private, like a password manager.';
 }
+function hideBackup() { show('backup', false); show('backup-key', false); $('backup-key').textContent = ''; $('btn-backup-show').textContent = 'Show key'; }
+const keyHex = () => { const b = session.priv(), h = bytesToHex(b); b.fill(0); return h; };
+const via = (k) => ({ eth: `Ethereum ${short(k.address, 6)}`, btc: `Bitcoin ${short(k.address, 6)}`, ext: `Key funded by ${short(k.address, 6)}`, passkey: `Passkey “${k.label || 'Tacit'}”`,
+  local: 'Key saved in this browser', key: 'Private key' })[k.mode] || 'Your wallet';
 
 function spCacheKey() { return `tacit-sats-sp-v2:${T.NET.name}:${T.bytesToHex(T.wallet.pub)}`; }
 
 function silentAddress() {
-  if (T.wallet.priv) {
-    const a = T.walletSilentPaymentAddress();
-    store.set(spCacheKey(), a);
-    return a;
-  }
-  return store.get(spCacheKey());
+  const a = T.walletSilentPaymentAddress();
+  store.set(spCacheKey(), a);
+  return a;
 }
 
-async function connected() {
-  keepTabKey();
+function opened() {
   show('connect', false);
-  show('connected', true);
-  show('send', true);
-  show('receive', true);
+  for (const id of ['connected', 'send', 'receive']) show(id, true);
   renderActivity();
   renderScan();
   refresh().catch((e) => { log('Balance lookup failed: ' + errMsg(e), 'error'); console.warn('[sats] refresh', e); });
   startPoll();
+  if (!isBackedUp()) openBackup();
   checkHashPayment();
-}
-
-function unlocked() {
-  keepTabKey();
-  renderIdentity();
-  refreshAssets();
-  if (!exitSats.key) refreshSats();
-  checkHashPayment();
-  emit();
 }
 
 function renderIdentity() {
-  const w = T.wallet;
-  if (!w.pub) return;
-  const addr = w.address();
-  $('w-via').textContent = via();
+  const addr = T.wallet.address();
+  $('w-via').textContent = via(session.key);
   $('w-addr').textContent = addr;
   $('view-addr').href = `${T.NET.explorer}/address/${addr}`;
-  const sp = silentAddress();
-  const spEl = $('w-sp');
-  spEl.textContent = sp ? short(sp, 14) : 'unlock to show';
-  spEl.title = sp || '';
-  if (sp) spEl.dataset.full = sp; else delete spEl.dataset.full;
-  show('copy-sp-wrap', !!sp);
-  const st = stealthAddress();
-  const stEl = $('w-st');
-  stEl.textContent = st ? short(st, 14) : '—';
-  stEl.title = st || '';
-  if (st) stEl.dataset.full = st; else delete stEl.dataset.full;
+  const sp = silentAddress(), st = stealthAddress();
+  for (const [id, a] of [['w-sp', sp], ['w-st', st]]) { const el = $(id); el.textContent = a ? short(a, 14) : '—'; el.title = el.dataset.full = a || ''; }
   show('copy-st-wrap', !!st);
-  show('btn-unlock', !w.priv);
-  show('btn-fund', !!w.ext);
-  show('btn-backup', !(w.mode === 'eth' || w.mode === 'btc' || w.mode === 'passkey'));
+  show('btn-fund', btcWallets().length > 0);
   paintChip();
 }
 
 function paintChip() {
-  const pub = T?.wallet.pub;
+  const pub = pubNow(), known = !pub && session.known();
   $('chip-dot').className = 'dot' + (pub ? ' on' : '');
-  $('chip-label').textContent = pub ? short(T.wallet.address(), 6) : knownWallet() ? 'Open wallet' : 'Sign in';
+  $('chip-label').textContent = pub ? short(T.wallet.address(), 6) : known ? 'Open wallet' : 'Sign in';
   $('chip').setAttribute('aria-label', pub ? `Wallet ${T.wallet.address()}` : $('chip-label').textContent);
+  $('btn-signin').textContent = known ? 'Open your wallet' : 'Sign in';
 }
 function toWallet() {
+  if (!pubNow()) return signIn();
   $('wallet').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  const first = T?.wallet.pub ? $('btn-refresh') : connectButtons().find((b) => !b.classList.contains('hidden') && !b.disabled && b.offsetParent);
-  first?.focus({ preventScroll: true });
+  $('btn-refresh').focus({ preventScroll: true });
 }
 
 function stealthAddress() {
@@ -781,7 +403,6 @@ let held = [];
 let creditState = new Map();
 async function refreshAssets() {
   const w = T?.wallet;
-  if (w?.pub && !w.priv) { show('w-assets-row', true); $('w-assets').textContent = 'unlock to show'; return; }
   if (!w?.priv) return;
   if (assetsBusy) { assetsAgain = true; return; }
   assetsBusy = true; assetsAgain = false;
@@ -820,17 +441,9 @@ async function refreshAssets() {
   }
 }
 
-async function unlock() {
-  await ensureKey();
-  await refresh();
-}
-
-function signOut() {
+function closed() {
   if (scanAbort) scanAbort.abort();
   stopPoll();
-  if (T?.NET?.name === 'mainnet') tabKeyLock(); else tabKeyClear();
-  clearSession();
-  store.del(SESSION);
   satsTotal = null;
   hashChecked = null;
   held = [];
@@ -839,19 +452,15 @@ function signOut() {
   renderSweep();
   $('sweep-out').textContent = '';
   renderAssetPicker();
-  show('connected', false); show('send', false); show('receive', false);
-  show('backup', false); show('share', false); show('fund-row', false);
+  for (const id of ['connected', 'send', 'receive', 'share', 'fund-row', 'btn-scan-stop']) show(id, false);
+  hideBackup();
   show('connect', true);
-  $('backup-key').textContent = '—';
   $('found').replaceChildren();
   $('send-out').textContent = ''; $('scan-out').textContent = '';
   delete $('w-assets').dataset.known;
   $('w-bal').textContent = '—';
-  show('btn-scan-stop', false);
-  refreshCreateLabel();
   paintChip();
   emit();
-  log('Signed out on this page. Your key stays where it was.');
 }
 
 function parseSats(v) {
@@ -866,12 +475,11 @@ function parseSats(v) {
 async function fund() {
   const n = parseSats($('fund-amt').value);
   if (n < DUST) throw fail(`Enter at least ${DUST} sats.`);
-  if (T.NET.name === 'mainnet' && !confirm(`Move ${fmtSats(n)} of real bitcoin from your linked wallet?`)) return;
-  const txid = await T.extWallet.sendSats(T.wallet.address(), n);
-  track(txid, `Funded ${fmtSats(n)}`);
+  const { txid } = await payWithBtc({ to: T.wallet.address(), sats: n, btc: session.key.btc || session.key.ext, pick: pickWalletSheet });
+  track(txid, `Added ${fmtSats(n)}`);
   $('fund-amt').value = '';
   show('fund-row', false);
-  log('Funding sent.');
+  log('Sent from your Bitcoin wallet. It counts once it confirms.');
   setTimeout(refreshSats, 3000);
 }
 
@@ -1182,15 +790,6 @@ async function checkHashPayment() {
   if (!sp || !T?.wallet.pub || hashChecked === sp) return;
   if (net && net !== T.NET.name) return;
   const out = $('scan-out');
-  if (!T.wallet.priv) {
-    out.replaceChildren('A payment link is waiting. ');
-    const b = document.createElement('button');
-    b.className = 'btn sm';
-    b.textContent = 'Unlock to check it';
-    b.onclick = () => busy(b, unlock, out);
-    out.append(b);
-    return;
-  }
   await busy([$('btn-check'), $('btn-scan')], () => { hashChecked = sp; return checkPayment(sp, kind); }, out);
 }
 
@@ -1285,12 +884,8 @@ async function scan() {
 
 const told = new WeakMap();
 function emit() {
-  const w = T?.wallet;
-  const detail = {
-    connected: !!w?.pub, unlocked: !!w?.priv,
-    address: w?.pub ? w.address() : null, pubHex: w?.pub ? T.bytesToHex(w.pub) : null,
-    sats: satsTotal,
-  };
+  const pubHex = openPub, on = !!pubHex;
+  const detail = { connected: on, unlocked: on, address: on ? T.wallet.address() : null, pubHex, sats: satsTotal };
   const sig = JSON.stringify(detail);
   for (const fn of listeners) {
     if (told.get(fn) === sig) continue;
@@ -1322,6 +917,7 @@ async function mountSecret() {
       ensureKey,
       track,
       errMsg,
+      signIn,
       onWallet(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     });
     emit();
@@ -1338,7 +934,7 @@ async function mountEth() {
   ph.remove();
   try {
     await mod.mount($('eth-root'), {
-      wallet: T.wallet, network: T.NET.name, ensureKey, errMsg, hold, toast, ethProvider: () => T.ethWallet.provider(),
+      wallet: T.wallet, network: T.NET.name, ensureKey, errMsg, hold, toast, signIn, connectEth: () => connectEvmSheet(session.evm),
       onWallet(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     });
   } catch (e) { log('Private ETH failed to load: ' + errMsg(e), 'error'); }
@@ -1359,36 +955,23 @@ async function poolStatus() {
 
 function wire() {
   $('chip').onclick = toWallet;
-  const way = (fn) => () => busy(connectButtons(), () => signIn(fn));
-  $('btn-known').onclick = way(continueKnown);
-  $('btn-passkey').onclick = way(() => usePasskey());
-  $('btn-passkey-restore').onclick = way(() => usePasskey({ restore: true }));
-  $('btn-create').onclick = way(() => createWallet());
-  $('btn-import').onclick = () => { show('import-row', $('import-row').classList.contains('hidden')); $('import-key').focus(); };
-  $('btn-import-go').onclick = way(importKey);
-  $('import-key').onkeydown = (e) => { if (e.key === 'Enter') $('btn-import-go').click(); };
-  $('btn-eth').onclick = way(() => linkEth());
-  $('btn-xverse').onclick = way(() => linkExt('xverse'));
-  $('btn-unisat').onclick = way(() => linkExt('unisat'));
-  $('btn-btc').onclick = way(() => linkBtcId());
+  for (const b of [$('btn-signin'), ...document.querySelectorAll('[data-signin]')]) b.onclick = signIn;
   $('send-asset').onchange = () => { renderSendLabels(); show('share', false); $('send-out').textContent = ''; };
   $('copy-st').onclick = () => copy($('w-st').dataset.full);
   $('btn-refresh').onclick = () => busy($('btn-refresh'), async () => { spentChecked.clear(); exitStale = true; try { T.invalidateHoldingsCache?.(); } catch {} await refresh(); });
   $('btn-sweep').onclick = () => busy([$('btn-sweep'), $('btn-send')], sweep, $('sweep-out'), { pays: true });
-  $('btn-unlock').onclick = () => busy($('btn-unlock'), unlock);
   $('btn-fund').onclick = () => { show('fund-row', $('fund-row').classList.contains('hidden')); $('fund-amt').focus(); };
   $('btn-fund-go').onclick = () => busy($('btn-fund-go'), fund, null, { pays: true });
-  $('btn-backup').onclick = () => busy($('btn-backup'), async () => { await ensureKey(); openBackup(); });
-  $('btn-backup-copy').onclick = () => copy($('backup-key').textContent);
-  $('btn-backup-done').onclick = () => {
-    store.set('tacit-backup-ack-v1:' + T.bytesToHex(T.wallet.pub), '1');
-    $('backup-key').textContent = '—';
-    show('backup', false);
+  $('btn-backup').onclick = () => { if ($('backup').classList.contains('hidden')) openBackup(); else hideBackup(); };
+  $('btn-backup-copy').onclick = () => copySecret(keyHex()).then(() => toast('Key copied. Save it now: it is cleared from the clipboard in a minute.'), () => toast('This browser did not allow copying. Show the key and write it down.', true));
+  $('btn-backup-show').onclick = () => {
+    const on = $('backup-key').classList.contains('hidden');
+    show('backup-key', on); $('backup-key').textContent = on ? keyHex() : ''; $('btn-backup-show').textContent = on ? 'Hide key' : 'Show key';
   };
-  $('backup-key').onclick = () => copy($('backup-key').textContent);
-  $('btn-disconnect').onclick = () => {
-    if (working || moving()) { toast('Wait for the step in progress to finish, or leave its round, then sign out.', true); return; }
-    signOut();
+  $('btn-backup-done').onclick = () => { store.set(ACK(), '1'); hideBackup(); };
+  $('btn-lock').onclick = () => {
+    if (working || moving()) { toast('Wait for the step in progress to finish, or leave its round, then lock.', true); return; }
+    session.lock(); log('Locked. Open your wallet again any time.');
   };
   $('copy-addr').onclick = () => copy($('w-addr').textContent);
   $('copy-sp').onclick = () => copy($('w-sp').dataset.full);
@@ -1401,11 +984,9 @@ function wire() {
     const sp = parseHash().sp || parseHash().st;
     hashChecked = null;
     if (sp) selectTab('receive');
-    if (sp && !T?.wallet.pub) log('Someone sent you a payment link. Connect your wallet to check it.');
+    paintWhy();
     checkHashPayment();
   });
-  window.addEventListener('pagehide', () => releaseSharedNet());
-  window.addEventListener('pageshow', (e) => { if (e.persisted && T) claimSharedNet(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && T?.wallet.pub && pollTimer) poll(); });
 }
 
@@ -1438,34 +1019,6 @@ function wireTabs() {
   selectTab(h.eth ? 'eth' : h.sp || h.st ? 'receive' : store.get(TAB_PREF) || 'send');
 }
 
-function refreshCreateLabel() {
-  const has = hasLocalWallet();
-  $('create-t').textContent = has ? 'Unlock your local wallet' : 'Generate a local wallet';
-  $('create-m').textContent = has
-    ? 'The wallet saved in this browser. Enter its passphrase.'
-    : 'Works in every browser. A new key, locked with a passphrase you set next. Back it up.';
-  const pk = passkeyOk();
-  const b = $('btn-passkey');
-  b.disabled = !pk;
-  b.title = pk ? '' : 'Passkeys need https and a supporting browser';
-  b.classList.toggle('primary', pk);
-  $('btn-create').classList.toggle('primary', !pk);
-  show('passkey-rec', pk);
-  show('local-rec', !pk);
-  show('passkey-alt', pk && !savedPasskey());
-  const k = knownWallet();
-  show('btn-known', !!k);
-  show('known-or', !!k);
-  if (k) {
-    $('known-t').textContent = k.tacit ? `Continue as ${short(k.tacit, 7)}` : 'Continue with your Tacit wallet';
-    $('known-m').textContent = `Opens with ${viaKnown(k)}, the same key as on tacit.finance.`;
-    b.classList.remove('primary');
-    $('btn-create').classList.remove('primary');
-    show('passkey-rec', false);
-    show('local-rec', false);
-  }
-}
-
 function errorHook() {
   if (!new URLSearchParams(location.search).has('debug')) return;
   const box = document.createElement('pre');
@@ -1479,46 +1032,14 @@ function errorHook() {
 async function boot() {
   errorHook();
   wire();
-  tabKeyWatch({
-    busy: () => !!(working || moving() || inflight.size),
-    onIdle: (why) => {
-      if (!T?.wallet?.priv) return;
-      signOut();
-      log(why);
-    },
-  });
   wireTabs();
   renderNet();
-  refreshCreateLabel();
   paintChip();
-  loadKnown();
+  paintWhy();
   poolStatus();
   probeIndex();
   setInterval(() => { if (!document.hidden) poolStatus(); }, 60_000);
-  await resume();
-}
-
-// Opened in another tab, or the wallet that opened it is ready now: the same resume, for a page that is still signed out.
-let resuming = false, resumedAt = 0;
-async function resumeLate(gap = 0) {
-  if (resuming || working || T?.wallet?.pub || !tabKeyRead() || Date.now() - resumedAt < gap) return;
-  resuming = true; resumedAt = Date.now();
-  try { await resume(); } finally { resuming = false; }
-}
-onTabKey(() => resumeLate());
-addEventListener('focus', () => resumeLate(1000));
-addEventListener('eip6963:announceProvider', () => setTimeout(() => resumeLate(1000), 50));
-
-async function resume() {
-  const sp = parseHash().sp || parseHash().st;
-  if (!(store.get(SESSION) === '1' && readIdentity()) && !tabKeyRead() && !sp) return;
-  try {
-    await loadTacit();
-    if (T.wallet.pub) return;
-    if (await restoreTabKey()) { unlocked(); await connected(); }
-    else if (restore()) await connected();
-    else if (sp) log('Someone sent you a payment link. Connect your wallet to check it.');
-  } catch (e) { log('Could not load the wallet: ' + errMsg(e), 'error'); }
+  await session.ready().catch((e) => log(errMsg(e), 'error'));
 }
 
 boot();

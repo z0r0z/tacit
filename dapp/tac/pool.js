@@ -3,13 +3,13 @@
 const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
-  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
-const SECRET_URL = '/sats/secret.js?cb=c6b38ca4';
-const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
-const CLAIM_URL = '/tac/claim.js?cb=3191f575';
+const SECRET_URL = '/sats/secret.js?cb=00000000';
+const SATS_URL = '/tac/sats.js?cb=00000000';
+const CLAIM_URL = '/tac/claim.js?cb=00000000';
 const WORKER = 'https://api.tacit.finance';
 const ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const DECIMALS = 8;

@@ -1,13 +1,13 @@
 // The wallet chip in a page's header: connects an Ethereum account, and shows the one that is connected. A page drives it through what makeConnect returns.
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { makeWallet, UserStopped } from '/trade/wallet.js?cb=98356153';
-import { overlay, esc } from '/trade/sheet.js?cb=cbbc864b';
+import { overlay, esc } from '/trade/sheet.js?cb=222af970';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 
 export { UserStopped };
 
 const soon = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
-const sheetCode = () => import('/trade/sign-in.js?cb=846f1f16');
+const sheetCode = () => import('/trade/sign-in.js?cb=81ce445c');
 
 export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, rows = () => '', wire = () => {}, leave = () => {}, busy = () => false, say = () => {}, onChange = () => {}, restore = true, rewards = true, idle = 'Connect' }) {
   const sheets = wcSheets((title, onClose) => overlay({ title, slim: true, onClose }), { qrFirst: true });
@@ -45,7 +45,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', waits ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', waits);
-    if (on) import('/pfp-ui.js?cb=741407f6').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
+    if (on) import('/pfp-ui.js?cb=d056e3da').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = waits ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
@@ -60,7 +60,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     on('[data-switch]', (e) => { e.target.disabled = true; wallet.ensureMainnet().then(() => { o.close(); renderChip(); }, () => { e.target.disabled = false; }); });
     on('[data-copy]', (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; }));
     on('[data-change]', () => { o.close(); changeAccount(); });
-    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=741407f6').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
+    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=d056e3da').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     on('[data-leave]', async () => { o.close(); await leaveAccount(); });
     wire(o.body, o.close);
   }

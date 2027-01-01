@@ -66,6 +66,8 @@ dialog.bsheet :is(.x, .bsheet-side) { width: 40px; height: 40px; font-size: 24px
 .bsheet .kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .bsheet .note { font-size: 12.5px; color: var(--mute); margin: 0 0 12px; }
 .bsheet .note.err { color: var(--err); }
+.bsheet #ws-on { margin: 12px 0 0; text-align: center; }
+.bsheet-body:has(.si-wait) > #ws-on { display: none; }
 .bsheet .linkbtn { padding: 0; font: 12px var(--mono); color: var(--mute); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .bsheet .linkbtn:hover { color: var(--ink); }
 .bsheet-actions { display: grid; grid-auto-flow: column; gap: 10px; }

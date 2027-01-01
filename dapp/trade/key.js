@@ -2,22 +2,22 @@
 // how it was opened, which every page that opens a Tacit key reads (tacit-wallet-known.js), so a visitor is offered the wallet they already use.
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
-import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
+import { knownWallets } from '/tacit-wallet-known.js?cb=498aaae3';
 import { makeEvmWallet } from '/evm-wallet.js?cb=7b867259';
-import { makeKeyWays, publicPart } from '/key-ways.js?cb=b8586abe';
+import { makeKeyWays, publicPart } from '/key-ways.js?cb=2c483763';
 import { wcKept } from '/walletconnect.js?cb=dc58f42a';
-import { signInSheet, pickWalletSheet, offerApps, Cancelled } from '/trade/sign-in.js?cb=846f1f16';
+import { signInSheet, pickWalletSheet, offerApps, Cancelled } from '/trade/sign-in.js?cb=81ce445c';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=f3d6a703';
 
-const RECORD = 'tacit-trade-id-v1';                                           // how these pages last opened a key: public data only
-const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];
+const RECORD = 'tacit-trade-id-v1';                                           // how the market pages last opened a key: public data only
 
 const lc = (s) => String(s || '').toLowerCase();
 
 // `moved(text)`: the wallet that opened the key has moved to another account or locked, and `text` says so. The page locks the key in full (what it
 // holds besides the session goes with it) and says it; a page that gives no `moved` has the session lock.
 // `busy()`: true while the page is in the middle of an action; a key is not locked for lack of use while it is.
-export function makeKeySession({ moved = null, busy = null } = {}) {
+// `record`: where a page that keeps its own writes how it last opened a key (tacit-wallet-known.js).
+export function makeKeySession({ moved = null, busy = null, record = RECORD } = {}) {
   const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
   const ways = makeKeyWays({ evm });
   let priv = null, key = null;
@@ -29,14 +29,14 @@ export function makeKeySession({ moved = null, busy = null } = {}) {
     if (pubOf(k.priv) !== pubHex) throw new Error('That wallet opened a different key than expected. Nothing was changed.');
     priv = k.priv; key = { ...publicPart(k), pubHex };
     // a key typed in leaves no record: the wallet this browser opens by itself stays the one it offers
-    if (k.mode !== 'key') { try { localStorage.setItem(RECORD, JSON.stringify(key)); } catch { /* storage is a convenience */ } }
+    if (k.mode !== 'key') { try { localStorage.setItem(record, JSON.stringify(key)); } catch { /* storage is a convenience */ } }
     tabKeyWrite({ ...k, pubHex });
     emit();
     return key;
   }
   // open.eth(known, options), and the same for each way in key-ways.js: each resolves to the public record of the key it opened
   const open = Object.fromEntries(Object.entries(ways).map(([way, run]) => [way, async (known, options) => set(await run(known, options))]));
-  const ids = () => knownWallets(KNOWN_IDS);
+  const ids = () => knownWallets(record);
   const lockFor = (why) => { if (moved) moved(why); else { priv = null; key = null; emit(); } };
   // The wallet that opened a key is the proof of it: when that wallet moves to another account, or locks, the key is locked too, as on every other
   // page of the site.

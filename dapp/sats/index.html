@@ -25,7 +25,36 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤫</text></svg>">
 <link rel="preconnect" href="https://tacit-btc-pool-mainnet.onrender.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
-<link rel="modulepreload" href="/sats/app.js?cb=9f436086">
+<!-- preload-roots: /sats/app.js -->
+<!-- preload:begin -->
+<link rel="modulepreload" href="/sats/app.js?cb=00000000">
+<link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/deposit-pause.js">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=00000000">
+<link rel="modulepreload" href="/trade/key.js?cb=00000000">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/prf-wallet.js">
+<link rel="modulepreload" href="/tacit-chain-root.js">
+<link rel="modulepreload" href="/tacit-wallet-known.js?cb=00000000">
+<link rel="modulepreload" href="/evm-wallet.js?cb=00000000">
+<link rel="modulepreload" href="/identity-message.js">
+<link rel="modulepreload" href="/key-ways.js?cb=00000000">
+<link rel="modulepreload" href="/btc-login.js?cb=00000000">
+<link rel="modulepreload" href="/saved-key.js?cb=00000000">
+<link rel="modulepreload" href="/walletconnect.js?cb=00000000">
+<link rel="modulepreload" href="/eth-nodes.js">
+<link rel="modulepreload" href="/trade/sign-in.js?cb=00000000">
+<link rel="modulepreload" href="/sign-in.js?cb=00000000">
+<link rel="modulepreload" href="/wallet-avatar.js?cb=00000000">
+<link rel="modulepreload" href="/prove/invader.js?cb=00000000">
+<link rel="modulepreload" href="/sign-wait.js?cb=00000000">
+<link rel="modulepreload" href="/trade/sheet.js?cb=00000000">
+<link rel="modulepreload" href="/sheet.js?cb=00000000">
+<link rel="modulepreload" href="/tab-key.js?cb=00000000">
+<link rel="modulepreload" href="/tacit-session.js?cb=00000000">
+<link rel="modulepreload" href="/trade/export-dialog.js?cb=00000000">
+<link rel="modulepreload" href="/evm-account.js">
+<!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('../fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('../fonts/instrument-serif-400-latin.woff2') format('woff2'); }
@@ -120,19 +149,6 @@ h3 { font: 400 var(--t-h3)/1.2 var(--serif); margin: var(--s6) 0 var(--s3); }
 .link-btn { font: inherit; font-size: var(--t-xs); color: var(--mute); background: none; border: 0; padding: 0 2px; min-height: 28px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .link-btn:hover { color: var(--ink); }
 .row { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); }
-
-/* ── wallet options (same choices as tacit.finance) ── */
-.opts { display: grid; gap: var(--s2); margin: 0 0 var(--s3); }
-.opt { font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--hair-strong); padding: 10px 14px; min-height: var(--tap); cursor: pointer; display: grid; gap: 2px; }
-.opt:hover:not(:disabled) { border-color: var(--ink); }
-.opt:disabled { opacity: .45; cursor: default; }
-.opt[data-busy="1"] { opacity: .7; cursor: progress; }
-.opt.primary { border-color: var(--ink); }
-.opt-t { display: flex; flex-wrap: wrap; gap: 0 var(--s2); align-items: baseline; }
-.opt-m { color: var(--mute); font-size: var(--t-xs); line-height: 1.5; }
-.rec { color: var(--mute); font-size: var(--t-xs); font-style: normal; }
-.divider { color: var(--mute); font-size: var(--t-xs); margin: var(--s3) 0 0; }
-.opts .aside { font-size: var(--t-xs); color: var(--mute); margin: 0 0 0 2px; }
 
 /* ── fields ── */
 .field { display: grid; gap: var(--s1); margin: 0 0 var(--s4); }
@@ -254,14 +270,7 @@ details[open] summary::after { content: '−'; }
 details p { margin: 0 0 var(--s4); color: var(--mute); font-size: var(--t-sm); max-width: 60ch; }
 
 
-/* ── passphrase modal and toasts (driven by tacit.js) ── */
-.modal { position: fixed; inset: 0; background: var(--scrim); display: none; place-items: center; padding: var(--s4); z-index: 1000; }
-.modal form { background: var(--bg); color: var(--ink); border: 1px solid var(--ink); padding: var(--s5); width: 100%; max-width: 420px; }
-.modal h3 { font: 400 24px/1.2 var(--serif); margin: 0 0 var(--s2); }
-.modal label { color: var(--mute); font-size: var(--t-xs); }
-.pass-hint { font-size: var(--t-xs); color: var(--mute); min-height: 1.65em; }
-.pass-hint.error { color: var(--err); }
-.pass-hint.ok { color: var(--ok); }
+/* ── toasts ── */
 #toast-container { position: fixed; inset: auto 16px max(16px, env(safe-area-inset-bottom)) 16px; display: grid; gap: 8px; justify-items: center; z-index: 1100; pointer-events: none; }
 .toast { max-width: min(520px, 100%); overflow-wrap: anywhere; padding: 10px 16px; font-size: 12.5px; color: var(--card); background: var(--ink); pointer-events: auto;
   box-shadow: 0 22px 44px -28px rgba(26,26,26,.45); animation: rise .2s ease-out; }
@@ -649,9 +658,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/side-early.js?cb=c9c8c079"></script>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=f7c0411a"></script>
+<script src="/side-early.js?cb=00000000"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=00000000">
+<script type="module" src="/chrome.js?cb=00000000"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -720,43 +729,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="note hidden" id="mainnet-note">Mainnet moves real bitcoin. Sends, silent payments and the shielded pool for TAC and cBTC all work here.</p>
 
         <div id="connect">
-          <p class="note">The same wallet as on tacit.finance: a passkey or linked wallet opens it on both.</p>
-          <div class="opts">
-            <button type="button" class="opt primary hidden" id="btn-known">
-              <span class="opt-t" id="known-t">Continue with your Tacit wallet</span>
-              <span class="opt-m" id="known-m"></span>
-            </button>
-            <p class="divider hidden" id="known-or">or open another</p>
-            <button type="button" class="opt primary" id="btn-passkey">
-              <span class="opt-t">Use a passkey <em class="rec" id="passkey-rec">recommended</em></span>
-              <span class="opt-m">Touch ID, Windows Hello or a security key. The passkey is your backup; no passphrase.</span>
-            </button>
-            <p class="aside hidden" id="passkey-alt">Have one already? <button type="button" class="link-btn" id="btn-passkey-restore">Sign in with it</button></p>
-            <p class="divider">or use a passphrase</p>
-            <button type="button" class="opt" id="btn-create">
-              <span class="opt-t"><span id="create-t">Generate a local wallet</span> <em class="rec hidden" id="local-rec">recommended</em></span>
-              <span class="opt-m" id="create-m">Works in every browser. A new key, locked with a passphrase you set next. Back it up.</span>
-            </button>
-            <p class="aside">Have a Tacit key? <button type="button" class="link-btn" id="btn-import">Restore from key</button></p>
-            <div class="row hidden" id="import-row"><input type="password" id="import-key" placeholder="64-character hex key" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-label="Tacit private key"><button type="button" class="btn sm" id="btn-import-go">Restore</button></div>
-            <p class="divider">already have a wallet?</p>
-            <button type="button" class="opt" id="btn-eth">
-              <span class="opt-t">Connect Ethereum wallet</span>
-              <span class="opt-m">Sign one message in MetaMask, Rainbow or Rabby, or in a wallet app through WalletConnect. Same account, same Tacit wallet on any device.</span>
-            </button>
-            <button type="button" class="opt" id="btn-xverse">
-              <span class="opt-t">Connect Xverse / Leather</span>
-              <span class="opt-m">Tacit keeps its own key, bound to your address. Your wallet stays separate and funds it in one click.</span>
-            </button>
-            <button type="button" class="opt" id="btn-unisat">
-              <span class="opt-t">Connect UniSat</span>
-              <span class="opt-m">The same, bound to your UniSat address.</span>
-            </button>
-            <button type="button" class="opt" id="btn-btc">
-              <span class="opt-t">Bitcoin wallet as identity</span>
-              <span class="opt-m">Sign one message in Xverse, Leather or UniSat. Reconnect the same wallet on any device to restore.</span>
-            </button>
-          </div>
+          <p class="note" id="connect-why">The same wallet as on the rest of tacit.finance. Signing in is free and sends nothing.</p>
+          <div class="row"><button type="button" class="btn" id="btn-signin">Sign in</button></div>
         </div>
 
         <div class="hidden" id="connected">
@@ -768,9 +742,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <span class="acts"><button type="button" class="link-btn" id="copy-addr">copy</button><a id="view-addr" target="_blank" rel="noopener noreferrer">explorer ↗</a></span></div>
           </div>
           <div class="callout hidden" id="backup">
-            <p>This key controls the wallet. Save it somewhere safe: clearing this browser loses it.</p>
-            <p class="secret-key" id="backup-key" title="Copy">—</p>
-            <div class="row"><button class="btn sm" id="btn-backup-copy">Copy key</button><button class="btn quiet sm" id="btn-backup-done">I saved it</button></div>
+            <p id="backup-why"></p>
+            <p class="secret-key hidden" id="backup-key"></p>
+            <div class="row"><button type="button" class="btn sm" id="btn-backup-copy">Copy key</button><button type="button" class="btn quiet sm" id="btn-backup-show">Show key</button><button type="button" class="btn quiet sm" id="btn-backup-done">I saved it</button></div>
           </div>
           <p class="eyebrow sub-h">Your private addresses</p>
           <div class="addrs">
@@ -780,13 +754,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <span class="acts hidden" id="copy-st-wrap"><button type="button" class="link-btn" id="copy-st">copy</button></span></div>
           </div>
           <div class="row">
-            <button class="btn sm hidden" id="btn-unlock">Unlock</button>
-            <button class="btn quiet sm hidden" id="btn-fund">Fund from linked wallet</button>
+            <button class="btn quiet sm hidden" id="btn-fund">Add bitcoin</button>
             <button class="btn quiet sm" id="btn-refresh">Refresh</button>
-            <button class="btn quiet sm hidden" id="btn-backup">Back up key</button>
-            <button class="btn quiet sm" id="btn-disconnect">Sign out</button>
+            <button class="btn quiet sm" id="btn-backup">Back up key</button>
+            <button class="btn quiet sm" id="btn-lock">Lock</button>
           </div>
-          <div class="row hidden" id="fund-row"><input type="number" id="fund-amt" min="546" step="1" inputmode="numeric" placeholder="sats" aria-label="Sats to move from your linked wallet"><button class="btn sm" id="btn-fund-go">Move to Tacit</button></div>
+          <div class="row hidden" id="fund-row"><input type="number" id="fund-amt" min="546" step="1" inputmode="numeric" placeholder="sats" aria-label="Sats to add from your Bitcoin wallet"><button class="btn sm" id="btn-fund-go">Add from my wallet</button></div>
           <ol class="lines compact activity hidden" id="activity" aria-label="Recent activity"></ol>
         </div>
         <div class="status" id="log" role="status" aria-live="polite"></div>
@@ -819,7 +792,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="row"><button class="btn sm" id="btn-share-copy">Copy link</button></div>
           </div>
         </div>
-        <p class="empty">Connect a wallet above to send sats, or tokens you hold.</p>
+        <p class="empty"><button type="button" class="link-btn" data-signin>Sign in</button> to send sats, or tokens you hold.</p>
       </section>
 
       <section role="tabpanel" id="panel-receive" aria-labelledby="tab-receive" tabindex="0" hidden>
@@ -830,19 +803,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="status" id="scan-out" aria-live="polite"></div>
           <div id="found"></div>
         </div>
-        <p class="empty">Connect a wallet above to find payments sent to your private addresses.</p>
+        <p class="empty"><button type="button" class="link-btn" data-signin>Sign in</button> to find payments sent to your private addresses.</p>
       </section>
 
       <section role="tabpanel" id="panel-secret" aria-labelledby="tab-secret" tabindex="0" hidden>
         <div id="secret">
-          <p class="note" id="secret-placeholder">Connect a wallet above to start. Shield, pay and withdraw TAC in the pool; each step is one Bitcoin transaction.</p>
+          <p class="note" id="secret-placeholder"><button type="button" class="link-btn" data-signin>Sign in</button> to shield, pay and withdraw TAC in the pool. Each step is one Bitcoin transaction.</p>
           <div id="secret-steps" class="hidden"></div>
         </div>
       </section>
 
       <section role="tabpanel" id="panel-eth" aria-labelledby="tab-eth" tabindex="0" hidden>
         <div id="eth">
-          <p class="note" id="eth-placeholder">Connect a wallet above to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.</p>
+          <p class="note" id="eth-placeholder"><button type="button" class="link-btn" data-signin>Sign in</button> to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.</p>
           <div id="eth-root"></div>
         </div>
       </section>
@@ -942,17 +915,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <!-- chrome:foot:end -->
 </div>
 
-<div class="modal" id="pass-modal">
-  <form id="pass-form" role="dialog" aria-modal="true" aria-labelledby="pass-title">
-    <h3 id="pass-title">Set a passphrase</h3>
-    <p class="muted" id="pass-reason"></p>
-    <div class="field"><label id="pass-label-1" for="pass-input-1">passphrase</label><input type="password" id="pass-input-1" autocomplete="new-password"><div class="pass-hint" id="pass-hint-1" aria-live="polite"></div></div>
-    <div class="field" id="pass-field-2"><label for="pass-input-2">repeat</label><input type="password" id="pass-input-2" autocomplete="new-password"><div class="pass-hint" id="pass-hint-2" aria-live="polite"></div></div>
-    <p class="note" id="pass-warn">There is no reset. Forget it and only your key backup gets you back in.</p>
-    <div class="row"><button class="btn" id="pass-submit" type="submit">Continue</button><button class="btn quiet" id="pass-cancel" type="button">Cancel</button></div>
-  </form>
-</div>
 <div id="toast-container" aria-live="polite"></div>
-<script type="module" src="/sats/app.js?cb=9f436086"></script>
+<script type="module" src="/sats/app.js?cb=00000000"></script>
 </body>
 </html>

@@ -175,6 +175,7 @@ try {
   await page.click('#w-lock');
   await page.waitForFunction(() => !document.querySelector('#sheet-wallet #w-key'), null, { timeout: 15000 });
   if (!(await page.$('#sheet-wallet[open]'))) await openSheet();
+  if (await page.$('#sheet-wallet #ws-other')) await page.click('#sheet-wallet #ws-other');      // the wallet opened before is offered first
   await page.evaluate(() => document.querySelector('#sheet-wallet [data-in="paste"]').click());
   await page.evaluate((h) => { const i = document.querySelector('#sheet-wallet input[type="password"]'); i.value = h; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sheet-wallet [data-in="key"]').click(); }, copied);
   await opened(2);

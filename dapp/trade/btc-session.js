@@ -1,8 +1,8 @@
 // The key session of the Bitcoin market: trade/key.js's, with tacit.js under it, which builds and signs what the market sends. tacit.js is loaded for this visit,
 // beside the sign-in and not before it, and the open key sits in its wallet object until it is locked.
-import { makeKeySession } from '/trade/key.js?cb=0eb85d99';
+import { makeKeySession } from '/trade/key.js?cb=b13f6e21';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { mountExportDialog } from '/trade/export-dialog.js?cb=3819de0a';
+import { mountExportDialog } from '/trade/export-dialog.js?cb=c44bdf0a';
 import { makeEvmAccount } from '/evm-account.js';
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
@@ -11,9 +11,10 @@ const KEPT_MS = 1500;                                                         //
 
 export const short = (a, n = 4) => (!a ? '' : a.length > 2 * n + 4 ? `${a.slice(0, n + 2)}…${a.slice(-n)}` : a);
 
-// `moved`, `busy`: trade/key.js's.
-export function makeBtcSession({ moved = null, busy = null } = {}) {
-  const S = makeKeySession({ moved, busy });
+// `moved`, `busy`, `record`: trade/key.js's. `settled()`: a page that reads with tacit.js outside its actions resolves it once the reads begun with the last key are done,
+// so none of them ends with another key under it.
+export function makeBtcSession({ moved = null, busy = null, record = undefined, settled = null } = {}) {
+  const S = makeKeySession({ moved, busy, record });
   const TS = makeTacitSession({ url: TACIT_URL, key: () => null, secp, bytesToHex, hexToBytes });
   const account = makeEvmAccount({ secp, keccak256: keccak_256, sha256 });
   const listeners = new Set(), emit = () => listeners.forEach((f) => { try { f(); } catch { /* a listener must not break the session */ } });
@@ -29,6 +30,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   const put = () => (putting ||= (async () => {
     while (S.unlocked && held !== S.key) {
       const k = S.key;
+      await settled?.();
       await TS.turn(() => {
         if (S.key !== k) return;
         const T = TS.T;
@@ -41,7 +43,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
       });
     }
     emit();
-  })().catch((e) => { throw Object.assign(new Error('The Bitcoin market did not load. Check your connection and try again.'), { said: true, cause: e }); }).finally(() => { putting = null; }));
+  })().catch((e) => { throw Object.assign(new Error('Your wallet did not load. Check your connection and try again.'), { said: true, cause: e }); }).finally(() => { putting = null; }));
   S.onChange(() => {
     if (held && held !== S.key) drop();
     if (S.unlocked) put().catch(() => { /* asked again by ready() */ }); else emit();

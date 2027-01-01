@@ -97,10 +97,10 @@ const WALLET_SCRIPT = (addr) => {
   window.addEventListener('eip6963:requestProvider', announce);
   announce();
 };
-// whether the sign-in options were ever drawn on a page (a page that opens the key by itself never draws them)
+// whether the sign-in was ever drawn on a page (a page that opens the key by itself never draws it)
 const GATE_WATCH = () => {
   window.__gate = false;
-  new MutationObserver(() => { if (document.getElementById('g-in')) window.__gate = true; }).observe(document, { childList: true, subtree: true });
+  new MutationObserver(() => { if (document.querySelector('#form [data-gate]')) window.__gate = true; }).observe(document, { childList: true, subtree: true });
 };
 
 async function open({ passkey = false, wallet = false, clock = false } = {}) {
@@ -133,35 +133,37 @@ async function open({ passkey = false, wallet = false, clock = false } = {}) {
 
 const chipText = (page) => page.evaluate(() => (document.querySelector('#wallet-label .wide')?.textContent || document.querySelector('#wallet-label')?.textContent || '').trim());
 const opened = (page) => page.waitForFunction(() => /tacit1/.test(document.querySelector('#wallet-label')?.textContent || '') && document.body.classList.contains('in'), null, { timeout: 60000 });
-const asks = (page) => page.waitForSelector('#form #g-in', { timeout: 60000 });
+const asks = (page) => page.waitForSelector('#form [data-gate]', { timeout: 60000 });
 const gateSeen = (page) => page.evaluate(() => window.__gate);
 const stored = (page) => page.evaluate(() => sessionStorage.getItem('tacit-tab-key-v2') || sessionStorage.getItem('tacit-tab-key-v1'));
 
-// A key new to this browser is offered post-quantum notes once: the wallet sheet opens on its 24 words, over the tabs. It is put away here, as a person would.
-async function past24(page) {
-  await page.waitForSelector('#sheet-wallet[open] #w-pq-on', { timeout: 30000 });
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('#sheet-wallet')?.open, null, { timeout: 10000 });
+// A key new to this browser is offered post-quantum notes in a line under the form, with nothing over the page, until it is answered.
+async function offered(page) {
+  await page.waitForSelector('#pq-offer:not([hidden]) #pq-no', { timeout: 30000 });
+  assert.equal(await page.locator('dialog[open]').count(), 0, 'nothing opens over the page after a sign-in');
+  await page.click('#pq-no');
+  await page.waitForSelector('#pq-offer', { state: 'hidden', timeout: 10000 });
 }
-// the three ways into a Tacit wallet that need no Ethereum wallet, on a page that shows its sign-in options
-async function pasteKey(page, key) {
+// the page's one button opens the sheet every page signs in with (tests/sign-in-page.browser.mjs)
+async function signIn(page, way) {
   await asks(page);
-  await page.locator('#form summary', { hasText: 'Other ways to sign in' }).click();
-  await page.locator('#form button[data-in="paste"]').click();
-  await page.fill('#g-hex', key);
-  await page.locator('#form button[data-in="key"]').click();
-  await opened(page); await past24(page);
+  await page.click('#form [data-gate]');
+  await page.click(`dialog.bsheet [data-in="${way}"]`, { timeout: 30000 });
+}
+async function pasteKey(page, key) {
+  await signIn(page, 'paste');
+  await page.fill('#ws-hex', key);
+  await page.click('dialog.bsheet [data-in="key"]');
+  await opened(page); await offered(page);
 }
 async function newPasskey(page) {
-  await asks(page);
-  await page.locator('#form summary', { hasText: 'Other ways to sign in' }).click();
-  await page.locator('#form button[data-in="new"]').click();
-  await opened(page); await past24(page);
+  await signIn(page, 'new');
+  await page.click('dialog.bsheet [data-later]', { timeout: 60000 });      // (this authenticator keeps its passkeys on one device, so a copy of the key is offered)
+  await opened(page); await offered(page);
 }
 async function ethWallet(page) {
-  await asks(page);
-  await page.locator('#form button[data-in="eth"]').click();
-  await opened(page); await past24(page);
+  await signIn(page, 'eth');
+  await opened(page); await offered(page);
 }
 // a tab of the strip: ETH is /pay/eth/, TAC and BTC are /pay/ (BTC from TAC is the same page)
 async function tab(page, mode) {
@@ -170,10 +172,9 @@ async function tab(page, mode) {
   await page.waitForSelector('#wallet-label', { timeout: 60000 });
 }
 async function sats(page) {
-  await page.evaluate(() => localStorage.setItem('tacit-sats-net-v1', 'mainnet'));
   await page.goto(base + '/sats/');
   await page.waitForSelector('#connected:not(.hidden)', { timeout: 60000 });
-  assert.equal(await page.locator('#connect:not(.hidden)').count(), 0, 'Sats did not draw its sign-in options');
+  assert.equal(await page.locator('#connect:not(.hidden)').count(), 0, 'Sats did not ask for a sign-in');
   assert.match((await page.locator('#w-addr').textContent()) || '', /^(bc1|[13])/, 'Sats adopted the open tab wallet');
 }
 const newKey = () => { let k; do { k = randomBytes(32); } while (k[0] === 0 || k[0] > 0xf0); return k.toString('hex'); };
@@ -191,15 +192,15 @@ await test('a pasted key: TAC, BTC and back to ETH open with the same wallet, wi
     await tab(page, mode);
     await opened(page);
     assert.equal(await chipText(page), me, `${mode}: the same Tacit address`);
-    assert.equal(await page.locator('#g-in').count(), 0, `${mode}: no sign-in options`);
-    assert.equal(await gateSeen(page), false, `${mode}: the sign-in options were never drawn on the way in`);
+    assert.equal(await page.locator('#form [data-gate]').count(), 0, `${mode}: no sign-in button`);
+    assert.equal(await gateSeen(page), false, `${mode}: the sign-in was never drawn on the way in`);
     if (mode === 'tac') await shot(page, 'paste-tac');
   }
   // TAC and BTC are one page: a tab of it keeps the key in memory
   await tab(page, 'tac');
   await opened(page);
   await page.click('#modes a[data-mode="btc"]');
-  assert.equal(await page.locator('#g-in').count(), 0);
+  assert.equal(await page.locator('#form [data-gate]').count(), 0);
   assert.equal(await chipText(page), me);
   // the key is in the tab's session and nowhere persistent
   await page.waitForFunction(() => !!sessionStorage.getItem('tacit-tab-key-v2'));
@@ -218,7 +219,7 @@ await test('a passkey: the other tabs open with no second touch', async () => {
     await tab(page, mode);
     await opened(page);
     assert.equal(await chipText(page), me, `${mode}: the same Tacit address`);
-    assert.equal(await gateSeen(page), false, `${mode}: the sign-in options were never drawn on the way in`);
+    assert.equal(await gateSeen(page), false, `${mode}: the sign-in was never drawn on the way in`);
   }
   await sats(page);
   assert.equal(probe.gets, touched, 'the passkey was not asked again');
@@ -234,7 +235,7 @@ await test('an Ethereum wallet\'s key: the other tabs open with no signature whi
     await tab(page, mode);
     await opened(page);
     assert.equal(await chipText(page), me, `${mode}: the same Tacit address`);
-    assert.equal(await gateSeen(page), false, `${mode}: the sign-in options were never drawn on the way in`);
+    assert.equal(await gateSeen(page), false, `${mode}: the sign-in was never drawn on the way in`);
   }
   await sats(page);
   assert.equal(probe.signs, signed, 'the wallet was not asked to sign again');

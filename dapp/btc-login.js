@@ -4,7 +4,7 @@
 //   btcWallets()                                            -> the Bitcoin wallets in this browser: [{ id, name, logo, icon }]
 //   openWithBtc({ known, wallet, pick, signal, onStep })    -> { mode: 'btc', priv, pubHex, address, btc }
 //   btcSender(btc)                                          -> the account as tacit.js's extWallet keeps it
-//   payWithBtc({ to, sats, btc, pick, look })               -> { txid, address, name }: a payment from a Bitcoin wallet, in one prompt of its own
+//   payWithBtc({ to, sats, btc, pick })                     -> { txid, address, name }: a payment from a Bitcoin wallet, in one prompt of its own
 //   btcPayer(btc)                                           -> the wallet that would pay, where there is only one it could be
 //
 // `known` is the public record of a wallet this browser opened before: it signs once, and only the key it opened then is accepted. A wallet that is new here signs
@@ -257,9 +257,19 @@ export function btcPayer(btc = null) {
   return here.find((w) => w.id === id) || (here.length === 1 ? here[0] : null);
 }
 
-// `btc` is the record of the Bitcoin wallet that opened the key: it pays while it is here, else the one `pick` chooses. The wallet picks its own coins.
+// The wallet picks its own coins and does not know Tacit: one with a coin that may carry a Tacit note is not asked at all, and a read that could not be made in full
+// asks nothing either (trade/ext-notes.js).
+async function plainCoins(from) {
+  let r;
+  try { r = await (await import('/trade/ext-notes.js?cb=94ecc6ff')).notesAt(from); } catch (cause) {
+    throw say('The coins of your Bitcoin wallet could not be checked for TAC just now, so nothing was sent. Try again in a moment.', { scanFailed: true, cause });
+  }
+  if (r.carriers.length) throw say('Your Bitcoin wallet holds TAC on some of its coins. Sending from it now could spend them as plain sats and lose the TAC, so nothing was sent.', { carriers: r.carriers.length, from });
+}
+
+// `btc` is the record of the Bitcoin wallet that opened the key: it pays while it is here, else the one `pick` chooses.
 // `look(address)` sees the account that is about to pay, before the wallet is asked; what it throws stops the payment.
-export async function payWithBtc({ to, sats, btc = null, pick = null, look = null } = {}) {
+export async function payWithBtc({ to, sats, btc = null, pick = null, look = plainCoins } = {}) {
   const n = Number(sats);
   if (!/^(bc1|[13])[a-z0-9]{20,}$/i.test(String(to || '')) || !Number.isSafeInteger(n) || n <= 0) throw say('There is nothing to send.');
   const w = await choose(null, btcPayer(btc)?.id || null, pick), leather = w.id === LEATHER;
@@ -272,12 +282,12 @@ export async function payWithBtc({ to, sats, btc = null, pick = null, look = nul
   // Leather connects with a prompt of its own, so one that opened the key is asked to pay without it
   const direct = leather && btc?.providerId === LEATHER && btc.address ? { address: btc.address } : null;
   let from = mainnet(direct || await account(w, { quiet: true }) || await account(w));
-  await look?.(from.address);
+  await look(from.address);
   let txid;
   try { txid = await send(); } catch (e) {
     if (!direct || !e.away) throw e;
     from = mainnet(await account(w));
-    await look?.(from.address);
+    await look(from.address);
     txid = await send();
   }
   if (!/^[0-9a-f]{64}$/i.test(String(txid || ''))) throw say(`${w.name} did not say what it sent. Check its activity before you send again.`);

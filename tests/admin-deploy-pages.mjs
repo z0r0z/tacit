@@ -178,12 +178,11 @@ await browser.close();
   console.log('\nsats/eth.js · browserSigner()');
   const src = readText('sats/eth.js'), a = src.indexOf('async function onThisChain(eth) {'), b = src.indexOf('\n  // ETH at the private ETH address', a);
   const chain = { chainId: 1, name: 'Ethereum' };
-  const signerOf = (w) => new Function('chain', 'ctx', 'guardProvider', `${src.slice(a, b)}\nreturn browserSigner;`)(chain, { ethProvider: () => w }, (p) => p);
+  const signerOf = (w) => new Function('chain', 'ctx', 'guardProvider', `${src.slice(a, b)}\nreturn browserSigner;`)(chain, { connectEth: async () => ({ provider: w, address: 'abc' }) }, (p) => p);
   const wallet = ({ chain: c0 = '0x1', switches = true } = {}) => {
     const w = { chain: c0, calls: [], sent: [] };
     w.request = async ({ method, params }) => {
       w.calls.push(method);
-      if (method === 'eth_requestAccounts') return ['0xabc'];
       if (method === 'eth_chainId') return w.chain;
       if (method === 'wallet_switchEthereumChain') { if (switches) w.chain = params[0].chainId; return null; }
       if (method === 'eth_sendTransaction') { w.sent.push({ chain: w.chain }); return '0xhash'; }

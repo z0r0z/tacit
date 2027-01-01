@@ -2015,9 +2015,8 @@ function tacitAddress(privHex) {
   return encodeTacitAddress({ network: 'mainnet', btcSpendPub: spendPub, btcScanPub: secp.getPublicKey(hexToBytes(scan.toString(16).padStart(64, '0')), true), evmOwnerPub: spendPub });
 }
 
-const KNOWN_IDS = [LITE_ID, 'tacit-pay-hub-id-v1', 'tacit-pay-id-v1', 'tacit-tac-id-v1'];
-function knownWallet() { return knownWallets(KNOWN_IDS).primary; }
-function otherWallet() { return knownWallets(KNOWN_IDS).other; }
+function knownWallet() { return knownWallets(LITE_ID).primary; }
+function otherWallet() { return knownWallets(LITE_ID).other; }
 const viaText = (k) => {
   const a = (n) => html`<span class="nw">${short(k.address || '', n)}</span>`;
   return ({
@@ -2451,14 +2450,8 @@ function walletMoved(why = 'switched accounts') {
 }
 // Connects an Ethereum wallet: at once where it already knows this page, else in the shared sheet. Rejects with { closed } when that is closed without.
 async function connect({ change = false } = {}) {
-  const app = evm.using()?.wc;
-  let c;
-  if (change && !app) c = await evm.changeAccount();
-  else {
-    if (change) await evm.disconnect();
-    const instead = S.key && S.acct && S.pay !== 'tacit' ? { name: 'Pay from this key’s address', sub: 'Send ETH to it from any wallet or exchange first.', go: payFromKey } : null;
-    c = await (await signReady()).connectEvmSheet(evm, { instead });
-  }
+  const instead = S.key && S.acct && S.pay !== 'tacit' ? { name: 'Pay from this key’s address', sub: 'Send ETH to it from any wallet or exchange first.', go: payFromKey } : null;
+  const c = await (await signReady()).connectEvmSheet(evm, { change, instead });
   if (!c) throw closedByHand();
   const a = '0x' + c.address;
   if (!(S.provider === c.provider && S.wallet === a)) { S.provider = c.provider; S.wallet = a; walletMoved(); }

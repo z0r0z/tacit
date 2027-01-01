@@ -25,9 +25,15 @@ export function siteWallet() {
   return null;
 }
 
-export function rememberedWallet(ids) {
+// Every page that opens a Tacit wallet keeps a record of the one it opened last: public data. A page reads its own first and then the others', so a wallet opened on any
+// page of the site is the one offered on all of them.
+const RECORDS = ['tacit-lite-id-v1', 'tacit-trade-id-v1', 'tacit-pay-hub-id-v1', 'tacit-pay-id-v1', 'tacit-tac-id-v1', 'tacit-sats-id-v2'];
+const recordsFrom = (own) => (typeof own === 'string' ? [own, ...RECORDS.filter((k) => k !== own)] : own || []);
+
+// `own`: the page's own record, or a list of records to read and no other.
+export function rememberedWallet(own) {
   try {
-    for (const k of ids || []) {
+    for (const k of recordsFrom(own)) {
       const o = readJson(k);
       if (o && isPub(o.pubHex) && o.mode !== 'key' && (o.mode === 'local' ? savedPub() === lc(o.pubHex) : o.mode === 'ext' ? savedPub(o.address) === lc(o.pubHex) : true)) return o;
     }
@@ -35,8 +41,8 @@ export function rememberedWallet(ids) {
   return null;
 }
 
-export function knownWallets(ids) {
-  const site = siteWallet(), own = rememberedWallet(ids);
+export function knownWallets(record) {
+  const site = siteWallet(), own = rememberedWallet(record);
   if (!site) return { primary: own, other: null };
   if (own && lc(own.pubHex) === site.pubHex) return { primary: own, other: null };
   return { primary: site, other: own };

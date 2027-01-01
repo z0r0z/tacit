@@ -20,7 +20,7 @@
 import { WALLETCONNECT_APPS, wcAttend, wcKept, wcSheets, wcWarm } from '/walletconnect.js?cb=dc58f42a';
 import { walletAvatarSrc } from '/wallet-avatar.js?cb=434041ab';
 import { stepStatus, cancellable, STILL_MS, LOST_MS } from '/sign-wait.js?cb=1a24f63c';
-import { btcWallets } from '/btc-login.js?cb=c7e9e080';
+import { btcWallets } from '/btc-login.js?cb=4e7aa71f';
 import { savedKey } from '/saved-key.js?cb=d2577831';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 

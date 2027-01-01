@@ -1,7 +1,7 @@
 // Choosing a profile picture (pfp.js keeps and shows them): the small face by the wallet chip, and the sheet the wallet menu opens to pick one of the Zombis, Zorgified
 // Zombis and zOrgz the connected account holds (from our holdings index, which the server checks again before it accepts a choice). Loaded only when an account is
 // connected or the sheet is opened, so a page without a wallet pays nothing for it.
-import { overlay, esc } from '/trade/sheet.js?cb=cbbc864b';
+import { overlay, esc } from '/trade/sheet.js?cb=222af970';
 import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=6b83a852';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 

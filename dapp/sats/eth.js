@@ -1,6 +1,6 @@
 // ETH panel of the Secret Sats page: the EVM pool (docs/EVM-POOL.md) on Ethereum, Base and Robinhood Chain, under the
 // same Tacit key as the sats side. mount(el, ctx) renders into el.
-//   ctx = { wallet, network, ensureKey, errMsg, onWallet, hold, toast, ethProvider }   ethProvider(): the Ethereum wallet connected on the page, if any
+//   ctx = { wallet, network, errMsg, onWallet, hold, toast, signIn, connectEth }   connectEth(): { provider, address } of the Ethereum wallet the person uses, or null
 // Proofs run in a worker on this device and a relay submits them, so no gas and no funded address are needed.
 // The proving key is the ceremony's: /evm-pool/pin.json names it and its files by SHA-256.
 // Link: /sats#eth=<chain id>[&do=send|withdraw] opens this panel on that chain, at that form.
@@ -210,15 +210,8 @@ export async function mount(root, ctx) {
     );
   }
 
-  function locked() {
-    body.replaceChildren(
-      el('p', { class: 'note' }, 'Unlock your wallet to see your private ETH.'),
-      el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: async () => { try { await ctx.ensureKey(); render(); } catch (e) { say(errText(e), 'error'); } } }, 'Unlock')),
-    );
-  }
-
   function signedOut() {
-    body.replaceChildren(el('p', { class: 'note' }, 'Connect a wallet above to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.'));
+    body.replaceChildren(el('p', { class: 'note' }, el('button', { class: 'link-btn', type: 'button', onclick: () => ctx.signIn() }, 'Sign in'), ' to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.'));
   }
 
   function wallet() {
@@ -290,11 +283,11 @@ export async function mount(root, ctx) {
     await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + chain.chainId.toString(16) }] });
     if (!(await on())) throw new Error(`Switch your wallet to ${chain.name}, then try again.`);
   }
-  // A browser wallet (EIP-1193) on this chain, as the pool wallet's signer. Its send comes after proving, so it checks the chain again then.
+  // The person's Ethereum wallet on this chain, as the pool wallet's signer. Its send comes after proving, so it checks the chain again then.
   async function browserSigner() {
-    const eth = guardProvider(ctx.ethProvider?.() || globalThis.ethereum);
-    if (!eth?.request) throw new Error('No browser wallet found.');
-    const [from] = await eth.request({ method: 'eth_requestAccounts' });
+    const c = await ctx.connectEth();
+    if (!c) throw new Error('Cancelled.');
+    const eth = guardProvider(c.provider), from = '0x' + c.address;
     await onThisChain(eth);
     return { address: from, send: async ({ to, data, value }) => { await onThisChain(eth); return eth.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] }); } };
   }
@@ -315,7 +308,7 @@ export async function mount(root, ctx) {
     else if (min) p.textContent = `At today's gas price, send at least ${fmtEth(min)} at a time.`;
     p.hidden = !p.textContent;
     const collect = root.querySelector('#eth-collect');
-    if (collect) collect.hidden = !(held > 0n && (stuck || !chain.keeper) && (ctx.ethProvider?.() || globalThis.ethereum)?.request);
+    if (collect) collect.hidden = !(held > 0n && (stuck || !chain.keeper));
     const fee = root.querySelector('#eth-fee');
     if (fee) { fee.textContent = q?.fee ? `The relay's fee is ${fmtEth(BigInt(q.fee))} now, taken from your private balance.` : ''; fee.hidden = !fee.textContent; }
   }
@@ -421,7 +414,6 @@ export async function mount(root, ctx) {
     try { open = await isLive(); } catch (e) { if (my === drawing) unreachable(e); return; }
     if (my !== drawing) return;
     if (!open) return closed();
-    if (!ctx.wallet?.priv) return locked();
     main();
     timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
   }
