@@ -38,7 +38,7 @@ const ADDR = '0x' + 'ab'.repeat(20);
 const missSrc = (src) => cut(src, 'const HX_PAYS = ', 'const hxToHint = ') + cut(src, 'const hxRcptKind = ', 'async function hxSendOutQuote(');
 const fitScope = (HX) => ({ HX, hxNamed: () => false, hxSendBtc: () => false, hxBtcX: () => false, hxSendOf: () => ['', 'TAC'], recipientOf: () => {}, SPXP: false });
 const COINS = [['sfeth', 'ETH'], ['ctac', 'TAC'], ['ether', 'ETH']], HOMES = { starfish: 'Starfish', pay: 'Pay pool', chain: 'Tacit chain', v1: 'V1 pool' };
-const missScope = (HX) => ({ ...fitScope(HX), isStealthMeta: isMeta, hxSendOf: (k = HX.send) => COINS.find(([x]) => x === k), hxSendList: () => COINS, hxSendHid: () => false, hxIsLp: () => false, hxSendWallet: (k) => k === 'ether', hxTo: () => HX.rcpt,
+const missScope = (HX) => ({ ...fitScope(HX), payDepositsOpen: () => false, hxChainWalletRoute: () => false, isStealthMeta: isMeta, hxSendOf: (k = HX.send) => COINS.find(([x]) => x === k), hxSendList: () => COINS, hxSendHid: () => false, hxIsLp: () => false, hxSendWallet: (k) => k === 'ether', hxTo: () => HX.rcpt,
   hxHomeOf: (k) => ({ sfeth: 'starfish', ctac: 'chain' }[k] || 'v1'), hxHeldOf: () => null, hxPlaceOf: (_, k) => (k === 'ether' ? 'wallet' : 'private'), HX_SENDKIND: { sfeth: 'eth', ctac: 'tac', ether: 'eth' }, HX_HOME: HOMES });
 
 // The form's code at the branch point (7a50cb7 dapp/front/main.js), word for word: never run, only its text is read. It is kept here because a CI checkout holds the newest commit
