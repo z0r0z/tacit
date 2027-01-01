@@ -3301,7 +3301,9 @@ function pfLoad(force = false, { userRescan = false } = {}) {
   if (PFL.p && PFL.who === who && !force) return PFL.p;
   PFL.who = who;
   const pub = S.key?.pubHex, farmFresh = FARM.precision && FARM.precision.who === S.address && Date.now() - FARM.precision.at < 60e3 && MKT.who === mktWho().join();
+  if (force) NFTG.m?.again();
   const jobs = [force ? loadFarms(true) : FARM.q ? FARM.q.p : farmFresh ? null : loadFarms(), loadTacPrice(force), pvLoad(force), vaultPeek(force)];
+  if (PFP.on && mktWho().length && MKT.nfts !== mktWho().join()) jobs.push(loadMarkets());      // (a read of the markets from before this view did not count its NFTs)
   if (pub) {
     jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force, { userRescan }).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
     loadHeld(force).catch(() => {});      // the Bitcoin pool, and after everything else this device's Ethereum pay pool, which nothing here waits for
@@ -3325,6 +3327,9 @@ function pfReads() {
   if (who) {
     add('public tokens', PUBX.who !== who && (!!FARM.q || FARM.errs?.who !== S.address), PUBX.who !== who);
     add('liquidity', MKT.who !== who && MKT.failed !== who, MKT.failed === who);
+    // (what the wallet holds in the NFT vaults comes with the liquidity's read, and is said once that is in)
+    const nft = !PFP.on || MKT.who !== who || MKT.failed === who ? null : NFTG.m ? NFTG.m.state(mktWho()) : NFTG.bad ? 'failed' : 'reading';
+    if (nft) add('NFT vaults', nft === 'reading', nft === 'failed');
   }
   if (S.wallet) { const bad = VE.missed === S.wallet; add('vaults', !bad && (VE.who !== S.wallet || !VE.at), bad || VE.S.failed); }
   if (PV.who !== pvWho() || !PV.roots) { if (typeof Worker === 'function') add('Starfish and Tide Pool', true, false); }
@@ -3342,6 +3347,10 @@ const pfWhere = (r) => (!r.note ? r.placeName : typeof r.note === 'string' ? `${
 function paintPortfolio() { paintPfPage(); }
 
 const PFP = { on: false, open: null };
+// The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
+const NFTG = { m: null, bad: false };
+const nftReady = lazy(() => import('/front/gallery.js?cb=8cd715cc').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+  patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
 const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
@@ -3353,7 +3362,7 @@ const PF_ACTS = { tac: [['Bridge', '/#/chains/bridge'], ['Swap', '/#card=swap:ta
 function pfActs(a) {
   const to = (r) => (r.place === 'starfish' ? r.href : PF_SEND[r.key] ? `/#card=send:${PF_SEND[r.key]}` : r.btcAsset === TAC_BTC_ID ? '/#card=send:tacb' : null), units = (r) => r.v * 10n ** BigInt(18 - r.dec);
   const most = a.rows.filter((r) => r.v > 0n && to(r)).sort((x, y) => (units(x) < units(y) ? 1 : -1))[0];
-  return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || [])];
+  return [...(most ? [['Send', to(most)]] : []), ...(PF_ACTS[a.id] || a.rows.find((r) => r.acts)?.acts || [])];
 }
 function pfPageView() {
   const groups = DASH.groups || [], w = DASH.worth, pf = byAsset(groups, { kind: dashKind, seen: lastSeenOf }), reads = pfReads(), reading = reads.filter((r) => r.state === 'reading').map((r) => r.name), failed = reads.filter((r) => r.state === 'failed').map((r) => r.name);
@@ -3367,7 +3376,7 @@ function pfPageView() {
   const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total${sum > 0 && reading.length ? ' so far' : ''}</span>${share >= 0.005 ? html`<span>${share >= 0.999 ? 'all private' : `${Math.min(99, Math.round(share * 100))}% private`}</span>` : ''}</div>
     ${sum > 0 ? html`<p class="ppg-big num${waiting > 0 ? ' stale' : ''}">${usdFmt(sum)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
-      : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">Nothing held yet.</p>`
+      : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">${NFTG.m?.held(mktWho()) ? 'Only NFTs so far, shown below.' : 'Nothing held yet.'}</p>`
       : html`<p class="ppg-big num none">—</p><p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : reading.length || wbReading ? 'Reading what you hold…' : !w ? 'Its worth shows once the prices are read.' : 'Nothing found in the places that could be read.'}</p>`}
     ${dashId() && reading.length ? html`<p class="note ppg-reads">Still reading: ${names(reading)}.</p>` : ''}${dashId() && failed.length ? html`<p class="note ppg-reads">Could not read all of: ${names(failed)}. <button class="link" type="button" data-pf-again>Try again</button></p>` : ''}
     <p class="note" id="dash-since"${DASH.since ? '' : ' hidden'}>${DASH.since || ''}</p></div>`;
@@ -3410,7 +3419,7 @@ function pfPageView() {
     <div class="ppg-card ppg-o2"><h2>Needs you</h2>${needs.length ? html`<div class="ppg-needs">${needs}</div>` : html`<p class="note">${none('Nothing is waiting on you.', 'Nothing so far. Still reading.', 'Open a wallet to see what is waiting on you.')}</p>`}</div>
     <div class="ppg-card ppg-o4"><h2>Positions</h2>${positions.length ? html`<ul class="wbal">${positions.map(row)}</ul>${pf.owed.length ? html`<p class="note">Loans and vaults are listed here, not counted in the total.</p>` : ''}${mkNote}` : mkFailed ? mkNote : mkReading ? html`<p class="note">Reading your liquidity…</p>` : html`<p class="note">${none('No liquidity, farm or loan yet.', 'None so far. Still reading.', 'Your liquidity, farms and loans show here.')} <a href="/farm/">Farm</a></p>`}</div>
     ${pf.earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${pf.earned.map(row)}</ul></div>` : ''}
-  </div></div>`;
+  </div></div><section class="ppg-card ppg-nft" data-k="nft" data-live aria-labelledby="nf-h" hidden></section>`;
 }
 // The view is put in place node by node. Whatever says the same as before stays the element it was, so the focus, a button held down or a line being copied outlives a read that lands meanwhile: written
 // anew as a whole, the page lost a press whose button was replaced between its down and its up. `data-k` names a node among its siblings, so a list that changes its order moves its rows instead of rewriting
@@ -3439,11 +3448,13 @@ function paintPfPage() {
   if (re) { const t = wbReading ? 'Reading…' : 'Refresh'; if (re.textContent !== t) re.textContent = t; re.disabled = wbReading; re.hidden = !dashId(); }
   if (!PFP.on && !dashId()) { el.__v = el.innerHTML = ''; return; }
   const view = pfPageView().s;
-  if (el.__v === view) return;
-  const next = document.createElement('template'), held = el.contains(document.activeElement) ? document.activeElement : null;
-  next.innerHTML = el.__v = view;
-  pfPatch(el, next.content);
-  if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });      // (a row that moved lets go of the focus)
+  if (el.__v !== view) {
+    const next = document.createElement('template'), held = el.contains(document.activeElement) ? document.activeElement : null;
+    next.innerHTML = el.__v = view;
+    pfPatch(el, next.content);
+    if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });      // (a row that moved lets go of the focus)
+  }
+  if (PFP.on) NFTG.m?.draw($('.ppg-nft', el), mktWho());
 }
 const SEC_TITLE = { payments: 'payments', defi: 'defi', tac: '$TAC', chains: 'chains', menu: 'more' };
 function viewTitle() {
@@ -3479,7 +3490,7 @@ function pfPageSet(on) {
   for (const a of $$('a[href="/#portfolio"]')) { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (!on) { PFP.open = null; for (const c of [PV.starfish, PV.tide]) if (!c.p) pvClose(c); }
   paintPfPage();
-  if (on) pfLoad();
+  if (on) { nftReady().then(nftHere, () => { NFTG.bad = true; dashSoon(); }); pfLoad(); }
 }
 $('#ppg-re').onclick = () => pfRefresh();
 $('#ppg-body').onclick = (e) => {
@@ -9158,24 +9169,37 @@ function marketPools() {
 }
 async function loadMarkets() {
   const holders = mktWho(), who = holders.join(), my = ++MKT.seq;
-  if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null }); return; }
+  if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null, nfts: null }); return; }
   const current = () => my === MKT.seq && mktWho().join() === who;
+  MKT.nfts = PFP.on ? who : null;
   try {
+    // on the Portfolio, its NFTs are counted in the same read (front/gallery.js, which is given the answers after the markets'); a page that cannot load that goes on without it
+    const [found, nft] = await Promise.all([marketPools(), PFP.on ? Promise.race([nftReady(), sleep(5e3)]).then((g) => g?.ask(holders) ?? null, () => null) : null]);
+    if (!nft && current()) MKT.nfts = null;
     // the vault tokens' markets, and the TAC / ETH pool (a fixed address: its shares left out of the farm are the wallet's own, whichever of the holders keeps them)
-    const pools = [...await marketPools(), { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
+    const pools = [...found, { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
     const calls = pools.flatMap((m) => [{ to: m.pool, data: SEL.reserve0 }, { to: m.pool, data: SEL.reserve1 }, { to: m.pool, data: SEL.totalSupply }, ...holders.map((a) => ({ to: m.pool, data: SEL.balanceOf + addrWord(a) }))]);
     const blkAt = calls.push({ to: ADDR.multicall, data: SEL.blockNumber }) - 1;
+    if (nft) calls.push(...nft.calls);
     // as the farm read does: a node behind the newest block this page has seen is asked again, so shares just added on the vault page show
     const { r } = await readFrom(seenFloor(), async (block, fresh) => { const r = await multicall(calls, block, fresh ? notLight() : RPCS); return { r, at: r[blkAt] ? Number(wordAt(r[blkAt], 0)) : null }; });
+    if (nft && current()) nft.take(r.slice(blkAt + 1));
     if (r.slice(0, blkAt).some((x) => !x)) throw new Error('a market did not answer');
     const w = (i) => wordAt(r[i], 0);
     const held = pools.map((m, i) => ({ ...m, r0: w(i * per), r1: w(i * per + 1), supply: w(i * per + 2), mine: holders.reduce((a, _, h) => a + w(i * per + 3 + h), 0n) }));
     if (!current()) return;
     Object.assign(MKT, { who, held, failed: null });
   } catch (e) {
-    if (current()) MKT.failed = who;
+    if (current()) Object.assign(MKT, { failed: who, nfts: null });
     throw e;
   } finally { if (current()) dashSoon(); }
+}
+// The part of the page that shows the NFTs is here. Come later than a read of the markets waits for it, they were not counted in that one, so it is made again.
+function nftHere() {
+  const who = mktWho().join();
+  NFTG.bad = false;
+  if (who && PFP.on && MKT.nfts !== who) loadMarkets().catch(() => {});
+  paintPfPage();
 }
 const loadFarms = (force = false, o = {}) => once(FARM, `${S.address}|${S.key?.pubHex}`, (cur) => readFarms(cur, force, o), force);
 async function readFarms(current, force = false, o = {}) {
@@ -11096,6 +11120,7 @@ function dashItems() {
   { const x = FARM.precision; if (x && S.address && x.who === S.address && x.staked > 0n) out.push({ key: 'pubf', icons: ['tk-tac', 'tk-eth'], ring: true, label: 'TAC / ETH', unit: 'ETH', dec: 18, max: 4, v: x.mine.eth * 2n, noDelta: true, show: true, open: 'farm/public', meta: 'public, in the old farm, earning points' }); }
   // liquidity the wallet holds itself, out of the farm: its shares in the TAC / ETH pool and in the vault tokens' markets (loadMarkets)
   if (MKT.who && MKT.who === mktWho().join()) out.push(...marketRows(MKT.held));
+  if (NFTG.m) out.push(...NFTG.m.rows(mktWho()));      // (and what it holds in the NFT shop's vaults)
   { const rw = s ? spendable('rtac') : 0n, ww = wtacHere();
     if (rw > 0n || ww > 0n) out.push({ key: 'rtac', icon: 'tk-tac', label: 'wTAC', unit: 'wTAC', dec: 18, max: 2, v: rw * (big(FARM.program?.unitScale) || E10) + ww, show: true, open: 'farm',
       meta: rw && ww ? `private, and some in ${your()}` : rw ? 'private, farm rewards' : `in ${your()}, farm rewards` }); }
