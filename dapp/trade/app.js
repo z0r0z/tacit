@@ -16,7 +16,7 @@ import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.
 import { tabKeyRead } from '/tab-key.js?cb=46b13a90';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=b3ad0d0e';
+import { mountFarm } from '/trade/farm.js?cb=b28193be';
 import { mountLimit } from '/trade/limit.js?cb=d697599b';
 import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
 import { makePointsNote } from '/points-note.js?cb=9e3d1fba';

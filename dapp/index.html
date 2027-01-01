@@ -20,7 +20,7 @@
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- asked for after the page and its fonts, which the first paint is made of: none of these holds it -->
-<link rel="preload" href="/front/page.css?cb=952c2d1b" as="style" fetchpriority="low">
+<link rel="preload" href="/front/page.css?cb=68eb7d71" as="style" fetchpriority="low">
 <link rel="preload" href="/front/wallet.css?cb=88825a7e" as="style" fetchpriority="low">
 <link rel="preload" href="/swap/card.css?cb=331803fe" as="style" fetchpriority="low">
 <title>tacit defi</title>
@@ -48,7 +48,7 @@
 <link rel="modulepreload" href="/lander/scene.js?cb=38d08408">
 <link rel="modulepreload" href="/lander/player.js?cb=b31faf32">
 <link rel="modulepreload" href="/front/tile.js?cb=77c836aa">
-<link rel="modulepreload" href="/front/main.js?cb=9d0bbf61">
+<link rel="modulepreload" href="/front/main.js?cb=6f79d7dd">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -80,7 +80,7 @@
 <link rel="modulepreload" href="/confidential-payout.js?cb=6360255f">
 <link rel="modulepreload" href="/bridge-all.js?cb=45f85325">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=c80fdf8a">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=82465903">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/pool-hint.js?cb=a5413c70">
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
@@ -670,7 +670,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
     & .lv { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 56px; } & .lv .pxs { justify-content: flex-start; } & .lv .proof { gap: 20px 40px; } & .lv .proof b { font-size: 48px; }
     & .as { padding-top: 64px; } & .vb { gap: 26px; padding: 36px 0 40px; } & .ld-end { padding-top: 72px; }
     & .vb-l { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 16px; } & .as-c { width: 116px; margin-left: -6px; } & .vb-a { width: 104px; }
-    & .vb-v .vb-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } & .vb-v .vb-a { width: 100%; } & .vb h3 { margin-top: 10px; font-size: 23px; }
+    & .vb-v .vb-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } & .vb-v .vb-a { width: 100%; max-width: 148px; } & .vb h3 { margin-top: 10px; font-size: 23px; }
     & .vb-t { grid-template-columns: minmax(0, 1fr); } & .vb-c .as-c { width: 148px; margin-left: -8px; }
   }
 }
@@ -1486,7 +1486,7 @@ html:has(dialog.mobile-drawer[open]) { overflow: hidden; }
 })();</script>
 <!-- route:end -->
 <!-- the page's own sheet, whole: the styles above are the part of it the plain page shows, picked by the build (build/first-styles.mjs). front-route.js lets it in once the page is painted -->
-<link rel="stylesheet" href="/front/page.css?cb=952c2d1b" media="print" id="page-css">
+<link rel="stylesheet" href="/front/page.css?cb=68eb7d71" media="print" id="page-css">
 <!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
      own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
 <link rel="stylesheet" href="/front/wallet.css?cb=88825a7e" media="print">
@@ -2342,7 +2342,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </defs>
 </svg>
 <script type="module" src="/lander/lander.js?cb=ecb0ee4c"></script>
-<script type="module" src="/front/main.js?cb=9d0bbf61"></script>
+<script type="module" src="/front/main.js?cb=6f79d7dd"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>

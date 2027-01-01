@@ -7,8 +7,8 @@ import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=d
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=e6c499d7';
-import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=c80fdf8a';
-import { mountFarm } from '/trade/farm.js?cb=b3ad0d0e';
+import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
+import { mountFarm } from '/trade/farm.js?cb=b28193be';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, fine = matchMedia('(pointer: fine)').matches;

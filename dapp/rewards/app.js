@@ -7,7 +7,7 @@ import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.j
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
 import { rememberOwed } from '/trade/rewards-dot.js?cb=220b00bc';
 import { readTasks, starfishView } from '/rewards/earn.js?cb=ef700683';
-import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=c80fdf8a';
+import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
@@ -731,7 +731,7 @@ const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 const styles = (href) => new Promise((done) => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href }); l.onload = l.onerror = done; document.head.append(l); });
 const ethCall = (to, data, block = 'latest', o = {}) => readRpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=b3ad0d0e'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=b28193be'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
     .then(([{ mountFarm }]) => {
       const done = () => { react('up', 3000); said('Farm updated'); showFarm(); farmChanged(); };
       return mountFarm($('#farm-host'), { ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc: readRpc, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => ethUsd, txLink, onDone: done });
