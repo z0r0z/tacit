@@ -172,7 +172,8 @@
   if (navigator.webdriver && !window.__tacitUpd) return;
   const EVERY = 10 * 60e3;
   let mine = null, at = 0, said = false;
-  const tag = () => fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then((r) => (r.ok ? (r.headers.get('etag') || '').replace(/^W\//, '') || null : null), () => null);
+  const at = location.pathname;      // the page this tab loaded: the address can change under it (the front page's /swap), and another page's tag would read as an update
+  const tag = () => fetch(at, { method: 'HEAD', cache: 'no-store' }).then((r) => (r.ok ? (r.headers.get('etag') || '').replace(/^W\//, '') || null : null), () => null);
   const say = () => {
     said = true;
     const bar = document.createElement('div'), go = document.createElement('button');
