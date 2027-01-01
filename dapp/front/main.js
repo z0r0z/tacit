@@ -24,7 +24,7 @@ import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNE
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
 import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
-import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVenues } from '/evm-trade-venues.js?cb=59ea4223';
+import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVenues } from '/evm-trade-venues.js?cb=a71bcd61';
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=e6c499d7';
@@ -8792,7 +8792,7 @@ function paintHints() {
   el.hidden = true;
 }
 function hintGo(id) {
-  if (id === 'trade') { location.href = '/trade/tac/?src=chip'; return; }
+  if (id === 'trade') { location.href = '/trade/tac/'; return; }
   if (id === 'bal') { openPortfolio(); return; }
   if (id === 'act') openAct();
 }
@@ -12793,7 +12793,7 @@ const VE = { p: null, E: null, M: null, VS: null, at: 0, who: null, feedAt: 0, s
 class VaultStop extends Error { constructor() { super('Cancelled in your wallet. Nothing was sent.'); } }
 const veNo = (e) => (swcNo(e)?.userStopped ? new VaultStop() : e);
 const veEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => escMap[c]);
-const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=0c356a79'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=03de2158'), import('/vault/feed.js?cb=d8478f26'), import('/vault/math.js?cb=57814eee')])
+const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=81c9bddb'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=ecd163c3'), import('/vault/feed.js?cb=4f61fae8'), import('/vault/math.js?cb=57814eee')])
   .then(([eng, { DEPLOYMENTS }, C, Fd, M]) => {
     const A = /^0x[0-9a-fA-F]{40}$/, hint = (h) => (h && ['tac', 'synth', 'oracle', 'feed'].every((k) => A.test(h[k] || '')) ? Object.fromEntries(['tac', 'synth', 'oracle', 'feed'].map((k) => [k, h[k].toLowerCase()])) : null);
     VE.M = M;
@@ -16133,7 +16133,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8bcd53e5').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=b82766ab').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -16288,7 +16288,7 @@ async function homeStakeLoad() {
     homeStakeStatus.hidden = true;
   } catch {
     if (session !== homeStakeSession || !homeStakeActive()) return;
-    mount(homeStakeStatus, html`TAC staking is unavailable here. <a class="link" href="/tac/?v=stake&amp;in=tac#private">Open the Stake page</a>`);
+    mount(homeStakeStatus, html`TAC staking is unavailable here. <a class="link" href="/tac/?v=stake#private">Open the Stake page</a>`);
   }
 }
 const homeTransaction = mountSheet(transactionDialog, {
@@ -17167,7 +17167,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=4e1e79c1')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=05449d47')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

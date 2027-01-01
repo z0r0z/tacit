@@ -148,13 +148,20 @@ const coarse = decodeTape(fx.coarse, TAPE_COARSE), fine = decodeTape(fx.fine, TA
 // ── comparing the lanes ──
 {
   const ethBar = { t: 0, open: 13300, high: 13500, low: 13200, close: 13400, vol: 1, n: 1 };
-  const eth = ethLaneUsd(ethBar, 2549), btc = btcLaneUsd({ t: 0, open: 150, high: 160, low: 140, close: 150, vol: 1, n: 1 }, 83438);
+  const eth = ethLaneUsd(ethBar, 3600, () => 2549), btc = btcLaneUsd({ t: 0, open: 150, high: 160, low: 140, close: 150, vol: 1, n: 1 }, 3600, () => 83438);
   assert.ok(Math.abs(eth.close - 2549 / 13400) < 1e-12 && eth.high >= eth.low, 'ETH lane: dollars per TAC = ETH/USD ÷ TAC per ETH');
   assert.ok(Math.abs(btc.close - 150 * 83438 / 1e8) < 1e-12, 'Bitcoin lane: dollars per TAC = sats × BTC/USD ÷ 1e8');
   assert.ok(Math.abs(gap(eth.close, btc.close) - (btc.close / eth.close - 1)) < 1e-12 && gap(0, 1) === null);
   const bars = [{ t: 100, close: 1 }, { t: 200, close: 2 }, { t: 300, close: 3 }];
   assert.equal(closeAt(bars, 250), 2); assert.equal(closeAt(bars, 300), 3); assert.equal(closeAt(bars, 50), null); assert.equal(closeAt(bars, 9999), 3);
-  ok('both lanes in dollars at today\'s rates, the gap between them, and the last close at a time');
+  // each at the rate of its own time: a bar opens at the rate when it opened and closes at the rate when it closed, so the next bar still opens where this one closed
+  const rate = (t) => 2000 + t / 36, flat = (t) => ({ t, open: 10000, high: 10000, low: 10000, close: 10000, vol: 1, n: 1 });
+  const a = ethLaneUsd(flat(0), 3600, rate), b = ethLaneUsd(flat(3600), 3600, rate);
+  assert.ok(Math.abs(a.open - 0.2) < 1e-12 && Math.abs(a.close - 0.21) < 1e-12 && a.close === b.open, `a day only ETH moved moves in dollars, without a step between bars (${a.open} ${a.close} ${b.open})`);
+  assert.ok(a.high >= a.close && a.low <= a.open, 'and its high and low hold its open and close');
+  assert.ok(Math.abs(ethLaneUsd(flat(3600), 3600, rate, 3960).close - 2110 / 10000) < 1e-12, 'the bar still open closes at the rate now');
+  const gone = ethLaneUsd({ ...flat(0), high: 0 }, 3600, rate); assert.ok(gone.high >= gone.low && Number.isFinite(gone.high) && Number.isFinite(gone.low), 'a bar with no range stays a bar');
+  ok('both lanes in dollars at the rate of their own time, the gap between them, and the last close at a time');
 }
 
 // ── volume over a window ──

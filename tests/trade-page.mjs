@@ -167,7 +167,7 @@ try {
   // What an amount of ETH buys follows the pool's price on the day (the fork is the chain's own): at least 80% of the amount at that price, which leaves room for the impact and the fee of 2 ETH.
   const ethPerTac = Number((sub.match(/1 TAC = ([\d.]+) ETH/) || [])[1]), minTac = (eth) => Math.floor((eth / ethPerTac) * 0.8);
   ok(/^\$\d+\.\d{2,}/.test(head), `the head shows TAC's price in dollars (${head})`);
-  ok(/1 TAC = [\d.]+ ETH/.test(sub) && /24h volume [\d.,]+ ETH/.test(sub), `and in ETH and the day's volume, each figure with its name (${sub.slice(0, 120)})`);
+  ok(/1 TAC = [\d.]+ ETH/.test(sub) && /24h volume \$[\d.,]+[kM]?/.test(sub), `and in ETH and the day's volume in dollars, each figure with its name (${sub.slice(0, 120)})`);
   const lanes = await p.$$eval('#lanes .lane', (ls) => ls.map((l) => l.textContent.replace(/\s+/g, ' ').trim()));
   ok(lanes.length === 4 && /Precision pool.*\$\d+\.\d+.*ETH.*the reference/.test(lanes[0]) && /Tacit pool.*\$\d+\.\d+.*ETH.*vs Precision/.test(lanes[1]) && /Bitcoin · last trade.*\$0\.\d+.*150 sats/.test(lanes[2]) && /Bitcoin · cheapest ask.*\$0\.\d+.*157 sats/.test(lanes[3]), `four prices, each in dollars with ETH or sats and its gap against Precision (${lanes.map((l) => l.slice(0, 60)).join(' | ')})`);
   ok(/^On Bitcoin, the last trade was (level with|\d+% (above|below)) Ethereum’s price(, (and|but) the cheapest ask is (level with|\d+% (above|below)) it)?\.$/.test((await text(p, '#gapnote')).trim()), `Bitcoin's last trade and its cheapest ask are each set against Ethereum's price in words (${(await text(p, '#gapnote')).slice(0, 160)})`);
@@ -185,7 +185,7 @@ try {
   const offered = await p.$$eval('#range-seg button', (b) => b.map((x) => x.textContent));
   ok(offered.at(-1) === 'All' && offered[0] === '1D' && new Set(offered).size === offered.length, `the ranges offered are the ones that differ for the history there is (${offered.join(' ')})`);
   const sub2 = (await text(p, '#px-sub')).replace(/\s+/g, ' ');
-  ok(/1h\s*[+−]?[\d.]+%/.test(sub2) && /24h\s*[+−]?[\d.]+%/.test(sub2) && /Liquidity \$[\d.,]+[kM]?/.test(sub2) && /FDV \$[\d.,]+[kM]?/.test(sub2), `the headline gives the move over 1h, 6h, 24h and 7d, the pool's liquidity and the fully diluted value (${sub2.slice(0, 150)})`);
+  ok([/1h\s*[+−]?[\d.]+%/, /24h\s*[+−]?[\d.]+%/, /7d\s*[+−]?[\d.]+%/, /30d\s*[+−]?[\d.]+%/, /Liquidity \$[\d.,]+[kM]?/, /FDV \$[\d.,]+[kM]?/].every((re) => re.test(sub2)), `the headline gives the move over 1h, 24h, 7d and 30d, the pool's liquidity and the fully diluted value (${sub2.slice(0, 150)})`);
   await p.hover('#chart svg', { position: { x: 300, y: 150 } });
   await until(p, () => /\d{2}:\d{2}/.test(document.querySelector('#ch-read')?.textContent || ''), null, 10000);
   ok(await p.$eval('#chart .cross .cd', (c) => c.getAttribute('visibility') === 'visible') && (await p.$eval('.chart-tip', (e) => e.hidden)) && /^\$\d+\.\d{2,4}/.test(await text(p, '#ch-read')), 'a pointer on the line reads the price and time at that bar in the line above, with a dot on the line and no box over it');
@@ -258,7 +258,7 @@ try {
   ok(/Every trade on the Bitcoin order book since \d{1,2} \w{3,4} 2026/.test(await text(p, '#chart-note')), 'and says where they come from');
   await p.click('[data-lane="cmp"]'); await until(p, () => document.querySelectorAll('#chart polyline').length === 2);
   ok((await lines(p)) === 2 && !(await p.$('#chart .body')), 'Compare draws the two lanes as lines in dollars');
-  ok(/Ethereum and Bitcoin in dollars, at today’s ETH and BTC prices/.test(await text(p, '#chart-note')), 'and says they are at today\'s rates');
+  ok(/Ethereum and Bitcoin in dollars, each at the rate of its moment/.test(await text(p, '#chart-note')), 'and says each is at the rate of its moment');
   // prices a hair apart (the Tacit pool beside the Precision pool) each keep a whole tag: they are spaced out, not drawn one over the other
   const tagYs = await p.evaluate(async () => {
     const { mountChart } = await import('/trade/chart.js');

@@ -6,12 +6,11 @@
 
 const API = 'https://api.tacit.finance';
 export const EVENTS = [
-  'trade_view', 'trade_via_menu', 'trade_via_chip', 'trade_via_lander', 'trade_via_assets', 'trade_via_share',
+  'trade_view',
   'lane_btc', 'lane_eth', 'lane_cmp', 'lane_btc_link', 'btc_alt_click',
   'buy_btc_click', 'bid_btc_click', 'sell_btc_click', 'list_btc_click', 'btc_sheet_open',
   'lot_check_start', 'lot_check_pass', 'lot_check_fail', 'btc_bought', 'btc_sold', 'btc_listed',
 ];
-export const SOURCES = ['menu', 'chip', 'lander', 'assets', 'share'];     // where a link to the trade page says it was followed from (?src=)
 const LIST = new Set(EVENTS);
 
 export function enabled(env = globalThis) {

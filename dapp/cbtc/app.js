@@ -10,8 +10,8 @@ import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=a719d4d2';
 import { btcWay, btcSeen } from '/trade/btc-way.js?cb=822f6117';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=4a125d50';
-import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=8b8534e2';
+import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=1a651a6e';
+import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=5345a990';
 import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=d4b2bf29';
 
 const SCAN = 'https://etherscan.io/', MEMPOOL = 'https://mempool.space/';

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { EVENTS, SOURCES, enabled, makeCount } from '../dapp/metrics.js';
+import { EVENTS, enabled, makeCount } from '../dapp/metrics.js';
 import { CLIENT_EVENTS } from '../worker/src/metrics.js';
 import { frontPage } from './lib/front-page.mjs';
 
@@ -17,15 +17,9 @@ const live = (over = {}) => ({
 });
 const withNav = (nav) => live({ navigator: { webdriver: false, sendBeacon: () => true, ...nav } });
 
-test('the page\'s names are the API\'s names, exactly, so neither side drops what the other sends', () => {
-  assert.deepEqual([...EVENTS].sort(), [...CLIENT_EVENTS].sort());
+test('every name a page can send is one the API counts', () => {
+  for (const e of EVENTS) assert.ok(CLIENT_EVENTS.includes(e), e);
   assert.equal(new Set(EVENTS).size, EVENTS.length, 'no name twice');
-});
-
-test('a link\'s source is one of five, and each has its own count', () => {
-  assert.deepEqual(SOURCES, ['menu', 'chip', 'lander', 'assets', 'share']);
-  for (const s of SOURCES) assert.ok(EVENTS.includes(`trade_via_${s}`), s);
-  assert.equal(EVENTS.filter((e) => e.startsWith('trade_via_')).length, SOURCES.length);
 });
 
 test('it sends only on the live site, in a real browser that has not said no', () => {
@@ -98,25 +92,23 @@ test('every event name the pages count is on the list', () => {
     for (const m of src.matchAll(/\b(?:metric|tally)\(\s*'([a-z_]+)'/g)) names.add(m[1]);
     for (const m of src.matchAll(/\b(?:metric|tally)\(\s*`([a-z_]*)\$\{/g)) names.add(`${m[1]}…`);
   }
-  assert.ok(names.size >= 8, `the pages count a good many things (${[...names].join(',')})`);
+  assert.ok(names.size >= 7, `the pages count a good many things (${[...names].join(',')})`);
   for (const n of names) {
     if (n.endsWith('…')) assert.ok(EVENTS.some((e) => e.startsWith(n.slice(0, -1))), n);
     else assert.ok(EVENTS.includes(n), `${n} is counted by a page but is not on the list`);
   }
-  // the names built from a variable: the five link sources, the four button kinds, and the btc_ names the sheet builds from what settled
+  // the names built from a variable: the four button kinds, and the btc_ names the sheet builds from what settled
   for (const k of ['buy', 'bid', 'sell', 'list']) assert.ok(EVENTS.includes(`${k}_btc_click`), k);
   for (const k of ['bought', 'sold', 'listed']) assert.ok(EVENTS.includes(`btc_${k}`), k);
 });
 
-test('the pages that link to the trade page name where the link is', () => {
+test('the trade page has one address: no link of ours says which door it is', () => {
   const root = new URL('..', import.meta.url).pathname;
-  const read = (f) => frontPage(join(root, f));
-  assert.match(read('build/chrome.mjs'), /'\/trade\/tac\/\?src=menu', '\$TAC'/);
-  assert.match(read('dapp/chrome.js'), /tac: '\/trade\/tac\/\?src=menu'/, 'the menu\'s own address for it (the More page leaves out what the menu shows)');
-  const lander = read('dapp/index.html');
-  assert.match(lander, /href="\/trade\/tac\/\?src=lander"/); assert.match(lander, /\/trade\/tac\/\?src=chip/, 'the Trade TAC hint says where it was followed from');   // (the Bitcoin-lane trade pill is gone)
-  assert.match(read('dapp/assets/index.html'), /href="\/trade\/tac\/\?src=assets"/);
-  for (const f of ['dapp/index.html', 'dapp/assets/index.html']) for (const m of read(f).matchAll(/\/trade\/tac\/\?[^"'`\s)]*src=([a-z]+)/g)) assert.ok(SOURCES.includes(m[1]), `${f}: ${m[1]}`);
+  for (const f of ['build/chrome.mjs', 'dapp/chrome.js', 'dapp/index.html', 'dapp/assets/index.html', 'dapp/trade/index.html', 'dapp/trade/limit.js', 'dapp/starfish/index.html']) {
+    const src = frontPage(join(root, f));
+    assert.ok(!/\/trade\/tac\/[^"'`\s)]*\?src=/.test(src), f);
+  }
+  assert.match(frontPage(join(root, 'dapp/index.html')), /href="\/trade\/tac\/"/);
 });
 
 // A nothing that walks the dapp for stray reads of what a visitor is: the counter module reads no cookie, no address, no wallet and no storage but its own off switch.

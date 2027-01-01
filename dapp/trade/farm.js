@@ -107,7 +107,7 @@ export function mountFarm(host, ctx) {
     const cell = (k, v, s = '') => `<div><span class="k">${k}</span><b class="num">${v}</b>${s ? `<span class="s">${s}</span>` : ''}</div>`;
     const lp = F.lp, on = lp?.enabled && now() < (Number(lp.endSec) || Infinity), daily = on && lp.terms?.dailyWei ? Number(lp.terms.dailyWei) / 1e18 : null;
     el.innerHTML = cell('APR now', aprTxt(aprNow()), 'paid in TAC points, swap fees on top')
-      + cell('Points a day', daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', [daily != null && tacUsd(wad(daily)) ? `about ${tacUsd(wad(daily))} a day, shared by everyone providing` : '', stepTxt(lp)].filter(Boolean).join('. '))
+      + cell('Points a day', daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', [daily != null && tacUsd(wad(daily)) ? `about ${tacUsd(wad(daily)).replace(/^(\$[\d,]{3,})\.\d+$/, '$1')} a day, shared by everyone providing` : '', stepTxt(lp)].filter(Boolean).join('. '))
       + cell('Pool size', poolUsd(x) ? usd(poolUsd(x)) : `${(x.value / 1e18).toFixed(2)} ETH`, `${amt(x.r0, 2)} ETH + ${group(Math.round(Number(x.r1) / 1e18))} TAC`)
       + cell('Program ends', lp?.endSec ? day(Number(lp.endSec)) : '—');
   }
