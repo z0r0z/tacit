@@ -340,7 +340,7 @@ try {
   assert.equal(exit.asset, PAY.id);
   if (PAY.id === 2) await setTac(exit.escrow, intent.amount);
   else await rpc('anvil_setBalance', [exit.escrow, '0x' + BigInt(intent.amount).toString(16)]);   // the block that lands the exit, played
-  await until('done', async () => new RegExp(`Done\\. [\\d,.]+ ${OUT.sym} went to`).test(await txt(page, '#hop-rows')), 420_000, page);
+  await until('done', async () => new RegExp(`Done\\. [\\d,.]+ ${OUT.sym} went to`).test(await txt(page, '#hop-rows')), 420_000, page).catch((e) => { throw new Error(`${e.message} | the relay: ${job.state}, ${job.why || 'no reason given'}`); });
   const got = await erc(OUT.at, intent.to) - had;
   assert.ok(got >= floor, `at least the floor: ${got} vs ${floor}`);
   ok(`sent on: ${Number(got) / OUT.unit} ${OUT.sym} to ${intent.to} (floor ${Number(floor) / OUT.unit})`);

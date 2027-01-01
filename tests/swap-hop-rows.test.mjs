@@ -189,4 +189,23 @@ await check('another address that runs code is said in the question, and holds a
   assert.equal((await byItself(base.to, '0x')).stage, 'sending');
   assert.equal((await byItself('0xabc', '0xef0100' + 'ab'.repeat(20))).stage, 'sending');
 });
+await check('what names the address a hop pays, or its swap, is read by the reader that never leaves the private route', async () => {
+  const open = [], own = [], row = { stage: 'ready' };
+  const kept = new Map([['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...row }])]]);
+  const wallet = { ready: Promise.resolve(), view: async () => ({ rows: [], balances: { 1: '99000000' } }), sendable: async () => ({ send: 99_000_000n }), exitToAny: async (from, value, token, to, o) => handed(1, o) };
+  let ask = { state: 'ran', txHash: '0x7' };
+  const hops = makeHops({ pause: 0, storage: { getItem: (k) => kept.get(k), setItem: (k, v) => kept.set(k, v) }, account: () => '0xabc', onChange: () => {}, provider: () => null, askYes: async () => true,
+    load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, v2: { readV2Fee: async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), V2_CONTRACTS: { calls: '0x' + 'cc'.repeat(20) } }, codeNote,
+      swap: { swapQuoteAny: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 1n }), swapHand: async () => {}, swapAsk: async () => ask }, rpc: async (m) => { open.push(m); return '0x1'; }, own: async (m) => { own.push(m); return m === 'eth_getTransactionReceipt' ? { logs: [] } : '0x0'; } }) });
+  await hops.send('a', true); assert.equal(hops.rows()[0].stage, 'sending');
+  await hops.tick(); assert.equal(hops.rows()[0].stage, 'done');
+  kept.set('tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...sending, sentAt: Date.now() }])); ask = null;
+  await hops.tick();
+  assert.deepEqual([own, open], [['eth_getCode', 'eth_getTransactionReceipt', 'eth_call'], []]);
+});
+await check('the card is told while a hop is set to go by itself, so that it is looked at with the tab in the background', async () => {
+  const s = moving({ deposit: async (n, options) => out(options), exit: handed });
+  assert.equal(s.hops.goes(), false); await s.press(true); assert.equal(s.hops.goes(), true);
+  await s.hops.tick(); assert.equal(s.row().stage, 'sending'); assert.equal(s.hops.goes(), false);
+});
 console.log(`${n} checks passed`);

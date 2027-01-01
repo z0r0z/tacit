@@ -51,6 +51,8 @@ export function makeHops(env) {
       // the Starfish node and the relay are asked through the private route or not at all
       (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent. Try again in a minute.')), ask: () => false });
       const rpc = jr.jsonRpc(URLS, walletRpcFetch(1)), logsRoute = walletRpcFetch(1);
+      // (what names the address a hop pays, or its swap: kept to the private route, and not read at all when that is down)
+      const own = jr.jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true }));
       const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));
       const read = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
       // the page's own wallet sends; the Starfish wallet's signatures are asked through this one, of the same provider
@@ -83,7 +85,7 @@ export function makeHops(env) {
       // (a page can have two of these, the shop's card buys among them, and the wallet has one host: each names its own when it opens it)
       const use = () => wm.configureV2Wallet(host);
       use();
-      return { use, evm, wm, factory: wm.default, v2, swap: sw, codeNote: cn, rpc };
+      return { use, evm, wm, factory: wm.default, v2, swap: sw, codeNote: cn, rpc, own };
     }).catch((e) => { lib = null; throw e; }));
   }
 
@@ -252,7 +254,7 @@ export function makeHops(env) {
             confirm: async (info) => {
               escrow = info.escrow; put = true;
               // (the account the hop was paid from is in its reader's hands: only another address is looked at)
-              const code = r.to === r.owner ? {} : await s.h.codeNote.withCodeNote({ kind: 'exit-and-call', to: r.to }, (a) => s.h.rpc('eth_getCode', [a, 'latest'])).catch(() => ({}));
+              const code = r.to === r.owner ? {} : await s.h.codeNote.withCodeNote({ kind: 'exit-and-call', to: r.to }, (a) => (s.h.own || s.h.rpc)('eth_getCode', [a, 'latest'])).catch(() => ({}));
               if (!asked) {
                 if (BigInt(info.swap.floor) * 100n < BigInt(r.floor) * 98n) held = 'The price has moved since you started. Check it and send it yourself.';
                 else if (code.codeNote) held = 'The address has code on it. Check it and send it yourself.';
@@ -291,12 +293,12 @@ export function makeHops(env) {
 
   async function ranOnChain(h, escrow) {
     const data = `0x${RAN}${lc(escrow).slice(2).padStart(64, '0')}`;
-    return h.rpc('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => false);
+    return (h.own || h.rpc)('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => false);
   }
 
   // What the swap's own transaction paid to the address, for the finished row. Left out when it cannot be read.
   async function arrived(h, r, hash) {
-    const rc = await h.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    const rc = await (h.own || h.rpc)('eth_getTransactionReceipt', [hash]).catch(() => null);
     const to = '0x' + lc(r.to).slice(2).padStart(64, '0');
     const sum = (rc?.logs || []).reduce((n, l) => (lc(l.address) === lc(r.out.token) && l.topics?.[0] === TRANSFER && lc(l.topics[2]) === to ? n + BigInt(l.data) : n), 0n);
     return sum > 0n ? String(sum) : '';
@@ -377,7 +379,7 @@ export function makeHops(env) {
     }).join('');
   }
 
-  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy };
+  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
 }
 
 /// A raw token figure in its own decimals.
