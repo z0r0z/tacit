@@ -25,6 +25,12 @@ const FLOOR_TRIES = 2;
 const pending = (e) => !!e?.open || /settle timed out|status polling for job|prove timed out|waiting for a sender|settle held/i.test(String(e?.message || ''));
 const IN_USE_MS = 20 * 60e3;
 const mayGoThrough = (words, cause) => Object.assign(new Error(`${words} Your swap may still go through: check your private balance in a few minutes before swapping again.`), { pending: true, cause });
+// A payment to an address whose relay job was not followed to its end may still be made, or its swap may still run: it is never said to have failed. `paying`: the payout itself was posted, not the swap
+// before it. (A job the relay lost track of counts too: it may have landed first.)
+const unsure = (e) => pending(e) || /relay lost the job/i.test(String(e?.message || ''));
+const unsaid = (e) => (/settle timed out|status polling for job|prove timed out|relay lost the job/i.test(String(e?.message || '')) ? 'The relay has it and has not said how it ended.' : relayWords(e));
+const mayBePaid = (e) => Object.assign(new Error(`${unsaid(e)} This payment may still go through: do not send it again. Check your private balance in a few minutes.`), { pending: true, paying: true, cause: e, ...(e.stuck ? { stuck: e.stuck } : {}) });
+const mayBeSwapped = (e) => Object.assign(new Error(`${unsaid(e)} The swap for this payment may still go through. If it does, the payment goes on to the address by itself while this page and your key are open: do not send it again.`), { pending: true, cause: e });
 const twoDigits = (v) => { if (v <= 0n) return 0n; const d = BigInt(String(v).length); if (d <= 2n) return v; const m = 10n ** (d - 2n); return ((v + m - 1n) / m) * m; };
 const kept = (msg, cause, extra = null) => Object.assign(new Error(msg), { kept: true, cause, ...extra });
 // Why a swap stopped when its price moved: past the least the holder takes, or because the pool kept moving under every build of it (confidential-pool-ux.js route, submitWrapSwap).
@@ -510,13 +516,13 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (SELF) throw notNow();
     if (!plan.path?.length) {
       const note = await exactNote({ asset: plan.eth, units: plan.units, ticker: 'cETH', say });
-      return exitNote({ note, out: plan.out, label: plan.exitLabel || plan.label, say });
+      return exitNote({ note, out: plan.out, label: plan.exitLabel || plan.label, say }).catch((e) => { throw unsure(e) ? mayBePaid(e) : e; });
     }
     await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
     const n = await coveringNote({ asset: plan.asset, units: plan.units, ticker: plan.ticker, say });
     // the swap and the payout are two relay jobs: each is its own row in Activity, the first named for the swap it is (its output is tETH, in the sender's own private balance)
     // (a job that may still go through is marked so, for the card to keep what it noted about where the money goes)
-    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say }).catch((e) => { if (pending(e)) e.pending = true; throw e; });
+    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say }).catch((e) => { throw unsure(e) ? mayBeSwapped(e) : e; });
     say('note');
     // what the card keeps if the payout does not start: the swap is done and its tETH is in the private balance, to be sent on (the note, when it is known)
     const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : String(r.out), leaf: r.leaf, seen: !!x, min: String(plan.minOut), routeTx: r.txHash || null } });
@@ -524,8 +530,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost.', null, left(null));
     try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.exitLabel || plan.label, say })), routeTx: r.txHash }; }
     catch (e) {
-      if (pending(e)) e.pending = true;
-      if (e.stuck || e.pending) throw e;
+      if (unsure(e)) throw mayBePaid(e);
+      if (e.stuck) throw e;
       throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)} The tETH is in your private balance, not lost.`, e, left(tNote));
     }
   }

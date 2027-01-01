@@ -584,6 +584,33 @@ test('a payout the relay refuses after the swap: the error says the tETH is kept
     && e.left.asset === ETH && e.left.value === '500' && e.left.leaf === '0xrouted' && e.left.min === '400' && e.left.routeTx === '0xswap');
 });
 
+// A payment whose relay job could not be followed (the network dropped, or the job outlived the wait) was shown as the raw status error over a form still filled in: a second press paid the person twice.
+test('a payout the relay took and did not finish in time: it may still go through, and is never said to have failed', async () => {
+  for (const words of ['status polling for job job2 failed 8 times in a row (Failed to fetch); the job may still be running', 'settle timed out (box offline or backlogged)', 'relay lost the job (worker restart / KV miss)']) {
+    const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeOut: 500 });
+    ux.relay.waitForSettle = async () => { throw new Error(words); };
+    await assert.rejects((await load(ux)).swapOut(outPlan()), (e) => { assert.ok(e.pending && e.paying && !e.kept, words); assert.match(e.message, /^The relay has it and has not said how it ended\. This payment may still go through: do not send it again\./); return true; });
+    // tETH paid out as it is: one job, the same words
+    const b = setup({ notes: [note('0xt', 1000)] });
+    b.ux.relay.waitForSettle = async () => { throw new Error(words); };
+    await assert.rejects((await load(b.ux)).swapOut(outPlan({ asset: ETH, path: [] }, { token: null, minFee: 9n })), (e) => e.pending && e.paying && /do not send it again/.test(e.message));
+  }
+});
+
+test('the same of a token payout: the way back to its escrow goes with the error', async () => {
+  const { ux } = setup({ notes: [note('0xt', 1000)] });
+  ux.relay.waitForSettle = async () => { throw new Error('settle timed out'); };
+  await assert.rejects((await load(ux)).swapOut(outPlan({ asset: ETH, path: [] }, { wei: 990n * 10n ** 10n })), (e) => e.pending && e.paying && !!e.stuck?.recipe && !!e.stuck.escrow);
+});
+
+test('the swap before a payout that may still go through says the payment follows by itself, and a refused one is its own error', async () => {
+  const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeErr: ['settle timed out (box offline or backlogged)'] });
+  await assert.rejects((await load(ux)).swapOut(outPlan()), (e) => { assert.ok(e.pending && !e.paying); assert.match(e.message, /The swap for this payment may still go through\. If it does, the payment goes on to the address by itself/); return true; });
+  assert.strictEqual(M.submits.length, 0);
+  const b = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeErr: ['settle failed: nullifier spent'] });
+  await assert.rejects((await load(b.ux)).swapOut(outPlan()), (e) => !e.pending && /nullifier spent/.test(e.message));
+});
+
 // the new note can take longer than the wait to show (a node that has not seen the swap yet): the swap is done, the tETH is there, and the card is told so
 const quick = async (f) => { const st = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => st(fn, ms >= 1000 ? 0 : ms, ...a); try { return await f(); } finally { globalThis.setTimeout = st; } };
 test('a swap whose new note does not show: kept under its own name as not yet seen, and no payout sent', async () => {

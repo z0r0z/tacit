@@ -1142,7 +1142,7 @@ const shareSync = () => {
     let want;
     if (u && (/[?&]amt=|#/.test(u) || /[?&](from|to|private)=/.test(cur.search))) { const w = new URL(u); want = w.pathname + (w.hash ? cur.search : w.search || cur.search) + w.hash; if (!w.hash) { const q = new URLSearchParams(cur.search); const now = new URLSearchParams(w.search); for (const k of ['amt', 'from-at', 'to-at', 'pool']) if (!now.has(k)) q.delete(k); if (!now.has('private') && !(HOP.on && q.get('private') === 'swap')) q.delete('private'); for (const [k, v] of now) q.set(k, v); want = cur.pathname + (q.toString() ? `?${q}` : '') + cur.hash; } }
     else { const q = new URLSearchParams(cur.search); q.delete('amt'); if (!HOP.on && q.get('private') === 'swap') q.delete('private'); want = cur.pathname + (q.toString() ? `?${q}` : '') + (/^#card=(?:shield|earn|send):/.test(cur.hash) ? '' : cur.hash); }
-    if (S.inP || S.outP || placed() || laterOn(kindOf(S.pay, S.get))) { const w2 = new URL(want, location.origin); w2.searchParams.delete('amt'); w2.hash = w2.hash.replace(/&amt=[^&]*/, ''); want = w2.pathname + w2.search + w2.hash; }
+    if (S.inP || S.outP || placed() || hopActive() || laterOn(kindOf(S.pay, S.get))) { const w2 = new URL(want, location.origin); w2.searchParams.delete('amt'); w2.hash = w2.hash.replace(/&amt=[^&]*/, ''); want = w2.pathname + w2.search + w2.hash; }
     if (want !== at) history.replaceState(null, '', want);
   } catch { }
 };
@@ -2909,9 +2909,18 @@ const keepPayouts = (xs) => { try { localStorage.setItem(PAYOUTS_KEY, JSON.strin
 const savePayout = (x) => keepPayouts([x, ...readPayouts().filter((y) => y.id !== x.id)]);
 const putPayout = (id, patch) => keepPayouts(readPayouts().map((y) => (y.id === id ? { ...y, ...patch } : y)));
 const dropPayout = (id) => keepPayouts(readPayouts().filter((y) => y.id !== id));
-const dropPayoutsTo = (to, get) => keepPayouts(readPayouts().filter((y) => !(y.to === lc(to) && y.get === get)));
 const payoutAmt = (x) => (x.value ? tidy(plain(BigInt(x.value), 8)) : '');
-const payoutAuto = (x) => !!x.pub && !!x.leaf && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
+// A payment made: what was noted for it goes, by its own coin (`leaf`) or, paid by hand with tETH (`units`), as the one of that amount. What another swap left for the same address is its own
+// payment and stays. Only the same payment asked for twice (`was`: what it was paid with) is not made a second time by itself: it is put to the person (`hold`).
+function paidPayout({ to, get, leaf = null, units = null, was }) {
+  const mine = (y) => y.to === lc(to) && y.get === get;
+  if (leaf) dropPayout(leaf);
+  const hand = units != null && readPayouts().find((y) => mine(y) && payoutAmt(y) === payoutAmt({ value: String(units) }));
+  if (hand) dropPayout(hand.id);
+  for (const y of readPayouts()) if (mine(y) && y.was === was) putPayout(y.id, { hold: true });
+}
+const payoutAuto = (x) => !x.hold && !!x.pub && !!x.leaf && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
+const payoutHeld = (x) => !!x.hold && x.seen === false && !!x.pub && !!x.leaf;   // (looked for until its coin shows, then asked about)
 function payoutLine(x) {
   const what = x.value ? `${esc(payoutAmt(x))} tETH from your swap` : 'The tETH from your swap';
   return `${what} is in your private balance, not lost, but it was not sent to ${esc(shortAddr(x.to))} yet`
@@ -2936,7 +2945,7 @@ const PAYOUT_SAY = { exit: () => 'Finishing your swap: the relay is sending it o
 async function payoutTick() {
   payoutT = 0;
   if (!ROOT?.isConnected) return;
-  const open = readPayouts().filter(payoutAuto);
+  const open = readPayouts().filter((x) => payoutAuto(x) || payoutHeld(x));
   if (!open.length) return;
   const pub = H.key?.session?.unlocked ? lc(H.key.session.key?.pubHex || '').replace(/^0x/, '') : '';
   const x = pub && open.find((y) => y.pub === pub && now() - y.run >= PAYOUT_FLIGHT);
@@ -2955,6 +2964,7 @@ async function payoutTick() {
     if (x.seen === false) putPayout(x.id, { seen: true });
     if (st === 'busy') { again = 60e3; return; }
     const value = String(pv.noteAt(IDS.eth, leaf)?.value ?? x.value);
+    if (x.hold) { putPayout(x.id, { value }); const left = readPayouts().find((y) => y.id === x.id); if (left && !S.busy) say(payoutLine(left), 'err', true); return; }
     if (!eth) await chainTime();
     const minFee = x.minFee != null ? BigInt(x.minFee) : await opFee(t, 'cETH', 'unwrap'), units = BigInt(value), whoTo = x.name || shortAddr(x.to);
     const plan = { asset: IDS.eth, units, ticker: 'cETH', fee: 0n, eth: IDS.eth, path: [], minOut: units, label: `Swap ${tidy(plain(units, 8))} tETH for ${get.sym} to ${whoTo}`,
@@ -2968,11 +2978,13 @@ async function payoutTick() {
     let res;
     try { res = await pv.swapOut(plan, { say: (k, h) => say(PAYOUT_SAY[k]?.(h) || '') }); }
     catch (e) {
-      if (e?.stuck) { saveExit({ ...e.stuck, what: `About ${tidy(plain(units, 8))} ETH`, sym: get.sym, at: now() }); dropPayout(x.id); say(exitLine(readExits()[0]), 'err', true); return; }
-      const flying = pv.noteStand(IDS.eth, leaf) === 'busy', why = String(m ? m.relayWords(e) : e?.message || e).slice(0, 160);
+      if (e?.stuck) saveExit({ ...e.stuck, what: `About ${tidy(plain(units, 8))} ETH`, sym: get.sym, at: now() });
+      if (e?.stuck && !e.pending) { dropPayout(x.id); say(exitLine(readExits()[0]), 'err', true); return; }
+      const flying = !!e?.pending || pv.noteStand(IDS.eth, leaf) === 'busy', why = String(m ? m.relayWords(e?.cause || e) : e?.message || e).slice(0, 160);
       putPayout(x.id, { run: flying ? now() : 0, why });
       again = PAYOUT_WAIT[Math.min(x.tries + 1, PAYOUT_WAIT.length - 1)];
-      if (x.tries + 1 >= PAYOUT_TRIES) { const left = readPayouts().find((y) => y.id === x.id); if (left) say(payoutLine(left), 'err', true); }
+      if (e?.pending) say(esc(e.message), 'err', true);
+      else if (x.tries + 1 >= PAYOUT_TRIES) { const left = readPayouts().find((y) => y.id === x.id); if (left) say(payoutLine(left), 'err', true); }
       return;
     }
     const got = `${tidy(amtFmt(res.out, get.dec))} ${get.sym}`;
@@ -3105,7 +3117,8 @@ async function privateGo(r, kind = 'private', here = false) {
           quote: (wei) => buyQuote({ to, tokenOut, amount: wei, slippageBps: slip, deadline: chainDeadline(1800) }) } };
       // The payout is noted as soon as the swap names its coin and before it is sent, so a page closed between the two jobs still knows where the money was going.
       const num = (v) => (v == null ? null : String(v));
-      const rec = (leaf, x) => ({ id: leaf, to: lc(to), get: tokenOut, sym: get.sym, name: whoTo, leaf, minFee: num(q.xmin), slip, outMin: eth ? null : num(r.min), outWei: eth ? null : num(r.wei), pub: pv.pub, tries: 0, run: 0, at: now(), ...x });
+      const was = `${payKey}:${units}`;
+      const rec = (leaf, x) => ({ id: leaf, to: lc(to), get: tokenOut, sym: get.sym, name: whoTo, leaf, minFee: num(q.xmin), slip, outMin: eth ? null : num(r.min), outWei: eth ? null : num(r.wei), pub: pv.pub, was, tries: 0, run: 0, at: now(), ...x });
       let noted = null;
       plan.onLeaf = (leaf) => { if (noted && noted !== leaf) dropPayout(noted); noted = leaf; savePayout(rec(leaf, { value: null, seen: false })); };
       let res;
@@ -3115,14 +3128,17 @@ async function privateGo(r, kind = 'private', here = false) {
         if (e?.left?.leaf) {
           savePayout(rec(e.left.leaf, { value: e.left.value, seen: e.left.seen, min: e.left.min }));
           payoutSoon(PAYOUT_WAIT[0]);
-        } else if (noted && !e?.pending) dropPayout(noted);      // nothing was swapped, or its ETH is at the escrow the exits list holds
+        } else if (noted && e?.pending) {      // the relay still has the swap, whose coin is sent on once it shows, or the payout, whose coin is tried again only if it is still there long after
+          if (e.paying) putPayout(noted, { seen: true, run: now() });
+          payoutSoon(PAYOUT_WAIT[0]);
+        } else if (noted) dropPayout(noted);      // nothing was swapped, or its ETH is at the escrow the exits list holds
         throw e;
       }
       const got = `${tidy(amtFmt(res.out, get.dec))} ${get.sym}`;
       if (res.txHash) remember(res.txHash, `Swapped ${what} for ${got} to ${who(to)}`);
       if (S.pay === payKey) { S.amt = ''; S.q = null; }
       if (S.to === to) { S.to = null; S.toBad = ''; $('#to-in').value = ''; }
-      dropPayoutsTo(to, tokenOut);
+      paidPayout({ to, get: tokenOut, leaf: noted, units: k0 === 'eth' ? units : null, was });
       say(`<span class="ok">Done.</span> About ${esc(got)} went to ${whoH(to)}.${res.txHash ? ` <a href="https://etherscan.io/tx/${esc(res.txHash)}" target="_blank" rel="noopener noreferrer">What the chain sees ↗</a>` : ''}`, 'ok', true);
       return;
     }
@@ -3145,9 +3161,8 @@ async function privateGo(r, kind = 'private', here = false) {
     else if (e?.noProver) say('No prover runs on this computer yet. <a href="/prove/">Set up this computer</a>, then press again.', 'err', true);
     else if (e?.notNow && kind === 'private' && !here && !toTacit && PV?.canHere) { S.hereR = r; say(`${esc(e.message)}<br><button class="link" type="button" id="pv-here">Prove it on this computer</button>, free: it takes a few minutes, and nothing goes to the relay.`, 'err', true); }
     else if (e?.code === 'short') say(`Not enough private ${esc(pay.sym)}${e.most ? `: at most ${esc(tidy(plain(e.most, 8)))}, after the relay’s fee to cut a note to the amount` : ''}.`, 'err', true);
-    else if (e?.stuck) say(exitLine(e.stuck), 'err', true);
-    else if (e?.stayed) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(esc(e.message), 'err', true); }
-    else if (e?.pending) say(esc(e.message), 'err', true);
+    // (the form is emptied by one that may still go through, or whose ETH has left the pool: a second press would be a second payment)
+    else if (e?.stuck || e?.stayed || e?.pending) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(e.stuck && !e.pending ? exitLine(e.stuck) : esc(e.message), 'err', true); }
     else if (e?.kept) {
       if (S.pay === payKey) { S.inP = true; S.pay = 'teth'; S.amt = e.left?.value ? tidy(plain(BigInt(e.left.value), 8)) : kind === 'pout' ? '' : fitAmt(S.amt, true); S.q = null; if (!kindOf(S.pay, S.get)) fit('pay'); }
       say(`${esc(e.message)} ${kind === 'pout' ? 'It goes on to the address by itself in a minute while this page stays open and your key is open; or press Swap privately to send it now.' : 'Press Swap privately to swap it from there.'}`, 'err', true);
@@ -3207,7 +3222,7 @@ async function pinGo(r) {
     if (e?.unlockCancelled && !swapped) say('');
     else if ((e instanceof UserStopped || e?.userStopped) && !swapped) say(unsent(), '', true);
     else if (e?.html && !swapped) say(e.message, 'err', true);
-    else if (e?.stayed) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(esc(e.message), 'err', true); }
+    else if (e?.stayed || e?.pending) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(esc(e.message), 'err', true); }
     else if (e?.kept) { turn(true, 'teth', tidy(plain(q.ethIn / E10, 8))); say(`${esc(e.message)} Press Swap privately to swap it from there.`, 'err', true); }
     else if (e?.deposit && !e.deposit.landed) { turn(false, lc(R.ZERO), ''); say(`${why} Your deposit was sent ${e.deposit.hash ? txLink(e.deposit.hash) : ''} and is not confirmed yet. There is no need to send it again: once it lands, <a href="/teth/">finish it on the tETH page →</a>`, 'err', true); }
     else if (e?.deposit) { turn(false, lc(R.ZERO), ''); say(`${why} Your ETH is in the Tacit pool ${e.deposit.hash ? txLink(e.deposit.hash) : ''}, not lost: <a href="/teth/">finish it on the tETH page →</a>`, 'err', true); }
@@ -3489,7 +3504,9 @@ function applyParams(p) {
   ATOM.waitP = ax && !ATOM.done ? p : null;
   if (ATOM.waitP) { S.note = { h: 'Opening the Bitcoin and ETH swap…', cls: '' }; probeAtomic(); return; }
   const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair. Try this link again in a moment.', cls: '' } : null;
-  const find = (v) => { if (!v) return null; const x = linkName(v); return x === 'teth' ? 'teth' : (listed().find((t) => nameIs(t, x) || t.addr === x)?.addr) || null; };
+  // (a name that two listed tokens share opens neither: only an address says which. One of the page's own tokens is never taken for another of its name.)
+  const named = (v) => { const x = linkName(v), hits = listed().filter((t) => nameIs(t, x) || t.addr === x), list = hits.filter((t) => !t.custom); return list.length > 1 && !R.TOKENS.some((t) => lc(t.addr) === list[0].addr) ? list : (list.length ? list : hits).slice(0, 1); };
+  const find = (v) => { if (!v) return null; if (linkName(v) === 'teth') return 'teth'; const hits = named(v); return hits.length === 1 ? hits[0].addr : null; };
   // `private=swap` opens the card with "Swap privately" on. It asks for no private balance, so the sides are read as for any link.
   const hopAsk = p.get('private') === 'swap', pv = hopAsk ? null : p.get('private'), f = find(p.get('from')), t = find(p.get('to'));
   if (hopAsk) { HOP.on = true; S.toOpen = true; }   // (read twice for one link: a price already being asked for it stands)
@@ -3522,7 +3539,7 @@ function applyParams(p) {
   if (FLOW === 'shield' && f && !t && S.outP && !S.inP && ownForm(S.pay) && flowFit()) { } else if (!kindOf(S.pay, S.get)) fit(t ? 'get' : 'pay');
   const a = p.get('amt');
   if (noLane) { S.note = noLane; return; }
-  if (p.get('to') && !t) { S.note = { h: 'That token is not in the list, so the card opened on its default pair. Paste its address in the Get picker to add it.', cls: '' }; return; }
+  if (p.get('to') && !t) { S.note = { h: named(p.get('to')).length > 1 ? 'More than one token goes by that name, so the card opened on its default pair. Paste the address of the one you mean in the Get picker.' : 'That token is not in the list, so the card opened on its default pair. Paste its address in the Get picker to add it.', cls: '' }; return; }
   // (a link that asked for a private swap of a pair that has none says so where the switch would be: paintHop)
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }
@@ -3555,8 +3572,8 @@ function load(p, { fresh = true, late = true, typed = null } = {}) {
   for (const v of [p.get('from'), p.get('to')]) if (v) LINKED.add(linkName(v));
   S.note = ''; applyParams(p);
   if (FLOW && !flowFit()) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.amt = ''; applyParams(new URLSearchParams(FLOW_PAIR[FLOW])); flowFit(); }
+  ASKED = { p, pair: `${S.pay}>${S.get}`, set: `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` };   // (`set`: as the link itself left the card, before what was typed meanwhile)
   if (typed && S.pay === typed.of) S.amt = fitAmt(typed.amt);   // (typed while the link was being looked up, and still in the coin it was typed in)
-  ASKED = { p, pair: `${S.pay}>${S.get}` };
   S.q = null; S.pick = null; S.hold = false; S.ack = false;
   if (late && !atomicAsk(p)) lookUp(p);
   if ([S.pay, S.get].some((k) => { const t = tokenOf(k); return t && !SPRITE.has(t.icon) && !LOGO[k]; })) loadList();
@@ -3899,7 +3916,8 @@ export function mountSwapCard(root, host = {}) {
   readPrices().then(() => { rerank(); paint(); if (S.amt && !(S.inP || S.outP) && Math.abs(S.chainT - now()) > 120) requote(true); }).catch(() => {});
   gasPrice().then(() => { rerank(); paint(); }, () => {});
   checkAmmRoute().then(() => {
-    if (S.ammRoute !== true || S.busy || !ASKED || `${S.pay}>${S.get}` !== ASKED.pair) return;
+    // (only what the link itself put on the card is opened again: an amount typed meanwhile stays)
+    if (S.ammRoute !== true || S.busy || !ASKED || `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` !== ASKED.set) return;
     applyParams(ASKED.p);
     if (`${S.pay}>${S.get}` !== ASKED.pair) { S.q = null; paint(); readBalances().then(paintSides); if (S.amt) requote(true); }
   });
