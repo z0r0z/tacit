@@ -101,6 +101,15 @@ function markBox(value) {
   if (/^[0-9a-f]{40}$/.test(a)) (globalThis.__tacitBoxes ||= new Set()).add(a);
   return value;
 }
+// Who is about to be paid, by address or by the node of a name: read in the open next to the connected account, it would tie the two together. Held the same way.
+// (a read is held when its text carries the address: so never the connected account, a contract this page reads, or one that is nearly all zeros, which are in any read)
+function markPayee(value) {
+  const a = strip(String(value || '')).toLowerCase(), known = [WNS, GNS, ENS, MULTICALL3, ...Object.values(configuredContracts()).flatMap((v) => (v && typeof v === 'object' ? Object.values(v) : v))];
+  try { known.push(owner()); } catch { /* no account connected */ }
+  if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(a) && !/^0{16}/.test(a) && !known.some((k) => typeof k === 'string' && strip(k).toLowerCase() === a)) (globalThis.__tacitBoxes ||= new Set()).add(a);
+  return value;
+}
+const NOT_CHECKED = 'The private route is not answering, so this was not checked. Try again in a minute.';
 const namesBox = (data) => [...(globalThis.__tacitBoxes || [])].some((a) => String(data).toLowerCase().includes(a));
 function markingBoxes(w) {
   for (const name of ['boxAt', 'newBox', 'boxOwner']) {
@@ -153,7 +162,7 @@ async function readWordQuorum(to, selector) {
     const ranked = [...seen.entries()].sort((x, y) => y[1] - x[1]);
     const [best, n] = ranked[0] || [null, 0];
     // a read that names a box and got no answer was held back from the open nodes: not checked, and said so
-    if (!ranked.length && namesBox(selector)) throw Object.assign(new Error('The private route is not answering, so this was not checked. Try again in a minute.'), { routeDown: true });
+    if (!ranked.length && namesBox(selector)) throw Object.assign(new Error(NOT_CHECKED), { routeDown: true });
     if (n < quorumNeeded() || (ranked[1] && ranked[1][1] >= n)) throw new Error('Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.');
     if (ranked.length > 1) console.warn(`Starfish: ${ranked.slice(1).reduce((t, r) => t + r[1], 0)} Ethereum endpoint(s) gave another value for a contract setting; ${n} agreed and were taken.`);
     return best;
@@ -1205,6 +1214,7 @@ async function takeBackDeposit(r) {
 async function owedTo(address) {
   const who = String(address || '').trim();
   if (!/^0x[0-9a-f]{40}$/i.test(who)) throw said('Enter an Ethereum (0x) address.');
+  markPayee(who);
   const d = exodusDeployments()[0], chainId = Number(d.chainId), core = hex(d.lander);
   const rows = await Promise.all(assetList().map(async (a) => ({ asset: Number(a.id), amount: readWord(await readAt(core, `0x${EXODUS_SEL.owed}${WORD(a.id)}${WORD(BigInt(who))}`, 'latest', chainId)) })));
   return rows.filter((r) => r.amount > 0n);
@@ -2715,12 +2725,13 @@ async function agreed(to, data) {
   const count = new Map(); for (const x of seen) count.set(x, (count.get(x) || 0) + 1);
   const ranked = [...count.entries()].sort((a, b) => b[1] - a[1]);
   const hit = ranked[0] && ranked[0][1] >= quorumNeeded() && !(ranked[1] && ranked[1][1] >= ranked[0][1]) ? ranked[0][0] : null;
+  if (!seen.length && namesBox(data)) throw Object.assign(new Error(NOT_CHECKED), { routeDown: true });
   if (!hit) throw new Error(quorumNeeded() === 1 ? 'The name could not be read from your Ethereum endpoint. Try again in a moment.' : 'The name could not be checked on two Ethereum endpoints. Try again in a moment.');
   return hit;
 }
 // Where a name is read: its node, its registry (an .eth name's is its ENS resolver), and the selector that reads the address it points to.
 async function nameAt(name) {
-  const node = weiNode(name);
+  const node = markPayee(weiNode(name));
   // text(bytes32,string) and resolve/addr: WNS and GNS answer the same selectors as an ENS resolver does for text
   if (!/\.eth$/.test(name)) return { node, reg: /\.gwei$/.test(name) ? GNS : WNS, ownerSel: '4f896d4f' };
   const reg = `0x${strip(await agreed(ENS, `0x0178b8bf${node}`)).slice(-40)}`;
@@ -2734,7 +2745,7 @@ async function resolveNameAddress(raw) {
   const { node, reg, ownerSel } = await nameAt(name);
   const out = strip(await agreed(reg, `0x${ownerSel}${node}`));
   if (out.length < 64 || /^0{40}$/.test(out.slice(24, 64))) throw said(`${name} does not point to an Ethereum address. Nothing was sent.`);
-  return checksumAddress(`0x${out.slice(24, 64)}`);
+  return checksumAddress(markPayee(`0x${out.slice(24, 64)}`));
 }
 async function resolveWeiName(name) {
   const { node, reg, ownerSel } = await nameAt(name);
@@ -2748,7 +2759,7 @@ async function resolveWeiName(name) {
   }
   let short = /^tacit2:[0-9a-f]{64}$/i.test(text) ? text.toLowerCase() : '';
   if (!short) {
-    const owner = `0x${strip(await agreed(reg, `0x${ownerSel}${node}`)).slice(-40)}`;
+    const owner = markPayee(`0x${strip(await agreed(reg, `0x${ownerSel}${node}`)).slice(-40)}`);
     const c = configuredContracts();
     if (c.registry && !/^0x0{40}$/.test(owner)) {
       const hash = (await readWordQuorum(c.registry, `${SEL.registryMeta}${addr(owner)}${word(V2_REGISTRY_SCHEME)}`).catch(() => '')).slice(-64);
@@ -2779,7 +2790,7 @@ async function resolveRecipient(raw) {
   if (/^tacit2:/i.test(s)) return s;
   if (/^tacit1/i.test(s)) {
     if (typeof cfg.resolveTacit1 !== 'function') throw new Error('This page cannot resolve tacit1 recipients yet.');
-    const registrant = await cfg.resolveTacit1(s);
+    const registrant = markPayee(await cfg.resolveTacit1(s));
     const c = configuredContracts();
     const hash = (await readWordQuorum(c.registry, `${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`)).slice(-64);
     if (!hash || /^0+$/.test(hash)) throw new Error('That tacit1 address has not registered a Starfish address.');
@@ -2788,7 +2799,7 @@ async function resolveRecipient(raw) {
     if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error('The registered Starfish address did not match its short address.');
     return got.address;
   }
-  if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
+  if (/^0x[0-9a-f]{40}$/i.test(s)) { markPayee(s); return null; }
   throw new Error('Enter a tacit2: address or a .wei, .gwei or .eth name.');
 }
 // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
@@ -3649,6 +3660,7 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
   if (named) { to = await resolveNameAddress(named); options = { ...options, name: named }; }
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
   if (/^0x0{40}$/i.test(to)) throw new Error('That is the zero address: nothing sent to it can be taken out. Nothing was sent.');
+  markPayee(to);
   // the same checks as a plain withdrawal: a mistyped checksum, or one of Starfish's own contracts or tokens, is refused before anything is proven
   checkTypedAddress(to);
   await assertPayable(to);
@@ -3722,6 +3734,7 @@ async function exitToAny(wallet, asset, amount, out, to, options = {}) {
   if (named) { to = await resolveNameAddress(named); options = { ...options, name: named }; }
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
   if (/^0x0{40}$/i.test(to) || sameAddr(to, helper)) throw new Error('Nothing sent to that address can be taken out. Nothing was sent.');
+  markPayee(to);
   checkTypedAddress(to);
   await assertPayable(to);
   // (the chain may one day pay TAC as another token: the pool priced above is the old one's, so no swap is made of it then)
@@ -4063,7 +4076,7 @@ function swapMark(short, escrow, patch) {
 // says its intent ran (`ran`, so a swap finished from another page or browser shows as done too), or once its deadline has passed: nothing is left
 // to press then, and if its block lands later the escrow holds funds again and it shows as one to refund.
 async function intentStatus(row) {
-  const c = configuredContracts(), esc = addr(row.escrow), token = intentToken(row.intent);
+  const c = configuredContracts(), esc = addr(markPayee(row.escrow)), token = intentToken(row.intent);
   const [held, owed] = await Promise.all([
     token ? readWordQuorum(token, `70a08231${esc}`) : readWordQuorum(MULTICALL3, `4d2301cc${esc}`),   // (ETH: Multicall3's getEthBalance, a read like the others)
     readWordQuorum(c.chain, `${OWED_SELECTOR}${assetWord(BigInt(row.intent.asset))}${esc}`).catch(() => '0'),

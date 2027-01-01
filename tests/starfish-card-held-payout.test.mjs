@@ -1,7 +1,8 @@
 // The Starfish card (dapp/starfish/card.js) on a withdrawal to an Ethereum address that runs code. ETH is paid as its block lands with a little gas, so
 // code that does not take it leaves the amount held by the Starfish contract for that address: the question before the withdrawal says so, and the
-// Withdraw tab then lists what is held, for the connected account, a typed recipient and the addresses this visit withdrew to, with a button that sends
-// it on (`withdraw(asset, address)`). A withdrawal as another coin says its own note. Nothing is added for an address without code, or for a token.
+// Withdraw tab then lists what is held, for the connected account and (a while after) the addresses this visit withdrew to, with a button that sends it on
+// (`withdraw(asset, address)`). An address that is typed is asked about only by a press, on its own: asked with the account's it would be tied to it.
+// A withdrawal as another coin says its own note. Nothing is added for an address without code, or for a token.
 // Real card.js and card markup in jsdom, opened through the real connect with a test key; the wallet behind it is a stub.
 //   node --test tests/starfish-card-held-payout.test.mjs
 import { test, after } from 'node:test';
@@ -11,7 +12,12 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from './_jsdom.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
+// The private route, standing: what it carries is answered by the `fetch` below. With `__roadDown` the page's own module decides, and no forwarder answers here.
+const ROAD = 'data:text/javascript,' + encodeURIComponent(`import { walletRpcFetch as real } from ${JSON.stringify(DAPP + 'private-route.js')};
+export * from ${JSON.stringify(DAPP + 'private-route.js')};
+export const walletRpcFetch = (chain, opts) => { const road = real(chain, opts); return (u, i) => (globalThis.__roadDown ? road(u, i) : fetch(u, i)); };`);
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.includes('private-route.js') && !String(c.parentURL).startsWith('data:')) return { url: ${JSON.stringify(ROAD)}, format: 'module', shortCircuit: true };
   if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
   if (s.startsWith('/') && s.endsWith('.js')) return { url: new URL('.' + s, ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
   const r = await next(s, c);
@@ -115,6 +121,11 @@ const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(ne
 const typeTo = (v) => { const el = $('sfc-to'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
 const press = () => $('sfc-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
 const swapRows = () => [...$('sfc-swaps').children].filter((x) => !x.classList.contains('sfc-swaps-tools'));
+const findTool = () => document.querySelector('[data-swap-tool="owed"]');
+// the card's clock, moved forward: what it waits a minute for does not hold the test
+const realNow = Date.now.bind(Date);
+let ahead = 0;
+Date.now = () => realNow() + ahead;
 // one press of Withdraw, up to the wallet being asked: → what it was asked
 const start = async (asset, amount, to) => {
   cur = null;
@@ -165,14 +176,39 @@ test('ETH to an address with no code, and DAI to one with code: the question is 
   assert.ok(!looked.includes(CODE), 'an address that was not withdrawn to with the note is not looked up');
 });
 
+test('a recipient is not asked about while it is typed, flipped or left in place: no read names it', async () => {
+  looked.length = 0; codeReads.length = 0; ahead += 3_600_000;
+  typeTo(PLAIN);
+  await sleep(700);
+  click(document.querySelector('[data-tab="send"]')); click(document.querySelector('[data-tab="withdraw"]'));
+  typeTo(PLAIN);
+  await sleep(700);
+  assert.ok(!looked.includes(PLAIN), `looked up: ${looked}`);
+  assert.equal(codeReads.length, 0);
+  assert.deepEqual([...new Set(looked)], [ACCOUNT], 'only the connected account is asked about by itself');
+  typeTo('');
+});
+
 test('ETH to an address that runs code: the question says the contract may hold it, and where this page sends it on', async () => {
   const d = await start('eth', '0.5', CODE);
   const q = await question(d, { kind: 'send', exit: true, asset: 'ETH', amount: '50000000', fee: '10000', exitProceeds: '49950000', recipient: CODE, note: 'Lands with the next block.' });
   assert.match(q.text, /^Withdraw 0\.5 ETH to Ethereum\n/);
   assert.ok(q.text.includes(`Lands with the next block. ${CARD_CODE_NOTE}`), q.text);
-  assert.match(CARD_CODE_NOTE, /the Starfish contract holds the amount for it: with that address typed as the recipient, the Withdraw tab lists it with a button that sends it on\./);
+  assert.match(CARD_CODE_NOTE, /the Starfish contract holds the amount for it: with that address typed as the recipient, “Find a withdrawal that did not arrive” on the Withdraw tab finds it and sends it on\./);
+  assert.equal(findTool().textContent, 'Find a withdrawal that did not arrive', 'the button the question names is on the tab');
   assert.match(q.text, /\n\nContinue\?$/);
   assert.equal(q.said, false);
+});
+
+test('with the private route down, the code of who is paid is not read in the open: the question is put without the note', async () => {
+  const OTHER = '0x' + '5a'.repeat(20);
+  codeReads.length = 0; globalThis.__roadDown = true;
+  try {
+    const d = await start('eth', '0.5', OTHER);
+    const q = await question(d, { kind: 'send', exit: true, asset: 'ETH', amount: '50000000', fee: '10000', exitProceeds: '49950000', recipient: OTHER });
+    assert.match(q.text, new RegExp(`To: ${OTHER}`));
+    assert.deepEqual(codeReads, [], 'no node is asked who is about to be paid');
+  } finally { globalThis.__roadDown = false; }
 });
 
 test('a withdrawal as another coin to an address that runs code says what a swap pays reaches it whatever its code does', async () => {
@@ -191,8 +227,14 @@ test('what the contract holds for an address this visit withdrew to is listed on
   owed.set(CODE, [{ asset: 1, amount: 5n * 10n ** 17n }]);
   looked.length = 0;
   typeTo('');
+  // (the account was asked about a moment ago: the next address waits a minute, so the two are not read as one person's)
+  click(document.querySelector('[data-tab="deposit"]')); click(document.querySelector('[data-tab="withdraw"]'));
+  await sleep(300);
+  assert.deepEqual(looked, [], 'nothing is asked right after another look');
+  ahead += 61_000;
   click(document.querySelector('[data-tab="deposit"]')); click(document.querySelector('[data-tab="withdraw"]'));
   await eventually(() => assert.ok(looked.includes(CODE), 'the address withdrawn to (with code) is looked up without being typed'));
+  assert.deepEqual(looked, [CODE], 'alone');
   await eventually(() => assert.equal(swapRows().length, 1));
   const row = swapRows()[0];
   assert.equal(row.querySelector('span').textContent, `0.5 ETH is held by the Starfish contract for ${CODE.slice(0, 6)}…${CODE.slice(-4)}: a withdrawal it could not deliver`);
@@ -214,15 +256,54 @@ test('what the contract holds for an address this visit withdrew to is listed on
   await eventually(() => assert.equal(swapRows().length, 0));
 });
 
-test('an address typed as the recipient is looked up too, and a held token is sent on without the ETH warning', async () => {
+test('an address typed as the recipient is looked up by a press, alone, and a held token is sent on without the ETH warning', async () => {
   const OTHER = '0x' + '77'.repeat(20);
   owed.set(OTHER, [{ asset: 3, amount: 25n * 10n ** 18n }]);
+  looked.length = 0;
   typeTo(OTHER);
+  await sleep(600);
+  assert.equal(swapRows().length, 0);
+  assert.deepEqual(looked, [], 'typing it asks nothing');
+  click(findTool());
   await eventually(() => assert.equal(swapRows().length, 1));
+  assert.deepEqual(looked, [OTHER]);
+  assert.equal($('sfc-say').textContent, '');
   assert.match(swapRows()[0].textContent, /^25 DAI is held by the Starfish contract for 0x7777…7777/);
   asks.length = 0; answer = false;
   click(swapRows()[0].querySelector('button'));
   await eventually(() => assert.equal(asks.length, 1));
   assert.doesNotMatch(asks[0], /delivered even if the address refuses it/);
   answer = true;
+});
+
+test('the press says when nothing is held, and asks for an address when none is typed', async () => {
+  const NONE = '0x' + '78'.repeat(20);
+  typeTo(NONE);
+  click(findTool());
+  await eventually(() => assert.match($('sfc-say').textContent, /^The contract holds nothing for 0x7878…7878\. A withdrawal to it has been paid, or still waits for its block\.$/));
+  for (const bad of ['', 'tacit2:nobody', '0x1234']) {
+    looked.length = 0; typeTo(bad);
+    click(findTool());
+    await eventually(() => assert.match($('sfc-say').textContent, /^Type the Ethereum address or name the withdrawal was for, then look again\.$/, bad));
+    assert.deepEqual(looked, [], bad);
+    await eventually(() => assert.equal($('sfc-go').textContent, 'Withdraw'));
+  }
+});
+
+test('the account leaves while "Send it on" is asked: a yes does nothing, and the card is free again', async () => {
+  const OTHER = '0x' + '77'.repeat(20);
+  typeTo(OTHER);
+  click(findTool());
+  await eventually(() => assert.equal(swapRows().length, 1));
+  collected.length = 0; asks.length = 0;
+  const was = globalThis.confirm;
+  globalThis.confirm = (text) => { asks.push(String(text)); window.dispatchEvent(new window.CustomEvent('tacit:evm-accounts', { detail: { accounts: [] } })); return true; };
+  click(swapRows()[0].querySelector('button'));
+  await eventually(() => assert.equal(asks.length, 1));
+  globalThis.confirm = was;
+  await sleep(300);
+  assert.equal(collected.length, 0, 'nothing is sent from a wallet that has gone');
+  assert.equal($('sfc-go').disabled, false, `the button reads ${$('sfc-go').textContent}`);
+  assert.equal($('sfc-go').textContent, 'Connect wallet');
+  assert.equal(swapRows().length, 0);
 });

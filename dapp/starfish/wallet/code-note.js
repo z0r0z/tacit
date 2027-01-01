@@ -4,7 +4,7 @@
 // `getCode(address)` reads the code; a read that fails or is slow adds nothing.
 export const codeNote = (sendsOn) => `This address runs code (a contract, or an account that delegates to one). If it does not take ETH as the payment arrives, the Starfish contract holds the amount for it: ${sendsOn} Check that the code can send ETH out again: a payment cannot be taken back.`;
 export const CODE_NOTE = codeNote('Settings, "A withdrawal that did not arrive", sends it on.');
-export const CARD_CODE_NOTE = codeNote('with that address typed as the recipient, the Withdraw tab lists it with a button that sends it on.');
+export const CARD_CODE_NOTE = codeNote('with that address typed as the recipient, “Find a withdrawal that did not arrive” on the Withdraw tab finds it and sends it on.');
 // A withdrawal as another coin pays from its escrow by force (the coin, and any ETH the swap does not use, reach the address whatever its code does), so
 // there the note is that code which cannot send them out again keeps them: `codeNote` on the details.
 export const SWAP_CODE_NOTE = 'This address runs code (a contract, or an account that delegates to one). What the swap pays, and what it does not use, is sent there whether or not that code can send it out again. Check that it can: a payment cannot be taken back.';
