@@ -2,13 +2,13 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=00000000';
-import { getUx as loadUx } from '/trade/poolux.js?cb=00000000';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=eadee573';
+import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
-import { esc } from '/trade/util.js?cb=00000000';
-import { makeAddEth } from '/btc/add-eth.js?cb=00000000';
-import { mountSendPanel } from '/btc/panel.js?cb=00000000';
-import { makePayout } from '/btc/payout.js?cb=00000000';
+import { esc } from '/trade/util.js?cb=d4b2bf29';
+import { makeAddEth } from '/btc/add-eth.js?cb=8b210a29';
+import { mountSendPanel } from '/btc/panel.js?cb=8026fac9';
+import { makePayout } from '/btc/payout.js?cb=f46a6bd8';
 
 const $ = (id) => document.getElementById(id);
 const MARKET_MS = 60000;
@@ -54,7 +54,7 @@ let marketModuleP = null;
 let marketWarmed = false;
 const marketModule = () => {
   if (!marketWarmed) { marketWarmed = true; const t = $('warm'); if (t) document.head.append(t.content.cloneNode(true)); }
-  return (marketModuleP ||= import('/swap/atomic-market.js?cb=00000000').catch((e) => { marketModuleP = null; throw e; }));
+  return (marketModuleP ||= import('/swap/atomic-market.js?cb=7f6b5026').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
@@ -274,7 +274,7 @@ for (const ev of ['pointerenter', 'focusin', 'touchstart']) $('atomic').addEvent
 // panel, or a swap found again from the key, which does not know its amount) the amount is chosen here, up to the largest private amount that goes in one
 // withdrawal (Max), and the dialog sends it and shows the Etherscan link.
 async function withdraw({ id = null, units = null } = {}) {
-  const { overlay } = await import('/trade/sheet.js?cb=00000000');
+  const { overlay } = await import('/trade/sheet.js?cb=222af970');
   const o = overlay({ title: 'Send ETH to an address' });
   const own = lane.ethAddress(), fixed = units != null && units > 0n;
   const field = 'min-height:40px;padding:6px 10px;font:13px var(--mono, monospace)';

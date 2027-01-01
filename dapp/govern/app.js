@@ -1,18 +1,18 @@
-import { makeConnect } from '/trade/connect.js?cb=00000000';
+import { makeConnect } from '/trade/connect.js?cb=da72a792';
 import { declinedWords } from '/wallet-prompts.js';
-import { addrView } from '/address-view.js?cb=00000000';
-import { esc } from '/trade/sheet.js?cb=00000000';
-import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=00000000';
-import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=00000000';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=00000000';
-import { makeTacitSession } from '/tacit-session.js?cb=00000000';
+import { addrView } from '/address-view.js?cb=58dd4914';
+import { esc } from '/trade/sheet.js?cb=222af970';
+import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
+import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=3dc8a7ad';
+import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=00000000';
-import { invaderSvg } from '/prove/invader.js?cb=00000000';
-import { watchPfps } from '/pfp.js?cb=00000000';
-import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=00000000';
-import { weiTag, watchWeiNames } from '/wei-names.js?cb=00000000';
-import '/relay-route.js?cb=00000000';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
+import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { watchPfps } from '/pfp.js?cb=6b83a852';
+import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
+import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
+import '/relay-route.js?cb=e240e154';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -24,8 +24,8 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=00000000';
-const CHAIN_URL = '/govern/chain.js?cb=00000000';
+const TACIT_URL = '/tacit.js?cb=adcd56c7';
+const CHAIN_URL = '/govern/chain.js?cb=39f090ee';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
@@ -726,7 +726,7 @@ function newView() {
 // points at is what gets signed (the wallet's prompt shows that address). A name the holder used is remembered here to show beside the address.
 const nameOf = (v) => (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i.test(v || '') ? String(v).toLowerCase() : '');
 let namesApi = null;
-const getNames = () => (namesApi ||= import('/confidential-names.js?cb=00000000').then((m) => m.makeConfidentialNames({ call: m.makeMainnetCall(), secp, keccak256: keccak_256 })));
+const getNames = () => (namesApi ||= import('/confidential-names.js?cb=5a3ba07b').then((m) => m.makeConfidentialNames({ call: m.makeMainnetCall(), secp, keccak256: keccak_256 })));
 async function addressOfName(name) {
   let r;
   try { r = await (await getNames()).resolveAddress(name); }

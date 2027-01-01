@@ -1,13 +1,13 @@
 import { declinedWords } from '../wallet-prompts.js';
-import { makeBtcSession } from '/trade/btc-session.js?cb=00000000';
-import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=00000000';
-import { btcWallets, payWithBtc } from '/btc-login.js?cb=00000000';
-import { savedKey } from '/saved-key.js?cb=00000000';
-import { copySecret } from '/sign-in.js?cb=00000000';
+import { makeBtcSession } from '/trade/btc-session.js?cb=5147409a';
+import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=7a308a93';
+import { btcWallets, payWithBtc } from '/btc-login.js?cb=4e7aa71f';
+import { savedKey } from '/saved-key.js?cb=7e76c30c';
+import { copySecret } from '/sign-in.js?cb=bae59c34';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
-const SECRET_URL = '/sats/secret.js?cb=00000000';
-const ETH_URL = '/sats/eth.js?cb=00000000';
+const SECRET_URL = '/sats/secret.js?cb=0be20b7a';
+const ETH_URL = '/sats/eth.js?cb=2ceacfb5';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
 const RECORD = 'tacit-sats-id-v2';                          // how this page last opened a key (tacit-wallet-known.js): public data only
