@@ -41,6 +41,7 @@ let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
 const until = (page, fn, arg, timeout = 90000) => page.waitForFunction(fn, arg, { timeout });
+const SHEET = 'dialog.bsheet[open]';      // the wallet's own sheets, over the market's
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
 
 // A wallet in the page: an EIP-1193 provider that signs the Tacit identity message with a real key.
@@ -140,8 +141,7 @@ try {
   ok(/^Press a price/.test(await text(p, '#ob-peek')), 'and goes back to its hint when the pointer leaves');
 
   // connected: the Yours tab appears, and it does not claim to know the visitor's orders
-  await p.click('#wallet-chip');
-  await p.click('.bsheet.top .way:has-text("Test Wallet")');                       // the picker lists WalletConnect beside the browser's wallets
+  await p.click('#wallet-chip');                                                   // the one wallet here knows this page: it connects with nothing to choose
   await until(p, () => /0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000);
   ok(!(await p.$eval('[data-book="mine"]', (b) => b.hidden)) && (await text(p, '[data-book="mine"]')).trim() === 'Yours', 'once a wallet is connected the Yours tab is there');
   await p.click('[data-book="mine"]');
@@ -162,11 +162,11 @@ try {
 
   // the wallet sheet carries the Bitcoin side of the same wallet
   await p.click('#wallet-chip');
-  await until(p, () => /bc1q/.test(document.querySelector('.bsheet.top')?.textContent || ''), null, 20000);
-  const ws = (await text(p, '.bsheet.top')).replace(/\s+/g, ' ');
+  await until(p, () => /bc1q/.test(document.querySelector('dialog.bsheet')?.textContent || ''), null, 20000);
+  const ws = (await text(p, SHEET)).replace(/\s+/g, ' ');
   ok(/Bitcoin ?bc1q\w+ ?On Bitcoin ?3,000,000 sats · 0 TAC ?Lock/.test(ws), `the wallet sheet shows the key's Bitcoin address and what it holds, with Lock (${ws.slice(60, 220)})`);
-  await p.click('.bsheet.top [data-btc-lock]');
-  await until(p, () => !document.querySelector('.bsheet.top'), null, 10000);
+  await p.click(`${SHEET} [data-btc-lock]`);
+  await until(p, () => !document.querySelector('dialog.bsheet'), null, 10000);
   ok(/^Open it to see what it holds on Bitcoin\./.test((await text(p, '.mine-bal')).trim()) && !!(await p.$('[data-mine="open"]')), 'Lock closes the key and the Yours tab says it must be opened again to show what it holds');
   ok(/No open orders on the Bitcoin order book/.test(await text(p, '#ladders')), 'but the key is known (the wallet opened it before), so it can say there are no orders');
 
@@ -199,17 +199,13 @@ try {
   ok(await p.$eval('#ladders table.yours a[href^="https://mempool.space/tx/"]', (a) => a.href.endsWith('ab'.repeat(32))), 'with a link to the transaction');
   ok(/Open it to see what it holds on Bitcoin\./.test(await text(p, '.mine-bal')), 'the balance waits to be opened (nothing was asked of the wallet)');
 
-  // Manage opens the market in its sheet; its sign-in offers the Tacit wallet this wallet opened before, and the market then lists the same three orders
+  // Manage opens the market in its sheet; its sign-in asks the wallet that opened the key before, and the market then lists the same three orders
   await p.click('#ladders [data-mine="manage"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-k]') && document.querySelector('.bsheet.wide .bm input'), null, 180000);
   await p.click('.bsheet .bm >> text=Connect a wallet');
-  await p.waitForSelector('.bsheet.top .opt', { timeout: 30000 });
-  const first = await p.$eval('.bsheet.top .opt', (b) => b.textContent.replace(/\s+/g, ' '));
-  ok(/^Tacit wallet ?Opens with Ethereum 0x/.test(first) && (await p.$$('.bsheet.top .ways [data-in="eth"]')).length === 0, `a wallet that opened its key before is offered it, and not a second way in with the same wallet (${first.slice(0, 90)})`);
-  await p.click('.bsheet.top [data-in="known"]');
-  await until(p, () => !document.querySelector('.bsheet.top'), null, 60000);
   await until(p, () => /Your orders\s*3/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
-  ok(r.walletLog.signs === signsBefore + 1, `one signature opened it (second time: ${r.walletLog.signs - signsBefore})`);
+  await until(p, () => !document.querySelector('dialog.bsheet'), null, 10000);
+  ok(r.walletLog.signs === signsBefore + 1, `the wallet that opened the key before is asked at once, for one signature, with nothing to choose (${r.walletLog.signs - signsBefore})`);
   await until(p, () => { const o = document.querySelector('.bsheet [data-k="orders"]'), b = document.querySelector('.bsheet'); if (!o || o.hidden) return false; const a = o.getBoundingClientRect(), c = b.getBoundingClientRect(); return a.top >= c.top - 2 && a.bottom <= c.bottom + 2; }, null, 30000);
   ok(true, 'and Manage has brought the visitor\'s own orders into view in the market');
   await p.click('.bsheet.wide .x');
@@ -238,18 +234,17 @@ try {
   p = r.page;
   await ladderReady(p);
   await p.click('#wallet-chip');
-  await p.click('.bsheet.top .way:has-text("Test Wallet")');
   await until(p, () => /0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-k]') && document.querySelector('.bsheet.wide .bm input'), null, 180000);
   await p.click('.bsheet .bm >> text=Connect a wallet');
-  await p.waitForSelector('.bsheet.top .opt', { timeout: 30000 });
-  const lead = await p.$eval('.bsheet.top .opt', (b) => ({ t: b.textContent.replace(/\s+/g, ' '), k: b.dataset.in, main: b.classList.contains('main') }));
-  ok(lead.k === 'eth' && lead.main && /^Ethereum wallet ?0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4} is connected here\. Sign to open/.test(lead.t), `with no key opened before, the sheet's sign-in leads with the wallet connected on the page (${lead.t.slice(0, 80)})`);
-  await p.click('.bsheet.top [data-in="eth"]');
-  await until(p, () => !document.querySelector('.bsheet.top'), null, 60000);
+  await p.waitForSelector(`${SHEET} [data-in]`, { timeout: 30000 });
+  const lead = await p.$eval(`${SHEET} [data-in]`, (b) => ({ t: b.textContent.replace(/\s+/g, ' '), k: b.dataset.in, main: b.classList.contains('main') }));
+  ok(lead.k === 'eth' && lead.main && /^Continue with Test Wallet ?0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}, connected here/.test(lead.t), `with no key opened before, the sheet's sign-in leads with the wallet connected on the page (${lead.t.slice(0, 80)})`);
+  await p.click(`${SHEET} [data-in="eth"]`);
+  await until(p, () => !document.querySelector('dialog.bsheet'), null, 60000);
   await until(p, () => /Balance:\s*3,000,000 sats/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
-  ok(r.walletLog.signs === 2 && !(await p.$('.bsheet.top')), `it opened with no chooser: ${r.walletLog.signs} signatures, and the market shows the balance`);
+  ok(r.walletLog.signs === 2 && !(await p.$('dialog.bsheet')), `it opened with no chooser: ${r.walletLog.signs} signatures, and the market shows the balance`);
   ok(r.errors.length === 0 && r.blocked.length === 0, `no errors or blocked requests there (${[...r.errors, ...r.blocked].slice(0, 2).join(' | ')})`);
   await r.browser.close();
 } catch (e) {

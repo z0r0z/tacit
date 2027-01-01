@@ -4,7 +4,15 @@
 // the menu's own sheet takes over once it is there (<html data-sidebar>). (Not data-side: the vault names its two sides that way.)
 // Loaded in the page's <head>, not deferred: build/chrome.mjs stamps it into every page that wears the header and does not say it some other way (the front
 // page and the pages made from it say it in front-route.js; /rewards/ keeps the place with a line of its own).
+// And the wallet button, which is drawn with the page and so can be pressed before the page's module is here: the button says the press was heard, and the
+// module answers it as it says what a press does, with window.walletPressed(answer). [data-wallet] marks the page's other buttons that do the same.
 (function () {
+  var asked = false, heard = function (e) {
+    var b = e.target.closest && e.target.closest('#wallet-chip, button#wallet, [data-wallet]');
+    if (b) { asked = true; (document.querySelector('#wallet-label, #chip-label') || b).textContent = 'Opening…'; }
+  };
+  document.addEventListener('click', heard, true);
+  window.walletPressed = function (answer) { document.removeEventListener('click', heard, true); if (asked) { asked = false; answer(); } };
   var d = document.documentElement, rail = false;
   try {
     if (!window.matchMedia('(min-width: 960px)').matches) return;

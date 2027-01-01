@@ -90,7 +90,7 @@ try {
   ok(rows[0].toLowerCase() === DEPLOYER && rows[1] === '63' && rows[2].toLowerCase() === SETTLE && rows[3] === '27' && rows[4].toLowerCase() === BUYBACK && rows[5] === '10', `deploy: it starts at 63 / 27 / 10: the deployer wallet, the settle wallet (70 : 30 of the rest) and the TAC buyback (${rows.join(' ')})`);
   ok((await text('#p-deploy .hint')) === '', 'deploy: a valid list has no complaint');
   ok(await page.$eval('#p-deploy', (e) => e.parentElement === document.querySelectorAll('.grid > .col')[0]), 'deploy: with no splitter yet, the deploy panel leads the page');
-  ok(await page.$eval('#p-deploy .btn', (b) => b.disabled && /Deploy/.test(b.textContent)), 'deploy: the button is off until the owner address is ticked as right');
+  ok(await page.$eval('#p-deploy .btn', (b) => b.disabled && /deploy/i.test(b.textContent)), 'deploy: the button is off until the owner address is ticked as right');
   await page.fill('#dep-owner', A0);
   await page.check('#dep-ok');
   await page.click('#wallet-chip');

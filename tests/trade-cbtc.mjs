@@ -43,6 +43,7 @@ let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => (document.querySelector(s)?.textContent || '').replace(/\s+/g, ' ').trim(), sel);
 const until = (page, fn, arg, timeout = 20000) => page.waitForFunction(fn, arg, { timeout });
+const SIGN = 'dialog.bsheet[open]';      // the sign-in sheet
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
 
 // ── the chain: Multicall3 carrying the engine, the pool and the feeds ──
@@ -330,8 +331,7 @@ try {
   await cfg(p, mineCfg);
   await p.click('#mode-seg [data-mode="use"]');
   await p.click('#signin');
-  await p.waitForSelector('.bsheet.top [data-in="eth"]');
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => document.querySelectorAll('#lk-mine table tbody tr').length === 2, null, 30000);
   const mine = await p.$$eval('#lk-mine tbody tr', (rs) => rs.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
   ok(r.log.signs === 2, 'the wallet signed the identity message twice, as a first derivation does');
@@ -361,8 +361,7 @@ try {
   ok((u.forgot || 0) >= 1 && /Sign in/.test(await text(p, '#held')), `a wallet that moves to another account locks the key it opened (${u.forgot}; ${(await text(p, '#held')).slice(0, 60)})`);
   await cfg(p, { locksFail: false });
   await p.click('#signin');
-  await p.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]');
-  await p.click('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]');
+  await p.click(`${SIGN} [data-in="known"]`);             // the page's account is another one now, so the sheet asks which
   await until(p, () => document.querySelectorAll('#lk-mine table tbody tr').length === 2, null, 30000);
   await p.click('#held-lock').catch(() => {});
   await p.click('#mode-seg [data-mode="use"]');
@@ -380,8 +379,6 @@ try {
   chain.lockStates.set(op(4), { recorded: false, bonded: false, minted: false, sats: 300000n });
   await cfg(p, { ...mineCfg, locks: [...mineCfg.locks, lockD] });
   await p.click('#btc-mine [data-mine="open"]');
-  await p.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]');
-  await p.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
   await until(p, () => /Lock /.test(document.querySelector('#btc-mine')?.textContent || ''), null, 30000);
   const vm = (await text(p, '#btc-mine')).replace(/\s+/g, ' ');
   ok(/cBTC, private0\.042/.test(vm) && /cUSD, private1,234/.test(vm) && /Loan900\.00 cUSD/.test(vm) && /0\.05 BTC/.test(vm) && /0\.01 BTC/.test(vm) && !/0\.002 BTC/.test(vm),

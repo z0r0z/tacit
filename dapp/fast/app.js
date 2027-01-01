@@ -97,6 +97,7 @@ const signIn = () => signInSheet(keyS, { why: 'Sign in to bridge or provide TAC.
   const chip = document.getElementById('wallet'), label = document.getElementById('wallet-label'), dot = document.getElementById('wallet-dot');
   const paint = () => { const on = !!keyS.unlocked; label.textContent = on ? 'Signed in' : 'Sign in'; dot.className = `dot${on ? ' on' : ''}`; chip.title = on ? 'Sign out' : 'Open your Tacit wallet'; };
   if (chip) { chip.addEventListener('click', () => { if (keyS.unlocked) keyS.lock(); else signIn().catch?.(() => {}); }); keyS.onChange(paint); paint(); }
+  window.walletPressed?.(() => keyS.ready().then(() => { if (!keyS.unlocked) signIn().catch?.(() => {}); }));      // a press made before this was here (side-early.js)
 }
 const faces = new Map();
 const face = (id) => {

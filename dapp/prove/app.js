@@ -981,6 +981,7 @@ $('#wallet').addEventListener('click', async (e) => {
   await loadOps().catch(() => {});
   $('#wallet').click();
 }, { once: true });
+window.walletPressed?.(() => $('#wallet').click());                // a press made before this was here (side-early.js)
 for (const el of [$('#wallet'), $('#tb-relay'), $('#tb-bitcoin')]) for (const ev of ['pointerenter', 'focus']) el.addEventListener(ev, () => { loadOps().catch(() => {}); }, { once: true });
 const OPS_KEYS = ['tacit-trade-wallet', 'tacit-relay-account-v1'];   // evm-wallet.js's remembered wallet, ops.js's relay account
 const opsWanted = () => { try { return OPS_KEYS.some((k) => localStorage.getItem(k)); } catch { return false; } };

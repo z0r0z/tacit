@@ -964,6 +964,7 @@ async function poolStatus() {
 function wire() {
   $('chip').onclick = toWallet;
   for (const b of [$('btn-signin'), ...document.querySelectorAll('[data-signin]')]) b.onclick = signIn;
+  window.walletPressed?.(signIn);                      // a press made before this was here (side-early.js)
   $('send-asset').onchange = () => { renderSendLabels(); show('share', false); $('send-out').textContent = ''; };
   $('copy-st').onclick = () => copy($('w-st').dataset.full);
   $('btn-refresh').onclick = () => busy($('btn-refresh'), async () => { spentChecked.clear(); exitStale = true; try { T.invalidateHoldingsCache?.(); } catch {} await refresh(); });

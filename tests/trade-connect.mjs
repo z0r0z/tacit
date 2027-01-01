@@ -72,6 +72,8 @@ async function openPage(viewport, { browserWallet = false, braveWallet = false, 
   await page.waitForTimeout(800);
   return { browser, page, errors, blocked, hits, ctx };
 }
+// the one sheet a press on Connect opens, and the row in it for any wallet app, whose code shows in the same sheet
+const D = 'dialog.bsheet[open]', byCode = async (p) => { await p.click(`${D} [data-in="wc"][data-provider=""]`); await p.waitForSelector(`${D} .wc-pair`); };
 const chip = (p) => p.evaluate(() => ({ label: document.querySelector('#wallet-label').textContent, on: document.querySelector('#wallet-dot').classList.contains('on') }));
 
 let r;
@@ -82,11 +84,13 @@ try {
   let c = await chip(p);
   ok(c.label === 'Connect' && !c.on && (await text(p, '#go')) === 'Connect wallet', 'the header has a Connect button beside the page\'s links, and the ticket asks to connect');
   ok(!(await p.$eval('#stick', (e) => e.offsetParent !== null)), 'a desktop has no bar at the foot');
-  await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet.top .wc-qr svg');
-  const sheet = (await text(p, '.bsheet.top')).replace(/\s+/g, ' ');
-  ok(/Connect a wallet app/.test(sheet) && /Scan the code with a wallet app on your phone/.test(sheet) && /Copy link/.test(sheet) && !/Open wallet app/.test(sheet), `with no wallet in the browser, Connect opens WalletConnect's pairing sheet with a code to scan (${sheet.slice(0, 90)})`);
-  await p.click('.bsheet.top .x');
+  await p.click('#wallet-chip'); await p.waitForSelector(`${D} [data-in="wc"]`);
+  const list = (await text(p, D)).replace(/\s+/g, ' ');
+  ok(/Connect a wallet/.test(list) && ['MetaMask', 'Rainbow', 'Trust Wallet', 'Any other wallet app'].every((x) => list.includes(x)), `with no wallet in the browser, Connect lists the wallet apps on a phone, and any other (${list.slice(0, 120)})`);
+  await byCode(p); await p.waitForSelector(`${D} .wc-qr svg`);
+  const sheet = (await text(p, D)).replace(/\s+/g, ' ');
+  ok(/Scan with your phone/.test(sheet) && /Scan this code with the wallet app on your phone/.test(sheet) && /Copy link/.test(sheet) && !/Open your wallet app/.test(sheet), `and its code to scan shows in the same sheet (${sheet.slice(0, 110)})`);
+  await p.click(`${D} .x`);
   await until(p, () => !document.querySelector('.bsheet'), null, 5000);
   ok((await p.evaluate(() => window.__wcfake.cancelled)) === 1 && (await chip(p)).label === 'Connect', 'closing the sheet cancels the pairing and nothing is connected');
   // the code was scanned before the sheet closed and the wallet app approves it after: the pairing is gone, so no session opens
@@ -96,8 +100,7 @@ try {
   // two presses on the ticket's button are one pairing, not two
   const pairs0 = await p.evaluate(() => window.__wcfake.pairs);
   await p.evaluate(() => { const b = document.querySelector('#go'); b.click(); b.click(); });
-  await p.waitForSelector('.bsheet.top .wc-qr');
-  await p.waitForTimeout(300);
+  await p.waitForSelector(`${D} [data-in="wc"]`); await byCode(p); await p.waitForTimeout(300);
   ok((await p.evaluate(() => window.__wcfake.pairs)) - pairs0 === 1 && (await p.$$('.bsheet')).length === 1, 'pressing Connect twice joins the pairing under way: one code, one sheet');
   await p.evaluate(() => window.__wcfake.approve());
   await until(p, () => !document.querySelector('.bsheet') && document.querySelector('#wallet-dot').classList.contains('on'), null, 10000);
@@ -110,8 +113,8 @@ try {
   // WalletConnect answers eth_chainId with a number: the page still sees Ethereum, not another network
   ok(!(await p.$eval('#wallet-dot', (e) => e.classList.contains('warn'))) && !(await p.$eval('#wallet-chip', (e) => e.title)), 'a wallet app on Ethereum shows as connected, not as on another network');
   await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet.top [data-leave]');
-  const acct = (await text(p, '.bsheet.top')).replace(/\s+/g, ' ');
+  await p.waitForSelector('dialog.bsheet [data-leave]');
+  const acct = (await text(p, 'dialog.bsheet')).replace(/\s+/g, ' ');
   ok(/WalletConnect · Test Phone Wallet/.test(acct) && acct.includes(ACCOUNT) && /Copy address/.test(acct) && /Disconnect/.test(acct) && !/Switch/.test(acct), `the account sheet names the wallet app and the account and offers Disconnect (${acct.slice(0, 100)})`);
   await p.keyboard.press('Escape');
   await until(p, () => !document.querySelector('.bsheet'), null, 5000);
@@ -120,8 +123,8 @@ try {
   await until(p, () => document.querySelector('#wallet-dot').classList.contains('on'), null, 15000).catch(() => {});
   ok((await chip(p)).label === '0x1234…5678' && !(await p.$('.bsheet')) && (await p.evaluate(() => window.__wcfake.pairs)) === 0, 'a reload finds the kept session and reconnects the wallet app with no new pairing');
   await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet.top [data-leave]');
-  await p.click('.bsheet.top [data-leave]');
+  await p.waitForSelector('dialog.bsheet [data-leave]');
+  await p.click('dialog.bsheet [data-leave]');
   await until(p, () => !document.querySelector('.bsheet') && document.querySelector('#wallet-label').textContent === 'Connect', null, 10000);
   ok((await p.evaluate(() => window.__wcfake.disconnected)) === 1 && (await text(p, '#go')) === 'Connect wallet' && !(await chip(p)).on, 'Disconnect ends the WalletConnect session and puts the page back to asking for a wallet');
   // with no session kept, a reload does not fetch WalletConnect's bundle at all
@@ -129,30 +132,27 @@ try {
   await p.reload(); await p.waitForSelector('#wallet-chip'); await p.waitForTimeout(1500);
   ok(r.hits.bundle === fetched && (await chip(p)).label === 'Connect', `a reload with no session kept does not download WalletConnect (${r.hits.bundle - fetched} fetches)`);
   // a code nobody approved runs out: the page says so in words
-  await p.click('#go');
-  await p.waitForSelector('.bsheet.top .wc-qr');
+  await p.click('#go'); await p.waitForSelector(`${D} [data-in="wc"]`); await byCode(p);
   await p.evaluate(() => window.__wcfake.reject(new Error('Proposal expired')));
-  await until(p, () => !document.querySelector('.bsheet') && /ran out/.test(document.querySelector('#status').textContent), null, 10000).catch(() => {});
-  ok(/The code ran out before a wallet app approved it/.test(await text(p, '#status')) && !(await chip(p)).on, `an unapproved code that runs out says so (${(await text(p, '#status')).slice(0, 60)})`);
+  await p.waitForSelector(`${D} [data-again]`);
+  const ran = (await text(p, D)).replace(/\s+/g, ' ');
+  ok(/The code ran out before a wallet app approved it/.test(ran) && !(await chip(p)).on, `an unapproved code that runs out says so, with a way to try again (${ran.slice(0, 120)})`);
+  await p.keyboard.press('Escape'); await until(p, () => !document.querySelector('.bsheet'), null, 5000);
   ok(r.errors.length === 0 && r.blocked.length === 0, `no page errors or blocked requests (${[...r.errors, ...r.blocked].slice(0, 2).join(' | ')})`);
   await r.browser.close();
 
-  // a browser wallet and WalletConnect both found: the person chooses
+  // one browser wallet: it is asked at once, with nothing to choose first
   r = await openPage({ width: 1280, height: 900 }, { browserWallet: true });
   p = r.page;
   await p.evaluate(() => window.dispatchEvent(new Event('eip6963:requestProvider')));                  // as a wallet announcing late would
   await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet.top .picker');
-  const names = await p.$$eval('.bsheet.top .picker .way', (b) => b.map((x) => x.textContent.trim()));
-  ok(names.length === 2 && names.includes('Test Wallet') && names.includes('WalletConnect'), `with a browser wallet and WalletConnect found, a short list asks which (${names.join(', ')})`);
-  await p.click('.bsheet.top .picker .way:has-text("Test Wallet")');
   await until(p, () => document.querySelector('#wallet-dot').classList.contains('on'), null, 10000);
-  ok((await chip(p)).label === '0xabcd…abcd' && !(await p.$('.bsheet')), 'choosing one connects it with no pairing sheet');
+  ok((await chip(p)).label === '0xabcd…abcd' && !(await p.$('.bsheet')), 'with one wallet in the browser, a press on Connect connects it, with no list and no pairing');
   // a reload: the wallet chosen last time is connected again, with no prompt
   await p.reload(); await p.waitForSelector('#wallet-chip');
   await until(p, () => document.querySelector('#wallet-dot').classList.contains('on'), null, 10000).catch(() => {});
   ok((await chip(p)).label === '0xabcd…abcd' && !(await p.evaluate(() => window.__prompts || 0)) && !(await p.$('.bsheet')), `a reload reconnects the same wallet without asking again (${(await chip(p)).label})`);
-  await p.click('#wallet-chip'); await p.click('.bsheet.top [data-leave]');
+  await p.click('#wallet-chip'); await p.click('dialog.bsheet [data-leave]');
   await p.reload(); await p.waitForSelector('#wallet-chip'); await p.waitForTimeout(1200);
   ok((await chip(p)).label === 'Connect', 'after Disconnect a reload stays disconnected');
   await r.browser.close();
@@ -161,10 +161,10 @@ try {
   r = await openPage({ width: 1280, height: 900 }, { browserWallet: true, braveWallet: true });
   p = r.page;
   await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet.top .picker');
-  const braveNames = await p.$$eval('.bsheet.top .picker .way', (b) => b.map((x) => x.textContent.trim()));
-  ok(braveNames.length === 3 && ['Test Wallet', 'Brave Wallet', 'WalletConnect'].every((x) => braveNames.includes(x)), `Brave Wallet is listed beside an announced wallet and WalletConnect (${braveNames.join(', ')})`);
-  await p.click('.bsheet.top .picker .way:has-text("Brave Wallet")');
+  await p.waitForSelector(`${D} [data-in="eth"]`);
+  const braveNames = await p.$$eval(`${D} [data-in]`, (b) => b.map((x) => x.textContent.trim()));
+  ok(braveNames.slice(0, 2).sort().join() === 'Brave Wallet,Test Wallet' && braveNames.some((x) => x.startsWith('Any other wallet app')), `with two in the browser, both are listed first, and a phone's by WalletConnect after them (${braveNames.join(', ')})`);
+  await p.click(`${D} [data-in="eth"]:has-text("Brave Wallet")`);
   await until(p, () => document.querySelector('#wallet-dot').classList.contains('on'), null, 10000);
   ok((await chip(p)).label === '0x1234…5678', 'choosing it connects Brave Wallet');
   await r.browser.close();
@@ -179,12 +179,14 @@ try {
   await p.click('#stick-go');
   await until(p, () => document.querySelector('#stick').hidden, null, 10000);
   ok(await p.$eval('.p-ticket', (e) => { const r = e.getBoundingClientRect(); return r.top < window.innerHeight && r.bottom > 0; }), 'pressing it brings the ticket into view, and the bar goes away');
-  await p.click('#go');
-  await p.waitForSelector('.bsheet.top .wc-qr');
-  const links = await p.$$eval('.bsheet.top a.btn', (a) => a.map((x) => [x.textContent.trim(), x.getAttribute('href')]));
-  const apps = links.filter(([, h]) => /^(metamask|rainbow|trust):\/\/wc\?uri=wc%3Afake/.test(h)).map(([t]) => t);
-  ok(apps.join('|') === 'Open MetaMask|Open Rainbow|Open Trust Wallet' && links.some(([t, h]) => t === 'Other wallet app' && /^wc:fake/.test(h)), `on a phone the pairing sheet has buttons that open a wallet app with the pairing link (${links.map(([t]) => t).join(', ')})`);
-  ok(await p.$eval('.bsheet.top .wc-qr', (q) => q.getBoundingClientRect().top > document.querySelector('.bsheet.top a.btn').getBoundingClientRect().top), 'and they come before the code, which is for scanning from another device');
+  await p.click('#go'); await p.waitForSelector(`${D} [data-in="wc"]`);
+  for (const [name, href] of [['MetaMask', /^metamask:\/\/wc\?uri=wc%3Afake/], ['Rainbow', /^(rainbow:\/\/wc\?uri=wc%3Afake|wc:fake)/], ['Trust Wallet', /^trust:\/\/wc\?uri=wc%3Afake/], ['', /^wc:fake/]]) {
+    await p.click(`${D} [data-in="wc"][data-provider="${name}"]`); await p.waitForSelector(`${D} a.wc-open`);
+    const go = await p.$eval(`${D} a.wc-open`, (a) => [a.textContent.trim(), a.getAttribute('href')]);
+    ok(go[0] === `Open ${name || 'your wallet app'}` && href.test(go[1]), `on a phone "${go[0]}" opens it with the pairing link`);
+    if (!name) ok(await p.$eval(`${D} .wc-pair`, (w) => w.querySelector('a.wc-open').compareDocumentPosition(w.querySelector('.wc-qr')) & Node.DOCUMENT_POSITION_FOLLOWING && !w.querySelector('details').open), 'and the code, for a wallet on another device, is behind a line under it');
+    await p.click(`${D} .bsheet-side`); await p.waitForSelector(`${D} [data-in="wc"]`);
+  }
   ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'and nothing scrolls sideways');
   await r.browser.close();
 } catch (e) {

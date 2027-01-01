@@ -52,6 +52,7 @@ let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
 const until = (page, fn, arg, timeout = 90000) => page.waitForFunction(fn, arg, { timeout });
+const SIGN = 'dialog.bsheet[open]';      // the sign-in, over the market's own sheet
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
 
 // A wallet in the page: an EIP-1193 provider that signs the Tacit identity message with a real key.
@@ -259,11 +260,11 @@ try {
 
   // signing in with the Ethereum wallet
   await p.click('.bsheet .bm [data-act="unlock"]');
-  await p.waitForSelector('.bsheet.top .opts');
-  const opts = (await text(p, '.bsheet.top .opts')).replace(/\s+/g, ' ');
-  ok(/Ethereum wallet/.test(opts) && /Bitcoin wallet.*once one is added to this browser/.test(opts) && !/Paste a key|Saved in this browser/.test(opts), 'the sign-in offers the Ethereum wallet, a Bitcoin wallet (none here) and no way that needs a passphrase');
-  await p.click('.bsheet.top [data-in="eth"]');
-  await until(p, () => !document.querySelector('.bsheet.top') && /Balance/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 120000);
+  await p.waitForSelector(`${SIGN} [data-in="eth"]`);
+  const ways = await p.$$eval(`${SIGN} [data-in]`, (b) => b.map((x) => x.dataset.in));
+  ok(ways[0] === 'eth' && ['passkey', 'paste'].every((w) => ways.includes(w)) && !ways.includes('btc') && !ways.includes('saved'), `the sign-in leads with the Ethereum wallet here, and offers no Bitcoin wallet or saved key where there is none (${ways.join(', ')})`);
+  await p.click(`${SIGN} [data-in="eth"]`);
+  await until(p, () => !document.querySelector('dialog.bsheet:not(.wide)') && /Balance/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 120000);
   ok(r.walletLog.signs >= 1, `the wallet signed the Tacit identity message (${r.walletLog.signs}×) and nothing else (${[...new Set(r.walletLog.requests)].join(', ')})`);
   await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000).catch(() => {});
   ok(/3,000,000/.test(await text(p, '.bsheet .bm')), 'the balance is the sats at the key\'s address (3,000,000)');
@@ -294,7 +295,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts'); await p.click('.bsheet.top [data-in="eth"]');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => document.querySelector('.bsheet .who [data-lock]'), null, 120000);
   await p.click('.bsheet .who [data-lock]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]') && !document.querySelector('.bsheet .who [data-lock]'), null, 60000);
@@ -320,9 +321,9 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector(`${SIGN} [data-in="eth"]`);
   const t0 = Date.now();
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
   const took = Date.now() - t0;
   ok(took < 6000, `signing in shows the sats in ${took} ms, not after the walk through the key's history (the explorer is held 9 s a request)`);
@@ -334,8 +335,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
   const checking = await until(p, () => /Balance: checking/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 6000).then(() => true, () => false);
   const held = (await text(p, '.bsheet .bm')).replace(/\s+/g, ' ');
   ok(checking && !/Connect a wallet|Unlock/.test(held), `after signing in, while the sats are still being read, the sheet says the balance is being checked, not that no wallet is connected (${(/Balance[^|]{0,30}|Connect a wallet[^|]{0,30}/.exec(held) || [''])[0]})`);
@@ -350,8 +350,7 @@ try {
     await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
     await p.click('#ladders [data-btc="open"]');
     await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-    await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
-    await p.click('.bsheet.top [data-in="eth"]');
+    await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
     await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
     await p.click('.bsheet .bm [data-act="side"][data-v="sell"]'); await p.waitForTimeout(2500);
     const hint = (await p.evaluate(() => document.querySelector('.bsheet .bm [data-k="bridged"]')?.textContent || '')).replace(/\s+/g, ' ');
@@ -379,13 +378,13 @@ try {
     const m = await import(`/trade/btc.js?cb=${t}`);
     window.__notes = []; window.__rb = m.makeBitcoin({ notify: (msg, kind) => window.__notes.push(`${kind}:${msg}`) });
     await window.__rb.session.load();
-    await window.__rb.session.open.eth(undefined, () => null);                           // the key that made the purchase is open, as it is when one stops
+    await window.__rb.session.open.eth();                           // the key that made the purchase is open, as it is when one stops
     window.__rec = window.__rb.recovery(new Error('Commit tx broadcast — 12345 sats locked at ' + 'ab'.repeat(32) + ':0 · reveal failed'));
   }, tok);
-  await p.waitForSelector('.bsheet.top');
-  const dlg = (await text(p, '.bsheet.top')).replace(/\s+/g, ' ');
+  await p.waitForSelector(SIGN);
+  const dlg = (await text(p, SIGN)).replace(/\s+/g, ' ');
   ok(/Purchase stopped · sats recoverable/.test(dlg) && /12,345 sats/.test(dlg) && /Recover 12,345 sats now/.test(dlg) && /Later/.test(dlg), `a purchase that stopped after its commit offers to recover the sats it holds (${dlg.slice(0, 120)})`);
-  await p.click('.bsheet.top .btn:not(.ghost)');
+  await p.click(`${SIGN} .btn:not(.ghost)`);
   await p.evaluate(() => window.__rec);
   const notes = await p.evaluate(() => window.__notes);
   ok(notes.some((x) => /^error:Could not recover them/.test(x)) && /classic app/.test(notes.join(' ')), `recovering a commit this browser has no record of says so and points to the classic app (${notes[0]?.slice(0, 80)})`);

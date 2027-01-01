@@ -74,11 +74,11 @@ async function open(ctx, path) {
   await page.goto(`http://127.0.0.1:${WEB}${path}`);
   return { page, errors, blocked };
 }
-// Each page: where it is, its header chip's label and dot, and how Disconnect is reached when no key is open.
+// Each page: where it is, its header chip's label and dot, and how Disconnect is reached when no key is open (`keyed`: where that differs with one open).
 const PAGES = {
-  front: { path: '/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '[data-wc-off]', menu: '.wl-connection-menu summary', idle: /Sign in|Open wallet/ },
-  hub: { path: '/pay/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
-  eth: { path: '/pay/eth/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
+  front: { path: '/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '[data-wc-off]', idle: /Sign in|Open wallet/ },
+  hub: { path: '/pay/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: 'dialog.bsheet', off: '[data-wc-off]', keyed: ['#sheet-wallet', '#w-wc-off'], idle: /Sign in|Open wallet/ },
+  eth: { path: '/pay/eth/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: 'dialog.bsheet', off: '[data-wc-off]', keyed: ['#sheet-wallet', '#w-wc-off'], idle: /Sign in|Open wallet/ },
   keeper: { path: '/prove/#tab=bitcoin', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wc', off: '[data-off]', idle: /Connect/, bare: true },
   rewards: { path: '/rewards/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet-chip', trade: true, idle: /Connect/ },
 };
@@ -103,8 +103,7 @@ try {
   {
     const { page } = await open(c.ctx, PAGES.rewards.path);
     await page.click('#wallet-chip');
-    await page.click('.bsheet.top .picker .way:has-text("Test Wallet")');            // WalletConnect is on offer beside it, so the page asks which
-    ok(await showing(page, 'rewards', SHORT_A), 'rewards: Connect, choosing the wallet, connects it');
+    ok(await showing(page, 'rewards', SHORT_A), 'rewards: a press on Connect connects the one wallet in the browser');
     ok((await remembered(page)) === 'test.wallet' && c.asked('eth_requestAccounts') === 1, `the record names the wallet, not an account (${await remembered(page)})`);
     await page.close();
   }
@@ -174,11 +173,10 @@ try {
   // ── Disconnect on a page ends it everywhere ─────────────────────────────────────────────────────────────────────
   for (const k of ['front', 'hub', 'eth', 'keeper']) {
     // connected again by the rewards page, which remembers it
-    { const { page } = await open(c.ctx, PAGES.rewards.path); await page.waitForSelector('#wallet-chip'); await page.waitForTimeout(500); if (!(await showing(page, 'rewards', SHORT_A))) { await page.click('#wallet-chip'); await page.click('.bsheet.top .picker .way:has-text("Test Wallet")'); await showing(page, 'rewards', SHORT_A); } await page.close(); }
+    { const { page } = await open(c.ctx, PAGES.rewards.path); await page.waitForSelector('#wallet-chip'); await page.waitForTimeout(500); if (!(await showing(page, 'rewards', SHORT_A))) { await page.click('#wallet-chip'); await showing(page, 'rewards', SHORT_A); } await page.close(); }
     const { page } = await open(c.ctx, PAGES[k].path);
     await showing(page, k, SHORT_A);
     await page.click(PAGES[k].chip);
-    if (PAGES[k].menu) await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].menu}`);      // (it sits in the sheet's connection menu)
     await page.waitForSelector(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
     ok(true, `${k}: the wallet sheet offers Disconnect for a browser wallet`);
     await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
@@ -197,22 +195,22 @@ try {
   // ── with a key open the wallet is still a row of its own, and Disconnect lets go of the wallet but not the key ─────────────────
   c.calls.length = 0;
   for (const k of ['front', 'hub', 'eth']) {
-    { const { page } = await open(c.ctx, PAGES.rewards.path); await page.waitForTimeout(500); if (!(await showing(page, 'rewards', SHORT_A))) { await page.click('#wallet-chip'); await page.click('.bsheet.top .picker .way:has-text("Test Wallet")'); await showing(page, 'rewards', SHORT_A); } await page.close(); }
+    { const { page } = await open(c.ctx, PAGES.rewards.path); await page.waitForTimeout(500); if (!(await showing(page, 'rewards', SHORT_A))) { await page.click('#wallet-chip'); await showing(page, 'rewards', SHORT_A); } await page.close(); }
     const { page } = await open(c.ctx, PAGES[k].path);
     await showing(page, k, SHORT_A);
     await page.click(PAGES[k].chip);
     await page.waitForSelector(`${PAGES[k].sheet}[open] [data-in="paste"]`, { state: 'attached' });
-    await page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
     await page.click(`${PAGES[k].sheet}[open] [data-in="paste"]`);
     await page.fill(`${PAGES[k].sheet}[open] #ws-hex`, '11'.repeat(32));
     await page.click(`${PAGES[k].sheet}[open] [data-in="key"]`);
     await until(page, (s) => /^(tacit1|Opening)/.test(document.querySelector(s)?.textContent.trim()), PAGES[k].label, 30000);
     if (await page.$(`${PAGES[k].sheet}[open]`)) await page.keyboard.press('Escape');
     await page.click(PAGES[k].chip); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
-    await page.waitForSelector(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
+    const [sheet, off] = PAGES[k].keyed || [PAGES[k].sheet, PAGES[k].off];
+    await page.waitForSelector(`${sheet}[open] ${off}`);
     ok(true, `${k}: with a key open the sheet still shows the wallet, with Disconnect`);
-    await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
-    await until(page, (s) => !document.querySelector(`${s} ${'[data-wc-off], #w-wc-off'}`), PAGES[k].sheet, 10000).catch(() => {});
+    await page.click(`${sheet}[open] ${off}`);
+    await until(page, ([s, o]) => !document.querySelector(`${s} ${o}`), [sheet, off], 10000).catch(() => {});
     ok((await remembered(page)) === null && /^(tacit1|Opening)/.test((await label(page, k)).trim()), `${k}: Disconnect forgets the wallet and the key stays open (${await label(page, k)})`);
     await page.close();
   }
@@ -308,7 +306,8 @@ try {
   {
     const rw = await open(c.ctx, PAGES.rewards.path);
     await rw.page.click('#wallet-chip');
-    await rw.page.waitForSelector('.bsheet.top .wc-qr svg');
+    await rw.page.click('dialog.bsheet [data-in="wc"][data-provider=""]');
+    await rw.page.waitForSelector('dialog.bsheet .wc-qr svg');
     await rw.page.evaluate(() => window.__wcfake.approve());
     ok(await showing(rw.page, 'rewards', SHORT_B), 'rewards: a wallet app pairs');
     ok((await remembered(rw.page)) === 'com.walletconnect', 'and WalletConnect is the wallet recorded');
@@ -323,7 +322,6 @@ try {
     const { page } = await open(c.ctx, PAGES.front.path);
     await showing(page, 'front', SHORT_B);
     await page.click(PAGES.front.chip);
-    await page.click('#sheet-wallet[open] .wl-connection-menu summary');
     await page.waitForSelector('#sheet-wallet[open] [data-wc-off]');
     await page.click('#sheet-wallet[open] [data-wc-off]');
     await until(page, () => !document.querySelector('#wallet-label').textContent.includes('0x'), null, 10000).catch(() => {});

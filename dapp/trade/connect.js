@@ -77,5 +77,6 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
   const restoreLast = () => wallet.restore().catch(() => {});
   (restore ? restoreLast() : Promise.resolve()).then(() => { if (!W.account) soon(() => { sheetCode().catch(() => {}); }); });
   renderChip();
+  window.walletPressed?.(connect);                      // a press made before this was here (side-early.js)
   return { wallet, W, connect, changeAccount, here, renderChip, restore: restoreLast };
 }

@@ -258,6 +258,7 @@ $('wallet').addEventListener('click', () => {
   if (!lane.unlocked) { lane.signIn().then(paintChip, paintChip); return; }
   const pop = $('acct-pop'); pop.hidden = !pop.hidden; $('wallet').setAttribute('aria-expanded', String(!pop.hidden));
 });
+window.walletPressed?.(() => { paintChip(); lane.signIn().then(paintChip, paintChip); });      // a press made before this was here (side-early.js)
 $('acct-pop').addEventListener('click', (e) => { const c = e.target.closest('[data-copy]'); if (c) { try { navigator.clipboard.writeText($(c.dataset.copy).textContent).then(() => { c.textContent = 'Copied'; setTimeout(() => { c.textContent = 'Copy'; }, 1500); }, () => {}); } catch { /* no clipboard */ } return; } if (e.target.closest('[data-acct="out"]')) { $('acct-pop').hidden = true; lane.lock(); paintChip(); } });
 document.addEventListener('click', (e) => { if (!e.target.closest('#acct')) { $('acct-pop').hidden = true; $('wallet').setAttribute('aria-expanded', 'false'); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('acct-pop').hidden = true; $('wallet').setAttribute('aria-expanded', 'false'); } });

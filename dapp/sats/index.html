@@ -707,7 +707,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </details>
         </nav>
       <!-- chrome:nav:end -->
-      <button class="chip" id="chip" type="button" aria-controls="wallet"><span class="dot" id="chip-dot"></span><span id="chip-label">Sign in</span></button>
+      <button class="chip" id="chip" type="button" aria-controls="wallet" data-wallet><span class="dot" id="chip-dot"></span><span id="chip-label">Sign in</span></button>
     </div>
   </header>
 <main>
@@ -730,7 +730,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
         <div id="connect">
           <p class="note" id="connect-why">The same wallet as on the rest of tacit.finance. Signing in is free and sends nothing.</p>
-          <div class="row"><button type="button" class="btn" id="btn-signin">Sign in</button></div>
+          <div class="row"><button type="button" class="btn" id="btn-signin" data-wallet>Sign in</button></div>
         </div>
 
         <div class="hidden" id="connected">
@@ -792,7 +792,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="row"><button class="btn sm" id="btn-share-copy">Copy link</button></div>
           </div>
         </div>
-        <p class="empty"><button type="button" class="link-btn" data-signin>Sign in</button> to send sats, or tokens you hold.</p>
+        <p class="empty"><button type="button" class="link-btn" data-signin data-wallet>Sign in</button> to send sats, or tokens you hold.</p>
       </section>
 
       <section role="tabpanel" id="panel-receive" aria-labelledby="tab-receive" tabindex="0" hidden>
@@ -803,19 +803,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="status" id="scan-out" aria-live="polite"></div>
           <div id="found"></div>
         </div>
-        <p class="empty"><button type="button" class="link-btn" data-signin>Sign in</button> to find payments sent to your private addresses.</p>
+        <p class="empty"><button type="button" class="link-btn" data-signin data-wallet>Sign in</button> to find payments sent to your private addresses.</p>
       </section>
 
       <section role="tabpanel" id="panel-secret" aria-labelledby="tab-secret" tabindex="0" hidden>
         <div id="secret">
-          <p class="note" id="secret-placeholder"><button type="button" class="link-btn" data-signin>Sign in</button> to shield, pay and withdraw TAC in the pool. Each step is one Bitcoin transaction.</p>
+          <p class="note" id="secret-placeholder"><button type="button" class="link-btn" data-signin data-wallet>Sign in</button> to shield, pay and withdraw TAC in the pool. Each step is one Bitcoin transaction.</p>
           <div id="secret-steps" class="hidden"></div>
         </div>
       </section>
 
       <section role="tabpanel" id="panel-eth" aria-labelledby="tab-eth" tabindex="0" hidden>
         <div id="eth">
-          <p class="note" id="eth-placeholder"><button type="button" class="link-btn" data-signin>Sign in</button> to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.</p>
+          <p class="note" id="eth-placeholder"><button type="button" class="link-btn" data-signin data-wallet>Sign in</button> to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.</p>
           <div id="eth-root"></div>
         </div>
       </section>

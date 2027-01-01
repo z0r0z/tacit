@@ -7,7 +7,7 @@ import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=a0fb3f9b';
 import { bodyType } from '../rpc-body.js';
-import { makeConnect } from '/trade/connect.js?cb=1d9ff554';
+import { makeConnect } from '/trade/connect.js?cb=da72a792';
 import { ETH_NODES } from '/eth-nodes.js';
 import { ensureWeiNames, weiName } from '/wei-names.js?cb=d0bff2f7';
 

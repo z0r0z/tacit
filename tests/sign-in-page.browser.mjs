@@ -82,7 +82,8 @@ const WALLETS = `(${function wallets({ eth, btc }) {
   }
 }})`;
 
-async function visit(path, { eth = [], btc = false, phone = false, storage = {}, passkey = false, wc = false } = {}) {
+// `held`: the page's own scripts are on their way until `release()`, those the page is drawn with apart
+async function visit(path, { eth = [], btc = false, phone = false, storage = {}, passkey = false, wc = false, held = false } = {}) {
   const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1180, height: 800 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
   await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
   await ctx.addInitScript(() => { Object.defineProperty(window, 'WebSocket', { value: undefined }); });   // relays too: context.route does not see a socket
@@ -102,8 +103,10 @@ async function visit(path, { eth = [], btc = false, phone = false, storage = {},
     await cdp.send('WebAuthn.enable', { enableUI: false });
     await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true, ...passkey } });
   }
-  await page.goto(base + path, { waitUntil: 'load' });
-  return { ctx, page, errors };
+  let release = null;
+  if (held) { const go = new Promise((r) => { release = r; }); await ctx.route((u) => u.hostname === 'localhost' && /\.js$/.test(u.pathname) && !/(early|front-route)\.js$/.test(u.pathname), (r) => go.then(() => r.continue()).catch(() => {})); }
+  await page.goto(base + path, { waitUntil: held ? 'commit' : 'load' });
+  return { ctx, page, errors, release };
 }
 // A mainnet segwit address of a key, by the page's own encoder is not at hand here: bech32 over hash160.
 function btcAddress(priv, pub = secp.getPublicKey(priv, true)) {
@@ -467,12 +470,19 @@ Object.assign(parts, {
   },
 });
 
-// ── every page with a wallet button: one press, one sheet, the same ways in, and the wallet apps on a phone ──
+// ── every page with a wallet button: one press, one sheet, the same ways in, and the wallet apps on a phone. Where the button is drawn with the page, the press comes before its scripts do ──
 const CONNECTS = ['/trade/', '/trade/tac/', '/trade/tac/orders/', '/teth/', '/cbtc/', '/farm/', '/rewards/', '/shop/', '/pq/', '/splitter/', '/discord/', '/tasks/', '/chat/', '/face/', '/govern/', '/relay/', '/vault/', '/prove/'];
 const SIGNS = ['/', '/tac/', '/tac/tide/', '/spx/', '/pepe/', '/bold/', '/fast/', '/btc/', '/pay/', '/pay/eth/', '/sats/', '/swap/'];
+const LATER = ['/shop/', '/pq/', '/splitter/', '/discord/', '/tasks/', '/face/', '/govern/', '/vault/'];      // the button comes with the scripts
 for (const path of [...CONNECTS, ...SIGNS]) parts[`every page: ${path}`] = async () => {
-  const { page, ctx, errors } = await visit(path, { phone: true, wc: true }), at = '#wallet-chip, button#wallet, #chip', open = 'dialog[open]', words = () => page.locator(`${open} h2`).first().innerText();
-  await see(page, at); await page.locator(at).first().tap(); await see(page, `${open} [data-in]`); await shot(page, `every${path.replace(/\W+/g, '-')}phone`);
+  const { page, ctx, errors, release } = await visit(path, { phone: true, wc: true, held: true }), at = '#wallet-chip, button#wallet, #chip', open = 'dialog[open]', words = () => page.locator(`${open} h2`).first().innerText();
+  await see(page, at, { state: 'attached' });
+  if (!LATER.includes(path)) {
+    await page.locator(at).first().tap();
+    ok(await page.evaluate(() => document.querySelector('#wallet-label, #chip-label').textContent) === 'Opening…', `${path}: pressed before its scripts are here, the button says it heard`);
+    release();
+  } else { release(); await see(page, at); await page.locator(at).first().tap(); }
+  await see(page, `${open} [data-in]`); await shot(page, `every${path.replace(/\W+/g, '-')}phone`);
   const t = await words(), here = await page.$(`${open} [data-in="wc"]`);
   ok(t === (CONNECTS.includes(path) ? 'Connect a wallet' : 'Sign in') || (path === '/swap/' && t === 'Connect a wallet'), `${path}: its button opens the sheet (${t})`);
   if (!here) await page.click(`${open} [data-in="more"]`);
