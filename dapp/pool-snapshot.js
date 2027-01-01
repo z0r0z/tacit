@@ -25,7 +25,10 @@ export const SNAPSHOT = Object.freeze({
     'https://gateway.pinata.cloud/ipfs/',
     'https://trustless-gateway.link/ipfs/', // raw blocks only (?format=raw), which is all a snapshot is; last, its 5xx answers carry no CORS header
   ]),
+  mirror: 'https://api.tacit.finance/pool/snapshot/block/', // tacit-api's own copy of the newest snapshot's blocks
 });
+// Where a page asks: the mirror second, for when the first does not answer. Not in `gateways`, which tacit-api's own job reads too.
+export const PAGE_GATEWAYS = Object.freeze([SNAPSHOT.gateways[0], SNAPSHOT.mirror, ...SNAPSHOT.gateways.slice(1)]);
 
 // Storage slots of the three trees (ConfidentialPool, `forge inspect … storageLayout`): [count, root].
 export const TREE_SLOTS = Object.freeze({ note: [3, 4], lock: [84, 85], cdp: [128, 129] });
@@ -306,24 +309,37 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
   throw last || new Error('pool-snapshot: no gateway');
 }
 
-// Run fn over items, at most n at a time, results in order.
-async function pooled(items, n, fn) {
+// Run fn over items, at most n at a time, results in order. Each of the first n that is back within `quickMs` starts one more beside it, up to 2n: on a link that
+// carries them that fast the round trips are the wait, and on a slow one more at once would only share it.
+async function pooled(items, n, fn, quickMs = 1500) {
   const out = new Array(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
-  }));
+  let next = 0, extra = Math.min(n, Math.max(0, items.length - n));
+  const lane = async () => {
+    const more = [];
+    for (let first = true; next < items.length; first = false) {
+      const i = next++, t0 = Date.now();
+      out[i] = await fn(items[i]);
+      if (first && extra > 0 && Date.now() - t0 < quickMs) { extra--; more.push(lane()); }
+    }
+    await Promise.all(more);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
   return out;
 }
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
 // `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold.
-export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect, onPiece = null }) {
+export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null }) {
   const m = JSON.parse(new TextDecoder().decode(await fetchBlock(cid, { fetchImpl, sha256, gateways })));
   if (!m || m.v !== SNAPSHOT.version || Number(m.chainId) !== Number(expect.chainId) || lc(m.pool) !== lc(expect.pool)) throw new Error('pool-snapshot: a manifest for another pool');
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
   if (!expect.addresses.every((a) => has.has(lc(a))) || !expect.topics.every((t) => topics.has(lc(t)))) throw new Error('pool-snapshot: a manifest that leaves out logs the page reads');
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
+  // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
+  // Asked for beside the logs, two at a time.
+  const inputs = m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length
+    ? pooled(m.txInputs.pieces, 2, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })))).then((got) => new Map(got.flat()), () => null)
+    : null;
   const pieces = await pooled(m.pieces, 4, async (p) => {
     const got = unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })));
     if (onPiece) try { onPiece(got); } catch { /* a listener's failure is not the snapshot's */ }
@@ -332,15 +348,7 @@ export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect, o
   const logs = pieces.flat();
   for (let i = 1; i < logs.length; i++) if (byChainOrder(logs[i - 1], logs[i]) >= 0) throw new Error('pool-snapshot: logs out of chain order');
   if (logs.length && blockOf(logs[logs.length - 1]) > m.to) throw new Error('pool-snapshot: a log past the manifest\'s block');
-  // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
-  let txInputs = null;
-  if (m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length) {
-    try {
-      const got = await pooled(m.txInputs.pieces, 4, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways }))));
-      txInputs = new Map(got.flat());
-    } catch { txInputs = null; }
-  }
-  return { manifest: m, logs, txInputs };
+  return { manifest: m, logs, txInputs: inputs ? await inputs : null };
 }
 
 // The logs of `logs` an eth_getLogs with `params` ({ address, topics }) would return.
