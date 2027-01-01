@@ -206,7 +206,7 @@ const payRun = async (HX, raw) => {
     chainSentLine: () => {}, chainAheadFlush: () => { calls.push(['plain']); throw new Error('plain path'); }, chainFailed: () => {},
     chainPqExits: () => !!HX.pqExits, chainStealthExits: () => HX.stealthExits !== false,
   }, 'chainPayRun');
-  await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw);
+  await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw, { stealth: !!HX.stealth, stealthPq: !!HX.stealthPq });      // (the switches as they stood at the press: hxChainPayGo)
   return calls;
 };
 
