@@ -338,7 +338,8 @@ async function routescanEthHolders(token) {
           });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const answers = await r.json();
-          if (!Array.isArray(answers) || answers.length !== batch.length) throw new Error('incomplete eth_getCode batch');
+          // a busy node refuses single answers inside a good reply: those are asked again, never taken for contracts
+          if (!Array.isArray(answers) || answers.length !== batch.length || answers.some((a) => typeof a.result !== 'string')) throw new Error('incomplete eth_getCode batch');
           for (const answer of answers) {
             const code = String(answer.result || '').toLowerCase();
             // EIP-7702 delegated accounts have code but remain wallets, as Blockscout's proxy_type=eip7702 does.
