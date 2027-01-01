@@ -369,3 +369,13 @@ export function swapLpFetch(opts = {}) {
   const f = routedFetch('api', SWAP_LP_PATHS, { ...opts, fetchImpl: refuse, ask: () => false });
   return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
 }
+
+// A wallet's NFTs and their pictures (the portfolio's gallery, dapp/front/gallery.js), through the same gateway. Both name the wallet, the list by its address and the pictures by who holds
+// them, so neither ever goes straight: when the road fails they fail, and the page says the gallery is not available right now. The same list is in server/sealed-api.mjs.
+const NFT_PATHS = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/]];
+export const NFT_DOWN = 'The private route is not answering. Try again in a minute.';
+export function nftFetch(opts = {}) {
+  const refuse = () => Promise.reject(Object.assign(new Error(NFT_DOWN), { routeDown: true }));
+  const f = routedFetch('api', NFT_PATHS, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse });      // (a picture made for the first time can take its collection's server many seconds)
+  return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
+}

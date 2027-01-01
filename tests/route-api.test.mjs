@@ -24,7 +24,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, nftFetch, NFT_DOWN, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -320,10 +320,27 @@ await check('Tide checks fee waivers privately for the four pool slots only', as
   } finally { callerIp = previousIp; forwarderUp = true; }
 });
 
+await check('a wallet\'s NFTs and their pictures go through the route together, and never straight when it fails', async () => {
+  reset(); clock += 61_000;
+  const g = (o = {}) => nftFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o }), who = `owner=0x${'ab'.repeat(20)}`, url = `https://api.test/nft/holdings?${who}&all=1`;
+  const read = g(), all = await Promise.all([read(url), read('https://api.test/nft/art?c=0x01&id=7'), read('https://api.test/nft/art?c=0x01&id=8')]);
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+  assert.deepEqual(worker.map((w) => w.path).sort(), ['/nft/art?c=0x01&id=7', '/nft/art?c=0x01&id=8', `/nft/holdings?${who}&all=1`]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0, 'the API sees no address of the person\'s, and is not asked straight');
+  // nothing else of this service, and no other method or host, is asked through it or around it
+  for (const [u, i] of [['https://api.test/nft/rarity?group=zombi'], ['https://api.test/nft/holdings/x'], ['https://other.test/nft/holdings'], [url, { method: 'POST', body: '{}' }]]) await assert.rejects(g()(u, i), (e) => e.message === NFT_DOWN && e.routeDown);
+  reset(); forwarderUp = false;
+  try { await assert.rejects(g()(url), (e) => e.message === NFT_DOWN); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length, 0, 'the road is down: the read fails and is not sent in the open');
+  // a gateway that does not carry the path yet is the same
+  const saved = ['holdings', 'art'].map((k) => API_CARRIED.splice(API_CARRIED.findIndex(([, re]) => re.test(`/nft/${k}`)), 1)[0]);
+  try { await assert.rejects(g()(url), (e) => e.message === NFT_DOWN); assert.equal(direct.length + worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
-  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
   assert.deepEqual(page, gate);
