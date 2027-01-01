@@ -82,7 +82,7 @@ test('the steps that run later (after a combine, minutes after the card) pay at 
 
 test('a rise beyond the quarter still stops with the old words and the two figures, so a real jump in the relay\'s price is never paid unseen', () => {
   const assetOut = between('async function assetOutNow(', 'const SWAP_ASSETS'), unwrap = between('async function unwrapNow(', 'const EXIT_AHEAD =');
-  assert.match(assetOut, /up from \$\{fmt\(fee, 8, 8\)\}\. Your note is ready: check the new fee and press again\./);
+  assert.match(assetOut, /now \$\{fmt\(now, xtDec\(k\), 8\)\} \$\{shownAs\(tk\)\}, up from \$\{fmt\(fee, xtDec\(k\), 8\)\}\. Your note is ready: check the new fee and press again\./, 'in the asset’s own decimals (a USDT fee has 6)');
   assert.match(unwrap, /up from \$\{fmt\(x\.fee, 8, 8\)\}\. Your note is ready: check the new fee and press again\./);
 });
 
@@ -99,7 +99,7 @@ async function press(kind, { shown, fresh }) {
     }),
     walletPriv: () => '0x' + '11'.repeat(32), recipientOf: (r) => r, noteFor: async (run, t, priv, u) => ({ value: u, leaf: '0xaa' }),
     sealOn: () => true, exitAheadReady: async () => null, EXIT_AHEAD: { at: 0, key: null, p: null },
-    proveOr: async ({ relayed }) => relayed(), exitGo: () => () => {}, anyoneExit: () => () => {}, kNote: (n) => n.leaf, scanPrivate: async () => {}, POOL_TK: { tac: 'cTAC' },
+    xtDec: () => 8, proveOr: async ({ relayed }) => relayed(), exitGo: () => () => {}, anyoneExit: () => () => {}, kNote: (n) => n.leaf, scanPrivate: async () => {}, POOL_TK: { tac: 'cTAC' },
   };
   const f = new Function('S', `with (S) { ${stepsSrc}; return { unwrapNow, assetOutNow }; }`)(stubs);
   const run = { go() {}, say() {}, wait: () => ({}), fail: (st, e) => calls.failed.push(e), to: { label: 'x' } };
