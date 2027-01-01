@@ -196,11 +196,14 @@ export async function openWithBtc({ known = null, wallet = null, pick = null, si
   if (want && acct.address !== want) acct = await switched(w, want, acct.address, { signal, onStep });
   if (!/^(bc1|[13])/i.test(acct.address)) throw say(`${w.name} is on a test network. Switch it to mainnet, then try again.`);
 
-  const done = ({ priv, pubHex }, kind) => {
+  const record = (tacitPubkey, kind) => {
     const sats = w.id !== UNISAT || w.relayed;
+    return { address: acct.address, provider: sats ? 'sats-connect' : 'unisat', ...(sats ? { providerId: w.id } : {}), btcPubkey: acct.pubkey || prior?.btcPubkey || null, tacitPubkey, kind };
+  };
+  const done = ({ priv, pubHex }, kind) => {
     if (w.id === XVERSE) { try { localStorage.setItem(LAST, XVERSE); } catch { /* storage is a convenience */ } }
     const hex = bytesToHex(priv); priv.fill(0);
-    return { mode: 'btc', priv: hex, pubHex, address: acct.address, btc: { address: acct.address, provider: sats ? 'sats-connect' : 'unisat', ...(sats ? { providerId: w.id } : {}), btcPubkey: acct.pubkey || prior?.btcPubkey || null, tacitPubkey: pubHex, kind } };
+    return { mode: 'btc', priv: hex, pubHex, address: acct.address, btc: record(pubHex, kind) };
   };
   const kinds = w.id === LEATHER ? ['bip322'] : ['ecdsa', 'bip322'];
 
@@ -241,7 +244,7 @@ export async function openWithBtc({ known = null, wallet = null, pick = null, si
   await new Promise((r) => { setTimeout(r, AGAIN_MS); });
   const second = await sign(w, acct, text, kind, signal), match = same(first, second);
   second.fill(0);
-  if (!match) { first.fill(0); throw say('This Bitcoin wallet signs differently each time, so it can’t open a Tacit wallet. Use a passkey or an Ethereum wallet.', { _btcNonDeterministic: true }); }
+  if (!match) { first.fill(0); throw say('This Bitcoin wallet signs differently each time, so it can’t open a Tacit wallet. Use a passkey or an Ethereum wallet.', { _btcNonDeterministic: true, sender: btcSender(record(null)) }); }
   const k = keyOf(first); first.fill(0);
   return done(k, kind);
 }

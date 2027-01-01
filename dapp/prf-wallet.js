@@ -84,7 +84,7 @@ async function withChainRoot(ask) {
 
 export async function prfRegister(label, { signal } = {}) {
   const r = await prfCreate(label, PRF_SALT, { signal, second: pqAtSignIn() ? CHAIN_SALT : null });
-  return keyOf(r.credentialId, r.raw, r.backedUp === true ? r.second : null);
+  return { ...keyOf(r.credentialId, r.raw, r.backedUp === true ? r.second : null), backedUp: r.backedUp };
 }
 
 // The Tacit chain's root from a passkey: credentialId names one (null lets the person pick any of theirs). → { credentialId, root (32 bytes),
