@@ -34,7 +34,7 @@ const corpus = JSON.parse(readFileSync(path.join(HERE, process.env.CORPUS || 'co
 const FAQ_BOOST = Number(process.env.FAQ_BOOST || 2.5);
 const FAQ_MAX = Number(process.env.FAQ_MAX || 99);
 if (process.env.FAQ !== 'off') {
-  for (const e of JSON.parse(readFileSync(path.join(HERE, 'faq.json'), 'utf8'))) corpus.chunks.push({ title: `FAQ > ${e.q}`, faq: true, text: `[FAQ > ${e.q}]\nQ: ${e.q}\nA: ${e.a}\n(Source: ${[].concat(e.src).join(', ')})` });
+  for (const e of JSON.parse(readFileSync(process.env.FAQ_FILE || path.join(HERE, 'faq.json'), 'utf8'))) corpus.chunks.push({ title: `FAQ > ${e.q}`, faq: true, text: `[FAQ > ${e.q}]\nQ: ${e.q}\nA: ${e.a}\n(Source: ${[].concat(e.src).join(', ')})` });
 }
 const { search, assess } = buildIndex(corpus.chunks);
 const COVERAGE_MIN = Number(process.env.COVERAGE_MIN || 0.30);   // below this the question is not about anything in the docs
