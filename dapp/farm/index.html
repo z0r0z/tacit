@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-jJEM95eceazUt1EJOA/7XKclRdiOMPD7A261lQ9/iDs='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com https://tacit-points-s2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VTTuerwZASpqj4wcsgCgrfZWrA4Q0i2L0PvHwolRbeY='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com https://tacit-points-s2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit farm · TAC / ETH</title>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,7 +30,6 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://eth-mainnet.nodereal.io" crossorigin>
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/lp">
-<script>addEventListener('click',function(e){var b=e.target.closest('#wallet-chip,#farm-host button');if(b&&window.early!==null)window.early=b})</script>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
 <link rel="modulepreload" href="/farm/app.js?cb=49d48726">
@@ -217,7 +216,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
-<!-- chrome:head:begin inline pinned -->
+<!-- chrome:head:begin inline pinned=farm/early.js -->
 <style>
 header.top { position: relative; z-index: 30; container: top / inline-size; }
 header.top { padding-top: 22px; padding-bottom: 8px; }
@@ -502,7 +501,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     else window.addEventListener("load", letGo, { once: true });
   } catch (e) {
   }
-})();</script>
+})();
+addEventListener("click", (e) => {
+  const b = e.target.closest("#wallet-chip, #farm-host button");
+  if (b && window.early !== null) window.early = b;
+});</script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
 <script type="module" src="/chrome.js?cb=f756f896"></script>
 <!-- chrome:head:end -->

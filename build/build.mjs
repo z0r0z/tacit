@@ -914,6 +914,9 @@ function updatePinnedCsp(page) {
   const htmlText = readFileSync(page.file).toString('utf8');
   const digest = verifyCspDigest(htmlText, page.script);
   if (!digest) return { changed: false, digest: null };
+  // (the policy names one script: a browser would refuse any other)
+  const inline = page.script === INLINE_CLASSIC ? htmlText.replace(/<!--[\s\S]*?-->/g, '').split('<script>').length - 1 : 1;
+  if (inline > 1) throw new Error(`${page.name} has ${inline} inline scripts, and its policy names one of them: make them one`);
   const after = htmlText.replace(page.re, page.put(digest));
   if (after === htmlText) return { changed: false, digest };
   writeFileSync(page.file, after);

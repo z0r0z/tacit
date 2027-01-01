@@ -7,7 +7,8 @@
 //   <!-- chrome:foot:begin -->…<!-- chrome:foot:end -->   the footer; `label="…"` and `id="…"` on the begin marker name the left-hand text
 //   <!-- chrome:head:begin -->…<!-- chrome:head:end -->   the stylesheet and scripts, last in the head, tokens taken from the files;
 //                                                         `inline` on the begin marker writes the stylesheet into the page (no request to wait for),
-//                                                         `pinned` the script too, in a page whose policy names its hash (build.mjs PINNED_PAGES)
+//                                                         `pinned` the script too, in a page whose policy names its hash (build.mjs PINNED_PAGES);
+//                                                         `pinned=farm/early.js` with a small script of the page's own after it, in the same element: the policy names one
 // What belongs to one page alone (the Secret Sats papers, the pool's addresses on each chain) is the page's own, in a
 // `<nav class="sf-x">` above the footer.
 
@@ -164,7 +165,7 @@ const bareJs = (js) => transformSync(js, { charset: 'utf8', legalComments: 'none
 // `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
 // and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
 // their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
-export const headHtml = (dapp, inline = false, early = false, pinned = false) => `${inline ? `<style>\n${bareCss(readFileSync(join(dapp, 'chrome.css'), 'utf8'))}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `${pinned ? `<script>${bareJs(readFileSync(join(dapp, 'side-early.js'), 'utf8'))}</script>` : `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>`}\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+export const headHtml = (dapp, inline = false, early = false, pinned = false) => `${inline ? `<style>\n${bareCss(readFileSync(join(dapp, 'chrome.css'), 'utf8'))}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `${pinned ? `<script>${['side-early.js', ...(typeof pinned === 'string' ? [pinned] : [])].map((f) => bareJs(readFileSync(join(dapp, f), 'utf8'))).join('\n')}</script>` : `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>`}\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
 // a page whose own head already settles the side menu's place before the first paint
 const SAYS_SIDE = /<!-- route:begin -->|dataset\.side\s*=/;
 
@@ -206,7 +207,7 @@ export function chromePage(text, rel, dapp) {
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
   const early = !SAYS_SIDE.test(out.replace(BLOCK('head'), ''));
-  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early, /\bpinned\b/.test(params))));
+  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early, /\bpinned=([\w./-]+)/.exec(params)?.[1] || /\bpinned\b/.test(params))));
   out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
     ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;
