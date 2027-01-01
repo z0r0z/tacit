@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=7506dcc8';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
@@ -578,8 +578,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=bbfcf1a8'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=7b22ac3c').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=413f164e'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=13407b36').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1456,7 +1456,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=850a2fe7').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=582d1cc6').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1725,12 +1725,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=7b22ac3c')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=13407b36')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=bbfcf1a8')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=413f164e')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -2151,7 +2151,7 @@ async function go(direct = false) {
     if (t === 'withdraw' && !to) throw inField('sfc-to', 'Enter the Ethereum address or name to withdraw to.');
     // a .wei, .gwei or .eth name stands for the Ethereum address it points to: the wallet reads it, and the confirmation shows both
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw inField('sfc-to', 'Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
-    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw inField('sfc-to', classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
+    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !PAYS_NAME.test(to)) throw inField('sfc-to', classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
     // a coin a swap bought is being brought in right now (a proof is being made on this device): this one waits its turn
     for (let i = 0; psOn()?.busy() && i < 360 && mine === flow; i++) { if (!i) say('Finishing a step of your swap first\u2026'); await new Promise((ok) => setTimeout(ok, 500)); }
@@ -2484,6 +2484,15 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   if (handed) { S.tab = 'deposit'; $('sfc-amt').value = handed; }
   // and a link can open a tab (the landing's Send)
   if (!S.move && !handed && ['send', 'swap', 'withdraw', 'receive'].includes(asked.get('tab'))) { S.tab = asked.get('tab'); S.payStable = null; }
+  // The front page's Send leaves who is paid, and how much, in this tab's storage: neither is for a link, which a server's log keeps. Taken once; nothing is sent until the button here is pressed.
+  try {
+    const from = JSON.parse(sessionStorage.getItem('tacit-starfish-send-v1') || 'null');
+    sessionStorage.removeItem('tacit-starfish-send-v1');
+    if (from && Date.now() - from.at < 600_000 && ['send', 'withdraw'].includes(S.tab) && from.asset === S.asset.key) {
+      if (/^\d{1,12}(\.\d{1,8})?$/.test(from.amt || '')) $('sfc-amt').value = from.amt;
+      if (typeof from.to === 'string' && from.to.length < 3000) $('sfc-to').value = from.to;
+    }
+  } catch { }
   if (S.tab === 'swap' && !PS_COINS.includes(S.asset.id)) S.asset = assetOf('eth');
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);

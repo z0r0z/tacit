@@ -2,7 +2,7 @@
 // the address typed, as the same coin (a private withdrawal) or swapped on its way out (the relay runs the route, the wallet fixes the least it
 // may pay). Each hop has a row kept on this device, so it is followed across a reload. Its money is never held here: a deposit is in the
 // Starfish wallet, which /starfish/ opens too, and a swap on its way out is in an escrow that only its own intent can pay out of.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=7506dcc8';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
 import { keep, recall } from '/starfish/wallet/remember.js?cb=e111c505';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -46,7 +46,7 @@ export function makeHops(env) {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
       import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'),
-      import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/starfish/wallet/swap.js?cb=850a2fe7'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
+      import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/starfish/wallet/swap.js?cb=582d1cc6'), import('/starfish/wallet/code-note.js?cb=30b6a216'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
       (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent. Try again in a minute.')), ask: () => false });

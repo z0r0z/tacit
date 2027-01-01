@@ -81,7 +81,10 @@ export const LIVE_ROUTE = '0xfd102df505c2fb0c2a4f3232dd434d5976ec0c58';
 export const LIVE_GAS = 900_000n;    // what the run fee is sized for (runs measured 260,000 to 1,400,000 gas; quoted at twice the base fee, so a heavy route is still covered)
 const MAX_LIVE_GAS = 2_500_000n;
 const LIVE_SLIP_BPS = 50;            // what a route's own minimum allows under its quote (the intent's floor holds besides)
-const LIVE_TRIES = 4;                // routes tried, best quote first, in one look
+const LIVE_TRIES = 4;                // routes looked at in one look: the best quotes
+const LIVE_WAIT = Object.freeze({ trial: 5_000, rest: 6_000 });   // ms: how long any trial run is waited for, and the other routes once one is seen to pay (half a block: one can pay 0.4% more)
+const LIVE_UNSEEN = 9975n;           // of 10,000: what a quote is taken to pay when its run could not be seen (a route often pays a little less than it names)
+const LIVE_NEAR = 995n;              // of 1,000: a route whose gas the fee covers goes in place of one it does not when it pays this much of it
 const LIVE_AGAIN_MS = 60_000;        // how long before the aggregators are asked again for one that had no route
 const MAX_GAS = 900_000n;
 const MAX_RETURN_GAS = 300_000n;
@@ -243,6 +246,37 @@ export function liveExecuteData(i, route) {
   const intent = encodeIntent(i), d = String(route.data).replace(/^0x/, '');
   return `0x${SEL.liveExecute}${word(128)}${addrWord(route.target)}${addrWord(route.spender)}${word(128 + intent.length / 2)}${intent}${word(d.length / 2)}${d.padEnd(Math.ceil(d.length / 64) * 64, '0')}`;
 }
+/// What a run would bring its receiver, read before one is sent. An aggregator's quote is what it expects, and its route can pay less. A run is shown only to the endpoints it is sent through, and
+/// those answer no `eth_call`, but an estimate that reverts hands back what it reverted with. So for that one question the relay's own address is given this code: it reads what the receiver
+/// holds, makes the run, and reverts with what the receiver gained (all ones when the run fails). Nothing is deployed and nothing is sent.
+/// Its data: the token (zero: ETH), the receiver, the helper, then the helper's call. `name:` is a place to jump to and `@name` pushes it.
+const assemble = (text) => {
+  const ops = text.replace(/;.*$/gm, '').trim().split(/\s+/), at = {};
+  let n = 0;
+  for (const x of ops) { if (x.endsWith(':')) at[x.slice(0, -1)] = n; n += x.endsWith(':') ? 1 : x.startsWith('@') ? 2 : x.length / 2; }
+  return `0x${ops.map((x) => (x.endsWith(':') ? '5b' : x.startsWith('@') ? `60${at[x.slice(1)].toString(16).padStart(2, '0')}` : x)).join('')}`;
+};
+export const TRIAL_CODE = assemble(`
+  36 @run 57 00                     ; ETH sent here with no data (the run's fee, when the coin is ETH) is taken
+  run: @before @held 56             ; what the receiver holds
+  before: 6060 36 03 80 6060 5f 37  ; the helper's call, into memory
+  5f 5f 82 5f 5f 6040 35 5a f1      ; made
+  15 @failed 57 50 @after @held 56  ; and what the receiver holds then
+  after: 03 5f 52 6020 5f fd        ; reverts with the difference
+  failed: 5f 19 5f 52 6020 5f fd    ; or with all ones
+  held: 5f 35 80 15 @eth 57         ; the token's balanceOf(receiver)
+  6370a08231 5f 52 6020 35 6020 52 6020 5f 6024 601c 84 5a fa 50 50 5f 51 90 56
+  eth: 50 6020 35 31 90 56          ; or the receiver's ETH
+`);
+const TRIAL_FAILED = (1n << 256n) - 1n;
+export const trialData = ({ token, to, helper, data }) => `0x${addrWord(token)}${addrWord(to)}${addrWord(helper)}${String(data).replace(/^0x/, '')}`;
+/// What a trial's revert says: what the receiver gained, 0n when the run fails, null when it says neither.
+export function trialSays(e) {
+  const h = String(e?.data || '').replace(/^0x/, '');
+  if (!e?.revert || !/^[0-9a-f]{64}$/i.test(h)) return null;
+  const v = BigInt(`0x${h}`);
+  return v === TRIAL_FAILED ? 0n : v >> 255n ? null : v;
+}
 /// The escrow of an intent, computed here as the router computes it (`escrowOf`: a PUSH0 clone of its box code at the salt keccak256(abi.encode(INTENT_TAG, chain id,
 /// intent))), so no node is asked: whoever is shown an intent can run it. `encoded`: the intent's ABI bytes (`encodeIntent`), `impl`: the router's BOX_IMPL.
 const INTENT_TAG = bytesToHex(keccak_256(enc.encode('TacitV2Calls.Intent.v1')));
@@ -328,7 +362,7 @@ function bucket({ max, ms }, now) {
 /// The relay's swap desk. `own` is the relay's (server/starfish-move.mjs `handler.own`, with `weiPer`), `relay` its address. `passMs` 0: no timer (tests call `pass`).
 /// `node(payload, client)` hands a proven spend to the Starfish node (server/v2-node.mjs `makeV2NodePoster`); without it no coin is brought in and no prepared
 /// deposit is taken.
-export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}, now = () => Date.now(), passMs = PASS_MS, node = null, rungBytesMax = RUNG_BYTES_MAX, pageFirstMs = PAGE_FIRST_MS, routes = null, log = (m) => console.log(`[starfish-swap] ${m}`) }) {
+export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}, now = () => Date.now(), passMs = PASS_MS, node = null, rungBytesMax = RUNG_BYTES_MAX, pageFirstMs = PAGE_FIRST_MS, routes = null, liveWait = LIVE_WAIT, log = (m) => console.log(`[starfish-swap] ${m}`) }) {
   relay = String(relay).toLowerCase();
   // the helper that takes a route chosen at run time; without it (or without a way to ask for routes) no such swap is taken
   // (STARFISH_LIVE_SWAPS=0 takes no new one; those already here are still run, or returned)
@@ -579,8 +613,29 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     if (!decimals.has(token)) decimals.set(token, Number(asWord(await own.call(token, `0x${SEL.decimals}`))));
     return decimals.get(token);
   };
-  // The routes are asked for the helper's executor, so an aggregator learns a pair and an amount and nothing of the intent. Each is simulated where it would be
-  // sent (the intent goes nowhere else), best quote first; the router's floor is what a simulation that passes has shown to hold.
+  // The routes are asked for the helper's executor, so an aggregator learns a pair and an amount and nothing of the intent. Each is run where it would be sent (the
+  // intent goes nowhere else) to see what it pays, and the one that pays most is simulated and goes; the router's floor is what a simulation that passes has shown to hold.
+  const pays = async (i, data) => (typeof own.rpcSealed !== 'function' ? null
+    : own.rpcSealed('eth_estimateGas', [{ from: relay, to: relay, data: trialData({ token: i.live.tokenOut, to: i.to, helper, data }) }, 'latest', { [relay]: { code: TRIAL_CODE } }]).then(() => null, trialSays));
+  // -> the routes that gave a call to send, the one that pays most first, each at what its run was seen to pay (or taken to). One that hangs does not hold the others up: see LIVE_WAIT.
+  const weigh = async (i, routes_) => {
+    const line = [];
+    await new Promise((go) => {
+      let left = routes_.length, timer = null, seen = false;
+      if (!left) go();
+      const within = (ms) => { clearTimeout(timer); timer = setTimeout(go, ms); };
+      for (const r of routes_) (async () => {
+        const f = await r.firm();
+        if (!f) return;
+        const x = { lane: r.id, out: r.out, data: liveExecuteData(i, f), paid: r.out * LIVE_UNSEEN / 10_000n };
+        if (line.push(x) === 1) within(liveWait.trial);
+        const paid = await pays(i, x.data);
+        if (paid != null) x.paid = paid;
+        if (paid > 0n && !seen) { seen = true; within(liveWait.rest); }
+      })().catch(() => {}).then(() => { if (!--left) { clearTimeout(timer); go(); } });
+    });
+    return [...line].sort((a, b) => (a.paid === b.paid ? (b.out > a.out ? 1 : b.out < a.out ? -1 : 0) : b.paid > a.paid ? 1 : -1));
+  };
   async function runLive(job, i, asset) {
     if (!helper) return stays(job, 'the relay is not running these swaps just now: its owner can, from the page');
     if (job.nextAt && now() < job.nextAt) return undefined;
@@ -589,22 +644,19 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     const found = await routes({ tokenIn, tokenOut, amountIn, decIn: 18, decOut: await decimalsOf(tokenOut), slippageBps: LIVE_SLIP_BPS, taker: await executorOf(job.escrow) });
     if (!found.length) return later('no route was quoted just now');
     if (found[0].out < floor) return later('the price is past the swap’s limit: it runs if the price comes back, and is returned after its deadline');
-    let pick = null, heavy = false;
-    for (const r of found.slice(0, LIVE_TRIES)) {
-      if (r.out < floor) break;
-      const f = await r.firm();
-      if (!f) continue;
-      const data = liveExecuteData(i, f);
+    const [line, g, v] = await Promise.all([weigh(i, found.slice(0, LIVE_TRIES).filter((r) => r.out >= floor)), own.gas(), own.weiPer(BigInt(asset))]);
+    const worth = i.bounty * v / 10n ** 18n, covers = (est) => { const cost = est * (g.base + g.prio); return worth >= (now() - (job.fundedAt || now()) > PATIENT_MS ? cost / 2n : cost); };
+    let pick = null, heavy = false, dear = null;
+    for (const x of line) {
+      if (dear && x.paid * 1000n < dear.paid * LIVE_NEAR) break;   // (cheaper gas is worth waiting for)
       let est;
-      try { est = BigInt(await simulate(data, true, helper)); }
+      try { est = BigInt(await simulate(x.data, true, helper)); }
       catch (e) { if (!e?.revert) throw e; continue; }
       if (est * 5n / 4n > MAX_LIVE_GAS) { heavy = true; continue; }   // (the next route may take less)
-      pick = { data, est, lane: r.id }; break;
+      if (!covers(est)) { dear ||= x; continue; }
+      pick = x; break;
     }
-    if (!pick) return later(heavy ? 'it takes more gas than this relay sends' : 'no route would run just now');
-    const [g, v] = await Promise.all([own.gas(), own.weiPer(BigInt(asset))]);
-    const worth = i.bounty * v / 10n ** 18n, cost = pick.est * (g.base + g.prio);
-    if (worth < (now() - (job.fundedAt || now()) > PATIENT_MS ? cost / 2n : cost)) return later('waiting for cheaper gas');
+    if (!pick) return later(dear ? 'waiting for cheaper gas' : heavy ? 'it takes more gas than this relay sends' : 'no route would run just now');
     const until = secs() + RUN_SECS < i.deadline ? secs() + RUN_SECS : i.deadline;
     return sendOr(job, { to: helper, data: pick.data, until, label: 'swap', quiet: true, aside: true, beside: true, sealed: true, gasCap: MAX_LIVE_GAS }, (sent) => {
       Object.assign(job, { state: 'sending', sendId: sent.id, txHash: sent.txHash, sends: job.sends + 1, why: '' });

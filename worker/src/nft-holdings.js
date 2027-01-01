@@ -32,6 +32,42 @@ export const NFT_SETS = [
   // Bad Habits (deployed in block 26699807): ids 1 to 1000, minted in any order, pictures and text on chain in tokenURI. Owners come from the Transfer logs since the deploy. `noRarity`: a tokenURI costs about 3M gas.
   { key: 'habit', address: '0xcbd7eee922ae52f536ac0589e0f8d768975e5649', deployBlock: 26699807, ranges: [[1, 1000]], noRarity: true },
 ];
+// The rest of what the shop sells (dapp/shop/cards.js WIDE): kept the same way, in an index of their own (worker/src/index.js nftWide), for a wallet's whole gallery
+// (GET /nft/holdings?all=1). Normies are read as zOrgz are. The vanity market and the two name registries mint ids that are 256-bit hashes, and all three are older than our node's
+// logs: the market starts from the few tokens still held when those begin (`older`, read once from its logs since its first block, 19,651,442; who holds each is asked of the market), and a
+// registry's older blocks are read once from a node that has them (`past`, below).
+const VANITY_OLDER = [
+  '0x276ce87e04b7a74a69e2898689d5f5f55623dca45ca9df4486f9ff039df4a359', '0x276ce87e04b7a74a69e2898689d5f5f55623dca4921e0244ddeeff032b419ab3',
+  '0x276ce87e04b7a74a69e2898689d5f5f55623dca4a57eb0ef9086d9002834b6c5', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf80401cab0d5a26e025518d19a',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf804d238eaa68b94021a059b78', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf80cf9e9106cbccb0007e7f61b',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf82567a13bc0a38f03e44a06a3', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf82a075f15848532003a256517',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf82d5e22c67b6dff039289b66f', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf83423919c9aa3be0020403f6e',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf84098d38066791702e2339518', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf840c39d3e5e41e2004f773184',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf844404871a2914f010e487329', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf844d2ab5bde830801c4b42bbc',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf84d1ce0e867b0d803ba21ac4b', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8515ee6620e344b03c631d0e5',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf85a9b7e2a7bca5a01c1cfae0c', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf85bc5f60be8c759034e4efa32',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf85df4896d41e385034ae29739', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf87a0b52589abe570180ba8e95',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf87e33dcb4ee7d2a03bd47ff03', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf88effbdc84e33f303fd5f32c5',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8936d94d5a00afb0099840ba7', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf89aa7f1bcbff92f00cd53f154',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf89cc35baf8d47a600a81c5ec6', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8a2230000fb628801578cc0ac',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8a24dfc020bb79002024c35e1', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8a26ab83c1beb0603ad52438a',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8a84a9d302994910270927adc', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8a9d7bcf573aae70209e7c862',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8aa562e0fb6b5f9025f679043', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8bcd3b28e37c04f02c235e39d',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8c3ab16d5cacf70033a298aa9', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8c736b650e722f2006ded63d4',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8cfac8af8811c7302641fe51a', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8d0c06216a5a63403607f8d02',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8d200064ddc139303ed87015a', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8d231be088286d4021a57c516',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8e2e05582b2b173024c90fae3', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8e52bc314f7ae72003222c1ca',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8ef10dbc741bfe000a21afb5e', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8f33e90ded54d64010fd6d87e',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8f58f67f27d823902c452bc47', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8fcb3bdc4f85143001246918e',
+  '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8fd0abad1ff76fc00d7a35bb8', '0x2c8b14a270eb080c2662a12936bb6b2babf15bf8fd69fc4a25182302f1705987',
+  '0x85ca9c1e9dbe2a150b54b966d263ea06cae52f90000000000000000000000000', '0xb42bf32cd9bb25083e92bba67b6ad096669375dd000000000000000000000000',
+];
+export const NFT_WIDE = [
+  { key: 'normies', address: '0x9eb6e2025b64f340691e424b7fe7022ffde12438', ids: [0, 9999], ranges: [[0, 9999]], noRarity: true },
+  { key: 'vanity', address: '0x000000000000b361194cfe6312ee3210d53c15aa', deployBlock: 25998000, older: VANITY_OLDER, noRarity: true },
+  { key: 'wns', address: '0x0000000000696760e15f265e828db644a0c242eb', deployBlock: 24360416, noRarity: true },
+  { key: 'gns', address: '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6', deployBlock: 25403689, noRarity: true },
+];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;
 // the groups ranked apart: a Zorgified Zombi wears different traits from a Zombi
@@ -130,16 +166,18 @@ const defaultHttpJson = async (url) => {
   if (text.length > 200000) throw new Error('answer too large');
   return JSON.parse(text);
 };
-export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, maxFails = 3, httpJson = defaultHttpJson, httpPerTick = 240, httpConcurrency = 4, httpGapMs = 150, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
-  const mem = new Map();
-  let running = null;
+// `past` ({ below, rpc, span, least }): the blocks before `below`, which the node behind `rpc` does not keep, are asked of `past.rpc`, `past.span` at a time, and half as many (down to `least`) from
+// then on when it will not give so many at once. They are read once: where a collection has got to is kept every `keepMs`, and when it stops.
+export function makeNftHoldings({ kv, rpc, pin = null, past = null, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, maxFails = 3, httpJson = defaultHttpJson, httpPerTick = 240, httpConcurrency = 4, httpGapMs = 150, keepMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
+  const mem = new Map(), least = past?.least ?? 1000;
+  let running = null, wide = past?.span;
   const load = async (key) => { if (mem.has(key)) return mem.get(key); const s = await kv.get(`nft:${key}`); try { const v = s ? JSON.parse(s) : null; if (v) mem.set(key, v); return v; } catch { return null; } };
   const save = async (key, st) => { mem.set(key, st); await kv.put(`nft:${key}`, JSON.stringify(st)); };
 
   async function snapshot(set, block, rpc) {
     const owners = {};
-    const ids = [];
-    for (let i = set.ids[0]; i <= set.ids[1]; i++) ids.push(i);
+    const ids = set.older ? set.older.map((x) => BigInt(x).toString()) : [];
+    if (!set.older) for (let i = set.ids[0]; i <= set.ids[1]; i++) ids.push(i);
     for (let i = 0; i < ids.length; i += batch) {
       const part = ids.slice(i, i + batch);
       const out = decodeOwners(await rpc('eth_call', [{ to: MULTICALL3, data: encodeOwners(set.address, part) }, hex(block)]), part.length);
@@ -168,20 +206,25 @@ export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan 
     const head = Number(BigInt(await r('eth_blockNumber', []))) - confirm;
     let st = await load(set.key);
     if (!st) {
-      st = set.deployBlock ? { block: set.deployBlock - 1, owners: {} } : await snapshot(set, head, r);
+      st = set.deployBlock ? { block: set.deployBlock - 1, owners: set.older ? (await snapshot(set, head, r)).owners : {} } : await snapshot(set, head, r);
       await save(set.key, st);
       log(`nft ${set.key}: started at block ${st.block} (${Object.keys(st.owners).length} held)`);
     }
+    let kept = Date.now(), news = false;
     while (st.block < head) {
-      const from = st.block + 1, to = Math.min(head, st.block + logSpan);
+      const from = st.block + 1, gone = past && from < past.below, to = Math.min(head, gone ? Math.min(st.block + wide, past.below - 1) : st.block + logSpan);
       let logs;
-      try { logs = await r('eth_getLogs', [{ address: set.address, fromBlock: hex(from), toBlock: hex(to), topics: [TRANSFER] }]); }
-      catch (e) { log(`nft ${set.key}: logs ${from}-${to} not given (${String(e.message || e).slice(0, 120)}); next tick`); break; }
+      try { logs = await (gone ? past.rpc : r)('eth_getLogs', [{ address: set.address, fromBlock: hex(from), toBlock: hex(to), topics: [TRANSFER] }]); }
+      catch (e) {
+        if (gone && wide > least) { wide = Math.max(least, wide >> 1); continue; }
+        log(`nft ${set.key}: logs ${from}-${to} not given (${String(e.message || e).slice(0, 120)}); next tick`); break;
+      }
       if (!Array.isArray(logs)) { log(`nft ${set.key}: logs ${from}-${to} not a list; next tick`); break; }
       apply(st, logs, set);
-      st.block = to;
-      await save(set.key, st);
+      st.block = to; news = true;
+      if (Date.now() - kept >= keepMs) { await save(set.key, st); kept = Date.now(); news = false; }
     }
+    if (news) await save(set.key, st);
     return st;
   }
 

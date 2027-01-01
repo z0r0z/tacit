@@ -155,9 +155,9 @@ import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
 import { makeShopBoard, SHOP_BOARD, isRoyaltyListing, orderFinished } from './shop-board.js';
 import { makeNftHoldings } from './nft-holdings.js';
-import { makeNftHistory } from './nft-history.js';
+import { makeNftHistory, NODE_FLOOR } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
-import { NFT_SETS } from './nft-holdings.js';
+import { NFT_SETS, NFT_WIDE } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { makeChat } from './chat.js';
 import { CHAT_GATE_DOMAIN, CHAT_MIN_TAC_BASE_UNITS } from '../../dapp/chat/message.js';
@@ -178,6 +178,7 @@ import { makeVaultActivity, SETS as VAULT_SETS } from './shop-vault-activity.js'
 import { makeVaultState } from './shop-vault-state.js';
 import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
 import { reconcileHoldings } from './nft-reconcile.js';
+import { galleryCards, galleryFloors } from './nft-gallery.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
@@ -4819,18 +4820,47 @@ async function nftRpcAny(env, method, params) {
   for (const url of nftNodes(env)) { try { return await nftRpcAt(url, method, params); } catch (e) { last = e; } }
   throw last || new Error('no node answered');
 }
+// a whole catch-up on one node: the first that gives its head
+const nftPin = (env) => async () => {
+  for (const url of nftNodes(env)) { try { await nftRpcAt(url, 'eth_blockNumber', []); return (m, p) => nftRpcAt(url, m, p); } catch { /* next node */ } }
+  throw new Error('no node answered');
+};
 let _nft = null;
 const nftHoldings = (env) => _nft || (_nft = makeNftHoldings({
   kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
   rpc: (method, params) => nftRpcAny(env, method, params),
-  // a whole catch-up on one node: the first that gives its head
-  pin: async () => {
-    for (const url of nftNodes(env)) { try { await nftRpcAt(url, 'eth_blockNumber', []); return (m, p) => nftRpcAt(url, m, p); } catch { /* next node */ } }
-    throw new Error('no node answered');
-  },
+  pin: nftPin(env),
   log: (m) => console.log(m),
 }));
-async function nftHoldingsTick(env) { if (env.NFT_HOLDINGS !== 'off') await nftHoldings(env).tick(); }
+// The names, the vanity addresses and the Normies (NFT_WIDE): an index apart, so its first reading (some hundreds of ranges of old blocks) holds none of the others back. Blocks older than our own node's
+// logs are read from public nodes that keep them, ten thousand at a time or as many as they give.
+const NFT_PAST = ['https://rpc.mevblocker.io', 'https://ethereum.public.blockpi.network/v1/rpc/public'];
+let _nftWide = null;
+const nftWide = (env) => _nftWide || (_nftWide = makeNftHoldings({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sets: NFT_WIDE,
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: nftPin(env),
+  past: { below: NODE_FLOOR, span: 10000, rpc: async (method, params) => { let last = null; for (const u of NFT_PAST) { try { return await nftRpcAt(u, method, params); } catch (e) { last = e; } } throw last; } },
+  log: (m) => console.log(m),
+}));
+async function nftHoldingsTick(env) {
+  if (env.NFT_HOLDINGS === 'off') return;
+  nftWide(env).tick().catch((e) => console.log(`nft wide: ${String(e?.message || e).slice(0, 120)}`));      // (not waited for: see above)
+  await nftHoldings(env).tick();
+}
+// A wallet's whole gallery, for the portfolio: every collection the shop sells, each NFT with what the API knows of it (worker/src/nft-gallery.js). `counts` is what the collections themselves say the
+// wallet holds, so the page can tell when some could not be named yet.
+async function nftGallery(env, owner) {
+  const [main, wide] = await Promise.all([nftHoldings(env).holdings(owner), nftWide(env).holdings(owner)]);
+  if (!main) return null;
+  const h = { cards: [...main.cards, ...(wide?.cards || [])], blocks: { ...main.blocks, ...wide?.blocks } }, rpc = (m, p) => nftRpcAny(env, m, p);
+  let got = { ...h, stale: true };
+  try { got = await reconcileHoldings({ rpc, sets: [...NFT_SETS, ...NFT_WIDE], owner, h }); } catch (e) { console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
+  if (!got.cards.length) return { owner, cards: [], counts: got.counts || {}, floors: {}, stale: got.stale };
+  const shelf = await shopListings(env)?.validated().catch(() => null);
+  const cards = await galleryCards({ rpc, cards: got.cards, owner, ranks: (g, ids) => nftHoldings(env).ranks(g, ids), listings: shelf?.listings });
+  return { owner, cards, counts: got.counts || {}, floors: galleryFloors(shelf?.listings, cards, owner), stale: got.stale };
+}
 async function handleNftHoldings(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -4852,12 +4882,14 @@ async function handleNftHoldings(req, env, url, cors) {
   if (!/^0x[0-9a-f]{40}$/.test(owner)) return jsonResponse({ ok: false, error: 'owner is required' }, 400, nostore);
   const rl = await proveRateLimit(env, ip, 'nft-holdings', 30, 2000);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const unread = () => jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
+  if (url.searchParams.get('all') === '1') { const g = await nftGallery(env, owner); return g ? jsonResponse({ ok: true, ...g }, 200, nostore) : unread(); }
   const h = await nftHoldings(env).holdings(owner);
-  if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
+  if (!h) return unread();
   // made right against the chain (a wallet that just received a card, or one the index missed, must not look empty): worker/src/nft-reconcile.js
   let out = { ...h, stale: false };
   // the log names no wallet: a line with an address and the request's time would tie that wallet to the client that asked
-  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
+  try { const { counts, ...now } = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); out = now; } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
   if (out.stale) console.log('nft holdings stale');
   return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }

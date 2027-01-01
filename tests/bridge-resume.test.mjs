@@ -104,7 +104,9 @@ test('a step the page lost sight of is watched for by the note it makes, and the
 });
 
 test('the portfolio does not list a token held on Bitcoin as something that needs you', () => {
-  const needs = cut(page, 'const needs = [];', 'const positions =');
+  const needs = cut(page, 'const needs = [], calm = [];', 'const positions =');
   assert.doesNotMatch(needs, /ready to bring back|Bring back/);
   assert.match(needs, /Claim/);
+  // the list also takes the front page's own (DASH.due), which must not say it either
+  assert.doesNotMatch(cut(page, 'function dashDue(k) {', '\n}\n'), /ready to bring back|Bring back/);
 });

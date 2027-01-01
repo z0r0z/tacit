@@ -26,7 +26,7 @@ export function fmtEth(wei, dp = 4, mode = 'floor') {
   return `${group((q / base).toString())}.${(q % base).toString().padStart(dp, '0')}`;
 }
 
-const route = () => import('/private-route.js?cb=7506dcc8');
+const route = () => import('/private-route.js?cb=ea8c5718');
 
 // the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the reader)
 export async function makeRpc(urls = RPC_URLS) {

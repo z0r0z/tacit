@@ -25,13 +25,13 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=00123b6b').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=6e5dbd64').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   // privately: with coin already in Starfish, or (`hopping`, for the token) from this wallet through Starfish, a hop as the swap page makes one (swap/hop.js)
   const priv = () => V.mode === 'buy' && V.star && !!V.terms[V.pay], src = () => V.src || (W.account ? 'wallet' : 'balance'), hopping = () => priv() && V.what === 'token' && src() === 'wallet', starry = () => priv() && !hopping();
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
   let hp = null, hpLoad = null, hopAt = 0;
   const askYes = (text, opts) => import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts));
-  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=5cc0ed0b')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
+  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=f8791623')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
     desk: x.hopDesk({ kind, name, slip: () => V.starSlip, state: async () => { const S = await readChain(null); if (!S.pool) throw new Error('There is no pool to buy from right now.'); return S; } }) })), (e) => { hpLoad = null; throw e; }));
   // each hop on its way is moved on while the page is looked at: found in its block, then bought with (which this page starts by itself if it was here when the coin went in)
   function hopTick(sign = false) {
@@ -337,12 +337,12 @@ export function makeVault(kind, K, D) {
     const to = arrow('M4 12h15M13 6l6 6-6 6'), both = arrow('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4');
     const step = (key, pic, title, words, on) => `<li><button type="button" id="vt-do-${key}" data-vt-do="${key}" aria-current="${!!on}"><span class="vt-p" aria-hidden="true">${pic}</span><span class="vt-w"><b>${title}</b><span>${words}</span></span></button></li>`;
     const S = V.S, pool = S ? !!S.pool : !!name.pool, token = V.what === 'token', one1 = `${name.a || 'a'} ${name.one}`, buys = V.mode === 'buy' && !token, sells = V.mode === 'sell' && !token, soon = '<em class="vt-wait">&nbsp;</em>';
-    if (!S) return `<ol class="vt-steps">${pool ? step('out', tacMark + to + face('nft'), `Buy ${one1}`, soon, buys) + step('in', face('nft') + to + tacMark, `Sell ${one1}`, soon, sells) + step('trade', tacMark + both + face('tok'), `Trade ${name.symbol}`, soon, token && V.mode !== 'pool') + step('earn', face('tok') + to + tacMark, 'Earn fees', soon, V.mode === 'pool')
+    if (!S) return `<ol class="vt-steps">${pool ? step('out', tacMark + to + face('nft'), `Buy ${one1}`, soon, buys) + step('in', face('nft') + to + tacMark, `Sell ${one1}`, soon, sells) + step('trade', tacMark + both + face('tok'), `Trade ${name.symbol}`, soon, token && V.mode !== 'pool') + step('earn', face('tok') + to + '<i class="vt-pc">%</i>', 'Earn fees', soon, V.mode === 'pool')
       : step('in', face('nft') + to + face('tok'), `Put ${one1} in`, soon, V.mode !== 'pool') + step('out', face('tok') + to + face('nft'), `Take any ${name.one} out`, soon) + step('trade', tacMark + both + face('tok'), 'Open the pool', soon, V.mode === 'pool')}</ol>`;
     if (!pool) return `<ol class="vt-steps">${step('in', face('nft') + to + face('tok'), `Put ${one1} in`, `Get ${tok(sharesFor(S.vault, 1))}`, sells)}${step('out', face('tok') + to + face('nft'), `Take any ${name.one} out`, `For ${tok(costOf(two(), 1))}`, buys)}${step('trade', tacMark + both + face('tok'), 'Open the pool', 'No pool yet', V.mode === 'pool')}</ol>`;
     // (no price where the pool is so small that a whole one is none: what it is paid in is said instead)
     const { buy, sell } = oneFor(S), price = (v) => (v === null ? 'For ETH or TAC' : `<em>${sayPrice(v)} TAC</em>${D.usd(v, 'tac') ? ` ${esc(D.usd(v, 'tac'))}` : ''}`);
-    return `<ol class="vt-steps">${step('out', tacMark + to + face('nft'), `Buy ${one1}`, price(buy), buys)}${step('in', face('nft') + to + tacMark, `Sell ${one1}`, price(sell), sells)}${step('trade', tacMark + both + face('tok'), `Trade ${name.symbol}`, `<em>${sayPrice(priceOf(S.pool))} TAC</em> each`, token && V.mode !== 'pool')}${step('earn', face('tok') + to + tacMark, 'Earn fees', `<em>${percent(Number(S.pool.fee) / 1e6)}</em> of each trade`, V.mode === 'pool')}</ol>`;
+    return `<ol class="vt-steps">${step('out', tacMark + to + face('nft'), `Buy ${one1}`, price(buy), buys)}${step('in', face('nft') + to + tacMark, `Sell ${one1}`, price(sell), sells)}${step('trade', tacMark + both + face('tok'), `Trade ${name.symbol}`, `<em>${sayPrice(priceOf(S.pool))} TAC</em> each`, token && V.mode !== 'pool')}${step('earn', face('tok') + to + '<i class="vt-pc">%</i>', 'Earn fees', `<em>${percent(Number(S.pool.fee) / 1e6)}</em> of each trade`, V.mode === 'pool')}</ol>`;
   }
   // how far the fees are from the next buyback
   function goal() {

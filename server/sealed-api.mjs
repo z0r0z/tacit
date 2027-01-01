@@ -34,6 +34,8 @@ export const SWAP_LP_CARRIED = [
   ['GET', /^\/swap-lp\/v2\/info$/], ['POST', /^\/swap-lp\/v2\/(quote|swaps)$/],
   ['GET', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})$/], ['POST', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})\/(nonce|sign|refund)$/],
 ];
+// a wallet's NFTs (the read names its address) and each one's picture (together they name it as well), for the portfolio's gallery (dapp/private-route.js nftFetch): many by nature, as the explorer reads are
+const NFT_ENTRIES = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/]];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -57,6 +59,7 @@ export const API_CARRIED = [
   CHAIN_MAIN_BATCH_ENTRY,
   CHAIN_MAIN_BROADCAST_ENTRY,
   ...CHAIN_TAC_ENTRIES,
+  ...NFT_ENTRIES,
   ...V2_CARRIED, ...V2_BETA_CARRIED, ...TIDE_NODE_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
   ...MOVE_CARRIED,                     // a deposit box completion and the reads that follow it (server/starfish-move.mjs)
   ...SWAP_CARRIED,                     // a private swap handed to the relay to run, its quote and where it stands (server/starfish-swap.mjs)
@@ -102,7 +105,7 @@ export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 
   // A batch is counted for each read it holds (its paths), not as one request.
   // A two-explorer read of one transaction (the lock path) is counted as two.
   const batchCost = (r) => (r?.method === 'POST' && Array.isArray(r.body?.paths) ? r.body.paths.length : r?.method === 'GET' && CHAIN_MAIN_LOCK_ENTRY[1].test(String(r.path || '').split('?')[0]) ? 2 : 1);
-  const bulk = { carried: [CHAIN_MAIN_READ_ENTRY, CHAIN_MAIN_LOCK_ENTRY, CHAIN_MAIN_BATCH_ENTRY, ...CHAIN_TAC_ENTRIES], cost: batchCost, perMin: ratePerMin * 30, burst: ratePerMin * 15, allPerMin: ratePerMin * 60, allBurst: ratePerMin * 30, sender: bulkSender };
+  const bulk = { carried: [CHAIN_MAIN_READ_ENTRY, CHAIN_MAIN_LOCK_ENTRY, CHAIN_MAIN_BATCH_ENTRY, ...CHAIN_TAC_ENTRIES, ...NFT_ENTRIES], cost: batchCost, perMin: ratePerMin * 30, burst: ratePerMin * 15, allPerMin: ratePerMin * 60, allBurst: ratePerMin * 30, sender: bulkSender };
   let take = null;
   return (nodeReq, nodeRes, handle) => {
     take ||= makeServiceGateway({ secret, serve: serveVia(handle), json, forwarders: [...listed], ratePerMin, log, idPrefixed: false, carried: API_CARRIED, innerHeaders, bulk, ...(bulkClock ? { bulkClock } : {}) });
