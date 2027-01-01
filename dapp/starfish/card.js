@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7ec72a21'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -114,7 +114,7 @@ function warmWasm() {
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
 // The wallet's own code (about 250 kB) is fetched, not run, at the first sign that the card is about to be used, so that a press of Connect finds it here.
-const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=7ec72a21', '/starfish/wallet/wc.js?cb=ce260420'];
+const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=38695a66', '/starfish/wallet/wc.js?cb=ce260420'];
 let fetched = false;
 function warmCode() {
   if (fetched || lib) return;
