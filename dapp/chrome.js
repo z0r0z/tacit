@@ -281,8 +281,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
       ["orders", "Orders", "/trade/tac/orders/", "Name your price for TAC and let it come to you, or fill the best order on offer."],
       ["shield", "Shield", "/starfish/?asset=tac", "Shield TAC in Starfish: private, and earning from every spend on the chain."],
-      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
-      ["fast", "Fast| bridge", "/fast/", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
+      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with no provider fee."],
+      ["fast", "Fast| bridge", "/fast/", "TAC between Bitcoin and Ethereum in minutes, either way, for a provider's fee."],
       ["vote", "Vote", "/govern/", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Swap and farm, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "", "farm"],
@@ -456,6 +456,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (!slid) settle();
   };
   sync(true); first = false;
+  document.documentElement.removeAttribute('data-sec-wait');      // (front-route.js: the page under the head may show)
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }
