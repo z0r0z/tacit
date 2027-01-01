@@ -231,7 +231,7 @@ test('a figure on screen outlives a refresh that fails, and an answer of no repl
 // ── what is shown while the quotes come in ──
 const orderOf = (netOf) => new Function('netOf', `${card.slice(card.indexOf('const sure = '), card.indexOf('\n}\n', card.indexOf('function inOrder(')) + 3)}; return inOrder;`)(netOf);
 async function shown({ solver, scan, market, ran = true }) {
-  const S = { seq: 1, pay: 'p', get: 'g', slip: 50, amt: '1' }, seen = [], see = () => seen.push(S.q.rows.map((r) => Number(r.out)).join());
+  const S = { seq: 1, pay: 'p', get: 'g', slip: 50, amt: '1', q: { busy: true, est: null } }, seen = [], see = () => seen.push(S.q.busy ? `~${S.q.est}` : S.q.rows.map((r) => Number(r.out)).join());   // (~: what stands in for a price)
   const names = { S, W: {}, kindOf: () => 'agg', tokenOf: () => ({ dec: 18, sym: 'X' }), laterOn: () => false, isEth: () => false, recipient: () => null, now: () => 0, paint: see, paintQuote: see, aheadSoon: () => {}, modsSoon: () => {}, quoteCut: new AbortController(),
     PREVIEW: '0x1', askable: () => true, watched: (v) => v, honest: (r) => Object.assign(r, { ran }), sure: (r) => !r.sv || !!r.ran, inOrder: orderOf((r) => Number(r.out)), tryRoutes: () => ({ look() {}, busy: () => 0 }), document: { hidden: false }, gasPrice: () => 1n, netOf: (r) => Number(r.out), vsMarket: (_q, r) => market(Number(r.out)), GATE: -0.1, within: (p) => p, chainDeadline: () => 1, ethCall: null, GAS: {},
     SV: { SOLVERS: [{ id: 's', name: 'S' }], priceOf: solver }, A: { bestRoute: scan } };
@@ -244,10 +244,19 @@ test('a first answer far under the market waits for the others; a fair one is sh
   assert.deepStrictEqual(await shown({ market, scan: scan(15n, 990n), solver: solver(995n) }), ['990', '995,990'], 'the 15 never shows');
   assert.deepStrictEqual(await shown({ market, scan: scan(980n, 990n), solver: solver(995n) }), ['980', '990', '995,990']);
   const late = async ({ onRoute }) => { await tick(60); onRoute(route(990n)); return route(990n); };
-  assert.deepStrictEqual(await shown({ market, scan: late, solver: solver(995n), ran: false }), ['990,995', '990,995'], 'a price nobody has run waits for the one read from the chain, and does not go before it');
-  assert.deepStrictEqual(await shown({ market, scan: async () => { await tick(60); return null; }, solver: solver(995n), ran: false }), ['995'], 'and is shown when there is none');
+  assert.deepStrictEqual(await shown({ market, scan: late, solver: solver(995n), ran: false }), ['~995', '990,995', '990,995'], 'a price nobody has run stands in until the one read from the chain is there, and does not go before it');
+  assert.deepStrictEqual(await shown({ market, scan: async () => { await tick(60); return null; }, solver: solver(995n), ran: false }), ['~995', '995'], 'and is shown when there is none');
   assert.deepStrictEqual(await shown({ market, scan: scan(15n, 15n), solver: solver(0n) }), ['15'], 'once, when nothing better came: the card asks before it is pressed');
   assert.deepStrictEqual(await shown({ market: () => null, scan: scan(15n, 20n), solver: solver(0n) }), ['15', '20', '20'], 'a token with no price to compare is shown as it comes');
+});
+
+// ── what stands in for a price until it is in ──
+test('while a price is read, the last one stands in, taken to the amount typed: also when another is typed before it is in', () => {
+  const S = { amt: '', pay: 'p', get: 'g', seq: 0, q: { wei: 100n, rows: [{ out: 1600n }] } }, off = () => false;
+  const names = { S, qTimer: 0, clearTimeout: () => {}, setTimeout: () => 1, hopDefault: off, syncMove: () => null, H: {}, quoteCut: new AbortController(), hopActive: off, exiting: off, paint: () => {}, paintQuote: () => {}, tokenOf: () => ({ dec: 0 }), parseUnits: (a) => BigInt(a || 0), picked: (q) => q.rows?.[0], quote: () => {}, now: () => 0, errWords: String };
+  const requote = new Function(...Object.keys(names), `${fn('requote')}; return requote;`)(...Object.values(names)), typed = (amt) => { S.amt = amt; requote(); return S.q && [S.q.busy, S.q.est]; };
+  assert.deepStrictEqual(typed('1'), [true, 16n]); assert.deepStrictEqual(typed('15'), [true, 240n], 'not what it was for 1'); assert.deepStrictEqual(typed('150'), [true, 2400n]);
+  assert.strictEqual(typed(''), null); assert.deepStrictEqual(typed('2'), [true, null], 'nothing to go by');
 });
 
 // ── what stands in for a private price until it is in ──

@@ -141,7 +141,7 @@ function honest(r, sq) {
   return Object.assign(r, { named: r.out, out: (r.out * t.ppm) / 1000000n, ran, note: ran ? 'tested' : '' });
 }
 // Runs the aggregators of one quote that could be the best: `rows` is that quote's own list, put in order again by `show`. A route that would fail leaves it once another of the same quote has run: a node or a connection in
-// trouble fails them all, and says nothing of any. `look()` is called as prices come in; `busy()` is how many runs are still out.
+// trouble fails them all, and says nothing of any. `look()` is called as prices come in; `busy()` is how many runs are still to come back, the first one counted before it starts.
 function tryRoutes(rows, sq, { live, show }) {
   const slip = S.slip, asked = new Set(), bad = [], { tokenIn, tokenOut, amountIn } = sq;
   let ready = false, runs = false, control = false, out = 0;
@@ -189,9 +189,9 @@ function tryRoutes(rows, sq, { live, show }) {
     if (out > was) show();
     if (bad.length && !runs) check();
   }
-  setTimeout(() => { ready = true; look(); }, 600);   // (an amount still being typed is not worth a run)
+  setTimeout(() => { ready = true; look(); if (!out && live() && rows[0] && !sure(rows[0])) show(); }, 600);   // (an amount still being typed is not worth a run)
   if (!isEth(tokenIn)) trialsLoad().then((t) => t.ready(tokenIn)).catch(() => {});
-  return { look, busy: () => out };
+  return { look, busy: () => out + (!ready && rows[0] && !sure(rows[0]) ? 1 : 0) };
 }
 const poolNet = (q) => netOfFees(q?.impact, q?.pools);
 const poolFloor = (x, slip = S.slip, net = 0) => floorOf(x, Math.max(Number(slip) || 0, poolSlipBps(net)));
@@ -700,7 +700,8 @@ function requote(now_ = false, quiet = false) {
   const held = quiet && S.q && !S.q.err && !S.q.busy && S.q.wei === wei && S.q.rows?.length && (S.q.fails || 0) < 3 ? S.q : null;
   if (held) { qTimer = setTimeout(() => quote(my, wei, held).catch(() => { if (my === S.seq) S.q = { ...held, at: now(), fails: (held.fails || 0) + 1 }; }), 0); return; }
   const was = S.q && !S.q.err && !S.q.busy && S.q.wei ? picked(S.q) : null;
-  S.q = { ...(S.q || {}), busy: true, est: was?.out ? (was.out * wei) / S.q.wei : S.q?.est ?? null }; paintQuote();
+  const stand = was?.out ? [was.out, S.q.wei] : S.q?.est != null ? [S.q.est, S.q.estWei] : null;   // (what stands in until the price is in: the last one, or what stood in for it, taken to this amount)
+  S.q = { ...(S.q || {}), busy: true, est: stand && (stand[0] * wei) / stand[1], estWei: wei }; paintQuote();
   qTimer = setTimeout(() => quote(my, wei).catch((e) => { if (my === S.seq) { S.q = { err: errWords(e), at: now(), fails: (S.q?.fails || 0) + 1 }; paint(); } }), now_ ? 0 : 200);
 }
 let quoteCut = new AbortController();
@@ -777,8 +778,8 @@ async function quote(my, wei, held = null) {
     const show = () => { if (!rows.length || my !== S.seq) return; inOrder(rows);
       // (a nearly empty pool can answer first, far under the market: it is not shown while a better one may still come)
       if (left > 0 && (vsMarket({ wei }, rows[0]) ?? 0) <= GATE) return;
-      // (a price nobody has run waits a moment for our own, which is read from the chain: the figure would only fall to it)
-      if (own && !rows.some(sure) && Date.now() - since < 1200) return;
+      // (a price nobody has run waits a moment for our own, which is read from the chain: the figure would only fall to it. It stands in meanwhile when nothing else does)
+      if (own && !rows.some(sure) && Date.now() - since < 1200) { if (S.q?.busy && S.q.est == null) { Object.assign(S.q, { est: rows[0].out, estWei: wei }); paintQuote(); } return; }
       done({ rows: rows.slice(), more: sols.length ? left + trial.busy() : 0, part: left > 0 }); };
     const settle = (r) => { left--; if (r) put(honest(r, sq)); show(); trial?.look(); };
     if (trial) setTimeout(() => { if (own) show(); }, 1200);
@@ -1149,7 +1150,7 @@ function quotePaint() {
   const r = picked(q), kind = kindOf(S.pay, S.get);
   const shape = laterOn(kind) && !isEth(S.pay) ? (viaToken() ? 'hop' : 'zap') : false;
   if (q && !q.busy && !q.err && !q.none && (q.lt || false) !== shape) { requote(true); return; }
-  out.classList.toggle('busy', !!q?.busy); out.classList.remove('word');
+  out.classList.toggle('busy', !!q?.busy || (!!r?.sv && q.more > 0 && !sure(r))); out.classList.remove('word');   // (dim, too, is an aggregator's price nobody has run while a run or our own route is still to come)
   if (hopActive()) { }   // (the private swap's own figure: paintHop)
   else if (r && !q.busy) { out.textContent = tidy(amtFmt(r.out, get.dec)); out.classList.remove('ph'); }
   else if (q?.busy && q.est != null) { out.textContent = tidy(amtFmt(q.est, get.dec)); out.classList.remove('ph'); }
