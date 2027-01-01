@@ -6,7 +6,7 @@ import { makeStarfishPay } from '/shop/cards-starfish.js?cb=7601f7c5';
 import { relayFetch } from '/starfish/wallet/move.js?cb=413f164e';
 import { swapAsk } from '/starfish/wallet/swap.js?cb=582d1cc6';
 import { apiFetch } from '/private-route.js?cb=ea8c5718';
-import { starCalls, planStar } from '/shop/vault-core.js?cb=19adf66c';
+import { starCalls, planStar } from '/shop/vault-core.js?cb=56ac08d2';
 import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
 
 export const UNIT = 10n ** 10n;                          // wei of a coin to one unit in Starfish

@@ -3356,7 +3356,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 // The view's NFTs, and what the wallet holds in the shop's vaults (front/gallery.js): loaded with the view. What they ask of the chain goes in loadMarkets' one read.
 const NFTG = { m: null, bad: false };
-const nftReady = lazy(() => import('/front/gallery.js?cb=d29e5c2d').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
+const nftReady = lazy(() => import('/front/gallery.js?cb=c78c62ff').then((m) => (NFTG.m = m.gallery({ html, fmt, usd: usdFmt, store, api: API, many: (calls) => multicall(calls), px: dashPx, soon: dashSoon,
   patch: (el, view) => { const next = document.createElement('template'); next.innerHTML = view; pfPatch(el, next.content); } }))));
 const SECV = { hash: '' };
 const PF_HUE = { starfish: 'var(--pf-star, #7c5cff)', tide: 'var(--pf-tide, #1aa6a6)', private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
@@ -8917,7 +8917,7 @@ function vaultBand() {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
     try {
-      const [VC, j] = await Promise.all([import('/shop/vault-core.js?cb=19adf66c'), fetch(`${API}/shop/vaults`, { signal: within(8e3) }).then((r) => r.json())]);
+      const [VC, j] = await Promise.all([import('/shop/vault-core.js?cb=56ac08d2'), fetch(`${API}/shop/vaults`, { signal: within(8e3) }).then((r) => r.json())]);
       if (!j.ok || !(j.age < 180e3)) return;
       const got = await VC.readVaults(VC.answersOf(j.reads));
       for (const e of $$('[data-vv]', band)) { const v = got[e.dataset.vv]; if (v?.buy != null) mount(e, html`<b class="num">${VC.sayPrice(v.buy)} TAC</b> each<br>${v.held} inside`); }

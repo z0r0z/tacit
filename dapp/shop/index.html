@@ -22,7 +22,7 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script src="/shop/early.js?cb=c18eaa04"></script>
+<script src="/shop/early.js?cb=c8fcbcff"></script>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- the shelf and its figures, asked for while the page's code is still arriving: the very addresses shop/cards-app.js (fastShelf, readSales) and shop/market.js (readMarket) read -->
@@ -31,7 +31,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js /shop/vault.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=c399a968">
+<link rel="modulepreload" href="/shop/app.js?cb=6a71e525">
 <link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
@@ -49,7 +49,7 @@
 <link rel="modulepreload" href="/trade/batch.js?cb=b5583320">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=f0ba8f15">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=2084903f">
 <link rel="modulepreload" href="/shop/cards.js?cb=47d18e85">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=bf57ff74">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -58,9 +58,9 @@
 <link rel="modulepreload" href="/evm-limit-orders.js?cb=2ac64ba4">
 <link rel="modulepreload" href="/shop/points-rules.js?cb=485c5864">
 <link rel="modulepreload" href="/reward-pop.js?cb=6b58b3f5">
-<link rel="modulepreload" href="/shop/market.js?cb=8e9f3b5a">
+<link rel="modulepreload" href="/shop/market.js?cb=65bf7118">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=63ef79e1">
+<link rel="modulepreload" href="/shop/book-core.js?cb=a354b19f">
 <link rel="modulepreload" href="/pfp.js?cb=6b83a852">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -494,7 +494,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
    stays near; a wide screen keeps what it comes to in sight. */
 .vt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 4px; } .vt > *, .vt-side > *, .vt-act > * { min-width: 0; } .vt > :empty, .vt-side > :empty, .vt-act > :empty, .vt > [hidden], .vt.solo > :not(.vt-side) { display: none; } .vt.bare :is(.vt-act, .vt-top, .vt-end) { display: none; }
 /* (on a phone each part follows the last, the pictures before the form where one of them is what is bought or sold; on a wide screen the form and what it comes to are one card) */
-.vt-side, .vt-act { display: contents; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt.pick > .vt-shelf { order: 1; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-log { order: 7; } .vt-goal { order: 8; } .vt-foot { order: 9; }
+.vt-side, .vt-act { display: contents; } .vt:has(> .vt-shelf > .nothing) > .vt-in { order: 4; } .vt-how { order: 1; } .vt-top { order: 2; } .vt-shelf { order: 3; } .vt.pick > .vt-shelf { order: 1; } .vt-end { order: 4; } .vt-px { order: 5; } .vt-in { order: 6; } .vt-log { order: 7; } .vt-goal { order: 8; } .vt-foot { order: 9; }
 .vt h3 { margin: 0; font: 600 16px/1.3 var(--sans); } .vt h3 small { font-size: 13px; font-weight: 400; color: var(--mute); } .vt .sf-label { margin: 0 0 6px; } .vt .hint, .vt .btn { margin: 0; } .vt .warn, .vt .far { color: var(--warn); }
 .vt-steps { list-style: none; margin: 0; padding: 3px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 6%, transparent); } .vt-steps > li { min-width: 0; } .vt-steps > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .vt-steps button { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 7px 10px; border: 0; border-radius: 13px; background: none; color: var(--mute); font: 400 13px/1.35 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s, box-shadow .15s; } .vt-steps button[aria-current="true"] { background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); } .vt-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
@@ -567,7 +567,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 @container shop (min-width: 960px) { .vt-steps button { gap: 12px; min-height: 64px; padding: 8px 14px; } .vt-steps b { font-size: 15px; } .vt-p { gap: 5px; } .vt-p .ar { display: block; } .vt-p i, .vt-p .tk { width: 32px; height: 32px; } .vt-p i { border-radius: 9px; } .vt-p > :last-child { margin-left: 0; box-shadow: none; } .vt-steps [aria-current="true"] .vt-p > :last-child { box-shadow: none; } .vt-p .tok, .vt-p > .tok:last-child, .vt-steps [aria-current="true"] .vt-p > .tok:last-child { border-radius: 50%; } }
 @container shop (min-width: 860px) {
   .vt { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: repeat(6, auto) 1fr; gap: 0 28px; } .vt > * + * { margin-top: 22px; } .vt-how { grid-column: 1 / -1; } .vt-px, .vt-shelf, .vt-in, .vt-log, .vt-foot { grid-column: 1; }
-  .vt-px { order: 2; } .vt:has(> .vt-shelf:not(:empty)) > .vt-px { order: 4; } .vt-foot { align-self: start; }
+  .vt-px { order: 2; } .vt:has(> .vt-shelf:not(:empty)) > .vt-px { order: 4; } .vt:has(> .vt-shelf > .nothing) > .vt-in { order: 3; } .vt-foot { align-self: start; }
   .vt-side { display: grid; gap: 14px; grid-column: 2; grid-row: 2 / span 6; align-self: start; position: sticky; top: 84px; }
   .vt-act { display: grid; gap: 16px; padding: 16px; border: 1px solid var(--hair); border-radius: 18px; background: var(--tile); box-shadow: 0 1px 2px color-mix(in srgb, #000 5%, transparent), 0 12px 32px -18px color-mix(in srgb, #000 28%, transparent); } .vt-goal { padding: 14px 16px; border-radius: 18px; } .vt-end { padding: 16px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
   .vt-chart.wait { height: 272px; } .vt-got { display: flex; } .vt-cards.few { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vt .chart { height: 260px; margin-top: 12px; } .vt-now b { font-size: 32px; } .vt-now .tk { width: 25px; height: 25px; margin-right: 9px; }
@@ -1085,14 +1085,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=c399a968"></script>
+<script type="module" src="/shop/app.js?cb=6a71e525"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=59ea4223">
 <link rel="modulepreload" href="/zrouter-guard.js?cb=5594f054">
-<link rel="modulepreload" href="/shop/book.js?cb=e29c70c0">
-<link rel="modulepreload" href="/shop/vault.js?cb=81df4110">
-<link rel="modulepreload" href="/shop/vault-core.js?cb=19adf66c">
+<link rel="modulepreload" href="/shop/book.js?cb=775ec816">
+<link rel="modulepreload" href="/shop/vault.js?cb=4d33ea0f">
+<link rel="modulepreload" href="/shop/vault-core.js?cb=56ac08d2">
 </template>
 <!-- warm:end -->
 </body>
