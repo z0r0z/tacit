@@ -96,10 +96,10 @@ function rowPts(x, q) {
 }
 const laterPts = (q, r) => (!q || r?.hop ? null : ptsFor('dev', laterDeposit(q)));
 const ptsSaid = (p, word = true) => (p ? `${p.floor ? '' : '≈ '}${Math.round(p.pts).toLocaleString('en-US')}${p.floor ? '+' : ''}${word ? ' points' : ''}` : '');
-// An aggregator whose route for a pair would fail is left out of that pair for five minutes, and of no other.
+// An aggregator whose route for a pair would fail is left out of that pair for a while (five minutes, unless said), and of no other.
 const AVOID = new Map(), pairOf = (id, pay = S.pay, get = S.get) => `${id} ${lc(pay)}>${lc(get)}`;
-const shun = (id, pay, get) => AVOID.set(pairOf(id, pay, get), Date.now() + 5 * 60e3), shunned = (id, pay, get) => AVOID.get(pairOf(id, pay, get)) > Date.now();
-// A used-up allowance. KyberSwap gives a browser 4 requests a minute, and its refusal of the next one reaches the page as a dropped connection: three are spent on prices,
+const shun = (id, pay, get, ms = 5 * 60e3) => AVOID.set(pairOf(id, pay, get), Date.now() + ms), shunned = (id, pay, get) => AVOID.get(pairOf(id, pay, get)) > Date.now();
+// A used-up allowance. KyberSwap gives a browser 4 requests a minute, and its refusal of the next one reaches the page as a dropped connection: three are spent on prices and runs,
 // and the fourth is left for the press, which asks it for the transaction. It rests for a minute when it drops one, as any aggregator does that says it is busy (429):
 // asked again at once it would only refuse again.
 const ASKS = { kyber: 3 }, ASK_LOG = new Map(), RESTS = new Map();
@@ -116,6 +116,83 @@ const watched = (v) => ({ ...v, price: async (q, signal) => {
   try { return await v.price(q, signal); }
   catch (e) { if (!signal?.aborted && (ASKS[v.id] || /^busy 429/.test(e?.message))) RESTS.set(v.id, Date.now() + 60e3); throw e; }
 } });
+// ── what the best routes pay, tried before the press (swap/tried.js) ──
+// An aggregator names what it expects, and its route can pay less or not run at all. So those that name more than the best sure route are run against the chain as soon as they are in, as nobody's
+// swap, and the list goes by what they paid. What a route paid for each unit it named is kept for its pair (TRIED): the next amount typed starts from an honest figure, and is not run again for
+// three minutes.
+const TRIES = 3, TRIED = new Map();   // (TRIES: how many at once)
+// A figure is sure when it was read from the chain (our own route) or its route was run. `trust`: it could not be run, so what it names is all there is.
+const sure = (r) => !r.sv || !!(r.ran || r.trust);
+// The best first. One that only names its price does not take the first place from a sure one, unless it names over 1% more: the figure on the card does not jump to a price nobody can have.
+function inOrder(rows) {
+  rows.sort((a, b) => netOf(b) - netOf(a));
+  const i = rows.findIndex(sure);
+  if (i > 0 && rows[0].out * 100n <= rows[i].out * 101n) rows.unshift(...rows.splice(i, 1));
+  rows.forEach((x, j) => { x.best = j === 0; });
+  return rows;
+}
+let TR = null;
+const trialsLoad = () => (TR ||= import('/swap/tried.js?cb=7b2f3c95').then((m) => m.makeTrials({ ethCall, batch: async (calls, o) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls), 'latest', o), calls.length), keccak: keccak_256, spender: R.ZROUTER })).catch((e) => { TR = null; throw e; }));
+// An aggregator's figure, taken to what its routes for this pair paid when one was last run (for an amount like this one).
+function honest(r, sq) {
+  const t = r.sv && TRIED.get(pairOf(r.sv.id, sq.tokenIn, sq.tokenOut)), near = (n) => sq.amountIn <= t.wei * n && t.wei <= sq.amountIn * n, age = t ? Date.now() - t.at : 0;
+  if (!t || age > 30 * 60e3 || !near(4n)) return r;
+  const ran = age < 3 * 60e3 && near(2n);
+  return Object.assign(r, { named: r.out, out: (r.out * t.ppm) / 1000000n, ran, note: ran ? 'tested' : '' });
+}
+// Runs the aggregators of one quote that could be the best: `rows` is that quote's own list, put in order again by `show`. A route that would fail leaves it once another of the same quote has run: a node or a connection in
+// trouble fails them all, and says nothing of any. `look()` is called as prices come in; `busy()` is how many runs are still out.
+function tryRoutes(rows, sq, { live, show }) {
+  const slip = S.slip, asked = new Set(), bad = [], { tokenIn, tokenOut, amountIn } = sq;
+  let ready = false, runs = false, control = false, out = 0;
+  const one = async (r) => {
+    const t = await trialsLoad(), v = SV.solverOf(r.sv.id), f = await SV.firm(v.id, { ...sq, slippageBps: slip }, r.sv.ctx, 6000);
+    if (!f) return { fails: 60e3 };
+    const said = f.out ?? r.named ?? r.out, minOut = (said * 9n) / 10n;   // (low, to see what it pays: the press holds it to the least shown)
+    let why = '';
+    const x = await t.run({ tokenIn, amountIn, make: (me) => {
+      const c = SV.snwapCall({ tokenIn, tokenOut, amountIn, to: me, minOut, fwd: v.fwd, router: f.router, data: f.data });
+      why = checkSnwapCall(c.data, { to: me, tokenIn, tokenOut, amount: amountIn, minOut, executor: v.fwd });
+      return why ? null : c;
+    } });
+    return why || x?.fails ? { fails: 5 * 60e3 } : x?.paid ? { paid: x.paid, said, f } : null;
+  };
+  const clear = () => { for (const r of bad.splice(0)) { shun(r.sv.id, tokenIn, tokenOut, r.fails); const i = rows.indexOf(r); if (i >= 0 && rows.length > 1 && !(S.hold && S.pick === r.k)) rows.splice(i, 1); } };
+  // (no aggregator's route has run: our own, read from the chain, says whether any can)
+  async function check() {
+    const own = rows.find((x) => x.agg);
+    if (control || !own) return;
+    control = true;
+    const x = await trialsLoad().then((t) => t.run({ tokenIn, amountIn, make: () => ({ to: R.ZROUTER, data: own.agg.callData, value: own.agg.value }) })).catch(() => null);
+    if (x && !x.fails && live()) { runs = true; clear(); show(); look(); }
+  }
+  const took = (r, t) => {
+    if (t?.paid) TRIED.set(pairOf(r.sv.id, tokenIn, tokenOut), { at: Date.now(), wei: amountIn, ppm: (t.paid * 1000000n) / t.said });
+    if (!live()) return;
+    if (t?.paid) { runs = true; Object.assign(r, { named: t.said, out: t.paid, ran: true, note: 'tested', firm: { f: t.f, at: now(), slip } }); }
+    else if (t) bad.push(Object.assign(r, { fails: t.fails, note: '' }));
+    else Object.assign(r, { trust: true, note: '' });
+    if (runs) clear();
+    show(); look();
+  };
+  function look() {
+    if (!ready || !live()) return;
+    const byNet = rows.slice().sort((a, b) => netOf(b) - netOf(a)), best = byNet.find(sure), was = out;
+    for (const r of byNet) {
+      if (out >= TRIES || (best && netOf(r) <= netOf(best))) break;   // (one that names less than a sure route pays cannot be the best)
+      if (sure(r) || asked.has(r.k)) continue;
+      asked.add(r.k);
+      if (!askable(SV.solverOf(r.sv.id))) continue;   // (KyberSwap's few requests a minute: the press keeps one)
+      out++; r.note = 'checking…';
+      one(r).catch(() => null).then((t) => { out--; took(r, t); });
+    }
+    if (out > was) show();
+    if (bad.length && !runs) check();
+  }
+  setTimeout(() => { ready = true; look(); }, 600);   // (an amount still being typed is not worth a run)
+  if (!isEth(tokenIn)) trialsLoad().then((t) => t.ready(tokenIn)).catch(() => {});
+  return { look, busy: () => out };
+}
 const poolNet = (q) => netOfFees(q?.impact, q?.pools);
 const poolFloor = (x, slip = S.slip, net = 0) => floorOf(x, Math.max(Number(slip) || 0, poolSlipBps(net)));
 const BOTH = 'Both pools';
@@ -544,7 +621,7 @@ const gasPrice = (() => { let at = 0, out = null; return () => (S.gasPrice != nu
 const netOf = (r) => { const v = usdOf(S.get, r.out), f = S.gasPrice && S.px.ethUsd ? (Number(r.gas * S.gasPrice) / 1e18) * S.px.ethUsd : null; return v != null && f != null ? v - f : Number(r.out); };
 function rerank(q = S.q) {
   if (q?.kind !== 'agg' || !q.rows || q.rows.length < 2) return;
-  q.rows.sort((a, b) => netOf(b) - netOf(a)); q.rows.forEach((x, i) => { x.best = i === 0; });
+  inOrder(q.rows);
   if (!S.hold || !q.rows.some((r) => r.k === S.pick)) S.pick = q.rows.find((r) => r.best)?.k || q.rows[0]?.k || null;
 }
 async function readBalances(fresh = true) {
@@ -630,8 +707,8 @@ let quoteCut = new AbortController();
 async function quote(my, wei, held = null) {
   const kind = kindOf(S.pay, S.get), pay = tokenOf(S.pay), get = tokenOf(S.get);
   const done = (q) => { if (my !== S.seq) return;
-    // (a quiet refresh waits for every quote, and an empty answer in place of a price is read twice more before it is believed)
-    if (held) { if (q.part) return; if (!q.rows?.length) { S.q = { ...held, at: now(), fails: (held.fails || 0) + 1 }; return; } }
+    // (a quiet refresh waits for every quote and every run, and an empty answer in place of a price is read twice more before it is believed)
+    if (held) { if (q.part || q.more) return; if (!q.rows?.length) { S.q = { ...held, at: now(), fails: (held.fails || 0) + 1 }; return; } }
     S.q = { ...q, kind, wei, at: now() }; if (!S.hold || !S.q.rows?.some((r) => r.k === S.pick)) S.pick = S.q.rows?.find((r) => r.best)?.k || S.q.rows?.[0]?.k || null; const ak = `${S.pay}>${S.get}:${S.amt}:${S.pick}`; if (ak !== S.ackKey) { S.ack = false; S.ackKey = ak; } if (q.part) paintQuote(); else paint(); aheadSoon(); modsSoon(); };
   if (!kind) return done({ none: true });
   const account = W.account || undefined;
@@ -692,18 +769,23 @@ async function quote(my, wei, held = null) {
     // (a quote names nobody but this wallet: another address to pay goes in at the press, which reads the route again, so the nodes are not told of it while it is typed)
     const cut = quoteCut.signal, hide = laterOn(kind), who = hide || recipient() ? PREVIEW : account || PREVIEW, rows = [], sq = { tokenIn: S.pay, tokenOut: S.get, amountIn: wei, decIn: pay.dec, decOut: get.dec };
     const sols = hide ? [] : SV.SOLVERS.filter(askable).map(watched);
-    let left = 1 + sols.length, zerr = null;
+    let left = 1 + sols.length, zerr = null, own = true;
+    const since = Date.now();
     gasPrice();
     const put = (r) => { const i = rows.findIndex((x) => x.k === r.k); if (i < 0) rows.push(r); else rows[i] = r; };
-    const show = () => { if (!rows.length || my !== S.seq) return; rows.sort((a, b) => netOf(b) - netOf(a)); rows.forEach((x, i) => { x.best = i === 0; });
+    const trial = sols.length ? tryRoutes(rows, sq, { live: () => my === S.seq && !S.busy && !document.hidden, show: () => show() }) : null;
+    const show = () => { if (!rows.length || my !== S.seq) return; inOrder(rows);
       // (a nearly empty pool can answer first, far under the market: it is not shown while a better one may still come)
       if (left > 0 && (vsMarket({ wei }, rows[0]) ?? 0) <= GATE) return;
-      done({ rows: rows.slice(), more: sols.length ? left : 0, part: left > 0 }); };
-    const settle = (r) => { left--; if (r) put(r); show(); };
+      // (a price nobody has run waits a moment for our own, which is read from the chain: the figure would only fall to it)
+      if (own && !rows.some(sure) && Date.now() - since < 1200) return;
+      done({ rows: rows.slice(), more: sols.length ? left + trial.busy() : 0, part: left > 0 }); };
+    const settle = (r) => { left--; if (r) put(honest(r, sq)); show(); trial?.look(); };
+    if (trial) setTimeout(() => { if (own) show(); }, 1200);
     const zRow = (zq) => ({ k: 'agg', name: zq.name, note: 'onchain', out: zq.out, min: zq.min, agg: zq, gas: GAS[zq.kind] || GAS.split, at: now() });
     await Promise.all([
       within(A.bestRoute({ ethCall, to: who, refundTo: hide ? PREVIEW : account || who, tokenIn: S.pay, tokenOut: S.get, amountIn: wei, slippageBps: S.slip, deadline: chainDeadline(1200), onRoute: (zq) => { put(zRow(zq)); show(); }, quick: true, patience: 2500 }), 20e3, 'zQuoter did not answer in time. Try again.')
-        .then((zq) => settle(zq ? zRow(zq) : null), (e) => { zerr = e; settle(null); }),
+        .then((zq) => { own = false; settle(zq ? zRow(zq) : null); }, (e) => { own = false; zerr = e; settle(null); }),
       ...(sols.map((v) => SV.priceOf(v, sq, 3500, cut).then((p) => settle(p ? { k: `sv:${p.id}`, name: p.name, note: '', out: p.out, sv: { id: p.id, ctx: p.ctx }, gas: GAS.snwap } : null)))),
     ]);
     if (rows.length) return;
@@ -1090,7 +1172,7 @@ function quotePaint() {
     let shown = list;
     if (list.length > 4 && S.routesAll !== `${S.pay}>${S.get}`) { shown = list.slice(0, 3); if (r && !shown.includes(r)) shown = [...shown.slice(0, 2), r]; }
     const more = list.length - shown.length;
-    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.out < top.out ? `<small>${lessOf(x.out, top.out)}</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
+    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.sv && !sure(x) && x.out > top.out ? `<small title="Not run against the chain yet, so the marked route goes first">${x.note === 'checking…' ? '&nbsp;' : 'untested'}</small>` : x.out < top.out ? `<small>${lessOf(x.out, top.out)}</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
   }
   const lines = first ? (kind === 'private' || kind === 'pout' ? ['Price', 'Price impact', 'Relay fee'] : ['Price', 'At least', 'Price impact', 'Network fee']).map((k) => [k, '…']) : [];
   if (r) {
@@ -1106,7 +1188,7 @@ function quotePaint() {
     const routed = r.agg || r.sv ? (q.rows || []).length < 2 : r.any?.hop || r.sell || r.buy || r.pin || r.zap || r.via || r.hop;
     const hopEth = laterOn(kind) && isEth(S.pay) && !r.hop && !r.via && rows.hidden;
     const named = hopEth || !routed ? routeLine({ r, pools: q.pools, hop: hopEth }, (k) => PSYM[k]) : null;
-    const compared = r.agg?.quotes?.length ? `Compared with ${r.agg.quotes.length} pool${r.agg.quotes.length > 1 ? 's' : ''}` : r.sv ? 'An outside solver, settled through zRouter: it pays at least the least shown, or nothing is swapped' : '';
+    const compared = r.agg?.quotes?.length ? `Compared with ${r.agg.quotes.length} pool${r.agg.quotes.length > 1 ? 's' : ''}` : r.sv ? `An outside solver, settled through zRouter: it pays at least the least shown, or nothing is swapped.${r.ran ? ' The figure is what its route paid when it was run against the chain, not what it names.' : ''}` : '';
     if (named) lines.push(['Route', routeCell(named.text, r), '', [named.tip, compared].filter(Boolean).join(' ')]);
     else if (routed) lines.push(['Route', routeCell(r.name, r), '', compared]);
     if (r.agg?.quotes?.length) {
@@ -1567,15 +1649,18 @@ async function prepareAgg(P, from, dl, dest) {
     .slice(0, AGG_TRIES).map((r) => ({ r }));
   const alone = line.length === 1;
   // one route, read again: what it pays and how to send it, or why not (`no`)
-  const solver = async (r) => {
-    const v = SV.solverOf(r.sv.id), f = await SV.firm(v.id, { tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, decIn: pt.dec, decOut: gt.dec, slippageBps: P.slip }, r.sv.ctx, line.length ? 6000 : 10000);
+  const solver = async (r, again) => {
+    // (the route that was run for this quote moments ago is sent as it was: it is run again below, as this wallet's)
+    const v = SV.solverOf(r.sv.id), had = !again && !RELAY_MODE && r.firm?.slip === P.slip && now() - r.firm.at <= 30 ? r.firm.f : null;
+    const f = had || await SV.firm(v.id, { tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, decIn: pt.dec, decOut: gt.dec, slippageBps: P.slip }, r.sv.ctx, line.length ? 6000 : 10000);
     if (!f) return { no: 'has no route for this right now' };
-    if (f.out != null && f.out < P.floor) return { no: 'moved below the least you accept', moved: true };
-    const cut = ((f.out ?? P.floor) * BigInt(10000 - P.slip)) / 10000n, min = cut > P.floor ? cut : P.floor;
+    const pays = f.out == null ? null : r.named ? (f.out * r.out) / r.named : f.out;   // (what it names, taken to what its route paid when it was run)
+    if (pays != null && pays < P.floor) return { no: 'moved below the least you accept', moved: true };
+    const cut = ((pays ?? P.floor) * BigInt(10000 - P.slip)) / 10000n, min = cut > P.floor ? cut : P.floor;
     const call = SV.snwapCall({ tokenIn: P.pay, tokenOut: P.get, amountIn: P.wei, to: dest, minOut: min, fwd: v.fwd, router: f.router, data: f.data });
     const why = checkSnwapCall(call.data, { to: dest, tokenIn: P.pay, tokenOut: P.get, amount: P.wei, minOut: min, executor: v.fwd });
     if (why) { avoid(r); return { no: `was refused (${why})`, refused: why }; }
-    return { out: f.out ?? r.out, make: async (access) => snwapTx(call, P, access) };
+    return { out: pays ?? r.out, still: !!had, make: async (access) => snwapTx(call, P, access) };
   };
   const pools = async (r, again) => {
     const shown = r.agg;
@@ -1588,7 +1673,7 @@ async function prepareAgg(P, from, dl, dest) {
   while (line.length) {
     const { r, again } = line.shift();
     let t;
-    try { t = r.sv ? await solver(r) : await pools(r, again); } catch (e) { t = { no: 'did not answer', err: e }; }
+    try { t = r.sv ? await solver(r, again) : await pools(r, again); } catch (e) { t = { no: 'did not answer', err: e }; }
     if (!t.no) {
       if (!isEth(P.pay)) access ||= await anyAccess({ token: P.pay, maxIn: P.wei, deadline: dl }, from, { permit2: false });
       const tx = await t.make(access);
@@ -1596,7 +1681,7 @@ async function prepareAgg(P, from, dl, dest) {
         say('Checking it first…');
         const sim = await venues.simulate({ tx, from });
         if (!sim.ok && unread(sim.error)) throw Object.assign(new Error(`${unsent('The swap could not be checked just now')} Try again in a moment.`), { html: true });
-        if (!sim.ok && t.still) { line.unshift({ r, again: true }); continue; }   // (the quote on screen was sent as it was read: read again before another is looked for)
+        if (!sim.ok && t.still) { line.unshift({ r, again: true }); continue; }   // (a route kept from the quote was sent as it was: read again before another is looked for)
         if (!sim.ok) { if (r.sv) avoid(r); t = { no: 'would fail', fails: true }; }
       }
       if (!t.no) {
@@ -1816,6 +1901,13 @@ function hopPrice(now_ = false) {
   };
   if (now_) due(); else HOP.timer = setTimeout(due, 250);
 }
+// What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; or, as the switch is
+// turned on, the public figure that was on the card (`hopSetOn`).
+const hopPair = () => `${S.pay}:${S.get}`;
+function hopGuess(units) {
+  const l = HOP.last, net = units - (l?.fees ?? 0n);
+  return l?.pair === hopPair() && units > 0n && net > 0n && l.net > 0n ? (l.about * net) / l.net : 0n;
+}
 // Starfish's own mark (the header's shape), not one coin's: the private way takes ETH, TAC, wstETH and DAI.
 const STARFISH_MARK = '<svg class="tk sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0e10"/><path transform="translate(12 12.2) scale(.72) translate(-12 -12)" fill="#fff" d="M9.9 9.7 Q12 -3 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></svg>';
 function paintHop() {
@@ -1832,12 +1924,11 @@ function paintHop() {
   if (!able) return;
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
-  const q = on ? hopNow() : null, fig = (u) => esc(HOP.mod.amount(u, tokenOf(S.get).dec));
+  const q = on ? hopNow() : null, sum = (u) => (HOP.mod ? HOP.mod.amount(u, tokenOf(S.get).dec) : tidy(amtFmt(u, tokenOf(S.get).dec))), fig = (u) => esc(sum(u));
   if (on) {
-    // the last figure for this pair stays, dimmed, while another amount is priced
-    const pair = `${S.pay}:${S.get}`, out = $('#out');
-    if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.about, tokenOf(S.get).dec) };
-    const at = q?.err || !hopUnits() || HOP.last?.pair !== pair ? '' : HOP.last.at;
+    const out = $('#out');
+    if (q && !q.err) { const fees = q.depositFee + q.sendFee + q.bounty; HOP.last = { pair: hopPair(), about: q.about, fees, net: hopUnits() - fees }; }
+    const guess = q?.err ? 0n : q ? q.about : hopGuess(hopUnits()), at = guess > 0n ? sum(guess) : '';
     out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.toggle('busy', !q && !!at); out.classList.remove('word');
     // (and its worth is the worth of what this way delivers, not of the public quote beneath it)
     const worth = at ? usdOf(S.get, parseUnits(String(at).replace(/,/g, ''), tokenOf(S.get).dec)) : null;
@@ -1898,6 +1989,8 @@ function hopWarm() {
   hopLoad().then((h) => h.warm(from)).catch(() => {});
 }
 function hopSetOn(on) {
+  const r = on && hopAble() && S.q?.wei && !S.q.busy ? picked(S.q) : null;
+  if (r?.out > 0n && HOP.last?.pair !== hopPair()) HOP.last = { pair: hopPair(), about: r.out, fees: 0n, net: BigInt(S.q.wei) / 10n ** 10n };
   HOP.on = on;
   hopTo();
   if (HOP.q?.err) { HOP.asked = ''; HOP.tries = 0; }   // (a figure read within the minute is shown again; a refusal is asked again)
