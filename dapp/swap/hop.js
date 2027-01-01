@@ -291,17 +291,27 @@ export function makeHops(env) {
     return s.w.exitAndCall(r.from, value, { ...desk.fields({ from: r.from, terms, to: r.to, priced }), refund: r.to, to: r.to, canceller: terms.relay }, { announce: false, handOver: (x) => options.handOver({ ...x, escrow: lc(x.escrow) }), onStage: options.onStage });
   }
 
+  // Whether the swap sent to `escrow` ran, from Ethereum itself. Null when that could not be read.
   async function ranOnChain(h, escrow) {
     const data = `0x${RAN}${lc(escrow).slice(2).padStart(64, '0')}`;
-    return (h.own || h.rpc)('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => false);
+    return (h.own || h.rpc)('eth_call', [{ to: h.v2.V2_CONTRACTS.calls, data }, 'latest']).then((x) => BigInt(x) !== 0n, () => null);
   }
 
-  // What the swap's own transaction paid to the address, for the finished row. Left out when it cannot be read.
+  // What the swap's own transaction paid to the address, for the finished row. '' when it names no such payment; null when it could not be read, and it is asked again (`figures`).
   async function arrived(h, r, hash) {
     const rc = await (h.own || h.rpc)('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (!rc) return null;
     const to = '0x' + lc(r.to).slice(2).padStart(64, '0');
     const sum = (rc?.logs || []).reduce((n, l) => (lc(l.address) === lc(r.out.token) && l.topics?.[0] === TRANSFER && lc(l.topics[2]) === to ? n + BigInt(l.data) : n), 0n);
     return sum > 0n ? String(sum) : '';
+  }
+  const figured = new Map();
+  async function figures() {
+    for (const r of mine().filter((x) => x.stage === 'done' && x.runTx && x.got === null && (figured.get(x.id) || 0) < 20)) {
+      figured.set(r.id, (figured.get(r.id) || 0) + 1);
+      const got = await load().then((h) => arrived(h, r, r.runTx)).catch(() => null);
+      if (got !== null) patch(r.id, { got }, 'done');
+    }
   }
 
   /// Moves each row on as far as what can be read allows. `sign`: the reader asked, so the wallet may be opened with a signature.
@@ -309,6 +319,7 @@ export function makeHops(env) {
     if (busy || ticking) return;
     ticking = true;
     try {
+      await figures();
       // (a deposit once given up on is still looked for: the block's own record of it is what counts)
       const rows = mine().filter((r) => (!FINAL.includes(r.stage) || (r.stage === 'failed' && r.body)) && !inflight.has(r.id));
       if (!rows.length) return;
@@ -336,8 +347,9 @@ export function makeHops(env) {
           else if (got?.state === 'waiting' && got.why === 'its exit has not landed') patch(r.id, { stage: 'unsent', why: '', refused: '' }, 'sending');
           else if (got === null) {
             // the relay lets a swap go two days after its deadline: whether it ran is read from Ethereum
-            if (await ranOnChain(s.h, r.escrow)) patch(r.id, { stage: 'done', why: '' }, 'sending');
-            else patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
+            const ran = await ranOnChain(s.h, r.escrow);
+            if (ran) patch(r.id, { stage: 'done', why: '' }, 'sending');
+            else if (ran === false) patch(r.id, { why: 'The relay no longer holds this swap. Open Starfish to see where it stands.' }, 'sending');
           }
           else if (got) patch(r.id, { why: Date.now() - r.sentAt > 150 * 60_000 ? 'It has not run. Open Starfish to see where it stands.' : '' }, 'sending');
         }

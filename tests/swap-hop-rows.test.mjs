@@ -9,14 +9,14 @@ const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readF
 
 const base = { owner: '0xabc', from: 1, units: '100000000', lands: '99000000', had: '0', floor: '1', bounty: '1', out: { token: '0x' + '22'.repeat(20), symbol: 'WBTC', decimals: 8 }, to: '0x' + 'dd'.repeat(20), at: Date.now() };
 const sending = { stage: 'sending', escrow: '0x' + 'ee'.repeat(20) };
-function make(row, { state = 'waiting', ask = async () => undefined, ran = false } = {}) {
-  const kept = new Map([['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...row }])]]), chain = { seen: false, state, asked: [] };
+function make(row, { state = 'waiting', ask = async () => undefined, ran = false, answer = null } = {}) {
+  const kept = new Map([['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...row }])]]), chain = { seen: false, state, asked: [] }; let opened = 0;
   const wallet = { ready: Promise.resolve(), view: async () => ({ rows: [{ id: '7', state: chain.state }], balances: {} }), depositSeen: async () => chain.seen };
   const hops = makeHops({
     storage: { getItem: (k) => kept.get(k), setItem: (k, v) => kept.set(k, v) }, account: () => '0xabc', onChange: () => {}, provider: () => null, askYes: async () => true,
-    load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, swap: { swapAsk: ask }, v2: { V2_CONTRACTS: { calls: '0x' + 'cc'.repeat(20) } }, rpc: async (m, p) => { chain.asked.push(p[0].data); return '0x' + (ran ? '1' : '0').padStart(64, '0'); } }),
+    load: async () => ({ evm: {}, factory: { forRoot: () => { opened++; return wallet; } }, swap: { swapAsk: ask }, v2: { V2_CONTRACTS: { calls: '0x' + 'cc'.repeat(20) } }, rpc: async (m, p) => { chain.asked.push(p[0].data); if (answer) return answer(m, p); return '0x' + (ran ? '1' : '0').padStart(64, '0'); } }),
   });
-  return { hops, chain, row: () => hops.rows()[0] };
+  return { hops, chain, row: () => hops.rows()[0], opened: () => opened };
 }
 let n = 0;
 const check = async (name, fn) => { await fn(); n++; };
@@ -49,6 +49,19 @@ await check('a swap the relay has let go is read from Ethereum', async () => {
   const t = make({ ...sending, sentAt: Date.now() - 60 * 3600e3 }, { ask: async () => null });
   await t.hops.tick();
   assert.equal(t.row().stage, 'sending'); assert.match(t.row().why, /no longer holds/);
+  const u = make({ ...sending, sentAt: Date.now() - 60 * 3600e3 }, { ask: async () => null, answer: async () => { throw new Error('the route is down'); } });
+  await u.hops.tick();
+  assert.deepEqual([u.row().stage, u.row().why], ['sending', undefined], 'a chain that could not be read says nothing of it');
+});
+await check('a finished row whose figure could not be read has it filled in on a later look, with no wallet opened', async () => {
+  let up = false;
+  const log = (to) => ({ address: base.out.token, topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', '0x' + '0'.repeat(64), '0x' + to.slice(2).padStart(64, '0')], data: '0x5f5e100' });
+  const s = make({ ...sending, sentAt: Date.now() }, { ask: async () => ({ state: 'ran', txHash: '0xrun' }), answer: async () => { if (!up) throw new Error('the route is down'); return { logs: [log('0x' + 'ab'.repeat(20)), log(base.to)] }; } });
+  await s.hops.tick();
+  assert.deepEqual([s.row().stage, s.row().got], ['done', null]); assert.match(s.hops.html(), /Done\. It went to/);
+  up = true; await s.hops.tick();
+  assert.equal(s.row().got, '100000000'); assert.match(s.hops.html(), /Done\. 1 WBTC went to/); assert.equal(s.opened(), 1, 'the wallet was opened for the swap, and not for the figure');
+  const read = s.chain.asked.length; await s.hops.tick(); assert.equal(s.chain.asked.length, read, 'read once');
 });
 await check('a deposit the wallet may have sent keeps its row; one it refused does not', async () => {
   for (const [unsure, rows] of [[true, 1], [false, 0]]) {

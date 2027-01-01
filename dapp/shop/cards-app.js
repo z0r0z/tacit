@@ -1210,7 +1210,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=19adf66c').catch(() => {}), import('/shop/vault.js?cb=85e2b25f')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=19adf66c').catch(() => {}), import('/shop/vault.js?cb=13736e00')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1224,7 +1224,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     keptOf[kind] = { at: Date.now(), got }; return got;
   }
   // on the way to a vault its code and that reading are fetched, from the moment a pointer, a finger or the keyboard is on the link
-  const toVault = (e) => { const a = e.target.closest?.('a[href*="/vault"], [data-to="vault"], [data-pane^="vault"]'); if (!a) return; import('/shop/vault-core.js?cb=19adf66c').catch(() => {}); import('/shop/vault.js?cb=85e2b25f').catch(() => {}); const k = a.dataset.kind || a.getAttribute('href')?.slice(1).split('/')[0] || C.kind; keptVaults(a.dataset.pane !== 'vaults' && VAULT_KINDS.includes(k) ? k : ''); };
+  const toVault = (e) => { const a = e.target.closest?.('a[href*="/vault"], [data-to="vault"], [data-pane^="vault"]'); if (!a) return; import('/shop/vault-core.js?cb=19adf66c').catch(() => {}); import('/shop/vault.js?cb=13736e00').catch(() => {}); const k = a.dataset.kind || a.getAttribute('href')?.slice(1).split('/')[0] || C.kind; keptVaults(a.dataset.pane !== 'vaults' && VAULT_KINDS.includes(k) ? k : ''); };
   for (const ev of ['pointerover', 'focusin']) cardsEl.addEventListener(ev, toVault, { passive: true });
   // every vault and what one of its NFTs costs at its pool: read twice a minute at most; a node that does not answer leaves what was read last
   let VC = null, vaultsAt = 0;
