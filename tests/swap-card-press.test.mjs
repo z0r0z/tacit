@@ -250,6 +250,19 @@ test('a first answer far under the market waits for the others; a fair one is sh
   assert.deepStrictEqual(await shown({ market: () => null, scan: scan(15n, 20n), solver: solver(0n) }), ['15', '20', '20'], 'a token with no price to compare is shown as it comes');
 });
 
+// ── what stands in for a private price until it is in ──
+test('another amount shows at once what the last private price makes of it, after the fees; the switch starts from the public figure', () => {
+  const S = { pay: 'eth', get: 'dai', q: null }, HOP = { on: false, last: null, q: null }, src = `${card.slice(card.indexOf('const hopPair = '), card.indexOf('// Starfish\'s own mark'))}${fn('hopSetOn')}; return { hopGuess, hopSetOn };`;
+  const names = { S, HOP, hopAble: () => true, picked: (q) => q.rows[0], hopTo: () => {}, LATER: {}, changed: () => {}, paint: () => {}, requote: () => {} }, { hopGuess, hopSetOn } = new Function(...Object.keys(names), src)(...Object.values(names));
+  assert.strictEqual(hopGuess(5n), 0n, 'nothing to go by');
+  S.q = { wei: 2n * 10n ** 18n, rows: [{ out: 3200n }] }; hopSetOn(true);
+  assert.strictEqual(hopGuess(200_000_000n), 3200n); assert.strictEqual(hopGuess(100_000_000n), 1600n);
+  HOP.last = { pair: 'eth:dai', about: 1900n, fees: 5_000_000n, net: 95_000_000n };   // 1 ETH, 0.05 of it in fees
+  assert.strictEqual(hopGuess(100_000_000n), 1900n); assert.strictEqual(hopGuess(200_000_000n), 3900n, 'the fees are flat, so twice the amount is more than twice'); assert.strictEqual(hopGuess(4_000_000n), 0n, 'all of it fees');
+  hopSetOn(false); hopSetOn(true); assert.strictEqual(hopGuess(100_000_000n), 1900n, 'a private figure is not given up for a public one');
+  S.get = 'usdc'; assert.strictEqual(hopGuess(100_000_000n), 0n, 'nor is it another pair\'s');
+});
+
 // ── which aggregators a quote asks ──
 function aggregators() {
   const clock = { at: 5_000_000 }, S = { pay: 'eth', get: 'dai' }, src = card.slice(card.indexOf('const AVOID = new Map()'), card.indexOf('});\n', card.indexOf('const watched = ')) + 4);

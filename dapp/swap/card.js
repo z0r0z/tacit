@@ -1901,6 +1901,13 @@ function hopPrice(now_ = false) {
   };
   if (now_) due(); else HOP.timer = setTimeout(due, 250);
 }
+// What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; or, as the switch is
+// turned on, the public figure that was on the card (`hopSetOn`).
+const hopPair = () => `${S.pay}:${S.get}`;
+function hopGuess(units) {
+  const l = HOP.last, net = units - (l?.fees ?? 0n);
+  return l?.pair === hopPair() && units > 0n && net > 0n && l.net > 0n ? (l.about * net) / l.net : 0n;
+}
 // Starfish's own mark (the header's shape), not one coin's: the private way takes ETH, TAC, wstETH and DAI.
 const STARFISH_MARK = '<svg class="tk sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0e10"/><path transform="translate(12 12.2) scale(.72) translate(-12 -12)" fill="#fff" d="M9.9 9.7 Q12 -3 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></svg>';
 function paintHop() {
@@ -1917,12 +1924,11 @@ function paintHop() {
   if (!able) return;
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
-  const q = on ? hopNow() : null, fig = (u) => esc(HOP.mod.amount(u, tokenOf(S.get).dec));
+  const q = on ? hopNow() : null, sum = (u) => (HOP.mod ? HOP.mod.amount(u, tokenOf(S.get).dec) : tidy(amtFmt(u, tokenOf(S.get).dec))), fig = (u) => esc(sum(u));
   if (on) {
-    // the last figure for this pair stays, dimmed, while another amount is priced
-    const pair = `${S.pay}:${S.get}`, out = $('#out');
-    if (q && !q.err) HOP.last = { pair, at: HOP.mod.amount(q.about, tokenOf(S.get).dec) };
-    const at = q?.err || !hopUnits() || HOP.last?.pair !== pair ? '' : HOP.last.at;
+    const out = $('#out');
+    if (q && !q.err) { const fees = q.depositFee + q.sendFee + q.bounty; HOP.last = { pair: hopPair(), about: q.about, fees, net: hopUnits() - fees }; }
+    const guess = q?.err ? 0n : q ? q.about : hopGuess(hopUnits()), at = guess > 0n ? sum(guess) : '';
     out.textContent = at || '0'; out.classList.toggle('ph', !at); out.classList.toggle('busy', !q && !!at); out.classList.remove('word');
     // (and its worth is the worth of what this way delivers, not of the public quote beneath it)
     const worth = at ? usdOf(S.get, parseUnits(String(at).replace(/,/g, ''), tokenOf(S.get).dec)) : null;
@@ -1983,6 +1989,8 @@ function hopWarm() {
   hopLoad().then((h) => h.warm(from)).catch(() => {});
 }
 function hopSetOn(on) {
+  const r = on && hopAble() && S.q?.wei && !S.q.busy ? picked(S.q) : null;
+  if (r?.out > 0n && HOP.last?.pair !== hopPair()) HOP.last = { pair: hopPair(), about: r.out, fees: 0n, net: BigInt(S.q.wei) / 10n ** 10n };
   HOP.on = on;
   hopTo();
   if (HOP.q?.err) { HOP.asked = ''; HOP.tries = 0; }   // (a figure read within the minute is shown again; a refusal is asked again)
