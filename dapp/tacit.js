@@ -3399,6 +3399,53 @@ async function broadcastWithRetry(hex, attempts = 4, baseDelayMs = 1000) {
   }
   throw lastErr || new Error('broadcast failed');
 }
+// ---- a payment nobody answered for ----
+// A broadcast that fails without an explorer's own refusal may have gone out all the same: its answer was lost on the way back. So a payment is kept with its signed bytes until its broadcast is
+// answered, under what was asked for (to whom, how much, of what). The same payment asked for again is that very transaction, found on Bitcoin or sent again, never a second one beside it.
+const _refusedOutright = (e) => /^API 4(?!08|29)\d\d\b|ancestor-chain limit|nothing was sent/i.test(String(e?.message || ''));
+const _UNANSWERED_PREFIX = 'tacit-btc-unanswered-v1:', _unansweredMem = new Map();   // (the map: a browser that keeps nothing)
+const _unansweredKey = (what) => `${_UNANSWERED_PREFIX}${NET.name}:${wallet.address()}:${what}`;
+const _unanswered = {
+  get(key) { try { const v = JSON.parse(localStorage.getItem(key)); if (v?.txid && Array.isArray(v.txs)) return v; } catch { } return _unansweredMem.get(key) || null; },
+  put(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); _unansweredMem.delete(key); } catch { _unansweredMem.set(key, v); } },
+  drop(key) { _unansweredMem.delete(key); try { localStorage.removeItem(key); } catch { } },
+};
+// Whether the explorers have a transaction: true, false (they answered that they do not), or null (nobody could be asked).
+async function _txSeen(id) {
+  const late = new Promise((ok) => { setTimeout(ok, 8_000, null)?.unref?.(); });
+  const ask = apiJson(`/tx/${id}`, { cache: 'no-store' }).then((t) => t?.txid === id, (e) => (/^API 404\b/.test(String(e?.message || '')) ? false : null));
+  return Promise.race([ask, late]);
+}
+async function _seenAfterAll(id, waits = [0, 2500, 5000]) {
+  for (const ms of waits) {
+    if (ms) await new Promise((ok) => setTimeout(ok, ms));
+    if (await _txSeen(id) === true) return true;
+  }
+  return false;
+}
+const _unsure = (id, cause) => Object.assign(new Error(`Bitcoin did not answer, so this payment may or may not have gone out. It is kept here: pressing Send again sends this same payment, which can only go out once.`), { said: true, unsure: true, txid: id, cause });
+// Broadcasts a transaction, and takes it as sent when only the answer was lost. One nobody can speak for is said as such and stays kept under `keep`; one that is refused is let go
+// (but for coins an explorer does not list yet: the same bytes may pass in a minute).
+async function _sendOut(hex, id, keep = null, send = broadcastWithRetry) {
+  try { await send(hex); }
+  catch (e) {
+    if (_refusedOutright(e)) { if (keep && !/missing inputs|missingorspent/i.test(e.message)) _unanswered.drop(keep); throw e; }
+    if (!(await _seenAfterAll(id))) throw keep ? _unsure(id, e) : e;
+  }
+}
+// The kept payment, found or sent again: true once it is out, false when it cannot go out any more (or, past `freshMs`, when no explorer has it: its fee is out of date). Throws while nobody
+// can say which.
+async function _sendAgain(was, freshMs = Infinity) {
+  const there = await _txSeen(was.txid);
+  if (there) return true;
+  if (there === false && Date.now() - was.at > freshMs) return false;
+  try { for (const hex of was.txs) await broadcastWithRetry(hex); return true; }
+  catch (e) {
+    const seen = await _txSeen(was.txid);
+    if (seen !== null && (seen || _refusedOutright(e))) return seen;
+    throw _unsure(was.txid, e);
+  }
+}
 const TX_CACHE_PREFIX = 'tacit-tx-v1';
 const TX_CACHE_INDEX_PREFIX = 'tacit-tx-v1-idx';
 function _txCacheKey(id) { return `${TX_CACHE_PREFIX}:${NET.name}:${id}`; }
@@ -4499,42 +4546,47 @@ function silentPaymentSpendingKey(spendPriv, tweakScalar) {
   return bigintToBytes32(sk);
 }
 
-let _spCreditsCache = null;
-let _spCreditsCacheKey = null;
+// The payments found for this wallet, one list in localStorage by txid:vout. Another tab of the same wallet writes to it too, so a change reads what is stored, changes its own payment
+// and writes at once. What the browser would not store (its storage is full) holds for this page, and goes in with the next change it takes.
+function _foundPayments(keyOf) {
+  const unsaved = new Map();
+  let at = null, list = null;
+  const stored = () => {
+    let o; try { o = JSON.parse(localStorage.getItem(at) || '{}') || {}; } catch { o = {}; }
+    for (const [id, c] of unsaved) if (c) o[id] = c; else delete o[id];
+    return o;
+  };
+  const load = () => {
+    const k = keyOf();
+    if (k !== at) { at = k; list = null; unsaved.clear(); }
+    return k ? (list ||= stored()) : {};
+  };
+  // next(the payment as stored) gives it as it should be, null to drop it. → false when it could not be stored
+  const change = (id, next) => {
+    load();
+    if (!at) return false;
+    list = stored();
+    const had = list[id], now = next(had) || null;
+    if (!unsaved.has(id) && JSON.stringify(had || null) === JSON.stringify(now)) return true;
+    if (now) list[id] = now; else delete list[id];
+    try { localStorage.setItem(at, JSON.stringify(list)); unsaved.clear(); return true; } catch { unsaved.set(id, now); return false; }
+  };
+  if (typeof window !== 'undefined') window.addEventListener?.('storage', (e) => { if (e.key === at) list = null; });
+  return { load, change };
+}
 function _spCreditsKey() {
   if (!wallet.pub) return null;
   let pubHex; try { pubHex = bytesToHex(wallet.pub); } catch { return null; }
   return `tacit-sp-credits-v1:${NET.name}:${pubHex}`;
 }
-function loadSpCredits() {
-  const k = _spCreditsKey();
-  if (_spCreditsCache && _spCreditsCacheKey === k) return _spCreditsCache;
-  if (_spCreditsCache && _spCreditsCacheKey && _spCreditsCacheKey !== k) {
-    try { localStorage.setItem(_spCreditsCacheKey, JSON.stringify(_spCreditsCache)); } catch {}
-  }
-  if (!k) { _spCreditsCache = null; _spCreditsCacheKey = null; return {}; }
-  try { _spCreditsCache = JSON.parse(localStorage.getItem(k) || '{}') || {}; }
-  catch { _spCreditsCache = {}; }
-  _spCreditsCacheKey = k;
-  return _spCreditsCache;
-}
-let _spCreditsFlushTimer = null;
-function _writeSpCreditsNow() {
-  if (!_spCreditsCacheKey || !_spCreditsCache) return;
-  try { localStorage.setItem(_spCreditsCacheKey, JSON.stringify(_spCreditsCache)); } catch {}
-}
-function _scheduleSpCreditsFlush() {
-  if (_spCreditsFlushTimer) clearTimeout(_spCreditsFlushTimer);
-  _spCreditsFlushTimer = setTimeout(() => { _spCreditsFlushTimer = null; _writeSpCreditsNow(); }, 50);
-}
+const _spCredits = _foundPayments(_spCreditsKey);
+function loadSpCredits() { return _spCredits.load(); }
 function recordSpCredit({ txidHex, vout, sats, tweakHex, blockTime, keyVersion = 0, coinClass = null }) {
-  const o = loadSpCredits();
-  const key = `${txidHex}:${vout}`;
-  const cls = coinClass || o[key]?.coinClass || null;
-  const spending = o[key]?.spendingTxid ? { spendingTxid: o[key].spendingTxid, spendingAt: o[key].spendingAt || 0 } : {};
-  o[key] = { sats: String(sats), tweakHex, blockTime: blockTime || null, keyVersion, ...(cls ? { coinClass: cls } : {}), ...spending };
-  _spCreditsCache = o;
-  _scheduleSpCreditsFlush();
+  return _spCredits.change(`${txidHex}:${vout}`, (had) => {
+    const cls = coinClass || had?.coinClass || null;
+    const spending = had?.spendingTxid ? { spendingTxid: had.spendingTxid, spendingAt: had.spendingAt || 0 } : {};
+    return { sats: String(sats), tweakHex, blockTime: blockTime || null, keyVersion, ...(cls ? { coinClass: cls } : {}), ...spending };
+  });
 }
 function spCreditSpendingKey(credit, walletPriv = wallet.priv) {
   const { spendPriv } = deriveWalletSilentPaymentKeys(walletPriv, Number(credit.keyVersion || 0));
@@ -4556,30 +4608,9 @@ function getSpCredit(txidHex, vout) {
   const o = loadSpCredits();
   return o[`${txidHex}:${vout}`] || null;
 }
-function removeSpCredit(txidHex, vout) {
-  const o = loadSpCredits();
-  delete o[`${txidHex}:${vout}`];
-  _spCreditsCache = o;
-  _scheduleSpCreditsFlush();
-}
-function markSpCreditSpending(txidHex, vout, spendingTxid) {
-  const o = loadSpCredits();
-  const c = o[`${txidHex}:${vout}`];
-  if (!c) return;
-  c.spendingTxid = spendingTxid;
-  c.spendingAt = Date.now();
-  _spCreditsCache = o;
-  _scheduleSpCreditsFlush();
-}
-function _clearSpCreditSpending(txidHex, vout) {
-  const o = loadSpCredits();
-  const c = o[`${txidHex}:${vout}`];
-  if (!c) return;
-  delete c.spendingTxid;
-  delete c.spendingAt;
-  _spCreditsCache = o;
-  _scheduleSpCreditsFlush();
-}
+function removeSpCredit(txidHex, vout) { _spCredits.change(`${txidHex}:${vout}`, () => null); }
+function markSpCreditSpending(txidHex, vout, spendingTxid) { _spCredits.change(`${txidHex}:${vout}`, (c) => c && { ...c, spendingTxid, spendingAt: Date.now() }); }
+function _clearSpCreditSpending(txidHex, vout) { _spCredits.change(`${txidHex}:${vout}`, (c) => { if (!c) return null; const { spendingTxid, spendingAt, ...rest } = c; return rest; }); }
 const SP_SPEND_SETTLE_MS = 10 * 60_000;
 async function _spCreditState(txidHex, vout, credit) {
   let st;
@@ -4831,6 +4862,7 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
   const result = { from, to, blocks: 0, txs: 0, found: [], late };
   if (from > to) return result;
   const screener = makeSpScreener(keySets);
+  let kept = true;                                                    // while every payment found is stored: the position never moves past one that is not
   const read = (lo) => { const p = _spIndexGet(base, `/sp/tweaks?from=${lo}&to=${Math.min(to, lo + SP_INDEX_RANGE_MAX - 1)}`, signal); p.catch(() => {}); return p; };
   let ahead = read(from);                                             // the next page is on its way while this one is looked through
   try {
@@ -4855,15 +4887,16 @@ async function scanSilentPaymentsViaIndex({ baseUrl = SP_INDEX_URLS[NET.name], f
           try { matched = spMatchIndexedTx(entry, keySets); } catch { continue; }
           for (const m of matched) {
             const known = !!getSpCredit(entry.txid, m.voutIndex);
-            recordSpCredit({
+            kept = recordSpCredit({
               txidHex: entry.txid, vout: m.voutIndex, sats: m.sats,
               tweakHex: bytesToHex(m.tweak), blockTime: b.time || null, keyVersion: m.keyVersion,
-            });
+            }) && kept;
             if (!known) result.found.push({ txid: entry.txid, vout: m.voutIndex, sats: m.sats, height: b.height, keyVersion: m.keyVersion });
           }
         }
       });
-      if (top) _spSetLastScanned(place, top.height, top.hash);
+      if (!kept) result.unsaved = true;
+      else if (top) _spSetLastScanned(place, top.height, top.hash);
       result.txs += entries.length;
       result.blocks += n;
       const covered = top ? top.height : lo - 1;
@@ -12565,40 +12598,15 @@ function getOpening(txidHex, vout) {
   };
 }
 
-let _stealthCreditsCache = null;
 function _stealthCreditsKey() {
   if (!wallet.pub) return null;
   let pubHex; try { pubHex = bytesToHex(wallet.pub); } catch { return null; }
   return `tacit-stealth-credits-v1:${NET.name}:${pubHex}`;
 }
-let _stealthCreditsCacheKey = null;
-function loadStealthCredits() {
-  const k = _stealthCreditsKey();
-  if (_stealthCreditsCache && _stealthCreditsCacheKey === k) return _stealthCreditsCache;
-  if (_stealthCreditsCache && _stealthCreditsCacheKey && _stealthCreditsCacheKey !== k) {
-    try { localStorage.setItem(_stealthCreditsCacheKey, JSON.stringify(_stealthCreditsCache)); } catch {}
-  }
-  if (!k) { _stealthCreditsCache = null; _stealthCreditsCacheKey = null; return {}; }
-  try { _stealthCreditsCache = JSON.parse(localStorage.getItem(k) || '{}') || {}; }
-  catch { _stealthCreditsCache = {}; }
-  _stealthCreditsCacheKey = k;
-  return _stealthCreditsCache;
-}
-function _writeStealthCreditsNow() {
-  if (!_stealthCreditsCacheKey || !_stealthCreditsCache) return;
-  try { localStorage.setItem(_stealthCreditsCacheKey, JSON.stringify(_stealthCreditsCache)); } catch {}
-}
-let _stealthCreditsFlushTimer = null;
-function _scheduleStealthCreditsFlush() {
-  if (_stealthCreditsFlushTimer) clearTimeout(_stealthCreditsFlushTimer);
-  _stealthCreditsFlushTimer = setTimeout(() => {
-    _stealthCreditsFlushTimer = null;
-    _writeStealthCreditsNow();
-  }, 50);
-}
+const _stealthCredits = _foundPayments(_stealthCreditsKey);
+function loadStealthCredits() { return _stealthCredits.load(); }
 function recordStealthCredit({ txidHex, vout, assetIdHex, amount, amountBlinding, stealthBlinding, commitmentHex, senderPubHex, blockTime }) {
-  const o = loadStealthCredits();
-  o[`${txidHex}:${vout}`] = {
+  _stealthCredits.change(`${txidHex}:${vout}`, () => ({
     assetIdHex,
     amount: amount.toString(),
     amountBlinding: bytesToHex(bigintToBytes32(amountBlinding)),
@@ -12606,9 +12614,7 @@ function recordStealthCredit({ txidHex, vout, assetIdHex, amount, amountBlinding
     commitmentHex: commitmentHex || null,
     senderPubHex: senderPubHex || null,
     blockTime: blockTime || null,
-  };
-  _stealthCreditsCache = o;
-  _scheduleStealthCreditsFlush();
+  }));
 }
 function getStealthCredit(txidHex, vout) {
   const o = loadStealthCredits();
@@ -12688,13 +12694,7 @@ function isStealthTxidSeen(assetIdHex, txidHex) {
   return (Date.now() - entry.ts) < STEALTH_SEEN_TTL_MS;
 }
 
-function removeStealthCredit(txidHex, vout) {
-  const o = loadStealthCredits();
-  if (!o[`${txidHex}:${vout}`]) return;
-  delete o[`${txidHex}:${vout}`];
-  _stealthCreditsCache = o;
-  _scheduleStealthCreditsFlush();
-}
+function removeStealthCredit(txidHex, vout) { _stealthCredits.change(`${txidHex}:${vout}`, () => null); }
 
 function _stealthActivityLoggedKey() {
   if (!wallet.pub) return null;
@@ -16894,12 +16894,14 @@ function _pickBridgedTacInputs(amount, taproot, held, maxInputs = BRIDGED_SEND_M
 }
 let _bridgedOpenOverride = null;
 function _testSetBridgedOpenOverride(fn) { _bridgedOpenOverride = fn; }
-async function sendBridged({ assetIdHex = CANONICAL_TAC_ASSET_ID_HEX, recipientPubHex, amount, onProgress = null } = {}) {
+async function sendBridged({ assetIdHex = CANONICAL_TAC_ASSET_ID_HEX, recipientPubHex, amount, onProgress = null, once = false } = {}) {
   await ensurePrivkey();
   if (NET.name !== 'mainnet') throw new Error('sending a token bridged to Bitcoin is for mainnet');
   amount = BigInt(amount);
   if (amount <= 0n) throw new Error('amount must be > 0');
   const id = _bridgedMoveAsset(assetIdHex), spk = bytesToHex(p2trScript(wallet.pub.slice(1)));
+  const keep = once ? _tokenKeep(id, recipientPubHex, amount) : null, paid = keep && await _tokenPaidBefore(keep);
+  if (paid) return paid;
   const open = (_bridgedOpenOverride ? await _bridgedOpenOverride(id) : await _bridgedOpen(id))
     .filter((n) => n.credited !== false && n.confirmed && n.amount != null && n.blinding != null && !_burndepReserved(n.txid, n.vout) && !_assetNoteJustSpent(n.txid, n.vout))
     .map((n) => ({ utxo: { txid: n.txid, vout: Number(n.vout), value: Number(n.sats) }, amount: BigInt(n.amount), blinding: BigInt(n.blinding), scriptpubkey: spk, taprootKeyPath: true }));
@@ -16912,7 +16914,7 @@ async function sendBridged({ assetIdHex = CANONICAL_TAC_ASSET_ID_HEX, recipientP
     if (os && os.spent === true) throw new Error('that note is already spent');
     await requireValidatedLot(x.utxo.txid, x.utxo.vout, 'this note');
   }
-  return buildAndBroadcastCXferMulti({ assetIdHex: id, recipients: [{ pubHex: String(recipientPubHex || ''), amount }], forceUtxos: picked, onProgress });
+  return buildAndBroadcastCXferMulti({ assetIdHex: id, recipients: [{ pubHex: String(recipientPubHex || ''), amount }], forceUtxos: picked, onProgress, keep });
 }
 const sendBridgedTac = (args = {}) => sendBridged({ ...args, assetIdHex: CANONICAL_TAC_ASSET_ID_HEX });
 let _crossoutNotes = null, _crossoutNotesNet = null;
@@ -24713,7 +24715,20 @@ async function tacPickCandidates(assetIdHex, sorted, amount) {
 // The reflection folds it for any asset, its notes go back to Ethereum by the bridge, and a note at a P2WPKH address (every output here) has no
 // Taproot key, so the fast lane can never spend it and its receiver holds it once Bitcoin confirms, as with TAC.
 async function buildAndBroadcastCXferMulti(args) { return _buildAndBroadcastCXferMulti(args); }
-async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos = null, allowDuplicateRecipients = false, onProgress = null, useBpp = bppEnabled(), assetSigner = null, feeTier = null }) {
+// A payment of a token to one recipient that is asked for with `once` is kept until its broadcast is answered (see _unanswered): asked for again, it is the same transfer.
+const _tokenKeep = (assetIdHex, to, amount) => _unansweredKey(`${String(assetIdHex).toLowerCase().replace(/^0x/, '')}:${String(to).trim().toLowerCase()}:${BigInt(amount)}`);
+async function _tokenPaidBefore(keep) {
+  const was = _unanswered.get(keep);
+  if (!was) return null;
+  const out = await _sendAgain(was);
+  _unanswered.drop(keep);
+  if (!out) return null;
+  _markAssetNotesSpent(was.notes);
+  try { invalidateHoldingsCache({ fromPoll: true }); } catch { }
+  postHint(was.txid, 0);
+  return { commitTxid: was.commitTxid, revealTxid: was.txid, resent: true };
+}
+async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos = null, allowDuplicateRecipients = false, onProgress = null, useBpp = bppEnabled(), assetSigner = null, feeTier = null, keep = null }) {
   await ensurePrivkey();
   const _progress = (stage) => { try { onProgress && onProgress(stage); } catch {} };
   if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -25035,12 +25050,14 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
   const revealTxid = txid(revealTx);
 
 
+  if (keep) _unanswered.put(keep, { txid: revealTxid, commitTxid, txs: [commitHex, revealHex], notes: pickedAssetUtxos.map((x) => ({ utxo: { txid: x.utxo.txid, vout: x.utxo.vout } })), at: Date.now() });
   _progress('commit-start');
-  await broadcast(commitHex);
+  await (keep ? _sendOut(commitHex, commitTxid, keep, broadcast) : broadcast(commitHex));
   _noteCommitChange(commitTx);
 
   _progress('reveal-start');
-  await broadcastWithRetry(revealHex);
+  await (keep ? _sendOut(revealHex, revealTxid, keep) : broadcastWithRetry(revealHex));
+  if (keep) _unanswered.drop(keep);
   if (satsChange >= DUST && bytesToHex(senderP2wpkh) === bytesToHex(p2wpkhScript(wallet.pub))) _noteOwnChange(revealTxid, revealOutputs.length - 1, satsChange);
   _markAssetNotesSpent(pickedAssetUtxos);
   const settleReread = setTimeout(() => { try { invalidateHoldingsCache({ fromPoll: true }); } catch {} }, 6000);
@@ -25127,16 +25144,20 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
 }
 
 async function buildAndBroadcastCXfer(args) { return _buildAndBroadcastCXfer(args); }
-async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress = null, amount, forceUtxos = null, onProgress = null, useBpp = bppEnabled() }) {
+async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress = null, amount, forceUtxos = null, onProgress = null, useBpp = bppEnabled(), once = false }) {
   const recipient = stealthAddress
     ? { stealthAddress, amount }
     : { pubHex: recipientPubHex, amount };
+  if (once) await ensurePrivkey();
+  const keep = once ? _tokenKeep(assetIdHex, stealthAddress || recipientPubHex, amount) : null, paid = keep && await _tokenPaidBefore(keep);
+  if (paid) return paid;
   const r = await buildAndBroadcastCXferMulti({
     assetIdHex,
     recipients: [recipient],
     forceUtxos,
     onProgress,
     useBpp,
+    keep,
   });
   return {
     commitTxid: r.commitTxid,
@@ -30894,6 +30915,11 @@ function buildSatsSendTx({ inputs, recipientScript, recipientValue, changeScript
 function quoteSatsSend(recipientAddr, amountSats) { return buildAndBroadcastSatsSend({ recipientAddr, amountSats, preview: true }); }
 
 function satsSendFeeMargin(previewFee) { return Math.max(100, Math.ceil(previewFee / 10)); }
+function _satsSpent(ins, sentTxid) {
+  _markTxInputsSpent({ vin: ins.map((u) => ({ txid: u.txid, vout: u.vout })) });
+  invalidateUtxoCache();
+  for (const u of ins) if (u.sp) markSpCreditSpending(u.txid, u.vout, sentTxid);
+}
 
 // sweep: { minOut } sends every spendable coin worth its own fee (the address's coins and its silent payments) to this key's own address as one coin, after one fee, and refuses a result under minOut;
 // with preview: true it only says what that would be ({ ok, n, total, fee, out }) and signs nothing. A sweep never takes another address: it is the one way to make several small coins into one.
@@ -30917,6 +30943,20 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
   if (!sweep) {
     if (!Number.isInteger(amt) || amt <= 0) throw new Error('amount must be a positive integer (sats)');
     if (amt < DUST) throw new Error(`amount must be at least ${DUST} sats (dust limit)`);
+  }
+
+  const to = String(recipientAddr).trim().toLowerCase(), keep = sweep || preview || to === wallet.address() ? null : _unansweredKey(`sats:${to}:${amt}`);
+  const was = keep && _unanswered.get(keep);
+  let before = new Set();
+  if (was) {
+    const out = await _sendAgain(was, 30 * 60_000);
+    _unanswered.drop(keep);
+    if (out) {
+      _satsSpent(was.ins, was.txid);
+      _spRenderBalance();
+      return { txid: was.txid, inputsSpent: was.ins, recipientValue: amt, changeValue: was.change, fee: was.fee, feeRate: was.feeRate, resent: true };
+    }
+    before = new Set(was.ins.map((u) => `${u.txid}:${u.vout}`));   // the one that takes its place spends the same coins first, so the two can never both be paid
   }
 
   const holdings = await scanHoldingsOrStale(Infinity);
@@ -30952,12 +30992,13 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
     });
   }
 
+  const wasIn = (u) => (before.has(`${u.txid}:${u.vout}`) ? 1 : 0);
   const allSats = sats.concat(spUtxos).sort((a, b) => {
     const ac = a.status?.confirmed === true ? 1 : 0;
     const bc = b.status?.confirmed === true ? 1 : 0;
     if (ac !== bc) return bc - ac;
     return b.value - a.value;
-  });
+  }).sort((a, b) => wasIn(b) - wasIn(a));
   const heldBack = holdings.unclassified?.size ? ' Some coins could not be checked just now and are held back; refresh and try again.' : '';
   if (allSats.length === 0) {
     throw new Error('no plain-sats UTXOs available to send. Top up first, or all your sats are bound up in asset commitments.' + heldBack);
@@ -31067,8 +31108,10 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
   }
   const txHex = bytesToHex(serializeTx(tx));
   const sentTxid = txid(tx);
+  const ins = picked.map((u) => ({ txid: u.txid, vout: u.vout, value: u.value, ...(u._sp ? { sp: true } : {}) }));
+  if (keep) _unanswered.put(keep, { txid: sentTxid, txs: [txHex], ins, change, fee, feeRate, at: Date.now() });
   try {
-    await broadcastWithRetry(txHex);
+    await _sendOut(txHex, sentTxid, keep);
   } catch (e) {
     const msg = (e && e.message) || '';
     if (/too-long-mempool-chain/i.test(msg)) {
@@ -31082,11 +31125,8 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
     }
     throw e;
   }
-  _markTxInputsSpent({ vin: picked.map((u) => ({ txid: u.txid, vout: u.vout })) });
-  invalidateUtxoCache();
-  for (const u of picked) {
-    if (u._sp) markSpCreditSpending(u.txid, u.vout, sentTxid);
-  }
+  if (keep) _unanswered.drop(keep);
+  _satsSpent(ins, sentTxid);
   if (recipientIsSilent) {
     const myKeys = SP_KEY_VERSIONS.map((v) => deriveWalletSilentPaymentKeys(wallet.priv, v)).find((k) =>
       sp.scanPub.length === 33 && sp.spendPub.length === 33
