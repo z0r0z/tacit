@@ -94,6 +94,11 @@
     }
     // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
     if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
+    // A section's view of this page (/#/tac/bridge) is named before the first paint, so the landing is never drawn under it: as chrome.js names it, which reads the address again
+    // and has the last word. What is under the header waits for the section's head (index.html, data-sec-wait). A view that is a page of its own is left to chrome.js, which goes there.
+    var VIEWS_HERE = { payments: ['send', 'request'], defi: ['swap'], chains: ['overview', 'bridge'], tac: ['', 'bridge'] };
+    var sv = loc.pathname === '/' && /^#\/(payments|defi|chains|tac)(?:\/([a-z]+))?$/.exec(loc.hash), named = sv ? sv[2] || VIEWS_HERE[sv[1]][0] : '';
+    if (named && VIEWS_HERE[sv[1]].indexOf(named) !== -1) { document.documentElement.setAttribute('data-sec', sv[1] + '/' + named); document.documentElement.setAttribute('data-sec-wait', ''); }
     // at its top the front page wears the top menu; scrolled, the side one (front/menu.js). Not on the app's own views, which are links with a hash
     if (loc.pathname === '/' && (!loc.hash || loc.hash === '#' || /^#(?:card=|(?:shield|earn)\/)/.test(loc.hash))) document.documentElement.setAttribute('data-menu', 'top');
     // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there

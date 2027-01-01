@@ -11,7 +11,8 @@ function route(url) {
     location: { pathname: u.pathname, search: u.search, hash: u.hash, replace: (to) => { out.to = to; } },
     history: { replaceState: (_s, _t, to) => { out.replaced = to; } },
   };
-  const document = { documentElement: { dataset: {} }, addEventListener: (type, fn) => { on[type] = fn; } };
+  out.attrs = {};
+  const document = { documentElement: { dataset: {}, classList: { add() {}, remove() {} }, setAttribute: (k, v) => { out.attrs[k] = v; } }, addEventListener: (type, fn) => { on[type] = fn; }, createElement: () => ({}), head: { appendChild() {} } };
   vm.runInNewContext(ROUTE, { window, document, URLSearchParams });
   heard = on;
   return out;
@@ -31,7 +32,15 @@ for (const [from, to] of [
   ['/tac/tide?x=1#a', '/tac/tide/?x=1#a'],
 ]) assert.equal(route(from).to, to, `${from} → ${to}`);
 assert.equal(route('/borrow').replaced, '/#borrow', 'a front-page view still stays on the front page');
-for (const p of ['/spx/', '/pepe/', '/tac/tide/', '/tac/']) assert.deepEqual(route(p), { to: null, replaced: null }, `${p} stays where it is: its own page, not sent to the front page`);
+// a section's view of the front page is named before the first paint, with the page under its head held back until chrome.js has drawn that head; a view that is a page of its own, an
+// address that is no view, and every other page are left alone
+for (const [hash, sec] of [['#/tac/bridge', 'tac/bridge'], ['#/chains/bridge', 'chains/bridge'], ['#/chains', 'chains/overview'], ['#/defi', 'defi/swap'], ['#/payments/request', 'payments/request'],
+  ['#/tac', null], ['#/tac/price', null], ['#/chains/btc', null], ['#/chains/constructor', null], ['#/nothing/bridge', null], ['#tac', null], ['', null]]) {
+  const a = route(`/${hash}`).attrs;
+  assert.deepEqual([a['data-sec'] ?? null, 'data-sec-wait' in a], [sec, !!sec], `/${hash} is ${sec ? `named ${sec}` : 'not named'}`);
+}
+assert.equal(route('/tac/#/tac/bridge').attrs['data-sec'], undefined, 'another page is not');
+for (const p of ['/spx/', '/pepe/', '/tac/tide/', '/tac/']) assert.deepEqual((({ to, replaced }) => ({ to, replaced }))(route(p)), { to: null, replaced: null }, `${p} stays where it is: its own page, not sent to the front page`);
 // the sheets the first paint does not wait for are asked for as print ones: each becomes the screen's as it lands, and nothing else is touched
 const sheet = { tagName: 'LINK', rel: 'stylesheet', media: 'print' }, other = { tagName: 'LINK', rel: 'modulepreload', media: 'print' };
 heard.load({ target: sheet }); heard.load({ target: other }); heard.load({ target: null });

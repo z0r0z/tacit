@@ -7509,7 +7509,7 @@ function brPlanSet(pub, id, plan) {
 const brPlanOf = (rec) => (rec && S.key ? brPlans(S.key.pubHex)[rec.id] || null : null);
 const FAST_TOLD = 'tacit-fast-want-told-v1';
 const fastWants = lazy(async () => {
-  const [{ makeWants }, lists] = await Promise.all([import('/fast/want.js?cb=41285a3e'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]);
+  const [{ makeWants }, lists] = await Promise.all([import('/fast/want.js?cb=2b6bef5c'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]);
   return makeWants({ boards: lists.boards || [], providers: lists.providers || [] });
 });
 let fastAt = 0;
@@ -7534,7 +7534,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=36f466aa'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=a24fe3df'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '' }); TF.open.clear(); }
@@ -11719,7 +11719,12 @@ function hxWays(sf) {
 const hxSources = () => Object.keys(HX_SH).filter((k) => hxWays(k).length);
 const HX_BR = { btc: 'eth', tb: 'back', tac: 'btc', eth: 'btc', ether: 'btc', cbtc: 'btc', kb: 'back', cusd: 'btc', ub: 'back', wusdt: 'btc', cusdt: 'btc', ut: 'back' };
 const HX_BR_REV = { btc: 'tac', tac: 'btc', tb: 'eth', eth: 'tb', ether: 'tb', cbtc: 'kb', kb: 'cbtc', cusd: 'ub', ub: 'cusd', wusdt: 'ut', cusdt: 'ut', ut: 'cusdt' };
-const hxBrSources = () => Object.keys(HX_BR).filter((k) => hxWays(k).includes(HX_BR[k]) && (!SPXP || spxKey(k)));
+// $TAC's own Bridge tab bridges TAC, both ways, and nothing else: the other tokens are the Bridge section's, and what that one was last left on is kept for it (HX.brAll)
+const HX_BR_TAC = ['btc', 'tac'], hxBrTacOnly = () => HX.tab === 'bridge' && document.documentElement.dataset.sec === 'tac/bridge';
+const hxBrSources = () => Object.keys(HX_BR).filter((k) => hxWays(k).includes(HX_BR[k]) && (!SPXP || spxKey(k)) && (!hxBrTacOnly() || HX_BR_TAC.includes(k)));
+// What leaves Bitcoin goes in the pieces it is held in: where an amount would be typed stands what is picked from the list below, or what to pick
+const hxPicked = (q) => { const r = q.pick && q.rows?.find((x) => x.k === q.pick); return !r ? '' : r.k === 'all' ? r.show : r.name.replace(/ \S+$/, ''); };
+const hxWhole = (listed = false) => (listed ? 'Pick one below' : `Your ${HX_SH[HX.sf]?.u ?? 'TAC'} on Bitcoin`);
 const HX_VIA_WALLET = ['ether', 'wtac', 'wusdc', 'wusdt'];
 const hxBrTo = (sf) => (HX_BR[sf] === 'btc' ? 'bitcoin' : 'private');
 const hxBrGo = (sf = HX.sf) => `Bridge ${HX_SH[sf]?.u ?? ''} ${HX_BR[sf] === 'btc' ? 'to' : 'from'} Bitcoin`;
@@ -11779,7 +11784,12 @@ function hxNorm() {
   const t = HX.tab;
   if (t === 'bridge' || (t === 'swap' && HXM.key)) {
     if (t === 'swap') { [HX.sf, HX.sd] = HXM.key.split('>'); HX.amt = HXM.amt; }
-    else { const ss = hxBrSources(); if (!ss.includes(HX.br)) HX.br = ss[0]; HX.sf = HX.br; HX.sd = HX_BR[HX.br]; }
+    else {
+      const ss = hxBrSources();
+      if (!ss.includes(HX.br)) { if (hxBrTacOnly()) HX.brAll ??= HX.br; HX.br = ss[0]; }
+      else if (HX.brAll && !hxBrTacOnly()) { HX.br = HX.brAll; HX.brAll = null; }
+      HX.sf = HX.br; HX.sd = HX_BR[HX.br];
+    }
     if (!hxWays(HX.sf).length) HX.sf = 'ether';
     const ways = hxWays(HX.sf);
     if (!ways.includes(HX.sd)) HX.sd = ways[0];
@@ -13277,7 +13287,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     if (bare && tab === 'shield' && !inCard && !SPXP) { HX.v1 = false; try { sessionStorage.setItem(SF_V1, '0'); } catch { } }      // the page's own buttons open Deposit, wherever the card was left
     if (pool) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(a); if (amt) HX.sfAmt = String(amt); }
     else if (bare) hxSetTab(tab);
-    else if (cross) { HX.tab = 'bridge'; HX.more = 'bridge'; HX.br = a; HX.placePick = true; HX.placeAuto = null; }
+    else if (cross) { HX.tab = 'bridge'; HX.more = 'bridge'; HX.br = a; HX.brAll = null; HX.placePick = true; HX.placeAuto = null; }
     else if (tab === 'shield' && SF_FROM[a] && (!b || b === 'defi') && (r !== 'v1' || !v1DepositsOpen()) && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(SF_FROM[a]); if (amt) HX.sfAmt = String(amt); }
     else if (tab === 'shield') { HX.v1 = true; HX.tab = 'swap'; SWC.ask = a === 'ether' && /^0x[0-9a-fA-F]{40}$/.test(b || '') ? new URLSearchParams({ from: 'ETH', to: b.toLowerCase(), private: 'to', ...(amt ? { amt } : {}) }) : xtLinked(a) ? xtShieldAsk(a, amt, b === 'wallet') : hxMoveAsk(a, b, amt); HX.flow = hxFlowOf(SWC.ask);
       if (!v1DepositsOpen() && !SPXP && SWC.ask.get('private') === 'to') { SWC.ask.delete('private'); SWC.ask.delete('from-at'); HX.v1 = false; HX.flow = null; } }
@@ -13500,7 +13510,7 @@ function hxBorrowPts() {
   return rows.length ? rows : null;
 }
 function hxPts(pk, eth, outTac = 0) {
-  if (!pk || !(eth > 0)) return null;
+  if (!pk || !(eth > 0) || utcDay(now()) >= PGM.startDay + PGM.days) return null;      // (the program's days are over: none are promised)
   readOutlook();
   const act = pk === 'wrap' ? 'wrap' : pk === 'dev' ? 'evmpooldeposit' : 'zswapeth', rate = pk === 'wrap' ? PGM.rates.wrap ?? ethBase() * PGM.wrapBoost : pk === 'dev' ? PGM.rates.evmpooldeposit ?? ethBase() : PGM.rates.zswapeth ?? ethBase();
   const today = utcDay(now()), sc = scheduled(PGM.weights, today), wtOf = (a) => (sc && !sc.from ? sc.e.weights[a] ?? 1 : 1), wt = wtOf(act);
@@ -13544,7 +13554,7 @@ function hxHave() {
     : b?.err ? 'Your TAC on Bitcoin could not be read. The Bridge tab reads it again.' : BR.loading ? 'Reading your TAC on Bitcoin…' : '';
   const lines = [
     recs.length ? `${many(recs.length, 'bridge')} on ${recs.length === 1 ? 'its' : 'their'} way${due ? `: ${due === recs.length ? (due === 1 ? 'it needs' : 'they need') : `${due} need`} you` : ''}.` : '',
-    open.length ? `${many(open.length, 'note')} to pick from (${fmt(sum(open), 8, 4)} TAC). Each bridges whole, and is checked first.` : '',
+    open.length > 1 ? `${many(open.length, 'note')} to pick from (${fmt(sum(open), 8, 4)} TAC). Each bridges whole, and is checked first.` : '',
     open.some(brNeedsSend) ? `${open.filter(brNeedsSend).length === open.length ? (open.length === 1 ? 'It goes' : 'They go') : `${many(open.filter(brNeedsSend).length, 'note')} go${open.filter(brNeedsSend).length === 1 ? 'es' : ''}`} to your own address once first: the Bridge tab does it, then says when it can be bridged.` : '',
     looking,
     waiting > 0 ? brLineWaiting(notes) : brPreps(pub).length ? `${many(brPreps(pub).length, 'note')} getting ready to bridge.` : '',
@@ -14251,10 +14261,13 @@ function paintHxQ() {
   hxNorm();
   hxAskQr();
   if (out) {
-    if (!q.busy) out.textContent = HX.tab === 'bridge' && hxMoveFixed() && !q.fast ? '—' : q.out ?? '0';
+    if (!q.busy) out.textContent = HX.tab === 'bridge' && hxMoveFixed() && !/^\d/.test(q.out || '') ? '—' : q.out ?? '0';
     out.classList.toggle('busy', !!q.busy);
     out.classList.toggle('ph', !q.busy && (q.out == null || out.textContent === '—'));
-    if (!q.busy && HX.tab === 'bridge' && hxMoveFixed()) { const say = $('#hx .f .say'); if (say) say.textContent = q.rows?.length ? 'whole notes, picked below' : 'whole notes'; }
+    if (!q.busy && HX.tab === 'bridge' && hxMoveFixed()) {
+      const say = $('#hx .f [data-say]'), n = hxPicked(q);
+      if (say) { say.className = n ? `big num${n.length > 8 ? ' long' : ''}${n.length > 11 ? ' longer' : ''}` : 'say'; say.textContent = n || hxWhole(!!q.rows?.length); }
+    }
     if (out.classList.contains('big')) { const n = out.textContent.length; out.classList.toggle('long', n > 8); out.classList.toggle('longer', n > 11); }
   }
   const steps = $('.hx-brs');
@@ -16007,7 +16020,7 @@ function hxPromoLeave() {
 function hxRemember() {
   if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
-  try { const now = JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sfp: HX.sfp, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick }); if (now !== HX.kept) localStorage.setItem(HX_MEM, HX.kept = now); } catch { }      // (what is there already is not written again)
+  try { const now = JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sfp: HX.sfp, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: HX.brAll || was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick }); if (now !== HX.kept) localStorage.setItem(HX_MEM, HX.kept = now); } catch { }      // (what is there already is not written again)
   hxUrl();
 }
 const HX_QK = ['from', 'to', 'amt', 'private', 'from-at', 'to-at', 'pool'];
@@ -16133,7 +16146,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8a79b11f').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=982bfae9').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -16705,7 +16718,7 @@ function paintHx() {
     const pub = w.u === 'tETH' ? ['ETH', 'eth'] : [w.u, w.ic];
     const toCoin = viaK === 'withdraw' ? coin('hx-to', 'To', [['Bitcoin', [['btc', w.u, w.ic, 6, `${w.u}, on Bitcoin`]], 'bitcoin'], ['Wallet', [['wallet', pub[0], pub[1], 6, `${pub[0]}, to your wallet`]], 'wallet']], 'btc') : html`<span class="coin one">${hxIco(w.ic)}${w.u}</span>`;
     const step = (t, i) => { const c = /^(.+?) ((?:on|for|to) (Bitcoin|Ethereum))$/.exec(t); return html`<li style="--i:${i}"><span class="dot" aria-hidden="true"></span>${c ? html`${c[1]} <span class="sr">${c[2]}</span><svg class="tk" aria-hidden="true"><use href="#c-${c[3] === 'Bitcoin' ? 'btc' : 'eth'}"/></svg>` : t}</li>`; };
-    body = html`${field('From', heldAt(place), fixed ? html`<span class="say">whole notes, picked below</span>` : amt(`${HX_SH[HX.sf].u} to bridge`), coin('hx-from', 'Bridge from', groups, HX.sf), fixed ? 'bal' : true, place === 'private')}
+    body = html`${field('From', heldAt(place), fixed ? html`<span class="say" data-say>${hxWhole()}</span>` : amt(`${HX_SH[HX.sf].u} to bridge`), coin('hx-from', 'Bridge from', groups, HX.sf), fixed ? 'bal' : true, place === 'private')}
       ${mid('Bridge it the other way')}
       ${field('To', heldAt(to), out(), toCoin, false, to === 'private')}
       <ol class="hx-brs${to === 'bitcoin' ? ' out' : ''}" aria-label="Steps">${hxBrSteps(HX.sf).map(step)}</ol>
@@ -17185,7 +17198,7 @@ function hxBrLine() {
   const { under = 0, needs = 0 } = window.tacitBridges?.() || {};
   const fast = HX.br === 'btc';
   const mk = xtOf(String(HX.sf || '').replace(/^xb/, 'xp'));
-  mount(el, html`<a href="/bridge/">${under && !shown ? `${under} under way${needs ? `, ${needs} need${needs === 1 ? 's' : ''} you` : ''}: follow ${under === 1 ? 'it' : 'them'}` : 'How the bridge works'} →</a>${fast ? html`<a href="/tac/#notes">Manage notes: merge, split →</a><a href="/fast/">Fast bridge, in minutes →</a><a href="/fast/#provide" id="hx-lp-br">Earn the fee: provide liquidity →</a>` : ''}${mk?.registered === true && mk.bridge ? html`<a href="#" data-btcmarket="${mk.addr}">Buy or sell ${mk.sym} for sats →</a>` : ''}`);
+  mount(el, html`<a href="/bridge/">${under && !shown ? `${under} under way${needs ? `, ${needs} need${needs === 1 ? 's' : ''} you` : ''}: follow ${under === 1 ? 'it' : 'them'}` : 'How the bridge works'} →</a>${fast ? html`<a href="/tac/#notes">Manage notes: merge, split →</a><a href="/fast/">Fast bridge, in minutes →</a>${hxBrTacOnly() ? '' : html`<a href="/fast/#provide" id="hx-lp-br">Earn the fee: provide liquidity →</a>`}` : HX.br === HX_BR_REV.btc ? html`<a href="/fast/#send">Fast bridge, in minutes →</a>` : ''}${hxBrTacOnly() ? html`<a href="/#/chains/bridge">Bridge another token →</a>` : ''}${mk?.registered === true && mk.bridge ? html`<a href="#" data-btcmarket="${mk.addr}">Buy or sell ${mk.sym} for sats →</a>` : ''}`);
   hxFastPaint();
 }
 const hxHeldBr = () => (HX.tab === 'bridge' && S.key && P.scan ? (HX.mode === 'xo' ? spendable(XA[HX.xa]?.k) ?? null : HX.mode === 'btc' && HX.dir === 'out' && HX.from === 'eth' ? spendable('eth') : null) : null);
