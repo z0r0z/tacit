@@ -656,7 +656,7 @@ async function tacPayChainRun(run, st, way) {
   const capped = cap != null && size.units === cap && (lo - (sweepFee + sweepFee / 10n)) / E10 > cap;
   run.go({ label: `Move ${fmt(size.amount, 18, 2)} TAC from the Pay pool to the Tacit chain`, one: false, status: () => st });
   say(st, `Moving ${fmt(size.units * E10, 18, 4)} TAC from the Pay pool to the Tacit chain…`);
-  if (!await tokOutNow({ run, t: p, op: 'withdraw', amt: plain(size.amount, 18), raw: to, st, clear: () => {}, after: () => {} })) return false;
+  if (!await tokOutNow({ run, t: p, op: 'withdraw', amt: plain(size.amount, 18), raw: to, st, clear: () => {}, after: () => {}, shown: quote ? fee : undefined })) return false;
   run.check();
   const need = size.units * E10 + sweepFee;
   let held = null;
@@ -1689,12 +1689,15 @@ function tpgShieldEst(units) {
   return { arrives: sh > feeSh ? w.worthOf(sh - feeSh, r) : 0n, cap: cs.leader.shieldCap };
 }
 async function tcardName(raw, fresh = false) {
-  const r = await resolveToM(raw, null, fresh).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
+  const unread = { raw, bad: `${raw} could not be looked up just now. Try again in a moment.` };
+  let r = null;
+  try { r = await resolveToM(raw, null, fresh); } catch (e) { if (e?.code !== 'no-record') return e?.code === 'bad-record' ? { raw, bad: errText(e) } : unread; }
+  const lanes = r?.address ? tacitLanes(r.address) : null;
   if (lanes && tacitIsMine(lanes)) return { raw, to: r.address, bad: `${raw} points to your own Tacit address.` };
   const on = lanes ? await chainRecipient(lanes).then(() => true, (e) => (e?.unread ? null : false)) : false;
   if (on) return { raw, to: r.address, eth: false };
   // (an address that could not be read is not one that has none: the public address is not taken in its place)
-  if (on === null) return { raw, bad: `${raw} could not be looked up just now. Try again in a moment.` };
+  if (on === null) return unread;
   const a = await nameAddrM(raw, null, fresh).catch(() => null);
   if (!a?.address) return { raw, bad: `${raw} has no Tacit address on the Tacit chain and no Ethereum address.` };
   try { chainNotTo(a.address); } catch (e) { return { raw, bad: `${raw} points to a contract: ${errText(e)}` }; }

@@ -512,7 +512,16 @@ function once(slot, key, read, force = false) {
 const within = (ms) => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined);
 const debounce = (f, ms = 250) => { let h; const d = (...a) => { clearTimeout(h); h = setTimeout(() => f(...a), ms); }; d.cancel = () => clearTimeout(h); return d; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const onEdit = (inputs, go, check) => { const d = debounce(check); for (const i of inputs) i.oninput = (e) => { go.disabled = true; d(e); }; return d; };
+// A form's edit takes its button out of play until the check of that edit has run: an answer for what stood in the field before can come in between and switch the button on again, so a
+// press on it does nothing meanwhile. FORM_GO: the button Enter presses for a field.
+const EDITED = new WeakSet(), FORM_GO = new WeakMap();
+const onEdit = (inputs, go, check) => {
+  const d = debounce((e) => { EDITED.delete(go); return check(e); }), stop = d.cancel;
+  d.cancel = () => { EDITED.delete(go); stop(); };
+  for (const i of inputs) { FORM_GO.set(i, go); i.oninput = (e) => { go.disabled = true; EDITED.add(go); d(e); }; }
+  return d;
+};
+document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b && EDITED.has(b)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 for (const ev of ['input', 'change']) document.addEventListener(ev, ({ target: i }) => {
   if (!i.matches?.('input[inputmode="decimal"]')) return;
   const t = i.value.trim(), open = ev === 'input' && (t === '.' || /^[1-9]\d{0,2}(?:,\d{3})*,\d{0,3}$/.test(t));
@@ -1903,7 +1912,7 @@ function tacNotesOpen(...a) { if (TAC_CODE) return TAC_CODE.tacNotesOpen(...a); 
 const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], a[href^="/chain/"]')) tacReady().catch(() => {}); };
 for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm, { passive: true });
 // front-sheets:begin
-const sheetsCtx = () => ({ shareKey, $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
+const sheetsCtx = () => ({ shareKey, $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, btcSentSay, btcSendErr, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
 const sheetsReady = lazy(() => import('/front/sheets.js?cb=ef4fdbf0').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
@@ -2163,7 +2172,7 @@ async function stealthCtx() {
   const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=ba645361'), chainMods()]);
   const cfg = cf.tacitChain();
   return [m, {
-    walletPriv, pubHex: S.key.pubHex,
+    walletPriv, pubHex: S.key.pubHex, checkTo: recipientOf,
     rpc: (k, p) => rpc(k, p), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
     chainId: 1,   // an ETH sweep is signed for Ethereum, whatever a node says its chain is
     chainClient,
@@ -2343,6 +2352,7 @@ async function chainStart() {
     for (const e of await chainKeptRead(c)) if (!e.forced && !e.refused && !e.stale) c.resubmit(e).then(() => { chainKeptRead(c); chainScan(true); }, () => chainKeptRead(c));
   } catch (e) { if (S.key === key) CH.err = e; }
 }
+const chainWantAt = () => [HX.tab, HX.rcpt, HX.amt].join('|');
 function chainWantLater(spec, amt, to = '') {
   if (!chainOn() || S.key || !String(spec).split(':').some((x) => x === 'chain' || x === 'ctac')) return false;
   HX.chainWant = { spec, amt, to };
@@ -2351,7 +2361,7 @@ function chainWantLater(spec, amt, to = '') {
 function chainWantGo() {
   const w = HX.chainWant;
   HX.chainWant = null;
-  if (!w || !S.key || !chainOn()) return;
+  if (!w || !S.key || !chainOn() || (w.at != null && w.at !== chainWantAt())) return;      // (the card was filled in since the link opened it: what was typed there stands)
   if (w.spec === 'send:ctac') { HX.rcpt = w.to || HX.rcpt; HX.ask = false; }
   hxPreset(w.spec, w.amt || '');
 }
@@ -2359,7 +2369,7 @@ const chainLaneIn = (raw) => { try { return decodeTacitAddress(String(raw).toLow
 const hxRcptLane = () => chainLaneIn(HX.rcpt || '') || (HX.rcRes?.raw === HX.rcpt && /\.(eth|wei|gwei)$/i.test(HX.rcpt || '') ? chainLaneIn(HX.rcRes.r?.address || '') : null);
 const tacitLanes = (raw) => { try { return decodeTacitAddress(String(raw).trim().toLowerCase()).lanes; } catch { return null; } };
 const tacitIsMine = (lanes) => !!S.key && !!lanes && bytesToHex(lanes.btc.spendPub) === String(S.key.pubHex || '').replace(/^0x/, '').toLowerCase();
-const chainRecipient = (lanes) => chainClient().then((c) => c.recipientOf(lanes));
+const chainRecipient = (lanes) => chainClient().then((c) => c.recipientOf(lanes), (cause) => { throw Object.assign(new Error('The Tacit chain did not answer about that address. Try again in a moment.'), { unread: true, cause }); });
 const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
@@ -2949,7 +2959,12 @@ async function ensureChain(id) {
 }
 async function sendTx({ to, data, value = 0n, chainId = 1, via = payer(), label, nest = null, finishes = null, sweep = false, protect = false, from = null }) {
   assertNotPausedDeposit({ to, data });
-  if (via === 'tacit') return actTx(await sendFromTacit({ to, data, value: BigInt(value), chainId, sweep, protect }), { label, chainId, nest, finishes });
+  if (via === 'tacit') {
+    return actTx(await sendFromTacit({ to, data, value: BigInt(value), chainId, sweep, protect }).catch((e) => {
+      if (e?.lost) { actTx(e.hash, { label, chainId, nest, finishes }); guessFor(e.hash, chainId, Promise.resolve(e.sent.nonce), e.sent); }
+      throw e;
+    }), { label, chainId, nest, finishes });
+  }
   if (!S.provider || !S.wallet) await connect();
   await ensureChain(chainId);
   if (from && String(from).toLowerCase() !== S.wallet) throw new Error('The wallet’s account changed. Nothing was sent; review it again.');
@@ -2993,9 +3008,43 @@ async function protectGone(hash) {
   const head = Number(BigInt(await rpc('eth_blockNumber', [])));
   return head > m.block + PROTECT_BLOCKS + 2 && !(await rpc('eth_getTransactionReceipt', [hash]).catch(() => true));
 }
+// A signed transaction goes in at most once, since its nonce is spent with it. So one whose answer never came is sent again as the same bytes, and while nobody says what became of it, it is
+// kept here for a day: the same thing asked for again is that transaction, never a second one.
+const lostKey = (nk) => `tacit-lost-tx-v1:${nk}`, lostMem = new Map();      // (the map: a browser that stores nothing)
+const lostAll = (nk) => { let l; try { l = JSON.parse(localStorage.getItem(lostKey(nk))); } catch { } return (l || lostMem.get(nk) || []).filter((x) => Date.now() - x.at < 86400e3); };
+const lostPut = (nk, what, x = null) => {
+  const l = lostAll(nk).filter((y) => y.what !== what).concat(x ? [{ ...x, what }] : []).slice(-8);
+  lostMem.set(nk, l); try { if (l.length) localStorage.setItem(lostKey(nk), JSON.stringify(l)); else localStorage.removeItem(lostKey(nk)); } catch { }
+};
+const lostErr = (hash, chainId, sent) => Object.assign(new Error('No node answered, so this may or may not have gone out. Look it up in Activity before you send anything again.'),
+  { said: true, pending: true, maybeSent: true, lost: true, hash, sent, base: chainId === 1 ? SCAN : DEVICE_CHAINS.find((c) => c.chainId === chainId)?.explorer || SCAN });
+// A node's own word about the transaction itself, and not about its own limits.
+const nodeRefused = (e) => { const c = e?.rpc ? e : e?.cause; return !!c?.rpc && !/rate.?limit|usage limit|too many|\b429\b|capacity|quota|throttl|slow down|compute units|method|unauthorized|forbidden|not (?:allowed|available|supported)/i.test(c.message || ''); };
+// → true once a node has it, false while nobody answers for it; throws what a node refused it with.
+async function putRaw(call, raw, hash, waits = [0, 1500, 4000]) {
+  for (const [i, wait] of waits.entries()) {
+    if (wait) await sleep(wait);
+    try { await call('eth_sendRawTransaction', [raw]); return true; } catch (e) {
+      if (/already known|known transaction/i.test(e?.message || '')) return true;
+      const there = await call('eth_getTransactionByHash', [hash]).then(Boolean, () => null);           // null: not read
+      if (there) return true;
+      if (nodeRefused(e) && !(/nonce too low/i.test(e.message || '') && (i || there === null))) throw e;  // a used nonce can be this very transaction, already in
+    }
+  }
+  return false;
+}
 async function sendFromTacitNow({ to, data, value, chainId, sweep = false, protect = false }, a) {
-  const call = await chainRpc(chainId);
+  const call = await chainRpc(chainId), nk = `${chainId}:${a.address}`;
   const where = chainId === 1 ? '' : ` on ${chainFull(chainId)}`;
+  const what = [to, strip(data), sweep ? 'all' : value].join('|').toLowerCase(), kept = lostAll(nk).find((x) => x.what === what);
+  let reuse = null;
+  if (kept && !okStatus(actGet(`tx:${chainId}:${kept.hash}`)?.status)) {
+    // refused now: signed again below, with the same nonce unless that one is used up, so the two can never both go in
+    const put = await putRaw(call, kept.raw, kept.hash).catch((e) => { if (!/nonce too low/i.test(e?.message || '')) reuse = BigInt(kept.nonce); return null; });
+    if (put === false) throw lostErr(kept.hash, chainId, { from: a.address, to, value, data, nonce: kept.nonce });
+    if (put) { lostPut(nk, what); toast('This is the transaction from your last press. It goes out once.'); return kept.hash; }
+  }
+  if (kept) lostPut(nk, what);
   const hex = (n) => '0x' + BigInt(n).toString(16);
   const tx = { from: a.address, to, data: '0x' + strip(data), value: hex(value) };
   const [bal, nonce, block, tip] = await Promise.all([
@@ -3006,10 +3055,14 @@ async function sendFromTacitNow({ to, data, value, chainId, sweep = false, prote
   if (bal < value) throw short_(value);
   const gasLimit = (BigInt(await call('eth_estimateGas', [tx])) * 6n) / 5n;
   const prio = !tip ? 10n ** 8n : tip < 15n * 10n ** 8n ? tip : 15n * 10n ** 8n, maxFee = BigInt(block.baseFeePerGas) * 2n + prio;
-  if (sweep) { value = bal - gasLimit * maxFee - (chainId === 8453 ? gasLimit * maxFee / 5n + 10n ** 13n : 0n); if (value <= 0n) throw short_(gasLimit * maxFee); }
+  if (sweep) {                                                      // all there is, and never more than the amount that was shown
+    const room = bal - gasLimit * maxFee - (chainId === 8453 ? gasLimit * maxFee / 5n + 10n ** 13n : 0n);
+    if (room <= 0n) throw short_(gasLimit * maxFee);
+    if (value > room) value = room;
+  }
   if (bal < value + gasLimit * maxFee) throw short_(value + gasLimit * maxFee);
-  const nk = `${chainId}:${a.address}`, last = NONCES.get(nk);
-  let n = last && Date.now() - last.at < 60e3 && last.next > nonce ? last.next : nonce;
+  const last = NONCES.get(nk);
+  let n = reuse ?? (last && Date.now() - last.at < 60e3 && last.next > nonce ? last.next : nonce);
   const pm = chainId === 1 ? protectGet(chainId, a.address) : null;
   if (pm && BigInt(pm.nonce) >= nonce) {
     if (await call('eth_getTransactionReceipt', [pm.hash]).catch(() => null)) { if (BigInt(pm.nonce) + 1n > n) n = BigInt(pm.nonce) + 1n; }
@@ -3018,11 +3071,11 @@ async function sendFromTacitNow({ to, data, value, chainId, sweep = false, prote
   if (pm) protectSet(chainId, a.address, null);
   const { raw } = evmTx.signEip1559({ chainId: BigInt(chainId), nonce: n, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to, value, data: tx.data }, a.priv);
   const h0 = '0x' + bytesToHex(keccak_256(hexToBytes(strip(raw))));
-  let h, viaProtect = false;
-  try { h = protect && chainId === 1 ? await protectSend(raw).then((x) => { viaProtect = true; return x; }, () => call('eth_sendRawTransaction', [raw])) : await call('eth_sendRawTransaction', [raw]); }
-  catch (e) {
-    if (!/already known|known transaction/i.test(e?.message || '') && !(await call('eth_getTransactionByHash', [h0]).catch(() => null))) throw e;
-    h = h0;
+  let h = h0, viaProtect = false;
+  if (protect && chainId === 1) await protectSend(raw).then((x) => { viaProtect = true; h = x; }, () => {});
+  if (!viaProtect && !(await putRaw(call, raw, h0))) {
+    lostPut(nk, what, { raw, hash: h0, nonce: String(n), at: Date.now() });
+    throw lostErr(h0, chainId, { from: a.address, to, value, data, nonce: String(n) });
   }
   if (viaProtect) protectSet(chainId, a.address, { nonce: String(n), hash: h, block: Number(BigInt(block.number)) });
   else NONCES.set(nk, { next: n + 1n, at: Date.now() });
@@ -3062,7 +3115,7 @@ async function waitTx(hash, { timeoutMs = 10 * 60e3, chainId = 1, gone = null } 
 }
 const pendingSent = (status, e, hash = e?.hash, base = e?.base || SCAN) => {
   if (!hash || !e?.pending) return false;
-  say(status, html`<span class="err">Sent, not confirmed yet.</span> ${txLink(hash, base)} Check it there before sending anything again.`);
+  say(status, e.lost ? html`<span class="err">${errText(e)}</span> ${txLink(hash, base)}` : html`<span class="err">Sent, not confirmed yet.</span> ${txLink(hash, base)} Check it there before sending anything again.`);
   return true;
 };
 const txFail = (run, status, e) => { if (pendingSent(status, e)) run.release(true); else sayErr(status, e); };
@@ -3162,7 +3215,7 @@ $('#acct').addEventListener('keydown', (e) => {
 $('#acct').addEventListener('focusout', (e) => { if (ACM.open && e.relatedTarget && !$('#acct').contains(e.relatedTarget)) acctMenu(false); });
 for (const ev of ['hashchange', 'popstate']) addEventListener(ev, () => { if (ACM.open) acctMenu(false); });
 $('#hold-tot').onclick = () => openPortfolio();
-const WAL = { mode: 'add', asset: 'eth', chain: 1, all: false };
+const WAL = { mode: 'add', asset: 'eth', chain: 1, all: null };          // all: the amount Max filled in, as its text; only that exact text sends everything
 const L2BAL = { who: null, at: 0, p: null };
 const WB_MARK = { TAC: 'tk-tac', tETH: 'tk-teth', cBTC: 'tk-cbtc', cUSD: 'tk-cusd', cUSDT: 'tk-usdt' };
 const wbMark = (x) => (x?.runtime ? x.icon : x && Object.hasOwn(WB_MARK, x.ticker) ? WB_MARK[x.ticker] : null);
@@ -3598,10 +3651,21 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   const i = e.target;
   if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey || i?.tagName !== 'INPUT' || /^(checkbox|radio|button|submit|file)$/.test(i.type)) return;
-  const scope = i.closest('dialog.sheet') || document;
-  const live = [...scope.querySelectorAll('button[id$="-go"]')].filter((b) => !b.disabled && b.getAttribute('aria-busy') !== 'true' && b.offsetParent !== null);
-  if (live.length === 1) { e.preventDefault(); live[0].click(); }
+  const go = goOf(i);
+  if (go?.isConnected && !go.disabled && go.getAttribute('aria-busy') !== 'true' && go.offsetParent !== null) { e.preventDefault(); go.click(); }
 });
+// The button Enter presses in a field: the one its form gave it, else the main one of the nearest block around it that has buttons. Never another form's, which could still be filled in.
+function goOf(i) {
+  if (i.form || i.dataset.noEnter != null) return null;
+  if (FORM_GO.has(i)) return FORM_GO.get(i);
+  const top = i.closest('dialog.sheet') || document.body;
+  for (let el = i.parentElement; el; el = el === top ? null : el.parentElement) {
+    if (!el.querySelector('button.btn')) continue;
+    const own = el.querySelectorAll('button[id$="-go"]');
+    return own.length === 1 ? own[0] : null;
+  }
+  return null;
+}
 document.addEventListener('click', (e) => { if (e.target.closest?.('[data-fund]')) { WAL.mode = 'add'; openSheet('wallet'); } });
 document.addEventListener('click', (e) => { if (e.target.closest?.('[data-hxconnect]')) connect({ key: false }).then(() => { HX.q = null; hxBalPaint(); hxQuote(); }, (x) => toast(x?.message || 'The wallet did not connect.')); });
 function wcNoApp(cancel) {
@@ -7115,6 +7179,7 @@ async function btcRoute(raw, token) {
   const a = t.decodeP2wpkhAddress(lo) || t.decodeP2trAddress(lo);
   if (a) { if (a.hrp !== 'bc') throw new Error('That address is for a test network.'); return { kind: 'addr', to: lo, name, shown, address }; }
   if (/^tcs1/.test(lo)) throw new Error('A shielded address takes Tacit assets. Send BTC to a tacit1…, sp1… or bc1… address.');
+  if (/^(?:[13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1q[02-9ac-hj-np-z]{58})$/i.test(s)) throw new Error('This kind of Bitcoin address cannot be paid here yet. Ask for a bc1q… address of 42 characters, a bc1p… one, or a sp1… address.');
   throw new Error('Enter a tacit1…, sp1… or bc1… address, or a name.');
 }
 const btcRouteM = memoRoute(btcRoute);
@@ -7123,24 +7188,30 @@ async function btcSendNow({ r, raw, v, token, dec, unit, pub, field, status, max
   await pinned(r, () => btcRouteM(raw, token, true), field);
   say(status, 'Checking which of your outputs are cBTC locks…');
   await (await getUx()).syncCbtcLockReservations(walletPriv());
-  const txid = await withKey(async (t) => {
-    if (!token) { say(status, 'Sending…'); return (await t.buildAndBroadcastSatsSend({ recipientAddr: r.to, amountSats: Number(v), maxFee })).txid; }
+  const label = `Send ${fmt(v, dec, 8)} ${unit}${token ? ' on Bitcoin' : ''}`;
+  const { txid, resent } = await withKey(async (t) => {
+    if (!token) { say(status, 'Sending…'); return t.buildAndBroadcastSatsSend({ recipientAddr: r.to, amountSats: Number(v), maxFee }); }
     const stage = { 'commit-start': 'Sending the fee transaction…', 'reveal-start': 'Sending the transfer…' };
     say(status, 'Building the transfer…');
     const onProgress = (x) => { if (stage[x]) say(status, stage[x]); };
     const viaTaproot = token.taproot > 0n && v > token.balance - token.taproot;
     if (viaTaproot && r.kind === 'stealth') throw new Error(`${unit} that just arrived from Ethereum goes to a tacit1 address or a name. To pay a shielded address with it, move it to your Bitcoin address first, in the Bitcoin wallet’s Notes.`);
-    const id = (viaTaproot ? await t.sendBridged({ assetIdHex: token.id, amount: v, recipientPubHex: r.pubHex, onProgress })
-      : await t.buildAndBroadcastCXfer({ assetIdHex: token.id, amount: v, ...(r.kind === 'stealth' ? { stealthAddress: r.stealthAddress } : { recipientPubHex: r.pubHex }), onProgress })).revealTxid;
+    const x = viaTaproot ? await t.sendBridged({ assetIdHex: token.id, amount: v, recipientPubHex: r.pubHex, onProgress, once: true })
+      : await t.buildAndBroadcastCXfer({ assetIdHex: token.id, amount: v, ...(r.kind === 'stealth' ? { stealthAddress: r.stealthAddress } : { recipientPubHex: r.pubHex }), onProgress, once: true });
     try { t.invalidateHoldingsCache?.(); } catch {}
-    return id;
-  }, pub);
-  actBtc(txid, `Send ${fmt(v, dec, 8)} ${unit}${token ? ' on Bitcoin' : ''}`, undefined, !!token);
+    return { txid: x.revealTxid, resent: x.resent };
+  }, pub).catch((e) => { if (e?.unsure) actBtc(e.txid, label, undefined, !!token); throw e; });
+  actBtc(txid, label, undefined, !!token);
   const kind = r.kind === 'sp' ? 'sp' : r.kind === 'stealth' ? 'st' : null;
   BTC.share = kind ? { kind, url: `${location.origin}/#${kind}=${txid}`, tacit: /^tacit1/.test(r.address) } : null;
   if (BTC.share) store.set(shareKey(pub), BTC.share);                // the recipient may need it: kept over a reload
-  return txid;
+  return { txid, resent };
 }
+const btcTxLink = (txid) => html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>`;
+// The same payment asked for again after one nobody answered for is that payment, sent once (tacit.js keeps it): said as such.
+const btcSentSay = (txid, resent) => html`<span class="ok">Sent.</span>${resent ? ' This is the payment from your last press: it went out once.' : ''} ${btcTxLink(txid)}`;
+const btcSendErr = (st, e) => (e?.unsure ? say(st, html`<span class="err">${errText(e)}</span> ${btcTxLink(e.txid)}`)
+  : sayErr(st, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e));
 const toSelf = (pub, assetId, ns, amount = null) => withKey((t) => noteToSelf(t, assetId, ns, amount, BTC_TOKENS[assetId] || 'note'), pub);
 
 const air = makeTacAirdrop({ call: makeRpcCall({ rpcs: RPCS }), keccak256: keccak_256 });
@@ -9746,9 +9817,10 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
     run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: line, clear });
     run.take(kDep(built));
     run.check();
-    hash = runTx(run, await sendTx({ to: ADDR.confRouter, data, value: plan.value, label: run.to.label, protect: true }), 'Zap', 'Zapping');
+    rec = { pub, pid, poolId: p.poolId, shares: String(plan.shares), index, depositId: built.depositId, tx: null, deadline, at: Date.now(), ...(bond ? {} : { bond: false }) };
+    hash = runTx(run, await sendTx({ to: ADDR.confRouter, data, value: plan.value, label: run.to.label, protect: true }).catch((e) => { if (e?.lost) { hash = rec.tx = e.hash; zapKeep(rec); } throw e; }), 'Zap', 'Zapping');
     ZAP_LIVE++; guarded = true;
-    rec = { pub, pid, poolId: p.poolId, shares: String(plan.shares), index, depositId: built.depositId, tx: hash, deadline, at: Date.now(), ...(bond ? {} : { bond: false }) };
+    rec.tx = hash; rec.at = Date.now();
     zapKeep(rec);
     tell(html`Zap sent ${txLink(hash)}. Waiting for it to land…`);
     await waitTx(hash, { gone: () => protectGone(hash) }); landed = true;
@@ -9787,7 +9859,7 @@ async function zapShareFirst({ run, t, p, built, index, shares, maxEth, tokenB, 
   if (wordAt(sim, 0) !== shares) throw new Error('The zap would not mint exactly the share proved, so nothing was sent. Press again for a fresh quote.');
   const rec = { pub: S.key?.pubHex, pid: p.pid, poolId: p.poolId, shares: String(shares), index, depositId: built.depositId, tx: null, deadline, at: Date.now(), ...(bond ? {} : { bond: false }) };
   tell(`Proved. Sending it from ${your()}: one transaction adds your ETH and makes your share private…`);
-  const hash = runTx(run, await sendTx({ to: ADDR.confRouter, data, value: plan.value, label: run.to.label, protect: true }), 'Zap', 'Zapping');
+  const hash = runTx(run, await sendTx({ to: ADDR.confRouter, data, value: plan.value, label: run.to.label, protect: true }).catch((e) => { if (e?.lost) { rec.tx = e.hash; zapKeep(rec); } throw e; }), 'Zap', 'Zapping');
   rec.tx = hash; zapKeep(rec);
   tell(html`Sent ${txLink(hash)}. Waiting for it to land…`);
   await waitTx(hash, { gone: () => protectGone(hash) }).catch((e) => { if (e?.dropped || /reverted/.test(e?.message || '')) zapDone(rec.depositId); throw e; });
@@ -12257,7 +12329,7 @@ function hxFeeRetry(read, key) {
   clearTimeout(HXF.t);
   if (HXF.key !== key) { HXF.key = key; HXF.n = 0; }
   if (read) { HXF.n = 0; return; }
-  if (HXF.n++ < 6) HXF.t = setTimeout(() => { if (HX.mode === 'ppv1') hxQuoteSoon(true); }, 6e3);
+  if (HXF.n++ < 6) HXF.t = setTimeout(() => { if (HX.mode === 'ppv1' || HX.mode === 'ppout') hxQuoteSoon(true); }, 6e3);
 }
 function hxHandoff(m, units) {
   const dec = hxDec(), amt = units ? fmt(units, dec, dec === 6 ? 2 : 6) : null, ch = hxChain(), n = (u) => `${amt ? `${amt} ` : ''}${u}`;
@@ -12276,7 +12348,7 @@ function hxHandoff(m, units) {
   }
   if (m === 'xout') { const r = xtOf(HX.sf); return r && { out: amt, go: `Withdraw ${r.sym}`, rc: [['Arrives', `${r.sym} in your wallet`], ['Relay fee', 'out of it, shown next']] }; }
   if (m === 'tacpub') return { out: amt, go: 'Withdraw TAC', rc: [['Arrives', n('TAC in your wallet')], ['Relay fee', 'out of it, shown next']] };
-  if (m === 'ppout') return { out: amt, go: 'Withdraw ETH', rc: [['Arrives', n('ETH in your wallet')], ['Fee', 'a relay fee, or the network fee from your wallet'], ['Chain sees', 'the address and the amount']] };
+  if (m === 'ppout') return { out: amt, go: 'Withdraw ETH', rc: [['Arrives', n('ETH in your wallet')], ['Relay fee', 'shown next'], ['Chain sees', 'the address and the amount']] };
   if (m === 'ppv1') return { out: amt, go: 'Move ETH into tETH', rc: [['Arrives', n('tETH')], ['Chain sees', 'no public stop on the way'], ['Relay fee', 'shown next']] };
   if (m === 'tbback') return { out: 'All', go: hxBrGo('tb'), rc: [['Arrives', 'private tETH on Ethereum'], ['How', 'by proof of Bitcoin'], ['Notes', 'listed next']] };
   return null;
@@ -12399,8 +12471,9 @@ async function hxSendSfQuote(units) {
 }
 function hxSendBtcQuote() {
   const k = HX.send, sym = hxSendOf(k)[1], h = hxHeldOf(k), dec = h?.[1] ?? hxBtcX(k)?.tdec ?? 8, v = parseUnits(HX.amt, dec), over = !!h && !!v && v > h[0], small = k === 'btc' && !!v && v <= SATS_DUST;
-  return { warn: over || small, line: over ? (h[0] > 0n ? `You hold ${fmt(h[0], dec, 8)} ${sym} on your Bitcoin address.` : '') : small ? 'Send more than 546 sats.' : '',
-    rc: over || small || !v ? [] : [['They get', `${fmt(v, dec, 8)} ${sym}`], ['Network fee', k === 'btc' ? 'in BTC, on top' : 'in BTC, from your Bitcoin address'], ...hxSendSees()] };
+  const fee = k === 'btc' && v && !over && !small ? hxBtcFeeOf(v) : null, short = !!fee?.short;
+  return { warn: over || small || short, line: over ? (h[0] > 0n ? `You hold ${fmt(h[0], dec, 8)} ${sym} on your Bitcoin address.` : '') : small ? 'Send more than 546 sats.' : short ? 'Not enough BTC for this and its Bitcoin fee.' : '',
+    rc: over || small || short || !v ? [] : [['They get', `${fmt(v, dec, 8)} ${sym}`], ['Network fee', fee?.fee ? `≈ ${fee.fee.toLocaleString('en-US')} sats, on top` : k === 'btc' ? 'in BTC, on top' : 'in BTC, from your Bitcoin address'], ...hxSendSees()] };
 }
 async function hxSendQuote(units) {
   if (HX.send === 'ctac') return hxSendChainQuote(units);
@@ -12476,7 +12549,7 @@ function hxSendMiss(k = HX.send) {
   if (is === 'eth' && hxIsLp(k)) return { say: 'A farm share goes to a tacit1 address or a name.', to: null };
   return { say: `${is === 'eth' && hxNamed() ? `${HX.rcName.name} has an Ethereum address and no Tacit one.` : `That is ${HX_ISA[is][0]}.`} It is paid ${HX_ISA[is][1]}.`, to: hxSendAlt(is, k) };
 }
-const hxRk = () => hxToIs() + (hxSendMiss() ? '!' : '') + (hxSendMe() ? ':me' : '');
+const hxRk = () => hxToIs() + (hxSendMiss() ? '!' : '') + (hxSendMe() ? ':me' : '') + (HX.send === 'btc' ? `:${HX.rcpt}` : '');      // (a Bitcoin fee is read for its recipient)
 function hxSendTake(k) {
   HX.sendPick = true; HX.took = Date.now();
   hxKeepAmt(() => { HX.send = k; HX.q = null; });
@@ -12499,7 +12572,8 @@ async function hxSendOutQuote(units) {
       size ? [notes.some((n) => BigInt(n.value) >= units + size) ? 'Splits a note' : 'Combines notes', `${show(size)} first`] : null, ...hxSendSees()] };
 }
 function hxSendSees(k = HX.send) {
-  const r = hxRcptKind(), nobody = ['', 'part'].includes(hxToIs()), btcPlain = k === 'btc' && r === 'btc' && !/^sp1/i.test(HX.rcpt);
+  const r = hxRcptKind(), nobody = ['', 'part'].includes(hxToIs()), btcPlain = k === 'btc' && r === 'btc' && !/^sp1/i.test(HX.rcpt), p = hxPayP(k);
+  if (p && (p.chain ? DEV.self : TK.self)) return [['Chain sees', r === 'eth' ? `${your()}, the address and the amount` : `${your()}, not how much or to whom`]];
   return [['Chain sees', hxSendWallet(k) ? (r === 'eth' || nobody ? `${your()}, the address and the amount` : `a deposit from ${your()}, not whose it is`) : r === 'eth' ? 'the address and the amount, not from whom'
     : btcPlain ? 'the address and the amount' : hxBtcX(k) ? 'the address it goes to, not the amount' : k === 'btc' ? 'a payment to a fresh address only they find' : 'nothing: not how much, not to whom']];
 }
@@ -12583,6 +12657,7 @@ function hxSendRead() {
   (HX.send === 'btc' ? loadBtc() : loadHeld()).then(drawn, () => {});
 }
 let hxRcT = 0, hxRcSeq = 0;
+const HX_RCTRY = { raw: null, n: 0 };
 async function hxPoolRcpt(raw) {
   const bad = (message, code = 'bad-recipient') => Object.assign(new Error(message), { code });
   if (/^bp1/i.test(raw)) { try { poolKeysOf(raw); } catch { throw bad('That pool address is not whole'); } return { address: raw, bp: raw.toLowerCase() }; }
@@ -12598,12 +12673,13 @@ async function hxPoolRcpt(raw) {
 }
 function hxRcptCheck() {
   clearTimeout(hxRcT);
-  const raw = HX.rcpt, el = $('#hx-rc'), my = ++hxRcSeq;
+  const raw = HX.rcpt, k = HX.send, el = $('#hx-rc'), my = ++hxRcSeq;
   if (!el) return;
   const full = /\.(eth|wei|gwei)$/i.test(raw) || /^(tacit1[0-9a-z]{80,}|bp1[0-9a-z]{20,})$/i.test(raw);
   el.hidden = true;
   if (HX.rcBad) { HX.rcBad = false; hxHave(); }
-  if (HX.rcName && HX.rcName.raw !== raw) HX.rcName = null;
+  if (HX.rcName && (HX.rcName.raw !== raw || HX.rcName.k !== k)) HX.rcName = null;      // (looked up for one coin, a name is not that for another: it may have no address on the Tacit chain and still take a private payment)
+  if (HX.rcRes && (HX.rcRes.raw !== raw || HX.rcRes.k !== k)) HX.rcRes = null;
   if (HX.rcBtc && HX.rcBtc.raw !== raw) HX.rcBtc = null;
   const show = (warn, view) => { if (my !== hxRcSeq || !el.isConnected) return; mount(el, view); el.classList.toggle('warn', warn); el.hidden = false; if (warn !== !!HX.rcBad) { HX.rcBad = warn; hxHave(); } };
   // an address another coin pays is said at once, and the button is the way there; what is no address yet is said quietly, once the typing stops
@@ -12628,10 +12704,11 @@ function hxRcptCheck() {
     }
     if (pool && /^tacit1/i.test(raw)) { try { if (!decodeTacitAddress(raw.toLowerCase()).lanes.pool) return show(true, html`This Tacit address is from before pool payments, so it cannot be paid here. Ask for the one their Tacit wallet shows now.`); } catch {} }
     (pool ? hxPoolRcpt(raw) : resolveToM(raw)).then((r) => {
+      if (my !== hxRcSeq) return;
       if (String(r.pubHex).replace(/^0x/, '').toLowerCase() === S.key?.pubHex) return hxSendWallet() ? show(false, html`Your own Tacit address: it goes into your private ${hxSendOf()[1]}`) : show(true, html`That is your own Tacit address.`);
       const to = r.address || (/^(tacit1|bp1)/i.test(raw) ? raw : '');
       if (!to && !r.name) return;
-      HX.rcRes = { raw, r };
+      HX.rcRes = { raw, r, k };
       if (my === hxRcSeq && hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; }
       show(false, html`${r.name ? html`${r.name} → ` : ''}<span class="mono">${viewAddr(to, 10)}</span>${to ? html` · ID <b class="num">${addressId(to)}</b>` : ''}`);
       if (!pool && HX.q && !HX.q.busy && !HX.q.warn && HX.q.eth === Number(hxUnits()) / 1e8) hxLockAhead();
@@ -12642,7 +12719,7 @@ function hxRcptCheck() {
         return nameAddrM(raw).then((a) => {
           if (my !== hxRcSeq) return;
           if (!a) return show(true, html`${errText(e)}`);
-          HX.rcName = { raw, name: a.name, address: a.address };
+          HX.rcName = { raw, name: a.name, address: a.address, k };
           if (hxSendWallet()) show(false, html`${a.name} has no Tacit address, so it is sent to <span class="mono">${viewAddr(a.address, 10)}</span>, publicly`); else outTo(HX.rcName);
           hxRcptChanged(); hxQuote();
         }, () => show(true, html`${errText(e)}`));
@@ -12659,13 +12736,23 @@ function hxRcptChain(raw, full, show) {
   }
   if (/\.(eth|wei|gwei)$/i.test(raw)) {
     hxRcT = setTimeout(async () => {
-      const my = hxRcSeq, r = await resolveToM(raw).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
+      // A lookup that failed is not a name that has none: its public address is not offered in the private one's place, and it is asked again.
+      const my = hxRcSeq, unread = (e) => {
+        if (my !== hxRcSeq) return;
+        const again = e?.code !== 'bad-record' && (HX_RCTRY.raw === raw ? ++HX_RCTRY.n : Object.assign(HX_RCTRY, { raw, n: 1 }).n) <= 6;
+        show(true, html`${e?.code === 'bad-record' ? errText(e) : `${raw} could not be looked up just now. ${again ? 'Trying again…' : 'Try again in a moment.'}`}`);
+        if (again) hxRcT = setTimeout(() => { if (my === hxRcSeq && HX.tab === 'send') hxRcptCheck(); }, 5e3);
+      };
+      let r = null, a = null;
+      try { r = await resolveToM(raw); } catch (e) { if (e?.code !== 'no-record') return unread(e); }
+      const lanes = r?.address ? tacitLanes(r.address) : null, on = lanes ? await chainRecipient(lanes).then(() => true, (e) => (e?.unread ? null : false)) : false;
       if (my !== hxRcSeq) return;
-      if (lanes && await chainRecipient(lanes).then(() => true, () => false) && (HX.rcChain = { raw, to: r.address })) return my === hxRcSeq && show(false, html`${raw} → <span class="mono">${viewAddr(r.address, 10)}</span> · on the Tacit chain`);
-      const a = await nameAddrM(raw).catch(() => null);
+      if (on === null) return unread();
+      if (on) { HX.rcChain = { raw, to: r.address }; return show(false, html`${raw} → <span class="mono">${viewAddr(r.address, 10)}</span> · on the Tacit chain`); }
+      try { a = await nameAddrM(raw); } catch (e) { return unread(e); }
       if (my !== hxRcSeq) return;
-      if (!a) return show(true, html`${raw} has no Tacit address on the Tacit chain and no Ethereum address.`);
-      HX.rcName = { raw, name: a.name, address: a.address };
+      if (!a?.address) return show(true, html`${raw} has no Tacit address on the Tacit chain and no Ethereum address.`);
+      HX.rcName = { raw, name: a.name, address: a.address, k: HX.send };
       show(false, html`${a.name} → <span class="mono">${viewAddr(a.address, 8)}</span> · leaves the Tacit chain there as public TAC`);
       hxRcptChanged(); hxQuote();
     }, 450);
@@ -12677,7 +12764,7 @@ function hxRcptChain(raw, full, show) {
   if (tacitIsMine(lanes)) return show(true, html`That is your own Tacit address.`);
   hxRcT = setTimeout(() => {
     chainRecipient(lanes).then(() => show(false, html`<span class="mono">${viewAddr(raw, 10)}</span> · ID <b class="num">${addressId(raw)}</b> · on the Tacit chain`),
-      () => show(true, html`This Tacit address has not opened the Tacit chain yet. They open their Tacit wallet once, then it can be paid.`));
+      (e) => show(true, html`${e?.unread ? errText(e) : 'This Tacit address has not opened the Tacit chain yet. They open their Tacit wallet once, then it can be paid.'}`));
   }, 450);
 }
 const HX_RECENT = 'tacit-hx-recent-to-v1';
@@ -12705,8 +12792,13 @@ function hxRcptChanged() {
   HX.rk = kind;
   hxQuoteSoon(true);
 }
+// What a press is for. It goes on past a name check or a sign-in only while the card still reads the same.
+const hxPressAt = () => [HX.tab, hxSendSentKey(), HX.chain, !!HX.stealth, !!HX.stealthPq].join('|');
+const HX_MOVED = html`<span class="err">This changed after you pressed Send, so nothing was sent. Check it and press again.</span>`;
+const hxSendMoved = () => { if (HX.tab === 'send') hxSendRun(async () => { say(HX.ss, HX_MOVED); }); };
 function hxSendGo() {
   if (HX.ask) return hxAskGo();
+  if (hxSendSentNow()) return;      // (sent and not confirmed yet: Enter is held as the button is)
   if (Date.now() - (HX.took || 0) < 600) return;      // a double press on "Switch to …" changes the coin and no more
   const miss = hxSendMiss();
   if (miss) return miss.to ? hxSendTake(miss.to) : undefined;
@@ -12725,13 +12817,14 @@ function hxSendGo() {
   if (hxSendShut()) { swcKey().catch(() => {}); return; }
   if (!hxUnits()) return hxAskAmt();
   if (!HX.rcpt) return hxAskTo();
-  if (!HX.rcPin && (hxNamed() || hxPoolNamed())) { hxSendPin().then((ok) => { if (!ok) return; HX.rcPin = true; try { hxSendGo(); } finally { HX.rcPin = false; } }); return; }
+  const at = hxPressAt();
+  if (!HX.rcPin && (hxNamed() || hxPoolNamed())) { hxSendPin().then((ok) => { if (!ok) return; if (hxPressAt() !== at) return hxSendMoved(); HX.rcPin = true; try { hxSendGo(); } finally { HX.rcPin = false; } }); return; }
   const k = HX.send, u = hxUnits(), amt = u ? plain(u, hxDec()) : HX.amt, to = hxRcptKind() === 'eth' ? hxTo() : HX.rcpt;
   HX.draft = null;
   hxRecentAdd(HX.rcpt);
   if (!S.key && hxSendWallet(k) && hxSendWay()?.k !== 'public' && !HX.keyAsked && !signing && !knownWallet() && !otherWallet()) {
     HX.keyAsked = true;
-    hxSignIn().then((ok) => { if (ok) hxSendGo(); else HX.keyAsked = false; });
+    hxSignIn().then((ok) => { if (!ok) HX.keyAsked = false; else if (hxPressAt() === at) hxSendGo(); else hxSendMoved(); });
     return;
   }
   { const dp = hxDev(k);
@@ -12810,11 +12903,12 @@ const hxSendClear = () => { HX.amt = ''; const a = $('#hx-amt'); if (a) a.value 
 const hxSendAfter = () => { HX.q = null; hxQuote(); hxBalPaint(); dashSoon(); };
 const hxSelfOff = () => { if (HX.tab !== 'send' || HX.sending || !(DEV.self || TK.self)) return; DEV.self = TK.self = false; if (HX.ss) say(HX.ss, ''); hxQuoteSoon(true); };
 async function hxSendPoolGo(k, units, raw, out) {
-  const [, unit, , dp] = hxSendOf(k), d8 = xtDec(k), shown = HX.q && !HX.q.busy && HX.q.eth === Number(units) / 1e8 ? HX.q.fee : null, seen = HX.rcRes?.raw === raw ? HX.rcRes.r : null, field = $('#hx-rcpt');
+  const [, unit, , dp] = hxSendOf(k), d8 = xtDec(k), shown = HX.q && !HX.q.busy && HX.q.eth === Number(units) / 1e8 ? HX.q.fee : null, seen = HX.rcRes?.raw === raw ? HX.rcRes.r : null, field = $('#hx-rcpt'), at = hxPressAt();
   return hxSendRun(async (run) => {
     const st = HX.ss;
     try {
       if (!P.scan) await scanPrivate().catch(() => {});
+      if (hxPressAt() !== at) return say(st, HX_MOVED);
       const q = await hxSendQuote(units);
       if (q.warn) { say(st, html`<span class="err">${q.line || overBalance()}</span>`); return; }
       if (out) {
@@ -12834,11 +12928,11 @@ async function hxSendPoolGo(k, units, raw, out) {
   });
 }
 async function hxSendBtcGo(k, raw) {
-  const tac = k === 'tacb', bx = hxBtcX(k), field = $('#hx-rcpt');
+  const tac = k === 'tacb', bx = hxBtcX(k), field = $('#hx-rcpt'), typed = HX.amt, key = hxSendSentKey();
   return hxSendRun(async () => {
     const st = HX.ss, pre = (text) => sayErr(st, new Error(text));
     try {
-      const pub = S.key.pubHex;
+      const pub = S.key.pubHex, shown = HX.btcFee?.key === key && HX.btcFee.pub === pub ? HX.btcFee.fee : null;
       await loadBtc();
       if (tac || bx) await loadBridged(false, XA[tac ? 'tac' : bx.bridge.key]).catch(() => {});
       const tokenOf = () => (tac ? hxTacSendTok() : bx ? hxXbSendTok(k) : null);
@@ -12852,7 +12946,7 @@ async function hxSendBtcGo(k, raw) {
         token = tokenOf();
         if (!token) return pre(`You hold no ${name} on Bitcoin.`);
       }
-      const dec = token ? token.decimals : 8, unit = token ? token.ticker : 'BTC', v = parseUnits(HX.amt, dec), avail = token ? token.balance : BTC.sats + BTC.silent;
+      const dec = token ? token.decimals : 8, unit = token ? token.ticker : 'BTC', v = parseUnits(typed, dec), avail = token ? token.balance : BTC.sats + BTC.silent;
       if (!v) return pre('Enter an amount.');
       if (v > avail) return pre('More than you hold.');
       if (!token && v <= SATS_DUST) return pre('Send more than 546 sats.');
@@ -12864,15 +12958,42 @@ async function hxSendBtcGo(k, raw) {
         HX.rcBtc = null; field?.dispatchEvent(new Event('input'));
         return say(st, seen ? `${r.name} points somewhere else now. Check it and press again.` : `Check where ${r.name} points, then press again.`);
       }
-      const txid = await btcSendNow({ r, raw, v, token, dec, unit, pub, field, status: st });
+      if (!token && shown == null) {
+        say(st, 'Reading the Bitcoin fee…');
+        const fee = await hxBtcFee(r, v, pub, key);
+        hxQuoteSoon(true);
+        return say(st, `The Bitcoin fee is about ${fee.toLocaleString('en-US')} sats. Press again to send.`);
+      }
+      const { txid, resent } = await btcSendNow({ r, raw, v, token, dec, unit, pub, field, status: st, maxFee: shown });
       if (token && avail > v) BTC_LEFT.set(`${pub}:${token.id}`, { left: avail - v, at: Date.now() });
+      HX.btcFee = null;
       hxSendClear();
       toast(`Sent ${fmt(v, dec, 8)} ${unit}`);
       await Promise.all([loadBtc(true).catch(() => {}), tac ? loadBridged(true, XA.tac).catch(() => {}) : null]);
-      say(st, html`<span class="ok">Sent.</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>${BTC.share ? html` <button class="link" type="button" data-hxcopy="${BTC.share.url}">Copy the link for them</button>` : ''}`);
+      say(st, html`${btcSentSay(txid, resent)}${BTC.share ? html` <button class="link" type="button" data-hxcopy="${BTC.share.url}">Copy the link for them</button>` : ''}`);
       hxSendAfter();
-    } catch (e) { sayErr(st, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e); }
+    } catch (e) { btcSendErr(st, e); if (e?.feeRose) { HX.btcFee = null; hxQuoteSoon(true); } }
   });
+}
+// What Bitcoin takes for the payment on the card, read for this recipient and amount. The send is held to the figure shown (tacit.js refuses one that has gone up since).
+async function hxBtcFee(r, sats, pub, key) {
+  const q = await withKey((t) => t.quoteSatsSend(r.to, Number(sats)), pub);
+  HX.btcFee = { key, pub, fee: q.fee, at: Date.now() };
+  return q.fee;
+}
+// As last read for this recipient and amount; read again behind what is shown when it was not yet, or over a minute ago.
+function hxBtcFeeOf(v) {
+  const pub = S.key?.pubHex, key = hxSendSentKey(), raw = HX.rcpt, was = HX.btcFee?.key === key && HX.btcFee.pub === pub ? HX.btcFee : null, here = () => HX.tab === 'send' && hxSendSentKey() === key;
+  if (pub && !HX.rcBad && ['btc', 'tacit1', 'tcs1', 'name'].includes(hxToIs()) && HX.btcAsk !== key && !(was && Date.now() - was.at < 60e3)) {
+    HX.btcAsk = key;
+    sleep(400).then(async () => {
+      if (!here()) return;
+      try { await hxBtcFee(await btcRouteM(raw, null), v, pub, key); }
+      catch (e) { if (!/insufficient sats|no plain-sats/i.test(e?.message || '')) return; HX.btcFee = { key, pub, short: true, at: Date.now() }; }
+      if (here()) hxQuoteSoon(true);
+    }).finally(() => { if (HX.btcAsk === key) HX.btcAsk = null; });
+  }
+  return was;
 }
 async function hxSendLpGo(p, raw) {
   const seen = HX.rcRes?.raw === raw ? HX.rcRes.r : null, field = $('#hx-rcpt');
@@ -13589,7 +13710,7 @@ async function hxQuote() {
     if (S.key && units) { HX.q = { ...(HX.q || {}), busy: true }; paintHxQ(); }
     return done(await hxChainQuote(m, units).catch(() => ({ out: '—', warn: true, line: 'The fees could not be read. Try again in a moment.' })));
   }
-  if (m === 'ppv1' && units) {
+  if ((m === 'ppv1' || m === 'ppout') && units) {
     const fee = DEV.self && DEV.chain === hxChain() ? 'self' : S.key ? await hxDevFee(hxPp()).catch(() => null) : null;
     if (my === HX.seq) hxFeeRetry(!!fee || !S.key, String(units));
     return done(hxMoveRows(hxHandoff(m, units), fee));
@@ -15468,6 +15589,7 @@ async function hxSendWalletChainQuote(units) {
     note: cost ? `${fmt(total, 18, 4)} TAC leaves your wallet, ${t4(cost.cost)} of it fees.` : '' };
 }
 async function hxChainWalletPayGo(units, raw) {
+  const shown = HX.rcRes?.raw === raw ? HX.rcRes.r?.address : null;
   await hxSendRun(async (run) => {
     const st = HX.ss, from = S.address, err = (m) => say(st, html`<span class="err">${m}</span>`);
     await chainScan(true).catch(() => null);
@@ -15494,26 +15616,28 @@ async function hxChainWalletPayGo(units, raw) {
       say(st, '');
     }
     if (S.address !== from) return err('The account that pays changed. Check the amounts and press again.');
-    await chainPayRun(run, st, units, raw, { status: () => st, clear: hxSendClear, after: hxSendAfter });
+    await chainPayRun(run, st, units, raw, { shown, status: () => st, clear: hxSendClear, after: hxSendAfter });
   });
 }
 async function hxChainPayGo(units, raw) {
-  await hxSendRun((run) => chainPayRun(run, HX.ss, units, raw, { status: () => HX.ss, clear: hxSendClear, after: hxSendAfter }));
+  const opts = { shown: HX.rcChain?.raw === raw ? HX.rcChain.to : null, stealth: !!HX.stealth, stealthPq: !!HX.stealthPq };
+  await hxSendRun((run) => chainPayRun(run, HX.ss, units, raw, { ...opts, status: () => HX.ss, clear: hxSendClear, after: hxSendAfter }));
 }
 function chainNotTo(raw) {
   recipientOf(raw);
   if (CH.cfg?.blocks && String(raw).toLowerCase() === CH.cfg.blocks.toLowerCase()) throw chainSaid('That is the Tacit chain’s own contract, not an account to send to.');
 }
-async function chainPayRun(run, st, units, raw, { status = () => st, clear = null, after = null, sent = chainSentLine } = {}) {
+// shown: the address a name was shown to point to, which is the one it is paid at. stealth, stealthPq: the Send card's own one-time address switches.
+async function chainPayRun(run, st, units, raw, { status = () => st, clear = null, after = null, sent = chainSentLine, shown = null, stealth = false, stealthPq = false } = {}) {
   run.go({ label: `Send ${fmt(units, 8, 4)} TAC on the Tacit chain`, status, clear });
   let bar = () => {};
   try {
     // Stealth exit: the "one-time address" toggle with an 0x address (its ERC-6538 meta-address), or a st:eth: meta-address typed in. The exit
     // goes to a fresh ERC-5564 address only they can open (stealth-withdraw.js); nothing is proved ahead for it, as the address is new each time.
-    if (chainStealthExits() && (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && HX.stealth))) {
+    if (chainStealthExits() && (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && stealth))) {
       const c = await chainClient();
       if (!isStealthMeta(raw)) chainNotTo(raw);
-      const pq = !!HX.stealthPq && chainPqExits();
+      const pq = stealthPq && chainPqExits();
       bar(); say(st, pq ? 'Looking up their post-quantum stealth address, then proving it on this device…' : 'Looking up their stealth address, then proving it on this device…'); bar = proveBar(st, CHAIN_PROVE_S);
       const { landing } = await chainHanded((o) => c.withdrawStealth(raw, units, pq ? { ...o, pq: true } : o), st, () => bar(), run.to?.label);
       bar();
@@ -15544,7 +15668,14 @@ async function chainPayRun(run, st, units, raw, { status = () => st, clear = nul
       after?.();
       return;
     }
-    if (/\.(eth|wei|gwei)$/i.test(raw)) { const r = await resolveToM(raw, null, true).catch(() => null); if (r?.address) raw = r.address; }
+    if (/\.(eth|wei|gwei)$/i.test(raw)) {
+      const now = await resolveToM(raw, null, true).then((r) => r?.address || '', (e) => { if (e?.code === 'no-record') return ''; throw chainSaid(`${raw} could not be looked up just now. Nothing was sent: try again in a moment.`); });
+      if (!now || !shown || now.toLowerCase() !== shown.toLowerCase()) {
+        $('#hx-rcpt')?.dispatchEvent(new Event('input'));
+        throw chainSaid(shown ? `${raw} points somewhere else now, so nothing was sent. Check it and press again.` : `Check where ${raw} points, then press again.`);
+      }
+      raw = now;
+    }
     const lanes = tacitLanes(raw);
     if (!lanes) throw chainSaid('That Tacit address does not read. Copy it again, whole.');
     const c = await chainClient();
@@ -15752,7 +15883,7 @@ async function hxPoolOutGo(m, amt) {
   return busy(go, (run) => poolOutNow({ run, c: hxChain(), dest: m === 'ppv1' ? 'v1' : 'addr', amt, st, clear: () => SWC.card?.clear?.(), after: hxMoveAfter })).finally(() => SWC.card?.working?.(false));
 }
 const V1_MOVE_GAS = 700_000;
-async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after }) {
+async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after, shown = HXD[c.chainId]?.fee ?? null }) {
   const step = (x) => { x = String(x).replace(/relayer/gi, 'relay'); say(st, x[0].toUpperCase() + x.slice(1) + '…'); };
   const viaWallet = (why) => { DEV.self = true; say(st, html`<span class="err">${why}</span> Press it again: ${your()} sends it, with no relay fee.`); if (HX.tab === 'send' || HX.mode === 'ppv1') hxQuoteSoon(true); };
   const pre = (text) => Object.assign(new Error(text), { said: true, pre: true });
@@ -15764,12 +15895,16 @@ async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after }) {
     if (dest === 'v1' && amount % E10) throw pre('The Tacit pool takes up to 8 decimals.');
     if (DEV.chain !== c) setDeviceChain(c);
     await deviceSync();
-    if (!DEV.self && c.keeper) { await keeperRead(c.keeper); if (keeperDown(c.keeper) && (dest === 'addr' || dest === 'v1' || c.chainId !== 1)) DEV.self = true; }
+    if (!DEV.self && c.keeper) { await keeperRead(c.keeper); if (keeperDown(c.keeper)) return viaWallet('The relay is not taking payments right now.'); }      // (sent from the wallet, a payment shows who made it: that is said before it goes)
     const W = await deviceWallet(), mods = await getDeviceMods(), self = !!DEV.self;
     const q = self ? null : dest === 'v1' ? (DEV.gq[V1_MOVE_GAS] = await W.quote(V1_MOVE_GAS).catch(() => null)) : (DEV.quote ||= await W.quote().catch(() => null));
     if (!self && !q) return viaWallet('The relay’s fee could not be read.');
     fee = q ? BigInt(q.fee || 0) : 0n;
-    const maxFee = q ? (fee * 5n) / 4n : null;
+    if (q && (shown == null || feeAgreed(fee, shown) == null)) {
+      HXD[c.chainId] = { fee, at: Date.now(), p: null }; hxQuoteSoon(true);
+      return say(st, html`<span class="err">${shown == null ? `The relay fee is ${fmt(fee, 18, 6)} ETH, on top of the amount.` : `The relay fee is now ${fmt(fee, 18, 6)} ETH, up from ${fmt(shown, 18, 6)}.`}</span> Check it and press again.`);
+    }
+    const maxFee = q ? ((fee < shown ? fee : shown) * 5n) / 4n : null;
     if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null) {
       throw pre(amount + fee > (DEV.bal ?? 0n) ? `More than your private balance${fee ? ', once the relay fee is counted' : ''}.` : 'More than one withdrawal can take: your private balance is spread over too many notes.');
     }
@@ -15784,7 +15919,7 @@ async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after }) {
   } catch (e) {
     if (e?.pre) say(st, html`<span class="err">${errText(e)}</span>`);
     else if (e?.feeMoved != null) {
-      DEV.quote = null; DEV.gq = {}; if (HXD[c.chainId]) HXD[c.chainId].at = 0;
+      DEV.quote = null; DEV.gq = {}; HXD[c.chainId] = { fee: BigInt(e.feeMoved), at: Date.now(), p: null };      // (what the relay asked for just now is what the card shows next)
       say(st, html`<span class="err">${fee && e.feeMoved > fee ? html`The relay fee is now ${fmt(e.feeMoved, 18, 6)} ETH, up from ${fmt(fee, 18, 6)}.` : html`The relay fee changed to ${fmt(e.feeMoved, 18, 6)} ETH.`} Check it and press again.</span>`);
       hxQuoteSoon(true);
     }
@@ -15797,7 +15932,7 @@ async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after }) {
 async function hxSendPoolOutGo(c, amt, to) {
   return hxSendRun((run) => poolOutNow({ run, c, dest: 'addr', amt, to, st: HX.ss, clear: hxSendClear, after: hxSendAfter }));
 }
-async function tokOutNow({ run, t, op, amt, raw, st, clear, after }) {
+async function tokOutNow({ run, t, op, amt, raw, st, clear, after, shown }) {
   const D = t.dec ?? 18, step = (x) => { x = String(x); say(st, x[0].toUpperCase() + x.slice(1) + '…'); };
   const viaWallet = (why) => { TK.self = true; say(st, html`<span class="err">${why}</span> Press it again: ${your()} sends it, with no relay fee.`); if (HX.tab === 'send') hxQuoteSoon(true); };
   const pre = (text) => Object.assign(new Error(text), { said: true, pre: true });
@@ -15809,10 +15944,14 @@ async function tokOutNow({ run, t, op, amt, raw, st, clear, after }) {
     if (op === 'send') { const r = await tokRecipient(raw, t); if (r.error) throw pre(r.error); to = r.bp; } else to = recipientOf(raw);
     const W = await tokenWallet(t), mods = await getDeviceMods();
     await tokenSync(false, t);
-    if (!TK.self && t.keeper) { await keeperRead(t.keeper); if (keeperDown(t.keeper)) TK.self = true; }
+    if (!TK.self && t.keeper) { await keeperRead(t.keeper); if (keeperDown(t.keeper)) return viaWallet('The relay is not taking payments right now.'); }
     const relay = !!t.keeper && !TK.self, quote = relay ? await W.quote().catch(() => null) : null;
     if (relay && !quote) return viaWallet('The relay’s fee could not be read.');
-    const fee = quote ? BigInt(quote.fee || 0) : 0n, maxFee = quote ? (fee * 5n) / 4n : null;
+    const fee = quote ? BigInt(quote.fee || 0) : 0n, most = shown != null && shown < fee ? shown : fee, maxFee = quote ? (most * 5n) / 4n : null;
+    if (quote && shown !== undefined && (shown === null || feeAgreed(fee, shown) == null)) {
+      HXD[t.slug] = { fee, at: Date.now(), p: null }; hxQuoteSoon(true);
+      return say(st, html`<span class="err">${shown === null ? `The relay fee is ${fmt(fee, D, 4)} ${t.sym}, on top of the amount.` : `The relay fee is now ${fmt(fee, D, 4)} ${t.sym}, up from ${fmt(shown, D, 4)}.`}</span> Check it and press again.`);
+    }
     if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null) {
       throw pre(amount + fee > (TK.bal ?? 0n) ? `More than your private balance${fee ? ', once the relay fee is counted' : ''}.` : `More than one ${op === 'send' ? 'payment' : 'withdrawal'} can take: your private balance is spread over too many notes.`);
     }
@@ -15828,7 +15967,7 @@ async function tokOutNow({ run, t, op, amt, raw, st, clear, after }) {
     return true;
   } catch (e) {
     if (e?.pre) say(st, html`<span class="err">${errText(e)}</span>`);
-    else if (e?.feeMoved != null) { TK.quote = null; TK.qAt = 0; say(st, html`<span class="err">The relay fee changed to ${fmt(e.feeMoved, D, 4)} ${t.sym}. Check it and press again.</span>`); }
+    else if (e?.feeMoved != null) { TK.quote = null; TK.qAt = 0; HXD[t.slug] = { fee: BigInt(e.feeMoved), at: Date.now(), p: null }; if (HX.tab === 'send') hxQuoteSoon(true); say(st, html`<span class="err">The relay fee changed to ${fmt(e.feeMoved, D, 4)} ${t.sym}. Check it and press again.</span>`); }
     else if (e?.pending) { clear(); txFail(run, st, e); }
     else if (e?.said || waitRanOut(e)) { clear(); say(st, html`<span class="err">${errText(e)}</span>`); }
     else if (!!t.keeper && !TK.self && keeperTrouble(e)) viaWallet(errText(e));
@@ -15836,7 +15975,7 @@ async function tokOutNow({ run, t, op, amt, raw, st, clear, after }) {
   } finally { PROVE_AT.el = null; }
   return false;
 }
-const hxSendTokGo = (t, amt, raw, out) => hxSendRun((run) => tokOutNow({ run, t, op: out ? 'withdraw' : 'send', amt, raw, st: HX.ss, clear: hxSendClear, after: hxSendAfter }));
+const hxSendTokGo = (t, amt, raw, out, shown = HXD[t.slug]?.fee ?? null) => hxSendRun((run) => tokOutNow({ run, t, op: out ? 'withdraw' : 'send', amt, raw, st: HX.ss, clear: hxSendClear, after: hxSendAfter, shown }));
 async function xoReview(a, units, pub) {
   const held = spendable(a.k), [t, ux] = await Promise.all([getUx(), xoUx()]), lim = ux.assetOf(a.id);
   if (!lim) throw new Error(`${a.ticker} cannot be bridged to Bitcoin from this deployment.`);
@@ -17067,14 +17206,14 @@ function paintHx() {
       const was = xbs();
       loadBtc().then(() => { if (HX.tab === 'send' && xbs() !== was) paintHx(); }, () => {});
     }
-    if (sa) sa.onchange = (e) => { HX.sendPick = true; HX.askWas = null; hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
+    if (sa) sa.onchange = (e) => { HX.sendPick = true; HX.askWas = null; hxSelfOff(); hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
     const r = $('#hx-rcpt');
     { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; if (!HX.stealth && HX.stealthPq) { HX.stealthPq = false; const q = $('#hx-pq'); if (q) q.checked = false; } hxStealthNote(); hxQuoteSoon(true); }; }
     { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; if (HX.stealthPq && !HX.stealth) { HX.stealth = true; const sx = $('#hx-stealth'); if (sx) sx.checked = true; hxStealthNote(); } hxQuoteSoon(true); }; }
     chainPqWarm();
     if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.replace(/\s+/g, ''); HX.want = ''; if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); hxStealthNote(); }; r.onkeydown = enter; }
     for (const [q, on] of [['#hx-ask', true], ['#hx-pay', false]]) $(q)?.addEventListener('click', () => { hxAskSet(on); paintHx(); $('#hx-amt')?.focus(); });
-    $('#hx-chain-sel')?.addEventListener('change', (e) => { HX.chain = Number(e.target.value); HX.q = null; paintHx(); });
+    $('#hx-chain-sel')?.addEventListener('change', (e) => { hxSelfOff(); HX.chain = Number(e.target.value); HX.q = null; paintHx(); });
     netPicker($('#hx-chain-sel'));
     paintHxQ(); hxQuote(); hxSendRead(); hxRcptCheck(); hxRecentPaint(); hxAskQr();
     return;
@@ -17607,7 +17746,7 @@ const route = () => {
   if (snd) {
     const q = new URLSearchParams(snd[2]), to = (q.get('to') || '').trim(), amt = (q.get('amt') || '').trim();
     history.replaceState(null, '', location.pathname + location.search);
-    if (snd[1] === 'ctac' && chainWantLater('send:ctac', /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '', /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : '')) { HX.rcpt = HX.chainWant.to; hxPreset('send'); openSheet('wallet'); return; }
+    if (snd[1] === 'ctac' && chainWantLater('send:ctac', /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '', /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : '')) { HX.rcpt = HX.chainWant.to; hxPreset('send'); HX.chainWant.at = chainWantAt(); openSheet('wallet'); return; }
     if (snd[1] && !hxSendList().some(([k]) => k === snd[1]) && !/^x[wp]0x[0-9a-f]{40}$/.test(snd[1])) return;
     HX.rcpt = /^[\p{L}\p{N}._:-]{1,400}$/u.test(to) ? to : ''; HX.ask = false;
     hxPreset(`send:${snd[1] || HX.send}`, snd[1] && /^\d{0,12}(?:\.\d{1,18})?$/.test(amt) ? amt : '');
@@ -17665,7 +17804,7 @@ const route = () => {
     const amt = /^\d{0,12}(?:\.\d{1,18})?$/.test(card[3] || '') ? card[3] || '' : '';
     const later = chainWantLater(card[1], amt);
     hxPreset(card[1].startsWith('shield:0x') ? `${card[1].toLowerCase()}:defi` : card[1].startsWith('bridge:x') ? card[1].toLowerCase() : card[1], amt, false, card[2] || null, card[4] === '1');
-    if (later) openSheet('wallet');
+    if (later) { HX.chainWant.at = chainWantAt(); openSheet('wallet'); }
     return;
   }
   if (h === 'private-receive') { history.replaceState(null, '', location.pathname + location.search); stealthInboxOpen().catch((e) => toast(errText(e), false)); return; }

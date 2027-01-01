@@ -237,8 +237,9 @@ export function makeInbox(ctx, root) {
   }
   async function sendEth(addr) {
     if (S.busy) return;
-    const to = String(S.dest[addr] || '').trim();
+    let to = String(S.dest[addr] || '').trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Type the 0x address to send it to.', true);
+    if (ctx.checkTo) try { to = ctx.checkTo(to); } catch (e) { return say(e.message, true); }      // a mistyped character, or a contract that is no one's account
     S.busy = addr; S.act = 'send'; say('Signing with the one-time key…');
     try {
       // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says

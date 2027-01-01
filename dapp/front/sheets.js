@@ -2,7 +2,7 @@ import { activityHistory } from '/activity.js?cb=ae939f76';
 import { v1DepositsOpen } from '/deposit-pause.js';
 
 export default function install(ctx) {
-const { shareKey, $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2 } = ctx;
+const { shareKey, $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, btcSentSay, btcSendErr, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2 } = ctx;
 const BTC_POOL_LISTED = false;
 const flatAddr = (a, n = 4) => new Raw(addrFlat(a, n));
 const chainTab = (id, name) => html`${chainMark(id)}<span class="cn">${name}</span>`;
@@ -267,23 +267,15 @@ function secretControls({ copyBtn, showBtn, box, value, direct, label = 'Key', e
     box.hidden = true; box.textContent = '';
     showBtn.textContent = showName; showBtn.setAttribute('aria-expanded', 'false');
   };
+  // A browser lets a page empty the clipboard only on a press, so for a minute the copy button is the one that clears it.
   let wipe = 0;
-  const wipeLater = (text) => {
-    clearTimeout(wipe);
-    let copiedSince = false;
-    const mark = () => { copiedSince = true; };
-    document.addEventListener('copy', mark, { once: true }); document.addEventListener('cut', mark, { once: true });
-    wipe = setTimeout(async () => {
-      document.removeEventListener('copy', mark); document.removeEventListener('cut', mark);
-      try {
-        const p = await navigator.permissions?.query?.({ name: 'clipboard-read' }).catch(() => null);
-        if (p && p.state === 'granted') { if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText(''); return; }
-        if (!copiedSince && document.hasFocus()) await navigator.clipboard.writeText('');
-      } catch { }
-    }, 60000);
-  };
+  const wiped = () => { clearTimeout(wipe); wipe = 0; copyBtn.textContent = copyName; };
+  const wipeNow = () => navigator.clipboard.writeText('').then(() => { wiped(); toast('Clipboard cleared.'); }, () => toast('The browser did not let this page clear the clipboard. Copy something else over the key.', true));
   const copyNow = () => {
-    const done = (text) => navigator.clipboard.writeText(text).then(async () => { wipeLater(text); const more = await extra(); toast(`${label} copied. Keep it somewhere private: it is cleared from the clipboard in a minute.${more ? ' ' + more : ''}`); }, () => toast('Could not copy the key: the browser refused clipboard access.', true));
+    const done = (text) => navigator.clipboard.writeText(text).then(async () => {
+      clearTimeout(wipe); copyBtn.textContent = 'Clear clipboard'; wipe = setTimeout(wiped, 60000);
+      const more = await extra(); toast(`${label} copied. Keep it somewhere private, then press Clear clipboard.${more ? ' ' + more : ''}`);
+    }, () => toast('Could not copy the key: the browser refused clipboard access.', true));
     const fail = () => toast(`Could not make the ${label.toLowerCase()}.`, true);
     let v;
     try { v = value(); } catch { return fail(); }
@@ -292,13 +284,13 @@ function secretControls({ copyBtn, showBtn, box, value, direct, label = 'Key', e
   const showNow = async () => {
     let text, more;
     try { [text, more] = await Promise.all([value(), extra()]); } catch { return toast(`Could not make the ${label.toLowerCase()}.`, true); }
-    if (!showBtn.isConnected) return;
+    if (!showBtn.isConnected || !showBtn.closest('dialog')?.open) return;
     mount(box, html`<code>${text}</code><p class="note">Select it to copy by hand, or write it down. It hides again in a minute.${more ? ' ' + more : ''}</p>`);
     box.hidden = false; showBtn.textContent = hideName; showBtn.setAttribute('aria-expanded', 'true');
     clearTimeout(shownFor); shownFor = setTimeout(hide, 60000);
   };
   const pressCopy = twice(copyBtn, copyName, 'Press again to copy the key'), pressShow = twice(showBtn, showName, 'Press again to show the key');
-  copyBtn.addEventListener('click', () => pressCopy(copyNow));
+  copyBtn.addEventListener('click', () => (wipe ? wipeNow() : pressCopy(copyNow)));
   showBtn.addEventListener('click', () => (box.hidden ? pressShow(showNow) : hide()));
   $('#sheet-wallet').addEventListener('close', hide, { once: true });
   return hide;
@@ -427,7 +419,7 @@ render.wallet = () => {
   $$('[data-pay]', el).forEach((b) => b.onclick = () => !midAction() && busy(b, async () => {
     try { if (b.dataset.pay === 'wallet' && !S.wallet) await connect(); setPayer(b.dataset.pay); } catch (e) { toast(errText(e), true); }
   }));
-  wireSub(el, 'wal', (m) => { WAL.mode = m; keep($('#sheet-wallet'), render.wallet); });
+  wireSub(el, 'wal', (m) => { WAL.mode = m; WAL.all = null; keep($('#sheet-wallet'), render.wallet); });
   const f = $('#ac-form'), status = $('#ac-status');
   const amountField = (extra = '') => html`<div class="lbl"><span>Amount</span>${extra}</div>
     <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH"><span class="u">${eth}ETH</span></div>`;
@@ -449,9 +441,8 @@ render.wallet = () => {
         <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="TAC"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>`
         : amountField(html`<button type="button" id="ac-max">Max</button>`)}
       <button class="btn" type="button" id="ac-go">Send from key address</button>`);
-    wireSub(f, 'wala', (v) => { WAL.asset = v; WAL.all = false; keep($('#sheet-wallet'), render.wallet); });
-    wireSub(f, 'walc', (v) => { WAL.chain = Number(v); WAL.all = false; keep($('#sheet-wallet'), render.wallet); });
-    $('#ac-mv').addEventListener('input', (e) => { if (e.isTrusted) WAL.all = false; });
+    wireSub(f, 'wala', (v) => { WAL.asset = v; WAL.all = null; keep($('#sheet-wallet'), render.wallet); });
+    wireSub(f, 'walc', (v) => { WAL.chain = Number(v); WAL.all = null; keep($('#sheet-wallet'), render.wallet); });
     $('#ac-me')?.addEventListener('click', () => { $('#ac-to').value = S.wallet; });
     $('#ac-max').onclick = () => busy($('#ac-max'), async () => {
       try {
@@ -460,7 +451,7 @@ render.wallet = () => {
         const [b, blk] = await Promise.all([call('eth_getBalance', [a.address, 'latest']), call('eth_getBlockByNumber', ['latest', false])]);
         const fee = 25200n * (2n * BigInt(blk.baseFeePerGas) + 15n * 10n ** 8n), v = BigInt(b) > fee ? BigInt(b) - fee : 0n;
         $('#ac-mv').value = v ? plain(v, 18) : '';
-        WAL.all = !!v;
+        WAL.all = v ? $('#ac-mv').value : null;
       } catch (e) { sayErr(status, e); }
     });
   }
@@ -475,14 +466,14 @@ render.wallet = () => {
       const c = DEVICE_CHAINS.find((x) => x.chainId === chainId);
       const label = tac ? `Send ${fmt(value, 18, 6)} TAC out` : out ? `Send ${fmt(value, 18, 6)} ETH out${chainId === 1 ? '' : ` on ${chainFull(c.chainId)}`}` : `Add ${fmt(value, 18, 6)} ETH to this key’s address`;
       base = c.explorer;
-      const all = out && !tac && WAL.all;
+      const all = out && !tac && WAL.all != null && $('#ac-mv').value === WAL.all;
       hash = await sendTx(tac ? { to: ADDR.tac, data: SEL.transfer + addrWord(to) + word(value), via: 'tacit', label } : { to, data: '0x', value, via: out ? 'tacit' : 'wallet', chainId, label, sweep: all });
       say(status, html`Sending… ${txLink(hash, c.explorer)}`);
       await waitTx(hash, { chainId });
-      clearField($('#ac-mv')); WAL.all = false;
+      clearField($('#ac-mv')); WAL.all = null;
       say(status, html`<span class="ok">${WAL.mode === 'add' ? 'Added.' : 'Sent.'}</span> ${txLink(hash, c.explorer)}`);
       rerender('wallet');
-    } catch (e) { if (pendingSent(status, e, hash, base)) { clearField($('#ac-mv')); WAL.all = false; run.release(true); } else sayErr(status, e); }
+    } catch (e) { if (pendingSent(status, e, hash, base)) { clearField($('#ac-mv')); WAL.all = null; run.release(true); } else sayErr(status, e); }
   });
 };
 const proofsWord = (n) => `${n} proof${n === 1 ? '' : 's'}`;
@@ -1898,16 +1889,21 @@ function scanSilent() {
   const tell = (m) => { if (mine()) { SPSCAN.msg = m; paintSpScan(); } };
   Object.assign(SPSCAN, { pub, stop, msg: html`Looking for silent payments… <button class="link" type="button" data-sp-stop>Stop</button>` });
   const STOPPED = 'Stopped looking for silent payments. The next scan carries on from here.';
-  let found = [];
+  let found = [], seen = 0;
+  const show = async () => { if (S.key?.pubHex === pub) { toast(found.length ? `Found ${fmt(found.reduce((a, x) => a + BigInt(x.sats || 0), 0n), 8, 8)} BTC in silent payments` : 'Found silent payments'); await loadBtc(true).catch(() => {}); rerender('btc'); } };
   const p = withKey(async (t) => ({ t, keys: await t.spScanKeys() }), pub).then(({ t, keys }) => t.scanSilentPaymentsViaIndex({
     signal: stop.signal, keys, turn: (fn) => withKey(fn, pub),
-    onProgress: (x) => S.key?.pubHex !== pub ? stop.abort() : tell(html`Looking for silent payments<span aria-hidden="true" data-tick>: ${x.blocks.toLocaleString('en-US')} of ${(x.to - x.from + 1).toLocaleString('en-US')} blocks</span>… <button class="link" type="button" data-sp-stop>Stop</button>`),
+    onProgress: (x) => { seen = Math.max(seen, x.found || 0); if (S.key?.pubHex !== pub) return stop.abort(); tell(html`Looking for silent payments<span aria-hidden="true" data-tick>: ${x.blocks.toLocaleString('en-US')} of ${(x.to - x.from + 1).toLocaleString('en-US')} blocks</span>… <button class="link" type="button" data-sp-stop>Stop</button>`); },
   })).then(async (r) => {
     found = r.found;
     const sats = found.reduce((a, x) => a + BigInt(x.sats || 0), 0n);
-    tell(found.length ? html`<span class="ok">Found ${fmt(sats, 8, 8)} BTC in silent payments.</span>` : stop.signal.aborted ? STOPPED : r.late ? 'No new silent payments up to a few hours ago. The newest blocks are not ready to search yet; scan again later.' : 'No new silent payments.');
-    if (found.length && S.key?.pubHex === pub) { toast(`Found ${fmt(sats, 8, 8)} BTC in silent payments`); await loadBtc(true).catch(() => {}); rerender('btc'); }
-  }, () => tell(stop.signal.aborted ? STOPPED : 'Silent payments could not be looked for just now. Try again in a minute.'))
+    tell(found.length ? html`<span class="ok">Found ${fmt(sats, 8, 8)} BTC in silent payments.</span>${r.unsaved ? ' This browser’s storage for this site is full, so it is listed only while this page is open. Free some space, then scan again.' : ''}` : stop.signal.aborted ? STOPPED : r.late ? 'No new silent payments up to a few hours ago. The newest blocks are not ready to search yet; scan again later.' : 'No new silent payments.');
+    if (found.length) await show();
+  }, async () => {
+    tell(seen ? html`<span class="ok">Found ${seen === 1 ? 'a silent payment' : `${seen} silent payments`}.</span> ${stop.signal.aborted ? 'Stopped there: the next scan carries on.' : 'The rest could not be looked for just now. Try again in a minute.'}`
+      : stop.signal.aborted ? STOPPED : 'Silent payments could not be looked for just now. Try again in a minute.');
+    if (seen) await show();
+  })
     .finally(() => { if (mine()) Object.assign(SPSCAN, { p: null, at: Date.now() }); });
   SPSCAN.p = p;
   paintSpScan();
@@ -2019,7 +2015,7 @@ function btcSendForm(f, status, b) {
     // A scanned or pasted payment link (BIP-21): the address goes in To, and a BTC amount it names goes in Amount.
     const uri = to.value.trim().match(/^bitcoin:([^?]*)(?:\?(.*))?$/i);
     if (uri) {
-      const q = new URLSearchParams(uri[2] || ''), dest = q.get('sp') || uri[1], named = q.get('amount');
+      const q = new URLSearchParams([...new URLSearchParams(uri[2] || '')].map(([k, x]) => [k.toLowerCase(), x])), dest = q.get('sp') || uri[1], named = q.get('amount');   // a QR code can be all upper case
       if (dest.length > 13) { to.value = dest; if (!token && named && parseUnits(named, dec)) amt.value = named; }
     }
     const raw = to.value.trim(), v = parseUnits(amt.value, dec);
@@ -2038,17 +2034,19 @@ function btcSendForm(f, status, b) {
       else if (!token && v && v <= SATS_DUST) warn(rc, 'Send more than 546 sats.');
       else if (noFeeSats) warn(rc, `A ${unit} send needs about 3,000 sats at your Bitcoin address for its fees. Add some from Receive.`);
       if (token || go.disabled) return;
+      go.disabled = true;                                          // pressed on a fee that is shown, and the send is held to it
       rc.insertAdjacentHTML('beforeend', html`<div class="kv" id="bt-fee"><span>Bitcoin fee</span><b>…</b></div>`.s);
       const row = $('#bt-fee', rc);
       try {
         const q = await withKey((t) => t.quoteSatsSend(r.to, Number(v)), S.key.pubHex);
         if (my !== seq) return;
-        quoted = q.fee;
+        quoted = q.fee; go.disabled = false;
         row.lastElementChild.textContent = `≈ ${q.fee.toLocaleString('en-US')} sats`;
       } catch (err) {
         if (my !== seq) return;
-        row.remove();                                              // unread: the send works the fee out again and says what fails
-        if (/insufficient sats/i.test(err?.message || '')) { go.disabled = true; warn(rc, 'Not enough BTC for this and its Bitcoin fee. Max fills in the most you can send.'); }
+        if (/insufficient sats|no plain-sats/i.test(err?.message || '')) { row.remove(); warn(rc, 'Not enough BTC for this and its Bitcoin fee. Max fills in the most you can send.'); return; }
+        mount(row.lastElementChild, html`not read · <button class="link" type="button">try again</button>`);
+        $('button', row).onclick = () => amt.dispatchEvent(new Event('input'));
       }
     } catch (err) { if (my === seq) quoteErr(rc, err); }
   });
@@ -2056,13 +2054,13 @@ function btcSendForm(f, status, b) {
     const r = route, v = parseUnits(amt.value, dec), pub = S.key?.pubHex, maxFee = quoted;
     if (!r || !v || !pub) return;
     try {
-      const txid = await btcSendNow({ r, raw: to.value, v, token, dec, unit, pub, field: to, status, maxFee });
+      const { txid, resent } = await btcSendNow({ r, raw: to.value, v, token, dec, unit, pub, field: to, status, maxFee });
       clearField(amt);
-      toast(`Sent ${fmt(v, dec, 8)} ${unit}`);
+      if (!resent) toast(`Sent ${fmt(v, dec, 8)} ${unit}`);
       await Promise.all([loadBtc(true).catch(() => {}), token?.id === TAC_BTC_ID ? loadBridged(true, XA.tac).catch(() => {}) : null]);
-      rerender('btc'); say($('#btc-status'), html`<span class="ok">Sent.</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>`);
+      rerender('btc'); say($('#btc-status'), btcSentSay(txid, resent));
     } catch (e) {
-      sayErr(status, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e);
+      btcSendErr(status, e);
       if (e?.feeRose) to.dispatchEvent(new Event('input'));          // show the fee as it is now
     }
   });
@@ -2333,7 +2331,7 @@ function leaderboard(connected) {
     ${PTS.day ? segSub('plv', day ? 'day' : 'all', [['all', 'All time'], ['day', 'Today']]) : ''}
     ${lb.length ? html`<ol class="ptl lb">${idx.map((i, k) => html`${k && i - idx[k - 1] > 1 ? html`<li class="gap" aria-hidden="true">⋯</li>` : ''}${line(lb[i], i)}`)}</ol>
     ${lb.length > idx.length ? html`<details class="lockmore ptlog"><summary>The whole board</summary>
-      <div class="amt text"><input id="pl-q" placeholder="Find an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Find an address in the board"></div>
+      <div class="amt text"><input id="pl-q" data-no-enter placeholder="Find an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Find an address in the board"></div>
       <ol class="ptl lb" id="pl-all">${lb.map(line)}</ol><p class="note" id="pl-none" hidden>No address on the board matches.</p></details>` : ''}`
       : html`<p class="note">Nobody has points ${day ? 'yet today' : 'yet'}.</p>`}
     <p class="note">${day ? 'Each address’s share of today’s pot, as it stands. ' : ''}Read ${ago(PTS.at)}. <button class="link" type="button" data-retry="points">Refresh</button></p>`;
@@ -2758,7 +2756,7 @@ function lpSendForm(box, x) {
     } catch (e) { if (my === seq) quoteErr(rc, e); }
   };
   const checkSoon = debounce(check, 300);
-  to.oninput = () => { who = null; go.disabled = true; LPS.to = to.value; checkSoon(); };
+  to.oninput = () => { seq++; who = null; go.disabled = true; LPS.to = to.value; checkSoon(); };
   $$('[data-lpp]', box).forEach((b) => b.onclick = () => { part = LPS.part = b.dataset.lpp; $$('[data-lpp]', box).forEach((y) => y.setAttribute('aria-checked', String(y === b))); check(); });
   check();
   go.onclick = () => busy(go, async (run) => {
@@ -3304,12 +3302,12 @@ function farmZap(el, p, status, has, top) {
   };
   takeDraft('zap', aIn, (x) => x.pid === pid);
   go.onclick = () => busy(go, async (run) => {
-    const z = q;
+    const z = q, typed = aIn.value;
     if (!z || z.over || !lossOk(ackBox, z.impact || 0, z.off)) return;
     await zapNow({ run, p, z, status, clear: () => clearField(aIn), moved: requote, again: async () => {
-      const now = () => $(`#sz-go-${pid}`);
-      for (let i = 0; i < 120 && (!now() || now().disabled || now().getAttribute('aria-busy') === 'true'); i++) await sleep(1000);
-      if (now() && !now().disabled) now().click(); else toast('Open the farm again and press the zap.', true);
+      const now = () => $(`#sz-go-${pid}`), same = () => $(`#sz-a-${pid}`)?.value === typed;
+      for (let i = 0; i < 120 && same() && (now().disabled || now().getAttribute('aria-busy') === 'true'); i++) await sleep(1000);
+      if (same() && !now().disabled) now().click(); else toast(now() ? 'The zap was not sent again. Check the form, then press it.' : 'Open the farm again and press the zap.', true);
     } });
   });
 }
