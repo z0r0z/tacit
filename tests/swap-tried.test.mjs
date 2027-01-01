@@ -61,7 +61,7 @@ test('a route the chain refuses would fail; a node that does not answer says not
 // ── the card ──
 // `lanes`: { id: { says, firm (what its route names; null: no route), pays (null: it would fail; 'down': no node answered) } }; `own`: what our own route pays, `ownRuns`: whether it would
 function quoting({ lanes, own = null, ownRuns = true, hold = null, kyberRoom = true } = {}) {
-  const S = { slip: 50, pay: 'eth', get: 'dai', hold: !!hold, pick: hold, busy: false }, clock = { at: 5_000_000 }, did = { firm: [], shown: [], control: 0 }, timers = [];
+  const S = { slip: 50, pay: 'eth', get: 'dai', hold: !!hold, want: hold, pick: hold, busy: false }, clock = { at: 5_000_000 }, did = { firm: [], shown: [], control: 0 }, timers = [];
   const src = card.slice(card.indexOf('const AVOID = new Map()'), card.indexOf('// A used-up allowance.')) + card.slice(card.indexOf('const TRIES = 3'), card.indexOf('const poolNet = ')).replace(/const trialsLoad = .*\n/, '');
   const names = { S, Date: { now: () => clock.at }, lc: (x) => String(x).toLowerCase(), now: () => Math.floor(clock.at / 1000), setTimeout: (f) => { timers.push(f); }, isEth: (x) => x === 'eth', R: { ZROUTER: 'z' }, netOf: (r) => Number(r.out), askable: (v) => v.id !== 'kyber' || kyberRoom,
     SV: { solverOf: (id) => ({ id, fwd: `fwd-${id}` }), firm: async (id) => { did.firm.push(id); const l = lanes[id], out = l.firm === undefined ? l.says : l.firm; return out == null ? null : { router: id, data: '0x', out: BigInt(out) }; }, snwapCall: (c) => ({ to: 'z', lane: c.router, minOut: c.minOut, value: c.amountIn }) }, checkSnwapCall: () => '',
