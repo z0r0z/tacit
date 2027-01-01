@@ -1,10 +1,10 @@
 // The shop's market view, the page's side: the strip over the shelf (floor, best offer, last sale, what is listed and what sold, with the floor's week as a line), the floor's history
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
-import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=dc44852d';
+import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=47d18e85';
 import { floorBest, liveOffers } from '/shop/offers.js?cb=3f9d83af';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=1ef21fe0';
+import { barsOf, pctOver, underText } from '/shop/book-core.js?cb=7c532643';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -31,7 +31,7 @@ const CSS = `
 .mk-y { position: absolute; left: 0; top: 0; width: 42px; height: 180px; pointer-events: none; }
 .mk-y span { position: absolute; right: 0; transform: translateY(-50%); font-size: 11px; line-height: 1; color: var(--mute); white-space: nowrap; }
 .mk-plot svg { display: block; width: 100%; height: 180px; touch-action: pan-y; }
-.mk-plot svg.bars { height: 34px; margin-top: 4px; }
+.mk-chart.wait .mk-plot { min-height: 267px; } .mk-plot svg.bars { height: 34px; margin-top: 4px; }
 .mk-plot .g { stroke: var(--ink); stroke-opacity: .09; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .mk-plot svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
 .mk-plot .l { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; stroke: var(--mk-cl); }
@@ -197,7 +197,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const h = M.hist[histKey(row, M.days)], ranges = `<div class="seg" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
     const head = (left, extra = '') => `<div class="mk-ct"><p class="mk-now">${left}</p><div class="mk-ctr">${extra}${ranges}</div></div>`;
     const quiet = (text) => `<div class="mk-chart">${head('Floor price')}<p class="mk-note" role="status">${text}</p></div>`;
-    if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart">${head('Reading the history…')}<div class="mk-plot"><svg viewBox="0 0 600 140" aria-hidden="true">${gridY()}</svg></div></div>`;
+    if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart wait">${head('Reading the history…')}<div class="mk-plot"><svg viewBox="0 0 600 140" aria-hidden="true">${gridY()}</svg></div></div>`;
     if (h.state === 'building') return quiet('The price history builds up hour by hour: it starts here.');
     const ps = withFloors(pickPoints(h.points, M.days, nowSec()));
     if (!ps.length) return quiet('Nothing in this window yet.');
@@ -273,7 +273,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   const strip = () => (M.strip ||= make('mk-host'));
   const chart = () => { if (!M.chart) { M.chart = make('mk-chart-host'); wire(M.chart); } return M.chart; };
   function sync() {
-    if (!C.loaded) return;
+    if (!C.loaded && C.pane !== 'activity') return;
     readMarket();
     const kind = C.kind || 'all', row = M.data && kind !== 'all' ? rowFor(M.data, kind) : null;
     M.row = row;
@@ -284,7 +284,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const one = C.bids && row && !offersOf(row.c).tac && !offersOf(row.c).eth ? namedOf(row.c, row.group) : null, named = one ? `${one.id}:${one.pays}:${nameOf(one.collection, String(one.ids[0]))}` : '';
     const sig = [...base, bid, named, histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');
     if (sig !== M.sig) { M.sig = sig; strip().innerHTML = stripFor(kind); }
-    if (C.pane === 'activity' && csig !== M.csig) { M.csig = csig; M.hover = null; chart().innerHTML = row ? chartFor(row) : ''; }
+    if (C.pane === 'activity' && csig !== M.csig) { M.csig = csig; M.hover = null; chart().innerHTML = row ? chartFor(row) : M.data || kind === 'all' ? '' : chartFor({ c: '', group: '' }); }
   }
   // a card's history row: what it sold for, when the shop sold it (empty for any other row)
   function saleTag(x) {

@@ -2,7 +2,7 @@
 // copy buttons. Every function takes the document it draws into and its data, so the page's logic runs without a network (tests/taxis-page.test.mjs). Every string from the
 // data file is written as text, never as markup, and a link is built only from an id that has the shape of one.
 
-import { fmtEth } from '/taxis/tracker.js?cb=7c30a7c8';
+import { fmtEth } from '/taxis/tracker.js?cb=25ce4e53';
 import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
 import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9978c37e';
 
@@ -24,7 +24,7 @@ export const short = (s, a = 8, b = 6) => (String(s).length > a + b + 1 ? `${Str
 const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
 
 const SHAPES = {
-  btcTx: /^[0-9a-f]{64}$/, btcTxScan: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
+  btcTx: /^[0-9a-f]{64}$/, btcTxScan: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, ethTx: /^0x[0-9a-f]{64}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
   gist: /^[a-z0-9_-]{1,80}$/,
 };
 // the explorer address of an id, or null when the template is not an https one or the id does not have the shape it should

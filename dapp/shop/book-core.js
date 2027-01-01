@@ -195,8 +195,9 @@ export function wholeRows(ids, listed, { c, how = 'cheap', rank = () => null, ke
 // ── what happened, newest first ──
 // The sales (the API's feed), the listings on the shelf (their block, told as a time from the chain's head: `head` { block, at }) and the offers standing now, as one feed:
 // [{ kind: 'sale' | 'list' | 'offer', at, c, id, price, eth, ... }]. A listing whose block is not known yet is left out rather than given a time it did not have.
-export function feedOf({ sales = [], list = [], offers = [], head = null, only = 'all', max = 40 } = {}) {
+export function feedOf({ sales = [], list = [], offers = [], vaults = [], head = null, only = 'all', max = 40 } = {}) {
   const out = [];
+  if (only === 'all' || only === 'vault') for (const r of vaults || []) out.push({ kind: 'vault', at: Number(r.ts), vault: r.v, id: (r.in || r.out)?.[0] ?? null, row: r, tx: r.tx });
   if (only === 'all' || only === 'sale') for (const s of sales || []) out.push({ kind: 'sale', at: Number(s.at), c: lc(s.c), id: String(s.id), price: BigInt(s.price), eth: !!s.eth });
   if ((only === 'all' || only === 'list') && head) for (const x of list || []) {
     if (!(x.block > 0) || x.block > head.block + 5) continue;
@@ -205,6 +206,19 @@ export function feedOf({ sales = [], list = [], offers = [], head = null, only =
   }
   if (only === 'all' || only === 'offer') for (const o of offers || []) out.push({ kind: 'offer', at: o.start, c: lc(o.collection), id: o.anyId ? null : String(o.ids[0]), price: o.pays, eth: o.eth, climbs: o.climbs });
   return out.filter((e) => Number.isFinite(e.at)).sort((a, b) => b.at - a.at).slice(0, max);
+}
+// One transaction in a vault (the API's record, worker/src/shop-vault-activity.js) in words: [{ text, tac? }], the TAC a trade was for apart from what was traded.
+export const VAULT_SAY = { habit: ['vHABIT', 'nuns'], zombi: ['vZOMBI', 'zombis'], milady: ['vMIL', 'Miladys'], aeon: ['vAEON', 'AEONs'], zorgz: ['vzzz', 'zOrgz'] };      // (held to vault-core.js VAULTS by its test)
+export function vaultSaid(r, kind, amount, nameOf = (id) => `#${id}`) {
+  const [symbol, many] = VAULT_SAY[kind], of = (ids) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} ${many}`), pair = (x) => `${amount(x[0])} ${symbol} and ${amount(x[1])} TAC`, out = [];
+  if (r.in) out.push({ text: `${of(r.in)} put in` });
+  if (r.out) out.push({ text: `${of(r.out)} taken out` });
+  const pool = r.add || r.rem;      // (a trade made on the way into the pool or out of it is part of that, not a purchase of its own)
+  if (r.buy && !pool) out.push({ text: `${amount(r.buy[0])} ${symbol} bought`, tac: r.buy[1] });
+  if (r.sell && !pool) out.push({ text: `${amount(r.sell[0])} ${symbol} sold`, tac: r.sell[1] });
+  if (r.add) out.push({ text: `${pair(r.add)} added to the pool` });
+  if (r.rem) out.push({ text: `${pair(r.rem)} taken from the pool` });
+  return out;
 }
 // what the sales in a window came to, one currency at a time: { n, volume, lo, hi, median } or null
 export function salesIn(sales, { from = 0, eth = false } = {}) {

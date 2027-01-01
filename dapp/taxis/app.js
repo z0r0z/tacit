@@ -1,5 +1,6 @@
-import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=b8b95b66';
-import { makeRpc, readPool } from '/taxis/tracker.js?cb=7c30a7c8';
+import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=ee988cd7';
+import { mountTxbtc } from '/taxis/txbtc.js?cb=4584d910';
+import { makeRpc, makeBtc, readPool } from '/taxis/tracker.js?cb=25ce4e53';
 
 // The page wires real dependencies only: the data file and the Ethereum reader (the site's wallet route). What each part draws and how it behaves is in ui.js and
 // tracker.js, which the page's tests run without a network.
@@ -16,8 +17,10 @@ async function loadData() {
 }
 
 // Ethereum: one reader for the page, made when first asked for
-let rpc = null;
-const readEth = (address) => async () => readPool(rpc ||= await makeRpc(), address);
+let rpc = null, btc = null;
+const eth = async () => (rpc ||= await makeRpc());
+const bitcoin = async () => (btc ||= await makeBtc());
+const readEth = (address) => async () => readPool(await eth(), address);
 
 function main() {
   mountDeep(document);
@@ -38,6 +41,7 @@ function main() {
       const why = el(document, 'p', { class: 'mute' }, 'The demo list could not be loaded just now. It is one file, ', el(document, 'a', { href: '/taxis/demos.json' }, 'demos.json'), '; reload to try again.');
       $('demo-list').replaceChildren(el(document, 'div', { class: 'panel' }, why));
       $('life').replaceChildren(el(document, 'p', { class: 'mute' }, 'The run data could not be loaded just now; reload to try again.'));
+      $('txbtc-list').replaceChildren(el(document, 'p', { class: 'mute' }, 'The lock list could not be loaded just now; reload to try again.'));
       land({ moved: () => moved });
       return;
     }
@@ -48,6 +52,7 @@ function main() {
     const every = Math.max(20, Math.min(300, Number(rule.refreshSeconds) || RULE.refreshSeconds));
     for (const h of Object.values(handles)) if (h.pool) mountPool({ box: h.pool, read: readEth(address), every }).start();
     mountLife({ root: $('life'), runs: data.life?.runs });
+    mountTxbtc({ root: $('txbtc-list'), locks: data.txbtc, links: data.links, rpc: eth, btc: bitcoin, every, drawn: () => land({ moved: () => moved }) }).start();
   });
 }
 main();

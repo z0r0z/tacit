@@ -336,8 +336,14 @@ async function confirmDeposits(head) {
     fed.push({ record, refund, reclaimAt });
     fedKeys.push(k);
   }
-  // (a deposit stays among the young until the node has answered: a request that failed is made again next pass, and the node takes a deposit it has once)
-  if (fed.length) { await node('POST', '/deposited', { deposits: fed }); for (const k of fedKeys) young.delete(k); }
+  // (a deposit stays among the young until the node has taken it: a request that failed is made again next pass, one the node had no room for is
+  // told again, and the node takes a deposit it has once)
+  if (fed.length) {
+    const { left = [] } = await node('POST', '/deposited', { deposits: fed });
+    const out = new Set(left.map((d) => `${d.record}${d.refund}`.toLowerCase()));
+    fed.forEach((d, i) => { if (!out.has(`${d.record}${d.refund}`.toLowerCase())) young.delete(fedKeys[i]); });
+    if (left.length) log({ depositsLeftOut: left.length, why: 'the node\'s deposit book is full' });
+  }
 }
 
 /// Gives the node queue entries in requests it takes. The node refuses a request body over 1 MiB, and one entry is up to twice MAX_FORCED_LEN bytes

@@ -58,9 +58,7 @@ const reset = (over = {}) => {
   T.configure({ getLogs: getLogs, exodusSources: undefined });
 };
 const getLogs = async (f) => { logCalls.push(f.topics[1].map((h) => Number(BigInt(h)))); return f.topics[1].map((h) => served.get(Number(BigInt(h)))).filter(Boolean); };
-T.configure({
-  chainId: fx.chainId, contracts: { chain: CORE }, owner: () => TO,
-  readAt: async (to, data) => {
+const readChain = async (to, data) => {
     const sel = data.slice(2, 10), a = to.toLowerCase();
     chain.reads.push(sel);
     if (a === CORE.toLowerCase()) {
@@ -75,7 +73,11 @@ T.configure({
     if (a === HASHER && sel === 'a67e84b1') return '0x' + OWNER;
     if (a === HASHER && sel === 'd3b4feca') return climb(data);
     throw new Error(`unexpected read ${to} ${sel}`);
-  },
+  };
+T.configure({
+  chainId: fx.chainId, contracts: { chain: CORE }, owner: () => TO,
+  readEach: (to, data) => Promise.all([0, 1, 2].map(() => readChain(to, data).catch(() => null))),
+  readAt: (to, data) => readChain(to, data),
   read: async (to, data) => { chain.reads.push('eth_call:' + data.slice(2, 10)); return '0x'; },
   getBlock: async (tag) => ({ number: tag === 'latest' ? '0x100' : tag, timestamp: '0x' + chain.now.toString(16) }),
   sendTx: async (tx) => { chain.sent.push(tx); return { hash: '0x' + word(chain.sent.length) }; },

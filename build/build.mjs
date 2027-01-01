@@ -223,7 +223,7 @@ const PRAXIS_SIGNET_CB_FILES = [
 ];
 // dapp/face/ is the FACE RACE sale page: its config and drawing helpers, the catch-up recorder, then app.js, then the page.
 // dapp/shop/ is where a buyer takes an address from the shop: the shelf (its events and calls), then app.js, then the page.
-const SHOP_CB_FILES = ['pfp.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-starfish.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/book-core.js', 'shop/points-rules.js', 'shop/market-core.js', 'shop/market.js', 'shop/book.js', 'shop/vault-core.js', 'shop/vault-starfish.js', 'shop/vault.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
+const SHOP_CB_FILES = ['pfp.js', 'shop/early.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-starfish.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/book-core.js', 'shop/points-rules.js', 'shop/market-core.js', 'shop/market.js', 'shop/book.js', 'shop/vault-core.js', 'shop/vault-starfish.js', 'shop/vault.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
 const FACE_CB_FILES = ['face/config.js', 'face/pixel.js', 'face/catchup.js', 'face/app.js', 'face/index.html'];
 // dapp/fast/ is where TAC on Bitcoin goes to the private balance through a provider: its wiring and its page logic first, then app.js, then the page.
 const FAST_CB_FILES = ['pfp.js', 'fastbridge-price.js', 'fastbridge-reverse-client.js', 'fast/want.js', 'fast/discover.js', 'fast/sweep.js', 'fast/wire.js', 'fast/pair-keep.js', 'fast/pair-wire.js', 'fast/ui.js', 'fast/provide.js', 'fast/reverse.js', 'fast/via-estimate.js', 'fast/app.js', 'fast/index.html'];
@@ -236,7 +236,7 @@ const HELP_CB_FILES = ['help/ui.js', 'help/embed.js', 'help/app.js', 'help/index
 // dapp/nodes/ is the status page for the community nodes: the page logic, the shared document rules, then app.js and the page.
 const NODES_CB_FILES = ['nodes/ui.js', 'nodes-list.js', 'nodes/app.js', 'nodes/index.html'];
 // dapp/taxis/ is the Taxis page: Praxis-based Bitcoin locks, their mainnet demos and a research corner. Leaves first (decode, tracker, life), then ui.js, app.js, the page.
-const TAXIS_CB_FILES = ['taxis/decode.js', 'taxis/tracker.js', 'taxis/life.js', 'taxis/ui.js', 'taxis/app.js', 'taxis/index.html'];
+const TAXIS_CB_FILES = ['taxis/decode.js', 'taxis/tracker.js', 'taxis/life.js', 'taxis/ui.js', 'taxis/txbtc.js', 'taxis/app.js', 'taxis/index.html'];
 // dapp/crowd/ is who builds and backs Tacit (tools/crowd-snapshot.mjs writes it): app.js, then the page.
 const CROWD_CB_FILES = ['crowd/app.js', 'crowd/index.html'];
 const QUANTUM_CB_FILES = ['quantum/praxis-wall.js', 'quantum/index.html'];

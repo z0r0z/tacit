@@ -5,7 +5,7 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
-import { openBtcWallet } from '/trade/btc-session.js?cb=0a0f1084';
+import { openBtcWallet } from '/trade/btc-session.js?cb=c4e5583f';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -26,7 +26,7 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=14a412b3';
+const TACIT_URL = '/tacit.js?cb=adcd56c7';
 const CHAIN_URL = '/govern/chain.js?cb=39f090ee';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;

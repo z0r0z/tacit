@@ -47,7 +47,7 @@ const row = (x) => {
 
 // rpc(method, params) -> result; `shop` = the shop, or a list of them when more than one is open (both are read in one filter and folded onto one shelf, exactly as the page
 // does it); fromBlock = the earliest of their deploy blocks.
-export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, persistLag = 300, now = () => Date.now(), log = () => {} }) {
+export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, staleFor = 180000, persistLag = 300, now = () => Date.now(), log = () => {} }) {
   const shops = (Array.isArray(shop) ? shop : [shop]).filter(Boolean).map((a) => String(a).toLowerCase());
   const address = shops.length > 1 ? shops : shops[0];
   let st = null, running = null, checked = null, checking = null, loadedAt = -Infinity, savedBlock = -1;
@@ -107,7 +107,7 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
       out.push(...decodeBatch(await r('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls.slice(i, i + n)) }, 'latest']), n));
     }
     const good = folded.filter((x, i) => sameAddress(decodeAddress(out[at[i][0]]), x.listing.seller) && decodeBool(out[at[i][1]]) === true && decodeBool(out[at[i][0] + 1]) === false);
-    return { at: now(), block: s.block, listings: good.map(row).sort((a, b) => b.block - a.block || (a.id < b.id ? -1 : 1)) };
+    return { at: now(), block: s.block, events: eventsOf(s), listings: good.map(row).sort((a, b) => b.block - a.block || (a.id < b.id ? -1 : 1)) };
   }
 
   async function fresh() {
@@ -116,6 +116,17 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     if (checked && checked.block === s.block && now() - checked.at < checkEvery) return checked;
     if (!checking) checking = check(s).then((c) => (checked = c)).catch((e) => { log(`shop listings: check failed (${String(e.message || e).slice(0, 100)})`); return checked; }).finally(() => { checking = null; });
     return checking;
+  }
+
+  // The whole shelf for a page opening: the last check if it is at most `staleFor` old and nothing has happened in the shop since, with a newer one made behind the answer. (A new listing or a sale is
+  // checked at once. A question about one NFT or one seller waits for its own, and a
+  // page confirms what it was given against the chain.)
+  const eventsOf = (s) => `${s.logs.length}:${s.logs.at(-1)?.blockNumber}:${s.logs.at(-1)?.logIndex}`;
+  async function soon() {
+    const s = await load();
+    if (!s || !checked || checked.events !== eventsOf(s) || now() - checked.at > staleFor) return fresh();
+    const had = checked; fresh().catch(() => {});
+    return had;
   }
 
   return {
@@ -132,15 +143,15 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     },
     // The whole validated shelf as the last check made it (`{ at (ms), block, listings: [row] }`, rows carry the seller and the signature; callers must not change them), or null before the first pass.
     validated() { return fresh(); },
-    // -> { block, checkedAt, listings, next } or null before the first pass. `c` collection, `seller`, `id` a token id; `limit` 1..100; `cursor` an offset from `next`.
+    // -> { block, checkedAt, listings, next } or null before the first pass. `c` collection, `seller`, `id` a token id; `limit` 1..500; `cursor` an offset from `next`.
     // A check that failed serves the last good one; none yet: null.
     async view({ c = null, seller = null, id = null, limit = 50, cursor = 0 } = {}) {
-      const v = await fresh();
+      const v = await (c || seller || id != null ? fresh() : soon());
       if (!v) return null;
       const lc = c ? String(c).toLowerCase() : null, ls = seller ? String(seller).toLowerCase() : null, want = id != null ? String(BigInt(id)) : null;
       const all = v.listings.filter((x) => (!lc || x.collection === lc) && (!ls || x.seller === ls) && (want == null || x.tokenId === want));
-      const at = Math.max(0, Math.floor(Number(cursor)) || 0), n = Math.max(1, Math.min(100, Math.floor(Number(limit)) || 50));
-      const page = all.slice(at, at + n).map(({ block, ...x }) => x);
+      const at = Math.max(0, Math.floor(Number(cursor)) || 0), n = Math.max(1, Math.min(500, Math.floor(Number(limit)) || 50));
+      const page = all.slice(at, at + n);      // (with the block each was listed in: a page orders equal prices by it, and would order them again once it had read the chain)
       return { block: v.block, checkedAt: Math.floor(v.at / 1000), total: all.length, listings: page, next: at + n < all.length ? String(at + n) : null };
     },
   };

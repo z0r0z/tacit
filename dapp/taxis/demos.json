@@ -6,7 +6,7 @@
     "btcTxScan": "https://tacitscan.io/tx/{id}",
     "btcBlock": "https://mempool.space/block/{id}",
     "btcAddress": "https://mempool.space/address/{id}",
-    "ethAddress": "https://etherscan.io/address/{id}",
+    "ethAddress": "https://etherscan.io/address/{id}", "ethTx": "https://etherscan.io/tx/{id}",
     "ethBlock": "https://etherscan.io/block/{id}",
     "gist": "https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76#{id}"
   },
@@ -15,6 +15,9 @@
     "address": "0x000000000000001a8f86d612db457d7c0252a282",
     "refreshSeconds": 45
   },
+  "txbtc": [
+    { "nft": "0xE09D4A69928b3CF70dC8809a062215b1864E90A4", "id": "87023244078735470453078311631749184086330763732980522095955030910696909994017", "mintTx": "0x208b460bc2dccaaaa69d7f3510ce136069a5debe1e413445168e3eda43c1af60" }
+  ],
   "demos": [
     {
       "id": "eth-75",
