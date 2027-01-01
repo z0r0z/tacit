@@ -25,6 +25,8 @@ function browser() {
     },
     removeItem: (k) => memory.delete(k),
   };
+  // Node 20 (CI) has no global navigator, nor does the suite runner's --no-experimental-global-navigator
+  if (typeof globalThis.navigator === 'undefined') Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {} });
   Object.defineProperty(navigator, 'locks', {
     configurable: true,
     value: {
