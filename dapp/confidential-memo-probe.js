@@ -43,12 +43,12 @@ export function makeMemoProbe({ secp, sha256, keccak256 }) {
 
   // The memo as my key reads it, or null if it is not one I could own: not a memo, or one whose owner is not bound to the
   // secret it carries (noise from a memo that is not mine fails that in one hash). The leaf is not looked at here.
-  // May throw on a malformed memo; callers that must be total (openMemo, the worker) catch.
-  function unseal(myPriv, memo) {
+  // May throw on a malformed memo; callers that must be total (openMemo, the worker) catch. `point`: the memo's shared point with this key (33 bytes), where
+  // it has been worked out already.
+  function unseal(myPriv, memo, point = null) {
     if (typeof memo === 'string') { memo = decodeMemo(memo); if (!memo) return null; }
     if (!memo || typeof memo !== 'object') return null;
-    const shared = pt(memo.ephemeralPub).multiply(BigInt(myPriv));
-    const ss = sha256(compress(shared));
+    const ss = sha256(point || compress(pt(memo.ephemeralPub).multiply(BigInt(myPriv))));
     const plain = xor(hexToBytes(memo.ciphertext), ss);
     if (plain.length !== MEMO_LEN) return null;
     const value = bToBig(plain.subarray(0, 8));
@@ -66,5 +66,13 @@ export function makeMemoProbe({ secp, sha256, keccak256 }) {
     try { return !!unseal(myPriv, memo); } catch { return false; }
   }
 
-  return { unseal, maybeMine, decodeMemo, RECEIVE_TAG, receiveIndexOf };
+  // maybeMine over many memos, with the shared points worked out together (`fast`, scan-fast.js); a memo it gives no point for is read as maybeMine reads it.
+  function maybeMany(myPriv, memos, fast = null) {
+    let points = null;
+    if (fast) try { points = fast.shared(BigInt(myPriv), memos.map((m) => { try { const d = typeof m === 'string' ? decodeMemo(m) : m; return d ? hexToBytes(d.ephemeralPub) : null; } catch { return null; } })); } catch { points = null; }
+    return memos.map((m, i) => { if (!points || !points[i]) return maybeMine(myPriv, m); try { return !!unseal(myPriv, m, points[i]); } catch { return false; } });
+  }
+  const sharedInScript = (scan, point) => compress(pt(bytesToHex(point)).multiply(scan));
+
+  return { unseal, maybeMine, maybeMany, sharedInScript, decodeMemo, RECEIVE_TAG, receiveIndexOf };
 }

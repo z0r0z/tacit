@@ -15,7 +15,7 @@
 // ./vendor/tacit-deps.min.js.
 
 import { build, transformSync } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConst } from 'node:zlib';
 import { resolve, dirname, join } from 'node:path';
@@ -423,7 +423,9 @@ function tidePreloads(text, { page, hero, css, art = null, mods = TIDE_MODS }) {
     if (!url) throw new Error(`${path} is not named by the ${page} page: update TIDE_MODS or BOLD_MODS in build/build.mjs`);
     walk(url);
   }
-  const add = [...seen].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
+  // (a module the page's import map sends to its versioned URL is preloaded there: a link to the bare one would load it twice)
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(text)?.[1] || '{"imports":{}}').imports;
+  const add = [...new Set([...seen].map((u) => map[u] || u))].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
   return text.replace(TAC_PAGE_UNPRELOAD, '').replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
     .replace(sheet, () => `<link rel="preload" href="/${css}?cb=${fileToken(css)}" as="style">\n${pic ? `<link rel="preload" href="${pic}" as="image" media="(min-width: 760px)" fetchpriority="high">\n` : ''}`);
 }
@@ -671,6 +673,24 @@ function liveParts(write) {
   if (write) writeFileSync(WELD_HTML, after);
   return ['index.html does not say what lander/contracts.js says is live'];
 }
+// A file under dapp/ as it is now: its text, its token and what it imports, each worked out once for as long as the file does not change. The walks below go
+// through the same few hundred modules for every page, and read each of them hundreds of times over a build without this.
+const readOnce = new Map();
+function asIs(path) {
+  const file = join(DAPP_DIR, path), s = statSync(file, { bigint: true }), at = `${s.mtimeNs}:${s.size}`, had = readOnce.get(file);
+  if (had && had.at === at) return had;
+  const bytes = readFileSync(file), made = {}, once = (k, f) => (k in made ? made[k] : (made[k] = f()));
+  const now = {
+    at,
+    get text() { return once('text', () => bytes.toString('utf8')); },
+    get token() { return once('token', () => createHash('sha256').update(bytes).digest('hex').slice(0, 8)); },
+    get statics() { return once('statics', () => [...now.text.matchAll(STATIC_IMPORT)].map((m) => m[2]).filter((u) => /^[./]/.test(u))); },
+    get imports() { return once('imports', () => [...now.statics, ...[...now.text.matchAll(DYNAMIC_IMPORT)].map((m) => m[2]).filter((u) => /^[./]/.test(u))]); },
+    get code() { return once('code', () => now.text.replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '')); },
+  };
+  readOnce.set(file, now);
+  return now;
+}
 function pageCacheBust(files, write) {
   const drift = [];
   for (const rel of files) {
@@ -678,9 +698,8 @@ function pageCacheBust(files, write) {
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8');
     const after = before.replace(/(["'])(\/[\w./-]+\.(?:js|css))\?cb=([A-Za-z0-9_-]+)\1/g, (m, q, path, got) => {
-      const src = join(DAPP_DIR, path);
-      if (!existsSync(src)) return m;
-      const want = createHash('sha256').update(readFileSync(src)).digest('hex').slice(0, 8);
+      if (!existsSync(join(DAPP_DIR, path))) return m;
+      const want = asIs(path).token;
       if (got !== want) drift.push(`${rel} ${path} ?cb=${got} but sha256(dapp${path})=${want}`);
       return `${q}${path}?cb=${want}${q}`;
     });
@@ -714,26 +733,27 @@ const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_B
 // file once its bytes are checked against its token, so a repeat visit asks the network for none of them. A browser without import maps
 // loads the modules as it always did. The preload links name the same tokened URLs, which a map does not rewrite (a preload of the bare URL
 // would fetch the module twice). Inline, the map is script to the page's CSP: its hash is pinned in script-src, as the other inline scripts'
-// are, and a page that already pins a hash for an inline script of its own is not supported here yet.
+// are; a page that pins a hash for an inline script of its own (PINNED_PAGES) keeps that one first, where its pattern looks for it, and the map's after it.
+// Only a module that some importer names with no token needs a line: one always named with its token is already at the URL the map would give.
 const DYNAMIC_IMPORT = /\bimport\(\s*(['"])([^'"]+)\1\s*\)/g;
 const IMPORTMAP_BLOCK = /<!-- importmap:begin -->[\s\S]*?<!-- importmap:end -->/;
-const fileToken = (path) => createHash('sha256').update(readFileSync(join(DAPP_DIR, path))).digest('hex').slice(0, 8);
+const fileToken = (path) => asIs(path).token;
 function importMapOf(page) {
   if (!IMPORTMAP_BLOCK.test(page)) return null;
   const code = page.replace(HEAD_BLOCK, '').replace(IMPORTMAP_BLOCK, '').replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '').replace(WARM_BLOCK, '');
-  const reached = new Set();
+  const reached = new Set(), bare = new Set();
+  const see = (spec, from) => { const u = new URL(spec, from); if (!u.search) bare.add(u.pathname); walk(u.pathname); };
   const walk = (path) => {
     if (reached.has(path) || !path.endsWith('.js') || !existsSync(join(DAPP_DIR, path))) return;
     reached.add(path);
     if (path.startsWith('/vendor/') || path.endsWith('.min.js')) return;            // a bundle: nothing in it to follow
-    const text = readFileSync(join(DAPP_DIR, path), 'utf8');
-    for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of text.matchAll(re)) if (/^[./]/.test(m[2])) walk(new URL(m[2], `https://x${path}`).pathname);
+    for (const u of asIs(path).imports) see(u, `https://x${path}`);
   };
   const roots = ((/<!-- preload-roots:([^>]*?)-->/.exec(page) || [])[1] || '').split(/[\s|]+/).filter(Boolean);
   for (const m of code.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"?]+)/g)) roots.push(m[1]);
   for (const r of roots) walk(r.split('?')[0]);
-  for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of code.matchAll(re)) if (/^[./]/.test(m[2])) walk(new URL(m[2], 'https://x/').pathname);
-  const entries = new Map([...reached].sort().map((path) => [path, `${path}?cb=${fileToken(path)}`]));
+  for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of code.matchAll(re)) if (/^[./]/.test(m[2])) see(m[2], 'https://x/');
+  const entries = new Map([...reached].filter((path) => bare.has(path)).sort().map((path) => [path, `${path}?cb=${asIs(path).token}`]));
   const text = JSON.stringify({ imports: Object.fromEntries(entries) });
   return {
     entries, text,
@@ -752,7 +772,7 @@ function preloadBlocks(page) {
   const urlOf = (path, seen = []) => {
     const re = new RegExp(`(["'])(${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\?cb=[A-Za-z0-9_-]+)?)\\1`);
     let m = re.exec(code);
-    for (const u of seen) { if (m) break; m = re.exec(readFileSync(join(DAPP_DIR, u.split('?')[0]), 'utf8').replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '')); }
+    for (const u of seen) { if (m) break; m = re.exec(asIs(u.split('?')[0]).code); }
     if (!m) throw new Error(`preload root ${path} is not imported by the page`);
     return m[2];
   };
@@ -762,9 +782,7 @@ function preloadBlocks(page) {
       const path = url.split('?')[0], file = join(DAPP_DIR, path);
       if (!existsSync(file)) throw new Error(`preload: ${url} is not in dapp/`);
       seen.add(url);
-      for (const m of readFileSync(file, 'utf8').matchAll(STATIC_IMPORT)) {
-        if (/^[./]/.test(m[2])) { const u = new URL(m[2], `https://x${path}`); walk(u.pathname + u.search); }
-      }
+      for (const spec of asIs(path).statics) { const u = new URL(spec, `https://x${path}`); walk(u.pathname + u.search); }
     };
     for (const r of list.trim().split(/\s+/).filter(Boolean)) walk(urlOf(r, seen));
     return seen;
@@ -811,12 +829,14 @@ function pageImportMaps(write) {
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8'), im = importMapOf(before);
     if (!im) continue;
-    if (PINNED_PAGES.some((pp) => pp.file === file)) throw new Error(`${rel} pins a hash for an inline script of its own: its import map is not supported yet`);
+    const own = PINNED_PAGES.find((pp) => pp.file === file), first = before.replace(IMPORTMAP_BLOCK, (x) => ' '.repeat(x.length)).search(/<script\b[^>]*\btype="module"|\brel="modulepreload"/);
+    if (first >= 0 && first < before.indexOf('<!-- importmap:begin -->')) throw new Error(`${rel}: the import map must come before the page's first module`);
     if (!/<!-- importmap:end -->\s*<!-- preload-roots:/.test(before) && before.indexOf('<!-- importmap:begin -->') > before.indexOf('<!-- preload:begin -->')) throw new Error(`${rel}: the import map must come before the preload links`);
     let after = before.replace(IMPORTMAP_BLOCK, () => im.block);
-    // script-src keeps its other sources and takes the map's hash in place of any earlier one
+    // script-src keeps its other sources, and the page's own hash if it pins one, and takes the map's in place of any earlier one
+    const pin = own ? verifyCspDigest(after, own.script) : null;
     after = after.replace(/(<meta http-equiv="Content-Security-Policy" content="[^"]*?script-src)([^;"]*)/, (_, head, sources) =>
-      `${head}${sources.replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g, '')} '${im.digest}'`);
+      `${head}${sources.replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g, '').replace(/^\s+'self'/, (self) => (pin ? `${self} '${pin}'` : self))} '${im.digest}'`);
     if (!after.includes(`'${im.digest}'`)) throw new Error(`${rel} has no script-src to pin the import map's hash in`);
     if (after !== before) { drift.push(`${rel} import map or its CSP hash is stale`); if (write) writeFileSync(file, after); }
   }
@@ -1069,7 +1089,7 @@ async function main() {
     console.log(`• page import maps: ${mapDrift.length ? 'updated' : 'unchanged'}`);
     const preDrift = pagePreloads(true);
     console.log(`• page preloads: ${preDrift.length ? 'updated' : 'unchanged'}`);
-    if (preDrift.length) tradeAssetPages(true);                 // the trade page's copy for each asset carries its preloads too
+    if (preDrift.length || mapDrift.length) tradeAssetPages(true);   // the trade page's copy for each asset carries its map and preloads too
     if (preDrift.length) pageCacheBust(TRADE_CB_FILES, true);   // and the preloads sit in the head the page's own tokens are read from
     if (preDrift.length) pageCacheBust(WELD_CB_FILES, true);    // the front page's preload blocks are in front/main.js, whose token the page carries
     const harnessDrift = pageCacheBust(HARNESS_CB_FILES, true);
@@ -1095,21 +1115,25 @@ async function main() {
     // with every dapp edit doesn't belong in git history. Round-trip
     // verified before writing so the artifact can never decode to bytes
     // other than the exact tacit.js the ?cb token was derived from.
-    console.log('• Compressing tacit.js (brotli q11)...');
     mkdirSync(OUT_DIR, { recursive: true });
-    brBytes = brotliCompressSync(appJs, { params: {
-      [zlibConst.BROTLI_PARAM_QUALITY]: 11,
-      // 16MB window (RFC 7932 max for standard streams — every browser's
-      // Content-Encoding: br decoder accepts it). Node defaults to 22
-      // (4MB), which leaves ratio on the table for a ~5MB input. This is
-      // NOT the non-standard LARGE_WINDOW extension.
-      [zlibConst.BROTLI_PARAM_LGWIN]: 24,
-      [zlibConst.BROTLI_PARAM_SIZE_HINT]: appJs.length,
-    } });
-    if (!brotliDecompressSync(brBytes).equals(appJs)) {
-      throw new Error('tacit.js.br round-trip mismatch — refusing to emit');
+    // The copy made last time is kept while it still unpacks to these exact bytes: q11 is most of a build's time, and tacit.js seldom changes between two.
+    try { const kept = readFileSync(BR_OUT); if (brotliDecompressSync(kept).equals(appJs)) brBytes = kept; } catch { /* none yet, or not readable */ }
+    console.log(brBytes ? '• tacit.js (brotli q11): unchanged' : '• Compressing tacit.js (brotli q11)...');
+    if (!brBytes) {
+      brBytes = brotliCompressSync(appJs, { params: {
+        [zlibConst.BROTLI_PARAM_QUALITY]: 11,
+        // 16MB window (RFC 7932 max for standard streams — every browser's
+        // Content-Encoding: br decoder accepts it). Node defaults to 22
+        // (4MB), which leaves ratio on the table for a ~5MB input. This is
+        // NOT the non-standard LARGE_WINDOW extension.
+        [zlibConst.BROTLI_PARAM_LGWIN]: 24,
+        [zlibConst.BROTLI_PARAM_SIZE_HINT]: appJs.length,
+      } });
+      if (!brotliDecompressSync(brBytes).equals(appJs)) {
+        throw new Error('tacit.js.br round-trip mismatch — refusing to emit');
+      }
+      writeFileSync(BR_OUT, brBytes);
     }
-    writeFileSync(BR_OUT, brBytes);
     console.log(`  ${BR_OUT}`);
     console.log(`  ${brBytes.length.toLocaleString()} bytes (${(100 * brBytes.length / appJs.length).toFixed(1)}% of raw) · ${sha384b64(brBytes)}`);
   }

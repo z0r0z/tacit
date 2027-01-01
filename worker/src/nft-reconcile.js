@@ -9,19 +9,20 @@ const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 const pad = (hex) => String(hex).replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
-// many reads in one eth_call, a few hundred at a time: -> [answer | null]
-export async function readMany(rpc, calls, size = 200) {
-  const out = [];
-  for (let i = 0; i < calls.length; i += size) {
-    const part = calls.slice(i, i + size);
-    out.push(...decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(part) }, 'latest']), part.length));
-  }
-  return out;
+// many reads in one eth_call, a few hundred at a time, and no more than `side` of those calls at once: -> [answer | null]
+export async function readMany(rpc, calls, size = 200, side = 4) {
+  const parts = [], out = [];
+  for (let i = 0; i < calls.length; i += size) parts.push(calls.slice(i, i + size));
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(side, parts.length) }, async () => {
+    for (let i = next++; i < parts.length; i = next++) out[i] = decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(parts[i]) }, 'latest']), parts[i].length);
+  }));
+  return out.flat();
 }
 
 // rpc(method, params); sets [{ key, address }]; h = the index's { cards: [{ collection, tokenId }], blocks: { key: block } }
 // -> { cards, blocks, stale, counts: { key: how many the collection says the wallet holds } }
-export async function reconcileHoldings({ rpc, sets, owner, h, chunk = 2000, maxChunks = 20, maxCandidates = 300 }) {
+export async function reconcileHoldings({ rpc, sets, owner, h, chunk = 2000, maxChunks = 20, maxCandidates = 2000 }) {
   const who = String(owner).toLowerCase();
   const balances = (await readMany(rpc, sets.map((s) => ({ to: s.address, data: '0x70a08231' + pad(who) })))).map((b) => (b === null ? null : BigInt(b)));
   if (balances.some((b) => b === null)) throw new Error('a collection did not say how many the wallet holds');
@@ -43,11 +44,12 @@ export async function reconcileHoldings({ rpc, sets, owner, h, chunk = 2000, max
       } catch { break; }
     }
     const candidates = [...new Set([...ids, ...have(s).map((c) => String(c.tokenId))])].slice(0, maxCandidates);
-    const owners = candidates.length ? await readMany(rpc, candidates.map((id) => ({ to: s.address, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }))).catch(() => []) : [];
-    return candidates.filter((id, k) => owners[k] && owners[k].slice(-40).toLowerCase() === who.slice(2));
+    const owners = candidates.length ? await readMany(rpc, candidates.map((id) => ({ to: s.address, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }))).catch(() => null) : [];
+    // (nobody said who holds them: what the index named stays, and the answer is not sure of it)
+    return owners && candidates.filter((id, k) => owners[k] && owners[k].slice(-40).toLowerCase() === who.slice(2));
   }));
   let cards = [...h.cards];
   sets.forEach((s, i) => { if (found[i]) cards = cards.filter((c) => !same(c.collection, s.address)).concat(found[i].map((id) => ({ collection: s.address, tokenId: id }))); });
   // (each of them was asked who holds it, so a list as long as the collection's own count is all of them, however it was found)
-  return { cards, blocks: h.blocks, stale: found.some((f, i) => f && BigInt(f.length) !== balances[i]), counts };
+  return { cards, blocks: h.blocks, stale: found.some((f, i) => off[i] && (!f || BigInt(f.length) !== balances[i])), counts };
 }

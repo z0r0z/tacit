@@ -7,8 +7,9 @@ import { lockOp } from './tacit-chain-lock.js';
 export { assetField };
 const te = new TextEncoder();
 const OP_HOP = 1;
-// 200 notes a page: this many pages is four million notes, far past any chain this wallet reads
+// at 200 notes a page, the fewest a leader gives, this many pages is four million notes: far past any chain this wallet reads
 const SCAN_PAGES_MAX = 20000;
+const SCAN_PAGE = 500, SCAN_AHEAD = 6;
 const OP_MIGRATE = 3;
 const OP_POOL = 4;
 
@@ -363,15 +364,16 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
     let next = from, rounds = 0;
-    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip)
+    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip): the largest page a leader gives, six ahead
     const ahead = new Map();
-    const pageAt = (at) => { let p = ahead.get(at); if (!p) { p = leader.notes(at, 200); p.catch?.(() => {}); ahead.set(at, p); } return p; };
+    const pageAt = (at) => { let p = ahead.get(at); if (!p) { p = leader.notes(at, SCAN_PAGE); p.catch?.(() => {}); ahead.set(at, p); } return p; };
     for (;;) {
       // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
       if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
       const page = await pageAt(next);
       ahead.delete(next);
-      if (page.leaves.length === 200 && page.next === next + 200) for (let at = page.next; at < page.total && at < page.next + 600; at += 200) pageAt(at);
+      const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
+      if (got >= 200 && page.next === next + got) for (let at = page.next; at < page.total && at < page.next + got * SCAN_AHEAD; at += got) pageAt(at);
       if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;

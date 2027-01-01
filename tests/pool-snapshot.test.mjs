@@ -15,7 +15,7 @@ import { sha256 as nobleSha256 } from '../node_modules/@noble/hashes/sha2.js';
 import { ETH_NODES, ETH_LOG_NODES } from '../dapp/eth-nodes.js';
 import { makeConfidentialMemo } from '../dapp/confidential-memo.js';
 import { makeMemoProbe } from '../dapp/confidential-memo-probe.js';
-import { SNAPSHOT, rawCid, cidSha, packPiece, unpackPiece, cutPieces, encodePiece, packInputs, unpackInputs, cutInputs, encodeInputs, gunzip, treesOf, poolTrees, sameTrees, loadSnapshot, fetchBlock, pointerCall, readPointer, selectLogs, TREE_SLOTS } from '../dapp/pool-snapshot.js';
+import { SNAPSHOT, PAGE_GATEWAYS, rawCid, cidSha, packPiece, unpackPiece, cutPieces, encodePiece, packInputs, unpackInputs, cutInputs, encodeInputs, gunzip, treesOf, poolTrees, sameTrees, loadSnapshot, fetchBlock, pointerCall, readPointer, selectLogs, TREE_SLOTS } from '../dapp/pool-snapshot.js';
 
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
@@ -121,7 +121,7 @@ async function snapshotOf(logs, to, inputs = null, cut = 3000) {
   return { cid, files };
 }
 const gatewayFetch = (files, { lie = new Set() } = {}) => async (url) => {
-  const m = String(url).match(/\/ipfs\/(b[a-z2-7]+)/);
+  const m = String(url).match(/\/(?:ipfs|snapshot\/block)\/(b[a-z2-7]+)/);
   if (!m || !files.has(m[1])) return new Response('no', { status: 404 });
   const host = new URL(url).host;
   const b = files.get(m[1]);
@@ -135,7 +135,7 @@ test('a snapshot loads from the gateways, a gateway\'s other bytes passed over; 
   const first = new URL(SNAPSHOT.gateways[0]).host;
   const got = await loadSnapshot(cid, { fetchImpl: gatewayFetch(files, { lie: new Set([first]) }), sha256, expect });
   assert.equal(got.logs.length, logs.length);
-  const all = new Set(SNAPSHOT.gateways.map((g) => new URL(g).host));
+  const all = new Set(PAGE_GATEWAYS.map((g) => new URL(g).host));
   await assert.rejects(() => loadSnapshot(cid, { fetchImpl: gatewayFetch(files, { lie: all }), sha256, expect }), /bytes that are not/);
   await assert.rejects(() => loadSnapshot(cid, { fetchImpl: gatewayFetch(files), sha256, expect: { ...expect, pool: '0x' + '11'.repeat(20) } }), /another pool/);
 });
@@ -283,7 +283,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
   };
   const files = snap ? snap.files : new Map();
   const fetchImpl = async (url, opts) => {
-    if (/\/ipfs\//.test(url)) { if (hold) await hold(url); if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url); }
+    if (/\/(ipfs|snapshot\/block)\//.test(url)) { if (hold) await hold(url); if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(PAGE_GATEWAYS.map((g) => new URL(g).host)) : new Set() })(url); }
     if (/\/pool\/snapshot$/.test(url)) return new Response('no', { status: 503 });
     const body = JSON.parse(opts.body);
     if (Array.isArray(body)) {
