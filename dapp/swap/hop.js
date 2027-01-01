@@ -394,8 +394,10 @@ export function makeHops(env) {
   return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
 }
 
-/// A raw token figure in its own decimals.
+/// A raw token figure in its own decimals, written as the swap card writes one: its thousands apart, and cut, never rounded up, as it also says the least a swap may bring.
 export function amount(raw, dec) {
-  const n = Number(BigInt(raw)) / 10 ** Number(dec);
-  return n >= 1000 ? n.toFixed(2) : String(Number(n.toPrecision(5)));
+  const v = BigInt(raw), d = Number(dec), n = Number(v) / 10 ** d;
+  const dp = Math.min(d, n >= 1000 ? 2 : n >= 1 ? 4 : n >= 0.01 ? 6 : n > 0 ? Math.max(8, Math.ceil(-Math.log10(n)) + 3) : 0);
+  const s = String(v / 10n ** BigInt(d - dp)).padStart(dp + 1, '0'), whole = s.slice(0, s.length - dp), part = s.slice(s.length - dp).replace(/0+$/, '');
+  return whole.replace(/\B(?=(\d{3})+$)/g, ',') + (part ? `.${part}` : '');
 }
