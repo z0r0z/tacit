@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=9df4dcb2">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=6290931c">
-<link rel="modulepreload" href="/front/main.js?cb=2bfeb0c6">
+<link rel="modulepreload" href="/front/main.js?cb=ec6cb80c">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -79,7 +79,7 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=519af5a7">
+<link rel="modulepreload" href="/portfolio.js?cb=34b73627">
 <link rel="modulepreload" href="/px-strip.js?cb=390d3995">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -1141,6 +1141,7 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .wbal .wb-k .tk.letter { font-size: 8px; }
 .wbal .wb-v { grid-column: 2; font: 500 15px var(--mono); text-align: right; }
 .wbal .wb-m { grid-column: 1; padding-left: 28px; font-size: 12px; color: var(--mute); }
+.wbal .wb-k:has(.pair) ~ .wb-m { padding-left: 41px; }
 .wbal .wb-m .chs { vertical-align: -3px; }
 .wbal .wb-u { grid-column: 2; text-align: right; font-size: 12px; color: var(--mute); }
 .keyrow .keyacts { display: flex; gap: 14px; flex: none; }
@@ -1502,8 +1503,8 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .ppg-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 999px; font-size: 11.5px; color: var(--mute); white-space: nowrap; }
 .ppg-tag i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ppg-list { list-style: none; margin: 0; padding: 0; }
+.ppg-list { border-bottom: 1px solid var(--hair); }
 .ppg-list > li { border-top: 1px solid var(--hair); }
-.ppg-list > li:last-child { border-bottom: 1px solid var(--hair); }
 .ppg-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 14px 4px; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
 .ppg-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 10px; }
 .ppg-row .ppg-ic { display: grid; place-items: center; }
@@ -3621,7 +3622,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=9df4dcb2"></script>
-<script type="module" src="/front/main.js?cb=2bfeb0c6"></script>
+<script type="module" src="/front/main.js?cb=ec6cb80c"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=18069069"></script>
 <script type="module" src="/front/coins.js?cb=86483e89"></script>
