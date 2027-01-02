@@ -3,10 +3,10 @@
 // this file reads the chain, draws, and sends. Everything is worked out from one reading of the vault, the pool and the wallet, taken again right before a send, and every send carries floors: a
 // price that moved past them is refused by the contracts, and nothing is taken. It is first drawn from the API's last reading, so it is whole before a node has answered; the chain's takes its place.
 import { VAULTS, LISTER, BUYBACK, POOLS, TAC, TAC_ETH, ETH, SEEDER, SIDE, MOST, E18, same, num, addressAt, addressesIn, wordsIn, tapeData, vaultCalls, poolCalls, poolFrom, pickPool, otherPool, routeData, pairData, balanceData, allowanceData, allowedAllData, ethBalanceData, ownerData, NAME, noncesData, textAt,
-  sharesFor, costOf, toSell, coveredBy, priceOf, oneFor, sayPrice, answersOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=56ac08d2';
-import { vaultSaid } from '/shop/book-core.js?cb=a354b19f';
+  sharesFor, costOf, toSell, coveredBy, priceOf, oneFor, sayPrice, answersOf, ethPerTac, ZROUTER, quoteRemove, less, planTake, planBuyShares, planPut, planSellShares, planAdd, planRemove, planOpen, text, percent, refusal, linePoints, SWAPPED, tradesOf, planStar, STAR_MOST } from '/shop/vault-core.js?cb=00000000';
+import { vaultSaid } from '/shop/book-core.js?cb=00000000';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { parseUnits } from '/trade/util.js?cb=d4b2bf29';
+import { parseUnits } from '/trade/util.js?cb=00000000';
 
 const FRESH = 12e3, WAIT = 1800, ROOM = 15, MORE = 60, FEW = 10;      // how old a reading may be (ms), how long a sent call stands (s), how many tiles are drawn at first and added at a time, and how many of the vault's beside another task
 const FAR = 0.05, ASK = 0.15;                             // the part of its worth a trade may lose to the fee and the price before it is coloured, and asked about
@@ -25,13 +25,13 @@ export function makeVault(kind, K, D) {
   let root = null, reading = null;
   // buying with coin held in Starfish (shop/vault-starfish.js, loaded when a buy is first looked at): offered only while the relay says it takes such a buy
   let sf = null, sfLoad = null, asking = false, watching = null;
-  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=5bad60b9').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
+  const starfish = () => (sfLoad ||= (D.starfish ? D.starfish() : import('/shop/vault-starfish.js?cb=00000000').then((m) => ({ ...m.makeVaultStarfish({ conn }), starQuote: m.starQuote, starFees: m.starFees, planHop: m.planHop, hopDesk: m.hopDesk }))).then((x) => (sf = x), (e) => { sfLoad = null; throw e; }));
   // privately: with coin already in Starfish, or (`hopping`, for the token) from this wallet through Starfish, a hop as the swap page makes one (swap/hop.js)
   const priv = () => V.mode === 'buy' && V.star && !!V.terms[V.pay], src = () => V.src || (W.account ? 'wallet' : 'balance'), hopping = () => priv() && V.what === 'token' && src() === 'wallet', starry = () => priv() && !hopping();
   const HOPS = `tacit-vault-hops-${kind}`, hopsKept = () => { try { return (JSON.parse(localStorage.getItem(HOPS) || '[]')).length > 0; } catch { return false; } };
   let hp = null, hpLoad = null, hopAt = 0;
-  const askYes = (text, opts) => import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts));
-  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=ebb3e002')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
+  const askYes = (text, opts) => import('/ask.js?cb=00000000').then((m) => m.ask(text, opts));
+  const hops = () => (hpLoad ||= Promise.all([starfish(), import('/swap/hop.js?cb=00000000')]).then(([x, m]) => (hp = m.makeHops({ wallet: conn.wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: () => { if (root?.isConnected) paintSum(); },
     desk: x.hopDesk({ kind, name, slip: () => V.starSlip, state: async () => { const S = await readChain(null); if (!S.pool) throw new Error('There is no pool to buy from right now.'); return S; } }) })), (e) => { hpLoad = null; throw e; }));
   // each hop on its way is moved on while the page is looked at: found in its block, then bought with (which this page starts by itself if it was here when the coin went in)
   function hopTick(sign = false) {
@@ -63,7 +63,7 @@ export function makeVault(kind, K, D) {
   const first = BigInt(name.vault) < BigInt(TAC);          // whether the shares are a pool's token0: a pool orders its two by address
 
   // ── reading ──
-  let libs = null; const lib = () => (libs ||= Promise.all([import('/trade/tape.js?cb=337da1f0'), import('/trade/chart.js?cb=e5459ce5')]).catch((e) => { libs = null; throw e; })); lib().catch(() => {});      // (fetched while the first reading is under way)
+  let libs = null; const lib = () => (libs ||= Promise.all([import('/trade/tape.js?cb=00000000'), import('/trade/chart.js?cb=00000000')]).catch((e) => { libs = null; throw e; })); lib().catch(() => {});      // (fetched while the first reading is under way)
   async function readChain(who, ask = many) {
     const vault = name.vault, own = name.pool ? [...poolCalls(name.pool), { to: name.pool, data: balanceData(who || ETH) }] : [], got = await ask([...own, ...vaultCalls(vault), { to: vault, data: balanceData(LISTER) }, { to: POOLS, data: first ? pairData(vault, TAC) : pairData(TAC, vault) }, { to: LISTER, data: routeData(vault) }, ...poolCalls(TAC_ETH)]), [supply, held, saved, list, route, ...te] = got.slice(own.length);
     // (the pool the lister prices by, and ours, are read even when a hundred others were opened before them; one it prices through the TAC/ETH pool is against TAC)

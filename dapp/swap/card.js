@@ -1,33 +1,33 @@
-import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
+import { mountMobilePicker } from '/sheet.js?cb=00000000';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
-import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=59ea4223';
-import { UserStopped } from '/trade/wallet.js?cb=c80eef57';
+import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=00000000';
+import { UserStopped } from '/trade/wallet.js?cb=00000000';
 import { declinedWords } from '/wallet-prompts.js';
 import * as WP from '/wallet-prompts.js';
-import { rpc as rpcRaw, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=d4b2bf29';
+import { rpc as rpcRaw, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=00000000';
 import { nodeHealth, hedgeDelay } from '/trade/rpc.js';
-import * as R from '/swap/route.js?cb=34f9fb59';
-import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=b2233769';
-import * as A from '/swap/aggregate.js?cb=51f537d2';
-import * as SV from '/swap/solvers.js?cb=402d2784';
-import { linkName, linkSides } from '/swap/link.js?cb=00bf0557';
-import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
-import { calmText } from '/relay-outcome.js?cb=ad7c898d';
-import * as GR from '/gas-relay.js?cb=0dc734de';
+import * as R from '/swap/route.js?cb=00000000';
+import { poolSlipBps, netOfFees, floorOf } from '/swap/slip.js?cb=00000000';
+import * as A from '/swap/aggregate.js?cb=00000000';
+import * as SV from '/swap/solvers.js?cb=00000000';
+import { linkName, linkSides } from '/swap/link.js?cb=00000000';
+import { routeLine } from '/swap/route-name.js?cb=00000000';
+import { calmText } from '/relay-outcome.js?cb=00000000';
+import * as GR from '/gas-relay.js?cb=00000000';
 import { checkSnwapCall, SNWAP_EXECUTORS, SAFE_EXECUTOR } from '/zrouter-guard.js';
-import { rewardPop } from '/reward-pop.js?cb=6b58b3f5';
-import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
-import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
-import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
-import { netPicker } from '/net-pick.js?cb=9229f173';
-import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+import { rewardPop } from '/reward-pop.js?cb=00000000';
+import { makePointsNote } from '/points-note.js?cb=00000000';
+import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=00000000';
+import { SERVED } from '/evm-pool-tokens.js?cb=00000000';
+import { netPicker } from '/net-pick.js?cb=00000000';
+import { addrView, addrFlat } from '/address-view.js?cb=00000000';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
-  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
@@ -137,7 +137,7 @@ function inOrder(rows) {
   return rows;
 }
 let TR = null;
-const trialsLoad = () => (TR ||= import('/swap/tried.js?cb=7b2f3c95').then((m) => m.makeTrials({ ethCall, batch: async (calls, o) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls), 'latest', o), calls.length), keccak: keccak_256, spender: R.ZROUTER })).catch((e) => { TR = null; throw e; }));
+const trialsLoad = () => (TR ||= import('/swap/tried.js?cb=00000000').then((m) => m.makeTrials({ ethCall, batch: async (calls, o) => V.decAggregate3(await ethCall(MULTICALL3, V.encAggregate3(calls), 'latest', o), calls.length), keccak: keccak_256, spender: R.ZROUTER })).catch((e) => { TR = null; throw e; }));
 // An aggregator's figure, taken to what its routes for this pair paid when one was last run (for an amount like this one).
 function honest(r, sq) {
   const t = r.sv && TRIED.get(pairOf(r.sv.id, sq.tokenIn, sq.tokenOut)), near = (n) => sq.amountIn <= t.wei * n && t.wei <= sq.amountIn * n, age = t ? Date.now() - t.at : 0;
@@ -282,7 +282,7 @@ async function checkAmmRoute() {
   fit('pay'); paint();
   if ((S.q || HOP.on) && `${S.pay}>${S.get}:${kindOf(S.pay, S.get)}` !== was) requote(true);
 }
-const listFiles = () => Promise.all([import('/swap/tokens.js?cb=73f33d2c'), import('/swap/uni-tokens.js?cb=866feaad'), import('/swap/extra-tokens.js?cb=733edd29')]);
+const listFiles = () => Promise.all([import('/swap/tokens.js?cb=00000000'), import('/swap/uni-tokens.js?cb=00000000'), import('/swap/extra-tokens.js?cb=00000000')]);
 function loadList() {
   if (TL.at) return Promise.resolve();
   return (TL.p ||= (async () => {
@@ -293,6 +293,14 @@ function loadList() {
 }
 let LOGOS = null;
 export const tokenLogos = () => (LOGOS ||= listFiles().then(([{ LIST }, { UNI }, { EXTRA }]) => { if (!TL.at) takeList(LIST, UNI, EXTRA); return (a) => LOGO[lc(String(a || ''))] || null; }).catch((e) => { LOGOS = null; throw e; }));
+// A token this page does not list, read at its address: null is Ethereum's own answer that none is there. A read no node answered is made again for as long as it is wanted, a minute at most,
+// and then fails as a read: it is never taken for that answer.
+async function tokenAt(address, wanted) {
+  for (let i = 0, end = Date.now() + 60e3; ; i++) {
+    try { return await R.readToken({ ethCall, keccak256: keccak_256, address }); } catch (e) { if (Date.now() > end || !wanted()) throw e; }
+    await new Promise((ok) => setTimeout(ok, Math.min(4000, 500 * 2 ** i)));
+  }
+}
 const pooled = (k) => !!SERVED[k];
 const tacitPooled = (k) => isEth(k) || tacitKey(k) || pooled(k);
 let LISTED = { rows: null, custom: null, list: [], by: new Map() };
@@ -348,7 +356,7 @@ const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
 // Each of the three readers is answered from nodes of its own (`voice`), and two have to agree. A route that is down fails the lookup, which is made afresh when asked again:
 // the name is never given to a node in the open (`sensitive`).
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=ea8c5718')]).then(([n, d, p]) => {
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=00000000'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=00000000')]).then(([n, d, p]) => {
   const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
   return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
 }).catch((e) => { namesP = null; throw e; }));
@@ -921,7 +929,7 @@ const PK = new Proxy({ teth: 'eth', [lc(R.TAC)]: 'tac', [lc(R.CUSD)]: 'cusd', [l
 const POOL_TK = new Proxy({ eth: 'cETH', tac: 'cTAC', cbtc: 'cBTC', cusd: 'cUSD' }, { get: (o, k) => (k in o ? o[k] : ownPool(k)?.ticker) });
 let uxP = null;
 const getUx = () => (H.getUx ? H.getUx() : uxP ||= (async () => {
-  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=af484176'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
+  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=00000000'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp: d.secp, keccak256: d.keccak_256, sha256: d.sha256, network: 'mainnet' });
 })().catch((e) => { uxP = null; throw e; }));
@@ -932,7 +940,7 @@ const tipFor = (units) => {
   const k = String(units), c = TIPS.get(k);
   if (c && Date.now() - c.at < 30e3) return c.p;
   for (const [x, v] of TIPS) if (Date.now() - v.at >= 30e3) TIPS.delete(x);
-  const p = import('/teth/read.js?cb=4a125d50').then((m) => m.wrapQuote(units * E10)).then((x) => x.tip, () => { if (TIPS.get(k)?.p === p) TIPS.delete(k); return null; });
+  const p = import('/teth/read.js?cb=00000000').then((m) => m.wrapQuote(units * E10)).then((x) => x.tip, () => { if (TIPS.get(k)?.p === p) TIPS.delete(k); return null; });
   TIPS.set(k, { p, at: Date.now() });
   return p;
 };
@@ -1806,7 +1814,8 @@ async function anyAccess(q, from, { permit2 = true } = {}) {
   const t = tokenOf(lc(q.token)), acc = await R.readAccess({ ethCall, token: q.token, owner: from });
   if (acc.balance < q.maxIn) throw new Error(`Not enough ${t.sym}: the swap may spend up to ${tidy(amtFmt(q.maxIn, t.dec))}.`);
   if (acc.allowed >= q.maxIn) return { kind: 'approved' };
-  if (t.permit === undefined) t.permit = (await R.readToken({ ethCall, keccak256: keccak_256, address: q.token }).catch(() => null))?.permit ?? null;
+  // (a read no node answered is not "this token has no permit": that would be remembered, and each press would pay for an approval)
+  if (t.permit === undefined) { const till = Date.now() + 3000; t.permit = (await tokenAt(q.token, () => Date.now() < till).catch((e) => { if (e?.unread) throw e; return null; }))?.permit ?? null; }
   // (not DAI's permit: it can only grant an allowance without limit, and one that lasts)
   if (t.permit && t.permit !== 'dai' && acc.nonce != null) {
     say(`Sign the permit for your ${esc(t.sym)} in your wallet. The signature costs nothing.`);
@@ -1900,7 +1909,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=935a22bf').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=00000000').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 // New private swaps go through Starfish (swap/hop.js). The older way, through the V1 pool, takes no new ones; a swap already started through it keeps
 // its row and its buttons. (A test of that older flow sets globalThis.__TACIT_V1_PRIVATE_SWAPS__ = 'on' before the card is mounted.)
@@ -1923,7 +1932,7 @@ function hopTo(on = HOP.on) {
   if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
 }
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=ebb3e002').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=00000000').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -1978,7 +1987,7 @@ function paintHop() {
   if (!able) return;
   const on = HOP.on, pay = tokenOf(S.pay).sym, get = tokenOf(S.get).sym;
   if (on) hopPrice();
-  const q = on ? hopNow() : null, sum = (u) => (HOP.mod ? HOP.mod.amount(u, tokenOf(S.get).dec) : tidy(amtFmt(u, tokenOf(S.get).dec))), fig = (u) => esc(sum(u));
+  const q = on ? hopNow() : null, sum = (u) => tidy(amtFmt(u, tokenOf(S.get).dec)), fig = (u) => esc(sum(u));
   if (on) {
     const out = $('#out');
     if (q && !q.err) { const fees = q.depositFee + q.sendFee + q.bounty; HOP.last = { pair: hopPair(), about: q.about, fees, net: hopUnits() - fees }; }
@@ -2767,7 +2776,7 @@ async function exitGo() {
 }
 
 let PVP = null, PV = null;
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=ab7d41e6').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=00000000').then((m) => {
   PV = m.makePrivate({ getUx, account: pageWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -3378,9 +3387,9 @@ function openPicker(side, again = false, trigger = null, animate = false) {
       if (tokenOf(k)) { l.querySelectorAll('.pk-r').forEach((b) => { b.hidden = b.dataset.k !== k; }); return; }
       l.querySelectorAll('.pk-r:not([data-add])').forEach((b) => { b.hidden = true; });
       $('#pk-n').textContent = 'Reading the token…';
-      const t = await R.readToken({ ethCall, keccak256: keccak_256, address: k }).catch(() => null);
-      if (my !== seq || !qEl.isConnected || drawer?.exiting) return;
-      if (!t) { $('#pk-n').textContent = 'No token at that address on Ethereum.'; return; }
+      const still = () => my === seq && qEl.isConnected && !drawer?.exiting, t = await tokenAt(k, still).catch(() => undefined);
+      if (!still()) return;
+      if (!t) { $('#pk-n').textContent = t === null ? 'No token at that address on Ethereum.' : 'The network gave no answer for that address just now. Paste it again in a moment.'; return; }
       const add = { addr: k, sym: t.sym, name: t.name, dec: t.dec, permit: t.permit, icon: null, custom: true };
       $('#pk-n').insertAdjacentHTML('beforebegin', `<button type="button" class="pk-r" data-k="${esc(k)}" data-add="${esc(JSON.stringify(add))}">${letter(add, '')}<span><b>${esc(t.sym)}</b><small>${esc(t.name)}</small></span><em>Add</em></button>`);
       $('#pk-n').textContent = 'Check the address: anyone can make a token with any name.';
@@ -3460,6 +3469,7 @@ async function readFarms() {
 function params() {
   if (S.atomic) return atomicParams();
   if (ATOM.waitP && ASKED?.p === ATOM.waitP) return new URLSearchParams(ATOM.waitP);
+  if (S.note?.asked) { const p = new URLSearchParams(S.note.asked); p.delete('ext'); return p; }   // (a link still being looked up; `ext` is the page's own mark, no part of it)
   const p = new URLSearchParams(), sym = (k) => { const t = tokenOf(k); return t?.custom || (t?.addr && listed().filter((x) => nameIs(x, lc(t.sym))).length > 1) ? t.addr : t?.sym; };
   if (S.btc && !moving()) return p;
   if (S.pay !== lc(R.ZERO)) p.set('from', sym(S.pay));
@@ -3516,40 +3526,38 @@ function applyParams(p) {
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }
 let ASKED = null;
-function load(p, { fresh = true, late = true } = {}) {
+const knows = (v) => { const x = linkName(v); return x === 'teth' || x === 'btc' || listed().some((t) => nameIs(t, x) || t.addr === x); };   // (BTC is a side of the card, in no list)
+// What a link names and this page does not know yet (a name of the long token list, an address) is looked up, both sides of it, and the link is then opened once, whole. Until then the card says that
+// it is looking and the address bar keeps the link; that a token is not there is said once that is known.
+async function lookUp(p) {
+  const asks = [p.get('from'), p.get('to')].filter((v) => v && !knows(v));
+  if (!asks.length) return;
+  const sides = () => `${S.pay}>${S.get}:${S.inP}${S.outP}`, was = sides(), amt = S.amt, of = S.pay, same = () => ASKED?.p === p && !S.busy && sides() === was;
+  S.note = { h: 'Looking up the token in this link…', cls: '', asked: p }; ASKED = { p };   // (no pair yet: nothing else opens the link meanwhile)
+  const addrs = [...new Set(asks.map(lc))].filter((v) => /^0x[0-9a-f]{40}$/.test(v));
+  const [got] = await Promise.all([Promise.all(addrs.map((a) => tokenAt(a, same).catch(() => undefined))), loadList()]);
+  if (!same()) return;   // (the person chose another pair meanwhile)
+  const found = addrs.flatMap((a, i) => (got[i] && !listedAt(a) ? [{ addr: a, sym: got[i].sym, name: got[i].name, dec: got[i].dec, permit: got[i].permit, icon: null, custom: true }] : []));
+  if (found.length) S.custom = [...found, ...S.custom].slice(0, 20);
+  load(p, { late: false, typed: S.amt !== amt ? { amt: S.amt, of } : null });
+  const left = asks.filter((v) => !knows(v)), none = (v) => got[addrs.indexOf(lc(v))] === null;
+  if (left.some((v) => (addrs.includes(lc(v)) ? !none(v) : !TL.at))) S.note = { h: 'The network gave no answer for the token in this link, so the card opened on another pair. Reload the page to try it again.', cls: '', asked: p };
+  else if (left.some(none)) S.note = { h: 'There is no token at the address in this link, so the card opened on another pair.', cls: '' };
+  else if (left.includes(p.get('from')) && !S.note) S.note = { h: 'The token this link pays with is not in the list, so the card opened on another one. Paste its address in the From picker to add it.', cls: '' };
+  changed(); paintQuote();
+  if (W.account) readBalances().then(paintSides, () => {});
+}
+function load(p, { fresh = true, late = true, typed = null } = {}) {
   if (S.busy) return false;
   if (S.atomic && !atomicAsk(p)) setAtomic(false);
   if (fresh) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.mq = null; S.pay = lc(R.ZERO); S.get = lc(R.TAC); S.amt = ''; LATER.on = false; clearTo(); }
   for (const v of [p.get('from'), p.get('to')]) if (v) LINKED.add(linkName(v));
   S.note = ''; applyParams(p);
   if (FLOW && !flowFit()) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.amt = ''; applyParams(new URLSearchParams(FLOW_PAIR[FLOW])); flowFit(); }
+  if (typed && S.pay === typed.of) S.amt = fitAmt(typed.amt);   // (typed while the link was being looked up, and still in the coin it was typed in)
   ASKED = { p, pair: `${S.pay}>${S.get}` };
   S.q = null; S.pick = null; S.hold = false; S.ack = false;
-  const named = [p.get('from'), p.get('to')].filter((v) => v && !/^0x/i.test(v)), mine = `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}`;
-  // Two sides that both have to be read (an address this page does not know, a name not in the list yet) are read first and the link is then applied once, whole.
-  const unknown = (v) => /^0x[0-9a-fA-F]{40}$/.test(v || '') && !tokenOf(lc(v)), toA = p.get('to');
-  const both = late && unknown(p.get('from')) && !!toA && (unknown(toA) || (!/^0x/i.test(toA) && linkName(toA) !== 'teth' && !listed().some((t) => nameIs(t, linkName(toA)))));
-  if (!both && named.some((v) => !listed().some((t) => nameIs(t, linkName(v))) && linkName(v) !== 'teth')) loadList().then(() => { if (ASKED?.p !== p || S.busy || `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` !== mine) return; const was = `${S.pay}>${S.get}:${S.inP}${S.outP}`; S.note = ''; applyParams(p); if (`${S.pay}>${S.get}:${S.inP}${S.outP}` !== was) { S.q = null; changed(); paint(); readBalances().then(paintSides); if (S.amt || moveOf()) requote(true); else syncMove(); } });
-  const f = p.get('from');
-  const pair0 = ASKED.pair, amt0 = S.amt;
-  if (!both && unknown(f)) R.readToken({ ethCall, keccak256: keccak_256, address: lc(f) }).then((t) => {
-    if (!t || ASKED?.p !== p) return;
-    S.custom = [{ addr: lc(f), sym: t.sym, name: t.name, dec: t.dec, permit: t.permit, icon: null, custom: true }, ...S.custom].slice(0, 20);
-    if (`${S.pay}>${S.get}` !== pair0 || S.amt !== amt0) { paint(); return; }
-    S.inP = false; S.pay = lc(f);
-    if (FLOW === 'shield' && flowFit()) { } else if (!kindOf(S.pay, S.get)) S.get = lc(R.TAC);
-    const a = p.get('amt'); if (a && parseUnits(a, t.dec)) S.amt = fitAmt(a);
-    paint(); readBalances().then(paintSides); if (S.amt) requote(true);
-  }).catch(() => {});
-  if (both || (late && unknown(toA))) (async () => {
-    const same = () => ASKED?.p === p && !S.busy && `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` === mine;
-    await loadList().catch(() => {});
-    if (!same()) return;
-    const ask = [both ? f : null, toA].filter(unknown).map(lc), got = await Promise.all(ask.map((address) => R.readToken({ ethCall, keccak256: keccak_256, address }).catch(() => null)));
-    if (!same() || (ask.length && !got.some(Boolean))) return;
-    got.forEach((tk, i) => { if (tk) S.custom = [{ addr: ask[i], sym: tk.sym, name: tk.name, dec: tk.dec, permit: tk.permit, icon: null, custom: true }, ...S.custom.filter((x) => x.addr !== ask[i])].slice(0, 20); });
-    load(p, { fresh: true, late: false });
-  })();
+  if (late && !atomicAsk(p)) lookUp(p);
   if ([S.pay, S.get].some((k) => { const t = tokenOf(k); return t && !SPRITE.has(t.icon) && !LOGO[k]; })) loadList();
   if (S.inP || S.outP) { warmPrivate(); farmsSoon(); privUp(); }
   if (hidden()) laterUp();
@@ -3593,7 +3601,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (!W.account || !W.prov ? null : W.prov.isWalletConnect ? { wc: true, address: W.account } : { uuid: W.uuid, address: W.account });
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=b98a1dfa').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=00000000').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3627,7 +3635,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=3bf478a0'), import('/btc/add-eth.js?cb=7a6675a5'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=00000000'), import('/btc/add-eth.js?cb=00000000'), import('/btc/payout.js?cb=00000000')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3664,7 +3672,7 @@ function probeAtomic() {
     try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }
-  ATOM.probing = import('/swap/atomic-probe.js?cb=7dc40016').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
+  ATOM.probing = import('/swap/atomic-probe.js?cb=00000000').then((m) => m.probeAtomic({ direct: globalThis.__TACIT_PAIR_SWAPS__ === 'on' })).catch(() => false).then(settle);
 }
 function arrows(box, attr) {
   box.addEventListener('keydown', (e) => {

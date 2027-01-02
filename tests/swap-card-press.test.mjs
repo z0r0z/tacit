@@ -227,6 +227,27 @@ test('a token is approved or signed for once, however many routes are tried', as
   assert.strictEqual((await t.run()).via, 'c'); assert.strictEqual(t.did.access, 1); assert.deepStrictEqual(t.did.tried, ['a', 'b', 'c']);
   assert.deepStrictEqual(['a', 'b', 'c'].map(t.out), [true, true, false]);
 });
+// `answers`: what each read of the token brings, in order, the last one again and again ('down': no node answered)
+async function access(answers) {
+  const did = { reads: 0, approved: 0, signed: 0 }, token = { sym: 'X', dec: 18 }; let clock = 0;
+  const names = { RELAY_MODE: null, lc: (x) => x, tokenOf: () => token, ethCall: null, keccak_256: null, tidy: String, amtFmt: String, esc: String, say: () => {}, setTimeout: (f) => f(), Date: { now: () => (clock += 400) },
+    R: { readAccess: async () => ({ balance: 9n, allowed: 0n, permit2: 0n, nonce: 1n }), ZROUTER: 'router', splitSig: () => ({}), permitTyped: (x) => x,
+      readToken: async () => { const a = answers[Math.min(did.reads++, answers.length - 1)]; if (a === 'down') throw Object.assign(new Error('The chain could not be read just now.'), { unread: true }); if (a instanceof Error) throw a; return a; } },
+    tokenName: async () => 'X', signTyped: async () => { did.signed++; return '0x'; }, signedOr: (sign) => sign(), approve: async () => { did.approved++; } };
+  const run = new Function(...Object.keys(names), `${fn('tokenAt')}${fn('anyAccess')}; return anyAccess;`)(...Object.values(names));
+  const got = await run({ token: '0xt', maxIn: 5n, deadline: 9n }, 'me', { permit2: false }).catch((e) => e);
+  return { did, token, got };
+}
+test('a token\'s permit that no node would read is asked for again, and is never taken for a token without one, which would cost an approval', async () => {
+  const once = await access(['down', { permit: '1' }]);
+  assert.deepStrictEqual([once.got.kind, once.did.signed, once.did.approved, once.token.permit], ['permit', 1, 0, '1']); assert.strictEqual(once.did.reads, 2);
+  const never = await access(['down']);
+  assert.match(never.got.message, /could not be read just now/); assert.deepStrictEqual([never.did.approved, never.did.signed, never.token.permit], [0, 0, undefined], 'nothing is asked of the wallet, and nothing is remembered');
+  assert.ok(never.did.reads > 2 && never.did.reads < 12, `asked ${never.did.reads} times over three seconds`);
+  for (const [name, a] of [['it has none', { permit: null }], ['it is no token the page can read', null], ['its own code will not answer', new Error('execution reverted')]]) {
+    const t = await access([a]); assert.deepStrictEqual([t.got.kind, t.did.approved, t.token.permit], ['approved', 1, null], name);
+  }
+});
 test('a check no node could run is not a route that failed: nothing else is tried', async () => {
   const t = pressing({ rows: [lane('a', 100000), lane('b', 99950)], firm: { a: 100000, b: 99950 }, sim: () => new Error('Failed to fetch') });
   await assert.rejects(t.run(), /could not be checked just now/); assert.deepStrictEqual(t.did.tried, ['a', 'a'], 'but it is asked for once more'); assert.ok(!t.out('a'));
