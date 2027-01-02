@@ -65,7 +65,7 @@ function renderLanes() {
   $('#gapnote').textContent = apart >= 0.01 ? 'A private pool prices tETH from its own reserves, so a thin one can sit well away from ETH, and a swap in it gets that price. Taking tETH out as ETH is one for one, less the relay’s fee.' : '';
 }
 
-const chart = mountChart($('#chart'), (h) => paintRead(h));
+const chart = mountChart($('#chart'), (h) => { S.read = h; paintRead(); });
 const RANGE_WORDS = { 1: 'past day', 7: 'past week', 30: 'past month', 90: 'past 3 months', 0: 'all time' };
 const KINDS = { held: 'ETH held', btc: 'On Bitcoin' };
 const btcTrades = () => D.btc?.trades || [];
@@ -87,8 +87,8 @@ function renderControls() {
   $('#chart-name').innerHTML = kind === 'btc' ? tn('tETH price on Bitcoin') : 'ETH held in the pool';
   $('#chart-pair').innerHTML = icon('teth') + (kind === 'btc' ? icon('btc') : '');
 }
-function paintRead(h = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, h = S.read || null;
   let out = '';
   if (V?.bars.length) {
     const { bars, unit, range, kind } = V, b = h?.b || bars.at(-1), first = bars[0].close, k = unit === 'usd' ? ethUsd() : 1;

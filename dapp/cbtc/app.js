@@ -86,7 +86,7 @@ function renderBacking() {
 }
 
 // ── the history: the locked bitcoin, and the cUSD lent, over time ──
-const chart = mountChart($('#chart'), (h) => paintRead(h));
+const chart = mountChart($('#chart'), (h) => { S.read = h; paintRead(); });
 const RANGE_WORDS = { 1: 'past day', 7: 'past week', 30: 'past month', 90: 'past 3 months', 0: 'all time' };
 const KINDS = { locked: 'BTC locked', out: 'cUSD out' };
 const histOf = () => D.hist?.[S.chart] || null;
@@ -103,8 +103,8 @@ function renderControls() {
   $('#chart-name').innerHTML = S.chart === 'locked' ? 'BTC locked' : tn('cUSD lent');
   $('#chart-pair').innerHTML = mark(S.chart === 'locked' ? 'btc' : 'cusd', 'tk sm');
 }
-function paintRead(h = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, h = S.read || null;
   let out = '';
   if (V?.bars.length) {
     const { bars, unit, range } = V, b = h?.b || bars.at(-1), first = bars[0].close, f = fmtOf(unit), chg = first > 0.05 * bars.at(-1).close ? b.close / first - 1 : null,   // a move from next to nothing is not a figure worth showing

@@ -318,7 +318,7 @@ function renderLanes() {
 }
 
 const chartHost = $('#chart');
-const chart = mountChart(chartHost, (h, rows) => { S.read = h ? { h, rows } : null; paintRead(); }, { onSelect: (w) => { S.sel = w; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = null; paintRead(); } });
+const chart = mountChart(chartHost, (h, rows) => { S.read = h ? { h, rows } : null; paintRead(); }, { onSelect: (w) => { S.sel = w; S.read = null; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = S.read = null; paintRead(); } });
 function priceFmt(unit, lane) {
   if (unit === 'usd') return (v) => usd(v);
   return lane === 'btc' ? (v) => `${satsFmt(v)} sats` : (v) => `${sig(v)} ETH`;
