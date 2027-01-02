@@ -1,5 +1,5 @@
 import '/relay-route.js?cb=e240e154';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
 import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=a719d4d2';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=1a651a6e';
@@ -7,7 +7,7 @@ import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, se
 import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=552ddbf9';
 import { overlay } from '/trade/sheet.js?cb=dc9667e1';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { mountDepth } from '/trade/depth.js?cb=3e92735f';
+import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=4080839b';
 import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=c8763966';
 import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=d4b2bf29';

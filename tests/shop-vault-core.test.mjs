@@ -116,7 +116,7 @@ test('opening the pool: the price asked is the price it opens at, and one too sm
   const S = { ...start, pool: null, vault: { ...start.vault, supply: 0n, held: 0n } }, open = (n, price, me = rich) => V.planOpen(S, me, { ids: Array.from({ length: n }, (_, i) => BigInt(i + 1)), price, ...o });
   const p = open(12, (965n * E) / 10n); assert.equal(p.shares, 12n * E); assert.equal(p.tac, 1158n * E); const w = words(p.calls.at(-1).data); assert.equal(listAt(w, 2).length, 12); assert.deepEqual([w[4], w[5]], [1158n * E, V.POOL_FEE]);
   assert.equal(open(3, 100n * E).error, 'At that price a pool needs 4 nuns to be worth trading in.'); assert.equal(open(4, 100n * E).error, undefined); assert.equal(open(100, 10n ** 14n).error, 'At that price the pool would be too small to trade in.');
-  assert.equal(open(12, 0n).error, 'Name the price of one nun in TAC.'); assert.equal(open(0, E).error, 'Pick the nuns to put in.'); assert.match(open(12, (965n * E) / 10n, { ...rich, tac: E }).error, /^That needs 1,158 TAC, and you hold 1\.$/);
+  assert.equal(open(12, 0n).error, 'Name the price of one nun in TAC.'); assert.equal(open(0, E).error, 'Pick the nuns to deposit.'); assert.match(open(12, (965n * E) / 10n, { ...rich, tac: E }).error, /^That needs 1,158 TAC, and you hold 1\.$/);
   assert.match(V.planOpen(start, rich, { ids: [1n], price: E, ...o }).error, /already/);
 });
 
