@@ -4680,6 +4680,8 @@ async function payFromWallet(btn) {
   });
 }
 
+// a wallet's points and claims name it, so they are asked for by the private route alone (own-reads.js): null when it does not answer
+const ownRead = (path, ms = 20e3) => import('/own-reads.js?cb=49511341').then((m) => m.ownJson(path, { ms })).catch(() => null);
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
 // ── Points, season 2 ── (what the card says of it and the TAC it owes; read apart from season 1's, which it never changes or waits for)
 const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', start: Date.UTC(2026, 11, 22), days: 90 };   // first day 2026-12-22 00:00 UTC, 90 days
@@ -4688,11 +4690,11 @@ SEASON2.end = SEASON2.start + SEASON2.days * 864e5;
 const ptsLede = (ms = Date.now()) => (ms < SEASON2.start ? 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.'
   : ms < SEASON2.end ? 'Season 2 (90 days from December 22) pays TAC for V2 deposits, proving and TAC/ETH liquidity. Depositing ETH into this pool no longer earns points.'
   : 'Deposit ETH into the pool and earn points.');
-// Season 2's TAC to claim for a wallet, from its own service (behind /s2/ on the same host: a plain GET, no cookies or headers) and its own distributor, written into this page:
+// Season 2's TAC to claim for a wallet, from its own service (behind /s2/ on the same host) and its own distributor, written into this page:
 // null when the service did not answer (what was read before stands), 0 when it has nothing usable or names another contract, else what that distributor says is owed under the proof.
 async function readSeason2Owed(who) {
   try {
-    const c = await fetch(`${API}/s2/claim/${who}`, { credentials: 'omit', signal: AbortSignal.timeout?.(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const c = await ownRead(`/s2/claim/${who}`, 15e3);
     if (c == null) return null;
     if (typeof c !== 'object' || Array.isArray(c) || String(c.distributor || '').toLowerCase() !== SEASON2.distributor.toLowerCase()) return 0n;
     const cum = /^\d{1,78}$/.test(String(c.cumulativeAmount ?? '')) ? BigInt(c.cumulativeAmount) : 0n;
@@ -4730,7 +4732,7 @@ function readPoints(force = false) {
   if (!who) { Object.assign(PTS, { who: null, v: null, err: null }); return Promise.resolve(); }
   if (!force && PTS.who === who && (PTS.reading || (PTS.v && Date.now() - PTS.at < 60e3))) return PTS.reading || Promise.resolve();
   PTS.who = who; PTS.err = null;
-  const get = (path) => fetch(`${API}/${path}/${who}`, { signal: AbortSignal.timeout?.(20e3) }).then((r) => { if (!r.ok) throw new Error(`${path} returned ${r.status}`); return r.json(); });
+  const get = (path) => ownRead(`/${path}/${who}`).then((v) => { if (!v) throw new Error(`${path} did not come`); return v; });
   PTS.reading = (async () => {
     const [p, c] = await Promise.all([get('points'), get('claim')]);
     let owed = 0n;

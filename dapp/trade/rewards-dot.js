@@ -1,8 +1,9 @@
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
+import { ownJson } from '/own-reads.js?cb=49511341';
 
-const KEY = 'tacit-rewards-owed-v1', TTL = 10 * 60e3, API = 'https://api.tacit.finance', DUST = 10n ** 16n;
+const KEY = 'tacit-rewards-owed-v1', TTL = 10 * 60e3, DUST = 10n ** 16n;
 // The points program's seasons, each paid by its own distributor (fixed here) and read from its own service: season 1's at the root of the API, season 2's behind /s2/.
-const SEASON1 = { distributor: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', api: API }, SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', api: `${API}/s2`, named: true };   // (named: its service must name that distributor, or its numbers are not used)
+const SEASON1 = { distributor: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', path: '' }, SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: '/s2', named: true };   // (named: its service must name that distributor, or its numbers are not used)
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
 
 export const rememberOwed = (address, on) => store.set(KEY, JSON.stringify({ a: String(address).toLowerCase(), at: Date.now(), on: !!on }));
@@ -10,10 +11,10 @@ const cached = (address) => { try { const c = JSON.parse(store.get(KEY) || 'null
 
 const call = ({ to, data }) => rpc('eth_call', [{ to, data }, 'latest']);
 
-// What one season still owes the address: its service's total (a plain GET) less what its own distributor says is paid.
+// What one season still owes the address: its service's total, asked for by the private route alone (own-reads.js), less what its own distributor says is paid.
 async function pointsOwed(address, season = SEASON1) {
   const [c, paid] = await Promise.all([
-    fetch(`${season.api}/claim/${address}`, { credentials: 'omit', signal: AbortSignal.timeout(10e3) }).then((r) => (r.ok ? r.json() : null)),
+    ownJson(`${season.path}/claim/${address}`, { ms: 10e3, near: true }),
     call({ to: season.distributor, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt),
   ]);
   if (!c) throw new Error('the points reward could not be read');

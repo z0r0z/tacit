@@ -3,6 +3,7 @@ import * as M from '/vault/math.js?cb=57814eee';
 import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=1ce94d61';
 import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
 import { quoteBuy, GAS_KEEP as BUY_GAS } from '/vault/close.js?cb=2d1aac17';
+import { ownJson } from '/own-reads.js?cb=49511341';
 
 const WAD = 10n ** 18n, ZERO = '0x0000000000000000000000000000000000000000';
 const MIN_LIQUIDITY = 1000n, EMPTY_LP = 1000000n;
@@ -216,13 +217,18 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const acc = W.account || null;
     if (Date.now() - P.campAt < 60e3 && P.campFor === acc) return;
     P.campAt = Date.now(); P.campFor = acc;
+    let c = null;
     try {
-      const r = await fetch(`${cfg.campaign}/lp${acc ? `?address=${acc}` : ''}`, { signal: AbortSignal.timeout(8000) });
-      const j = r.ok ? await r.json() : null;
-      P.camp = j && j.enabled ? j : null;
-    } catch { P.camp = null; }
-    P.campRead = true;
+      const r = await fetch(`${cfg.campaign}/lp`, { signal: AbortSignal.timeout(8000) }), j = r.ok ? await r.json() : null;
+      c = j && j.enabled ? j : null;
+    } catch { /* nothing is shown of it */ }
+    if (P.campFor !== acc) return;                    // (the wallet changed while it was read: that one's own read draws it)
+    P.camp = c; P.campRead = true;
     draw(); onChange?.();
+    // What this wallet has had of it names the wallet, so it is asked for by the private route alone, and only while there are terms to show it beside.
+    if (!acc || !termsNow()) return;
+    const own = await ownJson(`${cfg.campaignPart}?address=${acc.toLowerCase()}`, { ms: 15e3 });
+    if (own?.mine && P.camp === c && P.campFor === acc) { P.camp = { ...c, mine: own.mine }; draw(); onChange?.(); }
   }
   const dayText = (day) => new Date(day * 86400e3).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const tacText = (wei) => M.fmtUnits(BigInt(wei), 18, 2);

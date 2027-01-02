@@ -6,6 +6,7 @@ import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtP
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { ownJson } from '/own-reads.js?cb=49511341';
 import { watchPfps } from '/pfp.js?cb=5b4b74f2';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
@@ -90,19 +91,33 @@ let paidS1 = null;
 const readPaidS1 = () => get(`${POINTS_S1}/mine`).then((m) => { const c = m?.pocket?.creditedWei; if (/^\d+$/.test(String(c ?? ''))) { paidS1 = BigInt(c); if (points) paintNet(); } }).catch(() => {});
 readPaidS1();
 let pointsFor = null;
+// What the address here has been paid (`account` in the service's answer) names it, so it is asked for by the private route alone (own-reads.js), and again only once more has been paid out: the
+// pot's public total says so. One that did not come is asked for again at the next look.
+let paidPart = null, paidAsking = false;      // { a, mark, account }
+const paidMark = (v) => `${v?.lastPaidDay}:${v?.pocket?.creditedWei}`;
+const withPaid = (v) => (v && paidPart && paidPart.a === me() ? { ...v, account: paidPart.account } : v);
+async function readPaid() {
+  const a = me();
+  if (!a || !points || paidAsking || (paidPart?.a === a && paidPart.mark === paidMark(points))) return;
+  paidAsking = true;
+  const v = await ownJson(`/s2/mine?address=${a}`, { ms: 15e3 });
+  paidAsking = false;
+  if (v?.account) { paidPart = { a, mark: paidMark(v), account: v.account }; points = withPaid(points); paint(); }
+  if (me() !== a) readPaid();                 // another address was typed meanwhile
+}
 async function readRemote() {
   const a = addr();
   const d = utcDay();
-  const [m, t, b] = await Promise.all([get(`${POINTS}/mine${a ? `?address=${a.toLowerCase()}` : ''}`), get(`${API}/prover/pool/credits?day=${d}`), get(`${API}/prover/board/credits?day=${d}`)]);
+  const [m, t, b] = await Promise.all([get(`${POINTS}/mine`), get(`${API}/prover/pool/credits?day=${d}`), get(`${API}/prover/board/credits?day=${d}`)]);
   if (b && Array.isArray(b.miners)) { const ms = b.miners.map(cleanMiner).filter(Boolean); boardDay = { day: d, points: sumPoints(ms), miners: ms }; }
   if (a !== addr()) return;
   // A read that fails keeps what the last one said for the same address, so one missed answer does not blank the TAC figures.
   const same = a === pointsFor;
   pointsFor = a;
-  points = m || (same ? points : null);
+  points = withPaid(m || (same ? points : null));
   tally = t ? { ...t, miners: (t.miners || []).map(cleanMiner).filter(Boolean) } : same ? tally : null;
   paintNet(); paintFeed(); paintDetail(); paintGpu(); paintPot();
-  readHistory();
+  readHistory(); readPaid();
 }
 
 // The streak: days in a row this address earned points. Each paid day is a public record the points service keeps (/mine/day/<n>), the same for everyone, so asking for one says

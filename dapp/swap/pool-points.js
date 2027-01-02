@@ -1,6 +1,7 @@
 // TAC for tETH put in the Bitcoin tETH pool (the points service's /tethbtc/pool; btchold-claim.js says what is signed). It is one join with tETH held on Bitcoin
 // (the same record in this browser, so either place's Join covers both). Once joined, each add this page knows of is sent once; one the pool has not taken yet
 // waits at the service and starts once it has.
+import { ownJson } from '/own-reads.js?cb=49511341';
 const POINTS = 'https://tacit-points.onrender.com';
 const JOINED = 'tacit-btchold-v1', SENT = 'tacit-btcpool-pts-v1';
 // answers that will not change, so the add is not sent again
@@ -27,12 +28,17 @@ export const tacSays = (x) => (x >= 10 ? Math.round(x).toLocaleString('en-US') :
 export const untilSays = (v) => (v?.endSec ? new Date(v.endSec * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '');
 
 let kept = { at: 0, key: '', v: null };
-export async function readPoolPoints(address, { force = false, fetchImpl = fetch } = {}) {
+// The terms are read as they are; what an address that joined has in it names the address, so it is asked for by the private route alone (own-reads.js), and only while the program is open.
+export async function readPoolPoints(address, { force = false, fetchImpl = fetch, own = ownJson } = {}) {
   const key = address || '';
   if (!force && kept.key === key && kept.v && Date.now() - kept.at < 60e3) return kept.v;
   try {
-    const r = await fetchImpl(`${POINTS}/tethbtc/pool${address ? `?address=${address}` : ''}`, { signal: AbortSignal.timeout(15e3), ...(force ? { cache: 'no-store' } : {}) });
-    if (r.ok) kept = { at: Date.now(), key, v: await r.json() };
+    const r = await fetchImpl(`${POINTS}/tethbtc/pool`, { signal: AbortSignal.timeout(15e3), ...(force ? { cache: 'no-store' } : {}) });
+    if (r.ok) {
+      const v = await r.json(), was = kept.key === key ? kept.v?.account : null;
+      const mine = address && openNow(v) ? (await own(`/s1/tethbtc/pool?address=${address}${force ? '&fresh=1' : ''}`, { ms: 15e3 }))?.account : null;
+      kept = { at: Date.now(), key, v: { ...v, account: mine || was || null } };      // (one that did not come leaves what was there)
+    }
   } catch { /* the last answer stands */ }
   return kept.key === key ? kept.v : null;
 }

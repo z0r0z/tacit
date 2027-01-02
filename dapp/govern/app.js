@@ -10,6 +10,7 @@ import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { CHOICE_RULE, SIDES, big, day, left, listHtml, mark, outcomeWord, passedOf, pctOf, sideHtml, sideOf, sidesOf, tac, totals } from '/govern/parts.js?cb=0036151f';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { ownFetch } from '/own-reads.js?cb=49511341';
 import { watchPfps } from '/pfp.js?cb=5b4b74f2';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
@@ -132,11 +133,12 @@ async function readWeight() {
     if (S.p?.id === p.id && who === W.account && /^0x[0-9a-fA-F]{64}$/.test(raw || '')) { S.weight = BigInt(raw); render(); }
   } catch { /* no archive answer */ }
 }
-// who this wallet hands its TAC to, and who hands theirs to it. An API without delegation answers 404: the page then leaves delegation out.
+// who this wallet hands its TAC to, and who hands theirs to it: it names the wallet, so it is asked for by the private route alone (own-reads.js). An API without delegation answers 404: the page then
+// leaves delegation out.
 async function readDelegation() {
   const who = W.account; if (!who) return;
   try {
-    const j = await getJson(`/delegation?address=${who.toLowerCase()}`);
+    const j = await getJson(`/delegation?address=${who.toLowerCase()}`, {}, ownFetch);
     if (who === W.account) { S.dg.avail = true; S.dg.me = j.delegate || null; S.dg.toYou = j.delegated_to_you || null; render(); }
   } catch (e) { if (e.status === 404 || e.status === 405) { S.dg.avail = false; render(); } }
 }
@@ -151,7 +153,7 @@ async function readCarry(again = false) {
   if (carryFor === key) return;          // that read is already out: a second one would only double the pace of the asking again
   clearTimeout(carryTimer); carryFor = key;
   try {
-    const j = await getJson(`/delegation?address=${who.toLowerCase()}&proposal=${p.id}`);
+    const j = await getJson(`/delegation?address=${who.toLowerCase()}&proposal=${p.id}`, {}, ownFetch);
     if (who === W.account && S.p?.id === p.id && j.on_proposal) {
       S.dg.on = { ...j.on_proposal, who }; render();
       // each read moves the count on by one page: ask again until it is whole

@@ -9,6 +9,7 @@ import { rememberOwed } from '/trade/rewards-dot.js?cb=220b00bc';
 import { readTasks, starfishView } from '/rewards/earn.js?cb=ef700683';
 import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+import { ownFetch, ownJson } from '/own-reads.js?cb=49511341';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1', SEEN = 'tacit-rewards-seen-v1';
@@ -40,17 +41,19 @@ const air = {
 };
 const within = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(20e3)]) : AbortSignal.timeout(20e3));
 const get = (path, signal) => fetch(`${API}/${path}`, { signal: within(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// What names an address (its points, its claims, its part in the pool) goes by the private route alone (own-reads.js): with the road down it is not read, and the page says so.
+const own = (path, signal, ms) => ownJson(`/${path}`, { signal, ms });
 // A points read tries twice (a cold service answers the second time) and says why the last try failed.
 async function readJson(path, signal, why) {
   for (let i = 0; i < 2; i++) {
     try {
-      const r = await fetch(`${API}/${path}`, { signal: within(signal) });
+      const r = await ownFetch(`${API}/${path}`, { signal: within(signal) });
       if (r.ok) return await r.json();
       why.v = `HTTP ${r.status}`;
       if (r.status < 500 && r.status !== 429) return null;
     } catch (e) {
       if (signal?.aborted) return null;
-      why.v = e?.name === 'TimeoutError' ? 'timed out' : 'network error';
+      why.v = e?.name === 'TimeoutError' ? 'timed out' : e?.routeDown ? 'the private route did not answer' : 'network error';
     }
     if (i === 0) await new Promise((res) => setTimeout(res, 800));
   }
@@ -127,7 +130,7 @@ function readPoints(address, signal) {
     if (!p || !c) return { error: true, why: why.v };                                            // /claim answers 0 for an account with nothing: no answer is a read that failed, not nothing owed
     const earned = BigInt(c?.cumulativeAmount || 0);
     // the chain did not answer here: what the service reads of the distributor stands in for what is shown (it is not offered to claim), and is asked for only now
-    const said = paid === null && earned > 0n ? await get(`claim/${address}`, signal) : null;
+    const said = paid === null && earned > 0n ? await own(`claim/${address}`, signal) : null;
     const claimed = paid ?? big(said?.claimedWei);
     return { points: Number(p.points) || 0, earned, claimed, owed: c?.proof && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
   }, signal);
@@ -135,9 +138,8 @@ function readPoints(address, signal) {
 const readAirdrop = (address) => keep(`airdrop:${address}`, () => air.status(address));
 
 // ── Season 2 ── (read on its own: nothing below waits for it, and whatever it does leaves season 1's reading and row as they were)
-const within2 = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(8e3)]) : AbortSignal.timeout(8e3));
-// a plain GET, no cookies and no custom headers; an object or null, whatever goes wrong
-const get2 = (path, signal) => fetch(`${API}/${SEASON2.path}${path}`, { credentials: 'omit', signal: within2(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// an object or null, whatever goes wrong
+const own2 = (path, signal) => own(`${SEASON2.path}${path}`, signal, 15e3);
 const big = (v) => (/^\d{1,78}$/.test(String(v ?? '')) ? BigInt(v) : 0n);
 const proofOk = (p) => Array.isArray(p) && p.length > 0 && p.length <= 64 && p.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)));
 // What season 2's service says of an address, kept a minute like the others: null when it did not answer (asked again at the next look), 'off' when it answered
@@ -148,21 +150,20 @@ function readSeason2(address, signal) {
   return keep(`points2:${address}`, async () => {
     try {
       const paidP = claimedOn(address, SEASON2.distributor).catch(() => null);
-      const c = await get2(`claim/${address}?chain=0`, signal);                  // the proof without the service's own read of the distributor: this page's is already on its way
+      const c = await own2(`claim/${address}?chain=0`, signal);                  // the proof without the service's own read of the distributor: this page's is already on its way
       if (c == null) return null;
       if (typeof c !== 'object' || Array.isArray(c) || !c.distributor) return { state: 'off' };
       if (String(c.distributor).toLowerCase() !== SEASON2.distributor.toLowerCase()) return { state: 'wrong' };
       const earned = big(c.cumulativeAmount), paid = earned > 0n ? await paidP : null;
       // the chain did not answer here: the service's reading of the distributor is asked for only now, for what is shown (it is not offered to claim)
-      const said = paid === null && earned > 0n ? await get2(`claim/${address}`, signal) : null;
+      const said = paid === null && earned > 0n ? await own2(`claim/${address}`, signal) : null;
       const claimed = paid ?? big(said?.claimedWei);
       return { state: 'live', earned, claimed, owed: proofOk(c.proof) && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
     } catch { return null; }
   }, signal);
 }
 // Season 2's public figures, each read once and shared by everything on the page that shows it (they carry no address, so they are read from the service as the landing page reads
-// them; what does carry one, an address's points, goes through the API like the rest of this page). The page's head asks for them before this script is here, and a plain fetch of the
-// same address is what takes up its answer.
+// them; what does carry one goes by the private route). The page's head asks for them before this script is here, and a plain fetch of the same address is what takes up its answer.
 const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const sfBucket2 = () => keep('sfb2', () => readSfBucket());
 const sfNow2 = () => keep('sf2', () => readSfPoints(sfBucket2()).then((v) => (v?.bucket || v?.ledger ? v : null)));
@@ -203,8 +204,8 @@ function readExtras2(address, signal) {
   return keep(`extras2:${address}`, async () => {
     const word = address.slice(2).padStart(64, '0'), sel = (to, data) => call({ to, data }).then(BigInt).catch(() => null);
     // what is in the Tide Pool is private on chain to anyone who was not told: the campaign's own count of it is asked for
-    const [v, pts, held, staked, lp, f, px, mine] = await Promise.all([sfNow2().catch(() => null), get2(`points/${address}`, signal), sel(POOL_LP, `0x70a08231${word}`), sel(FARM_OLD, `0x98807d84${word}`),
-      lpNow2().catch(() => null), farmFacts().catch(() => null), spotNow().catch(() => null), getPot(`lp?address=${address}`)]);
+    const [v, pts, held, staked, lp, f, px, mine] = await Promise.all([sfNow2().catch(() => null), own2(`points/${address}`, signal), sel(POOL_LP, `0x70a08231${word}`), sel(FARM_OLD, `0x98807d84${word}`),
+      lpNow2().catch(() => null), farmFacts().catch(() => null), spotNow().catch(() => null), own2(`lp?address=${address}`, signal)]);
     const tide = Number(big(mine?.pools?.[0]?.mineTideUsdWei ?? 0)) / 1e18;
     const a = v?.ledger?.accounts?.find((x) => String(x.address).toLowerCase() === address.toLowerCase()), perDay = a ? sfWalletPerDay(v, a.unlocking) : null;
     const wei = pts?.today?.tacWei && big(pts.today.tacWei) > 0n ? big(pts.today.tacWei) : 0n, shares = (held ?? 0n) + (staked ?? 0n);
@@ -510,7 +511,7 @@ async function pointsTx(address, season = SEASON1) {
     }
     return wallet.sendTx({ to: season.distributor, data, from: address });
   };
-  const read = () => get(`${season.path}claim/${address}?chain=0`);          // the proof and the amount: what has been claimed is the contract's to say, in the call below
+  const read = () => own(`${season.path}claim/${address}?chain=0`);          // the proof and the amount: what has been claimed is the contract's to say, in the call below
   try { return await attempt(await read()); } catch (e) {
     if (!e.stale) throw e;
     try { return await attempt(await read()); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
@@ -775,7 +776,7 @@ async function paintDays(d) {
   const el = d.querySelector('.days'), a = d.dataset.days;
   if (el.dataset.done === a) return;
   el.innerHTML = '<p class="st mute">Loading…</p>';
-  const r = await keep(`days:${a}`, () => get(`points/${a}/days`));
+  const r = await keep(`days:${a}`, () => own(`points/${a}/days`));
   if (!el.isConnected) return;
   if (!r || !Array.isArray(r.days)) { el.innerHTML = '<p class="st warn">Could not load this. Close it and open it again.</p>'; return; }
   // (season 1's service still counts the days after its last one; they pay nothing and are not the season's, so they are not listed)

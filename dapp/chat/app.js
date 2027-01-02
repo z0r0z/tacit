@@ -5,6 +5,7 @@ import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from 
 import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
 import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
+import { ownFetch } from '/own-reads.js?cb=49511341';
 import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=5b4b74f2';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
 alsoGwei();   // a wallet with no .wei name shows its .gwei one
@@ -35,7 +36,8 @@ const button = (className, label, onclick, title) => {
   return b;
 };
 
-// posting takes a holding: say so before anything is typed or signed
+// posting takes a holding: say so before anything is typed or signed. The question names the wallet, so it goes by the private route alone (own-reads.js); a chat on this computer is asked as it is.
+const askGate = API === '/chat' ? (u, i) => fetch(u, i) : ownFetch;
 let gated = null, gateAt = 0;
 async function gate(again = false) {
   const account = me();
@@ -46,7 +48,7 @@ async function gate(again = false) {
   gateAt = Date.now();
   try {
     const s = savedSession(account);
-    const data = await (await fetch(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
+    const data = await (await askGate(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
       ...(s && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth }) }) })).json();
     if (me() !== account) return;
     $('gate').hidden = data.eligible !== false;

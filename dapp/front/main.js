@@ -59,6 +59,7 @@ import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
 import { apiFetch, keeperFetch, walletRpcFetch } from '/private-route.js';
+import { ownJson } from '/own-reads.js?cb=49511341';
 // What this page asks of the relay's API goes by the private route, set here before anything is asked. The plain URL is the one esplora-route.js and the wallet's modules import, so the page runs one copy.
 // Background voucher requests have a route fetch of their own with no direct path: one the route cannot carry fails and waits for the next tick.
 globalThis.__tacitRelayFetch ||= apiFetch();
@@ -8343,8 +8344,10 @@ function noteSeen(rows) {
   store.set(PTS_SEEN, all);
 }
 const ptsGet = (path) => fetch(`${API}/${path}`, { signal: within(20e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// an address's own points and claims name it, so they are asked for by the private route alone (own-reads.js): null when it does not answer, as for any read that failed
+const ptsOwn = (path) => ownJson(`/${path}`);
 async function readRow(addr, label) {
-  const get = ptsGet;
+  const get = ptsOwn;
   const [p, c, held, days] = await Promise.all([get(`points/${addr}`), get(`claim/${addr}`), ethCall(ADDR.tac, SEL.balanceOf + addrWord(addr)).then((r) => wordAt(r, 0)).catch(() => null), get(`points/${addr}/days`)]);
   const owedHex = c?.proof && c.cumulativeAmount ? await ethCall(DISTRIBUTOR, '787eef2e' + addrWord(addr) + word(BigInt(c.cumulativeAmount))).catch(() => null) : c || !p ? '0x' : null, owed = owedHex == null ? 0n : wordAt(owedHex, 0);
   const hist = p ? days : null;
@@ -8384,13 +8387,13 @@ async function readPoints(current) {
 load.pts = () => { holdingRefresh(); return loadPoints(); };
 RETRY.points = () => loadPoints(true).then(() => rerender('pts')).catch(() => {});
 // ── Points, season 2 ── (the sheet's season 2 rows: asked for once season 1's are in and never waited for; whatever they do leaves season 1's rows, sums and claim as they were)
-const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', api: `${API}/s2`, start: Date.UTC(2026, 11, 22), days: 90, pot: 100000n * 10n ** 18n };   // first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days, a 100,000 TAC pot
+const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', start: Date.UTC(2026, 11, 22), days: 90, pot: 100000n * 10n ** 18n };   // first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days, a 100,000 TAC pot
 SEASON2.end = SEASON2.start + SEASON2.days * 864e5;
 const PTS2 = new Map();   // address -> { at, s, p, n }: the last answer s (null: none) and when it came, the read in flight p, and how many reads were started n
 const wei2 = (v) => (/^\d{1,78}$/.test(String(v ?? '')) ? BigInt(v) : 0n);
 const proofOk = (p) => Array.isArray(p) && p.length > 0 && p.length <= 64 && p.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)));
-// a plain GET (no cookies, no custom headers, eight seconds at most): the answer, or null whatever goes wrong
-const season2Get = (path) => fetch(`${SEASON2.api}/${path}`, { credentials: 'omit', signal: within(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// an address's own, by the private route alone (fifteen seconds at most): the answer, or null whatever goes wrong
+const season2Get = (path) => ownJson(`/s2/${path}`, { ms: 15e3 });
 // What season 2's service says of an address: null when it did not answer; { state: 'off' } when it answered with nothing usable or names no distributor (no list out yet);
 // { state: 'wrong' } when it names another contract's; else { state: 'live', earned, claimed, owed, unread }, with what its own distributor says it has paid the address.
 async function readSeason2(addr) {
@@ -13623,14 +13626,18 @@ const TBP = { v: null, at: 0, p: null, sending: null, joining: false };
 const TBP_STORE = 'tacit-btchold-v1';
 const tbpOf = (pub) => (store.get(TBP_STORE) || {})[pub] || null;
 const tbpPut = (pub, v) => { const all = store.get(TBP_STORE) || {}; all[pub] = v; store.set(TBP_STORE, all); };
-// only a key that joined names its address to the points service; otherwise the program's terms are read without one
+// only a key that joined names its address to the points service, and by the private route alone (own-reads.js), while the program is open; the terms are read without one
 const tbpAddress = () => (S.key && tbpOf(S.key.pubHex)?.address) || null;
 function tbpRead(force = false) {
   if (TBP.p) return force ? TBP.p.then(() => tbpRead(true)) : TBP.p;
   if (!force && TBP.at && Date.now() - TBP.at < 5 * 60e3) return Promise.resolve(TBP.v);
   const me = tbpAddress();
-  return (TBP.p = fetch(`${POINTS_DIRECT}/tethbtc${me ? `?address=${me}` : ''}`, { signal: within(15e3), ...(force ? { cache: 'no-store' } : {}) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    .then((v) => { if (v) TBP.v = v; TBP.at = Date.now(); return TBP.v; }).finally(() => { TBP.p = null; }));
+  return (TBP.p = fetch(`${POINTS_DIRECT}/tethbtc`, { signal: within(15e3), ...(force ? { cache: 'no-store' } : {}) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    .then(async (v) => {
+      const mine = v && me && tbpOpen(v) ? (await ownJson(`/s1/tethbtc?address=${me}${force ? '&fresh=1' : ''}`, { ms: 15e3 }))?.account : null, was = TBP.v?.account;
+      if (v) TBP.v = { ...v, account: mine || (was?.address === me ? was : null) };      // (one that did not come leaves what was there)
+      TBP.at = Date.now(); return TBP.v;
+    }).finally(() => { TBP.p = null; }));
 }
 const tbpOpen = (v = TBP.v) => !!(v?.enabled && (v.terms || v.next) && !(v.endSec && Date.now() / 1000 >= v.endSec));
 function tbpRate(v = TBP.v, more = 0) {

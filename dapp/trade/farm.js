@@ -1,5 +1,6 @@
 import { day, group } from '/trade/fmt.js?cb=5c0001b1';
-import { readLpS2, lpAprOf, lpPerUsd, POINTS_S2 } from '/trade/lp-campaign.js?cb=82465903';
+import { readLpS2, lpAprOf, lpPerUsd } from '/trade/lp-campaign.js?cb=82465903';
+import { ownJson } from '/own-reads.js?cb=49511341';
 import { cellHtml, farmHtml, HOW } from '/trade/farm-form.js?cb=c59f6a72';
 
 // The TAC/ETH Precision pool, with no farm contract between a liquidity provider and the pool: ETH and TAC go into the pool itself, the pool's own shares land in the wallet,
@@ -66,12 +67,12 @@ export function mountFarm(host, ctx) {
     if (my !== F.rseq || W.account !== who) return;
     F.x = x; F.err = false;
   }
-  // The points program's side: the terms (what the pocket pays a day, its cap) and, for this wallet, the days it has been credited as a provider.
+  // The points program's side: the terms (what the pocket pays a day, its cap) and, by the private route alone (own-reads.js), the days this wallet has been credited as a provider.
   async function readPoints() {
     const who = W.account;
     F.lp = (await readLpS2()) || F.lp; F.lpDone = true;
     if (who && F.mineFor !== who) {
-      const j = await fetch(`${POINTS_S2}/lp?address=${who}`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const j = await ownJson(`/s2/lp?address=${who.toLowerCase()}`, { ms: 15e3 });
       if (W.account !== who) return;
       F.mine = j?.mine || null; F.mineFor = j ? who : null;      // (unread: asked again at the next look)
     }
