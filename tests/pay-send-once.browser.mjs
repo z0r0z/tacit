@@ -235,7 +235,8 @@ const runs = {
   },
   async btc() {
     const W = await world('btc', { coins: [200_000], lose: { dark: false } }), { page } = W;
-    await W.open('#btc'); await W.balance(/0\.002 ?BTC/);
+    // (and the page is done looking at the coin: one it is still checking is held back, and with Bitcoin dark it never could finish)
+    await W.open('#btc'); await W.balance(/0\.002 ?BTC(?!.*checking)/);
     await W.fill(PAYEE, '0.0015'); await W.can();
     W.lose.dark = true;
     await page.click('#f-go');
