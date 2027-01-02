@@ -8347,8 +8347,7 @@ const ptsGet = (path) => fetch(`${API}/${path}`, { signal: within(20e3) }).then(
 // an address's own points and claims name it, so they are asked for by the private route alone (own-reads.js): null when it does not answer, as for any read that failed
 const ptsOwn = (path) => ownJson(`/${path}`);
 async function readRow(addr, label) {
-  const get = ptsOwn;
-  const [p, c, held, days] = await Promise.all([get(`points/${addr}`), get(`claim/${addr}`), ethCall(ADDR.tac, SEL.balanceOf + addrWord(addr)).then((r) => wordAt(r, 0)).catch(() => null), get(`points/${addr}/days`)]);
+  const [p, c, held, days] = await Promise.all([ptsOwn(`points/${addr}`), ptsOwn(`claim/${addr}`), ethCall(ADDR.tac, SEL.balanceOf + addrWord(addr)).then((r) => wordAt(r, 0)).catch(() => null), ptsOwn(`points/${addr}/days`)]);
   const owedHex = c?.proof && c.cumulativeAmount ? await ethCall(DISTRIBUTOR, '787eef2e' + addrWord(addr) + word(BigInt(c.cumulativeAmount))).catch(() => null) : c || !p ? '0x' : null, owed = owedHex == null ? 0n : wordAt(owedHex, 0);
   const hist = p ? days : null;
   const t = p?.today, today = t && t.tacWei != null && /^\d+$/.test(String(t.tacWei)) ? BigInt(t.tacWei) : t && Number(t.totalPoints) > 0 ? tacOf(BigInt(t.dayBudgetWei), Number(t.points), Number(t.totalPoints)) : 0n;

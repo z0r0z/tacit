@@ -29,12 +29,12 @@ const S1_READS = cut(main, 'const ptsGet = ', 'load.pts = ', 'season 1\'s reads 
 const S2_MAIN = cut(main, '// ── Points, season 2 ──', '// ── end Points, season 2 ──', 'the season 2 block of the page\'s module');
 const S2_SHEET = cut(sheets, '// ── Points, season 2 ──', '// ── end Points, season 2 ──', 'the season 2 block of the sheets module');
 const S1_CLAIM = cut(sheets, 'async function claimPoints(r) {', '// ── Points, season 2 ──', 'season 1\'s claimPoints');
-const NAMES = ['API', 'within', 'ethCall', 'sendTx', 'S', 'ADDR', 'SEL', 'DISTRIBUTOR', 'PGM', 'PTS', 'PTS_BOARD', 'OUT', 'now', 'ptsDays', 'tacOf', 'pointsWho', 'takeProgram', 'noteSeen', 'paintPointsFoot', 'dashSoon', 'rerender', 'sendLog', 'readSfPoints', 'sfWalletPerDay'];
+const NAMES = ['API', 'within', 'ethCall', 'sendTx', 'S', 'ADDR', 'SEL', 'DISTRIBUTOR', 'PGM', 'PTS', 'PTS_BOARD', 'OUT', 'now', 'ptsDays', 'tacOf', 'pointsWho', 'takeProgram', 'noteSeen', 'paintPointsFoot', 'dashSoon', 'rerender', 'sendLog', 'readSfPoints', 'sfWalletPerDay', 'ownJson'];
 const EXPORTS = 'return { REVERTS, revertText, SEASON2, PTS2, wei2, proofOk, season2Get, readSeason2, loadSeason2, paintSeason2, owed2Of, readToday2, loadToday2, today2Of, season2Block, claimSeason2, claimPoints, readRow, readPoints, html, fmt, tacShort, DISTRIBUTOR };';
 
 let w;
 beforeEach(() => { w = world(); });
-afterEach(() => w.restore());
+afterEach(() => { const open = w.open(); w.restore(); assert.deepEqual(open, [], 'nothing that names an account is asked for beside the private route'); });
 
 // The page's code over the fake world. `owed1` is what season 1's distributor answers to owed(); `who` the addresses the page reads; `acct` the Tacit key's address, if one is open.
 function mod({ owed1 = 0n, who = [[USER, 'Wallet']], acct = null, sf = null } = {}) {
@@ -51,7 +51,7 @@ function mod({ owed1 = 0n, who = [[USER, 'Wallet']], acct = null, sf = null } = 
     API, within: (ms) => AbortSignal.timeout(ms), ethCall, sendTx, S, ADDR: { tac: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' }, SEL: { balanceOf: '70a08231' },
     DISTRIBUTOR: D1, PGM: { startDay: 20000 }, PTS, PTS_BOARD: 500, OUT: { paint: () => seen.repaint.push('out') }, now: () => Math.floor(Date.now() / 1000), ptsDays: () => 90, tacOf: () => 0n,
     pointsWho: () => who, takeProgram: () => { seen.program++; }, noteSeen: () => {}, paintPointsFoot: () => seen.repaint.push('foot'), dashSoon: () => seen.repaint.push('dash'), rerender: (n) => seen.repaint.push(`rerender:${n}`), sendLog: seen.sent,
-    readSfPoints: async () => sf, sfWalletPerDay: (v, unlocking) => (unlocking > 0 ? 2.5 : null),
+    readSfPoints: async () => sf, sfWalletPerDay: (v, unlocking) => (unlocking > 0 ? 2.5 : null), ownJson: w.own.ownJson,
   };
   const m = new Function(...NAMES, `${HELPERS}\n${S1_READS}\n${S2_MAIN}\n${S2_SHEET}\n${S1_CLAIM}\n${EXPORTS}`)(...NAMES.map((n) => stubs[n]));
   return Object.assign(m, { seen, PTS, S });
@@ -60,10 +60,11 @@ const live = (over = {}) => ({ body: claimBody(D2, 7n * E18, 1n * E18, [A, B]), 
 const s1Rows = (rows) => JSON.stringify(rows, (_, v) => (typeof v === 'bigint' ? `${v}n` : v instanceof Map ? [...v] : v));
 const s2Calls = () => w.log.filter((r) => /\/s2\//.test(r.url));
 
-test('the page names season 2\'s distributor as the contract has it, its service behind /s2/, its first day and its length; season 1\'s is unchanged', () => {
+test('the page names season 2\'s distributor as the contract has it, its service behind /s2/, its first day and its length; season 1\'s is unchanged', async () => {
   const m = mod();
   assert.equal(m.SEASON2.distributor, D2);
-  assert.equal(m.SEASON2.api, 'https://api.tacit.finance/s2');
+  await m.season2Get(`claim/${USER}`);
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}`]);
   assert.equal(m.SEASON2.start, Date.UTC(2026, 11, 22)); assert.equal(m.SEASON2.days, 90); assert.equal(m.SEASON2.pot, 100000n * E18);
   assert.equal(m.SEASON2.end, Date.UTC(2027, 2, 22), 'its last day is March 21: the 90th day ends where March 22 starts');
   assert.match(main, /^const DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', ZROUTER = /m, 'season 1\'s distributor is still the one season 1 reads and claims from');
@@ -123,18 +124,29 @@ test('with a list out: what it says is earned, what season 2\'s own distributor 
   }
 });
 
-test('every request to season 2\'s service is a plain GET: no cookies, no custom headers, its own claim route only', async () => {
+test('every request to season 2\'s service goes by the private route, with no headers of its own, to its own claim route only', async () => {
   const m = mod();
   w.s2.claim = live();
   await m.readSeason2(USER); await m.loadSeason2([USER, OTHER], true);
   const reqs = s2Calls();
   assert.ok(reqs.length >= 3);
   for (const r of reqs) {
-    assert.equal(r.init.credentials, 'omit', r.url);
+    assert.equal(r.init.road, 'all', r.url);
     assert.ok(!('headers' in r.init) && !('method' in r.init) && !('body' in r.init), `${r.url}: no headers, no method, no body`);
     assert.match(r.url, /^https:\/\/api\.tacit\.finance\/s2\/claim\/0x[0-9a-fA-F]{40}$/);
     assert.ok(r.init.signal, 'and a time limit');
   }
+});
+
+test('season 1\'s own rows go by the private route too, and with it down neither season is read, in the open or otherwise', async () => {
+  w.s1.points = { body: { address: USER, points: 12, deposit_count: 1, deposits: [], today: null } }; w.s1.claim = { body: claimBody(D1, 5n * E18, 0n, [A]) }; w.s2.claim = live();
+  const m = mod({ owed1: 5n * E18 });
+  const row = await m.readRow(USER, 'Wallet');
+  assert.equal(row.owed, 5n * E18);
+  assert.deepEqual(w.log.map((r) => [r.url.replace(API, ''), r.init.road]).sort(), [[`/claim/${USER}`, 'all'], [`/points/${USER}`, 'all'], [`/points/${USER}/days`, 'all']]);
+  w.log.length = 0; w.roadDown = true;
+  assert.ok(!(await m.readRow(USER, 'Wallet')).read, 'a row that was not read says so'); assert.equal(await m.readSeason2(USER), null);
+  assert.deepEqual(w.log, []);
 });
 
 test('season 2 failing, however it fails, resolves, repaints once and leaves nothing thrown; a read gives up on its own', async () => {
@@ -164,6 +176,7 @@ test('it is asked again only when forced or after half a minute, and the read in
   // two reads at once: the first is held, a second one is forced past it; the first lands last and is dropped
   const slow = defer(); w.s2.claim = { defer: slow };
   const p1 = m.loadSeason2([USER], true), p2 = m.loadSeason2([USER]);
+  await sleep(0);
   assert.equal(n(), once + 2, 'a read already in flight is not asked twice');
   const fast = defer(); w.s2.claim = { defer: fast };
   const p3 = m.loadSeason2([USER], true);

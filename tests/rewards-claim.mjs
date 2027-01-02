@@ -12,6 +12,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FORK = process.env.FORK || 'https://mainnet.gateway.tenderly.co', SHOTS = process.env.SHOTS || null;
@@ -58,6 +59,7 @@ async function openPage({ wallet = false, viewport = { width: 1000, height: 900 
     : json(route, { address: LISTED, points: 0, deposit_count: 0, deposits: [] })));
   await ctx.route(/api\.tacit\.finance\/leaderboard/, (route) => json(route, []));
   await ctx.route(/api\.tacit\.finance\//, (route) => json(route, null));
+  await ownRoad(ctx);
   if (wallet) {
     // A browser wallet on the listed account: accounts and sends are answered here (the fork sends for the impersonated account), every read goes to the fork.
     await ctx.exposeFunction('__wallet', async (method, params) => {

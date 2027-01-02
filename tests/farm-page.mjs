@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 
 const { day: dayFmt } = await import('../dapp/trade/fmt.js');
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -144,17 +145,23 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
     try { return json(route, { jsonrpc: '2.0', id, result: answer(method, params) }); }
     catch (e) { return json(route, { jsonrpc: '2.0', id, error: { code: e.code ?? -32000, message: e.message } }); }
   });
-  // season 2's points service: the terms, and for an address its days credited
+  // season 2's points service: the terms. What a wallet has been credited names it, so the page has it from the API, by the private route (ownRoad); a wallet named to the service itself is counted
   await ctx.route(`${S2}/**`, (route) => {
     const u = new URL(route.request().url());
     st.asked.push(u.pathname + u.search);
-    if (st.s2Down) return json(route, { error: 'down' }, 503);
-    if (u.searchParams.get('address')) return json(route, { mine: st.mine || null });
-    return json(route, st.lp2);
+    if (u.searchParams.get('address')) st.named = (st.named || 0) + 1;
+    return st.s2Down ? json(route, { error: 'down' }, 503) : json(route, st.lp2);
   });
   // season 1's points service and the API's farm list: the pool page does not use their answers, so a request is counted
   await ctx.route('https://tacit-points.onrender.com/**', (route) => { st.s1Asked = (st.s1Asked || 0) + 1; return json(route, { error: 'down' }, 503); });
-  await ctx.route('https://api.tacit.finance/**', (route) => { if (/farm\/program/.test(route.request().url())) st.programAsked = (st.programAsked || 0) + 1; return json(route, null, 404); });
+  await ctx.route('https://api.tacit.finance/**', (route) => {
+    const u = new URL(route.request().url());
+    if (/farm\/program/.test(u.pathname)) st.programAsked = (st.programAsked || 0) + 1;
+    if (u.pathname !== '/s2/lp') return json(route, null, 404);
+    st.asked.push(u.pathname + u.search);
+    return st.s2Down ? json(route, { error: 'down' }, 503) : json(route, { mine: st.mine || null });
+  });
+  await ownRoad(ctx);
   await ctx.route('https://ipfs.filebase.io/**', (route) => route.fulfill({ status: 404, body: '' }));
   await ctx.exposeFunction('__walletAsk', async (method, params) => {
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [ACCT];
@@ -515,6 +522,8 @@ try {
     ok(await until(page, () => /Withdraw all/.test(document.querySelector('#fm-exit')?.textContent || '') && !document.querySelector('#fm-exit').disabled), 'Withdraw opens on all of it');
     await page.click('#fm-pct [data-pct="25"]');
     ok(await until(page, () => document.querySelector('#fm-exit').textContent === 'Withdraw 25%' && /0\.075 ETH \+ 750 TAC/.test(document.querySelector('#fm-out-rcpt')?.textContent || '')), `25% shows what comes back: ${await text(page, '#fm-out-rcpt')}`);
+    const road = await page.evaluate(() => window.__ownReads || []);
+    ok(!st.named && road.some((u) => u.endsWith(`/s2/lp?address=${ACCT}`)), `what the wallet has been credited is asked for by the private route, and the service is never told the wallet (${st.named || 0} times)`);
     await shot(page, 'mine');
     await page.click('#fm-exit');
     ok(await until(page, () => /Withdrawn\./.test(document.querySelector('#fm-pos-status')?.textContent || ''), null, 25000), 'Withdraw sends');

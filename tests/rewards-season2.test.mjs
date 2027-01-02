@@ -28,12 +28,12 @@ const exportsOf = 'return { POTS, NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, S
 
 let w, buttons;
 beforeEach(() => { w = world(); buttons = true; });
-afterEach(() => w.restore());
+afterEach(() => { const open = w.open(); w.restore(); assert.deepEqual(open, [], 'nothing that names an account is asked for beside the private route'); });
 // the page's helpers, over the fake world: `call` is the chain, `wallet` records what it is asked to send
 function mod() {
   const wallet = { available: () => (buttons ? [{}] : []), sendTx: async (tx) => w.eth.sendTx(tx) };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', `${SRC}\n${exportsOf}`)(globalThis.fetch, AbortSignal, w.call, wallet, esc);
+  return new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', 'ownFetch', 'ownJson', `${SRC}\n${exportsOf}`)(globalThis.fetch, AbortSignal, w.call, wallet, esc, w.own.ownFetch, w.own.ownJson);
 }
 const live = (over = {}) => ({ body: claimBody(D2, 7n * E18, 1n * E18, [A, B]), ...over });
 
@@ -102,7 +102,7 @@ test('season 2 with a proof: its earned total, what its own distributor says is 
   assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false }, 'the chain\'s word is taken over the service\'s');
   const reads = w.log.filter((r) => r.url.includes('/claim/')).map((r) => r.url);
   assert.deepEqual(reads, [`${API}/s2/claim/${USER}?chain=0`], 'one read, of season 2\'s own service, for the proof without the service\'s read of the chain');
-  assert.ok(w.log.every((r) => r.init.credentials === 'omit' && r.init.headers === undefined && r.init.method === undefined), 'a plain GET: no cookies, no custom headers');
+  assert.ok(w.log.every((r) => r.init.road === 'all' && r.init.headers === undefined && r.init.method === undefined), 'by the private route, with no headers of its own');
   const html = norm(m.season2Row(s, USER, Date.parse('2026-12-24T12:00:00Z')));
   assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 3 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="5" data-text="5">5<\/span><small>TAC<\/small><\/p>/, 'the figure is what is left to claim');
   assert.match(html, /<p class="st mute clock">Today’s TAC is claimable in 13 h \(00:30 UTC\)<\/p>/);
@@ -199,6 +199,17 @@ test('season 1 is read the same way: the proof without the service\'s read of th
     m.kept.clear(); w.s1.claim = { status: 502 };
     assert.equal((await m.readPoints(USER)).error, true, 'no answer is a read that failed, as before');
   }
+});
+
+test('with the private route down, neither season is read: season 1 says why, season 2 is no answer, a claim sends nothing, and nothing is asked for in the open', async () => {
+  const m = mod();
+  w.s1.points = { body: { points: 420 } }; w.s1.claim = { body: claimBody(D1, 9n * E18, 0n, [ONE]) }; w.s2.claim = live(); w.roadDown = true;
+  assert.deepEqual(await m.readPoints(USER), { error: true, why: 'the private route did not answer' });
+  assert.equal(await m.readSeason2(USER), null);
+  for (const season of [m.SEASON1, m.SEASON2]) await assert.rejects(m.pointsTx(USER, season), /Could not read your claim just now\. Nothing was sent/);
+  assert.deepEqual(w.log, []); assert.deepEqual(w.sent, []); assert.equal(m.kept.size, 0, 'nothing of it is kept');
+  w.roadDown = false;
+  assert.equal((await m.readPoints(USER)).points, 420); assert.equal((await m.readSeason2(USER)).state, 'live', 'and the next look reads both');
 });
 
 test('a distributor that is not season 2\'s is not shown or claimed, whatever else it says', async () => {
@@ -389,13 +400,14 @@ test('what is owed is the sum over the seasons: the total and the dot count seas
 // ── the owed dot ──
 const dotSrc = readFileSync(new URL('../dapp/trade/rewards-dot.js', import.meta.url), 'utf8')
   .replace(/^import \{ rpc \} from .*$/m, 'const rpc = (...a) => globalThis.__dot.rpc(...a);')
+  .replace(/^import \{ ownJson \} from .*$/m, 'const ownJson = (...a) => globalThis.__dot.ownJson(...a);')
   .replace("import('/tac-airdrop.js')", 'Promise.resolve({ makeTacAirdrop: () => ({ status: async () => globalThis.__dot.airdrop() }) })')
   .replace("import('/vendor/tacit-deps.min.js')", 'Promise.resolve({ keccak_256: () => {} })');
 assert.ok(!/from '\//.test(dotSrc), 'the dot\'s own imports are all replaced');
 let nonce = 0;
 async function dot({ address = USER } = {}) {
   const mem = new Map(); globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)) };
-  globalThis.__dot = { rpc: async (m, [c]) => w.call(c), airdrop: async () => ({ claimable: false }) };
+  globalThis.__dot = { rpc: async (m, [c]) => w.call(c), airdrop: async () => ({ claimable: false }), ownJson: w.own.ownJson };
   const m = await import(`data:text/javascript;base64,${Buffer.from(`${dotSrc}\n// ${++nonce}`).toString('base64')}`);
   const set = []; const run = () => m.owedDot(address, (on) => set.push(on));
   return { m, set, run, mem };
@@ -425,7 +437,7 @@ test('the dot: season 2 owing lights it when season 1 owes nothing', async () =>
   assert.equal(JSON.parse(d.mem.get('tacit-rewards-owed-v1')).on, true, 'and it is kept for the account');
   const s2 = w.log.filter((r) => r.url.includes('/s2/'));
   assert.deepEqual(s2.map((r) => r.url), [`${API}/s2/claim/${USER}`]);
-  assert.ok(s2.every((r) => r.init.credentials === 'omit' && r.init.headers === undefined), 'a plain GET');
+  assert.ok(w.log.length === 2 && w.log.every((r) => r.init.road === 'near' && r.init.headers === undefined), 'both seasons by the private route, its forwarders alone: every page reads this mark');
 });
 
 test('the dot: the sum counts, each season under the dust and together over it', async () => {
@@ -460,6 +472,13 @@ test('the dot: season 1 failing does not stop season 2 from lighting it, and sea
   await f.run();
   assert.deepEqual(w.log.map((r) => r.url), [`${API}/claim/${USER}`], 'season 1 reads the root of the API');
   assert.equal(w.calls.length, 0);
+});
+
+test('the dot: with the private route down it says nothing and remembers nothing, and asks nothing in the open', async () => {
+  const d = await dot();
+  w.s1.claim = owedBody(D1, 5n * E18); w.s2.claim = owedBody(D2, 5n * E18); w.roadDown = true;
+  await d.run();
+  assert.deepEqual(d.set, []); assert.equal(d.mem.size, 0); assert.deepEqual(w.log, []);
 });
 
 test('the dot: a season\'s paid-out total is read from that season\'s own distributor', async () => {
@@ -528,7 +547,7 @@ test('season 1\'s points by day: the days after its last one, which its service 
   const body = cut('async function paintDays(d) {', 'async function paintBoard() {', 'the by-day list');
   const draw = async (r) => {
     const el = { dataset: {}, isConnected: true, innerHTML: '' };
-    const paintDays = new Function('keep', 'get', 'tac', 'dayName', `${body}\nreturn paintDays;`)((k, make) => make(), async () => r, (v) => String(Number(v) / 1e18), (n) => `d${n}`);
+    const paintDays = new Function('keep', 'own', 'tac', 'dayName', `${body}\nreturn paintDays;`)((k, make) => make(), async () => r, (v) => String(Number(v) / 1e18), (n) => `d${n}`);
     await paintDays({ querySelector: () => el, dataset: { days: USER } });
     return el.innerHTML;
   };
@@ -546,17 +565,18 @@ test('season 1\'s points by day: the days after its last one, which its service 
 test('TAC/ETH pool shares put into the Tide Pool are part of what the pool line counts, as the campaign\'s own reading says', async () => {
   const esc = (s) => String(s), asked = [];
   let tide = null;
-  const fetchPot = async (url) => { asked.push(String(url)); return { ok: true, json: async () => (String(url).includes('/lp?address=') && tide ? { pools: [{ mineTideUsdWei: String(tide) }] } : null) }; };
+  const ownJson = async (path) => { asked.push(path); return path.startsWith('/s2/lp?address=') && tide ? { pools: [{ mineTideUsdWei: String(tide) }] } : null; };
+  const open = async (url) => { throw new Error(`asked in the open: ${url}`); };
   // 10 of the pool's 1,000 shares in the wallet; the pool holds 500 ETH and 500 ETH worth of TAC, at 1,000 dollars an ETH: a share is 1,000 dollars
   let shares = 10n * E18;
-  const m = new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', 'sfWalletPerDay', 'lpPerUsd', 'readLpS2', 'readSfBucket', 'readSfPoints', 'POINTS_S2', 'farmFacts', 'spotNow', `${SRC}\nreturn { readExtras2, kept };`)(
-    fetchPot, AbortSignal, async (tx) => `0x${(tx.data.startsWith('0x70a08231') ? shares : 0n).toString(16).padStart(64, '0')}`, {}, esc, () => null, () => 0.001, async () => ({ minUsdWei: String(20n * E18) }), async () => null, async () => null, 'https://points.test',
-    async () => ({ supply: 1000n * E18, r0: 500n * E18, r1: 500n * E18, tacEth: 1 }), async () => ({ ethUsd: 1000 }));
+  const m = new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', 'sfWalletPerDay', 'lpPerUsd', 'readLpS2', 'readSfBucket', 'readSfPoints', 'POINTS_S2', 'farmFacts', 'spotNow', 'ownJson', `${SRC}\nreturn { readExtras2, kept };`)(
+    open, AbortSignal, async (tx) => `0x${(tx.data.startsWith('0x70a08231') ? shares : 0n).toString(16).padStart(64, '0')}`, {}, esc, () => null, () => 0.001, async () => ({ minUsdWei: String(20n * E18) }), async () => null, async () => null, 'https://points.test',
+    async () => ({ supply: 1000n * E18, r0: 500n * E18, r1: 500n * E18, tacEth: 1 }), async () => ({ ethUsd: 1000 }), ownJson);
   const read = async () => { m.kept.clear(); return (await m.readExtras2(USER, new AbortController().signal)).pool; };
   assert.equal((await read()).usd, 10_000);
   tide = 500n * E18;
   assert.equal((await read()).usd, 10_500);
   shares = 0n;
   assert.deepEqual(await read(), { usd: 500, min: 20, perDay: 0.5 }, 'all of it in the Tide Pool: still a line');
-  assert.ok(asked.some((u) => u.endsWith(`/lp?address=${USER}`)));
+  assert.ok(asked.includes(`/s2/lp?address=${USER}`) && asked.includes(`/s2/points/${USER}`));
 });

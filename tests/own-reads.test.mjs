@@ -3,6 +3,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
@@ -36,4 +39,27 @@ test('a read is waited on for as long as it is given, and no longer than the pag
   const t = Date.now(); assert.equal(await ownJson(`/claim/${me}`, { ms: 60 }), null); assert.ok(Date.now() - t < 5000);
   const c = new AbortController(), p = ownJson(`/claim/${me}`, { signal: c.signal }); c.abort(); assert.equal(await p, null); assert.deepEqual(open, []);
   clearTimeout(alive);
+});
+
+test('the pages ask for what names a wallet by these reads and by nothing else (the classic page, tacit.js and points-tab.js, is as it was)', () => {
+  // each of these is one of own-reads.js's, or a page's own line over one; a read of a wallet that goes by another name has to be looked at, and then named here
+  const ROADS = new Set(['ownJson', 'ownFetch', 'ownRead', 'own', 'own2', 'ptsOwn', 'season2Get', 'readJson', 'askGate']), CLASSIC = new Set(['tacit.js', 'points-tab.js', 'private-route.js']);      // (and the road itself, whose list of them is checked in route-api.test.mjs)
+  const OVER = { own: /const own = \(path, signal, ms\) => ownJson\(|own = ownJson/, own2: /const own2 = \(path, signal\) => own\(/, ptsOwn: /const ptsOwn = \(path\) => ownJson\(/, season2Get: /const season2Get = \(path\) => ownJson\(/,
+    readJson: /const r = await ownFetch\(/, askGate: /const askGate = API === '\/chat' \? [^:]+: ownFetch;/, ownRead: /const ownRead = [^\n]*m\.ownJson\(/ };
+  const ONE = /[`'"][^`'"\n]*?(?:\b(?:points|claim)\/\$\{|\?address=\$\{|\/eligible\b)[^`'"\n]*[`'"]/g, root = fileURLToPath(DAPP), found = [], bad = [];
+  const walk = (dir, at = '') => { for (const e of readdirSync(dir)) {
+    const f = join(dir, e), rel = at + e, s = statSync(f);
+    if (s.isDirectory()) { if (!/^(vendor|circuits|img|fonts|node_modules)$/.test(e)) walk(f, rel + '/'); continue; }
+    if (!/\.(js|html)$/.test(e) || /\.min\.js$/.test(e) || CLASSIC.has(rel)) continue;
+    const text = readFileSync(f, 'utf8');
+    for (const m of text.matchAll(ONE)) {
+      const line = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index), by = /(\w+)\((?:\w+ \+ )?$/.exec(line)?.[1];
+      if (/^\s*(\/\/|\*)/.test(line)) continue;
+      const ok = by === 'getJson' ? text.slice(m.index + m[0].length).startsWith(', {}, ownFetch)') : ROADS.has(by) && (!OVER[by] || OVER[by].test(text) || by === 'season2Get');
+      (ok ? found : bad).push(`${rel}: ${by} ${m[0].slice(0, 70)}`);
+    }
+  } };
+  walk(root);
+  assert.deepEqual(bad, []); assert.ok(found.length >= 20, `${found.length} found`);
+  for (const p of ['rewards/app.js', 'front/main.js', 'pay/eth/index.html', 'trade/rewards-dot.js', 'trade/farm.js', 'vault/pools.js', 'prove/app.js', 'govern/app.js', 'chat/app.js', 'swap/pool-points.js']) assert.ok(found.some((x) => x.startsWith(p)), p);
 });

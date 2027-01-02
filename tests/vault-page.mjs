@@ -20,6 +20,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 
 const REPO = new URL('../', import.meta.url).pathname, DAPP = join(REPO, 'dapp'), FX = join(REPO, 'tests/fixtures');
 const OUT = process.env.VAULT_OUT || join(REPO, 'contracts/out'), SHOTS = process.env.SHOTS || null;
@@ -146,7 +147,8 @@ const M_OUT = (txt) => { const [a, b = ''] = txt.split('.'); return BigInt(a) * 
 const hashFor = (extra = '') => `#vusd=${USD}&veth=${ETH}&t=deposit${extra}`;
 // `bare`: the page served with a deployments module that names no vault, as it was before the vaults existed (the opens-soon state).
 // `limited`: hosts that answer every call as a node that has run out of its free requests does.
-// `lp`: what the points service answers to /lp (the liquidity campaign); null is a service with the campaign off. The page never reaches the real one.
+// `lp`: what the points service answers to /lp (the liquidity campaign); null is a service with the campaign off. The page never reaches the real one. Its `mine` is one wallet's part: the service is not told
+// the wallet, and the page has that part from the API by the private route (ownRoad).
 // `hold`: { re, gate }: a call whose body matches `re` waits for the promise `gate` before it is answered (a slow node, or a router not yet asked).
 // `rpcLog`: an array that gets the body of every request the page sends to a node, from the first.
 async function openPage({ viewport = { width: 1280, height: 900 }, who = null, noTyped = false, batch = false, hash = hashFor(), host = '127.0.0.1', scheme = 'light', args = [], bare = false, limited = [], hold = null, lp = null, rpcLog = null, paused = false } = {}) {
@@ -155,8 +157,10 @@ async function openPage({ viewport = { width: 1280, height: 900 }, who = null, n
   // The TAC vaults are paused in the app (vault/pause.js): every scenario but the paused one runs the page as it was, with the switch off.
   if (!paused) await ctx.route('**/vault/pause.js*', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: "export const TAC_PAUSED = false; export const PAUSED_ACTS = []; export const PAUSE_LINE = '';" }));
   if (bare) await ctx.route('**/vault/deployments.js*', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const DEPLOYMENTS = Object.freeze({ chainId: 1, vaults: Object.freeze([]) });' }));
-  await ctx.route('https://api.tacit.finance/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }));
-  await ctx.route('https://tacit-points.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(lp ?? { enabled: false }) }));
+  const pathOf = (route) => new URL(route.request().url()).pathname, { mine = null, ...terms } = lp ?? { enabled: false };
+  await ctx.route('https://api.tacit.finance/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: pathOf(route) === '/s1/lp' ? JSON.stringify({ ...terms, mine }) : '{}' }));
+  await ctx.route('https://tacit-points.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(terms) }));
+  await ownRoad(ctx);
   const walletLog = who ? await stubWallet(ctx, { who, noTyped, batch }) : null;
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     if (limited.includes(h)) return route.fulfill({ status: 429, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'You reached Public endpoint rate limit, please upgrade to paid plan' } }) });
@@ -1221,7 +1225,7 @@ try {
       };
       r = await openPage({ who: 'user', hash: hashP(), lp: camp });
       await connect(r.page);
-      await until(r.page, () => !document.querySelector('#pl-ke')?.hidden);
+      await until(r.page, () => !document.querySelector('#pl-ke')?.hidden && !document.querySelector('#pl-km')?.hidden);
       ok(await r.page.$$eval('#pl-kb, #pl-ke, #pl-km', (els) => els.every((e) => getComputedStyle(e).display !== 'none')), 'with the campaign on the three rows are shown');
       const cp = await panel(r.page);
       ok(/Earn TAC here/.test(cp) && /Opening bonus\s*Paid/.test(cp) && /Daily rewards\s*25 TAC a day\s*shared across the markets by dollars held all day · up to 0\.05 per \$1/.test(cp) && /Earned so far\s*12 TAC/.test(cp), `an opened pool shows its bonus paid, what holding earns and what the account has earned (${cp.slice(0, 330)})`);

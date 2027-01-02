@@ -6,6 +6,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, WEB = 25000 + Math.floor(Math.random() * 1000), ANVIL = 8700 + Math.floor(Math.random() * 90);
@@ -40,7 +41,8 @@ try {
     });
   }
   const end = Math.floor(Date.now() / 1000) + 80 * 86400;
-  await ctx.route('https://tacit-points-s2.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(new URL(route.request().url()).searchParams.get('address') ? { mine: null } : { enabled: true, endSec: end, terms: { dailyWei: String(250n * 10n ** 18n), capWeiPerUsdDay: String(5n * 10n ** 18n) }, pools: [] }) }));
+  await ctx.route('https://tacit-points-s2.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ enabled: true, endSec: end, terms: { dailyWei: String(250n * 10n ** 18n), capWeiPerUsdDay: String(5n * 10n ** 18n) }, pools: [] }) }));
+  await ownRoad(ctx);
   await ctx.route(/tacit-points\.onrender\.com|api\.tacit\.finance|ipfs\.filebase\.io/, (route) => route.fulfill({ status: 503, body: '{}', headers: { 'access-control-allow-origin': '*' } }));
   const sent = [];
   await ctx.exposeFunction('__walletAsk', async (method, params) => {

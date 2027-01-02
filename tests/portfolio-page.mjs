@@ -27,8 +27,8 @@ let PAGE = frontPage(join(DAPP, 'index.html')).replace(/<meta http-equiv="Conten
 const at = PAGE.indexOf('const store = {'), end = PAGE.indexOf('</script>', at);
 if (at < 0 || end < 0) { console.log('FAIL   the page has the names this test hooks into'); process.exit(1); }
 PAGE = PAGE.slice(0, end) + '\n;globalThis.__t = { S, P, BTC, TACB, PUBX, MKT, HELD, get CH() { return CH; }, TPX, PV, FARM, PTS, PTS2, DASH, NFTG, TOKEN_POOLS, tokenPoolRow, devBalSet, mktWho, pvWho, paintDash, stub: (f) => { pfLoad = f; } };\n' + PAGE.slice(end);
-// the private route as it is, but for the gallery's own fetch, which this test answers (`__nft`)
-const ROUTE = "export * from '/private-route.js?real'; export const nftFetch = () => (u) => window.__nft(u);";
+// the private route as it is, but for the gallery's own fetch, which this test answers (`__nft`), and the points reads, which do not come
+const ROUTE = "export * from '/private-route.js?real'; export const nftFetch = () => (u) => window.__nft(u); export const ownFetch = () => () => Promise.reject(Object.assign(new Error('not here'), { routeDown: true }));";
 const server = http.createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path === '/private-route.js' && !req.url.endsWith('?real')) { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(ROUTE); }

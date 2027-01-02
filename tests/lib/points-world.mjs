@@ -4,9 +4,12 @@
 //   const w = world();                       // w.s1 / w.s2 are what each service answers; w.events is the order of chain reads and sends
 //   w.s2.claim = { body: {...} };            // or { status: 502 }, { hang: true }, { throws: true }, { empty: true }, { defer }
 //   ...call the page...
-//   w.log                                    // every request: { url, init }
+//   w.log                                    // every request: { url, init }; one that came by the private route has init.road, 'all' or 'near' (the forwarders alone)
+//   w.own                                    // the pages' own reads of a wallet (dapp/own-reads.js, the file itself) over that route; w.roadDown = true takes the route away
+//   w.open()                                 // what named an account and did not come by the route (the zero address is nobody's: the pages ask it for the day's public figures)
 //   w.at('2026-12-22T00:00:00Z')            // the clock (Date.now) stands still at that time; the world starts on 2026-12-20, before season 2
 //   w.restore()
+import { readFileSync } from 'node:fs';
 import { JSDOM } from '../_jsdom.mjs';
 
 export const USER = '0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20';
@@ -21,6 +24,12 @@ export const claimBody = (distributor, cum, claimed, proof, address = USER) => (
 export const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+// dapp/own-reads.js as it is, but for the road: `road(url, init, near)` carries each request.
+const OWN_SRC = readFileSync(new URL('../../dapp/own-reads.js', import.meta.url), 'utf8'), ROUTE_LINE = /^const route = .*$/m;
+if (!ROUTE_LINE.test(OWN_SRC)) throw new Error('dapp/own-reads.js no longer takes its route the way this stand-in expects');
+export const ownReads = (road) => new Function('road', `${OWN_SRC.replace(ROUTE_LINE, 'const route = async () => ({ ownFetch: (o) => (url, init) => road(url, init, o?.nostr === false) });').replace(/^export /gm, '')}
+return { ownFetch, ownFetchNear, ownJson };`)(road);
 
 // One answer of a service: a body, or a failure of one of the ways a service fails.
 function reply(spec, init) {
@@ -48,6 +57,10 @@ export function world() {
     revert: null,                      // (call) => a revert selector (without 0x) to answer an eth_call with, or null
     timeoutMs: 40,                     // what AbortSignal.timeout(n) is cut to, so a hanging service is given up on quickly
   };
+  w.roadDown = false;
+  w.own = ownReads((url, init = {}, near = false) => (w.roadDown ? Promise.reject(Object.assign(new Error('The private route is not answering. Try again in a minute.'), { routeDown: true }))
+    : globalThis.fetch(url, { ...init, road: near ? 'near' : 'all' })));
+  w.open = () => w.log.filter((r) => /0x(?!0{40})[0-9a-fA-F]{40}/.test(r.url) && !r.init.road).map((r) => r.url);
   const realFetch = globalThis.fetch, realTimeout = AbortSignal.timeout, realNow = Date.now;
   AbortSignal.timeout = (ms) => realTimeout.call(AbortSignal, Math.min(ms, w.timeoutMs));
   globalThis.fetch = async (url, init = {}) => {

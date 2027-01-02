@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 import { saltAddress as poolSaltAddress, marketAddress as poolMarketAddress } from '../worker/src/salt-pool.js';
 
 const require = createRequire(import.meta.url);
@@ -70,7 +71,9 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   // the browser is the same wherever this runs: no share sheet, and no GPU for the page unless the scenario is about one
   await page.addInitScript((g) => { delete Navigator.prototype.share; delete Navigator.prototype.canShare; if (!g) Object.defineProperty(Navigator.prototype, 'gpu', { configurable: true, get: () => undefined }); }, gpu);
   if (init) await page.addInitScript(init);
-  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [], dayReads = [];
+  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [], dayReads = [], paidReads = [], named = [];
+  const POT = () => ({ enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, lastPaidDay: 7, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: null,
+    pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } });
   page.on('pageerror', (e) => errors.push(e.message));
   // a public Nostr relay that is down (the Relay tab reads several) is the outside world, not the page
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|WebSocket connection to 'wss:\/\//.test(m.text())) errors.push(m.text()); });
@@ -105,6 +108,8 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     if (u.pathname === '/pool/snapshot') return json(route, { v: 1, cid: 'bafkreia4g6iad4ec3634pd5lsfcqsmenqcc5oyn3mm2kwezybpwv6iltom', to: 26352486, checkpoint: { eth: { block: 26352486, hash: '0x' + 'e9'.repeat(32) }, tacit: { height: 9441, hash: '0xec803dcef9a1a4c0f64a919b491a226ce22e9d30be225c76a148b0a22b62eb41' }, bitcoin: { relayTip: 974739, reflection: { height: 974721 } }, ethereum: { finalizedSlot: 13450016 } } });
     // the salt pool takes the tab miner's shares: each send is kept, and answered as the pool answers (every salt counted)
     if (u.pathname === '/prover/salt/share' && route.request().method() === 'POST') { const b = JSON.parse(route.request().postData() || '{}'); shares.push(b); const n = (b.salts || []).length, total = shares.reduce((a, x) => a + x.salts.length, 0); return json(route, { ok: true, accepted: n, weight: n, rejected: [], today: { shares: total, weight: total * 4000, best: null } }); }
+    // what the address has been paid names it, so the page has it from the API by the private route (ownRoad): the pot's public figures below are the services' own
+    if (u.pathname === '/s2/mine') { paidReads.push(u.search); return json(route, { ...POT(), account: { creditedWei: '6000000000000000000' } }); }
     if (u.pathname === '/prover/salt') return json(route, { recent: SALT_FINDS(), pointsPerDay: busy ? 0 : 1500, minBits, ...(market ? { schemes: ['market', 'createx'], shop: '0x' + 'aa'.repeat(20), market: '0x000000000000b361194cfe6312ee3210d53c15aa', nonceMax: 254 } : {}), today: { miners: 2, shares: 30, weight: 400000 }, top: [{ miner: ADDR, shares: 20, weight: 2200 }], live: [{ miner: OTHER, at: Date.now() - 60_000 }, { miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', at: Date.now() - 30_000, house: true }, ...Array.from({ length: crowd }, (_, k) => ({ miner: '0x' + (k + 1).toString(16).padStart(40, '0'), at: Date.now() - 45_000 }))], rate: 2_400_000, bank: [{ address: '0x0000000000ab12cd34ef56ab78cd90ef12ab34cd', bits: 41, miner: OTHER }, { address: '0x0000000000cd12cd34ef56ab78cd90ef12ab34cd', bits: 40, miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', house: true }] });
     if (u.pathname === '/prover/salt/bank') {
       const bank = SALT_BANK().map((b) => ({ ...b, salt: '0x' + '00'.repeat(32), ...(b.address === DEPLOYED ? { spent: true } : {}) }));
@@ -143,7 +148,7 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   // the ceremony coordinators' heads: open, a few contributions in
   await page.route(/^https:\/\/tacit-p[12]-(ceremony|wrap|pool)\.onrender\.com\//, (route) => json(route, { index: 12, queue: 1, closed: false, sha256: 'a'.repeat(64) }));
   await page.route('https://tacit-txbtc-rounds.onrender.com/**', (route) => json(route, { rounds: [], ready: [] }));
-  await page.route('https://tacit-points-s2.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
+  await page.route('https://tacit-points-s2.onrender.com/**', (route) => { if (/0x/i.test(route.request().url())) named.push(route.request().url()); return json(route, POT()); });
   // (registered after the catch-all above: Playwright takes the last route that matches)
   // `days`: a paid day's public record (GET /mine/day/<n>) by its number; a day it has none for is not found (a day is a record only once it is paid)
   await page.route('https://tacit-points-s2.onrender.com/mine/day/*', (route) => {
@@ -151,9 +156,10 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     dayReads.push(u);
     return rec ? json(route, { day: n, sha256: '0'.repeat(64), record: { v: 1, campaign: 'mine', day: n, ...rec } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not paid yet' });
   });
+  await ownRoad(page);
   await page.goto(`${ORIGIN}/prove/${hash}`);
   if (more) await page.evaluate(() => document.querySelectorAll('#desk .more, .more.cp').forEach((d) => { d.open = true; }));
-  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads, dayReads };
+  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads, dayReads, paidReads, named };
 }
 const text = (page, s) => page.locator(s).innerText();
 // the page's grinding threads, once their number is what is expected (the browser reports a thread started or ended a moment after the page asks)
@@ -167,7 +173,7 @@ try {
   // nothing on this computer
   {
     const local = { v: null };
-    const { page, ctx, errors } = await open(browser, local);
+    const { page, ctx, errors, paidReads, named } = await open(browser, local);
     await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
     check(await page.locator('#setup').isVisible(), 'not set up: the setup line is shown');
     check(!(await page.locator('#setup .wsl').isVisible()), 'on a Mac, the line alone');
@@ -219,7 +225,9 @@ try {
     check((await text(page, '#title')) === 'Waiting for tacit-prover…', 'once copied, the page waits for the prover', await text(page, '#title'));
     await page.waitForFunction(() => document.querySelector('#today').textContent.includes('4 pool proofs'));
     check((await text(page, '#pays')).includes('0.2 TAC a proof'), 'what a proof pays is read from the services', await text(page, '#pays'));
+    await page.waitForFunction(() => /TAC/.test(document.querySelector('#paid').textContent), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#paid')) === '6 TAC · Rewards' && (await page.getAttribute('#paid a', 'href')) === '/rewards/', 'what was paid, with the way to Rewards', await text(page, '#paid'));
+    check(named.length === 0 && paidReads.length === 1 && paidReads[0] === `?address=${ADDR.toLowerCase()}`, 'it is asked for once, by the private route, and the points service is never told the address', `${paidReads.join(' ')} | ${named.join(' ')}`);
     await page.waitForFunction(() => document.querySelectorAll('#chain .blk:not(.next):not(.xc)').length === 4);
     check((await text(page, '#height')) === '#9,389', 'the tip is the newest block', await text(page, '#height'));
     check((await text(page, '#last')) === '5 min ago', 'the newest block\'s age is read from Ethereum\'s head', await text(page, '#last'));

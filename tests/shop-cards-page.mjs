@@ -54,7 +54,7 @@ export async function getUx() { return {
 }; }`;
 // the private route, stood in for by plain fetches (the route's own sealing is tested with private-route.js); the test still sees every request. What a wallet's own NFTs and its picture are
 // asked for by is marked, and stood in for from the start: the same asked without the mark is asked in the open.
-const NFT_STUB = `export const nftFetch = () => (u, i) => fetch(u + (u.includes('?') ? '&' : '?') + 'by=route', i);`;
+const NFT_STUB = `export const nftFetch = () => (u, i) => fetch(u + (u.includes('?') ? '&' : '?') + 'by=route', i); export const ownFetch = () => () => Promise.reject(Object.assign(new Error('not here'), { routeDown: true }));`;
 const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i); ${NFT_STUB}`;
 const posted = [];
 const holdings = { on: false, cards: [] };

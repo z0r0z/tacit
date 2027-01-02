@@ -44,6 +44,7 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
+import { ownRoad } from '../tests/direct-route.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -96,6 +97,7 @@ async function page(browser, { viewport = { width: 1280, height: 900 }, colorSch
   if (process.env.LOCAL && !/^https:/.test(URL_)) await localRoutes(ctx);
   if (init) await ctx.addInitScript(init);
   if (route) await route(ctx);
+  if (!/^https:/.test(URL_)) await ownRoad(ctx);      // (a wallet's points and claims go by the private route: here each is a plain request these checks answer, and the page lists them in __ownReads)
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
@@ -627,7 +629,7 @@ try {
     const D1C = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', D2C = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
     const E18 = 10n ** 18n, hex32 = (n) => n.toString(16).padStart(64, '0');
     const LEDE1 = 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.';
-    const LEDE2 = 'Deposit ETH into the pool and earn TAC: in season 2, 100,000 TAC over 90 days from December 22 (up to 1,111.11 a day) is shared by points.';
+    const LEDE2 = 'Season 2 (90 days from December 22) pays TAC for V2 deposits, proving and TAC/ETH liquidity. Depositing ETH into this pool no longer earns points.';
     const LEDE3 = 'Deposit ETH into the pool and earn points.';
     const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
     const wallet = `window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: async ({ method }) => {
@@ -707,7 +709,8 @@ try {
         ok(w.lede === boundary.lede && w.two === boundary.two && w.figs.length === (boundary.two ? 2 : 3), `${name}: an open page repaints across the first day of season 2 (${w.figs.length} figures)`);
       }
       const odd = seen.filter((r) => r.method !== 'GET' || 'cookie' in r.headers || 'authorization' in r.headers || Object.keys(r.headers).some((k) => k.startsWith('x-')));
-      ok(odd.length === 0 && seen.every((r) => new URL(r.url).pathname.startsWith('/s2/claim/')), `${name}: season 2's service was asked ${seen.length} time(s), by plain GETs on /s2/claim/ only`);
+      const road = await p.evaluate(() => window.__ownReads || []);
+      ok(odd.length === 0 && seen.every((r) => new URL(r.url).pathname.startsWith('/s2/claim/') && road.includes(r.url)), `${name}: season 2's service was asked ${seen.length} time(s), by the private route, on /s2/claim/ only`);
       ok(!errors.some((e) => !/ERR_FAILED|net::/.test(e)), `${name}: no page errors ${errors.join(' | ').slice(0, 200)}`);
       await ctx.close();
       return { reads };

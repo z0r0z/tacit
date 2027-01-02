@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { ownRoad } from './direct-route.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, WEB = 25000 + Math.floor(Math.random() * 1000), ANVIL = 8800 + Math.floor(Math.random() * 90);
@@ -65,9 +66,11 @@ async function runPage(browser, path) {
       try { const body = JSON.stringify(Array.isArray(b) ? await Promise.all(b.map(one)) : await one(b)); await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body }); } catch {} finally { inflight--; lastAt = Date.now(); }
       return;
     }
-    if (u.hostname === 'tacit-points-s2.onrender.com') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(u.searchParams.get('address') ? { mine: null } : { enabled: true, endSec: end, terms: { dailyWei: '1000000000000000000000', maxAprBps: 20000 } }) }).catch(() => {});
+    if (u.hostname === 'tacit-points-s2.onrender.com') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ enabled: true, endSec: end, terms: { dailyWei: '1000000000000000000000', maxAprBps: 20000 } }) }).catch(() => {});
+    if (u.hostname === 'api.tacit.finance' && u.pathname === '/s2/lp') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"mine":null}' }).catch(() => {});      // (by the private route: ownRoad)
     return route.fulfill({ status: 503, body: '{}', headers: cors }).catch(() => {});
   });
+  await ownRoad(ctx);
   await ctx.exposeFunction('__forkWallet', async (method, params) => {
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [who];
     if (method === 'eth_chainId') return '0x1';

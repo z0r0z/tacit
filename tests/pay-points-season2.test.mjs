@@ -16,7 +16,8 @@ const day = (iso) => Date.parse(iso);
 
 let w;
 beforeEach(() => { w = world(); });
-afterEach(() => w.restore());
+afterEach(() => { const open = w.open(); w.restore(); assert.deepEqual(open, [], 'nothing that names an account is asked for beside the private route'); });
+const ownRead = (path, ms = 20e3) => w.own.ownJson(path, { ms });      // (the page's own line, checked below)
 
 // The block over the fake world: the chain answers owed(address,uint256) on a distributor from `owedOn`, the page's PTS is a plain object, paintPoints counts.
 function mod() {
@@ -30,7 +31,7 @@ function mod() {
   };
   const paintPoints = () => { seen.paints++; };
   const strip = (h) => String(h).replace(/^0x/, '');
-  const m = new Function('rpcApart', 'CHAINS', 'strip', 'PTS', 'paintPoints', `${SRC}\n// ── end Points, season 2 ──\nreturn { API, DISTRIBUTOR, SEASON2, ptsLede, readSeason2Owed, ptsSeason2 };`)(rpcApart, [{ chainId: 1 }], strip, PTS, paintPoints);
+  const m = new Function('rpcApart', 'CHAINS', 'strip', 'PTS', 'paintPoints', 'ownRead', `${SRC}\n// ── end Points, season 2 ──\nreturn { API, DISTRIBUTOR, SEASON2, ptsLede, readSeason2Owed, ptsSeason2 };`)(rpcApart, [{ chainId: 1 }], strip, PTS, paintPoints, ownRead);
   return Object.assign(m, { seen, PTS });
 }
 const s2 = (over = {}) => ({ body: claimBody(D2, 7n * E18, 1n * E18, [A, B]), ...over });
@@ -84,19 +85,23 @@ test('the chain failing to answer is no answer: the figure read before stands, a
   m.seen.owedOn = null;
   const real = globalThis.fetch;
   const rpcDown = () => async () => { throw new Error('rpc down'); };
-  const down = new Function('rpcApart', 'CHAINS', 'strip', 'PTS', 'paintPoints', `${SRC}\n// ── end Points, season 2 ──\nreturn { readSeason2Owed };`)(rpcDown, [{}], (h) => String(h).replace(/^0x/, ''), {}, () => {});
+  const down = new Function('rpcApart', 'CHAINS', 'strip', 'PTS', 'paintPoints', 'ownRead', `${SRC}\n// ── end Points, season 2 ──\nreturn { readSeason2Owed };`)(rpcDown, [{}], (h) => String(h).replace(/^0x/, ''), {}, () => {}, ownRead);
   assert.equal(await down.readSeason2Owed(USER), null);
   assert.equal(globalThis.fetch, real);
 });
 
-test('every request to season 2\'s service is a plain GET with no cookies and no custom headers, its claim route only', async () => {
+test('every request to season 2\'s service goes by the private route, with no headers of its own, to its claim route only; with the route down there is no answer and nothing goes in the open', async () => {
   const m = mod();
   w.s2.claim = s2(); m.seen.owedOn = { [D2_LC]: 5n * E18 };
   await m.readSeason2Owed(USER);
   assert.equal(reqs().length, 1);
   const [r] = reqs();
   assert.equal(r.url, `https://api.tacit.finance/s2/claim/${USER}`);
-  assert.equal(r.init.credentials, 'omit'); assert.ok(!('headers' in r.init) && !('method' in r.init) && !('body' in r.init)); assert.ok(r.init.signal, 'and a time limit');
+  assert.equal(r.init.road, 'all'); assert.ok(!('headers' in r.init) && !('method' in r.init) && !('body' in r.init)); assert.ok(r.init.signal, 'and a time limit');
+  w.log.length = 0; w.roadDown = true;
+  assert.equal(await m.readSeason2Owed(USER), null); assert.deepEqual(w.log, []);
+  assert.match(page, /^const ownRead = \(path, ms = 20e3\) => import\('\/own-reads\.js\?cb=[0-9a-f]{8}'\)\.then\(\(m\) => m\.ownJson\(path, \{ ms \}\)\)\.catch\(\(\) => null\);$/m);
+  assert.match(cut('function readPoints(force = false) {', 'const ptsFmt =', 'readPoints'), /const get = \(path\) => ownRead\(`\/\$\{path\}\/\$\{who\}`\)/, 'and season 1\'s points and claim go the same way');
 });
 
 test('ptsSeason2 keeps what it read apart from season 1\'s figure, draws when it lands, and leaves what was read when season 2 does not answer', async () => {
@@ -144,5 +149,5 @@ test('season 2 is asked for only where season 1 is: after a person has asked to 
   for (const c of calls.filter((x) => !/function $/.test(x))) assert.match(c, /ptsOk\(|ptsAllow\(|ptsExpect|onclick = \(\) => \{ ptsAllow|\.reading\)|PTS\.err/, `readPoints is only called once the person has allowed it: ...${c.slice(-80)}`);
   const csp = page.match(/Content-Security-Policy" content="([^"]*)"/)[1];
   assert.match(csp.match(/connect-src[^;]*/)[0], /https:\/\/api\.tacit\.finance(?=[ ;]|$)/, 'the page may already read its service\'s host, and season 2 uses no other');
-  assert.ok(!/fetch\(`\$\{API\}\/s2\/[^`]*`, \{(?![^}]*credentials: 'omit')/.test(page), 'every read of season 2 omits credentials');
+  assert.doesNotMatch(page, /fetch\(`\$\{API\}\/(s2\/)?(points|claim|\$\{path\})/, 'no read of a wallet\'s points or claims is a plain fetch');
 });
