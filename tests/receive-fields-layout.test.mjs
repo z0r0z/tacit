@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const tac = read('dapp/front/tac.js'), page = read('dapp/index.html');
+const tac = read('dapp/front/tac.js'), page = read('dapp/index.html') + read('dapp/front/page.css');
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ok   ' + m); } else { fail++; console.log('FAIL   ' + m); } };
 

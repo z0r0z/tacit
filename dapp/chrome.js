@@ -286,7 +286,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["vote", "Vote", "/govern/", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Swap and farm, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "", "farm"],
-      ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
+      ["farm", "Farm", "/farm/", "Put ETH and TAC to work. Earn TAC every day."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
       ["request", "Request", "/#/payments/request", ""],
@@ -448,7 +448,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
-        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${named(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
+        // (a section with no tabs to choose between: the page is headed by its own name and line)
+        head.innerHTML = tabs.length === 1 && note ? `<h1 tabindex="-1">${esc(tabs[0][1])}</h1><p>${esc(note)}</p>` : `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${named(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
         head.dataset.of = a[0];
       }
     }

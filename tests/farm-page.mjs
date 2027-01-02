@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // dapp/farm/: the TAC/ETH pool page, in a real browser under the page's own CSP. The page is one pool: ETH and TAC go into the Precision pool, the pool's
-// shares land in the wallet, and season 2's points program pays the wallet for holding them (nothing is staked, nothing is claimed). Ethereum, the
+// shares land in the wallet, and season 2's points program pays the wallet for holding them (nothing is staked; what it pays is claimed on /rewards/). Ethereum, the
 // points service and the wallet are stubbed with fixed answers, so every figure on the page is checked against arithmetic done here.
 //   checks: the head and the stats (APR, points a day, pool size, the program's end) against the stub's terms, the per-dollar cap, a campaign that is
-//   off or a service that is down; that the page is the one pool (no menu, no way back, an old farm's link opens it); the form signed out (a press fills the
+//   off or a service that is down; that the page is the one pool (no menu, no way back, an old farm's link opens it); the form in the page before its script
+//   (drawn whole, and what was typed in it kept); the form signed out (a press fills the
 //   amount, the other coin follows at the pool's ratio, the receipt) and signed in (Max, balances, what each wrong state says on the button); a deposit
 //   (an approval for the exact TAC, then the one call with the shares it is owed and the least it accepts), a pool that moved, a call that fails; a
 //   wallet's own liquidity, its days credited, a withdrawal, and what is left in the ended staking farm (claim, exit); and the layout, down to a phone.
@@ -133,7 +134,7 @@ function chain(st) {
   };
 }
 
-async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wallet = false, scheme = 'light', st = {} } = {}) {
+async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wallet = false, scheme = 'light', st = {}, hold = null } = {}) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   Object.assign(st, { sent: [], asked: [], lp2: st.lp2 === undefined ? terms(250) : st.lp2, ...st });
@@ -179,10 +180,11 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
     const announce = () => dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: { uuid: 'stub-wallet-0001', name: 'Stub wallet', rdns: 'test.stub', icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' }, provider }) }));
     addEventListener('eip6963:requestProvider', announce); announce();
   }, wallet);
+  if (hold) await ctx.route('**/farm/app.js*', async (route) => { await hold; await route.continue().catch(() => {}); });
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const x = m.text(); if (/Failed to load resource/.test(x)) return; (/Content Security Policy|Refused to/i.test(x) ? blocked : errors).push(x); } });
-  await page.goto(`http://127.0.0.1:${WEB}/farm/${hash}`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${WEB}/farm/${hash}`, { waitUntil: hold ? 'commit' : 'load' });
   if (wallet) {
     await page.click('#wallet-chip');
     await until(page, () => document.querySelector('#wallet-dot')?.classList.contains('on') || !!document.querySelector('.bsheet .picker .way'));
@@ -195,7 +197,7 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true, animations: 'disabled' }); };
 const wide = (page) => page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
 const clean = (r, what) => ok(!r.errors.length && !r.blocked.length, `${what}: no page errors and nothing blocked by the page's CSP${r.errors.length || r.blocked.length ? ` (${[...r.errors, ...r.blocked].slice(0, 3).join(' | ')})` : ''}`);
-const ready = (page) => until(page, () => !!document.querySelector('#fm-stats .k') && !!document.querySelector('#farm-host .quick'));
+const ready = (page) => until(page, () => !document.querySelector('#fm-stats [data-wait], #k-apr[data-wait]'));
 const head = (page) => page.evaluate(() => ({ name: document.querySelector('#k-name').textContent, kind: document.querySelector('#k-kind').textContent, apr: document.querySelector('#k-apr').textContent,
   cells: [...document.querySelectorAll('#fm-stats > div')].map((d) => ({ k: d.querySelector('.k').textContent, v: d.querySelector('b').textContent.replace(/\s+/g, ' ').trim(), s: d.querySelector('.s')?.textContent || '', shown: getComputedStyle(d).display !== 'none' })) }));
 const sel = (data, i) => BigInt('0x' + data.slice(10 + i * 64, 74 + i * 64));
@@ -210,9 +212,9 @@ try {
     ok(h.name === 'TAC / ETH' && h.kind === 'Hold the shares, earn points', `the head names the pool and what it pays for (${h.name}, ${h.kind})`);
     ok(h.apr === aprTxt(apr0) && /^\d+%$/.test(h.apr), `the APR is the day's pot over the pool's dollars at TAC's price: ${apr0.toFixed(2)}% reads ${h.apr}`);
     ok(cell('APR now').v === `${Math.round(apr0)}%` && !cell('APR now').shown, 'the form says the same APR, and it is said once (its own cell is hidden)');
-    ok(cell('Points a day').v === '250 TAC' && /about \$60(\.00)? a day, shared by everyone providing/.test(cell('Points a day').s), `points a day: ${cell('Points a day').v}, ${cell('Points a day').s}`);
+    ok(cell('Points a day').v === '250 TAC' && /^≈ \$60(\.00)? for all providers$/.test(cell('Points a day').s), `points a day: ${cell('Points a day').v}, ${cell('Points a day').s}`);
     ok(new RegExp(`^\\$${Math.round(POOL_USD).toLocaleString('en-US')}$`).test(cell('Pool size').v) && /^3(\.0+)? ETH \+ 30,000 TAC$/.test(cell('Pool size').s), `pool size: ${cell('Pool size').v}, ${cell('Pool size').s}`);
-    ok(cell('Program ends').v === dayFmt(END), `the program ends ${cell('Program ends').v}`);
+    ok(cell('Program ends').v === dayFmt(END) && cell('Program ends').s === '', `the program ends ${cell('Program ends').v}`);
     ok(await page.evaluate(() => document.querySelector('.k-apr small').textContent === 'APR now'), 'the head labels the figure APR now');
     ok(st.asked.some((u) => u === '/lp') && !st.programAsked, `it asks season 2's terms, and no longer the farm list (${st.asked.join(' ')}; farm list asked ${st.programAsked || 0} times)`);
     clean(r, 'the stats');
@@ -225,6 +227,14 @@ try {
       await ready(q);
       const x = await head(q);
       ok(x.apr === aprTxt(aprOf(100000, 0.5)) && x.apr === '4,380%', `a pot bigger than the cap lets is paid at the cap: ${aprOf(100000, 0.5).toFixed(0)}% reads ${x.apr}`);
+      await b.browser.close();
+    }
+    {
+      // the pot's next step: what it pays from then is said beside the day the program ends
+      const from = Math.floor(Date.now() / 86400e3) + 20, b = await openPage({ st: { lp2: { ...terms(250), next: { dailyWei: String(125n * E18), fromDay: from } } } }), q = b.page;
+      await ready(q);
+      const c = (await head(q)).cells.find((x) => x.k === 'Program ends');
+      ok(c.s === `125 TAC a day from ${dayFmt(from * 86400).replace(/ \d{4}$/, '')}`, `a pot that falls says when, and to what (${c.v}; ${c.s})`);
       await b.browser.close();
     }
     {
@@ -256,7 +266,7 @@ try {
     {
       // the pool not answering: the form says so instead of sitting blank
       const b = await openPage({ st: { poolDown: true } }), q = b.page;
-      ok(await until(q, () => /Could not read the pool|Reading the pool/.test(document.querySelector('#fm-stats')?.textContent || '') || /could not be loaded|Could not read/.test(document.querySelector('#farm-host')?.textContent || '')), 'a pool that cannot be read is said, not left blank');
+      ok(await until(q, () => /Could not read the pool/.test(document.querySelector('#fm-stats').textContent)), 'a pool that cannot be read is said, not left blank');
       await b.browser.close();
     }
   }
@@ -266,9 +276,9 @@ try {
     for (const hash of ['', '#tac-eth', '#teth-tac', '#nonsense']) {
       const r = await openPage({ hash }), { page } = r;
       await ready(page);
-      const s = await page.evaluate(() => ({ view: document.documentElement.dataset.view, title: document.title, station: getComputedStyle(document.querySelector('#station')).display !== 'none' && !document.querySelector('#station').hidden,
+      const s = await page.evaluate(() => ({ h1: [...document.querySelectorAll('h1')].map((h) => h.textContent).join('|'), title: document.title, station: getComputedStyle(document.querySelector('#station')).display !== 'none' && !document.querySelector('#station').hidden,
         gone: !document.querySelector('#menu, #dishes, #bk, #sw, .st-nav, #k-priv, #k-mine, #pz-amt'), name: document.querySelector('#k-name').textContent, hash: location.hash }));
-      ok(s.view === 'farm' && s.station && s.name === 'TAC / ETH' && s.title === 'tacit farm · TAC / ETH', `${hash || 'no hash'}: the page opens on the pool (${s.title})`);
+      ok(s.h1 === 'Farm' && s.station && s.name === 'TAC / ETH' && s.title === 'tacit farm · TAC / ETH', `${hash || 'no hash'}: the page opens on the pool, under one heading (${s.title}; ${s.h1})`);
       ok(s.gone, `${hash || 'no hash'}: there is no menu, no way back, no other pool to switch to and no private farm form`);
       ok(s.hash === (hash === '#tac-eth' ? '#tac-eth' : ''), `${hash || 'no hash'}: the address keeps #tac-eth and clears any other (${s.hash || 'none'})`);
       await r.browser.close();
@@ -278,7 +288,8 @@ try {
     await page.keyboard.press('Escape');
     await sleep(300);
     ok(await page.evaluate(() => !document.querySelector('#station').hidden && document.querySelector('#k-name').textContent === 'TAC / ETH'), 'Escape leaves the pool where it is');
-    ok(await text(page, '#k-more') === 'Your shares stay in your wallet: the points program reads them from there, so there is nothing to stake and nothing to claim.', 'the page says where the shares live and that there is nothing to claim');
+    ok(/The pool’s shares come to your wallet: nothing is staked/.test(await text(page, '#fm-how')), 'the page says where the shares live, and that nothing is staked');
+    ok(await text(page, '#k-more') === 'The TAC you earn is added every night. Claim it on Rewards.' && await page.evaluate(() => document.querySelector('#k-more a').getAttribute('href') === '/rewards/'), 'and where what they earn is claimed');
     ok(await page.evaluate(() => !document.querySelector('#k-priv') || document.querySelector('#k-priv').hidden), 'no private pool form is shown');
     ok(await page.evaluate(() => !document.querySelector('#explorer, #pool-rows, #pool-search')), 'the pools table is not on the page');
     ok(!r.st.s1Asked && !r.st.programAsked, `and its data is not read: season 1's service and the farm list are not asked (${r.st.s1Asked || 0}, ${r.st.programAsked || 0})`);
@@ -286,8 +297,24 @@ try {
     await r.browser.close();
   }
 
-  // 3. The form: signed out, then signed in.
+  // 3. The form: before its script, signed out, then signed in.
   if (runs('form')) {
+    {
+      // the script is held back: the form is in the page, whole, and an amount typed in it is taken up when the script comes
+      let go; const hold = new Promise((r) => { go = r; }), b = await openPage({ hold }), q = b.page;
+      ok(await until(q, () => ['#fm-amt', '#fm-tacamt', '#fm-go', '.quick [data-q="0.1"]', '#fm-how'].every((x) => document.querySelector(x)?.getBoundingClientRect().height > 0)), 'the form is in the page before its script');
+      ok(await q.evaluate(() => [...document.querySelectorAll('#fm-stats [data-wait]')].length === 4 && document.querySelector('#k-apr').textContent === '–'), 'and the figures’ places say they are not read yet');
+      const box = (x) => q.evaluate((y) => { const r = document.querySelector(y).getBoundingClientRect(); return `${Math.round(r.top)},${Math.round(r.height)}`; }, x);
+      const at = [await box('#fm-amt'), await box('#fm-go')];
+      await q.fill('#fm-amt', '0.1');
+      go();
+      ok(await until(q, () => document.querySelector('#fm-tacamt').value === '1000' && document.querySelector('#fm-amt').value === '0.1'), 'an amount typed before the script came stays, and the TAC follows it once the pool is read');
+      await q.fill('#fm-amt', '');
+      await until(q, () => document.querySelector('#fm-rcpt').hidden && !document.querySelector('#fm-stats [data-wait]'));
+      ok(`${at}` === `${[await box('#fm-amt'), await box('#fm-go')]}`, `nothing in the form moves when its figures come (${at.join(' ')})`);
+      clean(b, 'the form before its script');
+      await b.browser.close();
+    }
     const r = await openPage(), { page } = r;
     ok(await ready(page), 'the form is ready');
     ok(await text(page, '#fm-go') === 'Connect wallet' && await page.evaluate(() => !document.querySelector('#fm-go').disabled), 'signed out, the button asks for a wallet');
@@ -526,6 +553,7 @@ try {
         await page.click('#farm-host .quick [data-q="0.1"]');
         await until(page, () => /Goes in/.test(document.querySelector('#fm-rcpt')?.textContent || ''));
       }
+      else if (name !== 'tablet') ok(await page.evaluate(() => { const bar = document.querySelector('.bn').getBoundingClientRect(); return document.querySelector('#fm-go').getBoundingClientRect().bottom <= (bar.height ? bar.top : innerHeight); }), `${name}: the whole form, down to its button, is on the first screen`);
       ok(await wide(page) <= 0, `${name} (${viewport.width}px): nothing is wider than the screen${name === 'phone' || name === 'narrow' ? ', with a position and a receipt open' : ''}`);
       ok(await page.evaluate(() => { const c = document.querySelector('.kitchen, #station'), b = c.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth + 0.5; }), `${name}: the card sits inside the screen`);
       ok(await page.evaluate(() => [...document.querySelectorAll('#fm-amt, #fm-tacamt, #fm-go')].every((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height >= 30; })), `${name}: the fields and the button are tall enough to press`);

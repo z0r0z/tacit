@@ -238,8 +238,6 @@ html[data-sec^="borrow"]:has(#pools:target) #sec-head { display: none; }
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 html[data-sec^="borrow"]:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
-html[data-sec="rewards/"] #find-h { display: none !important; }
 
 /* the menu: under the header's right edge, whatever the width */
 .sm-p {

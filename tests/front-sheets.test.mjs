@@ -188,6 +188,6 @@ ok(!inBoth.length, `front/sheets.js and front/tac.js declare different names (ea
 const tacUrl = main.match(/\bimport\('(\/front\/tac\.js\?cb=[0-9a-f]{8})'\)/)?.[1];
 const headOf = (t) => t.slice(0, t.indexOf('</head>'));
 ok(!!tacUrl && headOf(tacPage).includes(`<link rel="modulepreload" href="${tacUrl}">`), `tac/index.html preloads ${tacUrl} (npm run build makes it from index.html)`);
-ok(!headOf(html).includes('/front/tac.js'), 'index.html does not preload /front/tac.js');
+ok(!/<link\b[^>]*href="\/front\/tac\.js/.test(headOf(html).replace(/<script>[\s\S]*?<\/script>/g, '')), 'index.html does not preload /front/tac.js');      // (the routing script, which stands in the page, asks for it on a link to TAC)
 
 if (fails) { console.log(`${fails} failed`); process.exit(1); }

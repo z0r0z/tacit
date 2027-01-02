@@ -5783,10 +5783,10 @@ await step('rewards', async () => {
   try {
     await n.page.goto(n.url + 'rewards/');
     await n.page.waitForSelector('#q', { timeout: 60000 });
-    const box = await n.page.evaluate(() => { const r = document.querySelector('.bar').getBoundingClientRect(), h = document.querySelector('#find-h').getBoundingClientRect(); return { bar: r.left + r.width / 2, h1: h.left + h.width / 2, vw: innerWidth }; });
+    const box = await n.page.evaluate(() => { const r = document.querySelector('.bar').getBoundingClientRect(), h = document.querySelector('#sec-head h1').getBoundingClientRect(); return { bar: r.left + r.width / 2, h1: h.left + h.width / 2, vw: innerWidth }; });
     ok(Math.abs(box.bar - box.vw / 2) < 3 && Math.abs(box.h1 - box.vw / 2) < 3 && !!(await n.page.$('header.top nav.sn')) && !!(await n.page.$('footer.sf')), `rewards: the bar and the title are centred, under the shared header and footer (${JSON.stringify(box)})`);
     const pre = await n.page.$$eval('link[rel="preconnect"]', (l) => l.map((x) => x.href));
-    ok(['https://api.tacit.finance/', 'https://ethereum-rpc.publicnode.com/', 'https://rpc.mevblocker.io/', 'https://eth-mainnet.nodereal.io/', 'https://tacit-points.onrender.com/'].every((h) => pre.includes(h)), `rewards: the hosts it reads are connected while the person types (${pre.length} preconnect links)`);
+    ok(['https://api.tacit.finance/', 'https://ethereum-rpc.publicnode.com/', 'https://rpc.mevblocker.io/', 'https://eth-mainnet.nodereal.io/'].every((h) => pre.includes(h)) && (await n.page.$$('link[rel="preload"][as="fetch"][href^="https://tacit-points-s2.onrender.com/"]')).length === 5, `rewards: the hosts it reads are connected while the person types (${pre.length} preconnect links), and the day's pots are asked for by the head`);
     await until(n.page, () => true); await sleep(1200);
     ok(hits.board === 1, `rewards: the leaderboard is fetched once, before anything is asked (${hits.board})`);
     ok(['ethereum-rpc.publicnode.com', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io'].every((h) => primed.has(h)) && primed.size === 3, `rewards: the three Ethereum endpoints asked first are warmed while the page is idle, so a lookup finds them connected (${[...primed]})`);
@@ -5817,7 +5817,7 @@ await step('rewards', async () => {
     await n.page.fill('#q', LISTED);
     await settled();
     ok((await n.page.getAttribute('#ninja', 'data-mood')) === 'up' && (await text(n.page, '#emo')) === '👍', 'rewards: something to claim: the ninja nods and a thumbs up appears');
-    ok(!(await n.page.$('#c-next .rw')) && /to claim/.test(await text(n.page, '#tot')), 'rewards: with something to claim there is no "Start here", the claims are the next step');
+    ok(!(await n.page.$('#c-next .rw')) && !!(await n.page.$('#out [data-claim]')), 'rewards: with something to claim there is no "Start here", the claims are the next step');
     await until(n.page, () => document.querySelector('#ninja')?.dataset.mood === 'idle' && document.querySelector('#emo')?.textContent === '', null, 10000);
     ok(await n.page.evaluate(() => window.__winked), 'rewards: it winked on the way');
     ok(true, 'rewards: and it settles back behind the bar, the thumb gone');
@@ -6106,7 +6106,7 @@ await step('rewardswallet', async () => {
   try {
     await n.page.goto(n.url + 'rewards/');
     await n.page.waitForSelector('#wallet-chip');
-    ok((await text(n.page, '#wallet-label')).trim() === 'Connect' && (await n.page.$$('#wallet-chip')).length === 1, 'rewardswallet: the header carries a Connect chip');
+    ok((await text(n.page, '#wallet-label')).trim() === 'Sign in' && (await n.page.$$('#wallet-chip')).length === 1, 'rewardswallet: the header carries a Sign in chip');
     await n.page.click('#wallet-chip');
     await n.page.waitForSelector('.bsheet .way', { timeout: 15000 });
     const ways = await n.page.$$eval('.bsheet .way', (w) => w.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
@@ -6128,8 +6128,8 @@ await step('rewardswallet', async () => {
     const sheet = (await text(n.page, '.bsheet')).replace(/\s+/g, ' ');
     ok(/Account/.test(sheet) && !!(await n.page.$('.bsheet [data-switch-sheet]')) && !!(await n.page.$('.bsheet [data-leave]')), `rewardswallet: the chip opens the account sheet, with look up, switch and disconnect (${sheet.slice(0, 140)})`);
     await n.page.click('.bsheet [data-leave]');
-    await until(n.page, () => document.querySelector('#wallet-label')?.textContent.trim() === 'Connect' && !document.querySelector('#wl')?.textContent.trim(), null, 15000);
-    ok(true, 'rewardswallet: disconnecting puts the chip back to Connect and clears the line');
+    await until(n.page, () => document.querySelector('#wallet-label')?.textContent.trim() === 'Sign in' && !document.querySelector('#wl')?.textContent.trim(), null, 15000);
+    ok(true, 'rewardswallet: disconnecting puts the chip back to Sign in and clears the line');
     if (SHOTS) await n.page.screenshot({ path: join(SHOTS, 'weld-rewardswallet.png') });
     if (n.errors.length) { fails++; console.log('FAIL rewardswallet page errors: ' + n.errors.slice(0, 3).join(' | ')); }
   } finally { await n.browser.close(); }

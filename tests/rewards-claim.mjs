@@ -103,14 +103,14 @@ try {
       ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `after the claim: no loan box, and the quote module is still not loaded (${r.seen.quoteJs})`);
       if (SHOTS) await r.page.screenshot({ path: join(SHOTS, 'rewards-claimed.png'), fullPage: true });
       ok(r.errors.length === 0 && r.blocked.length === 0, `nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
-    } else ok(/Claimed/.test(airText), `the listed account’s airdrop is already claimed on this fork (${airText.slice(0, 60)}): the second lookup checks the result`);
+    } else ok(/ TAC claimed/.test(airText), `the listed account’s airdrop is already claimed on this fork (${airText.slice(0, 60)}): the second lookup checks the result`);
   } finally { await r.browser.close(); }
 
   // 3. Looked up again, in a fresh page at phone width: the claimed result carries no loan box, and the line under the bar names what TAC is for without a Borrow link.
   r = await openPage({ viewport: { width: 390, height: 900 } });
   try {
     await r.page.goto(`http://127.0.0.1:${WEB}/rewards/?q=${LISTED}`);
-    await until(r.page, () => /Claimed/.test(document.querySelector('#c-air .st')?.textContent || ''), null, 180000);
+    await until(r.page, () => / TAC claimed/.test(document.querySelector('#c-air .st')?.textContent || ''), null, 180000);
     await sleep(3000);
     ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `a lookup that shows the airdrop claimed: no loan box, and the quote module is not loaded (${r.seen.quoteJs})`);
     const uses = await r.page.$$eval('.uses a', (a) => a.map((x) => `${x.firstChild.textContent}:${x.getAttribute('href')}`));

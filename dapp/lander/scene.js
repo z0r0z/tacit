@@ -27,7 +27,7 @@ const PAIR = ["tac", "eth", "spx", "eth", "pepe", "eth", "bold", null];
 /* The tide's swells: how far under the starfish's middle, how bright, and 1 for the one that crosses in front of it. */
 const TIDE = [[-8, 0.55, 0], [46, 1, 1], [100, 0.64, 0], [152, 0.48, 0], [206, 0.36, 0]];
 
-export function lander(G, accent, { wide = 960, high = 540, narrow = false, top = 540, right = 0, bar = 54 } = {}) {
+export function lander(G, accent, { wide = 960, high = 540, narrow = false, top = 540, right = 0, bar = 54, head = 540 } = {}) {
   // Ethereum while it checks: grey and dim below the line `cut` (up is +), itself above it
   let cut = -200;
   const ethLit = coinSolid(G, "eth"), eth = { ...ethLit, shade(s) { const light = ethLit.shade(s); if (s.py > cut) return light; s.ink = 0; return light * 0.4; } };
@@ -40,7 +40,10 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
   // the first screen's three, as one group in the room beside the words: [x, y, size] of each. The ether is nearest; the other two stand off its shoulder
   const HK = narrow ? Z0 : Math.min(1, (wide * 0.53) / 404), HX = 480 + wide * 0.18;
   const at0 = (x, y, size) => [HX + x * HK, 272 + y * HK, size * HK];
-  const HERO = narrow ? { btc: [CX0 + 44, CY0 - 98, 0.7 * Z0], eth: [CX0 - 32, CY0 - 50, 0.86 * Z0], tac: [CX0 + 60, CY0 - 16, 0.56 * Z0] }
+  // (on a phone they stand between the top menu and the words under it: 160 high from the top of the bitcoin to the foot of the TAC, at 191, or as much smaller and higher as the words
+  // leave room for, and not at all where they leave next to none)
+  const FOOT = Math.min(191, head - 8), PH = FOOT < 66 ? 0 : Math.min(1, (FOOT - 6) / 160), at1 = (x, y, size) => [CX0 + x * PH, FOOT - (191 - y) * PH, size * Z0 * PH];
+  const HERO = narrow ? { btc: at1(44, CY0 - 98, 0.7), eth: at1(-32, CY0 - 50, 0.86), tac: at1(60, CY0 - 16, 0.56) }
     : { btc: at0(108, -96, 0.94), eth: at0(-90, 24, 1.12), tac: at0(112, 114, 0.76) };
   const live = { s: 0, v: 0, away: 0, in: 1 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
 

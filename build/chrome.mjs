@@ -6,13 +6,16 @@
 //   <!-- chrome:nav:begin -->…<!-- chrome:nav:end -->     the page links, inside the header's .top-r, before the page's own chips
 //   <!-- chrome:foot:begin -->…<!-- chrome:foot:end -->   the footer; `label="…"` and `id="…"` on the begin marker name the left-hand text
 //   <!-- chrome:head:begin -->…<!-- chrome:head:end -->   the stylesheet and scripts, last in the head, tokens taken from the files;
-//                                                         `inline` on the begin marker writes the stylesheet into the page (no request to wait for)
+//                                                         `inline` on the begin marker writes the stylesheet into the page (no request to wait for),
+//                                                         `pinned` the script too, in a page whose policy names its hash (build.mjs PINNED_PAGES);
+//                                                         `pinned=farm/early.js` with a small script of the page's own after it, in the same element: the policy names one
 // What belongs to one page alone (the Secret Sats papers, the pool's addresses on each chain) is the page's own, in a
 // `<nav class="sf-x">` above the footer.
 
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { transformSync } from 'esbuild';
 
 // page → which link is the page it is ('' for none); a page not listed here does not wear the chrome
 export const CHROME_PAGES = {
@@ -85,7 +88,7 @@ const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : 
 const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/', '$TAC'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
 const SUBS = {
   // no MAIN entry is keyed `defi` (z, 12-24), so it draws no panel: its last one is the menu's first on a phone (REST)
-  defi: [['swap', '/#/defi/swap', 'Swap'], ['pools', '/farm/', 'Pools'], ['chains', '/#/chains', 'Bridge']],
+  defi: [['swap', '/#/defi/swap', 'Swap'], ['farm', '/farm/', 'Farm'], ['chains', '/#/chains', 'Bridge']],
 };
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [
@@ -153,14 +156,17 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 }
 
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
+// Inline, the stylesheet goes without its comments (chrome.css keeps them): every page's first paint waits for it.
+export const bareCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim();
+const bareJs = (js) => transformSync(js, { charset: 'utf8', legalComments: 'none' }).code.trim();
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
 // `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
 // and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
 // their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
-export const headHtml = (dapp, inline = false, early = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+export const headHtml = (dapp, inline = false, early = false, pinned = false) => `${inline ? `<style>\n${bareCss(readFileSync(join(dapp, 'chrome.css'), 'utf8'))}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `${pinned ? `<script>${['side-early.js', ...(typeof pinned === 'string' ? [pinned] : [])].map((f) => bareJs(readFileSync(join(dapp, f), 'utf8'))).join('\n')}</script>` : `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>`}\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
 // a page whose own head already settles the side menu's place before the first paint
-const SAYS_SIDE = /<script[^>]+src="\/front-route\.js[^"]*"|dataset\.side\s*=/;
+const SAYS_SIDE = /<!-- route:begin -->|dataset\.side\s*=/;
 
 // The pages that are a section's view by their path alone, and the view. The view's mark (<html data-sec>) and the section's head (the name, its
 // line, the tabs, the view's own line) are stamped into these, so the page is cut to the view and the head is there from the first paint:
@@ -180,6 +186,7 @@ const tabName = (label) => escHtml(label).replace(/\|(.+)$/, '<span class="sh-w"
 export function secHtml(dapp, key) {
   const [sec, view] = key.split('/'), [name, line, views] = secTable(dapp)[sec], cur = view || views[0]?.[0], note = views.find((v) => v[0] === cur)?.[3] || '';
   const lit = views.find((v) => v[0] === cur)?.[4] || cur, tabs = views.filter((v) => !v[4]);      // a view with a fifth entry has no tab: it lights the one it names
+  if (tabs.length === 1 && note) return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(tabs[0][1])}</h1><p>${escHtml(note)}</p></div>`;      // no tabs to choose between: the page is headed by its own name and line
   return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${tabName(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
 }
 
@@ -196,7 +203,7 @@ export function chromePage(text, rel, dapp) {
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
   const early = !SAYS_SIDE.test(out.replace(BLOCK('head'), ''));
-  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early)));
+  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early, /\bpinned=([\w./-]+)/.exec(params)?.[1] || /\bpinned\b/.test(params))));
   out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
     ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;
