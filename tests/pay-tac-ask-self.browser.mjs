@@ -92,7 +92,7 @@ async function stubbed(answer) {
     if (p === '/sp/hints') return json(r, 200, { hints: [], next: null });
     return json(r, 404, { error: 'not found' });
   });
-  const page = await ctx.newPage(); await direct(ctx, ['api', 'rpc', 'btcPool']);
+  const page = await ctx.newPage(); await direct(ctx, ['api', 'rpc', 'btcPool', 'keeper']);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   return { A, to, seen, b, page, errors, down: () => { relayDown = true; } };
