@@ -7,7 +7,7 @@ import { makePools } from '/vault/pools.js?cb=d7234ddc';
 import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=81c9bddb';
 import { makeCloser } from '/vault/close.js?cb=2d1aac17';
 import { TAC_PAUSED, PAUSED_ACTS, PAUSE_LINE, NEW_DEPOSIT_LINE } from '/vault/pause.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=942e6237';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=58b56794';
 import { tabKeyRead } from '/tab-key.js?cb=72e0208a';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 

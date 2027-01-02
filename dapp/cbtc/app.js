@@ -5,7 +5,7 @@
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
-import { makeConnect } from '/trade/connect.js?cb=942e6237';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=46c1276a';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';

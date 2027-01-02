@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch, namesBox } from '/private-route.js?cb=ed1738d5';
+import { walletRpcFetch, apiFetch, namesBox } from '/private-route.js?cb=5190c3fe';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=82465903';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
@@ -566,7 +566,7 @@ function priceBox() {
   const id = S.asset.id;
   if (S.tab !== 'receive' || !S.root || !box()?.units || (S.boxQ?.id === id && Date.now() - S.boxQ.at < 60_000)) return;
   const q = S.boxQ = { id, at: Date.now(), tip: boxTip() };
-  import('/starfish/wallet/move.js?cb=c88994bc').then((m) => m.relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1])).then((r) => { q.tip = (r.tip + PS_UNIT - 1n) / PS_UNIT; if (S.boxQ === q) paint(); }, () => { /* not said, and asked about at the press */ });
+  import('/starfish/wallet/move.js?cb=71b69616').then((m) => m.relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1])).then((r) => { q.tip = (r.tip + PS_UNIT - 1n) / PS_UNIT; if (S.boxQ === q) paint(); }, () => { /* not said, and asked about at the press */ });
 }
 async function goReceive() {
   const b = box(), id = S.asset.id;
@@ -590,8 +590,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=c88994bc'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=90cc7e8b').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=71b69616'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=bbd30a7a').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1492,7 +1492,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=30a0ad0c').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=6b539b31').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1762,12 +1762,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=90cc7e8b')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=bbd30a7a')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=c88994bc')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=71b69616')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,

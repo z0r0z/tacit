@@ -3,7 +3,7 @@
 // Each of these reads names the wallet, so our API is asked by the private route alone (private-route.js ownFetch): it sees a forwarder and not the person, and a points service sees the API. When the
 // road is down the read fails and the page says so; it is never sent in the open. What names nobody (a campaign's terms, a leaderboard) is not asked here.
 const API = 'https://api.tacit.finance';
-const route = () => import('/private-route.js?cb=ed1738d5');
+const route = () => import('/private-route.js?cb=5190c3fe');
 const within = (ms, s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
 // A fetch for those reads and nothing else. The road is taken anew for each: one that failed would be left alone for a minute.

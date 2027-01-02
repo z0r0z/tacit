@@ -3,7 +3,7 @@
 // block, whether the lock's coin is spent and where it went. A read that fails keeps what was last read and never turns a step into "not yet". The readers are passed in, so all
 // of this runs without a network.
 
-import { el, short, explorer } from '/taxis/ui.js?cb=d236ae6e';
+import { el, short, explorer } from '/taxis/ui.js?cb=a66cf678';
 
 // function selectors and event topics (`cast sig`, `cast sig-event`)
 const SEL = { gate: '0x7a0ebc88', vault: '0xfbfa77cf', art: '0x301bd28e', record: '0x2c16cd8a', escrowed: '0x34918bde', redeemKeyOf: '0x6fb0e625', wrapper: '0x7e20bffa', totalSupply: '0x18160ddd', lockURI: '0xd762d481' };

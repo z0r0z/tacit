@@ -6,7 +6,7 @@
 // The list names the wallet and the pictures say who holds them, so both go by the private route alone (own-nfts.js), never in the open: when it does not answer, the page says so.
 // The last list is kept on this device, as the page keeps the last amounts it saw, so the next visit opens with it.
 import { VAULTS, readVaults, priceOf, quoteRemove, E18 } from '/shop/vault-core.js?cb=56ac08d2';
-import { ownList, ownArt, road } from '/own-nfts.js?cb=6051e5b0';
+import { ownList, ownArt, road } from '/own-nfts.js?cb=61bcd2db';
 
 // The collections the shop sells (shop/cards.js COLLECTIONS and WIDE, which tests/portfolio-gallery.test.mjs holds these to). `many`: how its button is named here.
 export const SETS = [

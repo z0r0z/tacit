@@ -18,7 +18,7 @@ let lib = null;
 function loadHost(who) {
   return (lib ||= Promise.all([
     import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=56a2ec58'), import('/starfish/wallet/starfish-v2-wallet.js?cb=03de9bc9'),
-    import('/starfish/wallet/starfish-v2.js?cb=edd504be'), import('/private-route.js?cb=ed1738d5'), import('/starfish/wallet/wc.js?cb=f83a9d12'),
+    import('/starfish/wallet/starfish-v2.js?cb=edd504be'), import('/private-route.js?cb=5190c3fe'), import('/starfish/wallet/wc.js?cb=f83a9d12'),
   ]).then(([d, ew, jr, wm, v2, pr, wc]) => {
     // the Starfish node is asked through the private route or not at all
     (globalThis.__tacitV2 ||= {}).routeFetch ||= pr.apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.')), ask: () => false });

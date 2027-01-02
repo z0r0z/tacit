@@ -5,10 +5,10 @@
 // Box n of this flow is the wallet's ETH box at index TORNADO_BASE + n, and a new note takes the first n never used, so the keys alone find every
 // box again. A box is its own deposit's refund address.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=ed1738d5';
+import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=5190c3fe';
 import { jsonRpc } from '/json-rpc.js?cb=56a2ec58';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
-import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=c88994bc';
+import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=71b69616';
 import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js?cb=82058dec';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js?cb=9a63931b';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';

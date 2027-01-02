@@ -1,10 +1,10 @@
 // /tornado/: Tornado Cash notes into Starfish, in four steps. The move itself is /starfish/wallet/tornado.js, the same one the /starfish/ card draws; this page gives each of
 // its parts a step, opens the Starfish wallet and shows what it holds. Chain reads go through the private route, and the Starfish node only through it.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ed1738d5';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=5190c3fe';
 import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
 import { V2_CONTRACTS, formatValue } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
-import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=90cc7e8b';
-import { askYes } from '/starfish/wallet/move.js?cb=c88994bc';
+import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=bbd30a7a';
+import { askYes } from '/starfish/wallet/move.js?cb=71b69616';
 
 const $ = (id) => document.getElementById(id);
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
