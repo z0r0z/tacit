@@ -16783,7 +16783,8 @@ function paintHx() {
   if (plain) {
     // the card already standing on this pool (the build's, or the last paint's) is kept, with what is typed in it
     const now = sfState(), inp = $('#sf-amt', el);
-    if ($('#hx-panel', el)?.dataset.tile === tileKey(now)) { $('.hx-sk', el)?.remove(); if (inp && inp.value !== now.amt) inp.value = now.amt; } else drawTile(el, now, TILE.figs);
+    $('.hx-sk', el)?.remove();      // (the outline that stands over the card while a link opens it)
+    if ($('#hx-panel', el)?.dataset.tile === tileKey(now)) { if (inp && inp.value !== now.amt) inp.value = now.amt; } else drawTile(el, now, TILE.figs);
   } else if (m === 'swap') {
     body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
