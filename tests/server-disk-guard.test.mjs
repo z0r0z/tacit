@@ -24,6 +24,17 @@ await test('classification: the open writers are growth, funds and proofs and op
   assert.ok(GROWTH.length > 15 && KEEP.length > 10);
 });
 
+await test('classification follows the path the worker routes on: dot segments and encoded dots change nothing', () => {
+  // the worker builds its Request from the raw url, and the URL parser resolves `..` and `%2e%2e` before it routes
+  for (const u of ['/chain/../prover/salt/share', '/chain/%2e%2e/prover/salt/share', '/chain/%2E%2E/prover/salt/share', '/x/../prover/salt/share', '/a/./../prover/salt/share'])
+    assert.equal(classify('POST', u), 'growth', u);
+  assert.equal(classify('POST', '/confidential/../governance/vote'), 'growth', 'a kept prefix does not carry a growth route past the guard');
+  assert.equal(classify('POST', '/prover/salt/../../chain/txs/batch'), 'keep', 'and a kept route reached through dots is still kept');
+  assert.equal(classify('POST', '/prover/salt/share/..'), 'other', 'a path that resolves elsewhere is classified where it lands');
+  assert.equal(classify('POST', '/zombi/support?next=/../x#f'), 'growth', 'the query and fragment are still ignored');
+  assert.equal(classify('POST', '/chain\\..\\prover\\salt\\share'), 'growth', 'a backslash is a slash to the parser too');
+});
+
 await test('levels: ok below soft, soft from soft, hard from hard, and a level is left only 3% below its line', async () => {
   let b = 10 * GB; const log = [];
   const g = makeDiskGuard({ env: { DISK_SOFT_BYTES: String(20 * GB), DISK_HARD_BYTES: String(23.5 * GB), DISK_CHECK_MS: '0' }, size: async () => b, log: (m) => log.push(m) });
@@ -100,6 +111,11 @@ await test('through the real server: at soft a growth write is a 503 with Retry-
   }
   assert.equal((await fetch(base + '/zombi/supporters')).status, 200, 'a read goes through');
   assert.equal(seen.filter((s) => s === 'POST /zombi/support').length, 4, 'the refused ones never reached the worker (one before, three with a credential)');
+  // fetch() resolves dot segments before it sends, so a raw request line is the only way to put them on the wire
+  const { request } = await import('node:http');
+  const raw = (path) => new Promise((res, rej) => { const r = request({ port: server.address().port, host: '127.0.0.1', method: 'POST', path, headers: { 'content-type': 'application/json' } }, (resp) => { resp.resume(); resp.on('end', () => res(resp.statusCode)); }); r.on('error', rej); r.end('{}'); });
+  for (const p of ['/x/../zombi/support', '/chain/../zombi/support', '/chain/%2e%2e/zombi/support']) assert.equal(await raw(p), 503, `${p} is the growth route the worker would serve, so it is refused`);
+  assert.equal(seen.filter((s) => s === 'POST /zombi/support').length, 4, 'and none of them reached the worker');
   const hz = await (await fetch(base + '/healthz')).json();
   assert.equal(hz.disk.state, 'soft'); assert.equal(hz.disk.gb, 21); assert.equal(hz.disk.softGb, 20);
   size = 24 * GB; await server.diskGuard.look();
