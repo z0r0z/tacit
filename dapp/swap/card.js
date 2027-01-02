@@ -693,7 +693,9 @@ let qTimer = 0;
 // what a node or a network failing looks like: said plainly, never passed on as it came
 const readFail = (e) => !!e?.unread || (e?.rpc && !e?.revert) || /answered \d|no result|no RPC|failed to fetch|load failed|network ?error|abort/i.test(String(e?.message || ''));
 const wordsOf = (e) => (readFail(e) && !e?.unread ? 'The network gave no answer just now.' : e?.message || String(e));
-const errWords = (e) => (readFail(e) ? 'Could not read the price just now. Trying again shortly.' : wordsOf(e));
+// (said where the browser itself knows that there is no connection: nothing else needs looking into, and the price is read as it comes back, see `online`)
+const offline = () => globalThis.navigator?.onLine === false, OFFLINE = 'You are offline. The price comes back with your connection.';
+const errWords = (e) => (!readFail(e) ? wordsOf(e) : offline() ? OFFLINE : 'Could not read the price just now. Trying again shortly.');
 function requote(now_ = false, quiet = false) {
   clearTimeout(qTimer);
   if (S.btc || S.atomic) return;
@@ -1956,7 +1958,7 @@ function hopPrice(now_ = false) {
     // (a read that hangs is let go and asked again, as one that fails is)
     const late = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('The terms did not arrive in time. Try again in a minute.'), { again: true })), 20_000));
     Promise.race([hopLoad().catch(passing).then((h) => h.quote(from, units, out, { recent: true })), late])
-      .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: wordsOf(e), again: !!e?.again, why: e })).then((q) => {
+      .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: e?.again && offline() ? OFFLINE : wordsOf(e), again: !!e?.again, why: e })).then((q) => {
         if (HOP.asked !== k) return;
         if (!q.again) HOP.tries = 0;
         else if (++HOP.tries < HOP_TRIES) HOP.timer = setTimeout(() => { if (HOP.asked === k && hopActive()) { HOP.at = 0; hopPrice(true); } }, 1500 * HOP.tries);
@@ -3956,9 +3958,17 @@ export function mountSwapCard(root, host = {}) {
     gasPrice().then(() => { rerank(); paintQuote(); }, () => {});
     if (now() - routeAt > 300) { routeAt = now(); checkAmmRoute(); }
     if (S.q && !S.busy && !S.q.busy && now() - (S.q.at || 0) > (S.q.err ? Math.min(300, 25 * 2 ** ((S.q.fails || 1) - 1)) : ['any', 'out', 'in', 'pout', 'agg', 'pin', 'exit', 'private'].includes(S.q.kind) ? 55 : 25)) requote(true, true);
+    if (hopActive() && !S.busy && HOP.q?.again && Date.now() - HOP.at > 25e3) { HOP.at = 0; hopPrice(true); }   // (the private price, where it could not be read)
     if (S.inP && PV?.unlocked && !PV.held && !S.busy) PV.read(true).then(paint, () => {});
   };
   setInterval(tick, 30e3);
+  // The connection is back: what could not be read is read at once, and twice more in the next seconds, in which a line that has just come up still drops some. (The clock above would take up to a minute.)
+  const back = () => {
+    if (!ROOT.isConnected || S.busy || offline()) return;
+    if (S.q && !S.q.busy && (S.q.err || S.q.fails)) { S.q.fails = 0; requote(true, !S.q.err); }
+    if (hopActive() && HOP.q?.again) { HOP.tries = 0; HOP.at = 0; hopPrice(true); }
+  };
+  addEventListener('online', () => { ticked = 0; back(); tick(); if (W.account) readBalances().then(paintSides, () => {}); for (const ms of [2500, 8000]) setTimeout(back, ms); });
   hopTick();
   if (hopKept()) paintHopRows();
   // (a hop set to send itself on is looked at with the tab in the background too: that is where a page left open for it usually is)
