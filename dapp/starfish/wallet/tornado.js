@@ -260,6 +260,7 @@ const CSS = `
 
 /// Draws the move into `root`. env: { wallet(), connect(), address(), provider(), landed() }. Called again it repaints; while `root.hidden` it reads nothing.
 /// Notes can be added before signing in: they wait here, in memory, while their pool is read and its tree is built.
+/// A page that lays the move out in steps (/tornado/) gives `env.places` { notes, move, state }, elements inside `root`: each part is drawn into its own. `env.painted(m)` is called after a drawing.
 export function mountTornado(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden) { if (!m.state.busy) m.look(true); m.warm(); } return m; }
@@ -267,8 +268,9 @@ export function mountTornado(root, env) {
   if (!document.getElementById('sft-css')) document.head.append(el('style', { id: 'sft-css' }, CSS));
   // notes: [{ text, den, on, spent }]   run: [{ den, step, text, bad, held }], the notes being moved now. gap: while the next note waits its turn, { until, go, stop }
   const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, done: false, painted: null, inbox: null, inboxIndex: null, earn: false, recent: false, spread: false, gap: null };
-  root.classList.add('sfm');
-  const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
+  const places = env.places || null;
+  for (const p of places ? Object.values(places) : [root]) p.classList.add('sfm');
+  const say = (t) => { S.msg = t || ''; for (const p of root.querySelectorAll('.sfm-say')) p.textContent = S.msg; };
   const act = async (f) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
@@ -565,7 +567,7 @@ export function mountTornado(root, env) {
     el('small', { role: 'status' }, r.text),
     el('span', { class: 'sft-bar', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { 'data-on': i < r.step || r.step === 2, 'data-now': i === r.step && r.step < 2 && !r.bad && !r.late && !r.held && !NOT_YET.test(r.text) }))))),
     S.gap ? el('div', { class: 'sft-gap' }, el('button', { type: 'button', onclick: S.gap.go }, S.gap.left > 1 ? 'Move the rest now' : 'Move it now'), el('button', { type: 'button', onclick: S.gap.stop }, 'Stop here')) : null);
-  function paintRun() { const t = root.querySelector('.sft-runs'); if (t) t.replaceWith(runTile()); else paint(); }
+  function paintRun() { const t = root.querySelector('.sft-runs'); if (t) { t.replaceWith(runTile()); m.env.painted?.(m); } else paint(); }
   function goLabel() {
     const c = cost();
     if (S.busy) return S.run.length ? 'Moving…' : 'One moment…';
@@ -583,40 +585,40 @@ export function mountTornado(root, env) {
         el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
   }
   function form(w) {
-    const out = [], spent = S.notes.filter((x) => x.spent).length;
+    const spent = S.notes.filter((x) => x.spent).length;
     const file = el('input', { type: 'file', name: 'backup', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
-    out.push(el('div', { class: 'sfm-tile' },
+    const notes = [
       S.notes.length ? el('div', { class: 'sft-list' }, ...S.notes.map((x) => el('label', { class: 'sft-note', 'data-spent': !!x.spent },
         el('input', { type: 'checkbox', checked: x.on, disabled: S.busy || !!x.spent, onchange: (e) => { x.on = e.target.checked; paint(); warm(); } }),
         el('b', {}, `${show(x.den)} ETH`), el('small', {}, x.spent ? 'Already withdrawn' : `note …${x.text.slice(-6)}`)))) : null,
       el('label', { class: 'sft-in' }, S.notes.length ? 'Add another note' : 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste tornado-eth-…, one or several', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => typed(e.target) })),
-      el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file,
+      el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file];
+    const figures = [
       el('div', { class: 'sft-cost', 'aria-live': 'polite' }, ...costs()),
       picked().length > 1 ? el('div', { class: 'sft-spread' }, el('label', {}, el('input', { type: 'checkbox', name: 'spread', checked: S.spread, disabled: S.busy, onchange: (e) => { S.spread = e.target.checked; } }), 'Space them out, 10 to 40 minutes apart'),
         el('p', {}, 'Notes moved together are easy to link by their timing. To space them out, keep this page open until the last one leaves.')) : null,
-      w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null));
-    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()));
-    out.push(el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.'));
-    if (!w) return out;
-    out.push(S.inbox
+      w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null];
+    const press = [el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()),
+      el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.')];
+    const own = !w ? [] : [S.inbox
       ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
         el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }, () => {}); } }, 'Copy address'),
         earnControl(m.env, el, { box: S.inbox, index: S.inboxIndex, asset: ETH, say }),
         el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. It moves in by itself when it lands and this page is open.'))
-      : el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s own site instead'));
-    return out;
+      : el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s own site instead')];
+    return { notes, figures, press, own };
   }
+  const tile = (kids) => el('div', { class: 'sfm-tile' }, ...kids);
+  const sayLine = () => el('p', { class: 'sfm-say', role: 'status' }, S.msg);
   function paint() {
     const w = m.env.wallet();
-    S.sayEl = el('p', { class: 'sfm-say', role: 'status' }, S.msg);   // sits above the Move button, so a phone shows it
     const key = JSON.stringify([!!w, m.env.address(), S.short, S.busy, S.done, S.recent, S.run.length, S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => String(d.units)), S.notes.map((x) => [x.text.slice(-6), x.on, x.spent]), S.inbox]);
-    if (key === S.painted && root.childElementCount) { say(S.msg); return; }
+    if (key === S.painted && root.childElementCount) { say(S.msg); m.env.painted?.(m); return; }
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) if (i.type !== 'file') kept[i.name] = i.value;
     const open = new Set([...root.querySelectorAll('details[open]')].map((d) => d.dataset.k));
     const focus = root.contains(document.activeElement) ? document.activeElement.name : null;
-    const out = [], moving = S.busy && S.run.length;
-    if (S.run.length) out.push(runTile());
+    const out = [], moving = S.busy && S.run.length;   // out: what stands between the notes being moved and the form
     const holding = !w || moving ? [] : S.used.filter(waiting), change = !w || moving ? [] : S.used.filter((b) => b.held >= CHANGE_SEEN && isChange(b) === true);
     for (const b of holding) {
       out.push(el('div', { class: 'sfm-tile' },
@@ -635,17 +637,27 @@ export function mountTornado(root, env) {
       } else if ((S.done || (S.recent && !S.notes.length && !S.run.length)) && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved. Your ETH is private in Starfish.'),
         el('p', {}, 'It is in your balance above. The longer it stays, the harder it is to link to what went in.')));
     }
-    if (moving) out.push(S.sayEl, el('p', {}, S.spread && S.run.length > 1 ? 'Keep this page open until the last note leaves. A note that has not left yet is untouched.' : 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.'));
-    else out.push(...form(w));
-    if (change.length) out.push(changeBox(change, open, kept));
-    if (w && !holding.length && !moving) out.push(claimControl(el, say));
-    root.replaceChildren(...out);
+    const wait = moving ? el('p', {}, S.spread && S.run.length > 1 ? 'Keep this page open until the last note leaves. A note that has not left yet is untouched.' : 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.') : null;
+    const after = [...(change.length ? [changeBox(change, open, kept)] : []), ...(w && !holding.length && !moving ? [claimControl(el, say)] : [])];
+    const running = S.run.length ? [runTile()] : [];
+    // (the line that says what is happening sits above the Move button, so a phone shows it; in steps, each step has it, and one step is open at a time)
+    if (places) {
+      const f = form(w);
+      places.notes.replaceChildren(tile(f.notes), sayLine(), ...(moving ? [] : f.own));
+      places.move.replaceChildren(...running, ...(moving ? [sayLine(), wait] : [tile(f.figures), sayLine(), ...f.press]));
+      places.state.replaceChildren(...out, sayLine(), ...after);
+    } else if (moving) root.replaceChildren(...running, ...out, sayLine(), wait, ...after);
+    else { const f = form(w); root.replaceChildren(...running, ...out, tile([...f.notes, ...f.figures]), sayLine(), ...f.press, ...f.own, ...after); }
     if (focus) root.querySelector(`input[name="${focus.replace(/["\\]/g, "")}"]`)?.focus({ preventScroll: true });
+    m.env.painted?.(m);
   }
   root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('sft-drop'); });
   root.addEventListener('dragleave', () => root.classList.remove('sft-drop'));
   root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('sft-drop'); upload(e.dataTransfer?.files?.[0]); });
-  m = { env, paint, look, warm, state: S };
+  /// Where the move stands, for a page that shows it in steps of its own. `total`: the chosen notes, in wei.
+  const facts = () => ({ notes: picked().length, total: picked().reduce((t, x) => t + x.den, 0n), busy: S.busy, moving: !!(S.busy && S.run.length), stuck: S.run.some((r) => r.bad || r.late || r.held), looked: !!S.lookedAt,
+    holding: S.used.filter(waiting).length, arriving: S.deposits.length, done: S.done, recent: S.recent });
+  m = { env, paint, look, warm, facts, state: S };
   mounted.set(root, m);
   paint();
   warm();
