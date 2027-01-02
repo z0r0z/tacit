@@ -356,6 +356,7 @@ function decodeTransact(log) {
     outLeaf: [toBig(w(0)), toBig(w(1))],
     firstIndex: Number(toBig(w(2))),
     memo: [bytesAt(32 * 8), bytesAt(32 * 9)],
+    to: hex(w(4).subarray(12)), ext: BigInt.asIntN(256, toBig(w(5))),
     block: Number(BigInt(log.blockNumber)),
     tx: log.transactionHash,
   };
@@ -408,6 +409,8 @@ const sweepData = (npk, feeBps, t) => calldata(`sweepReceive(uint256,uint16,${TX
 const RACED = new Set(['StaleRoot()', 'WrongInsertionIndex()', 'UnknownMembershipRoot()', 'BadIntent()'].map((e) => hex(selector(e))));
 const ALREADY_SPENT = hex(selector('AlreadyNullified()'));
 const revertData = (e) => { for (let x = e; x; x = x.cause) { const d = x.rpc?.data?.data ?? x.rpc?.data ?? x.data?.data ?? x.data; if (typeof d === 'string' && d.startsWith('0x')) return d; } return ''; };
+// The wallet was asked and the person said no: nothing was sent. Any other error of a wallet leaves open whether it sent.
+const declined = (e) => { for (let x = e; x; x = x.cause) if (x.code === 4001 || x.code === 'ACTION_REJECTED') return true; return /user (rejected|denied)|rejected the request|request rejected|denied (transaction|message)/i.test(String(e?.shortMessage || e?.message || '')); };
 
 // The router calls that pay a token pool's deposit (TacitEvmPoolRouter), as the `selfCall` of deposit/depositTo. `pull` is how the
 // router takes the token from the signer:
@@ -478,6 +481,12 @@ export function splitDepositCall(forwarder, tx, { pools, commitments }) {
 }
 
 // ── wallet ──
+
+// The payments found to be out already when they were asked for again (`once`, see api.send): transaction hash → { at, back }, the time of the press that made it.
+const AGAIN = new Map();
+const clock = (t) => { const d = new Date(t), hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${hm}`; };
+// What a page says after the payment of transaction `hash` when an earlier press than the one that was answered with it made it; else ''.
+export const lastPress = (hash, what = 'payment') => { const p = AGAIN.get(String(hash).toLowerCase()); return p ? ` This is the ${what} from your last press (${clock(p.at)}): it went out once, and nothing new was sent.` : ''; };
 
 // chain: { chainId, pool, router, rpc (a jsonRpc), deployBlock, logChunk?, confirmations?, token? }
 // `token`: the pool's ERC-20 asset (TacitEvmPool's ASSET()); left out, the pool holds native ETH. A token pool is moved by the
@@ -629,13 +638,18 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // most a few dozen, newest first (by the block that spent them), one to a position. A state rebuilt from the chain keeps
   // its list, the block it had read through (spentSeen) and the notes it held (held): a spend at or before that block of a
   // note it did not hold was seen then or is long past, so it is not taken as one seen now.
+  // Those that a payment not answered for was built from stay as long as that is open: the block that spent them is how it is known again (landedTry).
   const SPENT_KEEP_MS = 3 * 864e5, SPENT_KEEP_MAX = 24;
-  const freshSpent = (list) => (Array.isArray(list) ? list : []).filter((n) => n && Number.isFinite(n.spentAt) && Date.now() - n.spentAt < SPENT_KEEP_MS);
+  const isFresh = (n) => !!n && Number.isFinite(n.spentAt) && Date.now() - n.spentAt < SPENT_KEEP_MS;
+  const freshSpent = (list) => (Array.isArray(list) ? list : []).filter(isFresh);
   function keepSpent(state, gone) {
     const now = Date.now(), seen = new Set(), out = [], held = new Set(state.held);
+    let open = null;
+    const wanted = (n) => (open ||= new Set(Object.values(openAll()).flatMap((x) => x.tries.flatMap((t) => t.ins)))).has(n?.index);
     const fresh = gone.filter((n) => state.spentSeen == null || n.spentBlock > state.spentSeen || held.has(n.index)).sort((a, b) => b.spentBlock - a.spentBlock || b.index - a.index);
-    for (const n of [...fresh.map(({ sk, nk, nf, ...bare }) => ({ ...bare, spentAt: now })), ...freshSpent(state.recentSpent)]) if (!seen.has(n.index)) { seen.add(n.index); out.push(n); }
-    return out.slice(0, SPENT_KEEP_MAX);
+    const before = (Array.isArray(state.recentSpent) ? state.recentSpent : []).filter((n) => isFresh(n) || wanted(n));
+    for (const n of [...fresh.map(({ sk, nk, nf, ...bare }) => ({ ...bare, spentAt: now })), ...before]) if (!seen.has(n.index)) { seen.add(n.index); out.push(n); }
+    return out.filter((n, i) => i < SPENT_KEEP_MAX || wanted(n));
   }
   // A blank state to rebuild from the chain, keeping what its logs do not say: the attempt numbers, the next unused box, and
   // what keepSpent reads (a rebuild that has not yet read as far as the state before it keeps that state's).
@@ -1034,14 +1048,110 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     return { status: r.status, body: j };
   }
 
-  // Up to two unspent notes covering `need`, smallest sufficient first; null if no two do.
-  function select(need) {
-    const u = free().sort((a, b) => (BigInt(a.v) < BigInt(b.v) ? -1 : 1));
-    const one = u.find((n) => BigInt(n.v) >= need);
-    if (one) return [one];
-    for (let i = u.length - 1; i > 0; i--) for (let j = i - 1; j >= 0; j--) if (BigInt(u[i].v) + BigInt(u[j].v) >= need) return [u[i], u[j]];
+  // ── payments not answered for ──
+
+  // A payment handed to a relay, or to the signer's wallet, can go out though the answer to it is lost. So each try at a payment is kept from before it is sent until the payment is seen to land: the
+  // notes it spends (by their leaves), the leaves it makes, and whom and what it pays. Once those notes are spent, what spent them says whether it was this payment, and its hash is then the answer.
+  // A payment asked for by name (`once`) is kept in the store, sealed, so that the same one asked for again is that one, after a reload too: found on the chain, or built anew from a note of every
+  // try still open, of which the pool counts one spend only.
+  const okey = `tacit-evm-pool-open-v1:${chain.chainId}:${chain.pool.toLowerCase()}:${keys.address}`, OPEN_KEEP_MS = 30 * 864e5;
+  const openHere = new Map();                                    // what the store would not keep, for this visit
+  let tryNo = 0;
+  function openAll() {
+    let all = {};
+    try { all = JSON.parse(openState(keys.v, store?.get(okey)) || '{}'); } catch { }
+    return Object.fromEntries([...Object.entries(all), ...openHere].filter(([, x]) => x?.tries?.length && Date.now() - x.at < OPEN_KEEP_MS));
+  }
+  function openPut(name, tries) {
+    const all = openAll(), x = tries.length ? { at: Date.now(), tries: tries.slice(-40) } : null;
+    if (x) all[name] = x; else delete all[name];
+    const text = sealState(keys.v, JSON.stringify(all));
+    let kept = false;
+    try { store.set(okey, text); kept = store.get(okey) === text; } catch { }
+    if (x && !kept) openHere.set(name, x); else openHere.delete(name);
+  }
+  // What a payment is kept under: what was asked for. `once`: true, or the amount as the person was shown it where `amount` is 'max' (what that comes to moves with the fee).
+  const nameOf = (kind, to, amount, once = true) => (once ? [kind, String(to).trim().toLowerCase(), String(once === true ? amount : once)].join('|') : null);
+  // One payment and the tries at it: this call's own, and with a name those of earlier presses. (Its own stay with the call: another tab that finds the payment out takes the record away.)
+  function payment(name = null) {
+    const own = new Map(), kept = () => (name ? openAll()[name]?.tries || [] : []), put = (l) => { if (name) openPut(name, l); };
+    const drop = (ks) => { for (const k of ks) own.delete(k); put(kept().filter((t) => !ks.includes(t.k))); };
+    return {
+      name, drop, tries: () => [...kept().filter((t) => !own.has(t.k)), ...own.values()], own: (t) => own.has(t.k), done: () => { own.clear(); put([]); },
+      add: (t) => { const k = `${Date.now()}-${++tryNo}`, x = { ...t, k, at: Date.now() }; own.set(k, x); put([...kept(), x]); return () => drop([k]); },
+    };
+  }
+  // (`again`: the payment stays kept, and the same one asked for again finishes it: a page leaves its form as it is)
+  const cannotTell = (named) => Object.assign(new Error(named ? 'Could not check whether this payment went out already. Nothing more was sent: try again in a moment.'
+    : 'Could not check whether this payment went out; your last try may still have sent it. Check Activity before sending again.'), { said: true, maybeSent: true, again: named });
+  // What spent the notes `gone`, as the pool's log of that block has it: { tx, nf, outLeaf, to, ext }. Each keeps the block that spent it, so nothing of this wallet's is named to the node.
+  async function spentBy(gone, named) {
+    const nf = BigInt(withKeys(gone[0]).nf), at = gone[0].spentBlock;
+    for (let i = 0; i < 4; i++) {
+      if (i) await sleep(1500);
+      const e = (await logs(chain.pool, [TRANSACT_TOPIC], at, at).catch(() => [])).map(decodeTransact).find((x) => x.nf.includes(nf));
+      if (e) return e;
+    }
+    throw cannotTell(named);
+  }
+  // Whether `e`, which spent one of the notes of the try `t`, is that try: it makes the same leaves, and one that left no note in the pool pays the same address as much.
+  const isTry = (t, e, gone) => gone.every((n) => e.nf.includes(BigInt(withKeys(n).nf))) && t.l.every((x, k) => x === String(e.outLeaf[k])) && (t.l.some((x) => x !== '0') || (e.to === t.to && String(e.ext) === t.x));
+  // The try at `job` that is on the chain: { tx, t }, else null. A try whose notes another spend has taken cannot go out any more and is let go.
+  async function landedTry(job) {
+    const tries = job.tries();
+    if (!tries.length) return null;
+    const held = new Set(state().notes.map((n) => n.index)), spent = new Map((state().recentSpent || []).map((n) => [n.index, n])), named = !!job.name, dead = [];
+    for (const t of tries) {
+      if (t.ins.every((i) => held.has(i))) continue;
+      const gone = t.ins.map((i) => spent.get(i));
+      if (gone.every(Boolean)) { const e = await spentBy(gone, named); if (isTry(t, e, gone)) return { tx: e.tx, t }; }
+      else if (state().from && t.ins.some((i) => !held.has(i) && !spent.has(i))) throw cannotTell(named);      // (behind a catch-up point: the history there is not read yet)
+      dead.push(t.k);
+    }
+    if (dead.length) job.drop(dead);
     return null;
   }
+  // Makes the payment `job` with `go`, unless it is out: by an earlier press of it, looked for first, or by a try of this call whose answer was lost, looked for when its notes turn out to be spent.
+  // → its hash. `into` ('call', 'wrap'): it pays a box that the router then runs (ranInto), which is looked at for the one found as well.
+  async function pay(job, go, into = null) {
+    const found = ({ tx, t }) => {
+      if (!job.own(t)) AGAIN.set(tx.toLowerCase(), { at: t.at, back: t.back });
+      job.done();
+      return into ? ranInto(into, t.to, async () => tx) : tx;
+    };
+    const was = await landedTry(job);
+    if (was) return found(was);
+    try { return await go(); }
+    catch (e) { const now = e?.spent ? await landedTry(job) : null; if (!now) throw e; return found(now); }
+  }
+
+  // The notes a spend may take, smallest first, and whether some of them have one of every open try among them (`open`, this payment's): then the pool counts one of those tries and this spend at most.
+  // The notes of an open try stay with it while they are left out of the balance for it.
+  function choices(open) {
+    const of = (n) => open.some((t) => t.ins.includes(n.index));
+    const u = open.length ? state().notes.filter((n) => !taken(n) && (!pending.has(n.nf) || of(n))) : free();
+    return { u: u.sort((a, b) => (BigInt(a.v) < BigInt(b.v) ? -1 : 1)), fits: (...ns) => open.every((t) => ns.some((n) => t.ins.includes(n.index))) };
+  }
+  // Up to two unspent notes covering `need`, smallest sufficient first; null if no two do.
+  function select(need, open = []) {
+    const { u, fits } = choices(open);
+    const one = u.find((n) => BigInt(n.v) >= need && fits(n));
+    if (one) return [one];
+    for (let i = u.length - 1; i > 0; i--) for (let j = i - 1; j >= 0; j--) if (BigInt(u[i].v) + BigInt(u[j].v) >= need && fits(u[i], u[j])) return [u[i], u[j]];
+    return null;
+  }
+  // The two notes that come to the most, or the one there is: what one spend can take out, and what a merge combines.
+  function largest(open = []) {
+    const { u, fits } = choices(open);
+    let best = [], sum = 0n;
+    for (let i = u.length - 1; i >= 0; i--) {
+      if (i && BigInt(u[i].v) + BigInt(u[i - 1].v) <= sum) break;
+      for (let j = i - 1; j >= 0; j--) if (fits(u[i], u[j])) { const v = BigInt(u[i].v) + BigInt(u[j].v); if (v > sum) { best = [u[i], u[j]]; sum = v; } break; }
+      if (!best.length && fits(u[i])) { best = [u[i]]; sum = BigInt(u[i].v); }
+    }
+    return best;
+  }
+  const worth = (ns) => ns.reduce((s, n) => s + BigInt(n.v), 0n);
   const asInput = (n) => ({ v: BigInt(n.v), rho: BigInt(n.rho), nk: BigInt(n.nk), sk: BigInt(n.sk), index: n.index });
   const toTx = (proof, publicSignals, rest) => ({
     pA: [proof.pi_a[0], proof.pi_a[1]].map(String),
@@ -1065,8 +1175,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
 
   // Submits from the signer after checking the call on chain. → tx hash, or null when another transaction landed
   // first (prove again).
-  // `before`: calls (an approval) the wallet sends ahead of this one, all in one atomic batch (signer.batch).
-  async function sendSelf(to, data, value, onStep, before = []) {
+  // `before`: calls (an approval) the wallet sends ahead of this one, all in one atomic batch (signer.batch). `asked`: called right before the wallet is asked to send.
+  async function sendSelf(to, data, value, onStep, before = [], asked = () => {}) {
     if (!signer) throw new Error('no wallet to send from: connect one, or use a relayer');
     if (signer.ready) await signer.ready();
     const v = '0x' + BigInt(value).toString(16);
@@ -1081,11 +1191,11 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
         if (RACED.has(d.slice(0, 10))) return null;
         throw new Error(`the transaction would revert: ${String(bad.error?.message || 'it failed').slice(0, 120)}${d ? ` (${d.slice(0, 10)})` : ''}`);
       }
-      onStep('confirm in your wallet');
+      onStep('confirm in your wallet'); asked();
       return signer.batch(calls, () => onStep('waiting for the block'));
     }
     // A signer that sends through a relay (signer.relayed) checks the whole order itself, as the relay will run it, and answers null when the pool moved (prove again).
-    if (signer.relayed) { onStep('confirm in your wallet'); return signer.send({ to, data, value: BigInt(value) }); }
+    if (signer.relayed) { onStep('confirm in your wallet'); asked(); return signer.send({ to, data, value: BigInt(value) }); }
     // A signer may bring its own reader (`signer.rpc`), so the node that reads this key's notes and boxes is not also
     // shown the signer's address and its transactions.
     try { await (signer.rpc || chain.rpc)('eth_call', [{ from: signer.address, to, data, value: v }, 'latest']); }
@@ -1098,7 +1208,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       if (!d && !e?.rpc) throw Object.assign(new Error('Could not check the transaction just now, so nothing was sent. Try again in a moment.'), { said: true });
       throw new Error(`the transaction would revert: ${e.message || e}${d ? ` (${d.slice(0, 10)})` : ''}`);
     }
-    onStep('confirm in your wallet');
+    onStep('confirm in your wallet'); asked();
     return signer.send({ to, data, value: BigInt(value) });
   }
 
@@ -1241,8 +1351,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // may have been (a move into V1) look for what that spend leaves behind.
   const spentAlready = () => Object.assign(new Error('Those funds were already spent. Check Activity.'), { said: true, spent: true });
   const holds = (ins) => ins.every((n) => state().notes.some((m) => m.nf === n.nf));
-  // Waits up to `ms` for this wallet to read `ins` spent. → whether it did.
-  const seenSpent = (ins, ms) => waitFor(() => !holds(ins), ms).then(() => true, () => false);
+  // Waits up to `ms` for this wallet to read `ins` spent, past a read that fails. → whether it did.
+  const seenSpent = (ins, ms) => waitFor(() => !holds(ins), ms, true).then(() => true, () => false);
   // The pool has `ins` spent, as the relay found: once this wallet reads that spend too, it says so. One that still holds
   // them after a minute read a history without that spend (a feed that left it out), so it rebuilds from the chain's logs.
   async function spentOnChain(ins, onStep) {
@@ -1258,6 +1368,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // that the relay holds or is sending already, is not proved again: it ends with that said. → tx hash.
   // selfCall(tx) → { to, data }: what the signer submits, when not pool.transact (withdrawToV1).
   // ahead: a deposit proved before it was asked for (prepareDeposit), sent as it is while the pool's head is the one it was proved against.
+  // job: the payment this is a try at (payment()), which keeps it from before it is sent until it is seen to land, with `back`, what the caller will want of it should a later press find it.
+  // A spend whose notes turn out to be spent ends with `spent`, whoever spent them: pay() says whether it was this payment.
   async function transact(args) {
     try { return await transactOnce(args); } finally { for (const n of args.ins) claimed.delete(n.nf); }
   }
@@ -1279,7 +1391,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       return sealNote(zk, { to: o.to, value: o.value, asset, e });
     });
   }
-  async function transactOnce({ ins, outs, extAmount = 0n, recipient = ZERO, q = null, extra = {}, selfCall = null, ahead = null, onStep = () => {}, onSend = null, onSent = null, pqPlain = false }) {
+  async function transactOnce(args) {
+    const kept = { drop: null, lost: false };                     // this try in the payment's record, and whether an answer to it was lost
+    try { return await tryOnce(args, kept); }
+    catch (e) { if (!kept.lost && !e?.spent && !e?.maybeSent && !e?.unmined) kept.drop?.(); throw e; }      // (refused, with nothing sent: it is let go)
+  }
+  async function tryOnce({ ins, outs, extAmount = 0n, recipient = ZERO, q = null, extra = {}, selfCall = null, ahead = null, onStep = () => {}, onSend = null, onSent = null, pqPlain = false, job = payment(), merge = false, back }, kept) {
     // A spend's outputs take one-time keys the sender can derive again (paymentKey); a deposit's are random.
     const attempt = ins.length ? nextAttempt(ins[0].nf) : 0;
     const eOf = (k) => (ins.length ? paymentKey(keys, { chainId: chain.chainId, nf: BigInt(ins[0].nf), k, attempt }) : undefined);
@@ -1288,6 +1405,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     const inputs = [...ins.map(asInput), ...Array(2 - ins.length).fill({ dummy: true })];
     const inserts = sealed.some(Boolean);
     const simulated = !!(extra.call || extra.wrap);
+    const keep = () => { if (ins.length) kept.drop ||= job.add({ ins: ins.map((n) => n.index), l: sealed.map((o) => String(o ? o.leaf : 0n)), to: String(recipient).toLowerCase(), x: String(extAmount), back }); };
     const made = ahead ? await ahead.done.catch(() => null) : null;
     let treeRefused = false;
     for (let round = 0; round < 8; round++) {
@@ -1316,10 +1434,14 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       let h;
       if (q) {
         onStep('sending through the relayer');
-        // An unanswered request may still have been sent: read the chain again, and say so rather than invite a blind retry.
-        const unanswered = () => {
-          sync().catch(() => {});
-          return Object.assign(new Error('The relay did not answer, and it may still have sent your payment. Check Activity before sending again.'), { said: true, maybeSent: true });
+        keep();
+        // An unanswered request may still have been sent: it is looked for on the chain, a few blocks long, and what cannot be told is said rather than a blind retry invited.
+        const unanswered = async () => {
+          onStep('the relay did not answer; looking for the payment on the chain');
+          if (await seenSpent(ins, 60_000)) return spentAlready();
+          if (merge) return Object.assign(new Error('The relay did not answer while it was combining your notes, so your payment was not made: nothing was sent. Try again in a moment.'), { said: true, mergeOpen: true });
+          return Object.assign(new Error(job.name ? 'The relay did not answer, so this payment may or may not have gone out. It is kept here: pressing again finishes this same payment, which can only go out once.'
+            : 'The relay did not answer, and it may still have sent your payment. Check Activity before sending again.'), { said: true, maybeSent: true, again: !!job.name });
         };
         // A gateway's own timeout or error (502-504, 520-524) says nothing of whether the relay sent it: the same as no answer.
         // The relay's own refusals come with its JSON error (a 503 when it cannot front the gas or is full) and send nothing.
@@ -1332,11 +1454,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           const t0 = Date.now();
           r = await keeperPost('/relay', { tx, ...extra, ...(slot ? { reservation: slot } : {}) }, q.relay).catch(() => null);
           if (!noAnswer(r)) break;
-          if (tries >= 2 || Date.now() - t0 > 20_000) throw unanswered();
+          kept.lost = true;
+          if (tries >= 2 || Date.now() - t0 > 20_000) throw await unanswered();
           onStep('the relay did not answer; trying again');
           await sleep(1500 * (tries + 1));
         }
-        if (r.status === 200 && !r.body?.error && !r.body?.txHash) throw unanswered();
+        if (r.status === 200 && !r.body?.error && !r.body?.txHash) { kept.lost = true; throw await unanswered(); }
         if (r.status !== 200 || !r.body.txHash) {
           if (slot) await releaseSlot(slot, q.relay);
           const why = String(r.body?.error || '');
@@ -1345,7 +1468,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           if (/already being relayed/.test(why)) {
             onStep('a spend of these funds is on its way already; waiting for it');
             throw (await seenSpent(ins, 120_000)) ? spentAlready()
-              : Object.assign(new Error('A spend of these funds is already on its way. Check Activity before sending again.'), { said: true, maybeSent: true });
+              : Object.assign(new Error(job.name ? 'This payment is on its way and is not in a block yet. It is kept here: pressing again checks on this same payment, which can only go out once.'
+                : 'A spend of these funds is already on its way. Check Activity before sending again.'), { said: true, maybeSent: true, again: !!job.name });
           }
           if (r.status === 409 && r.body.stale) { if (/StaleRoot|WrongInsertionIndex|unknown membership root/i.test(why)) treeRefused = true; continue; }
           // A relay that cannot take this spend now (full, cannot front the gas, rate limiting this connection, its fee above what the spend was proved with)
@@ -1368,10 +1492,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       } else {
         const c = selfCall ? selfCall(tx) : { to: chain.pool, data: transactData(tx) };
         // a call that names its own value (the zap, sent no ETH) is sent that; a deposit into the ETH pool is otherwise sent its amount
-        try { h = await sendSelf(c.to, c.data, c.value ?? (extAmount > 0n && !isToken ? extAmount : 0n), onStep, c.before); }
+        keep();
+        try { h = await sendSelf(c.to, c.data, c.value ?? (extAmount > 0n && !isToken ? extAmount : 0n), onStep, c.before, () => { kept.lost = true; }); kept.lost = false; }
         catch (e) {
+          if (declined(e)) kept.lost = false;
           if (made && tx === made.tx) aheadDeposit ||= ahead;   // the proof made ahead stands for the next try: if this send did land, that one is refused before the wallet
-          if (e?.spent) await rescanFromChain().catch(() => {});
+          if (e?.spent) throw await spentOnChain(ins, onStep);
           throw e;
         }
         if (!h) { treeRefused = true; continue; }
@@ -1390,6 +1516,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
         throw Object.assign(new Error('It did not go through: the relay sent it, but it was never mined, and nothing was spent. Try again.'), { said: true, unmined: true, hash: h });
       }
       if (mined) {
+        if (mined === true) job.done();                             // (in a block, and with it no other try at this payment can land; one not seen there yet stays kept)
         // Returns once this wallet sees it (spent notes gone, change in), so the next action can build on it.
         const spent = new Set(ins.map((n) => n.nf));
         const seen = await waitFor(() => !state().notes.some((n) => spent.has(n.nf)), 60_000).then(() => true, () => false);
@@ -1487,32 +1614,33 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // Merges the two largest notes into one, repeatedly, until two notes cover `need` (each merge pays a fee). Refuses
   // before the first merge when no run of them would, so no fee is paid for a spend that cannot happen. A merge is an
   // ordinary spend: where `q` is priced for a call (withdrawAndCall, toV1), `mergeQuote` gives the ordinary quote it
-  // pays, asked for only once a merge is needed.
-  async function prepare(need, q, onStep, mergeQuote = null) {
-    const ready = select(need);
+  // pays, asked for only once a merge is needed. While tries at this payment (`job`) are open, the first merge takes the notes of those, so that they cannot land any more.
+  async function prepare(need, q, onStep, job, mergeQuote = null) {
+    const ready = select(need, job.tries());
     if (ready) { claim(ready); return ready; }
     const mq = q && mergeQuote ? await mergeQuote() : q, fee = mq ? BigInt(mq.fee) : 0n;
-    if (mergePlan(free().map((n) => n.v), need, fee) == null) {
+    const first = job.tries().length ? largest(job.tries()) : null, values = (ns) => (first ? [...ns.filter((n) => !first.includes(n)).map((n) => n.v), worth(first) - fee] : ns.map((n) => n.v));
+    if (first && first.length < 2 ? !first.length || mergePlan(first.map((n) => n.v), need, fee) == null : mergePlan(values(free()), need, fee) == null) {
       throw new Error(mergePlan(unspent().map((n) => n.v), need, fee) == null ? 'not enough in the pool for this amount and its fee' : 'another spend from this wallet is under way and holds those funds; try again when it has finished');
     }
     for (let guard = 0; guard < 8; guard++) {
-      const pick = select(need);
+      const pick = select(need, job.tries());
       if (pick) { claim(pick); return pick; }
-      const u = free().sort((a, b) => (BigInt(b.v) < BigInt(a.v) ? -1 : 1));
-      if (u.length < 2) break;
-      const total = BigInt(u[0].v) + BigInt(u[1].v);
-      if (total <= fee) break;
+      const two = largest(job.tries()), total = worth(two);
+      if (two.length < 2 || total <= fee) break;
       onStep('combining notes first');
-      claim([u[0], u[1]]);
-      await transact({ ins: [u[0], u[1]], outs: [{ to: keys, value: total - fee }, null], q: mq, onStep });
+      claim(two);
+      const one = payment();
+      await pay(one, () => transact({ ins: two, outs: [{ to: keys, value: total - fee }, null], q: mq, onStep, job: one, merge: true }));
       await waitFor(() => unspent().some((n) => BigInt(n.v) === total - fee));
+      await landedTry(job);                                       // (lets go of the tries whose notes it took)
     }
     throw new Error('not enough in the pool for this amount and its fee');
   }
-  async function waitFor(ok, ms = 180_000) {
+  async function waitFor(ok, ms = 180_000, patient = false) {
     const t0 = Date.now();
     for (;;) {
-      await sync();
+      try { await sync(); } catch (e) { if (!patient || Date.now() - t0 > ms) throw e; }
       if (ok()) return;
       if (Date.now() - t0 > ms) throw new Error('timed out waiting for the previous transaction');
       await new Promise((r) => setTimeout(r, 3000));
@@ -1521,8 +1649,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
 
   const self = { V: keys.V, A: keys.A, N: keys.N };
   // amount 'max': all that one spend takes out, its two largest notes, less the fee quoted for that very spend.
-  const maxOf = (fee) => {
-    const u = free().map((n) => BigInt(n.v)).sort((a, b) => (b < a ? -1 : 1)), total = (u[0] ?? 0n) + (u[1] ?? 0n);
+  const maxOf = (fee, job) => {
+    const total = worth(largest(job.tries()));
     if (total <= fee) throw new Error('not enough in the pool for this amount and its fee');
     return total - fee;
   };
@@ -1567,24 +1695,30 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     watchReceive: (index = RECEIVE_INDEX, classical = false) => keeperPost('/receive', { chainId: chain.chainId, npk: giveKeys(index, classical).npk.toString(), feeBps: RECEIVE_FEE_BPS }),
 
     // Pays `amount` wei (or 'max') out of the pool to `to` (0x…). → tx hash. `quote`: one spendQuote gave, for the spend to go through that relay at that fee.
-    async withdraw({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, onSend = null, onSent = null }) {
+    // `once`: the payment a person asked for. While nobody has answered for it, the same one asked for again (this call, whom it pays, the amount) is that one and not another: the hash answered may then be
+    // of the earlier press (lastPress says so), and an error with `again` leaves it kept to be asked for again. true, or the amount as the person was shown it where `amount` is 'max'.
+    async withdraw({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, onSend = null, onSent = null, once = false }) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(String(to)) || BigInt(to) === 0n) throw new Error('enter a 0x address');
       if (amount !== 'max' && BigInt(amount) <= 0n) throw new Error('enter an amount');
       await sync();
-      return withRelays(await spendWith(via, quote, maxFee), async (q) => {
-        const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee) : BigInt(amount);
-        const ins = await prepare(a + fee, q, onStep);
-        const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
-        return transact({ ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: to, q, onStep, onSend, onSent });
-      }, onStep);
+      const job = payment(nameOf('withdraw', to, amount, once));
+      return pay(job, async () => withRelays(await spendWith(via, quote, maxFee), async (q) => {
+        const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee, job) : BigInt(amount);
+        const ins = await prepare(a + fee, q, onStep, job);
+        const change = worth(ins) - a - fee;
+        return transact({ ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: to, q, onStep, onSend, onSent, job });
+      }, onStep));
     },
+    // What a form says of the payment `kind` ('send', 'withdraw', 'stealth', 'bridge') of `amount` to `to` that was asked for with `once` before, and that nobody has answered for; '' for any other.
+    // It may have left the balance already, so what the balance covers is no reason to refuse it.
+    unanswered: (kind, to, amount) => { const t = openAll()[nameOf(kind, to, amount)]?.tries.at(-1); return t ? `You pressed this same payment before (${clock(t.at)}) and no answer came back. Pressing again finishes that one: it can only go out once.` : ''; },
 
     // A stealth withdrawal (stealth-withdraw.js): `to` is a meta-address (st:eth:0x…, scheme 1; with `pq` also an ERC-8441 scheme 3 one, stealth-pq.js)
     // or an 0x address that registered one (ERC-6538). One withdraw-and-call: the escrow pays `amount` wei to a fresh one-time address and announces it
     // on the ERC-5564 Announcer in the same transaction, so the announcement's caller is the escrow, never a wallet of the sender's, and the ETH never
     // sits at the one-time address unannounced. With no meta-address registered it throws with `noMeta` set and nothing is sent. `now` as for
-    // bridgeOut. → { hash, to, announce, kept }: `kept` is what announces it again, should that ever be needed.
-    async withdrawStealth({ to, amount, pq = false, via = 'relay', maxFee = null, now = null, test = null, onStep = () => {} }) {
+    // bridgeOut. → { hash, to, announce, kept }: `kept` is what announces it again, should that ever be needed. `once`: as for withdraw.
+    async withdrawStealth({ to, amount, pq = false, via = 'relay', maxFee = null, now = null, test = null, onStep = () => {}, once = false }) {
       ethOnly('A stealth withdrawal');
       const a = BigInt(amount);
       if (a <= 0n) throw new Error('enter an amount');
@@ -1594,8 +1728,9 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const refund = await api.refundBox();
       const nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16))));
       const intent = stealthCallIntent(ex, a, { refund, deadline: BigInt((now ?? (await chainNow())) + 3600), nonce });
-      const hash = await api.withdrawAndCall({ intent, amount: a, via, maxFee, onStep });
-      return { hash, to: ex.to, announce: ex.announce, kept: ex.kept };
+      const back = { to: ex.to, announce: ex.announce, kept: ex.kept };
+      const hash = await api.withdrawAndCall({ intent, amount: a, via, maxFee, onStep, once: once && ['stealth', to, a], back });
+      return { hash, ...(AGAIN.get(hash.toLowerCase())?.back || back) };
     },
 
     // Watches receive boxes through `index`, e.g. a payment-request box a payment reached on another chain, so a payment
@@ -1644,25 +1779,28 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     // transaction (router.withdrawAndCall): sent by the relayer, or with `via: 'self'` by the signer (who pays the gas and is seen
     // sending it). In a token pool the escrow holds the token, and a call approves or pushes it (a call's token, amount and push). → tx hash.
     // gas: what the withdrawal and its calls need; by default the relay's plus 250k per call.
-    async withdrawAndCall({ intent, amount, gas = null, maxFee = null, via = 'relay', onStep = () => {} }) {
+    // once: as for withdraw, but [kind, to, amount]: what this payment is, as unanswered() takes it (an intent is new each time it is asked for).
+    async withdrawAndCall({ intent, amount, gas = null, maxFee = null, via = 'relay', onStep = () => {}, once = null, back }) {
       if (isToken && (intent.calls || []).some((c) => BigInt(c.value || 0) !== 0n)) throw new Error('a token pool\'s escrow holds the token, not ETH: its calls send no value');
       const a = BigInt(amount);
       if (a <= 0n) throw new Error('enter an amount');
       await sync();
-      const self_ = via === 'self';
-      const q0 = self_ ? null : await quoteFor('relay', gas ?? 450_000 + 250_000 * (intent.calls?.length ?? 1), maxFee);
-      const escrow = callEscrowAddress(intent, chain.router);
-      keepIntent('call', escrow, intent);
-      return ranInto('call', escrow, () => withRelays(q0, async (q) => {
-        const fee = q ? BigInt(q.fee) : 0n;
-        const ins = await prepare(a + fee, q, onStep, () => quoteFor(via, null, maxFee));
-        const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
-        return transact({
-          ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: escrow,
-          q, extra: q ? { call: callIntentJson(intent) } : {}, onStep,
-          selfCall: self_ ? (tx) => ({ to: chain.router, data: withdrawAndCallData(tx, intent) }) : null,
-        });
-      }, onStep));
+      const self_ = via === 'self', job = payment(once ? nameOf(...once) : null);
+      return pay(job, async () => {
+        const q0 = self_ ? null : await quoteFor('relay', gas ?? 450_000 + 250_000 * (intent.calls?.length ?? 1), maxFee);
+        const escrow = callEscrowAddress(intent, chain.router);
+        keepIntent('call', escrow, intent);
+        return ranInto('call', escrow, () => withRelays(q0, async (q) => {
+          const fee = q ? BigInt(q.fee) : 0n;
+          const ins = await prepare(a + fee, q, onStep, job, () => quoteFor(via, null, maxFee));
+          const change = worth(ins) - a - fee;
+          return transact({
+            ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: escrow,
+            q, extra: q ? { call: callIntentJson(intent) } : {}, onStep, job, back,
+            selfCall: self_ ? (tx) => ({ to: chain.router, data: withdrawAndCallData(tx, intent) }) : null,
+          });
+        }, onStep));
+      }, 'call');
     },
 
     // The call escrows and wrap boxes of this wallet's that still hold what was paid to them (read from the chain, by the intents kept as they were
@@ -1712,17 +1850,18 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
 
     // Sends `amount` wei (or 'max') privately to a Secret Sats address. → tx hash. `quote`: as for withdraw.
     // `pq`: the payee's post-quantum key, when its address names one: { kemHash, ek (or null when not known), encaps }; `plain`: send an ordinary memo
-    // to an address that names one all the same (the person said so, after a pqPlain refusal).
-    async send({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, pq = null, plain = false }) {
+    // to an address that names one all the same (the person said so, after a pqPlain refusal). `once`: as for withdraw.
+    async send({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, pq = null, plain = false, once = false }) {
       const recipient = withPq(recipientOf(keys, to), pq);
       if (amount !== 'max' && BigInt(amount) <= 0n) throw new Error('enter an amount');
       await sync();
-      return withRelays(await spendWith(via, quote, maxFee), async (q) => {
-        const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee) : BigInt(amount);
-        const ins = await prepare(a + fee, q, onStep);
-        const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
-        return transact({ ins, outs: [{ to: recipient, value: a }, { to: self, value: change }], q, onStep, pqPlain: plain });
-      }, onStep);
+      const job = payment(nameOf('send', to, amount, once));
+      return pay(job, async () => withRelays(await spendWith(via, quote, maxFee), async (q) => {
+        const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee, job) : BigInt(amount);
+        const ins = await prepare(a + fee, q, onStep, job);
+        const change = worth(ins) - a - fee;
+        return transact({ ins, outs: [{ to: recipient, value: a }, { to: self, value: change }], q, onStep, pqPlain: plain, job });
+      }, onStep));
     },
 
     // Deposits `amount` wei from the signer into a private note here. → tx hash.
@@ -1807,7 +1946,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     // are public on Ethereum; which note paid is not. l2Rpc (a jsonRpc on the L2) is needed for Robinhood Chain,
     // whose retryable is priced from the L2. `now`: the chain's time in unix seconds, which its hour-long deadline
     // counts from (the chain's latest block by default). → tx hash.
-    async bridgeOut({ toChainId, amount, l2Rpc = null, maxFee = null, now = null, onStep = () => {} }) {
+    async bridgeOut({ toChainId, amount, l2Rpc = null, maxFee = null, now = null, onStep = () => {}, once = false }) {
       ethOnly('Bridging out');
       if (Number(chain.chainId) !== 1) throw new Error('bridging out starts from the Ethereum pool');
       const b = L2_BRIDGES[Number(toChainId)];
@@ -1838,7 +1977,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16))));
       const intent = callIntent({ calls: [c], refund, deadline: BigInt((now ?? (await chainNow())) + 3600), nonce });
       // The OP portal burns L1 gas to buy the deposit's L2 gas (~620k in all); a retryable costs ~100k.
-      return api.withdrawAndCall({ intent, amount: value, gas: b.kind === 'op' ? 1_300_000 : 700_000, maxFee, onStep });
+      return api.withdrawAndCall({ intent, amount: value, gas: b.kind === 'op' ? 1_300_000 : 700_000, maxFee, onStep, once: once && ['bridge', toChainId, a] });
     },
 
     // Moves `amount` wei (a multiple of 1e10) from this Ethereum pool into a V1 tETH note with commitment `commit`,
@@ -1862,16 +2001,17 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       // The proof's recipient: wrapBoxOf(intent), computed here from the intent and the router's address.
       const box = wrapBoxAddress(intent, chain.router);
       keepIntent('wrap', box, intent);
-      return ranInto('wrap', box, () => withRelays(q0, async (q) => {
+      const job = payment();
+      return pay(job, () => ranInto('wrap', box, () => withRelays(q0, async (q) => {
         const fee = q ? BigInt(q.fee) : 0n;
-        const ins = await prepare(a + fee, q, onStep, () => quoteFor(via, null, maxFee));
-        const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
+        const ins = await prepare(a + fee, q, onStep, job, () => quoteFor(via, null, maxFee));
+        const change = worth(ins) - a - fee;
         return transact({
-          ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: box, q, onStep,
+          ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: box, q, onStep, job,
           extra: { wrap: { ...intent, amount: a.toString(), tip: '0', deadline: intent.deadline.toString(), nonce: intent.nonce.toString() } },
           selfCall: (tx) => ({ to: chain.router, data: withdrawToV1Data(tx, intent) }),
         });
-      }, onStep));
+      }, onStep)), 'wrap');
     },
   };
   return api;
