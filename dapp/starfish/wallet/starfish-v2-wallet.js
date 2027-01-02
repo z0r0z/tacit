@@ -10,8 +10,8 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
+} from '/starfish/wallet/starfish-v2.js?cb=edd504be';
+import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=7c413636';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
@@ -1268,10 +1268,11 @@ const NO_ANSWER = `The leader did not answer, so this may or may not have gone o
 /// A leader names a spend by the SHA-256 of its bytes, so one it never answered for can still be asked about.
 const spendId = async (payload) => strip(hex(await sha256(bytes(payload)))).toLowerCase();
 /// Keeps an unanswered send under that name, with a row in the activity list. -> the name, or null when the saved copy is gone or could not be written
-async function nameUnanswered(short, id) {
+/// (`posted`: its bytes, for a caller that has them: another tab may have given the copy its name already)
+async function nameUnanswered(short, id, posted = null) {
   const at = (rows) => rows.findIndex((r) => r.id === id);
   const payload = pendingRead(short).find((r) => r.id === id)?.payload;
-  if (!payload) return null;
+  if (!payload) { const name = posted && await spendId(posted); return name && pendingRead(short).some((r) => r.id === name && noAnswer(r)) ? name : null; }
   const name = await spendId(payload), rows = pendingRead(short), i = at(rows);
   if (i < 0 || rows[i].payload !== payload) return null;
   const named = { ...rows[i], id: name, status: 'unsent', posting: false, unanswered: true };
@@ -1287,6 +1288,8 @@ async function nameUnanswered(short, id) {
 // A send is while it counts as on its way. Once its owner has read that it was refused, or that it did not go, they may have paid another way: it goes again only
 // when they press "Resend now". One never answered for goes by itself only while it is fresh.
 const goesAgain = (r, at) => r.kind === 'deposit' || (r.status === 'unsent' ? noAnswer(r) && at - Number(r.acceptedAt) < POST_WINDOW_MS : r.status !== 'refused' && !r.refusedAt);
+// How long a post whose answer was lost can still arrive: a sealed one is taken for five minutes after it was made (sealed-request.js CLOCK_WINDOW), and a forwarder may hold it that long.
+const ON_THE_ROAD_MS = 330_000;
 // A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
 // doubling to an hour), and is not shown as in line meanwhile (`standing`).
 function keepRefused(short, record, e) {
@@ -1544,8 +1547,8 @@ async function reconcilePending(wallet, options = {}) {
       const at = options.now || Date.now();
       // the leader has it: its answer was all that was lost
       if (receipt && !needsRepost(receipt) && !['unreachable', 'refused'].includes(receipt.status)) pendingPut(short, pendingInfo({ ...record, ...TAKEN }, receipt));
-      // it does not, and the send is too old to go by itself (a post still on the road is given a minute to arrive): it did not go, and its owner says what next
-      else if (needsRepost(receipt) && !goesAgain(record, at) && at - Number(record.lostAt || record.acceptedAt) >= 60_000) {
+      // it does not, and the send is too old to go by itself (a post still on the road is given its time to arrive): it did not go, and its owner says what next
+      else if (needsRepost(receipt) && !goesAgain(record, at) && at - Number(record.lostAt || record.acceptedAt) >= ON_THE_ROAD_MS) {
         pendingPut(short, { id: record.id, unanswered: false, leader: null, routeDown: false });
         record.unanswered = false;
       }
@@ -1761,7 +1764,7 @@ async function announce(spent, options = {}, wait = true) {
     const lost = !!early && unheard(e);
     saveFailure({ status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: lost, ...(lost ? { lostAt: Date.now() } : {}) });
     // no word of a send: it is kept by the name a leader would give it, so that it can be asked about, and the page is told that it may be on its way
-    const name = lost ? await nameUnanswered(short, localId) : null;
+    const name = lost ? await nameUnanswered(short, localId, payload) : null;
     // (the one-file page's route says in its own words that it is down, and what to do about it)
     if (name) throw said(e?.routeDown && e.status ? `${e.message} ${KEPT_ONCE}` : NO_ANSWER, { cause: e, status: e?.status, unanswered: true, id: name, ...(e?.routeDown ? { routeDown: true } : {}) });
     throw e;
@@ -2809,6 +2812,8 @@ const landingStill = (x) => x.kind === 'send' && (!['landed', 'refused', 'unsent
 const LANDING_STILL = 'An earlier spend is still landing. It is locked in this wallet until the block arrives.';
 const POST_FIRST = 'Your wallet never answered about the last spend you posted to Ethereum, so it may be on its way. Nothing was sent this time, so that it is not paid twice. Check your wallet\u2019s activity, and try again in half an hour.';
 const ANSWER_FIRST = 'Your last send has had no answer from the leader yet, so it may already be on its way. Nothing was sent this time, so that it is not paid twice: try again in a few minutes.';
+// (the way on when no leader is there to answer: that same send posted to Ethereum is the one that counts, and the next can go once it has landed)
+const SETTLE_FIRST = 'Your last send has had no answer from the leader, so it may already be on its way. Nothing was sent this time, so that it is not paid twice. To settle it without a leader, open your Starfish wallet and press \u201cSend it yourself\u201d on that send.';
 /// Throws while an earlier spend of this wallet may still land. (`direct`: the caller sees to the unanswered ones itself.)
 async function clearToSpend(wallet, { direct = false, tail = '' } = {}) {
   const rows = () => pendingRead(wallet.shortAddress());
@@ -2837,7 +2842,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   if (lost.length) {
     const to = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? v.toLowerCase() : v);
     const same = lost.find((x) => Number(x.asset) === Number(asset) && String(x.amount) === String(amount) && to(x.recipient) === to(raw));
-    if (!same) throw said(lost.some((x) => x.forcedLost) ? POST_FIRST : ANSWER_FIRST);
+    if (!same) throw said(lost.some((x) => x.forcedLost) ? POST_FIRST : SETTLE_FIRST);
     return { direct: true, id: same.id, payload: same.payload, acceptedAt: Date.now(), receipt: null, pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send', id: same.id, status: 'unsent' } };
   }
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
@@ -2972,16 +2977,18 @@ async function forceFee(chain) {
 // The contract's queue keeps a hash for every entry, sha256(domain ‖ the hash before it ‖ sha256(payload)), so whether a spend was posted can be read from it by the spend alone.
 const QUEUE_DOMAIN = te.encode('tacit-v2-queue'), POST_LOST_MS = 30 * 60_000, QUEUE_LOOK_MS = 30_000, queueLooks = new Map();
 const queueEnd = async () => readWord(await readWordQuorum(configuredContracts().chain, REFUND_SEL.queued));
-/// The queue's entry that holds `payload`, looked for from entry `from` on (the last few, when that was never read). -> its number, null when it is not there, undefined when that could not be read.
+/// The queue's entry that holds `payload`, looked for from entry `from` on (the last few, when that was never read). -> its number, null when it is not there, undefined when that could not be
+/// read, or when so many were posted since that not all of them were looked at.
 async function queuedAs(payload, from) {
   try {
     const chain = configuredContracts().chain, end = await queueEnd(), own = await sha256(bytes(payload));
-    const known = from != null && BigInt(from) <= end, most = known ? 32n : 12n;
+    const known = from != null && BigInt(from) <= end, most = known ? 64n : 12n;
     let at = known ? BigInt(from) : 0n;
+    const cut = known && end - at > most;
     if (end - at > most) at = end - most;
     const hashes = await Promise.all(Array.from({ length: Number(end - at) + 1 }, (_, k) => readWordQuorum(chain, `${SEL.queueHash}${word(at + BigInt(k))}`)));
     for (let k = 0; k + 1 < hashes.length; k++) if (strip(hex(await sha256(concat(QUEUE_DOMAIN, bytes(hashes[k], 32), own)))) === strip(hashes[k + 1])) return Number(at) + k;
-    return null;
+    return cut ? undefined : null;
   } catch { return undefined; }
 }
 /// A post the wallet app never answered for (`forcedLost`): in the queue by now, or, half an hour on, not sent. -> 'mined' or null. The row says what was found.
@@ -3122,7 +3129,8 @@ function standing(r, p, now = Date.now()) {
   if (!deposit && postedOut(p)) return { ...r, state: 'waiting' };
   if (!deposit && p.status === 'unsent' && !p.forcedTx && p.forcedIn == null) return { ...r, state: p.unanswered ? 'unanswered' : 'unsent', ...(p.direct ? { post: true } : {}) };
   // refused when it was sent again: not in line. (A deposit says so once the contract holds it; before that it may only be waiting for Ethereum.)
-  if (p.refusedAt && ['open', 'sent', 'waiting'].includes(r.state) && (!deposit || p.onChain === true)) r = { ...r, state: deposit ? 'reclaimable' : 'refused' };
+  // (a send a leader refused is not sent again by itself, `goesAgain`, so it is not said to be while no leader answers)
+  if ((p.refusedAt || (!deposit && p.status === 'refused')) && ['open', 'sent', 'waiting'].includes(r.state) && (!deposit || p.onChain === true)) r = { ...r, state: deposit ? 'reclaimable' : 'refused' };
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
     if (p.onChain === false) return { ...r, state: p.seenHeld ? 'waiting' : 'notmade' };

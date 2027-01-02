@@ -90,15 +90,17 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     }
     // a receipt: one leader's "refused" does not hide another that holds the spend
     const receipt = path.startsWith('/receipt/');
-    let last = null, refused = null, down = null;
+    let last = null, refused = null, down = null, silent = false;
     for (const l of on) {
       let r;
       // no answer: the next leader that is on (`routeDown`: the house leader was not asked, since its private route carried nothing; said below when no other leader answers)
-      try { r = await call(l, rel, init); } catch (e) { if (e?.routeDown) down = e; continue; }
-      if (!r.ok) { last = r; continue; }
+      try { r = await call(l, rel, init); } catch (e) { silent = true; if (e?.routeDown) down = e; continue; }
+      if (!r.ok) { silent ||= transient(r); last = r; continue; }
       if (receipt && on.length > 1 && (await statusOf(r)) === 'refused') { refused ||= r; continue; }
       return r;
     }
+    // a receipt one leader does not have, with another that did not answer: that other may hold the spend, so "not here" is not the answer
+    if (receipt && silent && !refused && last && !transient(last)) last = null;
     return refused || last || json(down ? { error: down.message, routeDown: true } : { error: 'No leader answered.' }, 502);
   };
 }

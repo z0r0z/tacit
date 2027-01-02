@@ -1,13 +1,13 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=c627dc22';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=82465903';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShare, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
-import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=30b6a216';
+import { withCodeNote, CARD_CODE_NOTE } from '/starfish/wallet/code-note.js?cb=411af89f';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=08e40d1d'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -114,7 +114,7 @@ function warmWasm() {
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
 // The wallet's own code (about 250 kB) is fetched, not run, at the first sign that the card is about to be used, so that a press of Connect finds it here.
-const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=38695a66', '/starfish/wallet/wc.js?cb=ce260420'];
+const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=08e40d1d', '/starfish/wallet/wc.js?cb=ce260420'];
 let fetched = false;
 function warmCode() {
   if (fetched || lib) return;
@@ -295,7 +295,7 @@ const CALM = {
   // (a send whose answer never came: the wallet asks the leader whether it has it, and its row says so once it knows)
   // (or a post of its own to Ethereum the wallet app never answered for: it is looked for in the contract's queue)
   unanswered: (r) => r.post ? 'Your wallet did not say whether it posted this to Ethereum. If it did, it shows here once Ethereum has it. Check your wallet\u2019s activity before you send it again.' : 'The leader has not answered, so this may already be on its way. It is saved here, and this page keeps asking: it can go out only once.',
-  unsent: (r) => r.post ? 'This did not go out: Ethereum has no post of it. Nothing has left your balance.' : 'This did not go out: the leader does not have it. Nothing has left your balance.' + resendBtn(r),
+  unsent: (r) => r.post ? 'Ethereum has no post of this, and nothing has left your balance. If your wallet app still shows it as pending, cancel it there before you send it again.' : 'This did not go out: the leader does not have it. Nothing has left your balance.' + resendBtn(r),
   restarting: (r) => rowId(r).startsWith('local:') ? 'No receipt yet. Your spend is saved here. You can retry when the leader is available.' + resendBtn(r) : (r.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. This is saved here and will be sent again by itself.'),
   resending: (r) => (r.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Sending it to the leader again…'),
   stalled: (r) => 'Your deposit is safe on Ethereum. Keep this page open and it will be resent.' + resendBtn(r),
@@ -540,7 +540,7 @@ async function publishName() {
   const root = S.root;
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=4a94ffc5'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=edd504be'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -566,7 +566,7 @@ function priceBox() {
   const id = S.asset.id;
   if (S.tab !== 'receive' || !S.root || !box()?.units || (S.boxQ?.id === id && Date.now() - S.boxQ.at < 60_000)) return;
   const q = S.boxQ = { id, at: Date.now(), tip: boxTip() };
-  import('/starfish/wallet/move.js?cb=bbfcf1a8').then((m) => m.relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1])).then((r) => { q.tip = (r.tip + PS_UNIT - 1n) / PS_UNIT; if (S.boxQ === q) paint(); }, () => { /* not said, and asked about at the press */ });
+  import('/starfish/wallet/move.js?cb=f4bc4a4d').then((m) => m.relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1])).then((r) => { q.tip = (r.tip + PS_UNIT - 1n) / PS_UNIT; if (S.boxQ === q) paint(); }, () => { /* not said, and asked about at the press */ });
 }
 async function goReceive() {
   const b = box(), id = S.asset.id;
@@ -1492,7 +1492,7 @@ const psCoin = (id) => V2_ASSETS.find((x) => x.id === Number(id));
 const psTo = () => (PS_COINS.includes(S.psTo) && S.psTo !== S.asset.id ? S.psTo : S.asset.id === 1 ? 3 : 1);
 const psFee = (id) => S.fee?.assets?.find((x) => Number(x.asset) === Number(id));
 let psMod = null, ps = null, psFor = null, psSig = '';
-const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=582d1cc6').catch((e) => { psMod = null; throw e; }));
+const psLib = () => (psMod ||= import('/starfish/wallet/swap.js?cb=379c99e3').catch((e) => { psMod = null; throw e; }));
 const psOn = () => (ps && psFor === S.root ? ps : null);
 const psRows = () => psOn()?.rows() || [];
 // The runner that carries each swap through. It is made when this wallet has a swap kept in this browser, or when the Swap tab is used.
@@ -1767,7 +1767,7 @@ function paintMoving() {
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=413f164e')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=f4bc4a4d')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1810,7 +1810,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=3b3ec043')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=11e58061')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });

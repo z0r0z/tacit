@@ -76,7 +76,10 @@ test('the leader never had it and it is old: it does not go by itself, its row s
   fresh();
   await post().catch(() => {});
   const told = (x) => rows().map((r) => r.unanswered).join() === String(x);
+  // (what was signed for it stays good for five minutes: until those are over it may still land)
   await T.reconcilePending(wallet, later(5 * 60_000 + 1_000));
+  assert.ok(told(true));
+  await T.reconcilePending(wallet, later(5 * 60_000 + 31_000));
   assert.ok(told(false));
   assert.equal(posts.length, 1);
   assert.deepEqual(shown(), [[name, 'unsent']]);
@@ -92,14 +95,16 @@ test('the leader never had it and it is old: it does not go by itself, its row s
   assert.deepEqual(shown(), [[name, 'waiting']]);
 });
 
-test('a post that may still be on the road is given a minute before "the leader does not have it" counts', async () => {
+test('a post that may still be on the road is given the time its envelope is good for before "the leader does not have it" counts', async () => {
   fresh();
   await post().catch(() => {});
   const key = 'tacit-v2-pending:feed';
   store.set(key, JSON.stringify(rows().map((r) => ({ ...r, acceptedAt: Date.now() - 6 * 60_000, lostAt: Date.now() - 20_000 }))));
   await T.reconcilePending(wallet);
   assert.deepEqual(shown(), [[name, 'unanswered']]);
-  await T.reconcilePending(wallet, later(41_000));
+  await T.reconcilePending(wallet, later(300_000));
+  assert.deepEqual(shown(), [[name, 'unanswered']]);
+  await T.reconcilePending(wallet, later(311_000));
   assert.deepEqual(shown(), [[name, 'unsent']]);
   assert.equal(posts.length, 1);
 });
