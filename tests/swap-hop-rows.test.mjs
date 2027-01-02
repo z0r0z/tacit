@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
 const source = readFileSync(new URL('../dapp/swap/hop.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
-const { makeHops } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { makeHops, amount } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../dapp/starfish/wallet/code-note.js', import.meta.url))).toString('base64'));
 
 const base = { owner: '0xabc', from: 1, units: '100000000', lands: '99000000', had: '0', floor: '1', bounty: '1', out: { token: '0x' + '22'.repeat(20), symbol: 'WBTC', decimals: 8 }, to: '0x' + 'dd'.repeat(20), at: Date.now() };
@@ -220,5 +220,14 @@ await check('the card is told while a hop is set to go by itself, so that it is 
   const s = moving({ deposit: async (n, options) => out(options), exit: handed });
   assert.equal(s.hops.goes(), false); await s.press(true); assert.equal(s.hops.goes(), true);
   await s.hops.tick(); assert.equal(s.row().stage, 'sending'); assert.equal(s.hops.goes(), false);
+});
+await check('a figure is written as the public card writes one, and is never more than what it stands for: it also says the least a swap may bring', async () => {
+  const E18 = 10n ** 18n;
+  for (const [raw, dec, text] of [[1588503271n * 10n ** 12n, 18, '1,588.5'], [1540849999n, 6, '1,540.84'], [999996n, 6, '0.999996'], [1999999999n * 10n ** 9n, 18, '1.9999'], [84512345n, 8, '0.845123'], [12345n * E18, 18, '12,345'], [131457932021234n * 10n ** 12n, 18, '131,457,932.02'],
+    [5123456789n, 18, '0.000000005123'], [1n, 18, '0.000000000000000001'], [0n, 18, '0'], ['1000000', '6', '1'], [7n, 0, '7'], [1234567n, 0, '1,234,567']]) {
+    assert.equal(amount(raw, dec), text); assert.ok(Number(text.replace(/,/g, '')) <= Number(raw) / 10 ** Number(dec) * (1 + 1e-12), `${text} is over what it stands for`);
+  }
+  const card = readFileSync(new URL('../dapp/swap/card.js', import.meta.url), 'utf8');
+  assert.match(card, /sum = \(u\) => tidy\(amtFmt\(u, tokenOf\(S\.get\)\.dec\)\), fig = /, 'the private card writes its figures with the public card\'s own formatter, before and after its code is in');
 });
 console.log(`${n} checks passed`);
