@@ -351,7 +351,7 @@ test('a private deposit clears the address box, a name typed stays on the privat
 function pricing(answers) {
   const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
   const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
-  const names = { wordsOf: (e) => e.message, S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+  const names = { wordsOf: (e) => e.message, offline: () => false, OFFLINE: 'offline', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
     hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
     setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
   const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
