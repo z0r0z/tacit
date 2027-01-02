@@ -1,10 +1,10 @@
 // /tornado/: Tornado Cash notes into Starfish, in four steps. The move itself is /starfish/wallet/tornado.js, the same one the /starfish/ card draws; this page gives each of
 // its parts a step, opens the Starfish wallet and shows what it holds. Chain reads go through the private route, and the Starfish node only through it.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=0dbd891d';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ed1738d5';
 import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
 import { V2_CONTRACTS, formatValue } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
-import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=77630034';
-import { askYes } from '/starfish/wallet/move.js?cb=45520346';
+import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=90cc7e8b';
+import { askYes } from '/starfish/wallet/move.js?cb=c88994bc';
 
 const $ = (id) => document.getElementById(id);
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -54,7 +54,7 @@ function say(text, { bad = false, pair = false, out = false } = {}) {
 let lib = null;
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=beaebab6'), import('/starfish/wallet/wc.js?cb=f83a9d12'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=56a2ec58'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b166e449'), import('/starfish/wallet/wc.js?cb=f83a9d12'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const rpc = jr.jsonRpc(URLS, walletRpcFetch(1)), logsRoute = walletRpcFetch(1);   // log reads have a route of their own: a heavy one that fails rests only log reads
     const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));

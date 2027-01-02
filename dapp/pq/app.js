@@ -7,7 +7,7 @@ import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=a0fb3f9b';
 import { bodyType } from '../rpc-body.js';
-import { makeConnect } from '/trade/connect.js?cb=df4ccb4f';
+import { makeConnect } from '/trade/connect.js?cb=794af555';
 import { ETH_NODES } from '/eth-nodes.js';
 import { ensureWeiNames, weiName } from '/wei-names.js?cb=d0bff2f7';
 
@@ -396,7 +396,7 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=e8cf9cd0');
+const arcade = () => import('/pq/invaders.js?cb=5199451b');
 const playQDay = () => arcade().then((m) => m.play(S.account, () => (S.account ? weiName(S.account) : ''))).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and

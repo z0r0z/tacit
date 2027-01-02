@@ -28,7 +28,7 @@ import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=f6d2011e';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
 import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=a24fe3df';
-import { apiFetch } from '/private-route.js?cb=0dbd891d';
+import { apiFetch } from '/private-route.js?cb=ed1738d5';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();

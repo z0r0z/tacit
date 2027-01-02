@@ -1,6 +1,6 @@
 import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=df4ccb4f';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=794af555';
 import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';

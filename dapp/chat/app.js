@@ -1,11 +1,11 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=df4ccb4f';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=794af555';
 import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
 import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
 import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
 import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=b63a13d2';
+import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=1d7737bb';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
 alsoGwei();   // a wallet with no .wei name shows its .gwei one
 
@@ -75,7 +75,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=68f4ed77').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=8d7389e2').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -491,7 +491,7 @@ const endSessions = () => run(async () => {
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
   store.set(sessionKey(request.account), null);
 });
-const changePicture = () => import('/pfp-ui.js?cb=86f82c5c').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
+const changePicture = () => import('/pfp-ui.js?cb=b332ead9').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
 function mention(word) {
   const bare = word.replace(/^@/, '');
   if (bare.startsWith('0x')) {

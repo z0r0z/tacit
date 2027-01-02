@@ -45,7 +45,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', waits ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', waits);
-    if (on) import('/pfp-ui.js?cb=86f82c5c').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
+    if (on) import('/pfp-ui.js?cb=b332ead9').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = waits ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
@@ -60,7 +60,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     on('[data-switch]', (e) => { e.target.disabled = true; wallet.ensureMainnet().then(() => { o.close(); renderChip(); }, () => { e.target.disabled = false; }); });
     on('[data-copy]', (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; }));
     on('[data-change]', () => { o.close(); changeAccount(); });
-    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=86f82c5c').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
+    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=b332ead9').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     on('[data-leave]', async () => { o.close(); await leaveAccount(); });
     wire(o.body, o.close);
   }
