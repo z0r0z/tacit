@@ -2,7 +2,7 @@ import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=59ea4223';
-import { UserStopped } from '/trade/wallet.js?cb=070be36f';
+import { UserStopped } from '/trade/wallet.js?cb=c80eef57';
 import { declinedWords } from '/wallet-prompts.js';
 import * as WP from '/wallet-prompts.js';
 import { rpc as rpcRaw, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=d4b2bf29';
@@ -3627,7 +3627,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=3bf478a0'), import('/btc/add-eth.js?cb=d003f4b9'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=3bf478a0'), import('/btc/add-eth.js?cb=7a6675a5'), import('/btc/payout.js?cb=f46a6bd8')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;

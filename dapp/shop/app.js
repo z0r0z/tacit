@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=5f2d6db3';
+import { makeConnect } from '/trade/connect.js?cb=5d773d82';
 import { esc } from '/trade/sheet.js?cb=222af970';
 import { $, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
