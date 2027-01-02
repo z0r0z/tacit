@@ -1,0 +1,17 @@
+# Source and config files are checked out with LF on every platform. Several suites read source text and match it
+# with a regexp, and they fail on a Windows checkout that turned the line endings into CRLF (core.autocrlf=true).
+# Only types that already hold LF in the repository are listed, so nothing in the history is rewritten: the CSV
+# exports, the font licences and the vendored wasm-bindgen snippet keep the endings they were committed with.
+*.js    text eol=lf
+*.mjs   text eol=lf
+*.cjs   text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.sh    text eol=lf
+*.sol   text eol=lf
+*.go    text eol=lf
+dapp/btc-pool/threads/snippets/** -text
