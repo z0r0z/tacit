@@ -13978,12 +13978,14 @@ function hxShareLink() {
   if (!/^(precision|\d+)$/.test(String(HX.pool))) return null;
   return `${location.origin}${SPXP ? '/spx/' : '/'}#earn/eth/${HX.pool === 'precision' ? 'public' : `p${Number(HX.pool)}`}?amt=${plain(u, 8)}${HX.lp && HX.pool !== 'precision' ? '&lp=1' : ''}`;
 }
+// A card link in the address that the card did not write (HX.shared is the last it wrote) has just been opened: it stands until route() reads it, which takes it off.
+const hxUnread = () => /^#(?:card=|earn\/)/.test(location.hash) && location.hash !== HX.shared;
 const hxShareSync = () => {
   const b = $('#hx-copy'), u = hxShareLink();
   if (b) b.hidden = !u;
-  if (!history.replaceState || !HX.routed || HX.tab === 'swap' || linkNow()) return;
+  if (!history.replaceState || !HX.routed || HX.tab === 'swap' || linkNow() || hxUnread()) return;
   const h = u ? new URL(u).hash : /^#card=(earn|send|shield):/.test(location.hash) ? '' : location.hash;
-  if (location.hash !== h) history.replaceState(null, '', location.pathname + location.search + h);
+  if (location.hash !== h) { history.replaceState(null, '', location.pathname + location.search + h); HX.shared = location.hash; }
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-hxlpp]');
@@ -15792,7 +15794,7 @@ function hxUrl() {
     for (const [k, v] of c) if (k !== 'from' && k !== 'to') u.set(k, v);
   }
   const qs = u.toString(), want = qs ? `?${qs}` : '';
-  const hash = HX.routed && HX.tab === 'swap' && /^#card=(earn|send|shield):(?!ether:0x)/.test(location.hash) ? '' : location.hash;
+  const hash = HX.routed && HX.tab === 'swap' && !hxUnread() && /^#card=(earn|send|shield):(?!ether:0x)/.test(location.hash) ? '' : location.hash;
   if (location.search !== want || location.hash !== hash) history.replaceState(null, '', location.pathname + want + hash);
 }
 function hxRememberAmt() { try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: hxSig(), amt: HX.amt })); } catch { } }
