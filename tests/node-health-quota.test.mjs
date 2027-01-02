@@ -153,11 +153,13 @@ await test('in a page, a rest is kept for the next one only when this page stays
     const store = mem(), now = () => 5e5, kept = () => Object.keys(JSON.parse(store.getItem('k-leave') || '{}')), first = nodeHealth({ now, store, key: 'k-leave' });
     first.fail(A, 'down');
     assert.equal(first.order([A, B])[0], B, 'this page rests it at once');
-    pass(2900); first.fail(B, 'down'); pass(2900);
+    pass(2900); first.fail(B, 'down');
     assert.equal(store.getItem('k-leave'), null, 'a page left now leaves nothing behind');
     assert.equal(nodeHealth({ now, store, key: 'k-leave' }).order([A, B])[0], A, 'and the next one asks in the usual order');
     pass(200); assert.equal(kept().length, 2, 'a page that stayed tells the next');
     first.ok(A); pass(3100); assert.equal(kept().length, 1, 'and so does a node that answers again');
+    for (let i = 0; i < 4; i++) { pass(1000); first.fail(A, 'down'); }
+    assert.equal(kept().length, 2, 'and a page where nodes go on failing');
   } finally { delete globalThis.document; [globalThis.setTimeout, globalThis.clearTimeout] = real; }
 });
 

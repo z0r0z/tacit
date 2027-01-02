@@ -43,7 +43,7 @@ export function nodeHealth({ now = () => Date.now(), store = null, key = 'tacit-
   try { for (const [k, t] of Object.entries(JSON.parse(store?.getItem(key) || 'null') || {})) { const q = k.startsWith('q!'), tq = k.startsWith('t!'), id = q || tq ? k.slice(2) : k; if (t > now()) { until.set(id, Math.min(t, now() + (tq ? TOLD_LONGEST : q ? QUOTA_LONGEST : LONGEST))); if (q || tq) quota.add(id); if (tq) told.add(id); } } } catch { }
   const write = () => { try { store?.setItem(key, JSON.stringify(Object.fromEntries([...until].filter(([, t]) => t > now()).map(([id, t]) => [told.has(id) ? 't!' + id : quota.has(id) ? 'q!' + id : id, t])))); } catch { } };
   let later = 0;
-  const save = () => { if (typeof document === 'undefined') return write(); clearTimeout(later); later = setTimeout(write, KEEP_MS); };
+  const save = () => { if (typeof document === 'undefined') return write(); later ||= setTimeout(() => { later = 0; write(); }, KEEP_MS); };
   const health = {
     strict,
     order(hosts) { const t = now(), tired = (h) => (until.get(idOf(h)) || 0) > t; return [...hosts.filter((h) => !tired(h)), ...hosts.filter(tired)]; },
