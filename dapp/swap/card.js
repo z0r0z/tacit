@@ -1544,7 +1544,8 @@ async function relayGo(P, from, plan) {
     if (tx.value && BigInt(tx.value) !== 0n) throw new Error('This route sends ETH, so it cannot be paid for in TAC. Nothing was sent.');
     const call = { to: tx.to, data: tx.data }, min = P.floor;
     const permitTok = !!GR.PERMIT_TOKENS[lc(P.pay)], bal = (k) => S.bal[k] ?? 0n;
-    const feeOk = (k, f) => { const fu = usdOf(lc(k), f), su = usdOf(lc(P.pay), amt); return !(fu != null && fu > 25) && !(fu != null && su != null && fu * 4 > su); };
+    // (a fee in the coin paid is held against the amount itself, below, price or none; one in TAC is only taken where both have a price to be held to)
+    const feeOk = (k, f) => { const fu = usdOf(lc(k), f), su = usdOf(lc(P.pay), amt); return lc(k) !== lc(P.pay) && (fu == null || su == null) ? false : !(fu > 25) && !(su != null && fu * 4 > su); };
     let feeToken = P.pay, fee = await GR.feeFor({ gasPriceWei: plan.gasPrice, ethToToken: (w) => kyberEthTo(P.pay, w) });
     if (permitTok && lc(P.pay) !== tac) { const ft = await GR.feeFor({ gasPriceWei: plan.gasPrice, ethToToken: (w) => kyberEthTo(R.TAC, w) }); if (ft != null && bal(tac) >= ft && feeOk(tac, ft)) { feeToken = R.TAC; fee = ft; } }
     if (fee == null) throw new Error('Could not price the network fee. Nothing was sent.');
