@@ -14,12 +14,14 @@ for (const pool of PL) for (const [pay] of pool.pay) {
     for (const [raw, value] of [['', null], ['0,5', '0.5'], [exact, exact]]) {
       const url = new URL(link(raw), 'https://test.invalid');
       assert.equal(url.pathname, pool.page || '/starfish/');
-      const fields = pool.at === 'sf' ? { [pay === pool.k ? 'asset' : 'pay']: pay } : {};
+      // what a server is asked for names the coin and never the amount: that is after the #, which a browser does not send
+      assert.deepEqual(Object.fromEntries(url.searchParams), pool.at === 'sf' ? { [pay === pool.k ? 'asset' : 'pay']: pay } : {});
+      const own = {};
       if (value) {
-        fields[pool.at === 'sf' ? 'amt' : 'enter'] = value;
-        if (pool.at === 'tide' && !pool.solo) fields.with = pay === 'eth' ? 'eth' : 'token';
+        own[pool.at === 'sf' ? 'amt' : 'enter'] = value;
+        if (pool.at === 'tide' && !pool.solo) own.with = pay === 'eth' ? 'eth' : 'token';
       }
-      assert.deepEqual(Object.fromEntries(url.searchParams), fields);
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(url.hash.slice(1))), own);
     }
   });
 }

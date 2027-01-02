@@ -404,6 +404,26 @@ await check('deposits waiting to come back: only slot 4\'s (asset 4) are offered
   assert.match(calls.asked.at(-1), /It comes back as Tide Pool LP tokens, which unwrap to TAC\/ETH LP on their own contract\./);
   pendingRows = [];
 });
+await check('an amount handed over in the address opens ENTER with it typed, after the # or (an older link) in the query, and is taken off the address; one that is no amount is not typed', async () => {
+  const held = { location: globalThis.location, history: globalThis.history }, { window } = dom;
+  Object.assign(globalThis, { location: window.location, history: window.history });
+  try {
+    let usual = null;      // what the panel opens on by itself
+    for (const [from, amount, pay, left] of [
+      ['', '', null, ''], ['#enter=0.25&with=eth', '0.25', 'eth', ''], ['#enter=1200&with=token', '1200', 'token', ''], ['?enter=0.25&with=eth', '0.25', 'eth', ''], ['?enter=1200&with=token', '1200', 'token', ''],
+      ['?poolv2=1#enter=3&with=token', '3', 'token', '?poolv2=1'], ['?exit=token#enter=2&with=eth', '2', 'eth', ''], ['#enter=1e9&with=eth', '', null, ''], ['#enter=0&with=token', '', null, ''], ['#tide', '', null, '#tide'],
+    ]) {
+      window.history.replaceState(null, '', '/tac/tide/' + from);
+      const box = document.createElement('div'); document.body.append(box);
+      UI.mountTideLp(box, host, { slot: 4, aprId: 'none', head: HEAD_TEXT }); await tick();
+      assert.equal(box.querySelector('input[aria-label="Amount to pay"]').value, amount, `${from}: the amount`);
+      const paid = box.querySelector('input[name="tl-pay"]:checked').value; usual ??= paid;
+      assert.equal(paid, pay ?? usual, `${from}: paid with`);
+      assert.equal(window.location.pathname + window.location.search + window.location.hash, '/tac/tide/' + left, `${from}: what is left of the address`);
+      box.remove();
+    }
+  } finally { Object.assign(globalThis, held); }
+});
 await check('every read went to slot 4\'s contracts, the pool or its chain, never to SPX\'s or PEPE\'s, and the animation got only stages it knows', () => {
   assert.ok(reads.length > 8);
   const tos = new Set(reads.filter((r) => r[0] === 'read').map((r) => r[1]));

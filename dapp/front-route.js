@@ -134,8 +134,8 @@
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
       else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
     }, true);
-    // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
-    if (window.location.hash.length > 1) {
+    // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link (an amount handed to a Tide Pool page, #enter=, opens none)
+    if (window.location.hash.length > 1 && !/^#enter=/.test(window.location.hash)) {
       var pre = document.createElement('link');
       pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=51b9ed93';
       document.head.appendChild(pre);

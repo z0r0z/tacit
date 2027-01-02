@@ -66,29 +66,30 @@ try {
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/how-${name}.png` });
     await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     if (process.env.SHOTS) { await page.waitForTimeout(1500); await page.screenshot({ path: `${process.env.SHOTS}/top-${name}.png` }); }
-    // a row under the buttons opens the card on its coin; what the card would open is the pool's own page, with the amount
+    // a row under the buttons opens the card on its coin; what the card would open is the pool's own page, with the amount after the #: the site's host is asked for the page, never told the amount
+    const own = () => page.evaluate(() => location.hash);
     await page.click('.hero-pl [data-row="tide"]');
     ok(await dep(page, 'taclp'), `${name}: the Tide Pool's row opens the card on its first pair`);
     await page.click('#hxd [data-pl="spx"]');
     ok(await dep(page, 'spx') && /SPX\/ETH/.test(await page.textContent('#sf-go')), `${name}: a coin there is chosen by a press (${await page.textContent('#sf-go')})`);
     await page.fill('#sf-amt', '0.5');
     const went = [];
-    await page.route(/\/(spx|pepe|bold|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
+    await page.route(/\/(spx|pepe|bold|starfish)\/([?#]|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
-    ok(went[0]?.pathname === '/spx/' && went[0].searchParams.get('enter') === '0.5' && went[0].searchParams.get('with') === 'eth', `${name}: its button goes to the SPX pool's page with the amount and the coin paid (${went[0]?.pathname}${went[0]?.search})`);
+    ok(went[0]?.pathname === '/spx/' && went[0].search === '' && await own() === '#enter=0.5&with=eth', `${name}: its button goes to the SPX pool's page with the amount and the coin paid (${went[0]?.pathname}${went[0]?.search} ${await own()})`);
     await page.goBack();
     ok(await dep(page, 'spx') && await page.isVisible('#hx'), `${name}: Back from the pool's page is the card again, on the same pool`);
     await page.click('#hxd [data-pl="dai"]'); await dep(page, 'dai');
     await page.selectOption('#sf-coin', 'usdc'); await page.fill('#sf-amt', '250');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
-    ok(went[1]?.pathname === '/starfish/' && went[1].searchParams.get('pay') === 'usdc' && went[1].searchParams.get('amt') === '250', `${name}: DAI paid in USDC goes to Starfish as its zap (${went[1]?.pathname}${went[1]?.search})`);
+    ok(went[1]?.pathname === '/starfish/' && went[1].search === '?pay=usdc' && await own() === '#amt=250', `${name}: DAI paid in USDC goes to Starfish as its zap (${went[1]?.pathname}${went[1]?.search} ${await own()})`);
     await page.goBack(); await dep(page, 'dai');
     // BOLD is a coin held as itself: named alone among the pairs, its own words, and its page takes the amount alone
     await page.click('#hxd [data-pl="bold"]'); await dep(page, 'bold');
     ok(await page.evaluate(() => [...document.querySelectorAll('#hxd b')].map((b) => b.textContent).join()) === 'ETH,TAC,DAI,wstETH,BOLD,TAC/ETH,SPX/ETH,PEPE/ETH' && /private BOLD/.test(await page.textContent('#sf-rc')) && !/liquidity/.test(await page.textContent('#sf-rc')), `${name}: BOLD is one more coin, not a pair's liquidity (${(await page.textContent('#sf-rc')).replace(/\s+/g, ' ').trim()})`);
     await page.fill('#sf-amt', '100');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
-    ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
+    ok(went[2]?.pathname === '/bold/' && went[2].search === '' && await own() === '#enter=100', `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search} ${await own()})`);
     await page.goBack(); await dep(page, 'bold');
     // the arrow keys go along the coins; under the button, a tile for each other thing, on its own page; the last is the V1 pool's own card, in this one's place
     await page.focus('#hxd [data-pl="bold"]'); await page.keyboard.press('ArrowRight');
@@ -145,14 +146,15 @@ try {
       // a row under the buttons pressed first, then the card's button, with the page's module never there
       const { ctx, page } = await open(390, 844);
       await ctx.route(/\/front\/main\.js/, () => {});
-      const went = []; await page.route(/\/(spx|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
+      const went = []; await page.route(/\/(spx|starfish)\/([?#]|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
       await page.goto(BASE + '/', { waitUntil: 'commit' });
       await page.click('.hero-pl [data-row="tide"]');
       ok(await dep(page, 'taclp'), 'a row under the buttons opens the card on its coin with no module at all');
       await page.click('#hxd [data-pl="spx"]');
       await page.fill('#sf-amt', '2'); await page.click('#sf-go');
       await page.waitForFunction(() => document.title === 'there', null, { timeout: 8000 }).catch(() => {});
-      ok(went[0]?.pathname === '/spx/' && went[0].searchParams.get('enter') === '2' && went[0].searchParams.get('with') === 'eth', `and its button goes to that pool's page (${went[0]?.pathname}${went[0]?.search})`);
+      const own = await page.evaluate(() => location.hash);
+      ok(went[0]?.pathname === '/spx/' && went[0].search === '' && own === '#enter=2&with=eth', `and its button goes to that pool's page (${went[0]?.pathname}${went[0]?.search} ${own})`);
       await ctx.close();
     })(),
     // connected, the first screen is the same one: the card stays shut until it is asked for, and what the wallet holds is under the story

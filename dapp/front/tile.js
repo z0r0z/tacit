@@ -67,17 +67,16 @@ function amountSays(input, text) {
   input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', n.id);
   input.focus();
 }
-/** Where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`). */
+/** Where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay`, then `amt`; a Tide Pool page: `enter` and `with`). The amount is after the #,
+ *  the part of an address a browser keeps to itself. */
 export function linkOf(s, input) {
-  const p = poolOf(s.pool), [pk] = payOf(p, s.pay), q = new URLSearchParams();
+  const p = poolOf(s.pool), [pk] = payOf(p, s.pay);
   const { amount, error } = sfAmount(input?.value ?? s.amt, p, pk);
   input?.setCustomValidity(error || '');
   if (input) amountSays(input, error);
   if (error) return null;
-  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (amount) q.set('amt', amount); return `/starfish/?${q}`; }
-  if (amount) { q.set('enter', amount); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
-  const qs = q.toString();
-  return qs ? `${p.page}?${qs}` : p.page;
+  if (p.at === 'sf') return `/starfish/?${pk === p.k ? 'asset' : 'pay'}=${pk}${amount && `#amt=${amount}`}`;
+  return p.page + (amount && `#enter=${amount}${p.solo ? '' : `&with=${pk === 'eth' ? 'eth' : 'token'}`}`);
 }
 /** What a coin it can be paid with becomes, under its name in the picker. */
 export const paySub = (p, k) => (p.solo ? `private ${p.sym}` : p.at === 'tide' ? (k === 'eth' ? 'half is swapped for the pair’s coin' : 'half is swapped for ETH')

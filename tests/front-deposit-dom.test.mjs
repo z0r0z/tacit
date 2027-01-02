@@ -51,7 +51,7 @@ for (const action of ['click', 'Enter']) {
     reject('1 000', /spaces/);
     type('0,5');
     submit();
-    assert.deepEqual(urls.splice(0), ['/starfish/?asset=eth&amt=0.5']);
+    assert.deepEqual(urls.splice(0), ['/starfish/?asset=eth#amt=0.5']);
 
     type('1,25');
     const HX = { tab: 'starfish' };
@@ -62,13 +62,13 @@ for (const action of ['click', 'Enter']) {
     assert.equal(HX.sfAmt, '1,25');
     assert.equal(input.value, '1,25');
     submit();
-    assert.deepEqual(urls.splice(0), ['/starfish/?asset=eth&amt=1.25']);
+    assert.deepEqual(urls.splice(0), ['/starfish/?asset=eth#amt=1.25']);
     reject('00000000000001', /12 digits.*leading zeros/);
     reject('1\u202f000', /spaces/);
     type('2.75');
     assert.equal(HX.sfAmt, '2.75');
     assert.equal(TILE.amt, '1,25');
     submit();
-    assert.deepEqual(urls, ['/starfish/?asset=eth&amt=2.75']);
+    assert.deepEqual(urls, ['/starfish/?asset=eth#amt=2.75']);
   });
 }

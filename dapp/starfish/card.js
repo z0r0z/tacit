@@ -2519,12 +2519,14 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   rowMenu($('sfc-pick')); rowMenu($('sfc-out-pick')); rowMenu($('sfc-ps-pick'));
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
+  // the amount of a link is after its #, the part a browser keeps to itself (an older link has it beside the rest)
+  const askedAmt = [/^#amt=([^&]*)/.exec(location.hash)?.[1], asked.get('amt')].find((v) => /^\d{1,12}(\.\d{1,8})?$/.test(v || '')) || '';
   // a link from a name's page (wei.domains) fills in the name to be paid at; nothing is sent until Add is pressed
   const named = String(asked.get('name') || '').toLowerCase();
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.g?wei$/.test(named) && named.length <= 80) $('sfc-name').value = named;
   if (moveOpen() && asked.get('move') === 'tac') {
     S.move = true; S.asset = assetOf('tac');
-    moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
+    moveAmount = askedAmt;
   }
   if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); tornadoHead(); }
   // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
@@ -2533,7 +2535,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   // the landing's Shield hands over what was picked there: a stablecoin paid in (zapped into DAI) and an amount, to deposit
   const pay = STABLE_PAY.find((p) => p.key === String(asked.get('pay') || '').toLowerCase());
   if (pay && !S.move && zapOf(pay.key)) { S.payStable = pay.key; S.payEth = false; S.swap = null; S.stableIn = true; S.asset = assetOf('dai'); }
-  const handed = !S.move && /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
+  const handed = S.move ? '' : askedAmt;
   if (handed) { S.tab = 'deposit'; $('sfc-amt').value = handed; }
   // and a link can open a tab (the landing's Send)
   if (!S.move && !handed && ['send', 'swap', 'withdraw', 'receive'].includes(asked.get('tab'))) { S.tab = asked.get('tab'); S.payStable = null; }
