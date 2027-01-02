@@ -205,5 +205,14 @@ await test('fast return says the offer changed only when it did', async () => {
   ok(/const again = !!\(TF\.pin && !tfNoWorse\(o, TF\.pin\)\);/.test(go), 'again compares the new offer with the pinned one');
 });
 
+await test('a part of the page is asked for by its id, never by a bare name that finds nothing; a wallet left takes its Private receive sheet with it', async () => {
+  // (`$` is document.querySelector in the page's own files: a dashed name with no # or . in front would be a tag nobody wrote)
+  for (const f of ['front/main.js', 'front/sheets.js', 'front/tac.js', 'swap/card.js']) {
+    const bare = readFileSync(new URL(`../dapp/${f}`, import.meta.url), 'utf8').match(/\$\((['"`])[a-z]+(?:-[a-z0-9]+)+\1/g);
+    ok(!bare, `${f}: ${bare}`);
+  }
+  ok(between(SRC, 'function resetPrivate() {', '\n  pvReset();').includes("$('#sheet-stealth')?.remove();"), 'the sheet goes with the keys');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
