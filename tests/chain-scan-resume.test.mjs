@@ -101,4 +101,28 @@ console.log('  ok   the same balance as one unbroken read, in pages of 500');
   assert.equal(c.balance(), 0n, 'no balance told from an unchecked read');
 }
 console.log('  ok   an unread spent list fails the scan and asks about no note on its own');
+
+// 5. the spent list is read beside a long read of the notes, and once more at its end for what was spent meanwhile; a short visit, one page of notes, reads it once, after them
+{
+  const order = [], base = leader({ cap: 500 });
+  let spent = [];
+  const f = async (url, o) => {
+    const m = /\/nullifiers\?from=(\d+)/.exec(url);
+    if (m) { order.push(`spent ${m[1]}`); return res({ total: spent.length, nullifiers: spent.slice(Number(m[1])) }); }
+    const at = /\/notes\?from=(\d+)/.exec(url), r = await base.f(url, o);
+    if (at) { await new Promise((ok) => setTimeout(ok, 20)); order.push(`notes ${at[1]}`); if (at[1] === '1000') spent = [w32(5), w32(6)]; }      // two spends land while the last page is on its way
+    return r;
+  };
+  const st5 = store(), c = await client(f, st5);
+  await c.scan();
+  assert.ok(order.indexOf('spent 0') > order.indexOf('notes 0') && order.indexOf('spent 0') < order.indexOf('notes 1000'), `the list is read beside the notes: ${order.join(', ')}`);
+  assert.deepEqual(order.slice(-1), ['spent 0'], 'and at the end, for what was added');
+  assert.equal(order.filter((x) => x.startsWith('spent')).length, 2);
+  order.length = 0;
+  const again = await client(f, st5);
+  await again.scan();
+  assert.deepEqual(order.filter((x) => x.startsWith('spent')), ['spent 2'], `a short visit reads what is new of it, once: ${order.join(', ')}`);
+  assert.equal(again.balance(), 345n);
+}
+console.log('  ok   the spent list is read beside a long read, and once on a short visit');
 console.log('chain-scan-resume passed');
