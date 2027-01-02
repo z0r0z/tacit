@@ -116,6 +116,14 @@ try {
       ok(await page.evaluate(() => document.documentElement.classList.contains('hx-on')) && await on(page, 'send') && await page.isVisible('#hx'), 'a link to the card has it open from the start');
       await ctx.close();
     })(),
+    // a link that names a coin, for who left the card on another one: the card is drawn anew, and the outline that stood over it goes
+    ...[['dai', 'usdc', 'shield:ether:defi', 'eth'], ['eth', '', 'shield:wtac:defi', 'tac'], ['tac', '', 'shield:wusdc:pay', 'dai']].map(async ([sfa, sfp, link, to]) => {
+      const { ctx, page } = await open(1280, 900);
+      await page.addInitScript((v) => localStorage.setItem('tacit-hx-card-v1', JSON.stringify({ tab: 'starfish', flow: 'shield', ...v })), { sfa, sfp });
+      await page.goto(`${BASE}/#card=${link}`, { waitUntil: 'commit' });
+      ok(await page.waitForSelector('#sf-go', { state: 'visible', timeout: 15000 }).then(() => true, () => false) && await dep(page, to) && !(await page.$('#hx .hx-sk')), `${link}, the card left on ${sfa.toUpperCase()}: it shows, on ${to.toUpperCase()}`);
+      await ctx.close();
+    }),
     (async () => {
       const { ctx, page } = await open(1280, 900);
       await page.goto(`${BASE}/#shield/eth/imd?amt=0.001`, { waitUntil: 'commit' });
