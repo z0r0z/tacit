@@ -1,0 +1,28 @@
+# The slow steps of finding one's own notes, for a browser with 128-bit vectors: the arithmetic of build/scan-wasm two, four or eight numbers at a time.
+# Built by ./build.sh into dapp/vendor/tacit-scan-simd.js. It has no dependencies; the crates below are what the tests compare it with.
+[package]
+name = "tacit-scan-simd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+k256 = { version = "0.13", default-features = false, features = ["alloc", "arithmetic", "expose-field"] }
+ml-kem = { version = "0.2", default-features = false, features = ["deterministic"] }
+sha2 = { version = "0.10", default-features = false }
+sha3 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.test]
+opt-level = 2
+
+[workspace]

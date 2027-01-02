@@ -800,10 +800,12 @@ async function workerFiles(write) {
   const pinned = pinnedEsbuild();
   // a module named with its token and without is one module, as in a page with a map
   const plain = { name: 'plain', setup: (b) => b.onResolve({ filter: /\.js\?cb=/ }, (a) => b.resolve(a.path.split('?')[0].replace(/^\//, `${DAPP_DIR}/`), { resolveDir: a.resolveDir, kind: a.kind, importer: a.importer })) };
+  // the scan module for browsers without vectors stays a file of its own, for them to fetch (scan-fast.js)
+  const older = { name: 'older', setup: (b) => b.onResolve({ filter: /\/vendor\/tacit-scan\.js$/ }, () => ({ path: `/vendor/tacit-scan.js?cb=${fileToken('/vendor/tacit-scan.js')}`, external: true })) };
   const made = await Promise.all(Object.entries(WORKERS).map(async ([file, names]) => {
     // only the scanner asked for runs: esbuild wraps what is required in a function, and the rest of the file is never called
     const contents = `${names.map((n) => `if (self.name === '${n}') require('./${n}-worker.js');`).join('\n')}\nif (!self.onmessage) throw new Error(\`no worker here is named "\${self.name}"\`);`;
-    const r = await pinned.build({ stdin: { contents, resolveDir: DAPP_DIR, sourcefile: `made/${file}` }, bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', charset: 'ascii', write: false, logLevel: 'error', plugins: [plain] });
+    const r = await pinned.build({ stdin: { contents, resolveDir: DAPP_DIR, sourcefile: `made/${file}` }, bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', charset: 'ascii', write: false, logLevel: 'error', plugins: [older, plain] });
     return [`${WORKER_DIR}/${file}`, `// Made from ${names.map((n) => `/${n}-worker.js`).join(', ')} by build/build.mjs. Do not edit.\n${r.outputFiles[0].text}`];
   }));
   const drift = [];

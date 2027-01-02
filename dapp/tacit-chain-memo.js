@@ -74,17 +74,38 @@ export function sealMemo(address, value, entropy = null) {
 }
 
 const sharedInScript = (scan, point) => Pt.fromHex(point).multiply(scan).toRawBytes(true);
-/// What scan-fast.js checks its answers against: the same two steps in script.
-export const memoChecks = { checkShared: sharedInScript, checkKem: (kem, ct) => ml_kem768.decapsulate(ct, kem) };
+const tagAt = (memo) => memo.slice(KEM_CT + 41, KEM_CT + 57);
+const valueAt = (memo, key) => { const st = stream(key); return fromBe(memo.slice(KEM_CT + 33, KEM_CT + 41).map((b, i) => b ^ st[i])); };
+// the tag a key makes for a memo and the note's shared secret after its first byte, as scan-fast.js gives them
+const readInScript = ({ scan, kem }, memo) => {
+  const ct = memo.slice(0, KEM_CT), epk = memo.slice(KEM_CT, KEM_CT + 33), { s, key } = derive(sharedInScript(scan, epk), ml_kem768.decapsulate(ct, kem), ct, epk);
+  return concatBytes(tagOf(key, epk, ct, memo.slice(KEM_CT + 33, KEM_CT + 41)), s.slice(1));
+};
+/// What scan-fast.js checks its answers against: the same steps in script.
+export const memoChecks = { checkShared: sharedInScript, checkChain: readInScript, checkKem: (kem, ct) => ml_kem768.decapsulate(ct, kem) };
 
-/// openMemo over many memos, with their key exchanges worked out together (`fast`, scan-fast.js): one entry per memo, as openMemo gives it, or undefined
-/// for one that could not be opened here. What `fast` does not answer is done in script.
+/// openMemo over many memos, read together where there is a module for it (`fast`, scan-fast.js): whole, or only their key exchanges in one that cannot. One entry per memo, as
+/// openMemo gives it, or undefined for one that could not be opened here. What `fast` does not answer is done in script.
 export function openMemos(memos, secret, fast = null) {
   const whole = memos.map((m) => m instanceof Uint8Array && m.length === MEMO_LEN), at = memos.flatMap((_, i) => (whole[i] ? [i] : []));
-  let points = null, kss = null;
-  if (fast && at.length) try { points = fast.shared(secret.scan, at.map((i) => memos[i].subarray(KEM_CT, KEM_CT + 33))); kss = fast.decapsulate(secret.kem, at.map((i) => memos[i].subarray(0, KEM_CT))); } catch { points = kss = null; }
-  const known = new Map(at.map((i, k) => [i, { ecdh: points?.[k], kss: kss?.[k] }]));
-  return memos.map((m, i) => { try { return openMemo(m, secret, known.get(i)); } catch { return undefined; } });
+  const read = new Map(), known = new Map();
+  if (fast && at.length) try {
+    const all = fast.chain && fast.chain(secret, at.map((i) => memos[i]));
+    if (all) at.forEach((i, k) => read.set(i, all[k]));
+    else {
+      const points = fast.shared(secret.scan, at.map((i) => memos[i].subarray(KEM_CT, KEM_CT + 33))), kss = fast.decapsulate(secret.kem, at.map((i) => memos[i].subarray(0, KEM_CT)));
+      at.forEach((i, k) => known.set(i, { ecdh: points?.[k], kss: kss?.[k] }));
+    }
+  } catch { known.clear(); }
+  return memos.map((m, i) => {
+    try {
+      const r = read.get(i);
+      if (!r) return openMemo(m, secret, known.get(i));
+      if (!sameBytes(tagAt(m), r.subarray(0, 16))) return null;
+      const s = concatBytes(Uint8Array.of(0x02), r.subarray(16));
+      return { value: valueAt(m, h('tacit-chain-memo-key-v1', s)), s };
+    } catch { return undefined; }
+  });
 }
 
 /// Opens a memo with a recipient's `secret` (from `memoKeys`): → { value (bigint), s } when it is for them, else null. A memo for someone
@@ -95,13 +116,11 @@ export function openMemo(memo, secret, known = null) {
   const ct = memo.slice(0, KEM_CT);
   const epk = memo.slice(KEM_CT, KEM_CT + 33);
   const vct = memo.slice(KEM_CT + 33, KEM_CT + 41);
-  const tag = memo.slice(KEM_CT + 41, KEM_CT + 57);
   let ecdh = known?.ecdh;
   if (!ecdh) try { ecdh = sharedInScript(secret.scan, epk); } catch { return null; }
   const kss = known?.kss || ml_kem768.decapsulate(ct, secret.kem);
   const { s, key } = derive(ecdh, kss, ct, epk);
-  if (!sameBytes(tag, tagOf(key, epk, ct, vct))) return null;
-  const st = stream(key);
-  return { value: fromBe(vct.map((b, i) => b ^ st[i])), s };
+  if (!sameBytes(tagAt(memo), tagOf(key, epk, ct, vct))) return null;
+  return { value: valueAt(memo, key), s };
 }
 

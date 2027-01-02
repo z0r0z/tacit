@@ -9,13 +9,13 @@
 import { workerCount } from './worker-count.js';
 import { startWorker, askWorker } from './worker-start.js';
 
-export const CHUNK = 50;
+export const CHUNK = 64;      // what the module reads in one go (scan-fast.js)
 export const MIN_MEMOS = 16;
 export const CHUNK_MS = 60e3;
 export const IDLE_MS = 8e3;
 
 export function makeChainMemoWorkers({
-  url = new URL('./btc-pool/workers/scan-worker.js?cb=d29e3236', import.meta.url),   // confidential-chain-memo-worker.js among the other scanners, with all it imports (build/build.mjs)
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=ae9a07ba', import.meta.url),   // confidential-chain-memo-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(4),
   make = (u) => startWorker(u, 'confidential-chain-memo'),
   available = () => typeof Worker === 'function',

@@ -40,7 +40,7 @@ export function makeMemoProbe({ secp, sha256, keccak256 }) {
 
   // owner = keccak(nk ‖ "tacit-native-owner-v1") — mirror of confidential-pool.nkToOwner() and the guest.
   const NATIVE_OWNER_DOM = new TextEncoder().encode('tacit-native-owner-v1');
-  const owns = (nk, owner) => { const o = keccak256(concat([nk, NATIVE_OWNER_DOM])); return owner.every((x, i) => x === o[i]); };
+  const ownerOf = (nk) => keccak256(concat([nk, NATIVE_OWNER_DOM]));
 
   // A receive memo carries, where a note's nk goes, a tag and the receive index the receiver derives that nk from.
   const RECEIVE_TAG = sha256(new TextEncoder().encode('tacit-receive-memo-v1')).subarray(0, 24);
@@ -65,15 +65,21 @@ export function makeMemoProbe({ secp, sha256, keccak256 }) {
     const ss = sha256(point || compress(pt(parts.pub).multiply(BigInt(myPriv))));
     const plain = xor(parts.sealed, ss);
     if (plain.length !== MEMO_LEN) return null;
-    const nk = plain.subarray(40, 72), ownerBytes = plain.subarray(104, 136), owned = ownerBytes.some((x) => x !== 0);
-    const receiveIndex = owned ? receiveIndexOf(nk) : null;
-    if (owned && receiveIndex == null && !owns(nk, ownerBytes)) return null;
+    const c = claimOf(plain);
+    if (!c) return null;
     const value = bToBig(plain.subarray(0, 8));
     const blinding = beHex(bToBig(plain.subarray(8, 40)));
-    const secret = '0x' + bytesToHex(nk);
+    const secret = '0x' + bytesToHex(plain.subarray(40, 72));
     const asset = '0x' + bytesToHex(plain.subarray(72, 104));
-    const owner = '0x' + bytesToHex(ownerBytes);
-    return { value, blinding, secret, asset, owner, receiveIndex };
+    const owner = '0x' + bytesToHex(plain.subarray(104, 136));
+    return { value, blinding, secret, asset, owner, receiveIndex: c.receiveIndex };
+  }
+  // null for an opening whose owner is not the one its secret makes, which is what another's memo reads as. `made`: the owner its secret makes, where it has been worked out already.
+  function claimOf(plain, made = null) {
+    const nk = plain.subarray(40, 72), ownerBytes = plain.subarray(104, 136), owned = ownerBytes.some((x) => x !== 0);
+    const receiveIndex = owned ? receiveIndexOf(nk) : null;
+    if (owned && receiveIndex == null) { const o = made || ownerOf(nk); if (!ownerBytes.every((x, i) => x === o[i])) return null; }
+    return { receiveIndex };
   }
 
   // Could this memo be mine? Never false for a memo openMemo would open; true is only "worth opening in full".
@@ -81,14 +87,23 @@ export function makeMemoProbe({ secp, sha256, keccak256 }) {
     try { return !!unseal(myPriv, memo); } catch { return false; }
   }
 
-  // maybeMine over many memos, with the shared points worked out together (`fast`, scan-fast.js); a memo it gives no point for is read as maybeMine reads it.
+  // maybeMine over many memos, read together where there is a module for it (`fast`, scan-fast.js): whole, or only their shared points in one that cannot. A memo it gives no answer
+  // for is read as maybeMine reads it.
   function maybeMany(myPriv, memos, fast = null) {
     const parts = memos.map((m) => { try { return partsOf(m); } catch { return null; } });
-    let points = null;
-    if (fast) try { points = fast.shared(BigInt(myPriv), parts.map((p) => p && p.key)); } catch { points = null; }
-    return parts.map((p, i) => { try { return !!unsealParts(myPriv, p, points && points[i]); } catch { return false; } });
+    const at = parts.flatMap((p, i) => (p && p.key.length === 33 && p.sealed.length === MEMO_LEN ? [i] : []));
+    const read = new Map(), points = new Map();
+    if (fast && at.length) try {
+      const whole = fast.pool && fast.pool(BigInt(myPriv), at.map((i) => concat([parts[i].key, parts[i].sealed])));
+      if (whole) at.forEach((i, k) => read.set(i, whole[k]));
+      else { const got = fast.shared(BigInt(myPriv), at.map((i) => parts[i].key)); if (got) at.forEach((i, k) => points.set(i, got[k])); }
+    } catch { /* in script, then */ }
+    return parts.map((p, i) => { try { const r = read.get(i); return r ? !!claimOf(r.subarray(0, MEMO_LEN), r.subarray(MEMO_LEN)) : !!unsealParts(myPriv, p, points.get(i)); } catch { return false; } });
   }
+  // What scan-fast.js checks its answers against: the same steps in script.
   const sharedInScript = (scan, point) => compress(pt(bytesToHex(point)).multiply(scan));
+  const readInScript = (scan, memo) => { const plain = xor(memo.subarray(33), sha256(sharedInScript(scan, memo.subarray(0, 33)))); return concat([plain, ownerOf(plain.subarray(40, 72))]); };
+  const checks = { checkShared: sharedInScript, checkPool: readInScript };
 
-  return { unseal, maybeMine, maybeMany, sharedInScript, decodeMemo, RECEIVE_TAG, receiveIndexOf };
+  return { unseal, maybeMine, maybeMany, checks, sharedInScript, decodeMemo, RECEIVE_TAG, receiveIndexOf };
 }
