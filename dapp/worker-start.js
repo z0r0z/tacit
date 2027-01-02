@@ -16,3 +16,21 @@ export function startWorker(url, env = globalThis) {
   if (!blob) made.set(key, (blob = env.URL.createObjectURL(new env.Blob([`import ${JSON.stringify(key)};`], { type: 'text/javascript' }))));
   try { return new env.Worker(blob, { type: 'module' }); } catch (e) { made.delete(key); try { env.URL.revokeObjectURL(blob); } catch { } throw e; }
 }
+
+// Asks a worker one thing: `msg` (with its `id`) → what it answers, or null when it failed or said nothing for `ms`; it is then `bad`, and owes nothing more. Several may be waiting at
+// once: a worker that has its next piece while it is still at the one before never waits between them for the page's own thread, which has other work (half of a first scan went to that).
+const owing = new WeakMap();
+export function askWorker(w, msg, ms) {
+  return new Promise((done) => {
+    let owed = owing.get(w);
+    if (!owed) {
+      owing.set(w, (owed = new Map()));
+      w.onmessage = (e) => { if (e.data) owed.get(e.data.id)?.(e.data); };
+      w.onerror = () => { w.bad = true; for (const end of [...owed.values()]) end(null); };
+    }
+    const end = (answer) => { clearTimeout(timer); owed.delete(msg.id); done(answer); };
+    const timer = setTimeout(() => { w.bad = true; end(null); }, ms);
+    owed.set(msg.id, end);
+    try { w.postMessage(msg); } catch { w.bad = true; end(null); }
+  });
+}

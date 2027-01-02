@@ -14,6 +14,9 @@ Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, co
 if (!globalThis.crypto) globalThis.crypto = dom.window.crypto;
 globalThis.fetch = async () => { throw new Error('offline'); };
 globalThis.__TACIT_NO_INIT__ = true;
+// the walk in script, whose keccaks are counted here; with the scan module, which makes them itself: tests/wrap-walk-exact.test.mjs (Node's own modules are given to it compiled)
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = (of, ...more) => (of instanceof WebAssembly.Module ? instantiate.call(WebAssembly, of, ...more) : Promise.reject(new Error('no scan module here')));
 localStorage.setItem('tacit-network-v1', 'mainnet');
 
 const { secp, sha256, keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');

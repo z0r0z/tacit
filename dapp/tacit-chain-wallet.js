@@ -162,7 +162,10 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     for (let i = 0; i < str.length; i += 64) { const h = '0x' + str.slice(i, i + 64); nfList.push(h); nfSet.add(h); }
     return true;
   };
-  async function syncNullifiers(leader) {
+  // One read of the list at a time: each goes on from where the list kept here ends.
+  let nfRun = Promise.resolve();
+  const syncNullifiers = (leader) => (nfRun = nfRun.catch(() => {}).then(() => readNullifiers(leader)));
+  async function readNullifiers(leader) {
     if (typeof leader.nullifiers !== 'function' || !nfRoute) return null;
     for (let guard = 0; guard < 1000; guard++) {
       const r = await leader.nullifiers(nfList.length, 1000);
@@ -364,20 +367,31 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
     let next = from, rounds = 0;
-    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip): the largest page a leader gives, six ahead
+    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip): the largest page a leader gives, six ahead. Each is given to the workers as
+    // it lands, so they have the next one before this thread is done with the one before.
     const ahead = new Map();
-    const pageAt = (at) => { let p = ahead.get(at); if (!p) { p = leader.notes(at, SCAN_PAGE); p.catch?.(() => {}); ahead.set(at, p); } return p; };
-    for (;;) {
-      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
-      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
-      const page = await pageAt(next);
-      ahead.delete(next);
-      const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
-      if (got >= 200 && page.next === next + got) for (let at = page.next; at < page.total && at < page.next + got * SCAN_AHEAD; at += got) pageAt(at);
-      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+    const openPage = async (page) => {
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
       if (openMany && memos.length) { try { said = await openMany(memos, k.memo.secret); } catch { said = null; } }
+      return { memos, said };
+    };
+    const pageAt = (at) => {
+      let p = ahead.get(at);
+      if (!p) { const read = Promise.resolve(leader.notes(at, SCAN_PAGE)); ahead.set(at, (p = { read, opened: read.then(openPage) })); p.opened.catch(() => {}); }
+      return p;
+    };
+    // (the spent list is read beside the notes, which takes as long as its many pages do; what was added to it meanwhile is read at the end, below)
+    if (record) syncNullifiers(leader).catch(() => {});
+    for (;;) {
+      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
+      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
+      const at = pageAt(next), page = await at.read;
+      ahead.delete(next);
+      const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
+      if (got >= 200 && page.next === next + got) for (let i = page.next; i < page.total && i < page.next + got * SCAN_AHEAD; i += got) pageAt(i);
+      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+      const { memos, said } = await at.opened;
       page.leaves.forEach((leaf, i) => {
         const opened = said && said[i] !== undefined ? said[i] : openMemo(memos[i], k.memo.secret);
         if (!opened) return;

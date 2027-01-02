@@ -13,12 +13,10 @@
 // to exactly the on-chain leaf.
 
 import { bppH, G } from './bulletproofs-plus.js';
-import { makeMemoProbe } from './confidential-memo-probe.js';
+import { makeMemoProbe, bytesToHex, hexToBytes } from './confidential-memo-probe.js';
 
 export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   const H = bppH();
-  const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  const hexToBytes = (h) => Uint8Array.from((String(h).replace(/^0x/, '').match(/../g) || []).map((x) => parseInt(x, 16)));
   const beBytes = (n, len) => hexToBytes(BigInt(n).toString(16).padStart(len * 2, '0'));
   const beHex = (n) => '0x' + n.toString(16).padStart(64, '0');
   const concat = (a) => { const t = a.reduce((s, x) => s + x.length, 0); const o = new Uint8Array(t); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
@@ -133,8 +131,15 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
 
   // `scan` in slices: a pool's memos are thousands of point multiplications, so the thread is handed back every `sliceMs`. Whether a
   // memo is a key's own is fixed by the key and the memo, so one found not to be is not tried again by a later scan of the same key;
-  // a memo that opened is opened again. What is kept is a hash of each memo and a yes or no, no key and no opening.
-  const _tried = new Map();                                    // key id -> Map(memo and leaf hash -> was it mine)
+  // a memo that opened is opened again. What is kept is each leaf with the memo it was tried with and a yes or no, no key and no opening: the same text is the same memo.
+  const _tried = new Map();                                    // key id -> Map(leaf -> [{ text, alts, mine }], one for each memo it was seen with)
+  const recordOf = (tried, leaf, text, alts) => {
+    let held = tried.get(leaf);
+    if (!held) tried.set(leaf, (held = []));
+    let r = held.find((x) => x.text === text && x.alts === alts);
+    if (!r) held.push((r = { text, alts, mine: null }));
+    return r;
+  };
   const TRIED_CAP = 200000;
   const utf8 = new TextEncoder();
   // A message to oneself yields like a timer but is not slowed to a second a turn in a background tab.
@@ -152,7 +157,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   // only in how long it takes.
   // `onProgress({ upTo, mine })` after each batch of `batch` memos: every event below leaf index `upTo` has been opened or ruled out, and `mine` are the notes found
   // so far (all below it). A caller keeps it as a checkpoint, so a scan that is cut short (a tab closed, a page left) starts again from there, not from nothing.
-  async function scanSliced(myPriv, events, spentNullifiers, nullifierOf, { sliceMs = 12, covered = null, filter = null, onProgress = null, batch = 1500 } = {}) {
+  async function scanSliced(myPriv, events, spentNullifiers, nullifierOf, { sliceMs = 12, covered = null, filter = null, onProgress = null, batch = 4500 } = {}) {
     const known = covered ? new Set(covered.mine) : null;
     const spent = new Set((spentNullifiers || []).map((n) => n.toLowerCase()));
     const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(myPriv).toLowerCase())));
@@ -169,9 +174,9 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
         if (known && ev && !alts && Number(ev.leafIndex) < covered.upTo && !known.has(Number(ev.leafIndex))) continue;
         const m = ev && ev.memo, text = typeof m === 'string' ? m : null;
         // what was tried is the leaf with its own memo and, when it has them, the alternatives, so a leaf tried before it had any is tried again
-        const id = (text && text.length > 2) || alts ? bytesToHex(sha256(utf8.encode(String(ev.leaf).toLowerCase() + '|' + String(text || '') + (alts ? '|' + alts.join(',') : '')))).slice(0, 32) : null;
-        if (id && tried.get(id) === false) continue;
-        plan.push({ ev, m, text, id, alts, said: -1 });
+        const rec = (text && text.length > 2) || alts ? recordOf(tried, String(ev.leaf).toLowerCase(), text || '', alts ? alts.join(',') : null) : null;
+        if (rec && rec.mine === false) continue;
+        plan.push({ ev, text, rec, alts, said: -1 });
       } catch { /* an event that cannot be processed is skipped; the rest of the scan continues */ }
     }
     // a frontier is only a frontier when the events come in leaf order, as the indexer gives them
@@ -179,20 +184,20 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
     for (let from = 0; from < plan.length; from += batch) {
       const part = plan.slice(from, from + batch);
       if (filter) {
-        const asked = part.filter((p) => p.id && !p.alts);   // the filter speaks of a leaf's own memo only; a shifted settle's leaves are opened in full
+        const asked = part.filter((p) => p.rec && !p.alts);   // the filter speaks of a leaf's own memo only; a shifted settle's leaves are opened in full
         if (asked.length) {
           let said = null;
           try { said = await filter(myPriv, asked.map((p) => p.text)); } catch { said = null; }
           if (said && said.length === asked.length) asked.forEach((p, i) => { p.said = said[i]; });
         }
       }
-      for (const { ev, m, id, said } of part) {
+      for (const { ev, rec, said } of part) {
         if (Date.now() - t0 > sliceMs) { await handBack(); t0 = Date.now(); }
         try {
-          if (id && tried.get(id) === false) continue;
-          if (id && said === 0) { tried.set(id, false); continue; }
+          if (rec && rec.mine === false) continue;
+          if (rec && said === 0) { rec.mine = false; continue; }
           const note = openOwnOrAlt(myPriv, ev);
-          if (id) tried.set(id, !!note);
+          if (rec) rec.mine = !!note;
           if (!note) continue;
           const nullifier = nullifierOf(note, ev.leaf);
           if (spent.has(nullifier.toLowerCase())) continue;

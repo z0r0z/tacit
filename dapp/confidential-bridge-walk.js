@@ -45,39 +45,62 @@ export async function valuePoints({ H, values = [], roundValues = true, maxExp =
   return [...points];
 }
 
+// The points of a value grid as `fast.walk` takes them: x and y, 32 bytes each, one after the other.
+export function gridBytes(pts) {
+  const out = new Uint8Array(pts.length * 64);
+  toAffineBatch(pts.map(([, P]) => P)).forEach((a, k) => { be32(a.x, out, k * 64); be32(a.y, out, k * 64 + 32); });
+  return out;
+}
+
 // `owners`: [{ asset: { assetId }, idBytes, notes: [{ i, secret, owner, ownerBytes }] }], the destination notes this key derives for each asset.
 // `nulls`: [{ n, want }] a burn nullifier and the Set (or array) of leaves of its transaction that have no memo.
+// `fast` and `grid` (scan-fast.js, and gridBytes of the same `pts`): who looks through the candidates, when there is one. It only says which of them match: each is made
+// and hashed here before it counts, and among the leaves of every search is one made here, for a candidate that changes with the nullifier. A search that does not find it
+// is not believed, and is done here.
 // → { found, tried }, the notes whose leaf is one of the wanted ones, and how many candidates were hashed.
-export async function walkNullifiers({ G, keccak256, deriveBlinding, p, owners, pts, nulls, breathe = noBreath }) {
+export async function walkNullifiers({ G, keccak256, deriveBlinding, p, owners, pts, nulls, breathe = noBreath, fast = null, grid = null }) {
   const found = [];
   let tried = 0;
   const buf = new Uint8Array(128);
   const same = (d, w) => { for (let j = 0; j < 32; j++) if (d[j] !== w[j]) return false; return true; };
+  const dests = owners.flatMap(({ asset, idBytes, notes }) => notes.map((dn) => ({ asset, idBytes, dn })));
+  const pairs = new Uint8Array(dests.length * 64);
+  dests.forEach((d, i) => { pairs.set(d.idBytes, i * 64); pairs.set(d.dn.ownerBytes, i * 64 + 32); });
   for (const { n, want } of nulls) {
     await breathe();
     const b = deriveBlinding(p, n);
     const Gb = G.multiply(b);
     const wanted = [...want].map((w) => hexToBytes(w));
-    const sums = [];
-    for (const [, Pv] of pts) { sums.push(Pv.add(Gb)); if (sums.length % 32 === 0) await breathe(); }
-    const cands = toAffineBatch(sums).map((a, k) => {
+    const made = (k, a) => {
       const xy = new Uint8Array(64);
       be32(a.x, xy, 0); be32(a.y, xy, 32);
       return { v: pts[k][0], x: a.x, y: a.y, xy };
-    });
-    for (const { asset, idBytes, notes } of owners) {
-      buf.set(idBytes, 0);
-      for (const dn of notes) {
-        await breathe();
-        buf.set(dn.ownerBytes, 96);
-        for (const c of cands) {
-          tried++;
-          buf.set(c.xy, 32);
-          const d = keccak256(buf);
-          if (!wanted.some((w) => same(d, w))) continue;
-          found.push({ value: c.v, blinding: w32(b), secret: dn.secret, asset: asset.assetId, owner: dn.owner, cx: w32(c.x), cy: w32(c.y), leaf: '0x' + bytesToHex(d), burnNullifier: n, destIndex: dn.i });
-        }
+    };
+    const hash = (d, c) => { buf.set(d.idBytes, 0); buf.set(c.xy, 32); buf.set(d.dn.ownerBytes, 96); return keccak256(buf); };
+    const look = (d, c) => {
+      const h = hash(d, c);
+      if (!wanted.some((w) => same(h, w))) return;
+      found.push({ value: c.v, blinding: w32(b), secret: d.dn.secret, asset: d.asset.assetId, owner: d.dn.owner, cx: w32(c.x), cy: w32(c.y), leaf: '0x' + bytesToHex(h), burnNullifier: n, destIndex: d.dn.i });
+    };
+    if (fast && grid && dests.length && pts.length) {
+      const one = (k) => made(k, pts[k][1].add(Gb).toAffine());
+      const k0 = Number(BigInt(n) % BigInt(pts.length)), d0 = Number((BigInt(n) >> 64n) % BigInt(dests.length));
+      const leaves = new Uint8Array((wanted.length + 1) * 32);
+      wanted.forEach((w, i) => leaves.set(w.subarray(0, 32), i * 32));
+      leaves.set(hash(dests[d0], one(k0)), wanted.length * 32);
+      const hits = fast.walk({ grid, pairs, blinding: b, leaves, check: (hs) => hs.some(([d, k]) => d === d0 && k === k0) && hs.every(([d, k]) => d < dests.length && k < pts.length) });
+      if (hits) {
+        for (const [d, k] of hits) look(dests[d], one(k));
+        tried += dests.length * pts.length;
+        continue;
       }
+    }
+    const sums = [];
+    for (const [, Pv] of pts) { sums.push(Pv.add(Gb)); if (sums.length % 32 === 0) await breathe(); }
+    const cands = toAffineBatch(sums).map((a, k) => made(k, a));
+    for (const d of dests) {
+      await breathe();
+      for (const c of cands) { tried++; look(d, c); }
     }
   }
   return { found, tried };
