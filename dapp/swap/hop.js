@@ -45,7 +45,7 @@ export function makeHops(env) {
   function load() {
     if (env.load) return env.load();
     return (lib ||= Promise.all([
-      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=56a2ec58'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b166e449'),
+      import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=56a2ec58'), import('/starfish/wallet/starfish-v2-wallet.js?cb=03de9bc9'),
       import('/starfish/wallet/starfish-v2.js?cb=edd504be'), import('/starfish/wallet/swap.js?cb=30a0ad0c'), import('/starfish/wallet/code-note.js?cb=411af89f'),
       // (what those import in their turn, asked for with them: found one level after another, each level is one more wait for the server)
       import('/starfish/wallet/tacit_wallet_v2.js'), import('/starfish/wallet/activity.js?cb=7c413636'), import('/starfish/wallet/scan-cache.js?cb=bace8f03'), import('/starfish/wallet/exodus-local.js?cb=ed8913cd'), import('/starfish/wallet/move.js?cb=c88994bc'), import('/starfish/wallet/box-complete.js?cb=58f2353e'), import('/starfish/wallet/move-guard.js?cb=933eedef'), import('/starfish/wallet/points-link.js?cb=65fe3a01'),
