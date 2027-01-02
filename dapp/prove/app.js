@@ -973,7 +973,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=b7b0a4be').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=edc89de1').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -1009,7 +1009,7 @@ async function loadForwarders() {
 
 const TABS = ['prove', 'relay', 'bitcoin'];
 const CARDS = new Map([...document.querySelectorAll('[data-card]')].map((el) => [el.dataset.card, el]));
-const cardOf = () => (CARDS.has(location.hash.slice(1)) ? location.hash.slice(1) : null);
+const cardOf = () => { const n = location.hash.slice(1).split('&')[0]; return CARDS.has(n) ? n : null; };   // (#txbtc&maker=0x… is that card with a setting of its own)
 function showTab(name, { write = true } = {}) {
   const t = TABS.includes(name) ? name : 'prove';
   for (const n of TABS) {
@@ -1018,6 +1018,7 @@ function showTab(name, { write = true } = {}) {
     $(`#tb-${n}`).tabIndex = n === t ? 0 : -1;
   }
   if (t !== 'prove') loadOps().then((m) => m.startOps()).catch(() => {});
+  if (t === 'bitcoin') import('/prove/txbtc.js').then((m) => m.startTxbtc(() => loadOps().then((o) => o.wallet))).catch(() => {});
   if (t === 'relay') { loadForwarders().catch(() => {}); loadOps().then((m) => m.startPay()).catch(() => {}); }
   if (write) {
     const h = new URLSearchParams(cardOf() ? '' : location.hash.slice(1));

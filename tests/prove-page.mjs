@@ -142,6 +142,7 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: false, pocket: { totalWei: '7500000000000000000000', creditedWei: '100000000000000000000', remainingWei: '0' } }));
   // the ceremony coordinators' heads: open, a few contributions in
   await page.route(/^https:\/\/tacit-p[12]-(ceremony|wrap|pool)\.onrender\.com\//, (route) => json(route, { index: 12, queue: 1, closed: false, sha256: 'a'.repeat(64) }));
+  await page.route('https://tacit-txbtc-rounds.onrender.com/**', (route) => json(route, { rounds: [], ready: [] }));
   await page.route('https://tacit-points-s2.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
   // (registered after the catch-all above: Playwright takes the last route that matches)
   // `days`: a paid day's public record (GET /mine/day/<n>) by its number; a day it has none for is not found (a day is a record only once it is paid)

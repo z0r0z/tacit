@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "chainId": 1,
+  "gate": "0x7FD879902e2948A64a63D27d80f1102765ccE1c0",
+  "draw": "0x4FBAB10A5101c055b67FaB90d8098E875450869a",
+  "seats": "0x000000000001c30175A9c8d3f72CD1b756FcD312",
+  "token": "0xA1313eb9f3A445606D9583bcAc3ebeB56a858279",
+  "coordinator": "https://tacit-txbtc-rounds.onrender.com",
+  "next": null,
+  "tools": {
+    "repo": "https://github.com/src-company/tacit-v2",
+    "commit": "3ed01b8d174e0818f379c9aafa4cdf187eaf9088",
+    "checkProgram": { "sha256": "76d8f39d9cace8e20834b3b57716ada58676a6af7a49817c7f72a4e42f7205ce", "bytes": 444632, "vkey": "0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852" },
+    "circuits": [
+      { "name": "groth16_circuit.bin", "bytes": 1545308789, "sha256": "0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78", "cid": "QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" },
+      { "name": "groth16_pk.bin", "bytes": 8781425781, "sha256": "e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1", "cid": "QmcdSfuMqWoDV1WzDmfSx8PZrqf8G9d4KWR3DcjMqYgSKe" }
+    ]
+  },
+  "share": { "bytes": 31440932032, "partBytes": 1000000000, "gateway": "https://ipfs.filebase.io/ipfs" },
+  "minutes": { "make": 107, "prove": 56, "check": 48 }
+}

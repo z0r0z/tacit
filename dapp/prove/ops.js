@@ -166,6 +166,7 @@ function paintWallet() {
   if (S.address) label.textContent = short(S.address);
   else label.innerHTML = '<span class="wide">Connect wallet</span><span class="narrow">Connect</span>';
   $('#wallet').title = S.address ? `Connected: ${S.address}` : 'Connect an Ethereum wallet to pay the network fee';
+  dispatchEvent(new CustomEvent('tacit:prove-account', { detail: S.address }));   // connected, changed or gone: txbtc.js
   if (S.address) dispatchEvent(new CustomEvent('tacit:prove-wallet', { detail: S.address }));    // app.js fills an empty "Pays to" with it
 }
 
@@ -669,6 +670,8 @@ evm.onElsewhere(restoreWallet);                                  // a wallet con
 const inView = () => !document.hidden && [...document.querySelectorAll('.tab.ops')].some((t) => !t.hidden);
 const readAll = () => { refresh().catch(() => {}); refreshProof().catch(() => {}); refreshBoard().catch(() => {}); };
 let started = false;
+// The wallet as another section of the page uses it (prove/txbtc.js): the same connection, the same one-send-at-a-time rule.
+export const wallet = { S, connect, send, waitReceipt, landed, txLink, busy };
 // The Pay relays card (prove/pay-relays.js): the registry's relays, and an owner's controls for the wallet connected here. Started when the Relay tab opens.
 let payStarted = false;
 export function startPay() {
@@ -683,7 +686,7 @@ export function startOps() {
   if (started) return;
   started = true;
   refreshProof().catch(() => {});
-  refresh().catch(readFailed);
+  refresh().catch(() => readFailed());                               // nobody pressed anything: the card says it, no alert
   refreshBoard().catch(() => {});
   setInterval(() => { if (inView()) readAll(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (inView() && Date.now() - lastRead > 60000) readAll(); });
