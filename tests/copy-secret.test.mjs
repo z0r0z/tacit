@@ -22,7 +22,7 @@ globalThis.setTimeout = (f, ms, ...a) => { if (ms !== 60e3) return realSet(f, ms
 globalThis.clearTimeout = (t) => { if (t?.f) timers = timers.filter((x) => x !== t); else realClear(t); };
 const minute = async () => { const all = timers; timers = []; for (const t of all) await t.f(); await new Promise((r) => setImmediate(r)); };
 
-const { copySecret, COPIED } = await import('/sign-in.js?cb=t');
+const { copySecret, clearCopied, COPIED } = await import('/sign-in.js?cb=t');
 const KEY = 'ab'.repeat(32);
 let n = 0;
 const check = async (name, run) => { board = ''; focus = let_ = true; read = null; timers = []; await run(); n++; console.log(`ok ${n} ${name}`); };
@@ -51,6 +51,12 @@ await check('a browser without that permission to ask for clears it all the same
 });
 await check('copied twice: one minute from the second', async () => {
   await copySecret(KEY); await copySecret(KEY); assert.equal(timers.length, 1); await minute(); assert.equal(board, ''); quiet();
+});
+await check('taken off at once on a press: what is copied after that is left alone', async () => {
+  await copySecret(KEY); await clearCopied(); assert.equal(board, ''); assert.equal(timers.length, 0); quiet();
+  board = 'a note'; await minute(); await win.tell('focus'); assert.equal(board, 'a note');
+  await copySecret(KEY); let_ = false; await assert.rejects(clearCopied()); let_ = true; assert.equal(timers.length, 1); await minute(); assert.equal(board, ''); quiet();
+  await clearCopied(); assert.equal(board, '');
 });
 await check('a copy the browser refused is said, and nothing waits', async () => {
   let_ = false; await assert.rejects(copySecret(KEY)); assert.equal(timers.length, 0); quiet();

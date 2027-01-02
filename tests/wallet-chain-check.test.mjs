@@ -1,5 +1,5 @@
 // What a page sends from the Ethereum wallet goes out on the chain the page means: the wallet is asked where it is, switched if it is elsewhere, and asked again, since a wallet
-// can answer the switch without making it. The Starfish card's and the Starfish wallet page's own functions are cut out of their files and run here; the wallet the app pages
+// can answer the switch without making it. The Starfish card's, the Starfish wallet page's and the Tornado notes page's own functions are cut out of their files and run here; the wallet the app pages
 // share (dapp/trade/wallet.js) also names the chain in the transaction.
 //   node --test tests/wallet-chain-check.test.mjs
 import './register-site-loader.mjs';
@@ -28,8 +28,10 @@ const cut = (file, from) => { const s = readFileSync(new URL(`../dapp/${file}`, 
 const card = cut('starfish/card.js', 'async function onEthereum(p) {'), page = cut('starfish/wallet/page.js', 'async function onEthereum() {');
 const onCard = (w, address = me) => new Function('S', `${card}\nreturn onEthereum;`)({ address })(w);
 const onPage = (w, address = me) => new Function('S', 'provider', `${page}\nreturn onEthereum;`)({ address }, () => w)();
+const move = (() => { const t = readFileSync(new URL('../dapp/tornado/page.js', import.meta.url), 'utf8'), from = '    const onEthereum = async () => {', i = t.indexOf(from), j = t.indexOf('\n    };\n', i); assert.ok(i >= 0 && j > i, `tornado/page.js has ${from}`); return t.slice(i, j + 7); })();
+const onMove = (w, address = me) => new Function('S', 'evm', `${move}\nreturn onEthereum;`)({ address, provider: w }, { provider: () => null })();
 
-for (const [name, on] of [['the Starfish card', onCard], ['the Starfish wallet page', onPage]]) {
+for (const [name, on] of [['the Starfish card', onCard], ['the Starfish wallet page', onPage], ['the Tornado notes page', onMove]]) {
   test(`${name}: on Ethereum the wallet is asked nothing more; on another chain it is switched and asked again`, async () => {
     const here = wallet(1); assert.equal(await on(here), here); assert.deepEqual(here.asked, ['eth_chainId']);
     const moved = wallet(8453); assert.equal(await on(moved), moved); assert.deepEqual(moved.asked, ['eth_chainId', 'wallet_switchEthereumChain', 'eth_chainId']); assert.equal(moved.chainId, 1);
