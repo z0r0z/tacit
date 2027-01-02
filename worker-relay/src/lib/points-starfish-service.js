@@ -7,7 +7,8 @@ import Database from 'better-sqlite3';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress, recoverTypedDataAddress } from 'viem';
 import { readJson } from './http-json.js';
-import { makeTokenBucket, clientKey } from './token-bucket.js';
+import { makeTokenBucket } from './token-bucket.js';
+import { senderKey } from './relay-caller.js';
 import { DAY, UNIT, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, decodeCaps, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
@@ -518,7 +519,7 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
   const posts = makeTokenBucket({ perMin, burst: perMin });
   function handle(url, res, req) {
     if (req?.method === 'POST' && (url.pathname === '/starfish/box-bind' || url.pathname === '/starfish/box-claim')) {
-      if (!posts(clientKey(req))) { res.statusCode = 429; res.setHeader('Retry-After', '10'); res.end(JSON.stringify({ error: 'too many requests, try again shortly' })); return true; }
+      if (!posts(senderKey(req, env))) { res.statusCode = 429; res.setHeader('Retry-After', '10'); res.end(JSON.stringify({ error: 'too many requests, try again shortly' })); return true; }
       (async () => {
         try {
           const body = await readJson(req);

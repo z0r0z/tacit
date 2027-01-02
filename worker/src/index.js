@@ -770,7 +770,10 @@ async function handlePointsSend(req, env, url, cors) {
   const body = await _readCapped(req, POINTS_SEND_MAX);
   if (body === null) return jsonResponse({ error: 'too large' }, 413, said);
   try {
-    const r = await fetch(`${POINTS_API_BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(60_000) });
+    // With the key the points service shares, it counts this send under the person who made it (worker-relay/src/lib/relay-caller.js).
+    const headers = { 'content-type': 'application/json' }, who = req.headers.get('CF-Connecting-IP');
+    if (env.POINTS_RELAY_KEY && who) Object.assign(headers, { 'x-tacit-relay-key': env.POINTS_RELAY_KEY, 'x-tacit-relay-client': who });
+    const r = await fetch(`${POINTS_API_BASE}${path}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(60_000) });
     const retry = r.headers.get('retry-after');
     return new Response(await r.text(), { status: r.status, headers: { ...said, 'Content-Type': 'application/json', ...(retry ? { 'Retry-After': retry } : {}) } });
   } catch {

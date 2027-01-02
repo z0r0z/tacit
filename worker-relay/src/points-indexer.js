@@ -47,6 +47,7 @@ import { parseLpTides } from './lib/points-tide.js';
 import { checkJob, stepChain } from './lib/points-tasks.js';
 import { quoteTacForEth } from './lib/tac-quote.js';
 import { clientKey } from './lib/token-bucket.js';
+import { senderKey } from './lib/relay-caller.js';
 import { mayPublishRoot } from './lib/points-publish-gate.js';
 import { makeCirculating, uncirculatedWallets, parseExcluded, plainValue } from './lib/tac-circulating.js';
 import { makeClient as holdingClient } from './lib/evm-pool-snapshot-chain.js';
@@ -1988,7 +1989,7 @@ function startHttp(store, evmState) {
       if (url.pathname === '/tethbtc/register') {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST a registration' })); return; }
         if (!btchold) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not enabled' })); return; }
-        const r = await btchold.register(await readJson(req), { client: clientKey(req) });
+        const r = await btchold.register(await readJson(req), { client: senderKey(req) });
         res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '60'); res.end(JSON.stringify(r.body));
         return;
       }
@@ -2004,7 +2005,7 @@ function startHttp(store, evmState) {
       if (url.pathname === '/tethbtc/pool/register') {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST a registration' })); return; }
         if (!btcpool) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not enabled' })); return; }
-        const r = await btcpool.register(await readJson(req), { client: clientKey(req) });
+        const r = await btcpool.register(await readJson(req), { client: senderKey(req) });
         res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '60'); res.end(JSON.stringify(r.body));
         return;
       }
@@ -2080,7 +2081,7 @@ function startHttp(store, evmState) {
       }
       if (url.pathname === '/tasks/claim') {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST the transaction hashes' })); return; }
-        const r = tasks ? await tasks.claim(await readJson(req), { client: clientKey(req) }) : { status: 404, body: { error: 'not enabled' } };
+        const r = tasks ? await tasks.claim(await readJson(req), { client: senderKey(req) }) : { status: 404, body: { error: 'not enabled' } };
         res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '30'); res.end(JSON.stringify(r.body));
         return;
       }

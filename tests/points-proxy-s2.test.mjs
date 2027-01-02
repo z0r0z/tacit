@@ -191,6 +191,11 @@ const upstreamCalls = () => calls.filter(([u]) => u.startsWith(S1) || u.startsWi
   for (let i = 0; i < 12; i++) refused += (await send('/s1/starfish/box-claim', '{}', '198.51.100.11')).status === 429 ? 1 : 0;
   ok(refused === 4 && upstreamCalls().length === 8, `one person is let 8 at once and no more (${refused} refused)`);
   ok((await send('/s1/starfish/box-claim', '{}', '198.51.100.12')).status === 200, 'and it is theirs alone: another person is let through');
+  // the key the service shares: who sent is named to it, and only then
+  const heads = async (e) => { calls.length = 0; await worker.fetch(new Request('https://api.test/s1/tasks/claim', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.14', 'x-tacit-relay-client': '203.0.113.9' }, body: '{}' }), e, ctx); return calls.at(-1)[1].headers; };
+  const plain = await heads(env), named = await heads({ ...env, POINTS_RELAY_KEY: 'k'.repeat(48) });
+  ok(!plain['x-tacit-relay-key'] && !plain['x-tacit-relay-client'], 'with no shared key nothing about the sender is passed on');
+  ok(named['x-tacit-relay-key'] === 'k'.repeat(48) && named['x-tacit-relay-client'] === '198.51.100.14', 'with one, the service is told who sent, as the API saw them and not as they claim');
   fail = S1; const down = await send('/s1/tasks/claim', '{}', '198.51.100.13'); fail = null;
   ok(down.status === 502 && /did not answer/.test(down.text), 'a service that cannot be reached is said to be that');
 }
