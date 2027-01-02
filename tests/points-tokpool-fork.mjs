@@ -61,7 +61,7 @@ const prove = (input) => proveTransact(input, { wasm, zkey, snarkjs });
 const rpc = jsonRpc([RPC]);
 function wallet(who, token, p, dec) {
   const W = makeEvmPoolWallet({ zk, keys: evmPoolKeys(zk, crypto.getRandomValues(new Uint8Array(32))), keeper: null, store: null, feed: false, prove,
-    chain: { chainId: 1, pool: p.pool, router: p.router, token, deployBlock: Number(head) - 20, rpc, confirmations: 0, logChunk: 50000, relayer: RELAY, maxRelayFee: 10n ** BigInt(dec + 3) } });
+    chain: { chainId: 1, pool: p.pool, router: p.router, token, deployBlock: p.from || 26262000, rpc, confirmations: 0, logChunk: 50000, relayer: RELAY, maxRelayFee: 10n ** BigInt(dec + 3) } });
   W.connect({ address: who, rpc, send: async ({ to, data, value }) => rpcA('eth_sendTransaction', [{ from: who, to, data, value: hx(value || 0), gas: '0x7A1200' }]) });
   return W;
 }
@@ -107,7 +107,7 @@ if (rec) {
   ok(mine.length === 2 && !mine[0].why && mine[1].why === 'loop', `Alice's first deposit counts; her second, after a payout to her, does not (${mine.map((d) => d.why ?? 'counted').join(', ')})`);
   ok(store.creditedWithPrefix(dayId(DAY0, ALICE)) === 6n * WAD, `Alice is credited 6 TAC for $1,000 (${Number(store.creditedWithPrefix(dayId(DAY0, ALICE))) / 1e18})`);
   const bobUsd = (10_000n * tacUsd);
-  const want = (6n * 10n ** 15n * bobUsd) / WAD;
+  const want = (6n * 10n ** 15n * (bobUsd < 2_500n * WAD ? bobUsd : 2_500n * WAD)) / WAD;      // (an address counts for $2,500 a day in a pool at most)
   const got = store.creditedWithPrefix(dayId(DAY0, BOB));
   ok(got === (want < 30n * WAD ? want : 30n * WAD), `Bob is credited ${Number(got) / 1e18} TAC for 10,000 TAC (worth $${(Number(bobUsd) / 1e18).toFixed(2)}), at 0.006 TAC a dollar`);
 }
