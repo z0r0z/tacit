@@ -26,6 +26,7 @@ export function immutablePaths(root, { extraBare = [] } = {}) {
     const rel = '/' + relative(root, f), dir = dirname(rel) === '/' ? '/' : dirname(rel) + '/';
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(REF)) {
+      if (/\[(?:href|src)[*^$|~]?=$/.test(src.slice(Math.max(0, m.index - 8), m.index))) continue;      // a CSS selector that names the path loads nothing
       let p = m[2];
       if (!p.startsWith('/')) { const out = []; for (const x of (dir + p).split('/')) { if (x === '..') out.pop(); else if (x !== '.' && x !== '') out.push(x); } p = '/' + out.join('/'); }
       if (!existsSync(join(root, p))) continue;

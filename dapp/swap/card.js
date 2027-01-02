@@ -356,7 +356,7 @@ const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
 // Each of the three readers is answered from nodes of its own (`voice`), and two have to agree. A route that is down fails the lookup, which is made afresh when asked again:
 // the name is never given to a node in the open (`sensitive`).
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=c627dc22')]).then(([n, d, p]) => {
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=0dbd891d')]).then(([n, d, p]) => {
   const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
   return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
 }).catch((e) => { namesP = null; throw e; }));
@@ -1932,7 +1932,7 @@ function hopTo(on = HOP.on) {
   if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
 }
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=0e273906').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=2c6c273f').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -3552,7 +3552,9 @@ async function lookUp(p) {
   const sides = () => `${S.pay}>${S.get}:${S.inP}${S.outP}`, was = sides(), amt = S.amt, of = S.pay, same = () => ASKED?.p === p && !S.busy && sides() === was;
   S.note = { h: 'Looking up the token in this link…', cls: '', asked: p }; ASKED = { p };   // (no pair yet: nothing else opens the link meanwhile)
   const addrs = [...new Set(asks.map(lc))].filter((v) => /^0x[0-9a-f]{40}$/.test(v));
-  const [got] = await Promise.all([Promise.all(addrs.map((a) => tokenAt(a, same).catch(() => undefined))), loadList()]);
+  // (one that the long list turns out to hold needs no node's word: only an address it does not hold is waited for)
+  const read = async (a) => { const t = tokenAt(a, () => same() && !listedAt(a)).catch(() => undefined); await loadList(); return listedAt(a) ? undefined : t; };
+  const [got] = await Promise.all([Promise.all(addrs.map(read)), loadList()]);
   if (!same()) return;   // (the person chose another pair meanwhile)
   const found = addrs.flatMap((a, i) => (got[i] && !listedAt(a) ? [{ addr: a, sym: got[i].sym, name: got[i].name, dec: got[i].dec, permit: got[i].permit, icon: null, custom: true }] : []));
   if (found.length) S.custom = [...found, ...S.custom].slice(0, 20);
@@ -3652,7 +3654,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=42d44a21'), import('/btc/add-eth.js?cb=6666899e'), import('/btc/payout.js?cb=7e57c29a')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=189fa591'), import('/btc/add-eth.js?cb=6666899e'), import('/btc/payout.js?cb=7e57c29a')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;

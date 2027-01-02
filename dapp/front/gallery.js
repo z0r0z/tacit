@@ -2,10 +2,11 @@
 // rows the page lists and counts with the rest. Loaded with the view by front/main.js, which gives it what it needs (`gallery(deps)`) and draws nothing of it itself.
 //   · How many of each: asked of the chain inside the page's own read of the wallet's liquidity (loadMarkets, `ask`), so it adds no request, and a wallet with none asks for nothing more.
 //   · Which ones they are: one read of our API (GET /nft/holdings?all=1), when the numbers have changed, the last list is ten minutes old, or Refresh is pressed.
-//   · Their pictures: as they come into sight, sixteen to an envelope, each kept on this device once seen. zOrgz, names and addresses are drawn here.
-// The list names the wallet and the pictures say who holds them, so both go by the private route alone (private-route.js nftFetch), never in the open: when it does not answer, the page says so.
+//   · Their pictures: as they come into sight, each kept on this device once seen. zOrgz, names and addresses are drawn here.
+// The list names the wallet and the pictures say who holds them, so both go by the private route alone (own-nfts.js), never in the open: when it does not answer, the page says so.
 // The last list is kept on this device, as the page keeps the last amounts it saw, so the next visit opens with it.
 import { VAULTS, readVaults, priceOf, quoteRemove, E18 } from '/shop/vault-core.js?cb=56ac08d2';
+import { ownList, ownArt, road } from '/own-nfts.js?cb=cd542b67';
 
 // The collections the shop sells (shop/cards.js COLLECTIONS and WIDE, which tests/portfolio-gallery.test.mjs holds these to). `many`: how its button is named here.
 export const SETS = [
@@ -23,7 +24,7 @@ export const SETS = [
 const ONE = { zombi: 'Zombi', zorgified: 'Zorgified', zorgz: 'zOrg', milady: 'Milady', aeon: 'AEON', face: 'FACE', habit: 'Bad Habit', normies: 'Normie', vanity: 'Vanity address', wns: '.wei name', gns: '.gwei name' };
 const setOf = (kind) => (kind === 'zorgified' ? 'zombi' : kind), place = new Map(SETS.map((s, i) => [s.kind, i]));
 const TITLE = { habit: 'Bad Habits', zombi: 'Project Zombi', milady: 'Milady Maker', aeon: 'Project AEON', zorgz: 'zOrgz' };      // (the vaults' collections, by name)
-const BALANCE = '0x70a08231', KEEP = 'tacit-nfts-v1', ART = 'tacit-nft-art-v1', FIRST = 12, FRESH = 600e3, SOON = 60 * 86400;
+const BALANCE = '0x70a08231', KEEP = 'tacit-nfts-v1', FIRST = 12, FRESH = 600e3, SOON = 60 * 86400;
 
 // ── one NFT ──
 export const keyOf = (c) => `${c.kind}/${c.tokenId}`, hrefOf = (c) => `/shop/#${setOf(c.kind)}/${c.tokenId}`;
@@ -128,8 +129,8 @@ const CSS = `
 @media (max-width: 520px) { .nf-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; } }
 `;
 
-// deps: { html, fmt, usd (writes dollars), patch (puts a view in an element, keeping what did not change), store, api, many (the page's multicall), px (the prices), soon (draw the page again), and for a test route, art, chain }
-export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, route = () => import('/private-route.js').then((m) => m.nftFetch()), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+// deps: { html, fmt, usd (writes dollars), patch (puts a view in an element, keeping what did not change), store, api, many (the page's multicall), px (the prices), soon (draw the page again), and for a test route, wait }
+export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, route = road, wait }) {
   const fresh = (who, holders = []) => ({ who, holders, held: null, cards: null, floors: {}, at: 0, key: '', busy: false, err: false, short: false, open: false, kind: '', vaults: null, pools: {}, vAt: 0, vBusy: false, vErr: false });
   let G = fresh(''), el = null, seen = null, styled = false;
   const amount = (v) => fmt(v, 18, v >= E18 ? 2 : 4);
@@ -151,12 +152,7 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
     Object.assign(g, { busy: true, err: false });
     paint();
     try {
-      const go = await route();      // (made anew for each try: one that failed leaves the road alone for a minute)
-      const got = await Promise.all(from.map(async (a) => {
-        const r = await go(`${api}/nft/holdings?owner=${a.toLowerCase()}&all=1`), j = await r.json().catch(() => null);
-        if (!r.ok || !j?.ok || !Array.isArray(j.cards)) throw new Error(j?.error || `HTTP ${r.status}`);
-        return j;
-      }));
+      const got = await Promise.all(from.map((a) => ownList(a, { api, route })));
       Object.assign(g, { cards: clean(got.flatMap((j) => j.cards), g.cards), floors: Object.assign({}, ...got.map((j) => j.floors)), at: Date.now(), key, short: got.some((j) => j.stale) });
       store.set(KEEP, { who: g.who, at: g.at, key, cards: g.cards.slice(0, 2000), floors: g.floors });
     } catch { g.err = true; }
@@ -191,9 +187,7 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
   }
 
   // ── pictures ── `pics`: each one's image, null when it could not be had
-  const pics = new Map(), tries = new Map(), line = { quick: [], slow: [] }, running = {}, asking = new Set();
-  let box = null;
-  const kept = () => (box ||= (globalThis.caches ? caches.open(ART) : Promise.reject(new Error('no cache'))).catch(() => null));
+  const pics = new Map(), art = ownArt({ api, route, wait });
   const show = (k) => { for (const n of el?.querySelectorAll(`[data-art="${k}"]`) || []) fill(n); };
   function fill(n) {
     const src = pics.get(n.dataset.art);
@@ -204,47 +198,18 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
     img.alt = ''; img.decoding = 'async'; img.src = src;
     n.replaceChildren(img);
   }
-  const got = (k, src) => { pics.set(k, src); asking.delete(k); show(k); };
   async function want(k) {
     if (pics.has(k)) return show(k);
-    if (asking.has(k)) return;
-    asking.add(k);
     const c = G.cards?.find((x) => keyOf(x) === k);
-    if (!c) { asking.delete(k); return; }
+    if (!c) return;
+    let src = null;
     try {
-      if (c.kind === 'zorgz') { const { zorgzSvg } = await import('/prove/invader.js?cb=e8a5ec59'); return got(k, `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(c.tokenId), 256))}`); }
-      if (c.kind === 'vanity') { const { vanityArtUrl } = await import('/shop/cards.js?cb=47d18e85'); return got(k, vanityArtUrl(c.address) || null); }
-      const was = await (await kept())?.match(`/_nft/${k}`).then((r) => r?.text(), () => null);
-      if (was) return got(k, was);
-    } catch { return got(k, null); }
-    const way = c.kind === 'milady' || c.kind === 'aeon' ? 'slow' : 'quick';      // (theirs come from the collection's own server the first time, so they hold up none of the others)
-    line[way].push(k); pump(way);
+      if (c.kind === 'zorgz') { const { zorgzSvg } = await import('/prove/invader.js?cb=e8a5ec59'); src = `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(c.tokenId), 256))}`; }
+      else if (c.kind === 'vanity') { const { vanityArtUrl } = await import('/shop/cards.js?cb=9ec80362'); src = vanityArtUrl(c.address); }
+      else src = await art(SETS[place.get(setOf(c.kind))].at, c.tokenId);
+    } catch { /* said in its place */ }
+    pics.set(k, src || null); show(k);
   }
-  async function pump(way) {
-    if (running[way]) return;
-    running[way] = true;
-    await wait(40);                                  // (all that came into sight together are asked together)
-    while (line[way].length) {
-      const some = line[way].splice(0, 16), again = [];
-      let rest = 0;
-      const go = await route().catch(() => null);
-      await Promise.all(some.map(async (k) => {
-        const [kind, id] = k.split('/');
-        try {
-          const r = await go(`${api}/nft/art?c=${SETS[place.get(setOf(kind))].at}&id=${id}`), j = await r.json().catch(() => null);
-          if (r.status === 429) { rest = Math.max(rest, Math.min(30, Number(j?.retryAfter) || 5)); again.push(k); return; }
-          if (!j?.ok || !/^data:image\/(svg\+xml|png|gif|webp|jpeg)[;,]/.test(j.image || '')) throw new Error('no picture');
-          got(k, j.image);
-          kept().then((c) => c?.put(`/_nft/${k}`, new Response(j.image))).catch(() => {});
-        } catch { const n = (tries.get(k) || 0) + 1; tries.set(k, n); if (n < 3) again.push(k); else got(k, null); }
-      }));
-      if (again.length) { line[way].push(...again); await wait(rest ? rest * 1000 : 4000); }
-    }
-    running[way] = false;
-    trim();
-  }
-  let trimmed = false;
-  const trim = async () => { if (trimmed) return; trimmed = true; try { const c = await kept(), ks = (await c?.keys()) || []; if (ks.length > 600) await Promise.all(ks.slice(0, ks.length - 400).map((k) => c.delete(k))); } catch { /* kept as they are */ } };
   const io = 'IntersectionObserver' in globalThis ? new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); want(e.target.dataset.art); } }, { rootMargin: '300px 0px' }) : null;
 
   // ── the card ──
@@ -296,6 +261,6 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
       sync(holders); paint();
     },
     // Refresh: the next read asks for the list again, and for the pictures that could not be had
-    again() { G.at = 0; G.err = false; for (const [k, v] of pics) if (!v) { pics.delete(k); tries.delete(k); } for (const n of el?.querySelectorAll('.nf-art.none') || []) { n.classList.remove('none'); n.textContent = ''; if (io) io.observe(n); else want(n.dataset.art); } },
+    again() { G.at = 0; G.err = false; for (const [k, v] of pics) if (!v) pics.delete(k); for (const n of el?.querySelectorAll('.nf-art.none') || []) { n.classList.remove('none'); n.textContent = ''; if (io) io.observe(n); else want(n.dataset.art); } },
   };
 }

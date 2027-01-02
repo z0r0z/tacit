@@ -674,7 +674,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=c627dc22')])
+  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=0dbd891d')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

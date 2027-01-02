@@ -2,7 +2,7 @@
 // envelope and is never sent directly, whatever fails; and every keeper request of the pay page goes through it.
 //   node tests/private-route.test.mjs
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -162,6 +162,15 @@ await check('every host the route can use is in the CSP of every page that can c
     for (const host of [...SHIPPED.forwarders, ...SHIPPED.nostr, 'https://api.tacit.finance']) assert.ok(connect.includes(host), `${pg} does not allow ${host}`);
   }
   assert.ok(SHIPPED.nostr.length >= 3 && SHIPPED.nostr.every((u) => /^wss:\/\//.test(u)), 'at least three wss relays');
+});
+
+await check('every page with a wallet button allows the road: the wallet\'s NFTs, its picture and the picture it picks go no other way', () => {
+  const dapp = new URL('../dapp/', import.meta.url), pages = readdirSync(dapp, { recursive: true }).map(String).filter((f) => /(^|\/)index\.html$/.test(f) && /\/trade\/connect\.js/.test(readFileSync(new URL(f, dapp), 'utf8')));
+  assert.ok(pages.length >= 15, `${pages.length} pages: ${pages.join(' ')}`);
+  for (const pg of pages) {
+    const connect = (/http-equiv="Content-Security-Policy"[^>]*?connect-src([^;]*)/s.exec(readFileSync(new URL(pg, dapp), 'utf8'))?.[1] || '').split(/\s+/);
+    for (const host of [...SHIPPED.forwarders, ...SHIPPED.nostr]) assert.ok(connect.includes(host), `${pg} does not allow ${host}`);
+  }
 });
 
 await check('the prove page reads each forwarder\'s health, so its CSP names them, and it has the card', () => {

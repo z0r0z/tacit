@@ -6,7 +6,7 @@ import { savedKey } from '/saved-key.js?cb=7e76c30c';
 import { copySecret, COPIED } from '/sign-in.js?cb=c3d37029';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
-const SECRET_URL = '/sats/secret.js?cb=31179f3f';
+const SECRET_URL = '/sats/secret.js?cb=d82bd015';
 const ETH_URL = '/sats/eth.js?cb=2ceacfb5';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 

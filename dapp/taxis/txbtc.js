@@ -2,7 +2,7 @@
 // everything else is read. Ethereum gives the token's record, the vault, the ERC-20 and the burn; Bitcoin gives the payment's block and whether the lock's coin is spent. A read
 // that fails keeps what was last read and never turns a step into "not yet". The readers are passed in, so all of this runs without a network.
 
-import { el, short, explorer } from '/taxis/ui.js?cb=1d0386a2';
+import { el, short, explorer } from '/taxis/ui.js?cb=75bd1f42';
 
 // function selectors and event topics (`cast sig`, `cast sig-event`)
 const SEL = { gate: '0x7a0ebc88', vault: '0xfbfa77cf', art: '0x301bd28e', record: '0x2c16cd8a', escrowed: '0x34918bde', redeemKeyOf: '0x6fb0e625', wrapper: '0x7e20bffa', totalSupply: '0x18160ddd', lockURI: '0xd762d481' };

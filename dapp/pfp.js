@@ -3,12 +3,17 @@
 // swaps a picture in when it arrives (`onPfp`), so nothing waits on it. What is kept here is only which card an address chose: the server (worker/src/profile-pfp.js)
 // has checked the wallet signed for it and holds the card, and checks again each time it answers. A zOrg is drawn right here (prove/invader.js, as its contract draws it);
 // a Zombi or Zorgified Zombi's picture is read once from its own contract by the server, kept in this browser and never fetched twice.
+// The faces on a board are the same for everyone who looks at it, and are asked for in the open. What is asked or saved for the account connected here says who is asking, so that goes by the
+// private route alone (own-nfts.js): a read of its own address, the picture it chose, and the choice when it is made.
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 
 const API = 'https://api.tacit.finance';
 const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 const LS = 'tacit-pfp-v1', LS_ART = 'tacit-pfp-art-v1', LS_TOKEN = 'tacit-pfp-token:', TTL = 10 * 60e3, ART_CAP = 400000;
 const lc = (s) => String(s || '').toLowerCase();
+const own = () => import('/own-nfts.js?cb=cd542b67');
+// (the connected account's own face waits for the page's first work to be over: the one it had is drawn at once)
+const idle = () => new Promise((r) => { if (globalThis.requestIdleCallback) requestIdleCallback(r, { timeout: 2500 }); else setTimeout(r, 300); });
 const isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a));
 const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const writeJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is a convenience */ } };
@@ -42,43 +47,53 @@ export function pfpSrc(address) {
 export const pfpChoice = (address) => { const v = known.get(lc(address)); return v && !v.none ? { c: v.c, id: v.id } : null; };
 export const onPfp = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 
-// one request for a picture, however many faces on the page are waiting for it
-function fetchArt(c, id) {
+// one request for a picture, however many faces on the page are waiting for it. `mine`: the one the connected account chose.
+function fetchArt(c, id, mine = false) {
   const key = `${lc(c)}:${id}`, loading = (S.loading ||= new Set());
   if (art.has(key) || loading.has(key)) return;
   loading.add(key);
-  fetch(`${API}/nft/art?c=${lc(c)}&id=${id}`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
-    .then((j) => { if (j?.ok && okImage(j.image)) { keepArt(key, j.image); emit(); } })
+  (mine ? own().then((m) => m.ownArt({ route: m.near })(c, id)) : fetch(`${API}/nft/art?c=${lc(c)}&id=${id}`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json()).then((j) => (j?.ok ? j.image : null)))
+    .then((image) => { if (okImage(image)) { keepArt(key, image); emit(); } })
     .catch(() => { /* the default face stays */ })
     .finally(() => loading.delete(key));
 }
 
-// Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this.
-export function ensurePfps(addresses) {
+async function ask(part, mine = false) {
+  const url = `${API}/profile/pfps?owners=${part.join(',')}`;
+  try {
+    if (mine) await idle();
+    const j = await (mine ? await (await (await own()).near())(url, { signal: AbortSignal.timeout(12000) }) : await fetch(url, { signal: AbortSignal.timeout(10000) })).json();
+    if (!j?.ok || typeof j.pfps !== 'object') throw new Error('no answer');
+    const t = Date.now();
+    for (const a of part) {
+      const p = j.pfps[a];
+      known.set(a, p && isAddr(p.c) && /^\d{1,9}$/.test(String(p.id)) ? { c: lc(p.c), id: String(p.id), t } : { none: true, t });
+      if (p && lc(p.c) !== ZORGZ) fetchArt(p.c, p.id, mine);
+    }
+    persist(); emit();
+  } catch { if (mine) S.rest = Date.now() + 60e3; /* the default faces stay; asked again on the next page (and the account's own, which every drawing of the chip asks for, in a minute) */ }
+}
+
+// (the connected account's own, once at a time however often the page draws it while the answer is on its way)
+const askOwn = (k) => { const out = (S.out ||= new Map()); if (!out.has(k)) out.set(k, ask([k], true).finally(() => out.delete(k))); return out.get(k); };
+
+// Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this. `mine`: it is the account connected here, which from
+// then on is asked about by itself, wherever else on the page its address is drawn.
+export function ensurePfps(addresses, mine = false) {
   const now = Date.now();
+  if (mine) S.me = lc(addresses[0]);
   for (const a of addresses || []) {
     if (!isAddr(a)) continue;
     const k = lc(a), v = known.get(k);
-    if (!v || now - v.t > TTL) wanting.add(k);
-    else if (!v.none && lc(v.c) !== ZORGZ) fetchArt(v.c, v.id);
+    if (!v || now - v.t > TTL) { if (k !== S.me || now > (S.rest || 0)) wanting.add(k); }
+    else if (!v.none && lc(v.c) !== ZORGZ) fetchArt(v.c, v.id, k === S.me);
   }
   if (!wanting.size) return Promise.resolve();
   return (S.flushing ||= new Promise((resolve) => setTimeout(async () => {
-    const list = [...wanting]; wanting.clear(); S.flushing = null;
-    for (let i = 0; i < list.length; i += 60) {
-      const part = list.slice(i, i + 60);
-      try {
-        const j = await (await fetch(`${API}/profile/pfps?owners=${part.join(',')}`, { signal: AbortSignal.timeout(10000) })).json();
-        if (!j?.ok || typeof j.pfps !== 'object') continue;
-        const t = Date.now();
-        for (const a of part) {
-          const p = j.pfps[a];
-          known.set(a, p && isAddr(p.c) && /^\d{1,9}$/.test(String(p.id)) ? { c: lc(p.c), id: String(p.id), t } : { none: true, t });
-          if (p && lc(p.c) !== ZORGZ) fetchArt(p.c, p.id);
-        }
-      } catch { /* the default faces stay; asked again on the next page */ }
-    }
-    persist(); emit(); resolve();
+    const alone = wanting.delete(S.me) ? askOwn(S.me) : null, list = [...wanting]; wanting.clear(); S.flushing = null;
+    for (let i = 0; i < list.length; i += 60) await ask(list.slice(i, i + 60));
+    await alone;
+    resolve();
   }, 40)));
 }
 
@@ -88,7 +103,9 @@ export async function setPfp({ account, pic, signMessage }) {
   const owner = lc(account), tokenKey = LS_TOKEN + owner;
   const send = async (extra, at) => {
     const body = { owner, collection: pic ? lc(pic.c) : null, tokenId: pic ? String(pic.id) : null, at, ...extra };
-    const r = await fetch(`${API}/profile/pfp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+    const go = await (await own()).road();
+    const r = await go(`${API}/profile/pfp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) })
+      .catch((e) => { throw e?.routeDown ? e : new Error('It was not saved: no answer came. Try again in a minute.'); });
     return r.json().catch(() => ({ ok: false, error: 'the server did not answer' }));
   };
   let res = null;
@@ -102,7 +119,7 @@ export async function setPfp({ account, pic, signMessage }) {
   if (res?.ok) {
     if (res.token) { try { localStorage.setItem(tokenKey, res.token); } catch { /* it will ask again */ } }
     known.set(owner, pic ? { c: lc(pic.c), id: String(pic.id), t: Date.now() } : { none: true, t: Date.now() });
-    persist(); if (pic && lc(pic.c) !== ZORGZ) fetchArt(pic.c, pic.id); emit();
+    persist(); if (pic && lc(pic.c) !== ZORGZ) fetchArt(pic.c, pic.id, true); emit();
   }
   return res || { ok: false, error: 'no answer' };
 }

@@ -1,4 +1,4 @@
-import '/relay-route.js?cb=82704b56';
+import '/relay-route.js?cb=eb914a6d';
 // The tip splitter page: what an EthSplitter holds, who it pays and in what proportion, a button that sends the balance on, a form the owner
 // uses to change the list, and a form that deploys a new one. Reads go to Ethereum's public nodes, one after another; sends go through the
 // connected wallet. Nothing is kept except the address of the splitter being looked at (and the arguments of the one deployed here, for
@@ -10,7 +10,7 @@ import {
 import { SPLITTER_INITCODE } from '/splitter/bytecode.js?cb=6e21588e';
 import { bodyType } from '../rpc-body.js';
 import { addrView, addrFlat } from '../address-view.js';
-import { makeConnect } from '/trade/connect.js?cb=ca55fc2e';
+import { makeConnect } from '/trade/connect.js?cb=df4ccb4f';
 import { ETH_NODES, ETH_LOG_NODES } from '/eth-nodes.js';
 
 const API = 'https://api.tacit.finance';
