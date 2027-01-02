@@ -3391,7 +3391,7 @@ function linkNow() {
 }
 var LINK_READ = false;
 function syncLink() {
-  if (!LINK_READ) return;
+  if (!LINK_READ || hxUnread()) return;
   const h = linkNow();
   if (location.hash !== h) history.replaceState(null, '', location.pathname + location.search + h);
 }
