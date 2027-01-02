@@ -161,7 +161,9 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
   async function buildCtx() {
     const T = session.T;
     if (typeof T._btcMarketCtx !== 'function') throw new Error('the wallet library served to this browser is older than the page: reload in a minute');
-    await T._btcMarketCtx(AID).loadListings();
+    // the listings, and beside them the trades (the sheet's limits are set from the last one), which are not waited for long
+    const first = T._btcMarketCtx(AID);
+    await Promise.all([first.loadListings(), Promise.race([Promise.resolve(first.loadStats?.()).catch(() => {}), sleep(2500)])]);
     const base = T._btcMarketCtx(AID);
     if (!base.asset()?.ticker || base.asset().ticker === '?') throw new Error('the market data did not load');
     const logo = (h) => (typeof h === 'string' ? h.replace('src="tac-logo.png"', 'src="/tac-logo.png"') : h);
@@ -244,11 +246,14 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       if (!inView()) node.scrollIntoView({ block: 'start' });
     }
   }
+  // The ticket is set to what the page asked for once the book is read, unless the person has already started on it: what they typed or chose stands.
   async function primeWhenReady(opts) {
+    const asked = Date.now();
     for (let i = 0, max = opts.focus === 'orders' ? 400 : 80; i < max; i++) {
       if (!main) return;
       if (!ctl) { await sleep(150); continue; }
       if (opts.focus === 'orders') { const o = host?.querySelector('[data-k="orders"]'); if (o && !o.hidden) { await bringIntoView(o); return; } }
+      else if (ctl.state?.touchedAt >= asked) return;
       else if (ctl.state?.loadedOnce) { const set = opts.atUnit != null && opts.type === 'market' && ctl.primeAt ? ctl.primeAt(opts.side === 'sell' ? 'bid' : 'ask', opts.atUnit, opts.flag) : false; if (set === false) ctl.prime(opts); return; }
       await sleep(150);
     }

@@ -2,11 +2,11 @@
 // comes with it through the trade page's Bitcoin module, which also holds the key's sign-in. Nothing here builds or signs a transaction: tacit.js does.
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=d4b2bf29';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
-import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=95a634df';
+import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=5d510b48';
 import { makePoolView } from '/swap/bitcoin-pool.js?cb=04293503';
 import { esploraRead } from '/esplora-route.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=bf1909c7';
+const BTC_MODULE = '/trade/btc.js?cb=0cf42819';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];

@@ -4,6 +4,7 @@
 import { makeConnect } from '/trade/connect.js?cb=d1a9b785';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=d4b2bf29';
 import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=2d7b2ea0';
+import { mountBtcTicket } from '/trade/btc-ticket.js?cb=0e42b87a';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
 import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=2ac64ba4';
 import {
@@ -29,13 +30,13 @@ const S = {
   raw: [], rows: [], loaded: false, failed: false, truncated: false,
   amm: null, ethUsd: null, marketRead: false, chain: { t: 0, at: 0 }, gas: null, slowAt: 0, bal: null, weth: 0n,
   filter: ['all', 'sell', 'buy', 'mine'].includes(pref.filter) ? pref.filter : 'all', hover: null, focus: null,
-  tab: 'place', busy: false, seq: 0, map: null, drag: null, fresh: null,
+  venue: pref.venue === 'btc' ? 'btc' : 'eth', tab: 'place', busy: false, seq: 0, map: null, drag: null, fresh: null,
   P: { side: pref.side === 'sell' ? 'sell' : 'buy', unit: pref.unit === 'eth' ? 'eth' : 'usd', typed: { price: '', from: '', to: '' }, type: ['fixed', 'curve', 'otc'].includes(pref.type) ? pref.type : 'fixed', amt: '', price: null, from: null, to: null,
     dur: DURATION_CHOICES.some(([v]) => v === pref.dur) ? pref.dur : '86400', stop: false, exp: EXPIRY_CHOICES.some(([v]) => v === pref.exp) ? pref.exp : '604800', partial: true,
     recip: '', rec: null, recErr: '', recBusy: false, touched: { price: false, from: false, to: false }, ack: false },
   T: { side: 'buy', amt: '', pin: null, plan: null, pool: null, poolKey: '', ack: false },
 };
-const keep = () => ls.set(KEY, { filter: S.filter, side: S.P.side, type: S.P.type, dur: S.P.dur, exp: S.P.exp, unit: S.P.unit });
+const keep = () => ls.set(KEY, { venue: S.venue, filter: S.filter, side: S.P.side, type: S.P.type, dur: S.P.dur, exp: S.P.exp, unit: S.P.unit });
 const chainNow = () => (S.chain.t ? S.chain.t + (wallNow() - S.chain.at) : wallNow());
 const me = () => W.account || null;
 // A region that is written again with the markup it already holds has the button or box in it replaced: a press that was landing on it is lost and so is the
@@ -49,6 +50,24 @@ function still(el) {
   return el;
 }
 
+// ── Bitcoin ────────────────────────────────────────────────────────────────────
+// The same ticket on TAC's Bitcoin order book (trade/btc-ticket.js): the price page's card, with an order at the person's own price beside the one that trades now.
+let btcTicket = null;
+function toast(msg, kind = '', ms = 5000) {
+  const t = document.createElement('div');
+  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; t.popover = 'manual'; document.body.append(t);
+  t.showPopover?.();
+  setTimeout(() => t.remove(), ms);
+}
+const btcOn = () => { try { return localStorage.getItem('tacit-trade-btc') !== '0'; } catch { return true; } };      // (the price page's own switch for the Bitcoin market)
+function setVenue(v, { save = true } = {}) {
+  if (S.busy) return;                                      // an Ethereum order under way keeps its ticket on screen
+  S.venue = v === 'btc' && btcOn() ? 'btc' : 'eth'; if (save) keep();
+  document.querySelector('.p-ticket').classList.toggle('on-btc', S.venue === 'btc');
+  $('#tk-venue').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.venue === S.venue)));
+  btcTicket.show(S.venue === 'btc');
+}
+
 // ── wallet ─────────────────────────────────────────────────────────────────────
 const say = (t) => { $('#status').innerHTML = t || ''; };
 const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
@@ -56,6 +75,7 @@ const connect = makeConnect({
   describe: 'TAC orders: fixed, sliding and private', name: 'tacit orders', say: (t) => say(t), busy: () => S.busy, rewards: false,
   onChange: () => {
     if (S.bal && S.bal.who !== W.account) { S.bal = null; S.weth = 0n; repaintAll(); }      // another account: the last one's balances are not shown while this one's are read
+    btcTicket?.walletMoved(W.account);
     readBalances().then(() => { repaintAll(); openLink(); });
   },
 });
@@ -984,8 +1004,8 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#weth [data-act="unwrap"]')) { unwrap(); return; }      // (the unwrap line sits under the ticket, not in it)
   if (act) {
     const a = act.dataset.act, key = act.dataset.key;
-    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; S.T.ack = false; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
-    else if (a === 'cancel') cancel(key);
+    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } setVenue('eth', { save: false }); S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; S.T.ack = false; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
+    else if (a === 'cancel') { setVenue('eth', { save: false }); cancel(key); }      // (what it says is said under the Ethereum ticket)
     else if (a === 'reload') { S.failed = false; paintCards(); readBook().then(repaintAll); }
   }
 });
@@ -998,6 +1018,9 @@ cardsEl.addEventListener('pointerover', (e) => { const c = e.target.closest('.oc
 cardsEl.addEventListener('pointerleave', () => setHover(null));
 cardsEl.addEventListener('focusin', (e) => { const c = e.target.closest('.oc'); setHover(c ? c.dataset.key : null); });
 cardsEl.addEventListener('focusout', () => setHover(null));
+
+btcTicket = mountBtcTicket($('#btc-ticket'), { buy: S.P.side !== 'sell', wallet: () => connect.here(), notify: toast, onEth: () => setVenue('eth') });
+$('#tk-venue').addEventListener('click', (e) => { const b = e.target.closest('[data-venue]'); if (b) setVenue(b.dataset.venue); });
 
 // ── start ──────────────────────────────────────────────────────────────────────
 // A link can open the page on one order: ?o=d12 (a sliding one) or ?o=s7 (a fixed one). Only an order this visitor can see counts: a dust one, an expired one that is
@@ -1020,6 +1043,8 @@ function refresh() {
   refreshing = Promise.allSettled([readMarket(), readBook(), readBalances()]).then(() => { refreshedAt = Date.now(); repaintAll(true); }).finally(() => { refreshing = null; });
   return refreshing;
 }
+// ?lane=btc opens the page on the Bitcoin order book, ?lane=eth on zSwap's boards (the price page's links say the same); a link to one order is a link to Ethereum's.
+{ const q = new URLSearchParams(location.search), lane = q.get('lane'); setVenue(q.get('o') ? 'eth' : ['btc', 'bitcoin'].includes(lane) ? 'btc' : ['eth', 'ethereum'].includes(lane) ? 'eth' : S.venue, { save: false }); $('#tk-venue').hidden = !btcOn(); }
 (async () => {
   paintTicket(); paintCards(); paintMap();
   still($('#weth'));

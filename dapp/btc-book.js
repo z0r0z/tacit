@@ -417,6 +417,27 @@ export function limitCrossesBook(book, side, unit) {
   return book.bestBid != null && unit <= book.bestBid;
 }
 
+// The trades a price can be read from, oldest first, as { u: sats per whole token, ts }. A fill more than five times off the ones around it in time is left out.
+export function tradeUnits(trades, decimals) {
+  const pts = [];
+  for (const t of trades || []) {
+    const u = unitPrice(t?.price_sats, t?.amount, decimals), ts = Number(t?.ts);
+    if (u != null && ts > 0) pts.push({ u, ts });
+  }
+  pts.sort((a, b) => a.ts - b.ts);
+  if (pts.length < 3) return pts;
+  return pts.filter((x, i) => {
+    const near = pts.slice(Math.max(0, i - 5), i + 6).map((y) => y.u).sort((a, b) => a - b), med = near[near.length >> 1];
+    return x.u >= med / 5 && x.u <= med * 5;
+  });
+}
+// The newest of them, and the middle price of the last `n` made since `since`: one cheap trade moves the first and not the second.
+export function recentPrice(trades, decimals, { since = 0, n = 9 } = {}) {
+  const pts = tradeUnits(trades, decimals), last = pts[pts.length - 1] || null;
+  const us = pts.filter((x) => x.ts >= since).slice(-n).map((x) => x.u).sort((a, b) => a - b);
+  return { last, median: us.length ? us[us.length >> 1] : null };
+}
+
 export const MAX_PIECES = 3, MIN_PIECE_SATS = 25000;
 export function listingShape(amountBase, unit, decimals) {
   const amt = BigInt(amountBase);

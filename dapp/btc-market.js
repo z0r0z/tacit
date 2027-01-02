@@ -1,12 +1,13 @@
 
 import {
   DUST, buildBook, planBuy, planSell, withinBounds, ladderLevels, foldFarAsks, FAR_ASK_RATIO, listingShape,
-  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT, listSatsNeeded,
+  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT, listSatsNeeded, recentPrice,
 } from './btc-book.js';
 
 const REFRESH_MS = 10_000;
 const REFRESH_TIMEOUT_MS = 15_000;
 const STATS_REFRESH_MS = 60_000;
+const STATS_WAIT_MS = 2500;
 const SELL_TRACK_MS = 8_000;
 const MAX_REROUTES = 3;
 const CONFIRM_GRACE_MS = 600;
@@ -90,7 +91,7 @@ function createMarket(host, ctx) {
   const prefKey = `tacit-btc-market-v1:${aid}`;
   const pref = LS.get(prefKey, {});
   const S = {
-    book: null, bookSig: '', levelsSig: '', feeRate: 0, feeRateAt: 0,
+    touchedAt: 0, book: null, bookSig: '', levelsSig: '', feeRate: 0, feeRateAt: 0,
     bids: [], stats: null, loadedOnce: false,
     // (a page that opens the market for one side says which, so its first paint is that side: prime() fills the rest in once the book is read)
     side: (ctx.initialSide || pref.side) === 'sell' ? 'sell' : 'buy',
@@ -108,6 +109,17 @@ function createMarket(host, ctx) {
     quote: null,
     track: new Map(), trackSig: '', trackBusy: false, trackRead: false, trackedOnly: false,
     sells: new Map(Object.entries(LS.get(`tacit-btc-market-sells-v1:${aid}`, {}))),
+  };
+  // The asset as the host has it, with the newest trade of the tape where that is newer than the host's last trade: the API's pointer can stay behind its own
+  // list of trades, and the limits below are set from it.
+  const recent = () => {
+    const t = S.stats?.trades || null;
+    if (S.recentOf !== t) { S.recentOf = t; S.recent = recentPrice(t, dec, { since: nowSec() - BAND_FRESH_SEC }); }
+    return S.recent || { last: null, median: null };
+  };
+  const asset = () => {
+    const a = ctx.asset(), { last } = recent();
+    return last && last.ts > Number(a.lastTradeTs || 0) ? { ...a, markUnit: last.u, lastTradeTs: last.ts } : a;
   };
   const savePref = () => LS.set(prefKey, {
     side: S.side, type: S.type, buyIn: S.buyIn, slip: S.slip, includeMaker: S.includeMaker,
@@ -266,11 +278,11 @@ function createMarket(host, ctx) {
     } catch { } finally { S.trackBusy = false; }
   }
   const refUnit = () => {
-    const a = ctx.asset();
+    const a = asset();
     return (S.side === 'buy' ? eligibleAsks()[0]?.unit : eligibleBids()[0]?.unit) || a.markUnit || null;
   };
   const lastTradeUnit = () => {
-    const a = ctx.asset();
+    const a = asset();
     return a.markUnit > 0 && a.lastTradeTs && nowSec() - a.lastTradeTs < BAND_FRESH_SEC ? a.markUnit : null;
   };
   const inBand = (u) => { const r = lastTradeUnit(); return !r || (u >= r / BAND && u <= r * BAND); };
@@ -280,7 +292,8 @@ function createMarket(host, ctx) {
     if (!best) return Infinity;
     const r = lastTradeUnit();
     const cap = best * (1 + S.slip / 100);
-    return r ? Math.min(cap, r * BAND) : cap;
+    // (one cheap trade does not shut out the asks at the price the others were made at)
+    return r ? Math.min(cap, Math.max(r, recent().median || 0) * BAND) : cap;
   };
   const minSellUnit = () => {
     if (S.limitAt?.side === 'sell') return S.limitAt.unit;
@@ -293,7 +306,7 @@ function createMarket(host, ctx) {
   function restingUnit(side) {
     const bb = S.book?.bestBid, ba = S.book?.bestAsk;
     const join = side === 'buy' ? (bb && ba ? Math.min(bb, ba) : bb || ba) : (ba || bb);
-    const mark = ctx.asset().markUnit;
+    const mark = asset().markUnit;
     const u = join && inBand(join) ? join : (mark || join || null);
     return u ? Number(plainUnit(u)) : null;
   }
@@ -304,7 +317,7 @@ function createMarket(host, ctx) {
 
   let lastPrice = null;
   function paintHeader() {
-    const a = ctx.asset();
+    const a = asset();
     const idEl = $('.bm-id');
     if (a.identityHtml && idEl.__html !== a.identityHtml) { idEl.innerHTML = a.identityHtml; idEl.__html = a.identityHtml; }
     const u = a.markUnit;
@@ -383,7 +396,7 @@ function createMarket(host, ctx) {
 
   function paintBook() {
     const b = S.book;
-    const ref = ctx.asset().markUnit || (b.bestAsk && b.bestBid ? (b.bestAsk + b.bestBid) / 2 : b.bestAsk || b.bestBid);
+    const ref = asset().markUnit || (b.bestAsk && b.bestBid ? (b.bestAsk + b.bestBid) / 2 : b.bestAsk || b.bestBid);
     const near = (r) => r.mine || !ref || (r.unit >= ref * FAR_BELOW && r.unit <= ref * FAR_ABOVE);
     const askAll = ladderLevels(S.showAllAsks ? b.asks : b.asks.filter(near), 'ask');
     const fold = foldFarAsks(askAll);   // (asks priced far above the cheapest are one row of their own until it is opened)
@@ -416,7 +429,7 @@ function createMarket(host, ctx) {
     el.bidMore.hidden = !full && hiddenLv <= 0;
     el.bidMore.textContent = full ? 'Show less' : `Full book · ${allAskLv} asks, ${allBidLv} bids`;
     el.bidMore.title = (farAsks + farBids) ? `Includes ${farAsks + farBids} priced far from the market` : '';
-    const a = ctx.asset();
+    const a = asset();
     let sp = '';
     // a last trade more than a day old is dimmed and carries its age: it is not today's price
     const lastOld = a.lastTradeTs > 0 && nowSec() - a.lastTradeTs > 86400;
@@ -473,12 +486,12 @@ function createMarket(host, ctx) {
     } else if (S.side === 'buy') {
       lbl.innerHTML = S.buyIn === 'sats' ? 'You spend' : 'You get';
       el.unitBtn.hidden = false;
-      el.unitBtn.innerHTML = `${S.buyIn === 'sats' ? (ctx.icons?.btc || '') + 'sats' : (ctx.asset().iconHtml || '') + T} <span class="sw" aria-hidden="true">⇄</span>`;
+      el.unitBtn.innerHTML = `${S.buyIn === 'sats' ? (ctx.icons?.btc || '') + 'sats' : (asset().iconHtml || '') + T} <span class="sw" aria-hidden="true">⇄</span>`;
       el.unitBtn.title = S.buyIn === 'sats' ? `Enter how many ${asset0.ticker} you want instead` : 'Enter how many sats to spend instead';
     } else {
       lbl.innerHTML = 'You sell';
       el.unitBtn.hidden = false;
-      el.unitBtn.innerHTML = `${ctx.asset().iconHtml || ''}${T}`;
+      el.unitBtn.innerHTML = `${asset().iconHtml || ''}${T}`;
       el.unitBtn.title = '';
     }
     paintOpts();
@@ -552,7 +565,7 @@ function createMarket(host, ctx) {
       const b = S.book;
       if (b.bestBid) pcs.push(`<button type="button" data-act="pchip" data-kind="bid" data-v="${b.bestBid}">best bid ${fmtUnit(b.bestBid)}</button>`);
       if (b.bestAsk) pcs.push(`<button type="button" data-act="pchip" data-kind="ask" data-v="${b.bestAsk}">best ask ${fmtUnit(b.bestAsk)}</button>`);
-      if (ctx.asset().markUnit > 0) pcs.push(`<button type="button" data-act="pchip" data-v="${ctx.asset().markUnit}">last ${fmtUnit(ctx.asset().markUnit)}</button>`);
+      if (asset().markUnit > 0) pcs.push(`<button type="button" data-act="pchip" data-v="${asset().markUnit}">last ${fmtUnit(asset().markUnit)}</button>`);
       const h = pcs.join('');
       if (pc.innerHTML !== h) pc.innerHTML = h;
     }
@@ -667,7 +680,7 @@ function createMarket(host, ctx) {
   const trackedOnlyNote = () => (S.trackedOnly ? `<div class="bm-q bm-muted">Buying only ${T} the bridge to Ethereum tracks. <button type="button" class="bm-link" data-act="all-lots">Include the rest</button></div>` : '');
 
   function offMarketNote(p, side) {
-    const mark = ctx.asset().markUnit;
+    const mark = asset().markUnit;
     if (!(mark > 0) || !p?.avgUnit) return '';
     const off = side === 'buy' ? (p.avgUnit - mark) / mark : (mark - p.avgUnit) / mark;
     if (off < 0.1) return '';
@@ -1135,16 +1148,23 @@ function createMarket(host, ctx) {
     if (soft && S.loadedOnce) { rebuildBook(); paintAll(); return; }
     if (inflight) return inflight;
     inflight = (async () => {
+      // The trades are read beside the book, not after it. The book waits a moment for them (the limits are set from the last trade) and no longer: slow ones are drawn when they come.
+      const wantStats = force || !S.stats || Date.now() - S.statsAt > STATS_REFRESH_MS;
+      let stats = null;
       try {
+        if (wantStats) stats = withTimeout(Promise.resolve(ctx.loadStats({ force })), REFRESH_TIMEOUT_MS).then((v) => { if (v) { S.stats = v; S.statsAt = Date.now(); } return !!v; }, () => false);
         const [, bids] = await withTimeout(Promise.all([ctx.loadListings({ force }), ctx.loadBids({ force })]), REFRESH_TIMEOUT_MS);
         S.bids = Array.isArray(bids) ? bids : S.bids;
         S.lastOk = Date.now(); S.lastErr = null;
       } catch (e) {
         S.lastErr = e;
       }
-      if (force || !S.stats || Date.now() - S.statsAt > STATS_REFRESH_MS) {
-        try { S.stats = await withTimeout(ctx.loadStats({ force }), REFRESH_TIMEOUT_MS); S.statsAt = Date.now(); paintTrades(); paintChart(); } catch {}
+      if (stats) {
+        const drawn = await Promise.race([stats, sleep(STATS_WAIT_MS).then(() => null)]);
+        if (drawn) paintTrades();
+        else if (drawn === null) stats.then((ok) => { if (ok && !S.destroyed) { paintTrades(); paintAll(); paintChart(); } });
       }
+      if (S.destroyed) return;
       S.loadedOnce = true;
       rebuildBook();
       paintAll();
@@ -1799,17 +1819,20 @@ function createMarket(host, ctx) {
         : 'Peer-to-peer order book — pay in sats, settle on Bitcoin. No custodian, no wrapped coins.';
     }
     if (lane === 'eth' && ctx.mountEth && el.ethHost) {
-      ctx.mountEth(el.ethHost, { markUnit: () => ctx.asset().markUnit, btcUsd: () => ctx.btcUsd(), iconHtml: () => ctx.asset().iconHtml });
+      ctx.mountEth(el.ethHost, { markUnit: () => asset().markUnit, btcUsd: () => ctx.btcUsd(), iconHtml: () => asset().iconHtml });
     }
     ctx.onLane?.(lane);
     paintLive();
     if (lane === 'btc') refresh({ force: true });
   }
 
+  // When the person last did something on the ticket or the book: a host that set the ticket up before then must not set it again over what they chose.
+  for (const type of ['input', 'change']) host.addEventListener(type, () => { S.touchedAt = Date.now(); }, sig);
   host.addEventListener('click', (e) => {
     if (S.destroyed) return;
     const t = e.target.closest('[data-act]');
     if (!t || !host.contains(t)) return;
+    if (!/^(back|refresh|unlock|fund|tf|far|more-bids)$/.test(t.dataset.act)) S.touchedAt = Date.now();
     const act = t.dataset.act;
     if (act === 'back') { e.preventDefault(); ctx.goBack(); return; }
     if (act === 'refresh') { refresh({ force: true }); return; }

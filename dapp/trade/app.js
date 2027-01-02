@@ -8,6 +8,7 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
+import { topOfBook as topOf, ticketHtml } from '/trade/btc-ticket.js?cb=0e42b87a';
 import { makeRates } from '/trade/rates.js?cb=bc896e58';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
 import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
@@ -668,15 +669,7 @@ function renderBtcAlt(q = S.quote) {
   el.hidden = false;
 }
 // What the Bitcoin order book offers now: the cheapest ask and the best bid, each with the TAC behind that price (null for the book itself until it is read; a side with nothing is null).
-function topOfBook() {
-  const b = D.book;
-  if (!b) return null;
-  const asks = ladderLevels(b.asks, 'ask'), bids = ladderLevels(b.bids, 'bid'), bl = bids[0];
-  const al = asks.find((l) => l.unit === b.bestAsk) || asks[0] || {};   // (at one price a pre-signed lot sorts before an offer a seller confirms)
-  const a = b.bestAsk != null ? { unit: b.bestAsk, tac: Number(al.amount || 0) / 1e8, maker: al.flag === 'maker' } : null;
-  const d = b.bestBid != null && bl ? { unit: bl.unit, tac: Number(bl.amount) / 1e8, manual: bl.flag === 'manual' } : null;
-  return { a, d };
-}
+const topOfBook = () => topOf(D.book);
 // The same, in the chart's unit (dollars or sats): what the chart's headline reads. A book that was read and is empty says so (a side is null); one not read yet is null.
 const bookTop = (unit) => {
   const t = topOfBook(), f = inUnit('btc', unit);
@@ -707,21 +700,7 @@ function renderBtcTicket() {
   }
   if (!on) return;
   warmBitcoinSoon();
-  const buy = S.side === 'buy', lv = lastView(), b = D.book, { a, d } = topOfBook() || { a: null, d: null };
-  const px = (u) => (D.btcUsd ? usd((u * D.btcUsd) / 1e8) : `${satsFmt(u)} sats`);
-  const row = (label, unit, small, cls = '') => html`<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd><b>${unit != null ? px(unit) : '—'}</b>${small ? html`<small>${small}</small>` : ''}</dd></div>`;
-  const last = D.btc?.mark ? row('Last trade', D.btc.mark, lv.words || '', 'mute') : '';
-  let body, go;
-  if (!b) {
-    body = `<p class="bt-hint">${D.bookFailed ? 'Could not read the Bitcoin order book. It is read again in a minute.' : 'Reading the Bitcoin order book…'}</p>`; go = '';
-  } else {
-    body = html`<dl class="bt">${row('Cheapest ask', a && a.unit, a ? `${satsFmt(a.unit)} sats · ${tacFmt(a.tac)} TAC${a.maker ? ' · the seller confirms, usually in seconds' : ''}` : 'nothing for sale')}${row('Best bid', d && d.unit, d ? `${satsFmt(d.unit)} sats · ${tacFmt(d.tac)} TAC${d.manual ? ' · settles when the bidder is online' : ''}` : 'no bids')}${last}</dl>`;
-    const act = buy ? (a ? 'buy' : 'bid') : (d ? 'sell' : 'list');
-    const label = { buy: 'Buy TAC on Bitcoin', bid: 'Place a bid on Bitcoin', sell: 'Sell TAC on Bitcoin', list: 'List TAC for sale on Bitcoin' }[act];
-    const hint = act === 'bid' ? 'Nothing is for sale on Bitcoin right now: say what you would pay.' : act === 'list' ? 'No bids right now: list it at your price.' : '';
-    go = html`${hint ? html`<p class="bt-hint">${hint}</p>` : ''}<button class="btn" type="button" data-btc-go="${act}">${label}</button>`;
-  }
-  setHtml(box, html`<div class="seg big" role="group" aria-label="Buy or sell on Bitcoin"><button type="button" data-btc-side="buy" aria-pressed="${buy}">Buy TAC</button><button type="button" data-btc-side="sell" aria-pressed="${!buy}">Sell TAC</button></div>${body}${go}<p class="bt-note">Paid and received in BTC from your own Tacit key, settled on Bitcoin. A listing is bought whole.</p><p class="bt-note"><button type="button" class="linkbtn" data-btc-eth="1">Trade on Ethereum instead →</button></p>`);
+  setHtml(box, ticketHtml({ book: D.book, failed: D.bookFailed, buy: S.side === 'buy', mark: D.btc?.mark, lastWords: lastView().words || '', btcUsd: D.btcUsd }));
 }
 $('#btc-ticket')?.addEventListener('click', (e) => {
   const s = e.target.closest('[data-btc-side]');
@@ -879,7 +858,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => connect.here();
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=bf1909c7').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=0cf42819').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
