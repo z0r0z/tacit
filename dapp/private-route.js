@@ -390,8 +390,16 @@ export function swapLpFetch(opts = {}) {
 // server/sealed-api.mjs.
 const NFT_PATHS = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/], ['GET', /^\/profile\/pfps$/], ['POST', /^\/profile\/pfp$/]];
 export const NFT_DOWN = 'The private route is not answering. Try again in a minute.';
-export function nftFetch(opts = {}) {
+function strictFetch(paths, opts) {
   const refuse = () => Promise.reject(Object.assign(new Error(NFT_DOWN), { routeDown: true }));
-  const f = routedFetch('api', NFT_PATHS, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse, ask: () => false });      // (a picture made for the first time can take its collection's server many seconds)
+  const f = routedFetch('api', paths, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse, ask: () => false });      // (a picture made for the first time can take its collection's server many seconds)
   return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
 }
+export const nftFetch = (opts = {}) => strictFetch(NFT_PATHS, opts);
+
+// What our services say of one wallet (dapp/own-reads.js): its points, their days and its claim in either season, its part in a season's campaign, who it votes through, and whether it may post in the
+// chat. Each names the wallet, so none ever goes straight, as with its NFTs. The same list is in server/sealed-api.mjs.
+const OWN_PATHS = [
+  ['GET', /^\/(?:s2\/)?(?:points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/], ['GET', /^\/s[12]\/(?:lp|mine|tethbtc(?:\/pool)?)$/],
+  ['GET', /^\/governance\/delegation$/], ['GET', /^\/chat\/eligible$/], ['POST', /^\/chat\/eligible$/, 'read']];
+export const ownFetch = (opts = {}) => strictFetch(OWN_PATHS, opts);

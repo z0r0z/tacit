@@ -50,7 +50,7 @@ const dapp = (f) => pathToFileURL(fileURLToPath(new URL(`../dapp/${f}`, import.m
 writeFileSync(join(dir, 'private-route.mjs'), readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8')
   .replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/g, dapp('sealed-request.js')).replace(/\/route-nostr\.js\?cb=[A-Za-z0-9_-]+/g, dapp('route-nostr.js'))
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${dapp(p)}'`));      // (its relative imports are dapp/'s)
-const { ROUTE, apiFetch, nftFetch } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, nftFetch, ownFetch } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 Object.assign(ROUTE, { gateway: bytesToHex(gatewayKeys(newGatewayKey()).pub), forwarders: ['http://127.0.0.1:1'], nostr: [relay.url], api: { url: 'https://api.test', id: 'a', gateway: PUB } });
 const direct = [];
 const realFetch = globalThis.fetch;
@@ -84,6 +84,9 @@ await check('a wallet\'s NFTs go over Nostr when no forwarder answers; the face 
   worker.length = 0; direct.length = 0; const url = `https://api.test/nft/holdings?owner=0x${'ab'.repeat(20)}&all=1`;
   await assert.rejects(nftFetch({ now: () => 1e12, nostr: false })(url), (e) => e.routeDown); assert.equal(worker.length + direct.length, 0);
   assert.equal((await nftFetch({ now: () => 1e12 })(url)).status, 200); assert.equal(worker.length, 1); assert.equal(direct.length, 0);
+  const mine = `https://api.test/s2/claim/0x${'ab'.repeat(20)}`;      // (its points and rewards the same)
+  await assert.rejects(ownFetch({ now: () => 1e12, nostr: false })(mine), (e) => e.routeDown); assert.equal(worker.length, 1);
+  assert.equal((await ownFetch({ now: () => 1e12 })(mine)).status, 200); assert.equal(worker.length, 2); assert.equal(direct.length, 0);
 });
 
 await check('with the relay gone too the request still reaches the API, directly', async () => {

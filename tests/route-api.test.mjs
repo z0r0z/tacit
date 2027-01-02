@@ -27,7 +27,7 @@ const ups = []; globalThis.addEventListener ??= (type, f) => { if (type === 'onl
 const line = (up) => { Object.defineProperty(globalThis, 'navigator', { value: { onLine: up }, configurable: true, writable: true }); if (up) for (const f of ups) f(); };
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, nftFetch, NFT_DOWN, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, nftFetch, ownFetch, NFT_DOWN, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -355,10 +355,41 @@ await check('the picture a wallet chose, read for it and saved by it, goes throu
   clock += 61_000;
 });
 
+await check('what our services say of a wallet (points, claims, its part in a campaign, its delegation, its chat access) goes through the route alone, and is never sent in the open', async () => {
+  reset(); clock += 61_000;
+  let asked = 0; const g = (o = {}) => ownFetch({ now: () => clock, ask: () => { asked++; return true; }, ...o }), api = 'https://api.test', me = '0x' + 'ab'.repeat(20);
+  const own = [`/points/${me}`, `/points/${me}/days`, `/claim/${me}?chain=0`, `/s2/points/${me}`, `/s2/points/${me}/days`, `/s2/claim/${me}`, `/s1/lp?address=${me}`, `/s2/lp?address=${me}`, `/s2/mine?address=${me}`, `/s1/tethbtc?address=${me}`,
+    `/s1/tethbtc/pool?address=${me}`, `/governance/delegation?address=${me}&proposal=${'1'.repeat(64)}`, `/chat/eligible?account=${me}`];
+  const all = await Promise.all(own.map((p) => g()(api + p)));
+  assert.ok(all.every((r) => r.status === 200)); assert.deepEqual(worker.map((w) => w.path).sort(), [...own].sort());
+  worker.length = 0; const body = JSON.stringify({ account: me, key: 'k', nonce: 1, expires: 2, auth: '0x00' });
+  assert.equal((await g()(`${api}/chat/eligible`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 200);
+  assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), [['POST', '/chat/eligible', body]]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0, 'the API sees no address of the person\'s, and is not asked straight');
+  // what names nobody, what writes, and any other host, is not this road's
+  for (const [p, i] of [['/leaderboard'], ['/s2/recent'], ['/claim/0xabc'], ['/s3/lp'], ['/s2/lp/farms'], ['/chat/posts'], ['/chat/post', { method: 'POST', body }], ['/governance/delegate', { method: 'POST', body }], ['/governance/proposals'], [own[0], { method: 'POST', body }]])
+    await assert.rejects(g()(api + p, i), (e) => e.message === NFT_DOWN && e.routeDown, p);
+  await assert.rejects(g()('https://tacit-points-s2.onrender.com/lp?address=' + me), (e) => e.routeDown);
+  reset(); forwarderUp = false;
+  try { for (const [p, i] of [[own[2]], [own[7]], ['/chat/eligible', { method: 'POST', body }]]) await assert.rejects(g()(api + p, { signal: AbortSignal.timeout(20000), ...i }), (e) => e.message === NFT_DOWN && e.routeDown); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length + asked, 0, 'the road is down: they fail, nothing is sent in the open and nobody is asked to');
+  clock += 61_000;
+});
+
+await check('a wallet\'s own reads are counted with the explorer reads, so a page that makes many does not use up what its writes need', async () => {
+  reset(); const before = callerIp; callerIp = '203.0.113.41'; clock += 61_000;
+  const me = '0x' + 'cd'.repeat(20), read = () => ownFetch({ now: () => clock })(`https://api.test/claim/${me}`);
+  try {
+    for (let i = 0; i < 5; i++) assert.ok((await Promise.all(Array.from({ length: 16 }, read))).every((r) => r.status === 200));
+    assert.equal(worker.length, 80);
+    assert.equal((await f()('https://api.test/confidential/submit', { method: 'POST', body: '{}' })).status, 200);
+  } finally { callerIp = before; clock += 61_000; }
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
-  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS'), ...list('OWN_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
   assert.deepEqual(page, gate);

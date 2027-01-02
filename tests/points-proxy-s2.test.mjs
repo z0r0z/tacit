@@ -1,6 +1,7 @@
 // The worker's points proxy and its second-season prefix. The first season's reads go to the first points service as ever; the same reads under /s2/ go
 // to the second one with the prefix dropped, open to any origin, never cached, with the first one's timeout, and kept apart in the dedupe of reads in flight.
-// /s2/ opens no path that the first season does not. Run through the real worker (worker.fetch), with the points services as stand-ins that count their calls.
+// /s2/ opens no other path of that service, but for one address's part in a campaign (/s1/lp?address=…, /s2/mine?address=…), which a page asks for by the private route.
+// Run through the real worker (worker.fetch), with the points services as stand-ins that count their calls.
 //   node tests/points-proxy-s2.test.mjs
 import assert from 'node:assert';
 import worker from '../worker/src/index.js';
@@ -68,11 +69,11 @@ const upstreamCalls = () => calls.filter(([u]) => u.startsWith(S1) || u.startsWi
   ok(JSON.parse(e2.text).url === `${S1}/leaderboard`, 'and the setting does not move the first season');
 }
 
-// 4. /s2/ opens nothing the first season does not: any other path, the wrong method, a malformed address, a doubled prefix
+// 4. /s2/ opens nothing else of its service: any other path, the wrong method, a malformed address, a doubled prefix
 {
   calls.length = 0;
   const shut = ['/s2', '/s2/', '/s2leaderboard', '/s2/s2/leaderboard', '/S2/leaderboard', '/s2/rewards', '/s2/health', '/s2/supply', '/s2/supply/total', '/s2/tasks', '/s2/tasks/claim',
-    '/s2/tasks/approve', '/s2/holding', '/s2/holding/claim', '/s2/lp', '/s2/mine', '/s2/tvl', '/s2/tethbtc', '/s2/prover/pool', '/s2/stats', '/s2/gas/order',
+    '/s2/tasks/approve', '/s2/holding', '/s2/holding/claim', '/s2/lp/farms', '/s2/lp/day/20810', '/s2/mine/day/20810', '/s2/tvl', '/s2/tethbtc/back', '/s2/tethbtc/register', '/s2/prover/pool', '/s1', '/s1/', '/s1/leaderboard', `/s1/claim/${ADDR}`, '/s3/lp', '/s2/s1/lp', '/lp', '/mine', '/tethbtc', '/s2/stats', '/s2/gas/order',
     `/s2/points`, `/s2/points/${ADDR}/days/extra`, '/s2/points/0xabc', `/s2/points/${ADDR.slice(0, -1)}g`, `/s2/claim/${ADDR}/x`, '/s2/claim', `/s2/claim/${ADDR}%2Fx`, `/s2/leaderboard/x`, '/s2/recent/x',
     `/s2//claim/${ADDR}`, `/s2/%2e%2e/rewards`];
   for (const path of shut) {
@@ -127,6 +128,45 @@ const upstreamCalls = () => calls.filter(([u]) => u.startsWith(S1) || u.startsWi
   ok(JSON.stringify(seasons) === JSON.stringify(['s2', 's2', 's2', 's1', 's1', 's2']), `every read gets its own season's answer (${seasons.join(' ')})`);
   const urls = upstreamCalls().map(([u]) => u).sort();
   ok(urls.length === 3 && urls.join() === [`${S1}/leaderboard?x=1`, `${S2}/leaderboard?x=1`, `${S2}/leaderboard?x=2`].sort().join(), `six reads were three requests: one per season and query (${urls.length})`);
+}
+
+// 7. one address's part in a campaign: its own season's service, the address and nothing else passed on, and an answer that stands for half a minute
+{
+  const parts = [['/s1/lp', S1, '/lp'], ['/s2/lp', S2, '/lp'], ['/s2/mine', S2, '/mine'], ['/s1/tethbtc', S1, '/tethbtc'], ['/s1/tethbtc/pool', S1, '/tethbtc/pool']];
+  const at = (i) => '0x' + (i + 1).toString(16).padStart(40, '0');
+  calls.length = 0;
+  for (const [path, host, up] of parts) {
+    const r = await ask(`${path}?farm=x&address=${ADDR.toUpperCase().replace('0X', '0x')}&day=1`);
+    ok(r.status === 200 && JSON.parse(r.text).url === `${host}${up}?address=${ADDR}`, `${path} asks ${host} for ${up} with the address and nothing else`);
+    ok(r.headers.get('Cache-Control') === 'no-store' && /json/.test(r.headers.get('Content-Type')), `${path} is JSON, and nothing on the way keeps it`);
+  }
+  calls.length = 0;
+  for (const q of ['', '?address=', '?address=0xabc', `?address=${ADDR}0`, `?address=${ADDR.slice(0, -1)}g`, `?account=${ADDR}`]) ok((await ask(`/s2/lp${q}`)).status === 400, `/s2/lp${q.slice(0, 20)} is refused: it is for an address`);
+  ok((await ask(`/s2/lp?address=${ADDR}`, { method: 'POST' })).status !== 200 && upstreamCalls().length === 0, 'and none of those reached a points service');
+
+  const real = Date.now; let skew = 0; Date.now = () => real() + skew;
+  try {
+    calls.length = 0;
+    const first = await ask(`/s1/lp?address=${at(1)}`), again = await ask(`/s1/lp?address=${at(1)}`);
+    ok(first.text === again.text && upstreamCalls().length === 1, 'asked again within half a minute, the kept answer is given');
+    await ask(`/s2/lp?address=${at(1)}`); await ask(`/s1/lp?address=${at(2)}`); await ask(`/s1/tethbtc?address=${at(1)}`);
+    ok(upstreamCalls().length === 4, 'another season, address or campaign is a read of its own');
+    await ask(`/s1/lp?address=${at(1)}&fresh=1`); await ask(`/s1/lp?address=${at(1)}`);
+    ok(upstreamCalls().length === 5 && upstreamCalls().at(-1)[0] === `${S1}/lp?address=${at(1)}`, 'a page that has just registered something may ask past the kept answer, and what it gets is kept');
+    skew += 31_000; await ask(`/s1/lp?address=${at(1)}`);
+    ok(upstreamCalls().length === 6, 'after half a minute it is asked again');
+    fail = S1; skew += 31_000; const down = await ask(`/s1/lp?address=${at(1)}`); fail = null;
+    ok(down.status === 502 && (await ask(`/s1/lp?address=${at(1)}`)).status === 200, 'a read that failed is not kept');
+    calls.length = 0; let release; hold = new Promise((r) => { release = r; });
+    const two = [ask(`/s2/mine?address=${at(3)}`), ask(`/s2/mine?address=${at(3)}`)];
+    await new Promise((r) => setTimeout(r, 30)); release(); hold = null; await Promise.all(two);
+    ok(upstreamCalls().length === 1, 'two reads of one address in flight together are one request');
+    // and there are never more than two thousand of them: the oldest goes first
+    await ask(`/s2/lp?address=${at(9000)}`);
+    for (let i = 0; i < 2000; i += 50) await Promise.all(Array.from({ length: 50 }, (_, k) => ask(`/s2/lp?address=${at(10_000 + i + k)}`)));
+    calls.length = 0; await ask(`/s2/lp?address=${at(11_999)}`); const newest = upstreamCalls().length; await ask(`/s2/lp?address=${at(9000)}`);
+    ok(newest === 0 && upstreamCalls().length === 1, 'the newest two thousand are kept, and an older one is asked for again');
+  } finally { Date.now = real; }
 }
 
 console.log(`${n} ok`);

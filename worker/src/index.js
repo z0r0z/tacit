@@ -750,14 +750,32 @@ const POINTS_S2_API_BASE = 'https://tacit-points-s2.onrender.com';
 // The reads either service is asked for: the board, the feed, an address's points and its days, and its claim proof. One pattern for both
 // seasons, so a route opened for the second is the first's and nothing else.
 const POINTS_READ_PATH = /^\/(?:leaderboard|recent|points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/;
-// { path, prefix, base } for a path the points proxy forwards (path: what the service is asked for), or null for any other.
+// One address's part in a campaign, with the season always named: /s1/lp?address=0x… (liquidity), mining, tETH kept on Bitcoin and tETH in the Bitcoin pool. A page asks for it by the private
+// route (server/sealed-api.mjs), so the points service sees this one and not the person. The terms alone name nobody: those are read from the service itself.
+const POINTS_PART_PATH = /^\/s([12])(\/(?:lp|mine|tethbtc(?:\/pool)?))$/;
+// (the service lets such an answer stand for half a minute, and counts everyone who asks through this one as a single caller: so it is kept here for as long; &fresh=1 asks past it, for a page that has
+// just registered something and reads what it came to)
+const POINTS_PART_KEEP_MS = 30_000, POINTS_PART_MAX = 2000, pointsParts = new Map();   // season, path and address -> { at, upstream }
+// { path, prefix, base, part } for a path the points proxy forwards (path: what the service is asked for), or null for any other.
 function pointsProxyRoute(pathname, env) {
+  const s2Base = () => String(env?.POINTS_S2_API_BASE || POINTS_S2_API_BASE).replace(/\/+$/, '');
+  const part = POINTS_PART_PATH.exec(pathname);
+  if (part) return { path: part[2], prefix: `/s${part[1]}`, base: part[1] === '2' ? s2Base() : POINTS_API_BASE, part: true };
   const s2 = /^\/s2(\/.*)$/.exec(pathname);
   if (!POINTS_READ_PATH.test(s2 ? s2[1] : pathname)) return null;
   if (!s2) return { path: pathname, prefix: '', base: POINTS_API_BASE };
-  return { path: s2[1], prefix: '/s2', base: String(env?.POINTS_S2_API_BASE || POINTS_S2_API_BASE).replace(/\/+$/, '') };
+  return { path: s2[1], prefix: '/s2', base: s2Base() };
 }
-async function handlePointsProxy(pathname, search, cors, { prefix = '', base = POINTS_API_BASE } = {}) {
+async function handlePointsProxy(pathname, search, cors, { prefix = '', base = POINTS_API_BASE, part = false } = {}) {
+  const said = (u) => new Response(u.body, { status: u.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  const partKey = () => `${base}${pathname}${search}`;
+  if (part) {
+    const asked = new URLSearchParams(search), address = String(asked.get('address') || '').toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(address)) return jsonResponse({ error: 'address must be an Ethereum address' }, 400, { ...cors, 'Cache-Control': 'no-store' });
+    search = `?address=${address}`;
+    const kept = asked.get('fresh') === '1' ? null : pointsParts.get(partKey());
+    if (kept && Date.now() - kept.at < POINTS_PART_KEEP_MS) return said(kept.upstream);
+  }
   let upstream;
   try {
     // Identical reads in flight together share one request to the service. The key carries the season's prefix: the same path is a different
@@ -769,7 +787,12 @@ async function handlePointsProxy(pathname, search, cors, { prefix = '', base = P
   } catch {
     return jsonResponse({ error: 'points service unavailable' }, 502, { ...cors, 'Cache-Control': 'no-store' });
   }
-  return new Response(upstream.body, { status: upstream.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  if (part && upstream.status === 200) {
+    pointsParts.delete(partKey());                         // (put back at the end, so the one that goes when there are too many is the oldest)
+    if (pointsParts.size >= POINTS_PART_MAX) pointsParts.delete(pointsParts.keys().next().value);
+    pointsParts.set(partKey(), { at: Date.now(), upstream });
+  }
+  return said(upstream);
 }
 
 // Prover liveness: the prover services post /prover-heartbeat every ~2m; anyone GETs /prover-health.
