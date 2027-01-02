@@ -1,14 +1,15 @@
 // The slow steps of finding one's own notes, a batch at a time: the secp256k1 shared point of each memo, for a Tacit chain memo its ML-KEM-768 decapsulation, and the
-// notes a bridge mint could have made. They run in a small WebAssembly module (source: build/scan-wasm/src/lib.rs), constant-time in the key and about fifteen times
+// notes a bridge mint or a deposit of the key could have made. They run in a small WebAssembly module (source: build/scan-wasm/src/lib.rs), constant-time in the key and about fifteen times
 // faster than the script.
 //
 //   const fast = await scanFast();                       // null where WebAssembly cannot run: the caller does every memo in script, as it always did
 //   fast.shared(scan, [point33, …])                      // → [Uint8Array(33) | null, …] | null     null for a point the module does not read
 //   fast.decapsulate(kemSecret, [ciphertext1088, …])     // → [Uint8Array(32), …] | null
 //   fast.walk({ grid, pairs, blinding, leaves, check })  // → [[pair, point], …] | null    (confidential-bridge-walk.js)
+//   fast.deposits({ grid, worth, blinding, owner, asset, check })     // → Uint8Array, 8 bytes of each deposit's id | null    (confidential-recovery.js walkWraps)
 //
 // A wrong answer here would hide a note from its owner, so the module is never taken at its word: with each key, its first answer is worked out in script as well
-// (`checkShared`, `checkKem`; `check` looks at every answer of `walk`), and one that differs turns the module off for good. null for a whole answer means "do these in
+// (`checkShared`, `checkKem`; `check` looks at every answer of `walk` and `deposits`), and one that differs turns the module off for good. null for a whole answer means "do these in
 // script". The key is held for the length of a call and wiped.
 import { WASM } from './vendor/tacit-scan.js';
 
@@ -18,7 +19,7 @@ const be32 = (n) => { const o = new Uint8Array(32); for (let i = 31; i >= 0; i--
 
 // x: the module's exports. checkShared(scan: bigint, point33) → bytes and checkKem(kemSecret, ct) → bytes: the same answers in script.
 export function makeScanFast(x, { checkShared, checkKem } = {}) {
-  let off = false, sharedOk = null, kemOk = null, gridIn = null;
+  let off = false, sharedOk = null, kemOk = null, gridIn = null, worthIn = null;
   const io = () => new Uint8Array(x.memory.buffer, x.buf(), MAX * CT);
   const run = (f) => {
     if (off) return null;
@@ -62,30 +63,42 @@ export function makeScanFast(x, { checkShared, checkKem } = {}) {
     });
   }
 
-  // grid: the points to add to the blinding, as [x, y] of 32 bytes each in one Uint8Array (given to the module once and kept there while it is the same array);
-  // pairs: [asset id, owner], 64 bytes each, and leaves, 32 bytes each, likewise. check(hits) → whether the answer is to be believed.
+  // The points to add to the blinding, x and y of 32 bytes each in one Uint8Array, and what each is worth, 8 bytes each: given to the module once, and kept there while it is the same array.
+  const put = (bytes, each, take) => {
+    for (let at = 0; at < bytes.length; at += MAX * CT) {
+      const part = bytes.subarray(at, at + MAX * CT);
+      io().set(part);
+      if (take(at, part.length / each) !== (at + part.length) / each) return false;
+    }
+    return bytes.length > 0;
+  };
+  const hold = (grid) => gridIn === grid || (gridIn = null, put(grid, 64, (at, n) => x.grid(at ? 0 : 1, n)) && (gridIn = grid, true));
+  const scalar = (k) => typeof k === 'bigint' && k > 0n && k >> 256n === 0n;
+  const believed = (answer, check) => { if (check(answer)) return answer; off = true; return null; };
+
+  // pairs: [asset id, owner], 64 bytes each, and leaves, 32 bytes each, likewise in one array. check(hits) → whether the answer is to be believed.
   function walk({ grid, pairs, blinding, leaves, check }) {
     return run(() => {
-      const size = MAX * CT, o = pairs.length / 64, w = leaves.length / 32;
-      if (typeof blinding !== 'bigint' || blinding <= 0n || blinding >> 256n || 32 + pairs.length + leaves.length > size) return null;
-      if (gridIn !== grid) {
-        gridIn = null;
-        for (let at = 0; at < grid.length; at += size) {
-          const part = grid.subarray(at, at + size);
-          io().set(part);
-          if (x.grid(at ? 0 : 1, part.length / 64) !== (at + part.length) / 64) return null;
-        }
-        gridIn = grid;
-      }
+      if (!scalar(blinding) || 32 + pairs.length + leaves.length > MAX * CT || !hold(grid)) return null;
       io().set(be32(blinding)); io().set(pairs, 32); io().set(leaves, 32 + pairs.length);
-      const n = x.walk(o, w) >>> 0;
+      const n = x.walk(pairs.length / 64, leaves.length / 32) >>> 0;
       if (n === NOT_HERE) return null;
-      const out = new DataView(io().slice(0, n * 8).buffer), hits = Array.from({ length: n }, (_, i) => [out.getUint32(i * 8, true), out.getUint32(i * 8 + 4, true)]);
-      if (!check(hits)) { off = true; return null; }
-      return hits;
+      const out = new DataView(io().slice(0, n * 8).buffer);
+      return believed(Array.from({ length: n }, (_, i) => [out.getUint32(i * 8, true), out.getUint32(i * 8 + 4, true)]), check);
     });
   }
-  return { shared, decapsulate, walk, get off() { return off; } };
+
+  // owner and asset: 32 bytes each. check(ids) likewise.
+  function deposits({ grid, worth, blinding, owner, asset, check }) {
+    return run(() => {
+      if (!scalar(blinding) || owner.length !== 32 || asset.length !== 32 || worth.length * 8 !== grid.length || worth.length > MAX * CT || !hold(grid)) return null;
+      if (worthIn !== worth) { worthIn = null; if (!put(worth, 8, (_, n) => x.worth(n))) return null; worthIn = worth; }
+      io().set(be32(blinding)); io().set(owner, 32); io().set(asset, 64);
+      const n = x.deposits() >>> 0;
+      return n * 8 === worth.length ? believed(io().slice(0, n * 8), check) : null;
+    });
+  }
+  return { shared, decapsulate, walk, deposits, get off() { return off; } };
 }
 
 let made = null;
