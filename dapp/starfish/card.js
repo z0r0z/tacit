@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=0dbd891d';
+import { walletRpcFetch, apiFetch, namesBox } from '/private-route.js?cb=0dbd891d';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=aae28498';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=82465903';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
@@ -80,7 +80,7 @@ function load() {
       owner: () => S.address,
       keccak: d.keccak_256,
       read,
-      readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+      readEach: jr.readEach(each, { alone: namesBox }),   // (the price of any token is twenty reads: one request to a node, not twenty)
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       logSpans: true,   // (getLogs reads the range it is given)
