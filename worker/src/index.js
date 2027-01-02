@@ -215,6 +215,9 @@ function safeInt(value, fallback, { min = -Infinity, max = Infinity } = {}) {
   if (n < min || n > max) return fallback;
   return n;
 }
+// Signet's KV keys have no network segment ('ammpool:<id>') and mainnet's have one ('ammpool:mainnet:<id>'), so a prefix list on signet also matches every mainnet key:
+// true for such a key, which a signet list leaves out (see the asset and drop lists).
+const bleedsFromMainnet = (network, name, prefix) => network === 'signet' && name.startsWith(`${prefix}mainnet:`);
 const HRP_BY_NETWORK = { signet: 'tb', mainnet: 'bc' };
 const DUST = 546;
 const ENVELOPE_MAGIC = new TextEncoder().encode('TACIT');
@@ -7342,8 +7345,9 @@ async function ammFollowTick(env, network) {
     if (snap) {
       const pools = [];
       for (let cursor, more = true; more;) {
-        const page = await env.REGISTRY_KV.list({ prefix: network === 'signet' ? 'ammpool:' : `ammpool:${network}:`, cursor });
-        for (const k of page.keys) { const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
+        const prefix = network === 'signet' ? 'ammpool:' : `ammpool:${network}:`;
+        const page = await env.REGISTRY_KV.list({ prefix, cursor });
+        for (const k of page.keys) { if (bleedsFromMainnet(network, k.name, prefix)) continue; const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
         cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
       }
       const bad = ammFollowCheck(pools, snap, followed);
@@ -31468,7 +31472,7 @@ async function _routeFetch(req, env, ctx) {
         // Parallelize the per-key KV.get. The prior sequential-await loop
         // serialized N round-trips; Promise.all collapses them into one
         // parallel fan-out within the worker invocation.
-        const keys = list.keys.filter(k => !k.name.startsWith('coverage-cursor'));
+        const keys = list.keys.filter(k => !k.name.startsWith('coverage-cursor') && !bleedsFromMainnet(network, k.name, prefix));
         const fetched = await Promise.all(keys.map(k => env.REGISTRY_KV.get(k.name, 'json')));
         const out = fetched.filter(Boolean);
         return jsonResponse({ coverage: out }, 200, cors);
@@ -31899,7 +31903,7 @@ async function _routeFetch(req, env, ctx) {
           // Filter out the pool-index keys (different prefix variant — they
           // live under `ammfarmpool:`/`ammfarmbond:` so the bare-prefix scan
           // is safe).
-          const fetched = await Promise.all(list.keys.map(k => env.REGISTRY_KV.get(k.name, 'json')));
+          const fetched = await Promise.all(list.keys.filter(k => !bleedsFromMainnet(network, k.name, prefix)).map(k => env.REGISTRY_KV.get(k.name, 'json')));
           const farms = fetched.filter(v => v && v.farm_id);
           return jsonResponse({
             farms, cursor: list.list_complete ? null : (list.cursor || null),
@@ -31935,7 +31939,7 @@ async function _routeFetch(req, env, ctx) {
         // loop forced N round-trip latencies in serial; Promise.all
         // collapses them into one parallel fan-out (KV.get within a
         // worker invocation has no concurrency budget concern).
-        const fetched = await Promise.all(list.keys.map(k => env.REGISTRY_KV.get(k.name, 'json')));
+        const fetched = await Promise.all(list.keys.filter(k => !bleedsFromMainnet(network, k.name, prefix)).map(k => env.REGISTRY_KV.get(k.name, 'json')));
         const pools = [];
         for (const v of fetched) {
           if (!v) continue;
