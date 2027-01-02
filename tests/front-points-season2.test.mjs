@@ -161,6 +161,15 @@ test('season 2 failing, however it fails, resolves, repaints once and leaves not
   }
 });
 
+test('a read that fails leaves what an earlier one said, and after a claim the old amount is not kept', async () => {
+  const m = mod();
+  w.s2.claim = live(); await m.loadSeason2([USER], true);
+  const had = m.PTS2.get(USER).s; assert.equal(had.state, 'live');
+  w.roadDown = true; await m.loadSeason2([USER], true);
+  assert.equal(m.PTS2.get(USER).s, had); assert.equal(m.owed2Of([{ addr: USER }]), had.owed, 'so what is waiting does not drop out of the totals');
+  assert.match(sheets, /PTS2\.delete\(row\.addr\); await loadSeason2\(\[row\.addr\], true\);/);
+});
+
 test('it is asked again only when forced or after half a minute, and the read in flight is not asked twice; a forced read\'s answer beats an older one that lands later', async () => {
   const m = mod();
   w.s2.claim = live();
@@ -255,17 +264,19 @@ test('season 1\'s claim is as it was: season 1\'s distributor, its own proof, an
 const card = (m, s, { watch = false, i = 0, ms = first, at = 1 } = {}) => { m.PTS2.clear(); if (s !== undefined) m.PTS2.set(USER, { at, s, p: null, n: 1 }); return norm(m.season2Block({ addr: USER }, i, watch, ms).s); };
 const LIVE = (over = {}) => ({ state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false, ...over });
 
-test('the sheet\'s season 2 lines: when it starts before its first day, and from then on a quiet "points are still being counted", never an error', () => {
+test('the sheet\'s season 2 lines: when it starts before its first day, and from then on "points are still being counted" with no list out, or that it could not be read, with a way to ask again', () => {
   const m = mod();
   for (const s of [undefined, null, { state: 'off' }, LIVE({ earned: 0n, claimed: 0n, owed: 0n })]) assert.equal(card(m, s, { ms: before }), '<p class="note">Season 2 starts December 22</p>', `before the first day, whatever came: ${JSON.stringify(s, (_, v) => (typeof v === 'bigint' ? `${v}n` : v))}`);
-  assert.equal(card(m, null, { ms: first }), '<p class="note">Season 2 has started. Points are still being counted.</p>', 'no answer');
+  assert.equal(card(m, null, { ms: first }), '<p class="note err">Season 2 could not be read. <button class="link" type="button" data-retry="points">Try again</button></p>', 'no answer: there may be TAC to claim');
+  assert.equal(card(m, null, { ms: first, watch: true }), '<p class="note err">Season 2 could not be read. Look this address up again in a moment.</p>', 'nor for an address that was only looked up');
   assert.equal(card(m, { state: 'off' }, { ms: first }), '<p class="note">Season 2 has started. Points are still being counted.</p>', 'an empty answer');
   assert.equal(card(m, LIVE({ earned: 0n, claimed: 0n, owed: 0n }), { ms: first }), '<div class="kv"><span>Season 2</span><b>0 TAC</b></div><p class="note">Points are still being counted.</p>', 'an answer with nothing for this address');
   assert.equal(card(m, undefined, { ms: first }), '', 'not asked yet: nothing, not a line that may turn out untrue');
   assert.equal(card(m, null, { ms: first, at: 0 }), '', 'a read still coming: nothing');
-  for (const s of [null, { state: 'off' }, LIVE({ earned: 0n, claimed: 0n, owed: 0n })]) assert.equal(card(m, s, { ms: after }), '', 'after its last day there is no promise left to make');
-  assert.equal(card(m, null, { ms: last }), '<p class="note">Season 2 has started. Points are still being counted.</p>', 'its last day is still season 2');
-  for (const t of [before, first, last, after]) for (const s of [undefined, null, { state: 'off' }, { state: 'wrong' }]) assert.doesNotMatch(card(m, s, { ms: t }), /err|could not|failed|unavailable/i, 'no error line for a service with nothing to say');
+  for (const s of [{ state: 'off' }, LIVE({ earned: 0n, claimed: 0n, owed: 0n })]) assert.equal(card(m, s, { ms: after }), '', 'after its last day there is no promise left to make');
+  assert.match(card(m, null, { ms: after }), /could not be read/, 'what is left to claim has no last day, so an unread one is said then too');
+  assert.equal(card(m, { state: 'off' }, { ms: last }), '<p class="note">Season 2 has started. Points are still being counted.</p>', 'its last day is still season 2');
+  for (const t of [before, first, last, after]) for (const s of [undefined, { state: 'off' }, { state: 'wrong' }]) assert.doesNotMatch(card(m, s, { ms: t }), /err|could not|failed|unavailable/i, 'no error line for a service with nothing to say');
 });
 
 test('the sheet\'s season 2 with a list: earned, claimed, a button to claim what is left (not for an address only looked up), and what it says when it could not read the chain', () => {

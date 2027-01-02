@@ -1,11 +1,11 @@
 import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=58b56794';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=05ff56b2';
 import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
-import { rememberOwed } from '/trade/rewards-dot.js?cb=220b00bc';
+import { rememberOwed } from '/trade/rewards-dot.js?cb=74e5ef58';
 import { readTasks, starfishView } from '/rewards/earn.js?cb=ef700683';
 import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
@@ -220,8 +220,8 @@ function readExtras2(address, signal) {
 }
 const owed2 = (s) => (s?.state === 'live' ? s.owed : 0n);
 const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n);
-// Before season 2's first day the row says when it starts; from then on, with nothing to show yet (its service has said nothing, or has nothing for this address
-// in a published list yet), it says points are still being counted, with a total of 0 when the service answered: a quiet line, never an error.
+// Before season 2's first day the row says when it starts; from then on, with nothing for this address in a published list yet, it says points are still being counted, with a total of 0.
+// A season 2 that could not be read is said to be that, with a way to ask again: there may be TAC to claim behind it.
 const num2 = (x) => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(1) : x.toFixed(2));
 // (words that stay together on a line)
 const nb = (s) => s.replace(/ /g, '\u00a0');
@@ -245,6 +245,7 @@ function clock2(now = Date.now()) {
 const head2 = (now = Date.now()) => { const d = day2(now); return `<h3>Season 2${d >= 1 && d <= DAYS2 ? `<span class="tag on">Day ${d} of ${DAYS2}</span>` : d > DAYS2 ? '<span class="tag">ended</span>' : ''}</h3>`; };
 function season2Row(s, address, now = Date.now(), x = extra2For(address)) {
   const started = now >= START2;
+  if (!s && started) return unread('Season 2', 'Could not read season 2. Try again in a moment.', 2);
   if (!s || s.state === 'off') return lone('Season 2', started ? `Season 2 has started. ${COUNTING2}` : SOON2);
   if (s.state === 'wrong') return lone('Season 2', 'Claiming is not available right now.');
   const lines = todayKv2(x), earning = lines ? `<div class="x"><p class="xh">Earning now</p><dl class="kv">${lines}</dl></div>` : '';
@@ -292,6 +293,7 @@ ninja.addEventListener('click', () => react('wink', 1600));
 
 const figure = (n, text, unit) => `<p class="fig num"><span class="cu" data-to="${n}" data-text="${esc(text)}">${esc(text)}</span><small>${unit}</small></p>`;
 const lone = (title, line, cls = 'mute') => `<div class="rw none"><h3>${title}</h3><p class="st ${cls}">${line}</p></div>`;
+const unread = (title, line, season) => `<div class="rw next"><h3>${title}</h3><p class="st warn">${line}</p><button class="act" type="button" data-again="${season}">Check again</button></div>`;
 const dot = (on) => `<i class="sd${on ? ' on' : ''}"></i>`;
 // (a row drawn from what this browser saw last time shows its figures at once, and its button only says it is checking: nothing is claimed on an old reading)
 let asSeen = false;
@@ -313,7 +315,7 @@ function airdropRow(s, address) {
 // Season 1 ended with UTC day 20808 (2026-12-21), its tETH pockets with it; season 2 began at once. What was earned stays claimable with no deadline.
 const S1_NOTE = 'Ended 21 Dec. What it earned stays yours to claim, with no deadline.';
 function pointsRow(p, address) {
-  if (p.error) return lone('Season 1', `Could not read season 1${p.why ? ` (${p.why})` : ''}. Try again in a moment.`, 'warn');
+  if (p.error) return unread('Season 1', `Could not read season 1${p.why ? ` (${p.why})` : ''}. Try again in a moment.`, 1);
   if (!(p.points > 0) && !(p.earned > 0n)) return '';   // nothing in a season that is over: no row
   const pts = Math.round(p.points).toLocaleString('en-US'), title = '<h3>Season 1<span class="tag">ended</span></h3>';
   const who = `<p class="st mute"><span>${pts} points</span><span id="rank"></span></p>`;
@@ -565,7 +567,7 @@ async function claim(kind, address, btn, to = '') {
         kept.delete(`points2:${address}`);
         await sleep(i ? 2500 : 1500);
         s2 = await readSeason2(address);
-        if (!(s2?.state === 'live' && s2.owed >= was)) break;
+        if (s2 && !(s2.state === 'live' && s2.owed >= was)) break;      // (one that did not come is asked for again)
       }
       if (s2 && out.dataset.address === address) { paintSeason2(address, s2); total2(s2); }
       return true;
@@ -731,7 +733,7 @@ const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 const styles = (href) => new Promise((done) => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href }); l.onload = l.onerror = done; document.head.append(l); });
 const ethCall = (to, data, block = 'latest', o = {}) => readRpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=f72eadf4'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=0d2e13d5'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
     .then(([{ mountFarm }]) => {
       const done = () => { react('up', 3000); said('Farm updated'); showFarm(); farmChanged(); };
       return mountFarm($('#farm-host'), { ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc: readRpc, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => ethUsd, txLink, onDone: done });
@@ -941,9 +943,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-open-farm]')) { openTheFarm(); return; }
   if (e.target.closest('[data-earn]')) { e.preventDefault(); openEarn(); return; }
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); store.set(SEEN, '{}'); showRecent(); return; }
-  if (e.target.closest('[data-again]')) {
+  const again = e.target.closest('[data-again]');
+  if (again) {
     const a = out.dataset.address;
-    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paintSeason2(a, s2); total2(s2); } }); }
+    if (a) { again.disabled = true; again.textContent = 'Reading…'; }
+    // (no answer again leaves the row as it is, its button back)
+    if (a && again.dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paintSeason2(a, s2); total2(s2); } else { again.disabled = false; again.textContent = 'Check again'; } }); }
     else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; tot.badP = !!p.error; paintTotal(); } }); }
     return;
   }

@@ -65,14 +65,15 @@ test('season 2 has nothing yet: no answer is not remembered, an empty answer is 
   assert.ok(w.reads.length > 0 && w.reads.every((r) => r.to === D2 && r.data === `0xc884ef83${USER.slice(2).padStart(64, '0')}`), 'only claimed(account) on season 2\'s distributor');
 });
 
-test('season 2 before and after its first day: the neutral line says when it starts, and from the first day a quiet "points are still being counted"; once the service answers, "Nothing earned yet", or a total of 0 with what is earning', async () => {
+test('season 2 before and after its first day: the neutral line says when it starts; from the first day, a service with no list yet is "points are still being counted" and one that did not answer is said to be unread, with a way to ask again; once it answers, "Nothing earned yet", or a total of 0 with what is earning', async () => {
   const m = mod();
   const before = Date.parse('2026-12-21T23:59:59Z'), first = Date.parse('2026-12-22T00:00:00Z');
   w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };                                  // the service is up, names its distributor, has nothing published yet
   const zero = await m.readSeason2(USER);
   assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
   for (const s of [null, { state: 'off' }, zero]) assert.equal(norm(m.season2Row(s, USER, before)), '<div class="rw none"><h3>Season 2</h3><p class="st mute">Season 2 starts December 22</p></div>', 'before the first day: when it starts');
-  for (const s of [null, { state: 'off' }]) assert.equal(norm(m.season2Row(s, USER, first)), '<div class="rw none"><h3>Season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with no answer');
+  assert.equal(norm(m.season2Row({ state: 'off' }, USER, first)), '<div class="rw none"><h3>Season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with nothing published');
+  assert.equal(norm(m.season2Row(null, USER, first)), '<div class="rw next"><h3>Season 2</h3><p class="st warn">Could not read season 2. Try again in a moment.</p><button class="act" type="button" data-again="2">Check again</button></div>', 'and with no answer: there may be TAC to claim, so it is not said to be still counting');
   // from the first day, with the service answering and nothing earning: one quiet line under the season's day
   assert.equal(norm(m.season2Row(zero, USER, first)), '<div class="rw none s2"><h3>Season 2<span class="tag on">Day 1 of 90</span></h3><p class="st mute">Nothing earned yet</p></div>');
   // and with something earning: a total of 0, when the day settles, and what is earning
@@ -521,7 +522,7 @@ test('both seasons: season 2 is sent only after season 1 confirmed, a failed sea
 // ── season 1's row, now that season 1 is over ──
 test('season 1\'s row: what is left to claim with a note that it does not expire, a quiet row when all of it is claimed, and no row for an address that was never in it', () => {
   const body = cut('const S1_NOTE =', 'let stakeOf = null;', 'season 1\'s note and row');
-  const row = new Function('lone', 'figure', 'tac', 'esc', 'claimUi', `${body}\nreturn pointsRow;`)(
+  const row = new Function('unread', 'lone', 'figure', 'tac', 'esc', 'claimUi', `${body}\nreturn pointsRow;`)((t, l, s) => `<unread ${s}|${t}|${l}>`,
     (t, l, c = 'mute') => `<lone ${t}|${l}|${c}>`, (n, text) => `<fig ${text}>`, (v) => String(v / E18), (s) => s, (kind, label) => `<claim ${kind}|${label}>`);
   const p = { points: 120.4, earned: 5n * E18, claimed: 1n * E18, owed: 4n * E18, unread: false };
   const owing = row(p, '0xabc');
@@ -540,7 +541,7 @@ test('season 1\'s row: what is left to claim with a note that it does not expire
   assert.doesNotMatch(done, /<fig|<claim|button/);
   assert.match(row({ points: 3, earned: 0n, claimed: 0n, owed: 0n }, '0xabc'), /It ended on 21 Dec with nothing to claim here/);
   assert.equal(row({ points: 0, earned: 0n, claimed: 0n, owed: 0n }, '0xabc'), '', 'an address with nothing from season 1 gets no row');
-  assert.equal(row({ error: true, why: 'HTTP 502' }, '0xabc'), '<lone Season 1|Could not read season 1 (HTTP 502). Try again in a moment.|warn>', 'a read that failed is said, not hidden as "nothing"');
+  assert.equal(row({ error: true, why: 'HTTP 502' }, '0xabc'), '<unread 1|Season 1|Could not read season 1 (HTTP 502). Try again in a moment.>', 'a read that failed is said, not hidden as "nothing", with a way to ask again');
 });
 
 test('season 1\'s points by day: the days after its last one, which its service still counts, are not listed', async () => {

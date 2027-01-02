@@ -2236,8 +2236,8 @@ async function claimPoints(r) {
 }
 // ── Points, season 2 ── (what a card says of season 2, and its claim; season 1's claimPoints above is as it was)
 const SEASON2_SOON = 'Season 2 starts December 22', SEASON2_COUNTING = 'Points are still being counted.';
-// A card's season 2 lines. Before its first day they say when it starts; from then on, with no list out for this address yet or no answer, that points are still being counted:
-// a quiet line, never an error. With a list: what the address earned and was paid, what it can claim, and a button to claim it (none for an address that is only looked up).
+// A card's season 2 lines. Before its first day they say when it starts; from then on, with no list out for this address yet, that points are still being counted; and with no answer, that it
+// could not be read, with a way to ask again (there may be TAC to claim behind it). With a list: what the address earned and was paid, what it can claim, and a button to claim it (none for an address that is only looked up).
 function season2Block(r, i, watch, ms = Date.now()) {
   const e = PTS2.get(r.addr), s = e?.s, tac = (v) => fmt(v, 18, 2);
   if (s?.state === 'wrong') return html`<p class="note">Season 2: claiming is not available right now.</p>`;
@@ -2248,8 +2248,10 @@ function season2Block(r, i, watch, ms = Date.now()) {
       : s.owed > 0n ? (watch ? html`<div class="kv"><span>Season 2 to claim</span><b>${tacShort(s.owed)} TAC</b></div><p class="note">Connect this address to claim it.</p>`
         : html`<button class="btn" type="button" data-claim2="${i}">Claim ${tacShort(s.owed)} TAC, season 2</button>`) : ''}`;
   if (ms < SEASON2.start) return html`<p class="note">${SEASON2_SOON}</p>`;
-  if (ms >= SEASON2.end || !e?.at) return html``;
-  return s?.state === 'live' ? html`<div class="kv"><span>Season 2</span><b>0 TAC</b></div><p class="note">${SEASON2_COUNTING}</p>` : html`<p class="note">Season 2 has started. ${SEASON2_COUNTING}</p>`;
+  if (!e?.at) return html``;
+  if (!s) return html`<p class="note err">Season 2 could not be read. ${watch ? 'Look this address up again in a moment.' : html`<button class="link" type="button" data-retry="points">Try again</button>`}</p>`;
+  if (ms >= SEASON2.end) return html``;
+  return s.state === 'live' ? html`<div class="kv"><span>Season 2</span><b>0 TAC</b></div><p class="note">${SEASON2_COUNTING}</p>` : html`<p class="note">Season 2 has started. ${SEASON2_COUNTING}</p>`;
 }
 // Season 2's claim goes to season 2's own distributor, written into this page, whatever the service's answer says; the answer is read again at the press and used only if it names
 // that distributor and carries a proof of the right shape; and the contract's own refusal, asked of it before anything is sent, stops the claim (a list replaced since: one more read).
@@ -2493,7 +2495,7 @@ render.pts = () => {
       const hash = await claimSeason2(row, owed);
       say(status, html`Claiming… ${txLink(hash)}`);
       await waitTx(hash);
-      await loadSeason2([row.addr], true); rerender('pts'); say($('#pts-status'), html`<span class="ok">Claimed.</span> ${txLink(hash)}`); toast('TAC claimed');
+      PTS2.delete(row.addr); await loadSeason2([row.addr], true); rerender('pts'); say($('#pts-status'), html`<span class="ok">Claimed.</span> ${txLink(hash)}`); toast('TAC claimed');
     } catch (e) { txFail(run, status, e); }
   }));
   if (connected) weiForm($('#wei-form'), status);

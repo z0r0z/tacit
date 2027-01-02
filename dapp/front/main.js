@@ -8412,7 +8412,7 @@ function loadSeason2(addrs, force = false) {
   for (const a of new Set(addrs)) {
     const e = PTS2.get(a) || PTS2.set(a, { at: 0, s: null, p: null, n: 0 }).get(a);
     if (force || (!e.p && Date.now() - e.at > 30e3)) {
-      const n = ++e.n, p = readSeason2(a).then((s) => { if (e.n === n) { e.s = s; e.at = Date.now(); } }).finally(() => { if (e.p === p) e.p = null; });
+      const n = ++e.n, p = readSeason2(a).then((s) => { if (e.n === n) { e.s = s || e.s; e.at = Date.now(); } }).finally(() => { if (e.p === p) e.p = null; });
       e.p = p;
     }
     if (e.p) reads.push(e.p);
@@ -12830,7 +12830,7 @@ const VE = { p: null, E: null, M: null, VS: null, at: 0, who: null, feedAt: 0, s
 class VaultStop extends Error { constructor() { super('Cancelled in your wallet. Nothing was sent.'); } }
 const veNo = (e) => (swcNo(e)?.userStopped ? new VaultStop() : e);
 const veEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => escMap[c]);
-const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=81c9bddb'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=ecd163c3'), import('/vault/feed.js?cb=4f61fae8'), import('/vault/math.js?cb=57814eee')])
+const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=81c9bddb'), import('/vault/deployments.js?cb=6ca3e4db'), import('/vault/chain.js?cb=ecd163c3'), import('/vault/feed.js?cb=4f61fae8'), import('/vault/math.js?cb=57814eee')])
   .then(([eng, { DEPLOYMENTS }, C, Fd, M]) => {
     const A = /^0x[0-9a-fA-F]{40}$/, hint = (h) => (h && ['tac', 'synth', 'oracle', 'feed'].every((k) => A.test(h[k] || '')) ? Object.fromEntries(['tac', 'synth', 'oracle', 'feed'].map((k) => [k, h[k].toLowerCase()])) : null);
     VE.M = M;
@@ -16215,7 +16215,7 @@ function swcBar(k) {
 }
 // (its modules are asked for together, by the links in the page's #warm template: the import alone would find them a level at a time)
 const swcWarm = () => { const t = $('#warm'); if (t) document.head.append(t.content); };
-const swcLoad = () => (SWC.p ||= (swcWarm(), import('/swap/card.js?cb=67a545aa')).catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= (swcWarm(), import('/swap/card.js?cb=36b6d108')).catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

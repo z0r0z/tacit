@@ -33,20 +33,23 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://eth-mainnet.nodereal.io" crossorigin>
+<!-- (the private route's two forwarders: what this page shows of a wallet comes by them, so they and the route's own files are ready when it is asked for) -->
+<link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
+<link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- the day's pots, asked for before the script that shows them is here: the same addresses, asked the same way, in rewards/app.js and trade/lp-campaign.js -->
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/sfbucket">
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/lp">
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/mine">
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/leaderboard?day=today&amp;limit=1">
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/starfish" fetchpriority="low">
-<!-- preload-roots: /rewards/app.js -->
+<!-- preload-roots: /rewards/app.js /private-route.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=d037a965">
+<link rel="modulepreload" href="/rewards/app.js?cb=bf7bab68">
 <link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
 <link rel="modulepreload" href="/wallet-prompts.js?cb=8e3022e0">
 <link rel="modulepreload" href="/deposit-pause.js?cb=b97aff72">
 <link rel="modulepreload" href="/rpc-body.js?cb=c03b101c">
-<link rel="modulepreload" href="/trade/connect.js?cb=58b56794">
+<link rel="modulepreload" href="/trade/connect.js?cb=05ff56b2">
 <link rel="modulepreload" href="/walletconnect.js?cb=dc58f42a">
 <link rel="modulepreload" href="/trade/wallet.js?cb=de572451">
 <link rel="modulepreload" href="/trade/sheet.js?cb=222af970">
@@ -59,7 +62,8 @@
 <link rel="modulepreload" href="/trade/fmt.js?cb=5c0001b1">
 <link rel="modulepreload" href="/trade/batch.js?cb=b5583320">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=e6c499d7">
-<link rel="modulepreload" href="/trade/rewards-dot.js?cb=220b00bc">
+<link rel="modulepreload" href="/trade/rewards-dot.js?cb=74e5ef58">
+<link rel="modulepreload" href="/own-reads.js?cb=49511341">
 <link rel="modulepreload" href="/rewards/earn.js?cb=ef700683">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=82465903">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
@@ -700,6 +704,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=d037a965"></script>
+<script type="module" src="/rewards/app.js?cb=bf7bab68"></script>
 </body>
 </html>
