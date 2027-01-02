@@ -1,5 +1,5 @@
 import { activityHistory } from '/activity.js?cb=ae939f76';
-import { v1DepositsOpen } from '/deposit-pause.js';
+import { v1DepositsOpen, payDepositsOpen } from '/deposit-pause.js';
 import { copySecret, clearCopied, COPIED } from '/sign-in.js?cb=b63dbf7e';
 
 export default function install(ctx) {
@@ -1046,7 +1046,7 @@ function v1Swap(el, status) {
 function v1Out(el, status) {
   const held = spendable('eth');
   mount(el, html`
-    <div class="lbl"><span>To</span><span><button type="button" id="o-dev">On this device</button> · <button type="button" id="o-me">${mine()}</button></span></div>
+    <div class="lbl"><span>To</span><span>${payDepositsOpen() ? html`<button type="button" id="o-dev">On this device</button> · ` : ''}<button type="button" id="o-me">${mine()}</button></span></div>
     <div class="amt text"><input id="o-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
     <div class="lbl"><span>Amount</span><button type="button" id="o-max"${maxAria(`Private ${fmt(spendable('eth'), 8, 6)} tETH, use all`)}>${heldLabel('eth', 8, 6, 'tETH')}</button></div>
     <div class="amt"><input id="o-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="tETH to withdraw"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
@@ -1056,14 +1056,14 @@ function v1Out(el, status) {
   let q = null, seq = 0;
   $('#o-me').onclick = () => busy($('#o-me'), async () => { try { to.value = await payingAccount(); to.dispatchEvent(new Event('input')); } catch (e) { sayErr(status, e); } });
   const boxNow = () => (OBOX.pub === S.key?.pubHex ? OBOX.box : null);
-  $('#o-dev').onclick = () => busy($('#o-dev'), async () => {
+  $('#o-dev')?.addEventListener('click', () => busy($('#o-dev'), async () => {
     try {
       const w = await devWalletOn(1); w.watchReceive().catch(() => {});
       const quoted = await w.quote().catch(() => null);
       Object.assign(OBOX, { pub: S.key.pubHex, box: w.receiveBox, min: quoted && /^\d+$/.test(String(quoted.receiveMin)) ? BigInt(quoted.receiveMin) : null });
       to.value = w.receiveBox; to.dispatchEvent(new Event('input'));
     } catch (e) { sayErr(status, e); }
-  });
+  }));
   $('#o-max').onclick = async () => { const v = await maxNotes('eth'); amt.value = v ? plain(v, 8) : ''; amt.dispatchEvent(new Event('input')); };
   const check = async (e) => {
     const my = ++seq;
@@ -1306,7 +1306,7 @@ function privacyCheck(c, amount, to, self) {
   const last = mine.reduce((a, r) => (r.block > (a?.block ?? -1) ? r : a), null);
   if (last) {
     const since = v.ins.filter(([b]) => b > last.block).length;
-    if (since < 5) fair(`${since ? `Only ${since} deposit${since === 1 ? '' : 's'} by others since yours` : 'No one else has deposited since yours'}. Waiting a day, and for a few more, makes this much harder to link.`);
+    if (since < 5) fair(`${since ? `Only ${since} deposit${since === 1 ? '' : 's'} by others since yours` : 'No one else has deposited since yours'}.${payDepositsOpen() ? ' Waiting a day, and for a few more, makes this much harder to link.' : ' Withdrawing in parts, to fresh addresses, makes it harder to link.'}`);
   }
   const large = v.ins.filter(([, x]) => BigInt(x) >= amount).length;
   if (large < 5) {
@@ -1314,7 +1314,7 @@ function privacyCheck(c, amount, to, self) {
     if (large < 2) level = 'weak'; else if (level === 'part') level = 'fair';
   }
   if (self) fair('Your wallet shows as the one sending it.');
-  if (v.ins.length < 25) fair(`The pool on ${chainFull(c.chainId)} is still young: ${v.ins.length} deposit${v.ins.length === 1 ? '' : 's'} so far. Every new deposit makes yours harder to single out.`);
+  if (v.ins.length < 25) fair(payDepositsOpen() ? `The pool on ${chainFull(c.chainId)} is still young: ${v.ins.length} deposit${v.ins.length === 1 ? '' : 's'} so far. Every new deposit makes yours harder to single out.` : `The pool on ${chainFull(c.chainId)} had ${v.ins.length} deposit${v.ins.length === 1 ? '' : 's'} in all.`);
   const crowd = `Your ETH hides among ${W.summary().leaves} notes from ${v.ins.length} deposits in the pool on ${chainFull(c.chainId)}.`;
   return { level, notes, crowd, round: (same || odd) && round && round !== amount ? round : null };
 }
@@ -1328,9 +1328,31 @@ function privacyView(c, amount, to, self) {
     ${p.round ? html`<p class="note"><button class="link" type="button" id="pv-round" data-v="${p.round}">Withdraw ${fmt(p.round, 18, 6)} ETH instead</button></p>` : ''}
     <p class="note">${p.crowd}</p>${full}</div>`;
 }
+// The Pay pool takes no new money: where new private money goes instead, said under the balance.
+const payShutNote = () => (payDepositsOpen() ? '' : html`<p class="note" style="margin-bottom:14px">The Pay pool takes no new deposits. New private money goes into <a href="/starfish/">Starfish</a>.</p>`);
+// ETH that reached this key's deposit address and is not in the private balance yet, with the way to take it in from a wallet.
+const DWAIT = { W: null, at: 0, p: null };
+const devWaiting = (W) => { if (DWAIT.W !== W || Date.now() - DWAIT.at > 30e3) Object.assign(DWAIT, { W, at: Date.now(), p: W.waiting() }); return DWAIT.p; };
+function paintDevWait(W, c, status, step, afterAction) {
+  devWaiting(W).then((w) => {
+    const box = $('#d-wait');
+    if (!w || !box?.isConnected) return;
+    mount(box, html`<div class="callout"><span>${fmt(w, 18, 6)} ETH is waiting ${payDepositsOpen() ? 'there' : 'at your deposit address'}. Sweep it in yourself: proved here, no fee.</span><button class="btn ghost" type="button" id="d-sweep">Sweep in</button></div>`);
+    const b = $('#d-sweep');
+    b.onclick = () => busy(b, async (run) => {
+      try {
+        await payingAccount(); W.connect(payFrom(c.chainId, `Sweep ${fmt(w, 18, 6)} ETH in on this device${c.chainId === 1 ? '' : `, on ${chainFull(c.chainId)}`}`));
+        const h = await W.sweep({ onStep: step });
+        await waitTx(h, { timeoutMs: 20e3, chainId: c.chainId });
+        DWAIT.W = null;
+        afterAction(html`<span class="ok">Swept in.</span> ${txLink(h, c.explorer)}`);
+      } catch (e) { txFail(run, status, e); }
+    });
+  }).catch(() => {});
+}
 function renderDevice(el) {
   if (DEV.tok) return renderTokenPool(el);
-  if (!needKey(el, html`Keep ETH private on ${chainMarks([1])}, proved in your browser.`)) return;
+  if (!needKey(el, payDepositsOpen() ? html`Keep ETH private on ${chainMarks([1])}, proved in your browser.` : 'Open the ETH you hold in the Pay pool, to send or withdraw it.')) return;
   const c = DEV.chain, W = DEV.W && DEV.key === S.key.pubHex + c.chainId ? DEV.W : null;
   const last = DEV.bal == null ? devBal(c.chainId, S.key.pubHex) : null;
   mount(el, html`
@@ -1340,6 +1362,7 @@ function renderDevice(el) {
       <div><div class="v num">${DEV.bal != null ? fmt(DEV.bal, 18, 6) : DEV.err ? html`<span class="err">—</span>` : last != null ? html`<span class="stale">${fmt(last, 18, 6)}</span>` : html`<span class="sk" style="--w:8ch"></span>`}</div><div class="u">ETH, private on ${chainTag(c.chainId)}${DEV.bal != null && DEV.behind ? ' · reading older history' : ''}</div></div>
       <div class="side">${DEV.err ? html`<button class="link" type="button" id="d-rescan">retry</button>` : DEV.bal != null ? html`<button class="link" type="button" id="d-rescan">refresh</button>` : 'updating…'}</div>
     </div>
+    ${payShutNote()}${payDepositsOpen() ? '' : html`<div id="d-wait"></div>`}
     ${segSub('dev', DEV.mode, [['deposit', 'Deposit'], ['send', 'Send'], ['out', 'Withdraw'], ['receive', 'Receive']])}
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);
@@ -1354,6 +1377,7 @@ function renderDevice(el) {
   const step = (m) => { m = String(m).replace(/relayer/gi, 'relay'); say(status, m[0].toUpperCase() + m.slice(1) + '…'); };
   const afterAction = (done) => { say(status, done); deviceSync(true).then(() => rerender('eth')).catch(() => rerender('eth')); };
   const explorer = (h) => txLink(h, c.explorer);
+  if (W && !payDepositsOpen()) paintDevWait(W, c, status, step, afterAction);
   const warm = () => prover(provingNote).then(() => { if (!running('eth') && /^Getting the proving key/.test(status.textContent)) say(status, ''); }).catch(() => {});
   const amountField = (id, label, extra = '') => html`
     <div class="lbl"><span>${label}</span>${extra}</div>
@@ -1468,7 +1492,7 @@ function renderDevice(el) {
     mount(f, html`<div class="hl">
       <div class="hl-h"><b>Pay from this balance in tacit pay</b><a class="btn sm" href="${at('send')}">Pay privately</a></div>
       <ul>
-        <li>To a pool or Tacit address, a name, or an 0x address, held until it blends in</li>
+        <li>To a pool or Tacit address, a name, or an 0x address${payDepositsOpen() ? ', held until it blends in' : ''}</li>
         <li>Someone with no wallet yet: <a href="${at('link')}">send a link</a> they take to any wallet, with no network fee</li>
         <li>Saved recipients, and proof of any payment later, from your key alone</li>
       </ul>
@@ -1476,7 +1500,7 @@ function renderDevice(el) {
     </div>`);
   } else if (DEV.mode === 'out') {
     const dest = c.chainId === 1 ? DEV.dest : 'addr', l2 = DEVICE_CHAINS.find((x) => String(x.chainId) === dest);
-    mount(f, html`${c.chainId === 1 ? segSub('dest', dest, [['addr', 'Address'], ['v1', 'Tacit pool'], ...DEVICE_CHAINS.filter((x) => x.chainId !== 1).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)])]) : ''}
+    mount(f, html`${c.chainId === 1 ? segSub('dest', dest, [['addr', 'Address'], ['v1', 'Tacit pool'], ...DEVICE_CHAINS.filter((x) => x.chainId !== 1 && payDepositsOpen()).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)])]) : ''}
       ${dest === 'addr' ? html`<div class="lbl"><span>To</span><button type="button" id="d-me">${mine()}</button></div>
         <div class="amt text"><input id="d-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>` : ''}
       ${amountField('d-amt', 'Amount', maxPriv)}
@@ -1567,20 +1591,7 @@ function renderDevice(el) {
       <div id="d-wait"></div>
       <p class="note">To ask for an amount, <a href="/pay/eth/#receive&chain=${c.chainId}">get paid by link or QR</a> in tacit pay: each link has a deposit address of its own.</p>` : html`<p class="note">Reading your addresses…</p>`);
     $$('[data-copy]', f).forEach((b) => b.onclick = () => copy(b.dataset.copy));
-    if (W) W.waiting().then((w) => {
-      const box = $('#d-wait');
-      if (!w || !box?.isConnected) return;
-      mount(box, html`<div class="callout"><span>${fmt(w, 18, 6)} ETH is waiting there. Sweep it in yourself: proved here, no fee.</span><button class="btn ghost" type="button" id="d-sweep">Sweep in</button></div>`);
-      const b = $('#d-sweep');
-      b.onclick = () => busy(b, async (run) => {
-        try {
-          await payingAccount(); W.connect(payFrom(c.chainId, `Sweep ${fmt(w, 18, 6)} ETH in on this device${c.chainId === 1 ? '' : `, on ${chainFull(c.chainId)}`}`));
-          const h = await W.sweep({ onStep: step });
-          await waitTx(h, { timeoutMs: 20e3, chainId: c.chainId });
-          afterAction(html`<span class="ok">Swept in.</span> ${explorer(h)}`);
-        } catch (e) { txFail(run, status, e); }
-      });
-    }).catch(() => {});
+    if (W) paintDevWait(W, c, status, step, afterAction);
   }
 }
 const devPools = () => [...DEVICE_CHAINS.filter((x) => x.chainId === 1 || x.chainId === DEV.chain.chainId || (S.key && (devBal(x.chainId, S.key.pubHex) ?? 0n) > 0n)).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]), ...TOKEN_POOLS.map((p) => [p.slug, p.name])];
@@ -1593,7 +1604,7 @@ function pickDevPool(id) {
 
 function renderTokenPool(el) {
   const t = DEV.tok, D = t.dec ?? 18;
-  if (!needKey(el, `Keep ${t.sym} private on Ethereum, proved in your browser.`)) return;
+  if (!needKey(el, payDepositsOpen() ? `Keep ${t.sym} private on Ethereum, proved in your browser.` : `Open the ${t.sym} you hold in the Pay pool, to send or withdraw it.`)) return;
   tkPin(t);
   const W = TK.W && TK.key === S.key.pubHex + t.slug ? TK.W : null;
   const last = TK.bal == null ? devBal(t.slug, S.key.pubHex) : null;
@@ -1604,6 +1615,7 @@ function renderTokenPool(el) {
       <div><div class="v num">${TK.bal != null ? fmt(TK.bal, D, 6) : TK.err ? html`<span class="err">—</span>` : last != null ? html`<span class="stale">${fmt(last, D, 6)}</span>` : html`<span class="sk" style="--w:8ch"></span>`}</div><div class="u">${t.sym}, private on this device</div></div>
       <div class="side">${TK.err ? html`<button class="link" type="button" id="d-rescan">retry</button>` : TK.bal != null ? html`<button class="link" type="button" id="d-rescan">refresh</button>` : 'updating…'}</div>
     </div>
+    ${payShutNote()}
     ${segSub('dev', DEV.mode, [['deposit', 'Deposit'], ['send', 'Send'], ['out', 'Withdraw'], ['receive', 'Receive']])}
     <div id="d-form"></div>
     <div class="status" role="status" id="d-status"></div>`);

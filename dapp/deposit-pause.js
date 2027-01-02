@@ -16,6 +16,8 @@ export const DEPOSIT_CAP_WEI = 10n ** 18n;
 // The V1 pool takes no new money from the app's deposit buttons; what is held there is still sent, swapped and withdrawn. A few features that need a V1 entry to
 // work (the Bitcoin lane's Add ETH, the farms, loans, /spx/, /teth/) keep theirs. The switch is for the tests of the code behind the buttons.
 export const v1DepositsOpen = () => globalThis.__TACIT_V1_DEPOSITS__ === 'on';
+// The Pay pool (the private ETH pool and the token pools beside it) takes no new money; what is held there is still sent, withdrawn and taken in. The switch is for the tests of the code behind the forms.
+export const payDepositsOpen = () => globalThis.__TACIT_PAY_DEPOSITS__ === 'on';
 export const DEPOSIT_PAUSE_NOTE = 'Up to 1 ETH per deposit for now.';
 
 const lc = (s) => String(s || '').toLowerCase();

@@ -27,7 +27,7 @@ function page(names, over = {}) {
     $: (s) => els[s] || null, $$: () => [], document: { createElement: () => el(), documentElement: el() }, window: {}, location: { hash: '', pathname: '/', search: '' }, history: { replaceState() {} }, sessionStorage: { setItem() {} },
     HX: { tab: 'send', send: 'ether', rcpt: '', amt: '', seq: 0 }, S: { key: { pubHex: 'aa', tacit: 'tacit1me' }, address: '0xabc', wallet: null }, P: {}, DEV: {}, TK: {}, XA: {}, HXM: {}, HXD: {}, HXWB: {}, PB: { at: {} }, PROVE_AT: {}, KH: { at: 0, chains: null, ready: null, p: null }, SWC: {}, PFP: { on: false }, TACP: { on: false }, SPXP: false, CHAIN_ON: true, DEPOSITS_PAUSED: false, PL: [],
     INFLIGHT: {}, deferred: new Set(), HX_WTOK: { ether: null, wtac: '0xtac' }, HX_WDEC: {}, HX_XB_BUILTIN: {}, HX_TABS: [['shield'], ['swap'], ['send'], ['earn']], HX_HEAD: [], HX_MEET: new Set(), HX_BR: {}, E10: 10n ** 10n, SEL: { transfer: 'a9059cbb' }, SCAN: 'https://etherscan.io', MEMPOOL: 'https://mempool.space', SATS_DUST: 546n, ASSET_SEND_SATS: 2000n, scanGate: null, hxRcT: 0, hxRcSeq: 1,
-    signing: false, signStep: null, chainOn: () => true, chainEthOn: () => false, hxChainEth: () => false, knownWallet: () => null, otherWallet: () => null, walletDeclined: () => false, signWords: () => '', walletMoved() {},
+    payDepositsOpen: () => false, signing: false, signStep: null, chainOn: () => true, chainEthOn: () => false, hxChainEth: () => false, knownWallet: () => null, otherWallet: () => null, walletDeclined: () => false, signWords: () => '', walletMoved() {},
     sheetOf: () => '', newRun: () => ({ keys: new Set(), jobs: [], txs: [], go() {} }), endRun() {}, rerender() {}, toast() {}, hxInView() {}, matchMedia: () => ({ matches: true }), paintHx() {}, paintHxQ() {},
     html: (s, ...v) => s.reduce((a, x, i) => a + x + (v[i] ?? ''), ''), say: (e, v) => { if (e) e.textContent = String(v); if (v) log.push(String(v)); }, sayErr: (e, x) => log.push('ERR ' + x.message), errText: (e) => e.message, mount: (e, v) => log.push(String(v)),
     hxIsLp: () => false, hxSendSf: () => false, hxSendShut: () => false, isStealthMeta: (a) => /^st:eth:0x[0-9a-f]+$/i.test(a), hxSendTake() {}, HX_DEVK: {}, hxBtcX: () => null, hxPayP: () => null, hxDev: () => null, hxSendOf: (k) => [k, 'ETH', 'eth', 6], hxSendList: () => [['ether', 'ETH'], ['ctac', 'TAC']], xtAddr: () => null, xtOf: () => null, hxRcptLane: () => null, recipientOf: (x) => x, hxGateSync() {}, hxSub() {}, hxHave() {}, hxRecentAdd() {}, hxTyped() {}, hxWalletBals() {}, hxQuote() {}, hxQuoteSoon() {}, hxSendAfter() {}, hxKeepAmt: (f) => f(), hxHomeRequest: () => true, hxSetTab: (t) => { ctx.HX.tab = t; }, hxPressSay() {}, hxPressErr: (e) => log.push('ERR ' + e.message),
@@ -63,16 +63,18 @@ const named = () => {
 
 // A payment link opened while signed out waits for the sign-in. The one that comes may be the sign-in of a payment the user filled in themselves.
 const LINK = 'tacit1' + 'q'.repeat(90) + 'mallory';
-const linked = async (fill) => {
-  const t = page(['hxSendPin', 'hxSendGo', 'chainWantAt', 'chainWantLater', 'chainWantGo', 'hxPreset', 'hxSignIn'], { askKey: () => t.ctx.signs(),
-    S: { key: null, address: '0xabc', wallet: '0xabc', provider: {} }, devResolve: async () => { await wait(60); return { bp: 'bp1bob' }; } });
+const linked = async (fill, open = false) => {
+  const t = page(['hxSendPin', 'pendingSent', 'txFail', 'hxWalletSend', 'hxSendGo', 'chainWantAt', 'chainWantLater', 'chainWantGo', 'hxPreset', 'hxSignIn'], { askKey: () => t.ctx.signs(),
+    payDepositsOpen: () => open, nameAddrM: async (raw) => ({ address: BOB, name: raw }), S: { key: null, address: '0xabc', wallet: '0xabc', provider: {} }, devResolve: async () => { await wait(60); return { bp: 'bp1bob' }; } });
   t.ctx.hxChainPayGo = (u, to) => t.did.push(`pays ${Number(u) / 1e8} to ${to}`); t.ctx.hxSendDepositGo = (k, a, to) => t.did.push(`deposits ${a} ${k} for ${to}`);
   t.ctx.signs = async () => { await wait(5); t.ctx.S.key = { pubHex: 'aa', tacit: 'tacit1me' }; setTimeout(() => { if (t.ctx.HX.chainWant) t.go('chainWantGo()'); }, 0); };      // as setKey does
   t.go(`chainWantLater('send:ctac', '5', ${JSON.stringify(LINK)}); HX.rcpt = HX.chainWant.to; hxPreset('send'); HX.chainWant.at = chainWantAt();`);
   await fill(t); return t;
 };
-{ const t = await linked(async (t) => { Object.assign(t.ctx.HX, { send: 'ether', rcpt: 'bob.eth', amt: '0.01', rcRes: { raw: 'bob.eth', k: 'ether', r: { bp: 'bp1bob', name: 'bob.eth' } } }); t.go('hxSendGo()'); await wait(250); });
+{ const t = await linked(async (t) => { Object.assign(t.ctx.HX, { send: 'ether', rcpt: 'bob.eth', amt: '0.01', rcRes: { raw: 'bob.eth', k: 'ether', r: { bp: 'bp1bob', name: 'bob.eth' } } }); t.go('hxSendGo()'); await until(() => t.did.length); await wait(30); }, true);
   ok(t.did.join() === 'deposits 0.01 ether for bob.eth', 'the payment that was filled in goes, not the one of a link opened earlier', t.did); }
+{ const t = await linked(async (t) => { Object.assign(t.ctx.HX, { send: 'ether', rcpt: 'bob.eth', amt: '0.01', rcName: { raw: 'bob.eth', k: 'ether', name: 'bob.eth', address: BOB } }); t.go('hxSendGo()'); await until(() => t.did.length); await wait(30); });
+  ok(t.did.join() === `${BOB} 0.01` && !t.ctx.S.key, 'with no pool to pay into, the name is paid from the wallet, with no sign-in and still not the link', t.did); }
 { const t = await linked(async (t) => { await t.ctx.signs(); await wait(30); });
   ok(!t.did.length && t.ctx.HX.send === 'ctac' && t.ctx.HX.rcpt === LINK && t.ctx.HX.amt === '5', 'on a card nobody touched, the link’s request is filled in, and waits for a press', [t.did, t.ctx.HX.rcpt, t.ctx.HX.amt]); }
 

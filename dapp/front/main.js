@@ -9,7 +9,7 @@ import * as OWNNODE from '/own-node.js?cb=ed1de110';
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
 import { isMeta as isStealthMeta, parseMeta as parseStealthMeta, moveMinimumWei, TAC_UNIT as STEALTH_UNIT } from '/stealth-withdraw.js?cb=ffeac526';
 import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } from '/eth-nodes.js';
-import { assertNotPausedDeposit, DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
+import { assertNotPausedDeposit, DEPOSITS_PAUSED, v1DepositsOpen, payDepositsOpen } from '/deposit-pause.js';
 import * as ETHN from '/eth-nodes.js';
 import { hedgedRpc, nodeHealth } from '/trade/rpc.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
@@ -2173,6 +2173,7 @@ async function stealthCtx() {
       if (DEV.W && DEV.chain.chainId === 1) DEV.W.sync?.().catch(() => {});
       return h;
     },
+    ...(payDepositsOpen() ? {} : { privateDeposit: null }),      // (the pool takes nothing new: ETH at a one-time address is sent to an address)
   }];
 }
 // a quiet look for payments when a wallet that has used Private receive here opens: a badge on its row in the wallet sheet, nothing else
@@ -3331,7 +3332,7 @@ const ALIAS = { bridge: ['tac', 'bridge'], private: ['eth', 'v1'], device: ['eth
 const linkName = (sheet) => Object.keys(ALIAS).find((k) => ALIAS[k][0] === sheet && ALIAS[k][1] && ALIAS[k][1] === TAB[sheet]) || ({ btc: 'bitcoin', pts: 'points' }[sheet] ?? sheet);
 const VIEW = {
   v1: DEPOSITS_PAUSED || !v1DepositsOpen() ? { send: '', swap: 'swap', out: 'withdraw', btc: 'bitcoin' } : { wrap: '', send: 'send', swap: 'swap', out: 'withdraw', btc: 'bitcoin' },
-  dev: DEPOSITS_PAUSED ? { send: '', out: 'withdraw', receive: 'receive' } : { deposit: '', send: 'send', out: 'withdraw', receive: 'receive' },
+  dev: DEPOSITS_PAUSED || !payDepositsOpen() ? { out: 'withdraw', send: 'send' } : { deposit: '', send: 'send', out: 'withdraw', receive: 'receive' },
   btc: { send: '', receive: 'receive', notes: 'notes' },
   pts: { all: '', day: 'today' },
   wallet: { add: '', out: 'send' },
@@ -3347,7 +3348,7 @@ const SUBLINK = {
       if (p) DEV.tok = p;
       else if (c && (c !== DEV.chain || DEV.tok)) setDeviceChain(c);
       else if (DEV.tok) DEV.tok = null;
-      DEV.mode = viewOf(VIEW.dev, c || p ? parts[1] : parts[0]) || 'deposit';
+      DEV.mode = viewOf(VIEW.dev, c || p ? parts[1] : parts[0]) || (VIEW.dev.deposit == null ? 'out' : 'deposit');
     },
   },
   btc: { get: () => [VIEW.btc[BTC.mode]], set: (_, [p]) => { if (/^[0-9a-f]{64}$/.test(p || '')) { BTC.mode = 'send'; BTC.asset = p; } else BTC.mode = viewOf(VIEW.btc, p) || 'send'; } },
@@ -3590,8 +3591,8 @@ function needKey(el, why, first, then = () => {}) {
 const SEG_NAME = { us: 'USDT', brm: 'Bridge direction', xseg: 'Bridge direction', bwbx: 'Asset', wal: 'Key address', wala: 'Asset', walc: 'Chain', v1: 'Tacit pool', swf: 'Swap from', swt: 'Swap for', chain: 'Chain', dev: 'On this device',
   dest: 'Withdraw to', sps: 'Pay with', btcm: 'Bitcoin', btca: 'Asset', plv: 'Leaderboard period', pfp: 'Share to withdraw', pfr: 'Withdraw as', pfm: 'Farm with' };
 const segSubAll = (name, cur, items) => html`<div class="seg sub" role="tablist"${SEG_NAME[name] ? html` aria-label="${SEG_NAME[name]}"` : ''}>${items.map(([k, label]) => html`<button type="button" role="tab" data-${name}="${k}" aria-selected="${k === cur}">${label}</button>`)}</div>`;
-const SEG_DEPOSIT = { v1: 'wrap', us: 'wrap', dev: 'deposit' };
-const segSub = (name, cur, items) => segSubAll(name, cur, DEPOSITS_PAUSED || (!v1DepositsOpen() && name !== 'dev') ? items.filter(([k]) => SEG_DEPOSIT[name] !== k) : items);
+const SEG_DEPOSIT = { v1: 'wrap', us: 'wrap' };
+const segSub = (name, cur, items) => segSubAll(name, cur, name === 'dev' ? items.filter(([k]) => VIEW.dev[k] != null) : DEPOSITS_PAUSED || !v1DepositsOpen() ? items.filter(([k]) => SEG_DEPOSIT[name] !== k) : items);
 function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.onclick = () => { if (!running(sheetOf(b))) { set(b.getAttribute(`data-${name}`)); syncLink(); } }); }
 
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
@@ -5994,7 +5995,7 @@ async function usdtBackRows(t, arrives) {
       ['Then to take it out', ex.net > 0n ? `${fmt(ex.fee, 6, 2)} to the relay, ${fmt(ex.net, 6, 2)} out` : `${fmt(ex.floor, 6, 2)} to the relay, more than it holds: it stays private until gas is lower`]];
   } catch { return []; }
 }
-const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: DEPOSITS_PAUSED ? 'send' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
+const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: VIEW.dev.deposit == null ? 'out' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
   const [zkm, wm, pm, pos, road] = await Promise.all([
     import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'), import('/pool-road.js?cb=d8d395e6'),
@@ -6387,13 +6388,16 @@ async function devOutSend({ run, c, amount, dest, to = null, self = false, maxFe
 }
 const PAYEE = lazy(async () => (await import('/pq-payee.js')).makePqPayee({ getLogs: (f) => rpc('eth_getLogs', [f], ETH_LOG_NODES), head: async () => Number(BigInt(await rpc('eth_blockNumber', [], ETH_LOG_NODES))) }));
 const sealedTo = async (toR, run) => (toR?.kemHash ? (await PAYEE()).send(toR, run) : run(null, false));
+const payTakes = () => { if (!payDepositsOpen()) throw Object.assign(new Error('The Pay pool takes no new deposits. Nothing was sent.'), { said: true }); };
 async function devDepositSend({ c, amount, to = null, toR = null, step }) {
+  payTakes();
   if (DEV.chain !== c) setDeviceChain(c);
   const W2 = await deviceWallet();
   await payingAccount(); W2.connect(payFrom(c.chainId, `Deposit ${fmt(amount, 18, 6)} ETH${to ? ' to someone else’s private balance' : ''} on this device${c.chainId === 1 ? '' : `, on ${chainFull(c.chainId)}`}`));
   return to ? sealedTo(toR, (pq, plain) => W2.depositTo({ to, amount, onStep: step, pq, plain })) : W2.deposit({ amount, onStep: step });
 }
 async function tokDepositSend({ t, amount, to = null, toR = null, rplan = null, step, status }) {
+  payTakes();
   const D = t.dec ?? 18, owner = await payingAccount();
   const held = BigInt(await ethCall(t.token, SEL.balanceOf + addrWord(owner)));
   if (amount > held) throw new Error(`More than ${your()} holds.`);
@@ -8742,7 +8746,7 @@ const earnRows = () => {
   const r = PGM.rates, n = rateStr, day = utcDay(now());
   return [
     r.wrap && v1DepositsOpen() && ['private', 'teth', 'Wrap ETH into the Tacit pool', `${n(r.wrap)} points per ETH${weightNote('wrap', day)}`],
-    r.evmpooldeposit && ['device', 'eth', 'Deposit ETH on this device', html`${n(r.evmpooldeposit)} per ETH on ${chainMarks([1, 8453, 4663])}${weightNote('evmpooldeposit', day)}${capNote('evmpooldeposit', day)}${shareNote('evmpooldeposit', day)}`],
+    r.evmpooldeposit && payDepositsOpen() && ['device', 'eth', 'Deposit ETH on this device', html`${n(r.evmpooldeposit)} per ETH on ${chainMarks([1, 8453, 4663])}${weightNote('evmpooldeposit', day)}${capNote('evmpooldeposit', day)}${shareNote('evmpooldeposit', day)}`],
     r.zswapeth && ['buy', 'tac', 'Buy TAC with ETH', `${n(r.zswapeth)} per ETH, through the Precision pool${weightNote('zswapeth', day)}`],
     r.cbtcmint && ['borrow', 'cbtc', 'Post a bond toward cBTC', bondEarnText(r, day, n)],
     r.cusdmint && ['borrow', 'cusd', 'Borrow cUSD', `${n(r.cusdmint)} per dollar, when you send the loan yourself${weightNote('cusdmint', day)}`],
@@ -11496,8 +11500,6 @@ const HX_WAY = {
   'tac>chain': { t: 'Tacit chain', p: 'pay privately on its own chain', ic: 'tac', u: 'TAC', mode: 'chainin', pr: 'on the Tacit chain', chain: true, rev: 'ctac>defi' },
   'ctac>defi': { t: 'Private pool', p: 'swap · farm · borrow', ic: 'tac', u: 'TAC', mode: 'chainhop', pr: 'private', chain: true, rev: 'tac>chain' },
 };
-// The Pay pool takes no new money from the page's buttons; what is held there is still sent and withdrawn. (The switch is for the tests of the code behind them.)
-function payDepositsOpen() { return globalThis.__TACIT_PAY_DEPOSITS__ === 'on'; }
 const HX_V1_IN = ['private', 'tacwrap', 'xwrap', 'ppv1', 'chainhop'], HX_PAY_IN = ['pay', 'paytac', 'paytok'];
 function hxWays(sf) {
   const shut = !v1DepositsOpen() && !hxSpxPage(), payShut = !payDepositsOpen();

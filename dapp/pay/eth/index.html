@@ -13,7 +13,7 @@
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <title>tacit pay · ETH</title>
-<meta name="description" content="Private ETH payments on Ethereum, proved on your device and recovered from your key.">
+<meta name="description" content="Open the private ETH you hold in the Pay pool: send it privately, or withdraw it at any time. Recovered from your key.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/pay/eth/">
@@ -187,11 +187,12 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .hero .more { margin-top: 16px; max-width: none; font-size: 12.5px; }
 .hero .more a { color: var(--ink); text-decoration: none; }
 @media (hover: hover) { .hero .more a:hover { text-decoration: underline; } }
-/* Signed in, the page is the form: the pitch gives way to it. */
+/* Signed in, the page is the form: its name and what this pool does stay over it, smaller. */
 body.in .hero { padding: 26px 0 20px; }
-body.in .hero h1 { font-size: clamp(32px, 6vw, 44px); margin: 0; }
+body.in .hero h1 { font-size: clamp(32px, 6vw, 44px); margin: 0 0 8px; }
 body.in .hero h1 br { display: none; }
-body.in .hero p, body.in .facts, body.in .hero .more { display: none; }
+body.in .hero p { font-size: 13.5px; }
+body.in .facts, body.in .hero .more { display: none; }
 
 /* ── cards ── */
 .card { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; margin: 0 0 14px; }
@@ -811,8 +812,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </header>
 
   <section class="hero" aria-labelledby="hero-h">
-    <h1 id="hero-h">Simple, private <br>payments in <em>ETH</em>.</h1>
-    <p>Pay anyone privately in ETH on Ethereum. Large amounts go into pools of equal-size notes, and the rest into your private balance. Deposits and withdrawals show on chain.</p>
+    <h1 id="hero-h">Your private <em>ETH</em>.</h1>
+    <p>This pool takes no new deposits. What you hold here is yours to send privately or withdraw at any time. New private ETH goes into <a href="/starfish/">Starfish</a>.</p>
     <ul class="facts">
       <li>Proved on your device</li>
       <li>Recovered from your key</li>
@@ -835,6 +836,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="seg sub" role="tablist" aria-label="Asset" id="assets" hidden></div>
       <div class="bal" id="bal"></div>
       <div id="held" hidden></div>
+      <div id="waits" hidden></div>
       <div class="poolstat" id="poolstat"></div>
       <div class="seg sub" role="tablist" aria-label="Action" id="tabs"></div>
       <div id="form"></div>
@@ -910,7 +912,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
-import { assertNotPausedDeposit, DEPOSITS_PAUSED, DEPOSIT_CAP_WEI } from '/deposit-pause.js';
+import { assertNotPausedDeposit, DEPOSITS_PAUSED, DEPOSIT_CAP_WEI, payDepositsOpen, depositWei } from '/deposit-pause.js';
 import { prfBytesToScalar } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=f22c71e3';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ea13b67f';
@@ -1356,7 +1358,10 @@ async function prove(input) {
 const warm = () => { if (!navigator.connection?.saveData) prover().catch(() => {}); };
 const warmIfSaved = () => { if (PROVER.cached) (globalThis.requestIdleCallback || setTimeout)(warm); };
 
-const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: DEPOSITS_PAUSED ? 'send' : 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
+// The pool takes no new money: no form here offers a deposit, and no wallet is asked for one.
+const SHUT = DEPOSITS_PAUSED || !payDepositsOpen();
+const assertOpen = (...txs) => { if (SHUT && txs.flat().some((t) => depositWei(t) > 0n)) throw Object.assign(new Error('This pool takes no new deposits. Nothing was sent.'), { said: true }); };
+const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: SHUT ? 'withdraw' : 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
 const KEPT = { on: !!tabKeyRead(), opening: false };
 // The pool mode of Deposit is off until switched on: open the page once with ?pool=1 (?pool=0 turns it off again).
 const POOL_ON = (() => {
@@ -1505,7 +1510,7 @@ async function ensureChain(id) {
 // A send through the wallet, with what the page asked for and the nonce the wallet most likely used noted (activity.js sendGuess): where no node holds the transaction (a wallet on a
 // private mempool) a speed-up can still be followed from it.
 async function walletSend(c, tx) {
-  assertNotPausedDeposit(tx);
+  assertOpen(tx); assertNotPausedDeposit(tx);
   const A = await import('/activity.js').catch(() => null), ask = () => S.provider.request({ method: 'eth_sendTransaction', params: [tx] });
   return A?.sendGuess ? A.sendGuess({ read: await rpcOn(c), request: ask, from: tx.from, to: tx.to, value: tx.value ? BigInt(tx.value) : 0n, data: tx.data || '0x' }) : ask();
 }
@@ -1892,6 +1897,7 @@ function boxScan(c, from = 1, gap = BOX_GAP) {
 function linkMoved(c = null) {
   const k = linkIndex();
   if (k != null) { watchLinks(); watchLinkBoxes().catch(() => {}); }
+  if (SHUT) poolP?.then((p) => p.repaint(), () => {});      // the pool account's list, under Withdraw, waits for the next fresh address too
   paintLinkWait();
   if (S.busy) return;
   if (FORM.needsLink || (k != null && FORM.linkK != null && FORM.linkK !== k) || (FORM.paidShown !== undefined && FORM.paidShown !== paidSig())) renderForm();
@@ -2499,7 +2505,8 @@ function privacyCheck(c, amount, to, via) {
   let wait = null;
   if (last) {
     const since = v.ins.filter(([b]) => b > last.block).length, hours = last.time ? (Date.now() / 1000 - last.time) / 3600 : Infinity;
-    if (since < 5 || hours < 24) wait = { since, hours: hours === Infinity ? 0 : 24 - hours };
+    if (!SHUT && (since < 5 || hours < 24)) wait = { since, hours: hours === Infinity ? 0 : 24 - hours };
+    if (SHUT && since < 5) fair(`${since ? `Only ${since} deposit${since === 1 ? '' : 's'} by others since yours` : 'No one else has deposited since yours'}. Withdrawing in parts, to fresh addresses, makes it harder to link.`);
     if (wait) fair(`${since ? `Only ${since} deposit${since === 1 ? '' : 's'} by others since yours` : 'No one else has deposited since yours'}${last.time ? `, ${ago(last.time)}` : ''}. Waiting a day, and for more deposits, makes it much harder to link.`);
   }
   const large = v.ins.filter(([, x]) => BigInt(x) >= amount).length;
@@ -2508,7 +2515,7 @@ function privacyCheck(c, amount, to, via) {
     if (large < 2) level = 'weak'; else if (level === 'strong') level = 'fair';
   }
   if (via === 'self') fair('Your wallet shows as the one sending it.');
-  if (v.ins.length < YOUNG_POOL) fair(`The pool on ${c.full} has ${v.ins.length} deposit${v.ins.length === 1 ? '' : 's'} so far. Each new one makes yours harder to single out.`);
+  if (v.ins.length < YOUNG_POOL) fair(`The pool on ${c.full} has ${v.ins.length} deposit${v.ins.length === 1 ? '' : 's'}${SHUT ? ' in all.' : ' so far. Each new one makes yours harder to single out.'}`);
   const crowd = `Your ETH hides among ${st.leaves ?? '…'} notes from ${v.ins.length} deposits in the pool on ${c.full}.`;
   return { level, notes, crowd, wait, round: (same || odd) && round && round !== amount ? round : null };
 }
@@ -2635,7 +2642,7 @@ function switchChain(c, tab = null) {
   if (!c) return;
   S.chain = c; writeJson(CHAIN_PREF, c.chainId);
   if (S.tok && S.tok.chain !== c) { S.tok = null; writeJson(TOK_PREF, null); dropAmounts(); }
-  if (tab) S.tab = DEPOSITS_PAUSED && tab === 'deposit' ? 'send' : tab;
+  if (tab) S.tab = TABS.some(([k]) => k === tab) ? tab : 'withdraw';
   if (S.dest !== 'addr' && c.chainId !== 1) S.dest = 'addr';
   say($('#status'), '');
   renderApp();
@@ -2700,10 +2707,37 @@ function paintHeld() {
     done(c, r.hash, r.refunded ? 'Returned to a deposit address of your key.' : 'Finished.');
   }));
 }
+// ETH at a deposit address of this key that is not in the private balance yet, each with the way to take it in where the relay does not.
+function waitRows(c) {
+  const st = CH[c.chainId], min = minOf(st.serviceQuote), rows = st.waitBoxes || [];
+  return html`${rows.map(([i, v, old]) => {
+    const self = old || (min && v < min) || !receiveUp(c);
+    return html`<div class="callout"><span>${fmt(v, 18, 6)} ETH is ${self ? 'waiting' : 'on its way in'} at ${i ? 'a fresh address' : 'your deposit address'}${old ? ' from before post-quantum notes' : ''}${self ? (receiveUp(c) ? ', below the relay’s minimum.' : '. The relay can’t take this one right now.') : '. The relay will collect it.'}</span>${self ? html`<button class="btn ghost sm" type="button" id="f-sweep-${old ? 'c' : ''}${i}" data-sweep="${i}" data-old="${old ? '1' : ''}" ${S.busy ? 'disabled' : ''}>Take it in</button>` : ''}</div>`;
+  })}${rows.some(([, v]) => (min && v < min) || !receiveUp(c)) ? html`<p class="note">Taking it in yourself has no relay fee. Your wallet pays the network fee and shows as the one collecting.</p>` : ''}`;
+}
+function wireSweeps(root, c) {
+  $$('[data-sweep]', root).forEach((sw) => sw.onclick = () => act(sw, async (step) => {
+    const W2 = await walletOn(c);
+    await signerFor(c).ready();
+    const i = Number(sw.dataset.sweep), old = sw.dataset.old === '1', v = (cur().waitBoxes || []).find(([x, , o]) => x === i && !!o === old)?.[1] ?? 0n;
+    const h = await W2.sweep({ index: i, classical: old, onStep: step });
+    justDid(c, { kind: i ? 'link' : 'box', v, tx: h });
+    await finish(c, h, 'self', 'Taken in.');
+  }));
+}
+function paintWaits() {
+  const el = $('#waits'), c = S.chain;
+  if (!el) return;
+  el.hidden = !SHUT || !S.key || !!S.tok || !cur().waitBoxes?.length;
+  if (el.hidden || el.querySelector('[aria-busy="true"]')) return;
+  keepFocus(el, () => mountOnce(el, waitRows(c)));
+  wireSweeps(el, c);
+}
 function paintBal() {
   const c = S.chain, st = cur(), el = $('#bal');
   paintPoolStat();
   paintHeld();
+  paintWaits();
   if (S.tok) return paintTokBal(el);
   if (REQ.v && S.key && !REQ.v.tok && !REQ.v.paid && !REQ.v.state && REQ.v.pf !== privFirstFor(REQ.v)) paintReq();
   el.hidden = !S.key;
@@ -2720,8 +2754,8 @@ function paintBal() {
     syncChain(c, true).finally(() => { REFRESHING.delete(c.chainId); paintBal(); });
   };
 }
-const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']].filter(([k]) => !(DEPOSITS_PAUSED && k === 'deposit'));
-function renderApp() { paintProof(); paintGift(); paintReq(); paintDue(); paintChains(); paintBal(); renderTabs(); renderForm(); $('#points').hidden = linkOnly() || !!S.tok; }
+const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']].filter(([k]) => !(SHUT && (k === 'deposit' || k === 'receive')));
+function renderApp() { paintProof(); paintGift(); paintReq(); paintDue(); paintChains(); paintBal(); renderTabs(); renderForm(); $('#points').hidden = SHUT || linkOnly() || !!S.tok; }
 const linkOnly = () => !S.key && !!(GIFT.v || REQ.v);
 function renderTabs() {
   mount($('#tabs'), html`${TABS.map(([k, l]) => html`<button type="button" role="tab" id="tab-${k}" data-tab="${k}" aria-controls="form" aria-selected="${k === S.tab ? 'true' : 'false'}" tabindex="${k === S.tab ? '0' : '-1'}" ${S.busy ? 'disabled' : ''}>${l}</button>`)}`);
@@ -2738,7 +2772,7 @@ function renderForm() {
     if (!S.key) {
       if (KEPT.on) return mount(f, html`<p class="gate-p">Opening your wallet…</p>`);
       if (linkOnly()) { mount(f, html`<p class="gate-p">Have a Tacit wallet? <button class="link" type="button" id="g-open">Open it</button> to keep this private.</p>`); $('#g-open').onclick = askKey; return; }
-      mount(f, html`<div class="gate"><p class="gate-p">Your private ETH, opened with the wallet you already have or a passkey.</p><button class="btn" type="button" data-gate>${knownWallet() ? 'Open your wallet' : 'Sign in'}</button></div>`);
+      mount(f, html`<div class="gate"><p class="gate-p">${SHUT ? 'Open your private ETH with the wallet you already have or a passkey, then send or withdraw it.' : 'Your private ETH, opened with the wallet you already have or a passkey.'}</p><button class="btn" type="button" data-gate>${knownWallet() ? 'Open your wallet' : 'Sign in'}</button></div>`);
       $('[data-gate]', f).onclick = askKey;
       return;
     }
@@ -2800,7 +2834,7 @@ function holderBoost() {
 }
 let PTSINFO = false;
 // ETH deposited here earns points outside season 2 (its 90 days from 2026-12-22 pay for other things: ptsLede says which).
-const depEarns = (ms = Date.now()) => ms < Date.UTC(2026, 11, 22) || ms >= Date.UTC(2026, 11, 22) + 90 * 864e5;
+const depEarns = (ms = Date.now()) => !SHUT && (ms < Date.UTC(2026, 11, 22) || ms >= Date.UTC(2026, 11, 22) + 90 * 864e5);
 const PTS_WHY = 'A deposit earns 1,000 points per ETH, times an early bonus that shrinks as deposits add up, a boost for holding TAC for a day, and 1.2 with Privacy Pools. An estimate: the program counts from its own records.';
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-ptsinfo]');
@@ -3027,11 +3061,11 @@ function poolPanel() {
   return (poolP ||= (async () => {
     const ui = await import('/assoc-pool-ui.js?cb=bb0c7f15'), c = CHAINS[0], call = await rpcOn(c);
     return ui.makeAssocPanel({
-      html, mount, copy, toast, fmt, parseUnits, short, amountField,
+      html, mount, copy, toast, fmt, parseUnits, short, amountField, closed: SHUT,
       tacitPriv: hexToBytes(S.key.priv),
       rpc: (m, p) => call(m, p),
       wallet: () => (S.wallet && S.provider ? { address: S.wallet, send: async (tx) => { const sg = signerFor(c); await sg.ready(); return sg.send(tx); } } : null),
-      fresh: poolFresh,
+      connect: () => connectNow(), fresh: poolFresh,
       arrived: (i) => watchBox(c, i, true),
       makeWorker: () => new Worker('/assoc-pool-prove-worker.js?cb=6df7373d', { type: 'module' }),
       store: kv, explorer: c.explorer, appUrl: 'https://v1.privacypools.com',
@@ -3056,8 +3090,9 @@ function poolDeposit(f, seg) {
   FORM.needsLink = k == null; FORM.linkK = k ?? undefined;
   mount(f, html`${seg}<div id="pool-host"></div>`);
   $$('[data-dep]', f).forEach((b) => b.onclick = () => setDepMode(b.dataset.dep));
-  poolPanel().then((p) => { const h = $('#pool-host'); if (h?.isConnected) p.attach(h); }).catch((e) => mount($('#pool-host'), html`<p class="note err">${errText(e)}</p>`));
+  showPool();
 }
+const showPool = () => poolPanel().then((p) => { const h = $('#pool-host'); if (h?.isConnected) p.attach(h); }).catch((e) => { const h = $('#pool-host'); if (h) mount(h, html`<p class="note err">${errText(e)}</p>`); });
 
 // The large-pool cards: loaded when asked for, given what the page owns. A failure leaves the deposit form as it was.
 // What is left of a split deposit after the whole notes: the form's ordinary deposit into the private balance.
@@ -3185,24 +3220,13 @@ function formDeposit(f) {
         <div class="addr"><code>${fresh.address}</code><button class="link" type="button" data-copy="${fresh.address}">copy</button></div>
         <p class="note">For a payment from a private pool<a class="mk" href="https://v1.privacypools.com" target="_blank" rel="noopener" aria-label="Privacy Pools" title="Privacy Pools"><svg aria-hidden="true"><use href="#i-pp"/></svg></a>, or any source to keep apart from the address above. Use it once: it is also your next payment link’s address.</p></div>` : ''}
       <p class="note mute">Points go to the address that sent the ETH, so a deposit from an exchange or a private pool earns none.</p>
-      ${(st.waitBoxes || []).map(([i, v, old]) => {
-        const self = old || (min && v < min) || !receiveUp(c);
-        return html`<div class="callout"><span>${fmt(v, 18, 6)} ETH is ${self ? 'waiting' : 'on its way in'} at ${i ? 'a fresh address' : 'your deposit address'}${old ? ' from before post-quantum notes' : ''}${self ? (receiveUp(c) ? ', below the relay’s minimum.' : '. The relay can’t take this one right now.') : '. The relay will collect it.'}</span>${self ? html`<button class="btn ghost sm" type="button" id="f-sweep-${old ? 'c' : ''}${i}" data-sweep="${i}" data-old="${old ? '1' : ''}">Take it in</button>` : ''}</div>`;
-      })}
-      ${(st.waitBoxes || []).some(([, v]) => (min && v < min) || !receiveUp(c)) ? html`<p class="note">Taking it in yourself has no relay fee. Your wallet pays the network fee and shows as the one collecting.</p>` : ''}
+      ${waitRows(c)}
       <p class="more"><button class="link" type="button" id="f-check">Check for arrivals</button></p>`);
     $$('[data-copy]', f).forEach((b) => b.onclick = () => copy(b.dataset.copy, 'Deposit address copied'));
     const dq = $('#f-dqr');
     if (dq && W) mount(dq, qrSvg(`ethereum:${W.receiveBox}@${c.chainId}`, Math.min(dq.clientWidth || 220, 220), 'QR code of your deposit address'));      // an EIP-681 URI, so a wallet app that scans it pays on this chain
     $('#f-check').onclick = async () => { try { watchBox(c, 0, true); for (const i of linkRange()) watchBox(c, i); await syncChain(c, true); if (S.chain !== c || S.tok) return; say($('#status'), cur().waiting > 0n ? `${fmt(cur().waiting, 18, 6)} ETH is on its way in.` : cur().err || cur().waiting == null ? 'Could not check just now. Try again in a moment.' : 'Nothing waiting at the deposit address.'); } catch (e) { if (S.chain === c && !S.tok) sayErr($('#status'), e); } };
-    $$('[data-sweep]', f).forEach((sw) => sw.onclick = () => act(sw, async (step) => {
-      const W2 = await walletOn(c);
-      await signerFor(c).ready();
-      const i = Number(sw.dataset.sweep), old = sw.dataset.old === '1', v = (cur().waitBoxes || []).find(([x, , o]) => x === i && !!o === old)?.[1] ?? 0n;
-      const h = await W2.sweep({ index: i, classical: old, onStep: step });
-      justDid(c, { kind: i ? 'link' : 'box', v, tx: h });
-      await finish(c, h, 'self', 'Taken in.');
-    }));
+    wireSweeps(f, c);
     if (LARGE_ON && c.chainId === 1 && W) largeName(c, W);
   } else {
     mount(f, html`${seg}
@@ -3566,7 +3590,7 @@ function formSend(f) {
     const change = bal != null && plan ? bal - plan.total : null;
     // A name that publishes a deposit address can be paid from the wallet: that is the way when the private balance cannot cover the payment
     // (not when it does, spread over too many notes: that stays private), and a visible choice, one link, when a private payment is possible
-    const nm = LARGE_ON && okTo.bp && chainKeeper(c) ? nameOf(raw) : null, seen = nm && boxSeen.get(nm);
+    const nm = !SHUT && LARGE_ON && okTo.bp && chainKeeper(c) ? nameOf(raw) : null, seen = nm && boxSeen.get(nm);
     const noPrivate = bal != null && !plan && !tooSpread(a, cap);
     if (nm && !seen && !boxAsked.has(nm)) {
       boxAsked.add(nm);
@@ -3591,7 +3615,7 @@ function formSend(f) {
       return;
     }
     if (bal != null && !plan && tooSpread(a, cap)) return R.set(html`<p class="note err" role="alert">${spreadText(c, cur(), maxSpend(cap), 'Send up to')}</p>${viaLink}`);
-    if (okTo.addr && bal != null && !plan) {
+    if (!SHUT && okTo.addr && bal != null && !plan) {
       const have = maxSpend(cap);
       dep = depositFor(a, cap);
       R.set(html`${kvRow('Your private balance covers', `${ethDown(have)} ETH`)}
@@ -3726,6 +3750,7 @@ function formLink(f) {
     const cap = atCap(fee), plan = spendPlan(a + cf, cap), change = bal != null && plan ? bal - plan.total : null, self = routeOf(tab) === 'wallet';
     if (bal != null && !plan) {
       if (tooSpread(a + cf, cap)) return note(spreadText(c, cur(), maxSpend(cap, cf), 'Make a link of up to'), true);
+      if (SHUT) return note('More than your private balance covers with the fees.', true);
       const have = maxSpend(cap);
       dep = depositFor(a + cf, cap);
       R.set(html`${kvRow('Your private balance covers', `${ethDown(have)} ETH`)}
@@ -3865,7 +3890,7 @@ function paintDue() {
   el.hidden = !list.length;
   if (!list.length || el.querySelector('[aria-busy="true"]')) return;
   const self = routeOf('send') === 'wallet';
-  keepFocus(el, () => mountOnce(el, html`<div class="lbl"><span>Waiting to pay</span><span>until it blends in</span></div>
+  keepFocus(el, () => mountOnce(el, html`<div class="lbl"><span>Waiting to pay</span>${SHUT ? '' : html`<span>until it blends in</span>`}</div>
     ${list.map((d) => {
       const c = chainOf(d.chain), a = BigInt(d.amount), st = CH[c.chainId], who = nameFor(d.to) || short(d.to);
       const fee = relayFee('send', c), cap = atCap(fee), plan = st.bal != null && fee != null ? spendPlan(a, cap, st) : null, covers = !!plan, bad = badSum(d.to);
@@ -3879,14 +3904,14 @@ function paintDue() {
         : st.bal == null || !p ? 'Checking…'
         : fee == null ? (st.quoteErr ? 'The relay can’t take this one right now. Try again in a moment, or choose your wallet under Send.' : 'Checking…')
         : thin ? spreadText(c, st, maxSpend(cap, 0n, st), 'From Send, pay up to')
-        : !covers ? `Waiting for your deposit to reach your private balance on ${c.full}.`
+        : !covers ? (SHUT ? 'More than your private balance covers with the fee.' : `Waiting for your deposit to reach your private balance on ${c.full}.`)
         : p.wait ? `${p.wait.since >= 5 ? `${p.wait.since} deposits by others since yours` : `${p.wait.since} of 5 deposits by others since yours`}${p.wait.hours > 0 ? `, and ≈ ${Math.ceil(p.wait.hours)} h to go` : ''}. Waiting longer makes it harder to link to you.`
-        : 'Ready: enough others have deposited since yours.';
+        : SHUT ? 'Ready to pay.' : 'Ready: enough others have deposited since yours.';
       return html`<div class="due-i"><div class="h"><b>Pay ${who}</b><span class="num">${exact(a)} ETH</span></div>
         <div class="req-m">on ${cname(c)} · to <span class="nw">${viewAddr(d.to)}</span></div>
         <p class="note">${line}</p>
         ${fee != null && !bad ? html`${feeRow(fee, self)}${mergeRow(fee, plan?.merges, self)}` : ''}
-        <div class="foot-a"><button class="btn ${ready ? '' : 'ghost'} sm" type="button" id="due-${d.id}" data-due="${d.id}" ${covers && !bad && !S.busy ? '' : 'disabled'}>${ready ? `Pay ${who} now` : 'Pay now anyway'}</button><button class="link" type="button" id="undue-${d.id}" data-undue="${d.id}">cancel</button></div></div>`;
+        <div class="foot-a"><button class="btn ${ready ? '' : 'ghost'} sm" type="button" id="due-${d.id}" data-due="${d.id}" ${covers && !bad && !S.busy ? '' : 'disabled'}>${ready || SHUT ? `Pay ${who} now` : 'Pay now anyway'}</button><button class="link" type="button" id="undue-${d.id}" data-undue="${d.id}">cancel</button></div></div>`;
     })}
     <p class="note">Until you pay, the ETH stays in your private balance.</p>`));
   $$('[data-undue]', el).forEach((b) => b.onclick = () => { dropDue(b.dataset.undue); paintDue(); });
@@ -3919,9 +3944,10 @@ function payDue(id) {
 
 function formWithdraw(f) {
   const c = S.chain, tab = 'withdraw', l2 = S.dest !== 'addr' ? chainOf(S.dest) : null, wdOn = LARGE_ON && c.chainId === 1 && !l2;
+  const poolHere = SHUT && POOL_ON && c.chainId === 1;      // with no Deposit tab, the pool account's deposits are listed here
   const bridgeFee = BRIDGE_Q.fee?.[S.dest];
   mount(f, html`
-    ${c.chainId === 1 && (chainShown(CHAINS[1]) || chainShown(CHAINS[2])) ? html`<div class="seg sub" role="tablist" aria-label="Withdraw to">
+    ${!SHUT && c.chainId === 1 && (chainShown(CHAINS[1]) || chainShown(CHAINS[2])) ? html`<div class="seg sub" role="tablist" aria-label="Withdraw to">
       <button type="button" role="tab" id="dest-addr" data-dest="addr" aria-selected="${!l2 ? 'true' : 'false'}" tabindex="${!l2 ? '0' : '-1'}">An address</button>
       ${chainShown(CHAINS[1]) ? html`<button type="button" role="tab" id="dest-8453" data-dest="8453" aria-selected="${l2?.chainId === 8453 ? 'true' : 'false'}" tabindex="${l2?.chainId === 8453 ? '0' : '-1'}" aria-label="Your Base balance" title="Your Base balance">${cname(CHAINS[1], true)}</button>` : ''}
       ${chainShown(CHAINS[2]) ? html`<button type="button" role="tab" id="dest-4663" data-dest="4663" aria-selected="${l2?.chainId === 4663 ? 'true' : 'false'}" tabindex="${l2?.chainId === 4663 ? '0' : '-1'}" aria-label="Your Robinhood Chain balance" title="Your Robinhood Chain balance">${cname(CHAINS[2], true)}</button>` : ''}
@@ -3929,7 +3955,7 @@ function formWithdraw(f) {
     ${l2 ? '' : html`<div class="lbl"><span>To</span>${S.wallet ? html`<button type="button" id="f-me">My wallet</button>` : ''}</div>
       <div class="amt text"><input id="f-wto" placeholder="${S.oneTime && c.chainId === 1 ? 'st:eth:… or an 0x address that registered one' : '0x… or name.wei, a fresh address'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>
       ${c.chainId === 1 ? html`<label class="chk" id="f-otl"><input type="checkbox" id="f-ot"${S.oneTime ? ' checked' : ''}>Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label>
-      <details class="otwhy"><summary>What is this?</summary><p class="note">A one-time address is a fresh Ethereum address made for this payment alone from the recipient’s st:eth: address. Only their key can find it and spend from it, so nobody watching the chain can tell the payment went to them, and two payments to them are not linked. They find it in Private receive on tacit.finance, and anyone can make a st:eth: address there or on Receive here.</p></details>
+      <details class="otwhy"><summary>What is this?</summary><p class="note">A one-time address is a fresh Ethereum address made for this payment alone from the recipient’s st:eth: address. Only their key can find it and spend from it, so nobody watching the chain can tell the payment went to them, and two payments to them are not linked. They find it in Private receive on tacit.finance, where anyone can make a st:eth: address.</p></details>
       <p class="note" id="f-othint" hidden>This name has a one-time address. <button class="link" type="button" id="f-otuse">Pay it there instead</button></p>` : ''}`}
     ${amountField('f-wamt', 'Amount', html`<button type="button" id="f-max">Max</button>`)}
     ${!l2 && c.chainId === 1 ? html`<div class="lbl" id="f-woutrow"><span>Receive as<select id="f-wout" aria-label="Receive as"><option value="">ETH</option></select></span></div>` : ''}
@@ -3938,7 +3964,7 @@ function formWithdraw(f) {
     <button class="btn" type="button" id="f-go" aria-describedby="f-rcpt" disabled>${l2 ? `Move to ${l2.full}` : 'Withdraw'}</button>
     <p class="note">${l2 ? `Moves ETH over ${l2.full}’s canonical bridge into your private balance there, usually within minutes. The move, its amount and your deposit address there show on Ethereum; which of your notes paid does not.`
       : S.oneTime && c.chainId === 1 ? html`The amount and the fresh address it lands at show on chain, ${routeNote(tab, 'but nothing links them to you or to the recipient’s own address.', 'and so does your wallet as the sender; nothing links the address to the recipient’s own.')}`
-      : html`The address and the amount show on chain, ${routeNote(tab, 'but nothing links them to you, and the relay cannot change them.', 'and so does your wallet as the sender.')}`}</p>${wdOn ? html`<div id="lg-wd"></div><div id="lg-in"></div>` : ''}`);
+      : html`The address and the amount show on chain, ${routeNote(tab, 'but nothing links them to you, and the relay cannot change them.', 'and so does your wallet as the sender.')}`}</p>${wdOn ? html`<div id="lg-wd"></div><div id="lg-in"></div>` : ''}${poolHere ? html`<div id="pool-host" style="margin-top:18px"></div>` : ''}`);
   wireRoute(f, tab);
   $$('[data-dest]', f).forEach((b) => b.onclick = () => { S.dest = b.dataset.dest; renderForm(); if (S.dest !== 'addr') bridgeQuote(S.dest); });
   const to = $('#f-wto'), amt = $('#f-wamt'), go = $('#f-go'), rc = $('#f-rcpt');
@@ -4214,6 +4240,7 @@ function formWithdraw(f) {
     largeWithdraw(c, (list) => { wdList = list; FORM.check?.(); }).then((x) => { if (x) { wd = x.ctl; wdPlan = x.planExit; wdWarn = x.exitWarning; wdFeePct = x.feePercent || wdFeePct; FORM.check?.(); } });
     largeIntake(c);
   }
+  if (poolHere) showPool();
 }
 const MAX_NOTE_FEE_PERCENT = 3;
 const BRIDGE_Q = { fee: {}, prepay: {}, busy: {}, failed: {} };
@@ -4505,7 +4532,7 @@ function drawReq() {
   const held = !own && !r.paid && S.busy > 0, mine = held && S.tab === 'send' && S.sendMode !== 'link' && lc(DRAFT['f-to'] || '') === lc(r.bp);
   if (!own) checkReqBox(r, c);
   const used = r.boxPaid?.[c.chainId] === true, reading = r.boxPaid?.[c.chainId] === null;
-  const noWallet = used || DEPOSITS_PAUSED;
+  const noWallet = used || SHUT;
   const walletBtn = noWallet ? '' : html`<button class="btn ${privFirst ? 'ghost' : ''}" type="button" id="req-wallet" ${reading ? html`disabled aria-busy="true"` : ''}>Pay from a wallet</button>`;
   mount($('#req-body'), html`
     <div class="lbl"><span>Payment request</span><button class="link" type="button" id="req-x">dismiss</button></div>
@@ -4515,8 +4542,8 @@ function drawReq() {
     ${own ? html`<p class="note">This is your own request. Share its link or QR code from Receive.</p>` : r.paid ? '' : html`
       ${!r.amount ? html`<div class="amt act"><input id="req-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${ethIcon}ETH</span></div>` : ''}
       ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || noWallet ? html`<button class="btn" type="button" id="req-priv"${noWallet ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || noWallet ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
-      ${used ? html`<p class="note warn">${BOX_USED}</p>` : ''}
-      <p class="note">${DEPOSITS_PAUSED ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + (depEarns() ? ' It earns you TAC points. ' : ' ')}Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
+      ${used ? html`<p class="note warn">${SHUT ? 'This request’s deposit address has been paid already.' : BOX_USED}</p>` : ''}
+      <p class="note">${SHUT ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + (depEarns() ? ' It earns you TAC points. ' : ' ')}Privately, from your own private ETH: nothing on chain links you to them.${SHUT ? ' This pool takes no new deposits, so if you hold none here, ask them for another address to pay.' : ''}</p>`}`);
   sayLive($('#req-status'), own ? '' : r.paid ? html`${{
     mining: html`<span class="spin" aria-hidden="true"></span>Paid ${exact(r.paid.a)} ETH · waiting for the block`,
     pending: html`<span class="warn">Paid ${exact(r.paid.a)} ETH, still pending. Check it on the explorer before paying again.</span>`,
@@ -4853,7 +4880,7 @@ function paintRecover() {
       return html`<li><div class="h"><b>${one ? 'Paid a one-time address' : label}${one ? html` for <span class="nw">${one.who}</span>` : r.kind === 'out' ? html` to <span class="nw">${viewAddr(r.to)}</span>` : r.kind === 'bridge' ? html` to ${dest ? cname(dest, true) : r.dest}` : ''}</b><span class="${isIn ? 'in' : ''}">${isIn ? '+' : r.kind === 'self' ? '' : '−'}${fmt(r.v, 18, 6)} ETH</span></div>
         <div class="f">${cmark(r.chain)}${bits ? ` · ${bits}` : ''} · ${txLink(r.chain, r.tx)}${r.proof ? html` · <button class="link" type="button" id="prove-${r.chain.chainId}-${r.tx}-${r.proof.k}" data-proof="${r.chain.key}:${r.tx}:${r.proof.k}:${r.proof.e.toString(16).padStart(64, '0')}">copy proof</button>` : ''}</div></li>`;
     })}</ul>
-    <p class="note">Only you and the recipient know who a private payment went to: the chain holds the amount sealed to their key.</p>` : CHAINS.every((c) => CH[c.chainId].hist) ? html`<p class="note">No payments yet. Deposit to start.</p>` : ''}`));
+    <p class="note">Only you and the recipient know who a private payment went to: the chain holds the amount sealed to their key.</p>` : CHAINS.every((c) => CH[c.chainId].hist) ? html`<p class="note">No payments yet.${SHUT ? '' : ' Deposit to start.'}</p>` : ''}`));
   $('#rc-chain').onchange = (e) => { S.rcChain = e.target.checked; };
   el.querySelector('details.adv').ontoggle = (e) => { S.advOpen = e.target.open; };
   $('#rc-go').onclick = (e) => {
@@ -5263,7 +5290,7 @@ async function canBatch(c) {
   return ['supported', 'ready'].includes(caps[at(c.chainId) ?? at(0)]?.atomic?.status);
 }
 async function sendBatch(c, calls, sent = () => {}) {
-  assertNotPausedDeposit(calls);
+  assertOpen(calls); assertNotPausedDeposit(calls);
   await ensureChain(c.chainId);
   let id;
   try {
@@ -5416,7 +5443,7 @@ function tokEarnLine(t) {
   const from = v.terms ? '' : ` from ${new Date(e.fromDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`;
   return html`<div>Deposits earn TAC${from}: up to ${cap} TAC a dollar, ${part.toLocaleString('en-US')} TAC a day shared in this pool.</div>`;
 }
-const tokPoolLine = (t) => { tokPool(t); const p = TK[t.id].pool; return p ? html`<div>The private ${t.sym} pool holds ${fmt(p.held, t.dec, 2)} ${t.sym} in ${p.notes.toLocaleString('en-US')} notes. Young: its first deposits have little company.</div>${tokEarnLine(t)}` : ''; };
+const tokPoolLine = (t) => { tokPool(t); const p = TK[t.id].pool; return p ? html`<div>The private ${t.sym} pool holds ${fmt(p.held, t.dec, 2)} ${t.sym} in ${p.notes.toLocaleString('en-US')} notes.${SHUT ? '' : ' Young: its first deposits have little company.'}</div>${SHUT ? '' : tokEarnLine(t)}` : ''; };
 
 function paintAssets() {
   const el = $('#assets');
@@ -5681,8 +5708,8 @@ function drawTokReq(r) {
     ${isNameReq(r) && !r.rid ? '' : html`<div class="req-m">ID <b class="num nw">${r.rid || addressId(r.bp)}</b> · they see the same ID under their Tacit address</div>`}
     ${own ? html`<p class="note">This is your own request. Share its link or QR code from Receive.</p>` : r.paid ? '' : html`
       ${!r.amount ? html`<div class="amt act"><input id="req-amt" inputmode="decimal" data-dec="${t.dec ?? 18}" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${tokIcon(t)}${t.sym}</span></div>` : ''}
-      ${held || r.state === 'proving' ? '' : html`<div class="row2"><button class="btn${privFirst ? '' : ' ghost'}" type="button" id="req-priv">Pay privately</button><button class="btn${privFirst ? ' ghost' : ''}" type="button" id="req-wallet">Pay from a wallet</button></div>`}
-      <p class="note">Privately, from your own private ${t.sym}: nothing on chain links you to them. From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first.</p>`}`);
+      ${held || r.state === 'proving' ? '' : html`<div class="row2"><button class="btn${privFirst || SHUT ? '' : ' ghost'}" type="button" id="req-priv"${SHUT ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>${SHUT ? '' : html`<button class="btn${privFirst ? ' ghost' : ''}" type="button" id="req-wallet">Pay from a wallet</button>`}</div>`}
+      <p class="note">Privately, from your own private ${t.sym}: nothing on chain links you to them. ${SHUT ? 'This pool takes no new deposits, so if you hold none here, ask them for another address to pay.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first.'}</p>`}`);
   sayLive($('#req-status'), own ? '' : r.paid ? html`${{
     mining: html`<span class="spin" aria-hidden="true"></span>Paid ${fmt(r.paid.a, t.dec, 6)} ${t.sym} · waiting for the block`,
     pending: html`<span class="warn">Paid ${fmt(r.paid.a, t.dec, 6)} ${t.sym}, still pending. Check it on the explorer before paying again.</span>`,
