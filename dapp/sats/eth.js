@@ -7,7 +7,7 @@
 
 import { makeEvmPoolZk } from '/evm-pool-zk.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
-import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=74b9a785';
+import { evmPoolKeys, makeEvmPoolWallet, jsonRpc, lastPress } from '/evm-pool-wallet.js?cb=b3ce34fd';
 import { vkHash } from '/evm-pool-zk-prover.js?cb=00ff69c2';
 import { poolRecipient } from '/pool-recipient.js';
 import { L2_BRIDGES } from '/evm-pool-gateway.js';
@@ -252,10 +252,11 @@ export async function mount(root, ctx) {
   }
 
   // The relay's fee for this spend now, shown in a confirmation with its cap; the spend then refuses a higher quote.
-  async function confirmFee(w, words, gas = null) {
-    const q = await w.quote(gas);
+  // `pay`: [kind, to, amount]. One pressed before that nobody answered for is said to be finished by this press, not made again (evm-pool-wallet.js `once`).
+  async function confirmFee(w, pay, words, gas = null) {
+    const q = await w.quote(gas), before = w.unanswered(...pay);
     const cap = capOf(q.fee);
-    if (!confirm(`${words}\n\nThe relay's fee is at most ${fmtEth(cap)}, from your private balance (the same again for each pair of notes it combines first).`)) {
+    if (!confirm(`${words}${before && `\n\n${before}`}\n\nThe relay's fee is at most ${fmtEth(cap)}, from your private balance (the same again for each pair of notes it combines first).`)) {
       throw new Error('Cancelled.');
     }
     return cap;
@@ -364,9 +365,9 @@ export async function mount(root, ctx) {
     sendBtn.onclick = () => action(sendBtn, async () => {
       if (!val('eth-to').trim()) throw new Error('Enter a Tacit address (tacit1…) or pool address (bp1…).');
       const to = poolRecipient(val('eth-to'), 'mainnet'), amount = parseEth(val('eth-amt'));
-      const maxFee = await confirmFee(w, `Send ${fmtEth(amount)} privately to ${short(to, 10)} on ${chain.name}?`);
-      const h = await w.send({ to, amount, maxFee, onStep: step });
-      status.replaceChildren(`Sent ${fmtEth(amount)} privately in `, explorer(h), '.');
+      const maxFee = await confirmFee(w, ['send', to, amount], `Send ${fmtEth(amount)} privately to ${short(to, 10)} on ${chain.name}?`);
+      const h = await w.send({ to, amount, maxFee, onStep: step, once: true });
+      status.replaceChildren(`Sent ${fmtEth(amount)} privately in `, explorer(h), `.${lastPress(h)}`);
       root.querySelector('#eth-amt').value = '';
       refresh();
     });
@@ -378,12 +379,12 @@ export async function mount(root, ctx) {
         const dest = CHAINS.find((c) => String(c.chainId) === bseg.querySelector('[aria-pressed="true"]').dataset.chain);
         const amount = parseEth(val('eth-bamt'));
         const gas = BRIDGE_GAS[L2_BRIDGES[dest.chainId]?.kind] || null;
-        const maxFee = await confirmFee(w, `Move ${fmtEth(amount)} to your private ETH address on ${dest.name}? The amount shows on Ethereum.`, gas);
-        const h = await w.bridgeOut({ toChainId: dest.chainId, amount, l2Rpc: jsonRpc(dest.rpc), maxFee, onStep: step });
+        const maxFee = await confirmFee(w, ['bridge', dest.chainId, amount], `Move ${fmtEth(amount)} to your private ETH address on ${dest.name}? The amount shows on Ethereum.`, gas);
+        const h = await w.bridgeOut({ toChainId: dest.chainId, amount, l2Rpc: jsonRpc(dest.rpc), maxFee, onStep: step, once: true });
         // The destination's relay collects the arrival; tell it to watch (the wallet there may never have been opened).
         const there = makeEvmPoolWallet({ zk, keys: evmPoolKeys(zk, ctx.wallet.priv), keeper: dest.keeper, prove: null, chain: { chainId: dest.chainId, pool: POOL, router: ROUTER, rpc: jsonRpc(dest.rpc), deployBlock: dest.deployBlock } });
         there.watchReceive().catch(() => {});
-        status.replaceChildren(`Sent to ${dest.name} in `, explorer(h), '. It arrives at your private ETH address there in a few minutes.');
+        status.replaceChildren(`Sent to ${dest.name} in `, explorer(h), `. It arrives at your private ETH address there in a few minutes.${lastPress(h)}`);
         root.querySelector('#eth-bamt').value = '';
         refresh();
       });
@@ -391,9 +392,9 @@ export async function mount(root, ctx) {
     wdBtn.onclick = () => action(wdBtn, async () => {
       const to = val('eth-wto').trim(), amount = parseEth(val('eth-wamt'));
       if (!/^0x[0-9a-fA-F]{40}$/.test(to) || BigInt(to) === 0n) throw new Error('Enter a 0x address to withdraw to.');
-      const maxFee = await confirmFee(w, `Withdraw ${fmtEth(amount)} to ${short(to, 8)} on ${chain.name}? The withdrawal and its amount show on chain.`);
-      const h = await w.withdraw({ to, amount, maxFee, onStep: step });
-      status.replaceChildren(`Withdrawn ${fmtEth(amount)} in `, explorer(h), '.');
+      const maxFee = await confirmFee(w, ['withdraw', to, amount], `Withdraw ${fmtEth(amount)} to ${short(to, 8)} on ${chain.name}? The withdrawal and its amount show on chain.`);
+      const h = await w.withdraw({ to, amount, maxFee, onStep: step, once: true });
+      status.replaceChildren(`Withdrawn ${fmtEth(amount)} in `, explorer(h), `.${lastPress(h, 'withdrawal')}`);
       root.querySelector('#eth-wamt').value = '';
       refresh();
     });

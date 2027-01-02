@@ -182,7 +182,7 @@ test('the gas the form asks the relay to price is what withdrawStealth asks for:
   const intent = stealthCallIntent(ex, 10n ** 16n, { refund: ADDR, deadline: 1n, nonce: 1n });
   assert.equal(intent.calls.length, 2, 'a payment and an announcement');
   assert.ok(/450_000 \+ 250_000 \* \(intent\.calls\?\.length \?\? 1\)/.test(wallet), 'withdrawAndCall prices a call intent at the base plus 250,000 a call');
-  assert.ok(/withdrawAndCall\(\{ intent, amount: a, via, maxFee, onStep \}\)/.test(wallet), 'and withdrawStealth passes it no gas of its own');
+  assert.ok(/withdrawAndCall\(\{ intent, amount: a, via, maxFee, onStep, once: once && \['stealth', to, a\], back \}\)/.test(wallet), 'and withdrawStealth passes it no gas of its own');
   assert.equal(ONE_TIME_GAS, 450_000 + 250_000 * intent.calls.length);
   assert.equal(ONE_TIME_GAS, 950_000);
 });
@@ -216,7 +216,7 @@ test('the page: the option is drawn on Ethereum’s address form only, and a one
   const at = (s) => go.indexOf(s);
   assert.ok(at('const way = oneWay();') > 0 && at('const way = oneWay();') < at('const tOut = !l2 ? outTok() : null;') && at('const tOut = ') < at('const px = notesFor(a);'), 'the one-time send comes first');
   assert.ok(at("if (!l2 && !OT && oneOn()) throw new Error('The one-time address option is still loading.") > 0 && at("is still loading.") < at('const way = oneWay();'), 'and the Withdraw button refuses, before it decides which way the payment goes, while the module is not in');
-  assert.ok(/W\.withdrawStealth\(\{ to: raw, amount: a, via, maxFee: via \? null : capOf\(fee\), onStep: step \}\)/.test(go), 'withdrawStealth gets the typed recipient, the amount and the capped fee');
+  assert.ok(/W\.withdrawStealth\(\{ to: raw, amount: a, via, maxFee: via \? null : capOf\(fee\), onStep: step, once: true \}\)/.test(go), 'withdrawStealth gets the typed recipient, the amount and the capped fee, and keeps a payment nobody answered for');
   assert.ok(/OT\.lookupTarget\(raw, rpc\)/.test(go) && /if \(!found\.ok\) throw/.test(go), 'the recipient is read again before anything is proved, and a refusal sends nothing');
   assert.ok(/e\?\.feeMoved != null\) Object\.assign\(OTQ/.test(go), 'a fee that moved is taken as the new one, so pressing again does not fail the same way');
   assert.ok(/rememberOneTime\(r\.hash, \{ to: r\.to, who \}\)/.test(go), 'the payment is remembered by its transaction');

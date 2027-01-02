@@ -933,7 +933,7 @@ import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/evm-pool-zk.js?cb=2f062779","/btc-pool-zk.js?cb=5ce0a001","/amm-bjj.js?cb=c614361e","/evm-pool-wallet.js?cb=74b9a785","/btc-shielded-pool.js?cb=18d86fa7","/vendor/tacit-poseidon.min.js?cb=b1f540d0","/btc-pool-zk-boundary.js?cb=8b5772ac","/amm-sigma.js?cb=55891a74","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/evm-pool-scan.js?cb=29781590","/stealth-withdraw.js?cb=ffeac526","/evm-pool-open-relays.js?cb=7f300089","/evm-pool-gateway.js?cb=460629cc","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/evm-pool-zk.js?cb=2f062779","/btc-pool-zk.js?cb=5ce0a001","/amm-bjj.js?cb=c614361e","/evm-pool-wallet.js?cb=b3ce34fd","/btc-shielded-pool.js?cb=18d86fa7","/vendor/tacit-poseidon.min.js?cb=b1f540d0","/btc-pool-zk-boundary.js?cb=8b5772ac","/amm-sigma.js?cb=55891a74","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/evm-pool-scan.js?cb=29781590","/stealth-withdraw.js?cb=ffeac526","/evm-pool-open-relays.js?cb=7f300089","/evm-pool-gateway.js?cb=460629cc","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -1153,13 +1153,13 @@ function sayLive(el, view) {
 
 const mods = lazy(async () => {
   const [zkm, wm, gw, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-gateway.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=b3ce34fd'), import('/evm-pool-gateway.js'),
     import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return {
     zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), poolAsset: zkm.poolAsset, extDataHash: zkm.extDataHash,
-    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, zapDeposit: wm.zapDeposit, pqReceiveKeys: wm.pqReceiveKeys, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
+    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, zapDeposit: wm.zapDeposit, pqReceiveKeys: wm.pqReceiveKeys, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, lastPress: wm.lastPress || (() => ''), sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
     receiveKeys: gw.receiveKeys, receiveBoxAddress: gw.receiveBoxAddress, RECEIVE_FEE_BPS: gw.RECEIVE_FEE_BPS, vkHash: pm.vkHash,
   };
 });
@@ -1530,7 +1530,7 @@ const PSW = { w: null, n: 0, wait: new Map() };
 function pswDrop() { PSW.w?.terminate(); PSW.w = null; for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); }
 function pswWorker() {
   if (PSW.w) return PSW.w;
-  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=7eee7406', { type: 'module' }); } catch { return null; }
+  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=d2fee637', { type: 'module' }); } catch { return null; }
   PSW.w.onmessage = (e) => PSW.wait.get(e.data?.id)?.(e.data);
   PSW.w.onerror = pswDrop;
   return PSW.w;
@@ -1605,7 +1605,7 @@ function backfillChain(c) {
     syncChain(c, true).then(() => historyOf(c, true));
   });
 }
-const sealing = lazy(() => import('/evm-pool-wallet.js?cb=74b9a785'));
+const sealing = lazy(() => import('/evm-pool-wallet.js?cb=b3ce34fd'));
 // `whole`: a state that held the whole history is read whole again, in the worker, before a wallet is made from it (syncInWorker, walletOn), and the
 // balance it showed stays on screen, as older history being read, until then; without it the new state begins at a catch-up point.
 async function freshWallet(c, whole = false) {
@@ -2941,6 +2941,7 @@ const STEP_WORDS = {
   'confirm in your wallet': 'Confirm in your wallet…', 'someone else got in first, proving again': 'Another payment landed first. Proving again…', 'combining notes first': 'Combining two notes first…',
   'reading the pool again': 'Reading the pool again…', 'a spend of these funds is queued already; waiting for it': 'Another payment from this balance is in line. Waiting for it…',
   'a spend of these funds is on its way already; waiting for it': 'Another payment from this balance is already on its way. Waiting for it…',
+  'the relay did not answer; looking for the payment on the chain': 'The relay did not answer. Looking for your payment on chain…',
 };
 const stepWords = (m) => STEP_WORDS[m] || m[0].toUpperCase() + m.slice(1);
 const KEEP_OPEN = 'Keep this page open until it finishes.';
@@ -3047,7 +3048,8 @@ function offerProof() {
 }
 document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-sproof]'); if (b) copy(`${location.origin}/pay/eth/#proof=${b.dataset.sproof}`, 'Proof link copied.'); });
 async function finish(c, h, via, text) {
-  if (await mined(c, h, via)) { done(c, h, text); return true; }
+  const before = (await mods()).lastPress(h);      // (an earlier press of the same payment made it, and it was found in a block: its receipt is not asked for)
+  if (before || await mined(c, h, via)) { done(c, h, text + before); return true; }
   say($('#status'), html`<span class="warn">${UNMINED}</span> ${txLink(c, h)}`);
   toast(UNMINED);
   return false;
@@ -3586,11 +3588,11 @@ function formSend(f) {
     if (!raw || !a || !valid) return;
     if (fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
     const cap = atCap(fee), plan = spendPlan(a, cap), who = known || okTo.label, self = routeOf(tab) === 'wallet';
-    const change = bal != null && plan ? bal - plan.total : null;
+    const change = bal != null && plan ? bal - plan.total : null, was = pressed(okTo.addr ? 'withdraw' : 'send', okTo.bp || raw, a), lacks = bal != null && !plan && !was;
     // A name that publishes a deposit address can be paid from the wallet: that is the way when the private balance cannot cover the payment
     // (not when it does, spread over too many notes: that stays private), and a visible choice, one link, when a private payment is possible
     const nm = !SHUT && LARGE_ON && okTo.bp && chainKeeper(c) ? nameOf(raw) : null, seen = nm && boxSeen.get(nm);
-    const noPrivate = bal != null && !plan && !tooSpread(a, cap);
+    const noPrivate = lacks && !tooSpread(a, cap);
     if (nm && !seen && !boxAsked.has(nm)) {
       boxAsked.add(nm);
       boxOfName(nm).then((r) => { boxSeen.set(nm, r); if (to.value.trim().toLowerCase() === nm) FORM.check?.(); });
@@ -3613,8 +3615,8 @@ function formSend(f) {
       go.disabled = false;
       return;
     }
-    if (bal != null && !plan && tooSpread(a, cap)) return R.set(html`<p class="note err" role="alert">${spreadText(c, cur(), maxSpend(cap), 'Send up to')}</p>${viaLink}`);
-    if (!SHUT && okTo.addr && bal != null && !plan) {
+    if (lacks && tooSpread(a, cap)) return R.set(html`<p class="note err" role="alert">${spreadText(c, cur(), maxSpend(cap), 'Send up to')}</p>${viaLink}`);
+    if (!SHUT && okTo.addr && lacks) {
       const have = maxSpend(cap);
       dep = depositFor(a, cap);
       R.set(html`${kvRow('Your private balance covers', `${ethDown(have)} ETH`)}
@@ -3623,7 +3625,7 @@ function formSend(f) {
       go.textContent = S.wallet ? `Deposit ${fmt(dep, 18, 6)} ETH, pay later` : 'Connect wallet to deposit';
       return;
     }
-    if (bal != null && !plan) return bad(`More than your private balance covers with the fee.${seen?.code === 'no-box' ? ` ${nm} has not published a deposit address, so it cannot be paid from a wallet here. The Deposit tab can deposit into its private balance.` : ''}`);
+    if (lacks) return bad(`More than your private balance covers with the fee.${seen?.code === 'no-box' ? ` ${nm} has not published a deposit address, so it cannot be paid from a wallet here. The Deposit tab can deposit into its private balance.` : ''}`);
     shownFee = fee;
     const whole = !self && fee > 0n && !(REQ.v && !REQ.v.paid) && maxed(amt);
     R.set(html`${who ? kvRow('To', html`${who} → ${viewAddr(okTo.bp || okTo.addr, 8)}`) : ''}
@@ -3632,7 +3634,7 @@ function formSend(f) {
       ${feeRow(fee, self)}
       ${mergeRow(fee, plan?.merges, self)}
       ${change != null ? keptRow(change, fee) : ''}
-      ${okTo.addr ? privacyView(c, a, raw, routeOf(tab) === 'wallet' ? 'self' : null) : ''}${viaLink}`);
+      ${okTo.addr ? privacyView(c, a, raw, routeOf(tab) === 'wallet' ? 'self' : null) : ''}${viaLink}${pressedNote(was)}`);
     if (okTo.addr) { later.hidden = !privacyCheck(c, a, raw, null)?.wait; go.textContent = `Pay ${who || short(raw)} now`; }
     go.disabled = false;
   };
@@ -3672,7 +3674,7 @@ function formSend(f) {
         const via = viaFor(tab);
         if (via) await signerFor(c).ready();
         const whole = !via && !!maxFee && !(REQ.v && !REQ.v.paid) && maxed(amt, W);
-        const h = await W.withdraw({ to: raw, amount: whole ? 'max' : a, via, maxFee, onStep: step });
+        const h = await W.withdraw({ to: raw, amount: whole ? 'max' : a, via, maxFee, onStep: step, once: whole ? a : true });
         clearDraft('f-amt', 'f-to');
         return finish(c, h, via, `Paid ${nameFor(raw) || short(raw)} ${whole ? 'at least ' : ''}${exact(a)} ETH.`);
       }
@@ -3686,7 +3688,7 @@ function formSend(f) {
       if (paysReq) beginPaid(req, c, a, via === 'self');
       let h;
       if (ofReq) await req.pqWait;
-      try { h = await pqSend(ofReq ? pqFor(r, req.kemHash) : r, (pq, plain) => W.send({ to: r.bp, amount: whole ? 'max' : a, via, maxFee, onStep: step, pq, plain })); }
+      try { h = await pqSend(ofReq ? pqFor(r, req.kemHash) : r, (pq, plain) => W.send({ to: r.bp, amount: whole ? 'max' : a, via, maxFee, onStep: step, pq, plain, once: whole ? a : true })); }
       catch (e) { if (paysReq && !sentMaybe(e)) forgetPaid(req); throw e; }
       if (paysReq) { Object.assign(req, { paid: { h, c, a, self: via === 'self' }, state: 'mining', err: null, lost: null, paidAt: Date.now() }); rememberPaid(req); }
       clearDraft('f-amt', 'f-to');
@@ -3696,9 +3698,14 @@ function formSend(f) {
     });
   };
 }
+// What a form says of a payment pressed before that nobody answered for ('' for any other): pressing it again finishes that one (evm-pool-wallet.js `once`), so what the balance covers does not refuse it.
+const pressed = (kind, to, a, st = cur()) => (to && a ? st.W?.unanswered?.(kind, to, a) || '' : '');
+const pressedNote = (t) => (t ? html`<p class="note">${t}</p>` : '');
 const maxWhy = (fee, bal) => (fee == null ? (relayUp() ? 'Max fills in once the relay’s fee is read' : 'The relay can’t take this one right now. Max fills in once it can') : bal == null ? 'Max fills in once your private balance is read' : null);
 
 const LINKSHOW = { v: null };
+// The link of this amount (what they get) whose payment nobody has answered for: the same link asked for again is that one, not another, and its payment goes out once.
+const openLink = (c, a) => (giftLocal().open || []).find((x) => x.chain === c.chainId && x.a === String(a) && pressed('send', x.to, x.v, CH[c.chainId])) || null;
 function formLink(f) {
   const c = S.chain, tab = 'send', gi = giftIndex(c);
   FORM.needsGift = gi == null;
@@ -3746,8 +3753,8 @@ function formLink(f) {
     }
     if (!a) return;
     if (fee == null || cf == null) return note(relayUp() ? 'Reading the relay’s fee…' : 'Could not read the relay’s fee, which whoever takes the link needs. Try again in a moment.');
-    const cap = atCap(fee), plan = spendPlan(a + cf, cap), change = bal != null && plan ? bal - plan.total : null, self = routeOf(tab) === 'wallet';
-    if (bal != null && !plan) {
+    const cap = atCap(fee), plan = spendPlan(a + cf, cap), change = bal != null && plan ? bal - plan.total : null, self = routeOf(tab) === 'wallet', open = openLink(c, a);
+    if (bal != null && !plan && !open) {
       if (tooSpread(a + cf, cap)) return note(spreadText(c, cur(), maxSpend(cap, cf), 'Make a link of up to'), true);
       if (SHUT) return note('More than your private balance covers with the fees.', true);
       const have = maxSpend(cap);
@@ -3763,14 +3770,14 @@ function formLink(f) {
       ${kvRow('Their relay fee, in the link', `${fmt(cf, 18, 6)} ETH`)}
       ${feeRow(fee, self)}
       ${mergeRow(fee, plan?.merges, self)}
-      ${change != null ? keptRow(change, fee) : ''}`);
+      ${change != null ? keptRow(change, fee) : ''}${pressedNote(open && pressed('send', open.to, open.v))}`);
     go.disabled = false;
   };
   go.onclick = () => {
     if (dep && !S.wallet) return connectNow();
     const deposit = dep, maxFee = capOf(relayFee(tab));
     act(go, async (step) => {
-      const a = parseUnits(amt.value), note = $('#f-gfor').value.trim(), i = giftIndex(c), cf = claimFee();
+      const a = parseUnits(amt.value), note = $('#f-gfor').value.trim(), open = a && openLink(c, a), i = open ? open.i : giftIndex(c), cf = claimFee();
       if (!a) throw new Error('Enter an amount.');
       if (i == null) throw new Error('Still reading your past links. Try again in a moment.');
       if (cf == null) throw new Error('Still reading the relay’s fee. Try again in a moment.');
@@ -3784,15 +3791,17 @@ function formLink(f) {
       const via = viaFor(tab);
       if (!via && maxFee == null) throw new Error('Still reading the relay’s fee. Try again in a moment.');
       if (via) await signerFor(c).ready();
+      const seed = giftSeed(i, c.chainId), gk = (await giftKeys(c.chainId, i + 1))[i], v = open ? BigInt(open.v) : a + cf, others = (g) => (g.open || []).filter((x) => x.chain !== c.chainId || x.i !== i);
       const gl = giftLocal();
       gl.n[c.chainId] = Math.max(gl.n[c.chainId] || 0, i + 1);
       if (note) gl.notes[`${c.chainId}:${i}`] = note;
+      gl.open = [...others(gl), { chain: c.chainId, i, a: a.toString(), v: v.toString(), to: gk.address }].slice(-24);
       giftSave(gl);
-      const seed = giftSeed(i, c.chainId), gk = (await giftKeys(c.chainId, i + 1))[i];
       const whole = !deposit && !via && !!maxFee && maxed(amt, W);
-      const h = await W.send({ to: gk.address, amount: whole ? 'max' : a + cf, via, maxFee, onStep: step });
+      const h = await W.send({ to: gk.address, amount: whole ? 'max' : v, via, maxFee, onStep: step, once: whole ? v : true });
       const g2 = giftLocal();
-      g2.made = [...g2.made, { i, chain: c.chainId, v: (a + cf).toString(), tx: h, at: Date.now(), pending: true, ...(via === 'self' ? { self: true } : {}) }].slice(-24);
+      g2.open = others(g2);
+      g2.made = [...g2.made, { i, chain: c.chainId, v: v.toString(), tx: h, at: Date.now(), pending: true, ...(via === 'self' ? { self: true } : {}) }].slice(-24);
       giftSave(g2);
       LINKSHOW.v = { url: giftLink(seed, c, note), a, c, note, tx: h, more: whole };
       clearDraft('f-gamt', 'f-gfor');
@@ -3935,7 +3944,7 @@ function payDue(id) {
     if (now.sent) throw new Error(PAYING_AWAY);
     markDue(id, true);
     let h;
-    try { h = await W.withdraw({ to: d.to, amount: a, via, maxFee, onStep: step }); }
+    try { h = await W.withdraw({ to: d.to, amount: a, via, maxFee, onStep: step, once: true }); }
     catch (e) { if (!sentMaybe(e)) markDue(id, false); throw e; }
     if (await finish(c, h, via, `Paid ${nameFor(d.to) || short(d.to)} ${exact(a)} ETH.`)) dropDue(id); else markDue(id, true, h);
   });
@@ -3999,8 +4008,8 @@ function formWithdraw(f) {
     oneQuote();
     if (!a) return;
     if (fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
-    const cap = atCap(fee), plan = spendPlan(a, cap), self = routeOf(tab) === 'wallet';
-    if (bal != null && !plan) return bad(tooSpread(a, cap) ? spreadText(c, cur(), maxSpend(cap, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
+    const cap = atCap(fee), plan = spendPlan(a, cap), self = routeOf(tab) === 'wallet', was = pressed('stealth', raw, a);
+    if (bal != null && !plan && !was) return bad(tooSpread(a, cap) ? spreadText(c, cur(), maxSpend(cap, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
     const change = bal != null && plan ? bal - plan.total : null, name = wtoName(to) || nameFor(raw);
     R.set(html`${kvRow('To', says.ok === 'meta' ? html`<span class="mono">${OT.metaShort(raw)}</span>` : html`${name ? html`${name} ` : ''}<span class="mute">${short(raw)}</span>`)}
       ${kvRow('They get', html`${fmt(a, 18, 6)} ETH at a fresh one-time address`)}
@@ -4008,7 +4017,7 @@ function formWithdraw(f) {
       ${mergeRow(fee, plan?.merges, self)}
       ${change != null ? keptRow(change, fee) : ''}
       ${privacyView(c, a, null, self ? 'self' : null)}
-      <p class="note">${OT.WORDS.how} They find it in <a href="/#private-receive">Private receive</a> on tacit.finance.</p>`);
+      <p class="note">${OT.WORDS.how} They find it in <a href="/#private-receive">Private receive</a> on tacit.finance.</p>${pressedNote(was)}`);
     go.disabled = false;
   };
   // Receive as a token (Ethereum): the withdrawal's ETH is sold through zRouter in the same transaction, paying the token to the address (dapp/pay-with.js)
@@ -4039,7 +4048,7 @@ function formWithdraw(f) {
   };
   // whole notes in the large pools: an amount of a whole note or more takes these first, the rest comes from the private balance
   let wd = null, wdPlan = null, wdWarn = null, wdList = [], wdFeePct = MAX_NOTE_FEE_PERCENT;
-  const notesFor = (a) => (!l2 && !outTok() && !oneWay() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
+  const notesFor = (a) => (!l2 && !outTok() && !oneWay() && wdPlan && wdList.length && a && !pressed('withdraw', wto(to), a) ? wdPlan(a, wdList.map((x) => x.den)) : null);
   $('#f-me')?.addEventListener('click', () => { to.value = S.wallet; to.dispatchEvent(new Event('input')); });
   const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : oneWay() ? oneFee() : relayFee(tab));
   const prepay = () => (l2 ? BRIDGE_Q.prepay[S.dest] || 0n : 0n);
@@ -4088,8 +4097,8 @@ function formWithdraw(f) {
       if (wq.busy || !wq.key) return R.set(html`<p class="note">Finding the price of ${t.s} onchain…</p>`);
       if (wq.failed) return bad(`No onchain route sells ${fmt(a, 18, 6)} ETH for ${t.s} right now. Try another amount or token.`);
       if (wq.fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
-      const capT = atCap(wq.fee), planT = spendPlan(a, capT);
-      if (bal != null && !planT) return bad(tooSpread(a, capT) ? spreadText(c, cur(), maxSpend(capT, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
+      const capT = atCap(wq.fee), planT = spendPlan(a, capT), wasT = pressed(`swap:${lc(t.a)}`, raw, a);
+      if (bal != null && !planT && !wasT) return bad(tooSpread(a, capT) ? spreadText(c, cur(), maxSpend(capT, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
       const changeT = bal != null && planT ? bal - planT.total : null, r = wq.q.r;
       R.set(html`${wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow('Arrives', html`at least ${fmt(r.min, t.d, 6)} ${t.s} <span class="mute">about ${fmt(r.out, t.d, 6)}</span>`)}
         ${kvRow('Swapped through', r.name || 'an onchain pool')}
@@ -4097,7 +4106,7 @@ function formWithdraw(f) {
         ${feeRow(wq.fee, selfT)}
         ${mergeRow(wq.fee, planT?.merges, selfT)}
         ${changeT != null ? keptRow(changeT, wq.fee) : ''}
-        <p class="note">Sold for ${t.s} in the withdrawal’s own transaction and paid straight to the address. If the price moves past the least shown, nothing is sold and the ETH comes back to your private balance.</p>`);
+        <p class="note">Sold for ${t.s} in the withdrawal’s own transaction and paid straight to the address. If the price moves past the least shown, nothing is sold and the ETH comes back to your private balance.</p>${pressedNote(wasT)}`);
       go.disabled = false;
       return;
     }
@@ -4131,8 +4140,8 @@ function formWithdraw(f) {
       return;
     }
     if (fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
-    const cap = atCap(fee), plan = spendPlan(a + prepay(), cap), self = !l2 && routeOf(tab) === 'wallet';
-    if (bal != null && !plan) return bad(tooSpread(a + prepay(), cap) ? spreadText(c, cur(), maxSpend(cap, prepay()), l2 ? 'Move up to' : 'Withdraw up to') : 'More than your private balance covers with the fee.');
+    const cap = atCap(fee), plan = spendPlan(a + prepay(), cap), self = !l2 && routeOf(tab) === 'wallet', was = l2 ? pressed('bridge', l2.chainId, a) : pressed('withdraw', raw, a);
+    if (bal != null && !plan && !was) return bad(tooSpread(a + prepay(), cap) ? spreadText(c, cur(), maxSpend(cap, prepay()), l2 ? 'Move up to' : 'Withdraw up to') : 'More than your private balance covers with the fee.');
     const change = bal != null && plan ? bal - plan.total : null;
     const whole = !l2 && !self && fee > 0n && maxed(amt);
     R.set(html`${!l2 && wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow(l2 ? html`Arrives on ${cname(l2)}` : 'Arrives', html`${whole ? 'at least ' : ''}${fmt(a, 18, 6)} ETH${l2 ? ', less its sweep fee there' : html` on ${cname(c)}`}`)}
@@ -4140,7 +4149,7 @@ function formWithdraw(f) {
       ${prepay() ? kvRow('Bridge network fee prepaid, up to', `${fmt(prepay(), 18, 6)} ETH, the unused part joins your balance there`) : ''}
       ${mergeRow(fee, plan?.merges, self)}
       ${change != null ? keptRow(change, fee) : ''}
-      ${privacyView(c, a, l2 ? null : raw, l2 ? null : routeOf(tab) === 'wallet' ? 'self' : null)}`);
+      ${privacyView(c, a, l2 ? null : raw, l2 ? null : routeOf(tab) === 'wallet' ? 'self' : null)}${pressedNote(was)}`);
     go.disabled = false;
   };
   go.onclick = () => { const maxFee = capOf(feeNow());
@@ -4157,7 +4166,7 @@ function formWithdraw(f) {
       const [W, rpc] = await Promise.all([walletOn(c), rpcOn(c)]), found = await OT.lookupTarget(raw, rpc);
       if (!found.ok) throw Object.assign(new Error(found.text), { said: true });
       let r;
-      try { r = await W.withdrawStealth({ to: raw, amount: a, via, maxFee: via ? null : capOf(fee), onStep: step }); }
+      try { r = await W.withdrawStealth({ to: raw, amount: a, via, maxFee: via ? null : capOf(fee), onStep: step, once: true }); }
       catch (e) { if (e?.feeMoved != null) Object.assign(OTQ, { fee: BigInt(e.feeMoved), failed: false, at: Date.now(), chain: c.chainId }); throw e; }
       clearDraft('f-wamt');
       const who = wtoName(to) || nameFor(raw) || (way === 'meta' ? OT.metaShort(raw) : short(raw));
@@ -4185,9 +4194,10 @@ function formWithdraw(f) {
       }
       const refund = await W.refundBox();
       const intent = PW.outIntent(gw, { r: q.r, amount: a, refund, nonce: R.randomNonce() });
-      const h = await W.withdrawAndCall({ intent, amount: a, gas: q.gas, maxFee: via ? null : capOf(fee), via: via || 'relay', onStep: step });
+      const h = await W.withdrawAndCall({ intent, amount: a, gas: q.gas, maxFee: via ? null : capOf(fee), via: via || 'relay', onStep: step, once: [`swap:${lc(tOut.a)}`, raw, a] });
       clearDraft('f-wamt');
-      return finish(c, h, via, `Withdrew ${exact(a)} ETH as ${tOut.s}, at least ${fmt(q.r.min, tOut.d, 6)}, to ${short(raw)}.`);
+      const least = (await mods()).lastPress(h) ? '' : `, at least ${fmt(q.r.min, tOut.d, 6)},`;      // (an earlier press had its own price)
+      return finish(c, h, via, `Withdrew ${exact(a)} ETH as ${tOut.s}${least} to ${short(raw)}.`);
     }
     const px = notesFor(a);
     if (px?.total) {
@@ -4200,10 +4210,15 @@ function formWithdraw(f) {
         try {
           via = viaFor(tab);
           if (via) await signerFor(c).ready();
-          h = await (await walletOn(c)).withdraw({ to: raw, amount: rest, via, maxFee, onStep: step });
-        } catch (e) { throw new Error(`The ${many} went out (${fmt(got, 18, 6)} ETH to ${short(raw)}). The other ${fmt(rest, 18, 6)} ETH did not: ${errText(e)} It is still in your private balance.`); }
+          h = await (await walletOn(c)).withdraw({ to: raw, amount: rest, via, maxFee, onStep: step, once: true });
+        } catch (e) {
+          DRAFT['f-wamt'] = plain(rest);      // what is left to go: pressing again is for that alone, not for the notes as well
+          const went = `The ${many} went out (${fmt(got, 18, 6)} ETH to ${short(raw)}).`, left = `The other ${fmt(rest, 18, 6)} ETH`;
+          throw Object.assign(new Error(sentMaybe(e) ? `${went} ${left}: ${errText(e)}` : `${went} ${left} did not: ${errText(e)} It is still in your private balance.`), { said: true });
+        }
       }
       clearDraft('f-wamt');
+      if (h && (await mods()).lastPress(h)) return done(c, h, `Withdrew ${fmt(got, 18, 6)} ETH from ${outs.length} whole ${many}. The other ${exact(rest)} ETH had gone out with your last press.`);
       const text = rest > 0n ? `Withdrew about ${exact(a)} ETH: ${outs.length} whole ${many} and ${exact(rest)} ETH from your private balance.` : `Withdrew ${fmt(got, 18, 6)} ETH from ${outs.length} whole ${many}.`;
       if (h) return finish(c, h, via, text);
       if (outs.every((o) => o.spent)) return done(c, outs[outs.length - 1].hash, text);
@@ -4219,7 +4234,7 @@ function formWithdraw(f) {
       }
       if (k == null) throw new Error(`Could not read your addresses on ${new Intl.ListFormat('en-GB').format(missing().map((x) => x.full))}, which this move needs to pick an address no payment link uses. Try again in a moment.`);
       W.watchThrough(k);
-      const h = await W.bridgeOut({ toChainId: l2.chainId, amount: a, l2Rpc: await rpcOn(l2), maxFee, now: (await chainClock(c))(), onStep: step });
+      const h = await W.bridgeOut({ toChainId: l2.chainId, amount: a, l2Rpc: await rpcOn(l2), maxFee, now: (await chainClock(c))(), onStep: step, once: true });
       walletOn(l2).then((w) => w.watchReceive()).catch(() => {});
       clearDraft('f-wamt');
       await finish(c, h, null, `On its way to ${l2.full}.`);
@@ -4230,7 +4245,7 @@ function formWithdraw(f) {
     if (badSum(raw)) throw new Error(SUM_MSG);
     if (via) await signerFor(c).ready();
     const whole = !via && !!maxFee && maxed(amt, W);
-    const h = await W.withdraw({ to: raw, amount: whole ? 'max' : a, via, maxFee, onStep: step });
+    const h = await W.withdraw({ to: raw, amount: whole ? 'max' : a, via, maxFee, onStep: step, once: whole ? a : true });
     clearDraft('f-wamt');
     await finish(c, h, via, `Withdrew ${whole ? 'at least ' : ''}${exact(a)} ETH.`);
   }, { bridge: l2 ? S.dest : null }); };
@@ -5103,7 +5118,7 @@ async function busyBtn(btn, fn) {
   try { return await fn(); } finally { btn.removeAttribute('aria-busy'); btn.disabled = false; }
 }
 
-const GIFT = { v: null, W: null, bal: null, fee: null, err: null, busy: false, step: '', done: null, to: '', asked: null, later: null };
+const GIFT = { v: null, W: null, bal: null, take: null, fee: null, err: null, busy: false, step: '', done: null, to: '', asked: null, later: null };
 // A link's fee is the built-in relay's; while that relay cannot quote, the others are asked once for the link (syncChain says why), not on each retry.
 const giftOthers = (g, W) => (GIFT.asked === g ? null : ((GIFT.asked = g), W.spendQuote().catch(() => null)));
 async function loadGift() {
@@ -5179,9 +5194,11 @@ async function claimGift(to) {
     if (GIFT.v === g) GIFT.W = W;
     // the quote the amount said is reckoned from is the one the spend goes through, so what is said is what was sent (a relay that refuses it hands on to another)
     const [st, q] = await Promise.all([giftSync(W), W.spendQuote(null, maxFee)]);
-    if (!st.balance) throw new Error('This link has already been taken.');
-    const amount = st.balance - BigInt(q.fee), onStep = (m) => { GIFT.step = stepWords(m); };
-    const h = to ? await W.withdraw({ to, amount: 'max', maxFee, quote: q, onStep }) : await W.send({ to: bp, amount: 'max', maxFee, quote: q, onStep });
+    // a link pressed before, with no answer, may have been taken by that press: pressing again finishes it, and says what that one took
+    if (!st.balance && !W.unanswered(to ? 'withdraw' : 'send', to || bp, 'max')) throw new Error('This link has already been taken.');
+    if (st.balance) GIFT.take = st.balance - BigInt(q.fee);
+    const amount = GIFT.take, onStep = (m) => { GIFT.step = stepWords(m); };
+    const h = to ? await W.withdraw({ to, amount: 'max', maxFee, quote: q, onStep, once: true }) : await W.send({ to: bp, amount: 'max', maxFee, quote: q, onStep, once: true });
     const inBlock = await mined(g.chain, h, null);
     if (GIFT.v === g) Object.assign(GIFT, { done: { h, a: amount, to, inBlock }, bal: 0n });
     toast(!inBlock ? UNMINED : to ? `Sent ${exact(amount)} ETH to ${short(to)}.` : `${exact(amount)} ETH is in your private balance.`);
@@ -5323,7 +5340,7 @@ function tokSigner(t) {
   return s;
 }
 const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=dcef7280'));
-const PAY_WITH = lazy(() => import('/pay-with.js?cb=72f65736'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=14dafa01'));
 const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
 // Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
 async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {
@@ -5531,12 +5548,13 @@ const tokRoute = (t) => html`<p class="route">${tokRelay(t)
   ? html`Sent by the relay, no network fee to pay${tokFee(t) != null ? html` · relay fee at most <b class="num">${tokUp(capOf(tokFee(t)), t.dec)} ${t.sym}</b>, from your private balance` : ''} · <button class="link" type="button" data-troute="wallet">send from my wallet instead</button>`
   : html`Sent from your wallet${S.wallet ? html` <span class="nw">${viewAddr(S.wallet)}</span>` : ''}: you pay the network fee, no relay fee${t.keeper ? html` · <button class="link" type="button" data-troute="relay">use the relay</button>` : ''}`}</p>`;
 const wireTokRoute = (f, t) => $$('[data-troute]', f).forEach((b) => b.onclick = () => { TK[t.id].self = b.dataset.troute === 'wallet'; renderForm(); });
-const tokSpendRows = (t, amount) => {
+const tokSpendRows = (t, amount, was = '') => {
   const st = TK[t.id], fee = tokFee(t), plan = fee == null ? null : spendPlan(amount, capOf(fee) ?? 0n, st);
   if (fee == null) return { ok: false, view: html`<p class="note">Reading the relay fee…</p>` };
   if (st.bal == null) return { ok: false, view: st.err ? html`<p class="note err" role="alert">Could not read your private ${t.sym}: ${errText(st.err)}</p>` : html`<p class="note">Reading your private ${t.sym}…</p>` };
-  if (!plan) return { ok: false, view: html`<p class="note err" role="alert">More than your private ${t.sym}${fee ? ', once the relay fee is counted' : ''}.</p>` };
-  return { ok: true, view: html`${fee ? kvRow('Relay fee', `at most ${tokUp(capOf(fee) * BigInt(plan.merges + 1), t.dec)} ${t.sym}`) : kvRow('Relay fee', 'none · your wallet pays the network fee')}${plan.merges ? kvRow('Notes combined first', `${plan.merges}×`) : ''}${kvRow('Stays private', `${fee ? 'about ' : ''}${fmt((st.bal ?? 0n) - plan.total, t.dec, 6, true)} ${t.sym}`)}` };
+  if (!plan && !was) return { ok: false, view: html`<p class="note err" role="alert">More than your private ${t.sym}${fee ? ', once the relay fee is counted' : ''}.</p>` };
+  const n = plan?.merges || 0;
+  return { ok: true, view: html`${fee ? kvRow('Relay fee', `at most ${tokUp(capOf(fee) * BigInt(n + 1), t.dec)} ${t.sym}`) : kvRow('Relay fee', 'none · your wallet pays the network fee')}${n ? kvRow('Notes combined first', `${n}×`) : ''}${plan ? kvRow('Stays private', `${fee ? 'about ' : ''}${fmt((st.bal ?? 0n) - plan.total, t.dec, 6, true)} ${t.sym}`) : ''}${pressedNote(was)}` };
 };
 const tokMax = (t) => { const st = TK[t.id], fee = tokFee(t); return st.bal == null || fee == null ? null : maxSpend(capOf(fee) ?? 0n, 0n, st); };
 // the Max of a token spend, kept to the private balance and the fee as they are read after the form was drawn
@@ -5610,7 +5628,7 @@ function tokSend(f, t) {
     if (raw && seen.r.error) { mount(rc, html`<p class="note err" role="alert">${seen.r.error}</p>`); rc.hidden = false; return; }
     if (raw && S.key && lc(seen.r.bp) === lc(S.key.bp)) { mount(rc, html`<p class="note err" role="alert">That is your own address.</p>`); rc.hidden = false; return; }
     if (!raw || !a) return;
-    const s = tokSpendRows(t, a);
+    const s = tokSpendRows(t, a, pressed('send', seen.r.bp, a, TK[t.id]));
     mount(rc, html`${kvRow('To', html`${seen.r.label ? `${seen.r.label} → ` : ''}${viewAddr(seen.r.bp, 8)}`)}${s.view}`); rc.hidden = false;
     go.disabled = !s.ok;
   };
@@ -5626,7 +5644,7 @@ function tokSend(f, t) {
     W.connect(tokSigner(t));
     if (paysReq) beginPaid(req, t.chain, amount, !relay);
     let h;
-    try { h = await W.send({ to: r.bp, amount, via: relay ? null : 'self', maxFee: relay ? capOf(fee) : null, onStep: step }); }
+    try { h = await W.send({ to: r.bp, amount, via: relay ? null : 'self', maxFee: relay ? capOf(fee) : null, onStep: step, once: true }); }
     catch (e) { if (paysReq && !sentMaybe(e)) forgetPaid(req); throw e; }
     clearDraft('f-amt', 'f-to');
     if (paysReq) { Object.assign(req, { paid: { h, c: t.chain, a: amount, self: !relay }, paidAt: Date.now(), state: 'mining' }); rememberPaid(req); watchPaid(req); }
@@ -5652,7 +5670,7 @@ function tokWithdraw(f, t) {
     if (raw && !isAddr(raw) && !/^0x[0-9a-fA-F]{0,39}$/.test(raw)) { mount(rc, html`<p class="note err" role="alert">${/^bp1/i.test(raw) ? 'That is a pool address. Use Send to pay it privately.' : /^0x/i.test(raw) ? NOT_ADDR : 'Withdraw takes a 0x address. To pay a Tacit address or a name, use Send.'}</p>`); rc.hidden = false; return; }
     if (raw && !ok(raw) && isAddr(raw)) { mount(rc, html`<p class="note err" role="alert">${badSum(raw) ? SUM_MSG : 'Not an address to pay.'}</p>`); rc.hidden = false; return; }
     if (!raw || !a || !ok(raw)) return;
-    const s = tokSpendRows(t, a);
+    const s = tokSpendRows(t, a, pressed('withdraw', raw, a, TK[t.id]));
     mount(rc, s.view); rc.hidden = false;
     go.disabled = !s.ok;
   };
@@ -5664,7 +5682,7 @@ function tokWithdraw(f, t) {
     if (!ok(dest)) throw new Error('Enter an Ethereum address to pay.');
     const W = await tokWallet(t), relay = tokRelay(t), fee = tokFee(t);
     W.connect(tokSigner(t));
-    const h = await W.withdraw({ to: dest, amount, via: relay ? null : 'self', maxFee: relay ? capOf(fee) : null, onStep: step });
+    const h = await W.withdraw({ to: dest, amount, via: relay ? null : 'self', maxFee: relay ? capOf(fee) : null, onStep: step, once: true });
     clearDraft('f-amt');
     await finish(t.chain, h, relay ? null : 'self', `Withdrew ${fmt(amount, t.dec, 6)} ${t.sym} to ${short(dest)}.`);
   });
