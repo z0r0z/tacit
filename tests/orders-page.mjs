@@ -350,7 +350,8 @@ try {
     ok((await q.$$eval('#map .cv-m', (e) => e.length)) === 4 && (await q.$$eval('#map .cv-d', (e) => e.length)) >= 2 && await q.isVisible('#map-key'), 'the map draws both, Bitcoin\'s with its own mark, and has a key');
     ok(/1 more on Bitcoin, further from the price/.test(await text(q, '#cards-more')), 'a listing at ten times the price is counted under the list, not drawn');
     const head = (await text(q, '#px-sub')).replace(/\s+/g, ' '), eth = rows.filter((x) => !x.btc);
-    ok(/Cheapest seller ?on Bitcoin, \$[\d.]+ 20% below/.test(head) && new RegExp(`Open orders ?${eth.length + 5} worth`).test(head), `the head counts every order and names the cheapest seller the bridge can carry, on Bitcoin here (${head})`);
+    ok(new RegExp(`Open orders ?${eth.length + 5} worth`).test(head), `the head counts every order (${head})`);
+    ok(new RegExp(`Cheapest seller ?on Bitcoin, \\$${sells[0].px} no bridge`, 'i').test(head) && !(await q.$('#px-sub .st:nth-child(2) .good')), 'and its cheapest seller is the first row of the list, which says the bridge does not track it and is not in green');
     const nums = await q.$$eval('[data-filter] i.n', (e) => e.map((x) => x.textContent));
     ok(Number(nums[0]) + Number(nums[1]) === eth.length + 5, `so do the filters (${nums.join(' ')})`);
     await q.click('[data-filter="buy"]');

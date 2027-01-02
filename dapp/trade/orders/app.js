@@ -83,8 +83,8 @@ function bridgeOf(r) {
   const st = r.ids.map((id) => lots.state.get(id)), stay = st.filter((s) => s === 'untracked').length;
   return stay === r.count ? 'stay' : stay ? 'part' : lots.live && st.some((s) => s !== 'tracked') ? 'young' : '';
 }
-// TAC on offer on Bitcoin is held against the pool's price (the cheapest seller, a price in green) only once the bridge is known to carry all of it: TAC that may
-// have to stay on Bitcoin is not the same thing for less. Until the bridge's list is read nothing is said either way.
+// TAC on offer on Bitcoin is called a good price (in green) only once the bridge is known to carry all of it: TAC that may have to stay on Bitcoin is not the same
+// thing for less. Until the bridge's list is read nothing is said either way.
 const crosses = (r) => r.venue !== 'btc' || r.kind !== 'sell' || (!!lots.live && r.ids.every((id) => lots.state.get(id) === 'tracked'));
 const BTC_LEVELS = 12;
 let btcMade = { of: null, rows: [], more: 0 };
@@ -264,18 +264,20 @@ function paintHero() {
   const top = topOfBook(visible(), me()), a = ammE18();
   // the same small-label stats as the price page's head: what the pool says, the best a taker can get from the orders on either side, and what is on the boards
   const st = (label, v) => `<span class="st"><i>${label}</i> <span class="v">${v}</span></span>`;
-  // (the better of zSwap's best and Bitcoin's; one's own is not an offer to oneself)
+  // (the better of zSwap's best and Bitcoin's; one's own is not an offer to oneself. The lowest price is the lowest, the first row of the list: TAC the bridge does
+  // not track says so beside its price, as it does there)
   const on = { sell: null, buy: null };
-  for (const r of btcRows()) if (!r.mine && crosses(r) && (!on[r.kind] || (r.kind === 'sell' ? r.priceNow < on.sell : r.priceNow > on.buy))) on[r.kind] = r.priceNow;
-  const askBtc = on.sell != null && (!top.ask || on.sell < top.ask), bidBtc = on.buy != null && (!top.bid || on.buy > top.bid);
+  for (const r of btcRows()) if (!r.mine && (!on[r.kind] || (r.kind === 'sell' ? r.priceNow < on.sell.priceNow : r.priceNow > on.buy.priceNow))) on[r.kind] = r;
+  const ask = on.sell && (!top.ask || on.sell.priceNow < top.ask) ? on.sell : null, bid = on.buy && (!top.bid || on.buy.priceNow > top.bid) ? on.buy : null;
   const best = (label, p, sign, btc) => {
     if (!S.loaded) return st(label, '<span class="mute">…</span>');
     if (!(p && a)) return st(label, '<span class="mute">None yet</span>');
-    const pc = pctFrom(f18(p), S.amm), good = -sign * pc;
-    return st(label, `${btc ? `${coin('btc')}<span class="sr">on Bitcoin, </span>` : ''}<b class="num">${priceTxt(p)}</b> <span class="${good >= 0.5 ? 'good' : 'mute'}">${vsShort(pc)}</span>`);
+    const pc = pctFrom(f18(p), S.amm), good = btc && !crosses(btc) ? 0 : -sign * pc, br = btc ? bridgeOf(btc) : '';
+    // (the bridge's word takes the place of the distance from the pool, which the order's own row has: the head stays one line)
+    return st(label, `${btc ? `${coin('btc')}<span class="sr">on Bitcoin, </span>` : ''}<b class="num">${priceTxt(p)}</b> ${br ? `<span class="oc-t${br === 'young' ? '' : ' stay'}" title="${BRIDGE_SAYS[br]}">${BRIDGE[br]}</span>` : `<span class="${good >= 0.5 ? 'good' : 'mute'}">${vsShort(pc)}</span>`}`);
   };
   const open = shown().filter((r) => r.live), total = worth(sum(open, 'eth'));
-  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Cheapest seller', askBtc ? on.sell : top.ask, 1, askBtc)}${best('Best buyer', bidBtc ? on.buy : top.bid, -1, bidBtc)}${st('Open orders', !S.loaded ? '<span class="mute">…</span>' : `<b class="num">${countOf(open)}</b>${open.length && total ? ` worth ${total}` : ''}`)}</span>`;
+  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Cheapest seller', ask ? ask.priceNow : top.ask, 1, ask)}${best('Best buyer', bid ? bid.priceNow : top.bid, -1, bid)}${st('Open orders', !S.loaded ? '<span class="mute">…</span>' : `<b class="num">${countOf(open)}</b>${open.length && total ? ` worth ${total}` : ''}`)}</span>`;
 }
 
 // ── map ────────────────────────────────────────────────────────────────────────
@@ -388,6 +390,8 @@ grips.addEventListener('keydown', (e) => {
 // green and has the full button: the others wait for the price to come to them.
 const satsTxt = (n) => (n >= 1e6 ? `${Number((n / 1e6).toPrecision(3))}M` : satsFmt(n));      // (the exact figure is in the Bitcoin market, where it is paid)
 const BRIDGE = { stay: 'no bridge', part: 'part no bridge', young: 'not checked' };
+const BRIDGE_SAYS = { stay: 'The bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.', young: 'The bridge has not checked this TAC yet: it cannot say if it will cross.' };
+BRIDGE_SAYS.part = BRIDGE_SAYS.stay;
 function btcCardHtml(r) {
   const sell = r.kind === 'sell', br = bridgeOf(r), good = !r.mine && crosses(r) && beats(r), one = r.count === 1, left = Number.isFinite(r.ends) ? r.ends - wallNow() : 0, value = worth(r.eth);
   const where = S.amm ? `<span class="oc-e${good ? ' good' : ''}">${vsPool(pctFrom(f18(r.priceNow), S.amm)).replace(/(above|below) the pool/, '$1<i> the pool</i>')}</span>` : '';
@@ -479,8 +483,8 @@ function moreHtml() {
     if (b.more && S.filter !== 'mine') out.push(`${b.more} more on Bitcoin, further from the price. <a href="/trade/tac/?lane=btc">See them on the Price page</a>`);
   }
   const said = new Set((S.loaded || S.failed ? filtered() : []).map(bridgeOf));
-  if (said.has('stay') || said.has('part')) out.push(`<span class="oc-t stay">no bridge</span> The bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.`);
-  if (said.has('young')) out.push(`<span class="oc-t">not checked</span> The bridge has not checked this TAC yet: it cannot say if it will cross.`);
+  if (said.has('stay') || said.has('part')) out.push(`<span class="oc-t stay">no bridge</span> ${BRIDGE_SAYS.stay}`);
+  if (said.has('young')) out.push(`<span class="oc-t">not checked</span> ${BRIDGE_SAYS.young}`);
   return out.map((x) => `<p class="note">${x}</p>`).join('');
 }
 function paintCards(auto = false) {
