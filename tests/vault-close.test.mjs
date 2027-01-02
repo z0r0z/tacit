@@ -16,6 +16,7 @@ const at = (name) => pathToFileURL(join(tmp, name)).href;
 const copy = (rel, name) => writeFileSync(join(tmp, name), readFileSync(new URL(rel, dapp), 'utf8')
   .replace(/'\/evm-trade-venues\.js\?cb=[^']*'/g, `'${new URL('evm-trade-venues.js', dapp).href}'`)
   .replace(/'\.\.\/rpc-body\.js'/g, `'${new URL('rpc-body.js', dapp).href}'`)
+  .replace(/'\/own-reads\.js\?cb=[^']*'/g, `'${new URL('own-reads.js', dapp).href}'`)
   .replace(/'\/vault\/(math|chain|batch|reopen|close)\.js\?cb=[^']*'/g, (m, f) => `'${at(`${f}.mjs`)}'`));
 for (const f of ['math', 'chain', 'batch', 'reopen', 'close', 'pools']) copy(`vault/${f}.js`, `${f}.mjs`);
 const C = await import(at('close.mjs')), P = await import(at('pools.mjs')), R = await import(at('reopen.mjs')), M = await import(at('math.mjs'));
