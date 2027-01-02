@@ -19,7 +19,7 @@ import { SNAPSHOT, PAGE_GATEWAYS, rawCid, cidSha, packPiece, unpackPiece, cutPie
 
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
-const { makeConfidentialPoolUx } = await import('../dapp/confidential-pool-ux.js');
+const { makeConfidentialPoolUx, forgetKeys } = await import('../dapp/confidential-pool-ux.js');
 const { makeConfidentialPool } = await import('../dapp/confidential-pool.js');
 const { makeConfidentialEvmLog } = await import('../dapp/confidential-evm-log.js');
 const { setActiveNetwork, getConfidentialDeployment } = await import('../dapp/confidential-deployments.js');
@@ -157,7 +157,7 @@ test('a burst of 5xx from every gateway is ridden out by a second pass; a gatewa
 });
 
 // fetchBlock races the gateways: the first is asked at once, the next after `hedgeMs` or as soon as one has failed, the first answer whose bytes hash to the CID wins.
-const GW_HOSTS = SNAPSHOT.gateways.map((g) => new URL(g).host);
+const GW_HOSTS = SNAPSHOT.gateways.map((g) => new URL(g).host), PAGE_HOSTS = PAGE_GATEWAYS.map((g) => new URL(g).host);
 const raceWorld = async () => { const { cid, files } = await snapshotOf(history(5), 30_000_000); return { cid, good: gatewayFetch(files) }; };
 
 test('a slow gateway is not waited for: the next is asked after the pause, its answer wins, and the slow request is cancelled', async () => {
@@ -252,6 +252,28 @@ test('the first answer whose bytes hash to the CID wins: fast gateways serving o
   const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 30 });
   assert.ok(got.length > 4, 'the honest gateway\'s bytes');
   for (const h of liars) assert.equal(asked.get(h), 1, `${h} asked once`);
+});
+
+test('a snapshot\'s pieces are spread over the first two gateways; one that refuses, or never answers, is soon left alone and costs the load little', async () => {
+  const logs = history(200), { cid, files } = await snapshotOf(logs, 30_000_000, null, 8), good = gatewayFetch(files), pieces = files.size - 1;
+  const expect = { chainId: 1, pool: cfg.pool, addresses: [cfg.pool], topics: [T.LeavesInserted] };
+  assert.ok(pieces >= 40, `${pieces} pieces`);
+  const load = async (odd) => {
+    const asked = new Map(), t0 = Date.now();
+    const got = await loadSnapshot(cid, { sha256, expect, fetchImpl: async (url, o) => {
+      const h = new URL(url).host; if (!url.includes(cid)) asked.set(h, (asked.get(h) || 0) + 1);
+      await new Promise((r) => setTimeout(r, 15));
+      return (odd && h === PAGE_HOSTS[0] && !url.includes(cid) ? odd(o) : good(url, o));
+    } });
+    assert.equal(got.logs.length, logs.length);
+    return { first: asked.get(PAGE_HOSTS[0]) || 0, second: asked.get(PAGE_HOSTS[1]) || 0, others: [...asked].filter(([h]) => !PAGE_HOSTS.slice(0, 2).includes(h)).length, ms: Date.now() - t0 };
+  };
+  const well = await load();
+  assert.ok(well.first >= pieces * 0.3 && well.second >= pieces * 0.3 && well.first + well.second === pieces && !well.others, `both serve them, each once (${well.first} and ${well.second} of ${pieces})`);
+  const refusing = await load(() => new Response('too many', { status: 429 }));
+  assert.ok(refusing.first < pieces * 0.3, `one that refuses is asked for few (${refusing.first})`);
+  const hanging = await load((o) => new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('aborted')))));
+  assert.ok(hanging.first < pieces * 0.3 && hanging.ms < 5000, `one that never answers holds only what it was asked (${hanging.first}, ${hanging.ms} ms)`);
 });
 
 test('the record is read from the WNS text record', () => {
@@ -826,14 +848,18 @@ const crowd = (() => { let made = null; return async () => (made ||= (async () =
   const to = Number(BigInt(chain[chain.length - 1].blockNumber)), snap = await snapshotOf(chain, to, null, 80 * (memoLeaves(1, 0, ns.slice(0, 10)).data.length / 10));
   return { ns, chain, to, snap, last: [...snap.files.keys()].at(-2) };
 })()); })();
-function fakeWorkers(slowMs = 0) {
-  const asked = [], was = globalThis.Worker;
+// (the page keeps its memo workers for a few seconds, so a test may be answered by those of the one before it: they all go by what the last call here said)
+const fakes = { asked: [], slowMs: 0, until: null };
+function fakeWorkers(slowMs = 0, until = null) {
+  const was = globalThis.Worker, asked = [];
+  Object.assign(fakes, { asked, slowMs, until });
   globalThis.Worker = class {
     constructor(url) { this.memo = /confidential-memo-worker/.test(String(url)); }
     postMessage({ id, key, memos }) {
       if (!this.memo) { setTimeout(() => this.onerror?.(new Error('not in this test')), 0); return; }
-      asked.push(...memos);
-      setTimeout(() => this.onmessage?.({ data: { id, said: Int8Array.from(memos, (m) => (memoProbe.maybeMine(key, m) ? 1 : 0)) } }), slowMs);
+      fakes.asked.push(...memos);
+      const say = () => this.onmessage?.({ data: { id, said: Int8Array.from(memos, (m) => (memoProbe.maybeMine(key, m) ? 1 : 0)) } });
+      if (fakes.until) fakes.until.then(say); else setTimeout(say, fakes.slowMs);
     }
     terminate() { }
   };
@@ -842,12 +868,15 @@ function fakeWorkers(slowMs = 0) {
 const held = (r) => r.notes.map((n) => `${n.leafIndex}:${n.value}`).sort();
 const wantHeld = [...OWN].map(([i, v]) => `${i}:${v}`).sort(), READ = { bridge: false, cbtc: false, spent: true };
 
+// A scan goes on for a moment after its answer (it keeps what it tried): the next test starts once nothing more is written.
+const newDevice = async () => { for (let was = null, same = 0; same < 12;) { const now = [...mem].map(([k, v]) => `${k} ${v}`).join('\n'); same = now === was ? same + 1 : 0; was = now; await new Promise((r) => setTimeout(r, 20)); } mem.clear(); };
+
 test('a balance tries the memos of each piece while the rest of the history is on its way, each once, and finds the same notes as without', async () => {
   const { chain, to, snap, last } = await crowd();
-  mem.clear();
+  await newDevice();
   const plain = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux.balance(ME, READ);
   assert.deepEqual(held(plain), wantHeld, 'with no workers: the scan alone');
-  mem.clear();
+  await newDevice();
   const w = fakeWorkers();
   try {
     let early = null;
@@ -863,7 +892,7 @@ test('a balance tries the memos of each piece while the rest of the history is o
 
 test('the quick pass over the newest notes does not wait for the rest to be tried', async () => {
   const { chain, to, snap } = await crowd();
-  mem.clear();
+  await newDevice();
   const w = fakeWorkers(150);
   try {
     const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
@@ -875,9 +904,56 @@ test('the quick pass over the newest notes does not wait for the rest to be trie
   } finally { w.end(); }
 });
 
+const soon = async (what, ms = 20000) => { for (const end = Date.now() + ms; !what() && Date.now() < end;) await new Promise((r) => setTimeout(r, 20)); return what(); };
+test('after a quick pass the rest is scanned without being asked for, each memo once, and the full read finds it done; once the key is forgotten it is not', async () => {
+  const { chain, to } = await crowd();
+  for (const forgotten of [false, true]) {
+    await newDevice();
+    const w = fakeWorkers();
+    try {
+      const { ux } = page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
+      assert.equal((await ux.balance(ME, { ...READ, recent: 70 })).reading, true);
+      if (forgotten) { forgetKeys(); await new Promise((r) => setTimeout(r, 400)); assert.ok(w.asked.length < LEAVES, 'nothing more is tried for a key that was forgotten'); continue; }
+      assert.ok(await soon(() => new Set(w.asked).size === LEAVES), `the rest was tried with nothing asking for it (${new Set(w.asked).size} of ${LEAVES})`);
+      assert.deepEqual(held(await ux.balance(ME, READ)), wantHeld);
+      const times = new Map(); for (const m of w.asked) times.set(m, (times.get(m) || 0) + 1);
+      assert.ok([...times.values()].filter((n) => n > 1).length <= OWN.size, 'a stranger\'s memo is never tried again');
+    } finally { w.end(); }
+  }
+});
+
+test('two whole scans of one key at once: a stranger\'s memo is tried by one of them only, and both find the same', async () => {
+  const { chain, to } = await crowd();
+  await newDevice();
+  const w = fakeWorkers(20);
+  try {
+    const { ux } = page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
+    const [a, b] = await Promise.all([ux.balance(ME, READ), ux.balance(ME, { ...READ, positions: true })]);
+    assert.deepEqual(held(a), wantHeld); assert.deepEqual(held(b), wantHeld);
+    const times = new Map(); for (const m of w.asked) times.set(m, (times.get(m) || 0) + 1);
+    assert.equal(times.size, LEAVES);
+    assert.ok([...times.values()].filter((n) => n > 1).length <= OWN.size, 'only the key\'s own are opened by both');
+  } finally { w.end(); }
+});
+
+test('the search for bridge mints does not wait for the memos, and a scan whose memos end last finds the same', async () => {
+  const { ns } = await crowd(), at = Number(cfg.deployBlock) + 10, chain = [memoLeaves(at, 0, ns.slice(0, 160))];
+  for (let i = 0; i < 5; i++) { const l = memoLeaves(at + 20 + i, 160 + i, [{ leaf: h32(81000 + i), memo: '0x' }]); chain.push(l, { ...spent(at + 20 + i, 1, [h32(82000 + i)]), transactionHash: l.transactionHash }); }
+  const to = Number(BigInt(chain[chain.length - 1].blockNumber)), looked = () => [...mem.entries()].filter(([k]) => k.startsWith('tacit-bridge-tried-v2:')).flatMap(([, v]) => JSON.parse(v).leaves).length;
+  await newDevice();
+  let release; const w = fakeWorkers(0, new Promise((r) => { release = r; }));
+  try {
+    const { ux } = page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 }), run = ux.balance(ME, { cbtc: false, spent: true });
+    assert.ok(await soon(() => looked() === 5, 60000), `the five were looked through while no memo had been answered (${looked()})`);
+    release();
+    const r = await run;
+    assert.deepEqual(held(r), ['150:12', '7:11'].sort()); assert.equal(r.diag.bridge.attempted, true); assert.equal(r.diag.bridge.unsearchedLeaves, 0); assert.equal(r.diag.memoNotes, 2);
+  } finally { release(); w.end(); }
+});
+
 test('two keys read at once: each gets its own notes, and nothing of one is taken for the other\'s', async () => {
   const { chain, to, snap } = await crowd();
-  mem.clear();
+  await newDevice();
   const w = fakeWorkers();
   try {
     const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
@@ -895,11 +971,11 @@ test('a key this browser knows, whose bridge search was cut short: the first ans
   const open = () => { const to = Number(BigInt(chain[chain.length - 1].blockNumber)); return page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux; };
   const mine = ['7:11', '150:12'].sort(), first = { btcHistory: () => new Promise((ok) => setTimeout(ok, waits, { anchors: [], lockOutputs: [] })), spent: true, recent: 150 };
   let waits = 0;
-  mem.clear(); bare(3);
+  await newDevice(); bare(3);
   await open().balance(ME, READ);                                      // an earlier visit: the notes are known, the bridge search not begun
   const few = await open().balance(ME, first);
   assert.equal(few.reading, false, 'a search of a few transactions is done at once');
-  mem.clear(); bare(70);
+  await newDevice(); bare(70);
   await open().balance(ME, READ);
   waits = 60e3;
   const ux = open(), quick = await Promise.race([ux.balance(ME, first), new Promise((ok) => setTimeout(ok, 30e3, { diag: { bridge: {} }, notes: [], reading: 'it waited for the key\'s Bitcoin history' }).unref())]);
@@ -907,5 +983,7 @@ test('a key this browser knows, whose bridge search was cut short: the first ans
   assert.equal(quick.diag.bridge.searchSkipped, true);
   assert.deepEqual(held(quick), mine, 'and has every note known so far, not only the newest');
   const whole = await ux.balance(ME, { cbtc: false, spent: true });
-  assert.equal(whole.reading, false); assert.equal(whole.diag.bridge.attempted, true); assert.deepEqual(held(whole), mine);
+  assert.equal(whole.reading, false); assert.equal(whole.diag.bridge.unsearchedLeaves, 0); assert.deepEqual(held(whole), mine);
+  const looked = [...mem.entries()].filter(([k]) => k.startsWith('tacit-bridge-tried-v2:')).flatMap(([, v]) => JSON.parse(v).leaves);
+  assert.equal(new Set(looked).size, 73, 'every one of the 73 was looked through when the full read answered, by it or by the scan that goes on after a quick pass');
 });
