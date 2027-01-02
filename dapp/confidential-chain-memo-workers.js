@@ -15,9 +15,9 @@ export const CHUNK_MS = 60e3;
 export const IDLE_MS = 8e3;
 
 export function makeChainMemoWorkers({
-  url = new URL('./confidential-chain-memo-worker.js', import.meta.url),
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=3f083295', import.meta.url),   // confidential-chain-memo-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(4),
-  make = (u) => startWorker(u),
+  make = (u) => startWorker(u, 'confidential-chain-memo'),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minMemos = MIN_MEMOS, chunkMs = CHUNK_MS, idleMs = IDLE_MS,
 } = {}) {

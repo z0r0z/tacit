@@ -17,6 +17,7 @@
 import { build, transformSync } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConst } from 'node:zlib';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -780,6 +781,41 @@ const PRELOAD_PAGES = ['chat/index.html', 'sats/index.html', 'providers/index.ht
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;
+// ── workers ──
+// A worker has no import map: it asks for its modules one import statement at a time, each at its bare URL, and every worker of every kind asks again, two to five round trips
+// before the first answer. So the scanners are made into one file, with what they import in it, and the module that starts one names that file with its token and the scanner it
+// wants as the worker's name (worker-start.js): one request for all of them the first time, and none after (the service worker keeps versioned files). The Bitcoin pool's is a file of
+// its own: half of it is a hash the others have no use for. The sources stay what is edited and read; nothing but a worker loads a made file. They go under /btc-pool/ because an
+// isolated page refuses a worker sent without the embedder policy, and the site sends that for everything there (tools/site-isolation-rules.mjs).
+const WORKER_DIR = 'btc-pool/workers';
+const WORKERS = { 'scan-worker.js': ['confidential-memo', 'confidential-chain-memo', 'confidential-bridge', 'confidential-tree', 'stealth-scan'], 'btc-pool-scan-worker.js': ['btc-pool-scan'] };
+const WORKER_STARTERS = Object.values(WORKERS).flat().map((n) => `${n}-workers.js`);
+// Made with the root's esbuild, the version package-lock.json names, wherever the build runs: `import 'esbuild'` takes build/'s own where that is installed, another version, which writes other bytes.
+const pinnedEsbuild = () => {
+  const want = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')).packages['node_modules/esbuild'].version, got = createRequire(join(ROOT, 'package.json'))('esbuild');
+  if (got.version !== want) throw new Error(`the worker files are made with esbuild ${want}, and this is ${got.version}: run npm ci at the root`);
+  return got;
+};
+async function workerFiles(write) {
+  const pinned = pinnedEsbuild();
+  // a module named with its token and without is one module, as in a page with a map
+  const plain = { name: 'plain', setup: (b) => b.onResolve({ filter: /\.js\?cb=/ }, (a) => b.resolve(a.path.split('?')[0].replace(/^\//, `${DAPP_DIR}/`), { resolveDir: a.resolveDir, kind: a.kind, importer: a.importer })) };
+  const made = await Promise.all(Object.entries(WORKERS).map(async ([file, names]) => {
+    // only the scanner asked for runs: esbuild wraps what is required in a function, and the rest of the file is never called
+    const contents = `${names.map((n) => `if (self.name === '${n}') require('./${n}-worker.js');`).join('\n')}\nif (!self.onmessage) throw new Error(\`no worker here is named "\${self.name}"\`);`;
+    const r = await pinned.build({ stdin: { contents, resolveDir: DAPP_DIR, sourcefile: `made/${file}` }, bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', charset: 'ascii', write: false, logLevel: 'error', plugins: [plain] });
+    return [`${WORKER_DIR}/${file}`, `// Made from ${names.map((n) => `/${n}-worker.js`).join(', ')} by build/build.mjs. Do not edit.\n${r.outputFiles[0].text}`];
+  }));
+  const drift = [];
+  if (write) mkdirSync(join(DAPP_DIR, WORKER_DIR), { recursive: true });
+  for (const [rel, text] of made) {
+    const file = join(DAPP_DIR, rel);
+    if (existsSync(file) && readFileSync(file, 'utf8') === text) continue;
+    drift.push(`${rel} is not what its sources make`);
+    if (write) writeFileSync(file, text);
+  }
+  return drift;
+}
 // ── import maps ──
 // A page that carries `<!-- importmap:begin --><!-- importmap:end -->` in its head (before its preload block) gets an import map that sends every
 // first-party module it can reach, through static or dynamic imports, to `path?cb=<token>`: the token is the first eight hex digits of that
@@ -1035,7 +1071,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...farmForm(false), ...fastCard(false), ...voteCards(false), ...siteChrome(false), ...frontStyles(false), ...frontRoute(false), ...frontSheets(false), ...pageCacheBust(LOGIN_CB_FILES, false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...await workerFiles(false), ...pageCacheBust(WORKER_STARTERS, false), ...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...farmForm(false), ...fastCard(false), ...voteCards(false), ...siteChrome(false), ...frontStyles(false), ...frontRoute(false), ...frontSheets(false), ...pageCacheBust(LOGIN_CB_FILES, false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...swapPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -1060,6 +1096,9 @@ async function main() {
     cb = updateCacheBust(html, appJs, preboot);
     console.log(`• Cache-bust token: ?cb=${cb.token}${cb.changed ? ' (updated)' : ' (unchanged)'} · preboot ?cb=${cb.prebootToken}`);
     if (cb.changed) html = readFileSync(HTML);
+    const workerDrift = await workerFiles(true);
+    console.log(`• scan workers' files: ${workerDrift.length ? `${workerDrift.length} made again` : 'unchanged'}`);
+    pageCacheBust(WORKER_STARTERS, true);
     pageCacheBust(CHROME_CB_FILES, true);                       // chrome.js's own imports first: its hash is what siteChrome stamps into every page
     console.log(`• what is live on the front page: ${liveParts(true).length ? 'updated' : 'unchanged'}`);
     console.log(`• the Deposit card in the front page: ${frontTile(true).length ? 'updated' : 'unchanged'}`);

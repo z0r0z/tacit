@@ -144,9 +144,9 @@ test('the workers are kept between reads, then ended', async () => {
 });
 
 test('the shipped worker file, run in threads, gives the same notes', async () => {
-  const workerFile = fileURLToPath(new URL('../dapp/btc-pool-scan-worker.js', import.meta.url));
+  const workerFile = fileURLToPath(new URL('../dapp/btc-pool/workers/btc-pool-scan-worker.js', import.meta.url));
   const boot = `const { parentPort } = require('node:worker_threads');
-    globalThis.self = { postMessage: (m, t) => parentPort.postMessage(m, t) };
+    globalThis.self = { name: 'btc-pool-scan', postMessage: (m, t) => parentPort.postMessage(m, t) };
     const held = []; let up = false;
     parentPort.on('message', (data) => { if (up) globalThis.self.onmessage({ data }); else held.push(data); });
     import(${JSON.stringify('file://' + workerFile)}).then(() => { up = true; for (const d of held.splice(0)) globalThis.self.onmessage({ data: d }); }, (e) => parentPort.postMessage({ failed: String(e) }));`;

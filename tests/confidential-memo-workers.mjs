@@ -179,32 +179,32 @@ const withFilter = async (filter, key = rPriv, evs = events) => {
       URL: { createObjectURL: (b) => { o.last = b; return 'blob:test/1'; }, revokeObjectURL: (u) => revoked.push(u) } };
     return o;
   };
-  const direct = startWorker('https://x.test/confidential-memo-worker.js', env(false));
-  assert.strictEqual(direct.u, 'https://x.test/confidential-memo-worker.js', 'a page that is not isolated starts the script itself');
-  assert.deepStrictEqual(direct.o, { type: 'module' });
+  const direct = startWorker('https://x.test/scan-worker.js', 'confidential-memo', env(false));
+  assert.strictEqual(direct.u, 'https://x.test/scan-worker.js', 'a page that is not isolated starts the script itself');
+  assert.deepStrictEqual(direct.o, { type: 'module', name: 'confidential-memo' }, 'under the name of the scanner it is to be');
   const e = env(true);
-  const viaBlob = startWorker('https://x.test/confidential-memo-worker.js', e);
+  const viaBlob = startWorker('https://x.test/scan-worker.js', 'confidential-memo', e);
   assert.strictEqual(viaBlob.u, 'blob:test/1', 'an isolated page starts a blob');
-  assert.deepStrictEqual(viaBlob.o, { type: 'module' }, 'as a module');
-  assert.strictEqual(e.last.parts[0], 'import "https://x.test/confidential-memo-worker.js";', 'whose only line imports the real worker by its full address');
+  assert.deepStrictEqual(viaBlob.o, { type: 'module', name: 'confidential-memo' }, 'as a module, under the same name');
+  assert.strictEqual(e.last.parts[0], 'import "https://x.test/scan-worker.js";', 'whose only line imports the real worker by its full address');
   assert.deepStrictEqual(revoked, [], 'the blob is kept while the worker lives');
   viaBlob.terminate();
   assert.deepStrictEqual(revoked, [], 'and after it: it is one line of text, and the next worker of the script is started from it');
-  const again = startWorker('https://x.test/confidential-memo-worker.js', e);
+  const again = startWorker('https://x.test/scan-worker.js', 'confidential-memo', e);
   assert.strictEqual(again.u, 'blob:test/1', 'the next worker of the same script uses the same blob');
   assert.strictEqual(e.made, undefined);
   let blobsMade = 0;
   const e3 = env(true); const orig = e3.URL.createObjectURL; e3.URL.createObjectURL = (b) => { blobsMade++; return orig(b); };
-  for (let i = 0; i < 20; i++) startWorker('https://x.test/a.js', e3);
-  for (let i = 0; i < 20; i++) startWorker('https://x.test/b.js', e3);
+  for (let i = 0; i < 20; i++) startWorker('https://x.test/a.js', i % 2 ? 'one' : 'two', e3);
+  for (let i = 0; i < 20; i++) startWorker('https://x.test/b.js', 'one', e3);
   assert.strictEqual(blobsMade, 2, 'twenty workers of each of two scripts take two blobs, not forty');
-  const noBlob = startWorker('https://x.test/w.js', { crossOriginIsolated: true, Worker: FakeWorker });
+  const noBlob = startWorker('https://x.test/w.js', 'one', { crossOriginIsolated: true, Worker: FakeWorker });
   assert.strictEqual(noBlob.u, 'https://x.test/w.js', 'with no way to make a blob the script is started directly');
   class Refuses extends FakeWorker { constructor(u, o) { super(u, o); if (String(u).startsWith('blob:')) throw new Error('blocked'); } }
   const gone = []; const e2 = { ...env(true), Worker: Refuses, URL: { createObjectURL: () => 'blob:test/2', revokeObjectURL: (u) => gone.push(u) } };
-  assert.throws(() => startWorker('https://x.test/w.js', e2), /blocked/, 'a page that refuses the blob throws, which the manager treats as no worker');
+  assert.throws(() => startWorker('https://x.test/w.js', 'one', e2), /blocked/, 'a page that refuses the blob throws, which the manager treats as no worker');
   assert.deepStrictEqual(gone, ['blob:test/2'], 'without leaving the blob behind');
-  assert.throws(() => startWorker('https://x.test/w.js', e2), /blocked/, 'and the next try makes a new blob, not the refused one');
+  assert.throws(() => startWorker('https://x.test/w.js', 'one', e2), /blocked/, 'and the next try makes a new blob, not the refused one');
   ok('an isolated page starts the worker through a blob that imports it, any other page starts the script itself');
 }
 
@@ -228,10 +228,10 @@ const withFilter = async (filter, key = rPriv, evs = events) => {
 
 // ── the real worker file, in a thread ──
 {
-  const workerFile = fileURLToPath(new URL('../dapp/confidential-memo-worker.js', import.meta.url));
+  const workerFile = fileURLToPath(new URL('../dapp/btc-pool/workers/scan-worker.js', import.meta.url));
   // A browser holds a message sent to a worker until its script has run; a thread does not, so this holds them the same way.
   const boot = `const { parentPort } = require('node:worker_threads');
-    globalThis.self = { postMessage: (m, t) => parentPort.postMessage(m, t) };
+    globalThis.self = { name: 'confidential-memo', postMessage: (m, t) => parentPort.postMessage(m, t) };
     const held = []; let up = false;
     parentPort.on('message', (data) => { if (up) globalThis.self.onmessage({ data }); else held.push(data); });
     import(${JSON.stringify('file://' + workerFile)}).then(() => { up = true; for (const d of held.splice(0)) globalThis.self.onmessage({ data: d }); }, (e) => parentPort.postMessage({ failed: String(e) }));`;

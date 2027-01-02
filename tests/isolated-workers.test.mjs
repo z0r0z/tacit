@@ -15,7 +15,7 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css' };
 
 // Every worker script the page can start: those it names itself and those named by the modules it loads (followed through their quoted '/x.js' and './x.js' paths;
-// the vendor bundles are not read), the threaded prover's found next to its module.
+// the vendor bundles are not read), the threaded prover's found next to its module. One that is started under a name (worker-start.js) is `path name`.
 function workersFrom(entry) {
   const seen = new Set(), found = new Set(), todo = [entry];
   while (todo.length) {
@@ -24,7 +24,8 @@ function workersFrom(entry) {
     seen.add(file);
     const text = readFileSync(file, 'utf8');
     for (const m of text.matchAll(/new Worker\('(\/[^'?]+)|WORKER_URL = '(\/[^'?]+)/g)) found.add(m[1] || m[2]);
-    for (const m of text.matchAll(/new URL\('(\.\/[^'?]+-worker\.js)', import\.meta\.url\)/g)) found.add('/' + relative(DAPP, resolve(dirname(file), m[1])));
+    const name = text.match(/startWorker\(u, '([\w-]+)'\)/)?.[1];
+    for (const m of text.matchAll(/new URL\('(\.\/[^'?]+-worker\.js)(?:\?[^']*)?', import\.meta\.url\)/g)) found.add('/' + relative(DAPP, resolve(dirname(file), m[1])) + (name ? ` ${name}` : ''));
     for (const m of text.matchAll(/['"]((?:\.{1,2})?\/[A-Za-z0-9_./-]+\.js)(?:\?[^'"]*)?['"]/g)) todo.push(m[1].startsWith('/') ? join(DAPP, m[1]) : resolve(dirname(file), m[1]));
   }
   return { workers: [...found].sort(), files: seen };
@@ -32,12 +33,12 @@ function workersFrom(entry) {
 const { workers: WORKERS, files: reached } = workersFrom(DAPP + 'index.html');
 
 test('the page starts the workers this test is about', () => {
-  for (const w of ['/evm-pool-prove-worker.js', '/evm-pool-sync-worker.js', '/holding-prove-worker.js', '/btc-pool/halo2-worker.js']) assert.ok(WORKERS.includes(w), `${w} is no longer started by the page: update this test`);
+  for (const w of ['/evm-pool-prove-worker.js', '/evm-pool-sync-worker.js', '/holding-prove-worker.js', '/btc-pool/halo2-worker.js', ...['confidential-memo', 'confidential-chain-memo', 'confidential-bridge', 'confidential-tree'].map((n) => `/btc-pool/workers/scan-worker.js ${n}`), '/btc-pool/workers/btc-pool-scan-worker.js btc-pool-scan']) assert.ok(WORKERS.includes(w), `${w} is no longer started by the page: update this test`);
   for (const f of ['swap/later.js', 'btc-pool-halo2-prover.js']) assert.ok(reached.has(DAPP + f), `${f} is no longer reached from index.html: the scan for workers does not follow the page's modules`);
 });
 
 test('every worker script an isolated page starts has the embedder policy rule', () => {
-  for (const w of WORKERS) assert.equal(isolationHeaders(w)['cross-origin-embedder-policy'], 'credentialless', `${w} would be sent without Cross-Origin-Embedder-Policy: add it to tools/site-isolation-rules.mjs and run tools/site-isolation-headers.mjs`);
+  for (const w of WORKERS) assert.equal(isolationHeaders(w.split(' ')[0])['cross-origin-embedder-policy'], 'credentialless', `${w} would be sent without Cross-Origin-Embedder-Policy: add it to tools/site-isolation-rules.mjs and run tools/site-isolation-headers.mjs`);
 });
 
 let browser, server, base, bare;
@@ -61,17 +62,18 @@ after(async () => { await browser?.close(); server?.close(); });
 
 // from an isolated page, start the worker and ask it something: 'loaded' when it answers, 'refused' when its error event fires
 async function load(worker) {
+  const [url, name] = worker.split(' ');
   const page = await browser.newPage();
   try {
     await page.goto(`${base}/tac/blank.html`);
-    return await page.evaluate((url) => new Promise((resolve) => {
-      const w = new Worker(url, { type: 'module' });
+    return await page.evaluate(([url, name]) => new Promise((resolve) => {
+      const w = new Worker(url, { type: 'module', name });
       const t = setTimeout(() => { w.terminate(); resolve({ state: 'silent', isolated: crossOriginIsolated }); }, 8000);
       const done = (state, extra = {}) => { clearTimeout(t); w.terminate(); resolve({ state, isolated: crossOriginIsolated, ...extra }); };
       w.onerror = (e) => done('refused', { message: e.message || '' });
       w.onmessage = () => done('loaded');
       w.postMessage({ id: 1, op: 'ping' });
-    }), worker);
+    }), [url, name]);
   } finally { await page.close(); }
 }
 
@@ -82,6 +84,12 @@ for (const w of WORKERS) {
     assert.equal(r.state, 'loaded', `${w}: ${r.state} ${r.message || ''}`);
   });
 }
+
+test('a file of several workers refuses a name it does not hold, so a page does the work itself at once', async () => {
+  const r = await load('/btc-pool/workers/scan-worker.js nobody');
+  assert.equal(r.state, 'refused');
+  assert.match(r.message, /no worker here is named "nobody"/);
+});
 
 test('control: without its own rule a worker script does not load on an isolated page', async () => {
   const r = await load('/evm-pool-prove-worker.js?bare');

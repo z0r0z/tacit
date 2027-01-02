@@ -174,9 +174,9 @@ test('trees are made one after another by the same workers, which are kept betwe
 });
 
 test('the shipped worker file, run in threads, makes the levels the tree makes', async () => {
-  const workerFile = fileURLToPath(new URL('../dapp/confidential-tree-worker.js', import.meta.url));
+  const workerFile = fileURLToPath(new URL('../dapp/btc-pool/workers/scan-worker.js', import.meta.url));
   const boot = `const { parentPort } = require('node:worker_threads');
-    globalThis.self = { postMessage: (m, t) => parentPort.postMessage(m, t) };
+    globalThis.self = { name: 'confidential-tree', postMessage: (m, t) => parentPort.postMessage(m, t) };
     const held = []; let up = false;
     parentPort.on('message', (data) => { if (up) globalThis.self.onmessage({ data }); else held.push(data); });
     import(${JSON.stringify('file://' + workerFile)}).then(() => { up = true; for (const d of held.splice(0)) globalThis.self.onmessage({ data: d }); }, (e) => parentPort.postMessage({ failed: String(e) }));`;
@@ -253,9 +253,9 @@ test('a leaf wrong at a chunk edge, or a level wrong at one, is not taken: the r
 });
 
 test('the shipped worker file, run in threads, makes the root of a live set', async () => {
-  const workerFile = fileURLToPath(new URL('../dapp/confidential-tree-worker.js', import.meta.url));
+  const workerFile = fileURLToPath(new URL('../dapp/btc-pool/workers/scan-worker.js', import.meta.url));
   const boot = `const { parentPort } = require('node:worker_threads');
-    globalThis.self = { postMessage: (m, t) => parentPort.postMessage(m, t) };
+    globalThis.self = { name: 'confidential-tree', postMessage: (m, t) => parentPort.postMessage(m, t) };
     const held = []; let up = false;
     parentPort.on('message', (data) => { if (up) globalThis.self.onmessage({ data }); else held.push(data); });
     import(${JSON.stringify('file://' + workerFile)}).then(() => { up = true; for (const d of held.splice(0)) globalThis.self.onmessage({ data: d }); }, (e) => parentPort.postMessage({ failed: String(e) }));`;

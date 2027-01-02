@@ -20,7 +20,7 @@ const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '
 const local = [];
 const server = createServer((r, res) => {
   const path = decodeURIComponent(new URL(r.url, 'http://x').pathname);
-  if (path.startsWith('/btc-pool/')) { local.push(path); res.writeHead(404); return res.end(); }    // the prover's files
+  if (path.startsWith('/btc-pool/') && !path.startsWith('/btc-pool/workers/')) { local.push(path); res.writeHead(404); return res.end(); }    // the prover's files (the scanners, beside them, prove nothing)
   let f = normalize(join(DAPP, path));
   if (!f.startsWith(DAPP)) { res.writeHead(403); return res.end(); }
   if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');

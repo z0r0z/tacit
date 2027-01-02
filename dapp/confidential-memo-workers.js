@@ -30,9 +30,9 @@ export { startWorker } from './worker-start.js';
 import { startWorker, askWorker } from './worker-start.js';
 
 export function makeMemoWorkers({
-  url = new URL('./confidential-memo-worker.js', import.meta.url),
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=3f083295', import.meta.url),   // confidential-memo-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(4),
-  make = (u) => startWorker(u),
+  make = (u) => startWorker(u, 'confidential-memo'),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minMemos = MIN_MEMOS, chunkMs = CHUNK_MS, idleMs = IDLE_MS,
 } = {}) {

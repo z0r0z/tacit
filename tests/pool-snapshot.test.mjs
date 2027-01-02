@@ -854,7 +854,7 @@ function fakeWorkers(slowMs = 0, until = null) {
   const was = globalThis.Worker, asked = [];
   Object.assign(fakes, { asked, slowMs, until });
   globalThis.Worker = class {
-    constructor(url) { this.memo = /confidential-memo-worker/.test(String(url)); }
+    constructor(url, { name } = {}) { this.memo = name === 'confidential-memo'; }
     postMessage({ id, key, memos }) {
       if (!this.memo) { setTimeout(() => this.onerror?.(new Error('not in this test')), 0); return; }
       fakes.asked.push(...memos);

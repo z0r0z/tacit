@@ -18,9 +18,9 @@ export const IDLE_MS = 8e3;
 const WARM_LEAVES = 256, WARM_H = 8;
 
 export function makeTreeWorkers({
-  url = new URL('./confidential-tree-worker.js', import.meta.url),
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=3f083295', import.meta.url),   // confidential-tree-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(2),     // two are as quick as four for a tree of this size, and the page starts many workers
-  make = (u) => startWorker(u),
+  make = (u) => startWorker(u, 'confidential-tree'),
   available = () => typeof Worker === 'function',
   minLeaves = MIN_LEAVES, chunkMs = CHUNK_MS, idleMs = IDLE_MS,
 } = {}) {
