@@ -134,7 +134,7 @@ test('a thousand amounts at an index are taken in one inversion and still found'
   const ev = [wrapAt(A, 2, 123456789), ...crowd(A, 1, 1000)];
   const before = answered, r = same({ events: ev, assets: [assets[0]], gap: 3 });
   assert.deepStrictEqual(r.found.map((n) => [n.index, n.value]), [[2, 123456789n]]);
-  assert.strictEqual(answered - before, r.scanned[0].indexesTried, 'the module worked out every index');
+  assert.strictEqual(answered - before, r.scanned[0].indexesTried + 1, 'the module worked out every index, and the last one once more to be sure of it');
 });
 
 test('an amount too wide for the module leaves its asset to the script, and so does a module that answers wrongly or not at all', () => {
@@ -144,6 +144,19 @@ test('an amount too wide for the module leaves its asset to the script, and so d
   const want = R.walkWraps({ priv, events: ev, ...one });
   const lies = (x) => { const r = module.deposits({ ...x, check: () => true }).map((b) => b ^ 1); return x.check(r) ? r : null; };
   for (const deposits of [lies, () => null]) { const memo = R.newWrapMemo(); for (let again = 0; again < 2; again++) assert.deepStrictEqual(R.walkWraps({ priv, events: ev, ...one, memo, fast: { deposits } }), want); }
+});
+
+test('a module that answers the first index rightly and a later one wrongly is found out at the end, and the asset is walked again in script', () => {
+  const ev = [wrapAt(A, 2, 25000), wrapAt(A, 4, 900), ...crowd(A, 1, 30)], one = { assets: [assets[0]], gap: 3 }, want = R.walkWraps({ priv, events: ev, ...one });
+  assert.strictEqual(want.found.length, 2);
+  // (asked for the last index again: it repeats the wrong answer, or has come to its senses)
+  for (const repeats of [true, false]) {
+    const asked = new Map();
+    const deposits = (x) => { const again = asked.get(x.blinding) || 0, wrong = asked.size > 0 && (repeats || !again); asked.set(x.blinding, again + 1); const r = module.deposits({ ...x, check: () => true }).map((b) => (wrong ? b ^ 1 : b)); return x.check(r) ? r : null; }, memo = R.newWrapMemo();
+    assert.deepStrictEqual(R.walkWraps({ priv, events: ev, ...one, memo, fast: { deposits } }), want);
+    assert.deepStrictEqual([...asked.values()].slice(-2), [1, 2], 'each index was asked of it once, and the last one twice');
+    assert.deepStrictEqual(R.walkWraps({ priv, events: ev, ...one, memo }), want, 'and nothing it said was kept');
+  }
 });
 
 test('what the module worked out is kept for the next walk as the script\'s is', () => {

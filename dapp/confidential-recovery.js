@@ -19,7 +19,7 @@ const dv32 = (b) => b[0] * 0x10000000000 + b[1] * 0x100000000 + b[2] * 0x1000000
 
 // How many nullifiers of the bridge-mint walk go to a worker at a time, and the fewest it is worth starting workers for.
 const BRIDGE_CHUNK = 12;
-export const BRIDGE_MIN = 12;
+export const BRIDGE_MIN = 4;
 // The fewest amounts of one index of the walk over deposits that are worked out together in WebAssembly.
 const FAST_MIN = 16;
 
@@ -101,8 +101,9 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
 
   // The walk is written as steps (one per index tried) so it can run to the end at once, `walkWraps`, or in slices that hand the thread back, `walkWrapsSliced`.
   // `memo` (optional, from newWrapMemo): what walks of this key have worked out, kept by the caller for the next walk of it (see below). The walk is the same with or without one.
-  // `fast` (optional, scan-fast.js): works out an index's amounts together in WebAssembly. Not on its word alone: one amount of each index, another each time, is worked out here as well, and the
-  // module is left for good when the two differ. It gives only the bytes that are looked up, so what is found is written out and checked in full either way.
+  // `fast` (optional, scan-fast.js): works out an index's amounts together in WebAssembly. Not on its word alone: of each asset, an amount of the first index it is asked for and one of the last are
+  // worked out here as well. When either differs the module is left for good, and the asset is walked again in script. It gives only the bytes that are looked up, so what is found is written out
+  // and checked in full either way.
   function* walkWrapsSteps({ priv, events, assets, gap = 24, maxIndex = 4096, minIndex = 0, memo: given = null, fast = null }) {
     let memo = given;
     if (memo) {
@@ -150,35 +151,37 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
       // (what the module is given of an asset: its amounts as points and as the numbers they are, which it takes up to 64 bits wide)
       let together = null;
       const allAtOnce = () => (values.every((v) => v >> 64n === 0n) ? { asset: idIn.slice(0, 32), grid: gridBytes(values.map((v, k) => [v, Hv[k]])), worth: cat(valueWords.map((w) => w.subarray(24))) } : {});
-      let miss = 0, tried = 0, matched = 0, lastMatch = -1;
-      for (let i = 0; i <= maxIndex && (miss < gap || i <= floor); i++) {
-        tried++;
-        let e = am.idx.get(i);
-        if (!e) {
-          const dn = pool.deriveNote(priv, a.assetId, i);
-          am.idx.set(i, (e = { ownerWord: word32(pool.nkToOwner(dn.secret)), Gr: G.multiply(BigInt(dn.blinding)), ks: new Float64Array(am.vals.length).fill(NaN) }));
-        } else if (e.ks.length < am.vals.length) {
-          const ks = new Float64Array(am.vals.length).fill(NaN);
-          ks.set(e.ks);
-          e.ks = ks;
-        }
-        let hit = false;
-        if (values.length) {
+      const walkOne = function* (fast) {
+        let miss = 0, tried = 0, matched = 0, lastMatch = -1, first = -1, last = null;
+        const own = [];
+        for (let i = 0; i <= maxIndex && (miss < gap || i <= floor); i++) {
+          tried++;
+          let e = am.idx.get(i), dn = null, hit = false;
+          const note = () => (dn ||= pool.deriveNote(priv, a.assetId, i));
+          const timesG = () => (e.Gr ||= G.multiply(BigInt(note().blinding)));
+          if (!e) am.idx.set(i, (e = { ownerWord: word32(pool.nkToOwner(note().secret)), Gr: null, ks: new Float64Array(am.vals.length).fill(NaN) }));
+          else if (e.ks.length < am.vals.length) {
+            const ks = new Float64Array(am.vals.length).fill(NaN);
+            ks.set(e.ks);
+            e.ks = ks;
+          }
           const need = [];
           for (let k = 0; k < values.length; k++) if (Number.isNaN(e.ks[pos[k]])) need.push(k);
           if (need.length) {
             const inScript = (ks) => {
               commitIn.set(e.ownerWord, 64);
-              return toAffineBatch(ks.map((k) => Hv[k].add(e.Gr))).map((p, j) => {
+              return toAffineBatch(ks.map((k) => Hv[k].add(timesG()))).map((p, j) => {
                 be32(p.x, commitIn, 0); be32(p.y, commitIn, 32);
                 idIn.set(valueWords[ks[j]], 32); idIn.set(keccak256(commitIn), 64);
                 return dv32(keccak256(idIn));
               });
             };
+            const k0 = i % values.length, ask = (check) => fast.deposits({ ...together, blinding: BigInt(note().blinding), owner: e.ownerWord, check });
             let ids = null;
             if (fast && need.length >= FAST_MIN && (together ||= allAtOnce()).grid) {
-              const k0 = i % values.length;
-              ids = fast.deposits({ ...together, blinding: BigInt(pool.deriveNote(priv, a.assetId, i).blinding), owner: e.ownerWord, check: (b) => dv32(b.subarray(k0 * 8)) === inScript([k0])[0] });
+              ids = ask((b) => first >= 0 || dv32(b.subarray(k0 * 8)) === inScript([k0])[0]);
+              if (ids && first < 0) first = i;
+              if (ids) last = { i, sure: () => !!ask((b) => dv32(b.subarray(k0 * 8)) === inScript([k0])[0] && need.every((k) => dv32(b.subarray(k * 8)) === e.ks[pos[k]])) };
             }
             const six = ids ? need.map((k) => dv32(ids.subarray(k * 8))) : inScript(need);
             need.forEach((k, j) => { e.ks[pos[k]] = six[j]; });
@@ -186,17 +189,22 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
           for (let k = 0; k < values.length; k++) {
             if (!wanted.has(e.ks[pos[k]])) continue;
             // a digest that begins as an id the events hold does: written out in full, from the note's own keys by the pool's own definition, and checked against them
-            const dn = pool.deriveNote(priv, a.assetId, i), owner = pool.nkToOwner(dn.secret);
-            const p = Hv[k].add(e.Gr).toAffine(), cx = w32(p.x), cy = w32(p.y);
+            const { secret, blinding } = note(), owner = pool.nkToOwner(secret);
+            const p = Hv[k].add(timesG()).toAffine(), cx = w32(p.x), cy = w32(p.y);
             const depositId = pool.depositId(a.assetId, values[k], cx, cy, owner);
             if (!d.ids.has(lc(depositId))) continue;
             hit = true; matched++; lastMatch = i;
-            found.push({ index: i, value: values[k], blinding: w32(dn.blinding), secret: dn.secret, asset: a.assetId, owner, cx, cy, leaf: pool.leaf(a.assetId, cx, cy, owner), depositId });
+            own.push({ index: i, value: values[k], blinding: w32(blinding), secret, asset: a.assetId, owner, cx, cy, leaf: pool.leaf(a.assetId, cx, cy, owner), depositId });
           }
+          miss = hit ? 0 : miss + 1;
+          yield;
         }
-        miss = hit ? 0 : miss + 1;
-        yield;
-      }
+        return first >= 0 && (fast.off || (last.i !== first && !last.sure())) ? null : { own, miss, tried, matched, lastMatch };
+      };
+      let got = yield* walkOne(fast);
+      if (!got) { for (const e of am.idx.values()) e.ks.fill(NaN); got = yield* walkOne(null); }
+      const { miss, tried, matched, lastMatch } = got;
+      found.push(...got.own);
       const scannedThrough = tried - 1;
       scanned.push({
         assetId: a.assetId, ticker: a.ticker || null, deposits: d.ids.size, indexesTried: tried, matched,
@@ -285,7 +293,8 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return { found, skipped };
   }
 
-  async function walkBridgeMints({ priv, tx, unexplained, assets, values = [], roundValues = true, destIndexes = 8, maxNullifiers = 16, maxExp = 18, most = null }) {
+  // `here` (true): what the workers did not answer is searched on this thread. With false the walk then comes to null, for a caller that asks early and can do without (confidential-pool-ux.js).
+  async function walkBridgeMints({ priv, tx, unexplained, assets, values = [], roundValues = true, destIndexes = 8, maxNullifiers = 16, maxExp = 18, most = null, here = true }) {
     const p = privBytes(priv);
     const groups = [];
     for (const [txHash, leaves] of unexplained) {
@@ -324,6 +333,7 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     for (let i = 0; i < chunks.length; i++) {
       let r = said[i];
       if (!r || !Array.isArray(r.found) || !Number.isFinite(r.tried)) {
+        if (!here) return null;
         pts ||= await valuePoints({ H, values, roundValues, maxExp, most, breathe });
         r = await walkNullifiers({ G, keccak256, deriveBlinding: deriveBridgeMintBlinding, p, owners, pts, nulls: chunks[i], breathe });
       }
