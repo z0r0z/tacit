@@ -4,15 +4,16 @@
 // person's own goes to the wallet-read gateway (private-route.js). What is the same for everyone, the pool's logs and the chain's head, is asked of the nodes as before.
 import { keeperFetch, walletRpcFetch, namesNoteOrTx } from './private-route.js';
 
-// isSpent(bytes32[]) of the pool, which a wallet asks about the notes of a payment it is making
-const IS_SPENT = '0x360b378b';
+// what a wallet asks about its own: isSpent(bytes32[]) of the notes of a payment it is making; balanceOf(address) and receiveCount(address) of an address that is used once (a swap's escrow, a
+// receive box). The same of ether is eth_getBalance: the pool wallets read no other kind of address by it
+const OWN_CALLS = ['0x360b378b', '0x70a08231', '0xcc09cecd'];
 const callsOf = (body) => { try { const j = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return (Array.isArray(j) ? j : [j]).filter((c) => c && typeof c === 'object'); } catch { return []; } };
 // a log read that looks for something by name (a swap's own escrow), not for every event of a contract
 const byName = (c) => c.method === 'eth_getLogs' && (c.params?.[0]?.topics || []).slice(1).some((t) => t != null);
 const everyones = (c) => c.method === 'eth_blockNumber' || c.method === 'eth_getBlockByNumber' || (c.method === 'eth_getLogs' && !byName(c));
 
 /// Whether a read names a payment of the person's own: such a one is never asked of a node in the open, and fails when the road does.
-export const namesPayment = (body) => namesNoteOrTx(body) || callsOf(body).some((c) => byName(c) || (c.method === 'eth_call' && String(c.params?.[0]?.data ?? c.params?.[0]?.input ?? '').toLowerCase().startsWith(IS_SPENT)));
+export const namesPayment = (body) => namesNoteOrTx(body) || callsOf(body).some((c) => byName(c) || c.method === 'eth_getBalance' || (c.method === 'eth_call' && OWN_CALLS.includes(String(c.params?.[0]?.data ?? c.params?.[0]?.input ?? '').toLowerCase().slice(0, 10))));
 
 /// The fetch for a pool wallet's chain reader.
 export function poolReads(chainId) {

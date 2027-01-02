@@ -43,11 +43,13 @@ test('what is the same for everyone goes to the nodes as before: the head, a blo
   await rpc('eth_getLogs', [{ address: POOL, topics: [['0x' + '11'.repeat(32), '0x' + '12'.repeat(32)], null], fromBlock: '0x1', toBlock: '0x2' }]);
   assert.equal(open.length, 4); assert.ok(open.every(([u]) => u === NODE));
 });
-test('what names a payment is never asked of a node in the open, the road being down: its receipt, its transaction, its notes, its escrow’s own event', async () => {
+test('what names a payment is never asked of a node in the open, the road being down: its receipt, its transaction, its notes, its escrow’s own event and balance', async () => {
   const own = [
     ['eth_getTransactionReceipt', [H]], ['eth_getTransactionByHash', [H]],
     ['eth_call', [{ to: POOL, data: '0x360b378b' + '00'.repeat(64) }, 'latest']], ['eth_call', [{ to: POOL, input: '0x360B378B' + '00'.repeat(64) }, 'latest']],
     ['eth_getLogs', [{ address: POOL, topics: ['0x' + '11'.repeat(32), '0x' + '22'.repeat(32)], fromBlock: '0x1', toBlock: '0x2' }]],
+    // an address that is used once (a swap's escrow, a receive box): what it holds, in ether or a token, and how often it was paid
+    ['eth_getBalance', [POOL, 'latest']], ['eth_call', [{ to: H.slice(0, 42), data: '0x70a08231' + '00'.repeat(12) + POOL.slice(2) }, 'latest']], ['eth_call', [{ to: POOL, data: '0xcc09cecd' + '00'.repeat(12) + POOL.slice(2) }, 'latest']],
   ];
   for (const [m, p] of own) {
     open.length = 0;
