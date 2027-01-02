@@ -106,10 +106,16 @@ try {
   await page.waitForFunction(() => /Key copied/.test(document.body.textContent), null, { timeout: 15000 }).catch(() => {});
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   ok(/^[0-9a-f]{64}$/.test(copied), 'the second press puts the 64-character key on the clipboard');
-  ok(await text('#w-backup') === 'Copy key', 'and the button goes back to Copy key');
+  ok(await text('#w-backup') === 'Clear clipboard', 'and for the next minute the same button takes it off again');
   ok(/clears the clipboard after a minute/.test(await page.evaluate(() => document.body.textContent)), 'the page says the copy is cleared from the clipboard in a minute');
   await page.waitForTimeout(61000);
   ok((await page.evaluate(() => navigator.clipboard.readText())) === '', 'a minute later the key is no longer on the clipboard');
+  ok(await text('#w-backup') === 'Copy key', 'and the button goes back to Copy key');
+  await page.click('#w-backup'); await page.click('#w-backup');
+  await page.waitForFunction(() => document.querySelector('#w-backup').textContent === 'Clear clipboard', null, { timeout: 15000 });
+  await page.click('#w-backup');
+  await page.waitForFunction(() => document.querySelector('#w-backup').textContent === 'Copy key', null, { timeout: 15000 });
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === '', 'a press on Clear clipboard takes a key off it at once');
 
   // ── Show key: the same key on screen, so it never has to pass through the clipboard ──
   const secretHidden = () => page.$eval('#w-secret', (e) => e.hidden && !e.textContent);
