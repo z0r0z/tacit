@@ -1,6 +1,6 @@
 // dapp/confidential-recovery.js walkWraps: the walk hashes from bytes, takes one field inversion for all the amounts of an index and looks a digest up by its first six bytes before it
 // writes it out and checks it, and it finds exactly what the walk that works out each (index, amount) with pool.depositId and one inversion apiece finds: the same notes in the same order,
-// the same account of what was tried. `reference` below is that walk.
+// the same account of what was tried. `reference` below is that walk. And with the scan module (dapp/scan-fast.js), which works out an index's amounts together, it is the same walk again.
 //   node --test tests/wrap-walk-exact.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert';
@@ -14,6 +14,7 @@ import { makeConfidentialRecovery } from '../dapp/confidential-recovery.js';
 import { bppGens, G as BPP_G } from '../dapp/bulletproofs-plus.js';
 import { toAffineBatch } from '../dapp/confidential-bridge-walk.js';
 import { secp as vendorSecp } from '../dapp/vendor/tacit-deps.min.js';
+import { scanFast } from '../dapp/scan-fast.js';
 
 const cat = (arrs) => { const t = arrs.reduce((s, a) => s + a.length, 0); const o = new Uint8Array(t); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; };
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(nobleSha256, key, cat(m));
@@ -80,7 +81,16 @@ const flip = (id) => id.slice(0, -2) + (id.endsWith('ff') ? '00' : 'ff');
 const mine = [wrapAt(A, 0, 1000), wrapAt(A, 3, 25000), wrapAt(A, 3, 31000), wrapAt(A, 9, 777), wrapAt(B, 1, 700), wrapAt(B, 20, 12), wrapAt(C, 5, 4, 1000n), wrapAt(C, 6, 90, 1000n)];
 const events = [...mine, ...crowd(A, 1, 30), ...crowd(B, 40, 12), other(C, 1500, 0x3001), other(C, 2000, 0x3002), other(D, 0, 0x4001), other(D, 5, 0x4002)];
 const assets = [{ assetId: A, ticker: 'A' }, { assetId: B, ticker: 'B' }, { assetId: C, ticker: 'C', unitScale: 1000 }, { assetId: D, ticker: 'D', unitScale: 10 }, { assetId: '0x' + 'ee'.repeat(32), ticker: 'none' }];
-const same = (args, label) => assert.deepStrictEqual(R.walkWraps({ priv, assets, ...args }), reference({ priv, assets, ...args }), label);
+const module = await scanFast();
+let answered = 0;
+const fast = { deposits: (x) => { const r = module.deposits(x); if (r) answered++; return r; } };
+// the walk in script and the walk with the module, both held to the reference
+const same = (args, label = 'the walk') => {
+  const want = reference({ priv, assets, ...args }), r = R.walkWraps({ priv, assets, ...args });
+  assert.deepStrictEqual(r, want, label);
+  assert.deepStrictEqual(R.walkWraps({ priv, assets, ...args, fast }), want, label + ', with the module');
+  return r;
+};
 
 test('with several assets, amounts, a unit scale, two notes at one index and a gap that runs past the last of them, it finds what the reference does', () => {
   const r = R.walkWraps({ priv, events, assets });
@@ -100,37 +110,49 @@ test('an index hint, a function hint, a short maxIndex and a short gap give what
 test('a deposit id that begins as a real one does is not a note of this key', () => {
   const decoys = mine.map((m) => ({ ...m, depositId: flip(m.depositId) }));
   const only = [...decoys, ...crowd(A, 1, 6)];
-  const r = R.walkWraps({ priv, events: only, assets });
-  assert.strictEqual(r.found.length, 0);
-  assert.deepStrictEqual(r, reference({ priv, events: only, assets }));
+  assert.strictEqual(same({ events: only }).found.length, 0);
   // and the real ones among such decoys are still found
   const both = [...decoys, ...mine];
-  assert.strictEqual(R.walkWraps({ priv, events: both, assets }).found.length, mine.length);
-  assert.deepStrictEqual(R.walkWraps({ priv, events: both, assets }), reference({ priv, events: both, assets }));
+  assert.strictEqual(same({ events: both }).found.length, mine.length);
 });
 
 test('ids given in capitals, short, or not hex are read as before', () => {
   const odd = mine.map((m, k) => ({ ...m, depositId: k % 2 ? '0x' + m.depositId.slice(2).toUpperCase() : m.depositId }));
   const junk = [{ type: 'Wrap', assetId: A, amount: 5n, depositId: '0x12' }, { type: 'Wrap', assetId: A, amount: 6n, depositId: 'zz' }, { type: 'Wrap', assetId: A, amount: 7n, depositId: '' }, { type: 'Wrap', assetId: A, amount: 8n, depositId: '0x' + 'g'.repeat(64) }];
   const ev = [...odd, ...junk];
-  const r = R.walkWraps({ priv, events: ev, assets });
-  assert.strictEqual(r.found.length, mine.length, 'a capitalised id is the same id');
-  assert.deepStrictEqual(r, reference({ priv, events: ev, assets }));
+  assert.strictEqual(same({ events: ev }).found.length, mine.length, 'a capitalised id is the same id');
 });
 
 test('an asset whose amounts are all zero or off its unit scale is walked to the gap and finds nothing', () => {
   const ev = [other(C, 1500, 1), other(C, 1001, 2), other(D, 0, 3), other(D, 15, 4)];
   const as = [{ assetId: C, ticker: 'C', unitScale: 1000 }, { assetId: D, ticker: 'D', unitScale: 100 }];
-  const r = R.walkWraps({ priv, events: ev, assets: as, gap: 5 });
-  assert.deepStrictEqual(r, reference({ priv, events: ev, assets: as, gap: 5 }));
+  const r = same({ events: ev, assets: as, gap: 5 });
   assert.ok(r.scanned.every((s) => s.indexesTried === 5 && s.matched === 0));
 });
 
 test('a thousand amounts at an index are taken in one inversion and still found', () => {
   const ev = [wrapAt(A, 2, 123456789), ...crowd(A, 1, 1000)];
-  const r = R.walkWraps({ priv, events: ev, assets: [assets[0]], gap: 3 });
+  const before = answered, r = same({ events: ev, assets: [assets[0]], gap: 3 });
   assert.deepStrictEqual(r.found.map((n) => [n.index, n.value]), [[2, 123456789n]]);
-  assert.deepStrictEqual(r, reference({ priv, events: ev, assets: [assets[0]], gap: 3 }));
+  assert.strictEqual(answered - before, r.scanned[0].indexesTried, 'the module worked out every index');
+});
+
+test('an amount too wide for the module leaves its asset to the script, and so does a module that answers wrongly or not at all', () => {
+  const ev = [wrapAt(A, 2, 25000), ...crowd(A, 1, 30)], one = { assets: [assets[0]], gap: 3 }, before = answered;
+  assert.strictEqual(same({ events: [...ev, other(A, 1n << 64n, 0x5001)], ...one }).found.length, 1);
+  assert.strictEqual(answered, before);
+  const want = R.walkWraps({ priv, events: ev, ...one });
+  const lies = (x) => { const r = module.deposits({ ...x, check: () => true }).map((b) => b ^ 1); return x.check(r) ? r : null; };
+  for (const deposits of [lies, () => null]) { const memo = R.newWrapMemo(); for (let again = 0; again < 2; again++) assert.deepStrictEqual(R.walkWraps({ priv, events: ev, ...one, memo, fast: { deposits } }), want); }
+});
+
+test('what the module worked out is kept for the next walk as the script\'s is', () => {
+  const ev = [wrapAt(A, 2, 25000), ...crowd(A, 1, 30)], more = [...ev, wrapAt(A, 4, 31000), ...crowd(A, 60, 20)], one = { assets: [assets[0]], gap: 6 };
+  for (const [first, then] of [[fast, fast], [fast, null], [null, fast]]) {
+    const memo = R.newWrapMemo();
+    R.walkWraps({ priv, events: ev, ...one, memo, fast: first });
+    assert.deepStrictEqual(R.walkWraps({ priv, events: more, ...one, memo, fast: then }), reference({ priv, events: more, ...one }));
+  }
 });
 
 test('the page\'s own curve library gives points toAffineBatch can invert together, and the same coordinates', () => {
