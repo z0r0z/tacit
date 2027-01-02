@@ -125,13 +125,15 @@ export function makeAssocPanel(ctx) {
   const say = (view) => { S.status = view; const el = host?.querySelector('#p-status'); if (el) mount(el, view || html``); };
   const age = (block) => { const s = Math.max(0, (S.head - block) * 12); return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
   const errText = (e) => String(e?.message || e || 'Something went wrong').replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay').replace(/^[a-z]/, (c) => c.toUpperCase());
+  // (a read that no node answered is said as that, in words; anything else says what it is)
+  const readErr = (e) => (/timed? ?out|failed to fetch|load failed|networkerror|^http \d|^rpc\b|no rpc url/i.test(String(e?.message || '')) ? 'Your account could not be read just now. Press refresh to try again.' : errText(e));
 
   async function refresh({ full = false, quiet = false } = {}) {
     if (!quiet) { S.phase = S.notes.length ? S.phase : 'loading'; S.err = null; paint(); }
     try {
       const [notes, bal, head, terms] = await Promise.all([session.load({ full }), rpc('eth_getBalance', [key.address, 'latest']).then(BigInt), rpc('eth_blockNumber', []).then((x) => Number(BigInt(x))), session.config()]);
       Object.assign(S, { notes, keyBal: bal, head, terms, phase: 'ready', err: null });
-    } catch (e) { if (!quiet || !S.notes.length) Object.assign(S, { phase: S.notes.length ? 'ready' : 'error', err: errText(e) }); }
+    } catch (e) { if (!quiet || !S.notes.length) Object.assign(S, { phase: S.notes.length ? 'ready' : 'error', err: readErr(e) }); }
     paint();
   }
 

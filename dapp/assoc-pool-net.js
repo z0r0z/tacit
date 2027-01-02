@@ -20,12 +20,14 @@ const pad32 = (a) => '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(
 const byPlace = (a, b) => a.block - b.block || a.logIndex - b.logIndex;
 
 const hexN = (n) => '0x' + Number(n).toString(16);
-// How a refused log range is answered: a smaller range the node names (or a quarter of it), a wait on a rate limit, else nothing.
+// How a refused log range is answered: a smaller range the node names (or a quarter of it), a wait and another try (at most
+// `busy` in a row) on a rate limit or a stall, else nothing.
 function logFailure(e, step) {
   const each = (e?.all || [e]).map((x) => `${x?.message || x} ${JSON.stringify(x?.rpc?.data ?? x?.data ?? '')}`);
   const below = each.flatMap((t) => [...t.matchAll(/(\d[\d,]*)\s*(?:blocks?|range)\b/gi)].map((x) => Number(x[1].replace(/,/g, '')))).filter((n) => n > 0 && n < step);
   if (below.length) return { step: Math.max(...below) };
-  if (each.some((t) => /rate.?limit|too many requests|\b429\b|over rate|capacity/i.test(t))) return { busy: true };
+  if (each.some((t) => /rate.?limit|too many requests|\b429\b|over rate|capacity/i.test(t))) return { busy: 6 };
+  if (each.some((t) => /timed? ?out|failed to fetch|load failed|networkerror/i.test(t))) return { busy: 2 };   // (a node that stalled: the page's reader starts at the next one)
   if (step > 1 && each.some((t) => /range|limit|too many|too large|exceed|response size|10000/i.test(t))) return { step: Math.max(1, Math.floor(step / 4)) };
   return null;
 }
@@ -34,10 +36,12 @@ function logFailure(e, step) {
 // directly, with the depositor in it.
 export const LOG_STEP = 5000;
 const SETTLED = 64;   // blocks behind the head after which a range read is kept and not read again
+const LANES = 6;      // parts of a long range walked side by side
 
 export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), rpc, aspUrl = ASP_URL, relayers = RELAYERS, target = ETH_POOL, logStep = LOG_STEP }) {
   if (!fetchImpl) throw new Error('assoc-pool-net: fetch is required');
   const scope = String(target.scope);
+  const past = target.accounts || { from: target.entryBlock, deposits: 0n, leaves: 0n };
   async function json(url, init, { tries = 3 } = {}) {
     for (let t = 0; ; t++) {
       const r = await fetchImpl(url, init);
@@ -98,33 +102,40 @@ export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), r
 
   // ──────────────────── events ────────────────────
 
-  // eth_getLogs through the page's RPC reader, in block ranges that shrink when a node refuses one as too large: a
-  // depositor (or any indexed address) as topic1 narrows it to one account's events. A read to the head keeps what it
-  // found up to SETTLED blocks behind it, and the same read later starts from there.
+  // eth_getLogs through the page's RPC reader, in block ranges that shrink when a node refuses one as too large, a long range
+  // as LANES parts side by side: `topic0` is one event or a list of them, and a depositor (or any indexed address) as topic1
+  // narrows it to one account's. A read to the head keeps what it found up to SETTLED blocks behind it, and the same read
+  // later starts from there.
   const kept = new Map();
-  async function logs({ topic0, topic1, from = target.entryBlock, to, address = target.pool }) {
+  async function logs({ topic0, topic1, from = past.from, to, address = target.pool }) {
     const toHead = to == null || to === 'latest';
     const end = toHead ? Number(BigInt(await rpc('eth_blockNumber', []))) : Number(to);
     const topics = topic1 ? [topic0, pad32(topic1)] : [topic0];
-    const start = Number(from ?? target.entryBlock);
+    const start = Number(from ?? past.from);
     const key = toHead ? `${address}|${topics.join(',')}|${start}`.toLowerCase() : null;
     const hit = key ? kept.get(key) : null;
-    const out = hit ? [...hit.logs] : [];
-    let step = logStep, busy = 0;
-    for (let a = hit ? hit.through + 1 : start; a <= end;) {
-      const b = Math.min(end, a + step - 1);
-      try {
-        const got = await rpc('eth_getLogs', [{ address, topics, fromBlock: hexN(a), toBlock: hexN(b) }]);
-        if (!Array.isArray(got)) throw new Error('the node did not answer the log query');
-        for (const l of got) if (!l?.removed) out.push(l);
-        a = b + 1; busy = 0;
-      } catch (e) {
-        const f = logFailure(e, step);
-        if (f?.step) { step = f.step; continue; }
-        if (f?.busy && (busy += 1) <= 6) { await sleep(1500 * busy); continue; }
-        throw e;
+    let failed = false;
+    const walk = async (a, last) => {
+      const mine = []; let step = logStep, busy = 0;
+      while (a <= last && !failed) {
+        const b = Math.min(last, a + step - 1);
+        try {
+          const got = await rpc('eth_getLogs', [{ address, topics, fromBlock: hexN(a), toBlock: hexN(b) }]);
+          if (!Array.isArray(got)) throw new Error('the node did not answer the log query');
+          for (const l of got) if (!l?.removed) mine.push(l);
+          a = b + 1; busy = 0;
+        } catch (e) {
+          const f = logFailure(e, step);
+          if (f?.step) { step = f.step; continue; }
+          if (f?.busy && (busy += 1) <= f.busy) { await sleep(1500 * busy); continue; }
+          failed = true; throw e;
+        }
       }
-    }
+      return mine;
+    };
+    const first = hit ? hit.through + 1 : start, part = Math.ceil(Math.max(1, (end - first + 1) / logStep / LANES)) * logStep, walks = [];
+    for (let a = first; a <= end; a += part) walks.push(walk(a, Math.min(end, a + part - 1)));
+    const out = (hit ? hit.logs : []).concat(...await Promise.all(walks));
     if (key) {
       const through = Math.max(hit ? hit.through : start - 1, end - SETTLED);
       kept.set(key, { through, logs: out.filter((l) => l?.blockNumber == null || Number(BigInt(l.blockNumber)) <= through) });
@@ -163,24 +174,28 @@ export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), r
   // Everything of one account that made its deposits from `depositor`: its deposits, then the withdrawals since the first
   // of them (a note's chain of change can only start there), and its public exits.
   async function historyOf(depositor) {
-    const [dep, rq] = await Promise.all([deposits({ depositor }), ragequits({ ragequitter: depositor })]);
+    const own = await logs({ topic0: [TOPIC.deposited, TOPIC.ragequit], topic1: depositor }), of = (t) => own.filter((l) => l?.topics?.[0] === t);
+    const [dep, rq] = await Promise.all([decode(of(TOPIC.deposited), asDeposit), decode(of(TOPIC.ragequit), asRagequit)]);
     const from = dep.length ? Math.min(...dep.map((d) => d.block)) : null;
     const wd = from == null ? [] : await withdrawals({ from });
     return { deposits: dep, withdrawals: wd, ragequits: rq };
   }
-  // Every deposit event of the pool, for an account whose deposits were made from other wallets (its phrase loaded in
-  // the pool's own app). The count must equal the pool's nonce, else some were missed (or one was made since).
+  // Every deposit event of the pool since an account of this kind could be, for one whose deposits were made from other
+  // wallets (its phrase loaded in the pool's own app). The count must be what the pool's nonce grew by, else some were
+  // missed (or one was made since).
   async function allDeposits() {
     const [raw, h] = await Promise.all([logs({ topic0: TOPIC.deposited }), head()]);
     const events = await decode(raw, asDeposit);
-    return { events, complete: BigInt(events.length) === h.nonce, expected: h.nonce };
+    const expected = h.nonce - past.deposits;
+    return { events, complete: BigInt(events.length) === expected, expected };
   }
-  // Every withdrawal since `from`, and whether that is all of them: from the pool's first block, each withdrawal and each
-  // deposit added one leaf, so their counts add up to the tree's size.
-  async function allWithdrawals({ from = target.entryBlock } = {}) {
+  // Every withdrawal since `from`, and whether that is all of them: each withdrawal and each deposit adds one leaf, so from
+  // the first block read on, their counts add up to what the tree grew by.
+  async function allWithdrawals({ from = past.from } = {}) {
     const [raw, h] = await Promise.all([logs({ topic0: TOPIC.withdrawn, from }), head()]);
     const events = await decode(raw, asWithdrawal);
-    return { events, complete: from > target.entryBlock ? null : BigInt(events.length) === h.treeSize - h.nonce, expected: h.treeSize - h.nonce };
+    const expected = (h.treeSize - past.leaves) - (h.nonce - past.deposits);
+    return { events, complete: from > past.from ? null : BigInt(events.length) === expected, expected };
   }
   // Whether the pool has marked a nullifier hash spent: the check that no event was missed for a note about to be spent.
   const spent = async (nullifierHash) => (await callBig(target.pool, SEL.nullifierHashes + BigInt(nullifierHash).toString(16).padStart(64, '0'))) !== 0n;

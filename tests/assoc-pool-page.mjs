@@ -1,6 +1,7 @@
 // Opt-in: the pay page's "Through a pool" panel in a real browser (Chromium), against an anvil fork of Ethereum mainnet.
-// The page's Ethereum RPC is routed to the fork; the pool's approval API, the explorer's log API and the relayer are
-// stand-ins backed by the fork; the circuit files come from ASSOC_ARTIFACTS. What runs is the page itself. Two deposits
+// Every Ethereum node the page knows is the fork, which answers the pool's logs from the block it was made at (the accounts
+// here are new, so there is nothing of theirs before it); the pool's approval API and the relayer are stand-ins backed by the
+// fork; the circuit files come from ASSOC_ARTIFACTS. What runs is the page itself. Two deposits
 // are signed in it with its test switch for deposits on; then it is opened as people have it, taking none, and the rest is
 // done there: the account found again from the key, what the pool key holds sent to a wallet, a withdrawal proved in the
 // page's worker and relayed to the page's own fresh receive address, a public exit, and the recovery phrase. The page's
@@ -18,6 +19,7 @@ import { secp, keccak_256, sha256, hmac } from '../dapp/vendor/tacit-deps.min.js
 import { poseidon1, poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from '../dapp/vendor/tacit-poseidon.min.js';
 import { makeAssocPool, ETH_POOL, SEL, TOPIC, CIRCUITS } from '../dapp/assoc-pool.js';
 import { makeEvmPoolZk } from '../dapp/evm-pool-zk.js';
+import { ETH_NODES } from '../dapp/eth-nodes.js';
 import { evmPoolWallet, receiveKeys, receiveBoxAddress, EVM_POOL_ROUTER, RECEIVE_FEE_BPS } from '../dapp/evm-pool-gateway.js';
 
 const require = createRequire(import.meta.url);
@@ -74,9 +76,16 @@ const relayed = [];
 let baseAsp = [], baseState = [], forkBlock = 0;
 const forkLogs = (topics, from = forkBlock) => rpc('eth_getLogs', [{ address: POOL, fromBlock: hq(Math.max(from, forkBlock)), toBlock: 'latest', topics }]);
 async function services(ctx) {
-  await ctx.route(/ethereum-rpc\.publicnode\.com|mainnet\.gateway\.tenderly\.co|eth\.drpc\.org|1rpc\.io\/eth/, async (r) => {
-    const body = r.request().postData();
+  // what has no stand-in below is refused, and so is the private route, which also runs over WebSockets: no read reaches the real chain by another road
+  await ctx.route((u) => u.hostname !== '127.0.0.1', (r) => r.abort());
+  await ctx.routeWebSocket((u) => u.hostname !== '127.0.0.1', (ws) => ws.close());
+  const nodes = new Set([...ETH_NODES, 'https://ethereum-rpc.publicnode.com'].map((u) => new URL(u).host));
+  // the pool's logs: from the fork's first block on, and nothing at all for a range that ends before it
+  const ask = (q) => { const f = q?.method === 'eth_getLogs' && String(q.params?.[0]?.address).toLowerCase() === POOL.toLowerCase() ? q.params[0] : null; if (!f) return q; const to = f.toBlock === 'latest' ? Infinity : Number(f.toBlock); return to < forkBlock ? null : { ...q, params: [{ ...f, fromBlock: hq(Math.max(Number(f.fromBlock), forkBlock)) }] }; };
+  await ctx.route((u) => nodes.has(u.host), async (r) => {
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H });
+    const asked = r.request().postDataJSON(), many = Array.isArray(asked), q = many ? asked.map((x) => ask(x) || x) : ask(asked), body = JSON.stringify(q);
+    if (!q) return json(r, { jsonrpc: '2.0', id: asked.id, result: [] });
     let text;
     try { text = await (await fetch(`http://127.0.0.1:${PORT}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text(); }
     catch (e) { text = JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body || '{}').id ?? 1, error: { code: -32000, message: `fork: ${e.message}` } }); }
@@ -95,15 +104,6 @@ async function services(ctx) {
       return json(r, labels.map((l) => ({ type: 'deposit', label: String(l), reviewStatus: approved.includes(l) ? 'approved' : 'pending' })));
     }
     return json(r, { error: 'not stubbed' }, 404);
-  });
-  await ctx.route(/^https:\/\/api\.routescan\.io\//, async (r) => {
-    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H });
-    const q = new URL(r.request().url()).searchParams;
-    if (q.get('module') === 'proxy') return json(r, { jsonrpc: '2.0', id: 1, result: await rpc('eth_getTransactionReceipt', [q.get('txhash')]) });
-    const topics = [q.get('topic0'), ...(q.get('topic1') ? [q.get('topic1')] : [])];
-    const logs = (await forkLogs(topics, Number(q.get('fromBlock')) || 0)).sort(byPlace);
-    const page = Number(q.get('page') || 1), size = Number(q.get('offset') || 1000), part = logs.slice((page - 1) * size, page * size);
-    return json(r, part.length ? { status: '1', message: 'OK', result: part } : { status: '0', message: 'No records found', result: [] });
   });
   await ctx.route(/^https:\/\/fastrelay\.xyz\//, async (r) => {
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H });
@@ -158,6 +158,12 @@ try {
     if (tries >= 6) throw new Error('the published leaf sets never matched the chain head');
   }
   forkBlock = Number(await rpc('eth_blockNumber'));
+  // The pool's operators set its smallest deposit out of reach to close it. The fork takes one again, so there is an account to take out of.
+  const at = async (slot) => BigInt(await rpc('eth_getStorageAt', [ENTRY, hq(slot), 'latest'])), slotOf = (n) => BigInt('0x' + hex(keccak_256(Uint8Array.from((word(ETH_POOL.asset) + word(n)).match(/../g), (x) => parseInt(x, 16)))));
+  let cfg = null;
+  for (let n = 0; n < 40 && cfg == null; n++) if (await at(slotOf(n)) === BigInt(POOL)) cfg = slotOf(n);
+  if (cfg == null) throw new Error('the entrypoint keeps the pool’s terms in a place this test does not know');
+  await rpc('anvil_setStorageAt', [ENTRY, hq(cfg + 1n), '0x' + word(ETH / 100n)]);
   // the approval service's poster, to approve on the fork
   const ru = (await (await fetch(`${SCAN}?module=logs&action=getLogs&address=${ENTRY}&topic0=${TOPIC.rootUpdated}&fromBlock=${forkBlock - 600000}&toBlock=latest&page=1&offset=1000`)).json()).result.sort((a, b) => Number(BigInt(a.blockNumber) - BigInt(b.blockNumber))).pop();
   const postman = (await (await fetch(`${SCAN}?module=proxy&action=eth_getTransactionByHash&txhash=${ru.transactionHash}`)).json()).result.from;
@@ -179,7 +185,7 @@ try {
   const expectedPhrase = await pool.phraseOf(poolKey.priv);
 
   browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 1400 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 1400 }, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
   await services(ctx);
   // the page takes deposits until this flag is set, and a wallet is there that has not been connected to it
   await ctx.addInitScript(() => { if (localStorage.getItem('test-takes-none') !== '1') globalThis.__TACIT_PAY_DEPOSITS__ = 'on'; });
@@ -302,6 +308,7 @@ try {
   await exit();
   await p.waitForSelector('#p-status .err', { timeout: 300e3 });
   ok(/Your pool key holds .*Send it more first/.test(await text('#p-status')) && !(await p.$('.pn .chip:text("Exited")')), `an exit the key cannot pay for says so: ${(await text('#p-status')).slice(0, 110)}`);
+  errors.splice(0, errors.length, ...errors.filter((x) => !/^pool panel: Error: Your pool key holds/.test(x)));   // (that refusal, which the panel also writes to the console)
   await rpc('anvil_setBalance', [poolKey.address, hq(ETH / 100n)]);
   await p.click('#p-refresh');
   await p.waitForSelector('#p-back', { timeout: 30e3 });
