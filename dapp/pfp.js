@@ -74,25 +74,25 @@ async function ask(part, mine = false) {
   } catch { if (mine) S.rest = Date.now() + 60e3; /* the default faces stay; asked again on the next page (and the account's own, which every drawing of the chip asks for, in a minute) */ }
 }
 
-// (the connected account's own, once at a time however often the page draws it while the answer is on its way)
+// (an address of this person's own, once at a time however often the page draws it while the answer is on its way)
 const askOwn = (k) => { const out = (S.out ||= new Map()); if (!out.has(k)) out.set(k, ask([k], true).finally(() => out.delete(k))); return out.get(k); };
 
-// Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this. `mine`: it is the account connected here, which from
-// then on is asked about by itself, wherever else on the page its address is drawn.
+// Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this. `mine`: they are this person's own (the account
+// connected here, an address typed as theirs), and from then on each is asked about by itself and by the private route, wherever else on the page it is drawn.
 export function ensurePfps(addresses, mine = false) {
-  const now = Date.now();
-  if (mine) S.me = lc(addresses[0]);
+  const now = Date.now(), ours = (S.mine ||= new Set());
+  if (mine) for (const a of addresses) ours.add(lc(a));
   for (const a of addresses || []) {
     if (!isAddr(a)) continue;
     const k = lc(a), v = known.get(k);
-    if (!v || now - v.t > TTL) { if (k !== S.me || now > (S.rest || 0)) wanting.add(k); }
-    else if (!v.none && lc(v.c) !== ZORGZ) fetchArt(v.c, v.id, k === S.me);
+    if (!v || now - v.t > TTL) { if (!ours.has(k) || now > (S.rest || 0)) wanting.add(k); }
+    else if (!v.none && lc(v.c) !== ZORGZ) fetchArt(v.c, v.id, ours.has(k));
   }
   if (!wanting.size) return Promise.resolve();
   return (S.flushing ||= new Promise((resolve) => setTimeout(async () => {
-    const alone = wanting.delete(S.me) ? askOwn(S.me) : null, list = [...wanting]; wanting.clear(); S.flushing = null;
+    const all = [...wanting], alone = all.filter((k) => ours.has(k)).map(askOwn), list = all.filter((k) => !ours.has(k)); wanting.clear(); S.flushing = null;
     for (let i = 0; i < list.length; i += 60) await ask(list.slice(i, i + 60));
-    await alone;
+    await Promise.all(alone);
     resolve();
   }, 40)));
 }

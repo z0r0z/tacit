@@ -5,6 +5,7 @@
 //   await direct(ctx, ['api', 'rpc', 'keeper']);        and the private pools' relay, for a suite that answers for it. A read a page holds back rather than send in the open still fails (walletRpcFetch `sensitive`)
 //   await ownRoad(ctx);                                 the route as it is, but for the road a page's own reads of one wallet go by (private-route.js ownFetch). The page never sends those in the open, so
 //                                                       here they land as plain requests to the API, which the suite answers, and the page lists them in window.__ownReads. `direct` does the same.
+//                                                       (and so does the road its own NFTs and its picture go by, private-route.js nftFetch: `ownRoad` alone)
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
@@ -13,4 +14,5 @@ export const OWN_ROAD = 'export const ownFetch = () => (u, i) => { (globalThis._
 const own = (text) => { const out = text.replace(/^export const ownFetch = .*$/m, () => OWN_ROAD); assert.notEqual(out, text, 'dapp/private-route.js still has its ownFetch the way this expects'); return out; };
 const serve = (at, body) => at.route(/\/private-route\.js(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body }));
 export const direct = (at, names = ['api']) => serve(at, own(names.reduce(without, src)));
-export const ownRoad = (at) => serve(at, own(src));
+const nfts = (text) => { const out = text.replace(/^export const nftFetch = .*$/m, () => OWN_ROAD.replace('ownFetch', 'nftFetch')); assert.notEqual(out, text, 'dapp/private-route.js still has its nftFetch the way this expects'); return out; };
+export const ownRoad = (at) => serve(at, nfts(own(src)));

@@ -7,7 +7,7 @@ import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpd
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { ownJson } from '/own-reads.js?cb=49511341';
-import { watchPfps } from '/pfp.js?cb=5b4b74f2';
+import { watchPfps, ensurePfps } from '/pfp.js?cb=5b4b74f2';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
 import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=20e55627';
@@ -595,6 +595,7 @@ function paintMe() {
   const a = addr(), o = other(), el = $('#me');
   if (meShown === `${a}|${o}`) return;                             // drawn again only when it changes, so the invader keeps marching
   meShown = `${a}|${o}`;
+  ensurePfps([a, o].filter(Boolean), true);                        // (this person's own: their pictures are asked for by the private route, not with the board's)
   el.innerHTML = o ? `${face(o, 40)}<span>This computer pays ${esc(short(o))}</span>` : a ? `${face(a, 40)}<span>${esc(short(a))}</span>` : '';
 }
 

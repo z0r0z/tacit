@@ -66,6 +66,16 @@ test('the account connected here is asked about by the route and by itself, once
   await until(() => pfpSrc(me) === PNG, 'its picture'); assert.deepEqual(road.at(-1).path, `/nft/art?c=${ZOMBI}&id=77`, 'the picture it chose, by the route too'); assert.ok(road.every((r) => r.near), 'by the forwarders alone: a page opens no socket for a face'); assert.deepEqual(inTheOpen(me), []); assert.deepEqual(open.filter((u) => u.startsWith('/nft')), []);
 });
 
+test('each address of this person\'s own goes by the route and by itself: the account connected here, and one typed as theirs on a page', async () => {
+  const me = who(5), typed = who(6), pfps = () => road.filter((r) => r.path.startsWith('/profile')).map((r) => r.path).sort(), one = (a) => `/profile/pfps?owners=${a}`;
+  answer = () => json({ ok: true, pfps: {} });
+  await ensurePfps([me], true); await ensurePfps([typed], true); await ensurePfps([other(7), typed, me]);
+  assert.deepEqual(pfps(), [one(me), one(typed)].sort()); assert.deepEqual(open, [one(other(7))]);
+  for (const k of [me, typed]) globalThis.__tacitPfp.known.delete(k);      // (ten minutes later)
+  road = []; open = []; await ensurePfps([typed, other(8), me]);
+  assert.deepEqual(pfps(), [one(me), one(typed)].sort(), 'later too, the first one no less than the last'); assert.deepEqual(open, [one(other(8))]);
+});
+
 test('with the road down its face stays the usual one, nothing is asked in the open, and it is not asked again at once', async () => {
   const me = who(3); answer = downNow;
   paintChip(me); await until(() => road.length === 1 && globalThis.__tacitPfp.rest > Date.now(), 'tried');
