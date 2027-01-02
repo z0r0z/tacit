@@ -394,19 +394,15 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   const leafKey = (l) => BigInt(l).toString(16).padStart(64, '0');
   const settling = () => { const have = new Set(allNotes().map((n) => leafKey(n.leaf))); return held().flatMap((e) => e.own || []).filter((o) => !have.has(leafKey(o.leaf))).reduce((t, o) => t + BigInt(o.value), 0n); };
   const balance = () => { const t = taken(); return allNotes().filter((n) => !t.has(strip(n.nullifier))).reduce((a, n) => a + BigInt(n.value), 0n) + settling(); };
-  async function rate() {
-    const [pool, shares] = await Promise.all([call('pool()'), call('shares()')]);
-    return { pool: big(pool), shares: big(shares) };
-  }
-  // The same for what is only shown: one asked for in the last few seconds will do (it moves by the block). A payment reads its own.
+  // What a share is worth: each call asks the chain. A payment or a quote reads its own.
   let near = null;
-  function rateNear() {
-    if (!near || Date.now() - near.at > 5e3) {
-      const n = near = { at: Date.now(), p: rate() };
-      n.p.catch(() => { if (near === n) near = null; });
-    }
-    return near.p;
+  function rate() {
+    const n = near = { at: Date.now(), p: Promise.all([call('pool()'), call('shares()')]).then(([pool, shares]) => ({ pool: big(pool), shares: big(shares) })) };
+    n.p.catch(() => { if (near === n) near = null; });
+    return n.p;
   }
+  // What is only shown takes the rate last asked for if that was in the last few seconds (it moves by the block): one a payment read is what is shown next, so a balance is never older than a quote.
+  const rateNear = () => (near && Date.now() - near.at <= 5e3 ? near.p : rate());
   // The leader asked for incoming payments, kept for a minute (or to the end of its slot) so the poll does not ask for its fee each time.
   let lastBase = null;
   async function incomingBase() {

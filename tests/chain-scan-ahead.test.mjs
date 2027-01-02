@@ -155,14 +155,14 @@ test('the spent list is read to its end once the last page of notes is in, while
 
 const store = () => { const m = new Map(), wrote = []; return { m, wrote, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { wrote.push(k); m.set(k, String(v)); }, removeItem: (k) => m.delete(k) }; };
 const BLOCKS = '0x00000000000000000000000000000000000b10c5';
-const clientOf = (c, { storage = store(), blocks = BLOCKS, calls = [], lead = {}, key = priv } = {}) => {
+const clientOf = (c, { storage = store(), blocks = BLOCKS, calls = [], lead = {}, key = priv, pool = () => 3000000 } = {}) => {
   const l = leaderOf(c, lead);
   const fetchImpl = async (url) => {
     const u = new URL(url), q = (k) => Number(u.searchParams.get(k));
     const body = u.pathname === '/notes' ? await l.notes(q('from'), q('limit')) : u.pathname === '/nullifiers' ? await l.nullifiers(q('from'), q('limit')) : u.pathname === '/state' ? { leaves: 1 } : null;
     return body ? { ok: body.ok !== false, status: body.status ?? 200, json: async () => body } : { ok: false, status: 404, json: async () => ({}) };
   };
-  const rpcCall = async (m, [{ data }]) => { calls.push(data); return w32({ [sel('CHAIN()')]: 7, [sel('TAC_ASSET()')]: 9, [sel('pool()')]: 3000000, [sel('shares()')]: 2000000 }[data] ?? 0); };
+  const rpcCall = async (m, [{ data }]) => { calls.push(data); return w32({ [sel('CHAIN()')]: 7, [sel('TAC_ASSET()')]: 9, [sel('pool()')]: pool(), [sel('shares()')]: 2000000 }[data] ?? 0); };
   return makeChainClient({ cfg: { blocks, leader: 'http://x' }, rpcCall, priv: key, system: () => null, storage, fetchImpl, memoWorkers: opener });
 };
 
@@ -216,6 +216,20 @@ test('what a share is worth is asked for with the last page, and the balance doe
   assert.equal(await a.worth(), worthOf(300n, { pool: 3000000n, shares: 2000000n }));
   await a.noteList();
   assert.equal(rates(), 1);
+});
+
+test('a rate a payment read is the one shown next, so a balance is never older than a quote', async () => {
+  let pool = 3000000;
+  const calls = [], c = chainOf({ total: 1200, own: [[20, before, 300n]] }), a = clientOf(c, { calls, pool: () => pool });
+  await a.scan();
+  assert.equal(await a.worth(), worthOf(300n, { pool: 3000000n, shares: 2000000n }));
+  pool = 3000600;      // (a block landed: a share is worth more)
+  assert.equal(await a.worth(), worthOf(300n, { pool: 3000000n, shares: 2000000n }), 'what is only shown keeps the rate of the last few seconds');
+  const r = await a.rate();
+  assert.equal(r.pool, 3000600n, 'a payment or a quote reads its own');
+  assert.equal(await a.worth(), worthOf(300n, r), 'and what is shown next is at that rate');
+  assert.deepEqual((await a.noteList()).map((n) => n.units), [worthOf(300n, r)]);
+  assert.equal(calls.filter((d) => d === sel('pool()')).length, 2, 'one read with the last page, one by the payment');
 });
 
 test('the chain that is live is not asked for its name and its asset, and any other is', async () => {
