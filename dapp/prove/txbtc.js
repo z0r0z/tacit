@@ -33,7 +33,7 @@ async function readChain() {
   const terms = await readSeats({ many, block });
   let rounds = await readRounds({ many, keccak: keccak_256, terms });
   if (!rounds.length) rounds = await readRounds({ many, keccak: keccak_256, terms, epochs: 120 });   // a quiet fortnight: the last round is further back
-  return { terms, rounds };
+  return { terms, rounds, claims: await readClaims(many, rounds) };
 }
 const json = (url, ms) => fetch(url, { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 
@@ -44,21 +44,41 @@ function filesLink(m, kit) {
   return href ? ` · <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">files</a>` : '';
 }
 
-export function drawPay({ terms: t, rounds }, minutes) {
-  const ready = t.holders.filter((h) => !h.house && h.state !== 'no maker').length, most = t.drawn + 1, now = Math.min(most, Math.max(2, ready + 1)), each = payEach(t.deposit, t.fee, now), paid = rounds.find((r) => r.paidEach > 0n);
-  const pct = (w) => { const p = Number((w * 100_000n) / t.stake) / 1000; return `${p >= 1 ? p.toFixed(1).replace(/\.0$/, '') : p.toFixed(2)}%`; };
-  return { each: `${tac(each)} TAC`, sub: `a lock, for each of ${now} makers`, rows:
-    kv('Where it comes from', `${tac(t.deposit)} TAC deposit + ${tac(t.fee / 2n)} TAC, half the fee`, 'Split evenly between the makers of that lock. Paid to the seat’s holder when the lock is listed and reserved.')
-    + kv('Fewest and most makers', `${tac(payEach(t.deposit, t.fee, 2))} TAC each with 2, ${tac(payEach(t.deposit, t.fee, most))} TAC each with ${most}`)
-    + kv('Against the stake', `${pct(each)} of ${tac(t.stake)} TAC, a lock`, 'Only for locks you are drawn for. There is no set number of locks.')
-    + kv('Against the work', `about ${hours(workMinutes(now, minutes))} hours of a 128 GB machine`, `Make ${minutes.make} min, prove ${minutes.prove} min, and ${minutes.check} min to check each share, yours included`)
-    + (paid ? kv('Last paid', `${tac(paid.paidEach)} TAC to each of ${paid.members.length} makers`) : '') };
+// paidEach is the shared reader's name for eachOf (cumulative credit). Only takenOf records claims.
+const creditedRound = (rounds) => rounds.find((r) => r.paidEach > 0n);
+export async function readClaims(many, rounds) {
+  const r = creditedRound(rounds);
+  if (!r) return null;
+  try {
+    // takenOf(bytes32,uint256), at the same block as the credit. At most one lock.
+    const values = await many(r.members.map(({ slot }) => ({ to: CFG.draw, data: '0x814fb3fe' + r.seed.slice(2) + word(slot) })));
+    if (values.length !== r.members.length || values.some((x) => !/^0x[0-9a-f]{64}$/i.test(x) || BigInt(x) > r.paidEach)) return null;
+    return values.map(BigInt);
+  } catch { return null; } // Optional read. Never turn an unavailable payment history into zero.
+}
+
+export function drawPay({ terms: t, rounds, claims }, minutes) {
+  const ready = t.holders.filter((h) => h.state === 'ready'), most = t.drawn + 1;
+  const house = ready.some((h) => h.house), outside = ready.filter((h) => !h.house).length;
+  const n = Math.min(most, outside + 1), credit = creditedRound(rounds);
+  // Mainnet needs the house plus at least one other holder. The reader samples at most 300 seats.
+  const gap = t.seatCount > 300 ? 'Partial seat list' : !house ? 'House not ready' : !outside ? 'No other maker ready' : null;
+  const estimate = gap ? '' : kv('Estimated work', `about ${hours(workMinutes(n, minutes))} hours on a 128 GB machine`,
+    `Make ${minutes.make} min, prove ${minutes.prove} min and check each of ${n} shares for ${minutes.check} min.`);
+  return { each: gap ? '—' : `${tac(payEach(t.deposit, t.fee, n))} TAC`,
+    sub: gap || `estimated gross per maker if ${n} ready makers are drawn and the lock is reserved`,
+    rows: kv('Reserved lock', `${tac(t.deposit)} TAC deposit + ${tac(t.fee / 2n)} TAC, half the fee`,
+      'Split evenly before costs. The deposit can be credited separately. Readiness can change and selection is random.')
+    + kv('Possible split', `${tac(payEach(t.deposit, t.fee, 2))} TAC each with 2, ${tac(payEach(t.deposit, t.fee, most))} TAC each with ${most}`)
+    + estimate
+    + (credit ? kv('Newest credited draw', `${esc(short(credit.seed))} · ${tac(credit.paidEach)} TAC credited per slot`,
+      claims ? claims.map((v, i) => `Slot ${credit.members[i].slot} claimed ${tac(v)} TAC`).join(' · ') : 'Claims unavailable') : '') };
 }
 export function drawNext(t, kit) {
   const at = span(t.nextDraw - t.block), n = t.asked.now || t.asked.next, booked = kit?.next?.time && Date.parse(kit.next.time) > Date.now() ? new Date(kit.next.time) : null;
   if (n) return t.nextDraw > t.block ? `${n} ${n === 1 ? 'lock is' : 'locks are'} asked for. The draw opens in about ${at}.` : `${n} ${n === 1 ? 'lock is' : 'locks are'} asked for. The draw is open now.`;
   if (booked) return `The next round is asked for on ${booked.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC.`;
-  return 'No lock is asked for right now. A round starts when someone asks for one; a maker that is ready is drawn without doing anything more.';
+  return 'No lock is asked for right now. A round starts when someone asks for one; ready makers can be selected automatically.';
 }
 export const drawReady = (t) => t.holders.map((h) => `<div class="kv"><span>${addr(h.holder)}${h.house ? ' · house' : ''}</span><b><i class="dot${h.state === 'ready' ? ' on' : ''}" aria-hidden="true"></i>${esc(STATE[h.state])}</b></div>`).join('');
 export function drawRound(r, t, kit, live) {
