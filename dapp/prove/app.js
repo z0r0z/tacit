@@ -7,7 +7,7 @@ import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpd
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { ownJson } from '/own-reads.js?cb=49511341';
-import { watchPfps, ensurePfps } from '/pfp.js?cb=5b4b74f2';
+import { watchPfps, ensurePfps } from '/pfp.js?cb=82edf8f3';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
 import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=20e55627';

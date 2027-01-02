@@ -3,7 +3,7 @@
 // connected or the sheet is opened, so a page without a wallet pays nothing for it. What it holds, the pictures and the choice name the wallet, so they all go by the private route
 // (own-nfts.js, pfp.js): when that does not answer the sheet says so, and nothing is asked in the open.
 import { overlay, esc } from '/trade/sheet.js?cb=222af970';
-import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=5b4b74f2';
+import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=82edf8f3';
 import { ownList, ownArt } from '/own-nfts.js?cb=61bcd2db';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 

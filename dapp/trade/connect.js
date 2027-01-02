@@ -46,7 +46,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', waits ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', waits);
-    if (on) import('/pfp-ui.js?cb=e6ca42a8').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
+    if (on) import('/pfp-ui.js?cb=3cdba7cc').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = waits ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
@@ -61,7 +61,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     on('[data-switch]', (e) => { e.target.disabled = true; wallet.ensureMainnet().then(() => { o.close(); renderChip(); }, () => { e.target.disabled = false; }); });
     on('[data-copy]', (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; }));
     on('[data-change]', () => { o.close(); changeAccount(); });
-    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=e6ca42a8').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
+    on('[data-pfp]', () => { o.close(); import('/pfp-ui.js?cb=3cdba7cc').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     on('[data-leave]', async () => { o.close(); await leaveAccount(); });
     wire(o.body, o.close);
   }
@@ -72,7 +72,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     const a = W.account ? W.account.toLowerCase() : null;
     if (!rewards || a === owedFor) return;
     owedFor = a; markOwed(false);
-    if (a) soon(() => import('/trade/rewards-dot.js?cb=220b00bc').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
+    if (a) soon(() => import('/trade/rewards-dot.js?cb=74e5ef58').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
   }
   wallet.onChange(() => { renderChip(); onChange(); checkOwed(); });
   const restoreLast = () => wallet.restore().catch(() => {});

@@ -137,7 +137,7 @@
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link (an amount handed to a Tide Pool page, #enter=, opens none)
     if (window.location.hash.length > 1 && !/^#enter=/.test(window.location.hash)) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=51b9ed93';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=123ed4cf';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {

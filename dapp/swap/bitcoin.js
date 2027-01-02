@@ -3,7 +3,7 @@
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=d4b2bf29';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=95a634df';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=7f5b9279';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=dc057a6a';
 import { esploraRead } from '/esplora-route.js';
 
 const BTC_MODULE = '/trade/btc.js?cb=0702b549';
