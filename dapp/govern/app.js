@@ -1,10 +1,10 @@
-import { makeConnect } from '/trade/connect.js?cb=794af555';
+import { makeConnect } from '/trade/connect.js?cb=942e6237';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=222af970';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=246c5722';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=46c1276a';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';

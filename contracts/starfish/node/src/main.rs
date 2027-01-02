@@ -85,7 +85,7 @@ fn cli<R: Relation>(args: &[String]) {
             let proof: [u8; 32] = Sha256::digest(&input).into();
             std::fs::write(&args[2], format!("{}\n{}\n", hx(&proof), hx(&words))).unwrap_or_else(|e| fail(&format!("{}: {e}", args[2])));
         }
-        _ => fail("usage: tacit-node-v2 serve CHAINID LANDER@HOST:PORT | genesis CHAINID LANDER [CAPS] | forced FILE | native INPUT OUT"),
+        _ => fail("usage: tacit-node-v2 serve CHAINID LANDER@HOST:PORT | genesis CHAINID LANDER | forced FILE | native INPUT OUT"),
     }
 }
 

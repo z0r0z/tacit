@@ -1,8 +1,8 @@
 // The key session of the Bitcoin market: trade/key.js's, with tacit.js under it, which builds and signs what the market sends. tacit.js is loaded for this visit,
 // beside the sign-in and not before it, and the open key sits in its wallet object until it is locked.
-import { makeKeySession } from '/trade/key.js?cb=246c5722';
+import { makeKeySession } from '/trade/key.js?cb=46c1276a';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { mountExportDialog } from '/trade/export-dialog.js?cb=6d226ff0';
+import { mountExportDialog } from '/trade/export-dialog.js?cb=57b15bc1';
 import { makeEvmAccount } from '/evm-account.js';
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 

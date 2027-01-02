@@ -463,7 +463,8 @@ function seenAddress(k) {
 }
 
 // Puts a secret on the clipboard and takes it off again after a minute, unless something else was copied here since. A browser lets a page do that only while it is
-// in front, and some only on a press: where it was not let, it does it at the next of either.
+// in front, and some only on a press: where it was not let, it does it at the next of either. What a button of the page copies fires no event, so for that while it is
+// noticed at the clipboard itself.
 export const COPIED = 'Save it now: this page clears the clipboard after a minute, or when you come back to it.';
 let copied = null;
 export async function copySecret(text) {
@@ -476,6 +477,11 @@ export async function copySecret(text) {
   }, 60e3);
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   for (const e of ['copy', 'cut']) document.addEventListener(e, over, { signal });
+  const board = navigator.clipboard, put = board.writeText;
+  try {
+    board.writeText = async (t) => { await put.call(board, t); over(); };
+    signal.addEventListener('abort', () => { board.writeText = put; }, { once: true });
+  } catch { /* a clipboard that cannot be watched */ }
   async function clear() {
     if (!document.hasFocus()) return;
     try {

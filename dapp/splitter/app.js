@@ -10,7 +10,7 @@ import {
 import { SPLITTER_INITCODE } from '/splitter/bytecode.js?cb=6e21588e';
 import { bodyType } from '../rpc-body.js';
 import { addrView, addrFlat } from '../address-view.js';
-import { makeConnect } from '/trade/connect.js?cb=794af555';
+import { makeConnect } from '/trade/connect.js?cb=942e6237';
 import { ETH_NODES, ETH_LOG_NODES } from '/eth-nodes.js';
 
 const API = 'https://api.tacit.finance';

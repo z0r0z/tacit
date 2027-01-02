@@ -512,7 +512,7 @@ pub const RETRY_AFTER_SECS: u64 = 10;
 
 /// An answer's bytes: a JSON body (none for 204, or for a HEAD request, `head_only`) with what a page that calls the node needs to read it.
 fn reply_bytes(code: u16, body: &[u8], keep: bool, head_only: bool) -> Vec<u8> {
-    let mut out = format!("HTTP/1.1 {code} {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type\r\n", reason(code));
+    let mut out = format!("HTTP/1.1 {code} {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type\r\nX-Content-Type-Options: nosniff\r\n", reason(code));
     if code != 204 {
         out.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
     }

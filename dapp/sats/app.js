@@ -1,9 +1,9 @@
 import { declinedWords } from '../wallet-prompts.js';
-import { makeBtcSession } from '/trade/btc-session.js?cb=5303a87b';
-import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=532e1610';
+import { makeBtcSession } from '/trade/btc-session.js?cb=aa4b8e9b';
+import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=569081b4';
 import { btcWallets, payWithBtc } from '/btc-login.js?cb=42f90f98';
 import { savedKey } from '/saved-key.js?cb=7e76c30c';
-import { copySecret, COPIED } from '/sign-in.js?cb=c3d37029';
+import { copySecret, COPIED } from '/sign-in.js?cb=b63dbf7e';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const SECRET_URL = '/sats/secret.js?cb=6ab52708';
