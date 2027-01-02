@@ -118,7 +118,7 @@ try {
   await page.click('.bsheet.top .picker .way:has-text("Test Wallet")');
   await until(page, () => document.querySelector('#wallet-chip').hasAttribute('aria-busy'), null, 5000).catch(() => {});
   ok(await page.$eval('#wallet-chip', (e) => e.hasAttribute('aria-busy') && /Waiting/.test(e.getAttribute('aria-label')) && e.querySelector('#wallet-dot').classList.contains('warn')), 'while the wallet\'s prompt is open the chip says it is waiting (busy, orange dot) and keeps its label');
-  ok((await label(page)) === 'Connect', 'and its text does not move the header');
+  ok((await label(page)) === 'Sign in', 'and its text does not move the header');
   await page.evaluate(() => { document.querySelector('#wallet-chip').click(); document.querySelector('#wallet-chip').click(); });
   await page.waitForTimeout(300);
   ok(c.asked('eth_requestAccounts') === 1, `presses on the chip meanwhile ask the wallet nothing (asked ${c.asked('eth_requestAccounts')} time)`);
@@ -148,11 +148,11 @@ try {
   // Disconnect hands the permission back; the next Connect asks
   await page.click('#wallet-chip');
   await page.click('.bsheet.top [data-leave]');
-  ok(await idle(page, /^Connect$/), 'Disconnect puts the page back to asking for a wallet');
+  ok(await idle(page, /^Sign in$/), 'Disconnect puts the page back to asking for a wallet');
   ok(c.asked('wallet_revokePermissions') === 1, 'and handed the site\'s permission back to the wallet');
   ok((await remembered(page)) === null, 'no page is left to connect it again on load');
   await page.reload(); await page.waitForSelector('#wallet-chip'); await page.waitForTimeout(1200);
-  ok((await label(page)) === 'Connect', 'a reload stays disconnected');
+  ok((await label(page)) === 'Sign in', 'a reload stays disconnected');
   c.clear();
   await page.click('#wallet-chip');
   await page.click('.bsheet.top .picker .way:has-text("Test Wallet")');
@@ -162,7 +162,7 @@ try {
   await cfg(page, { revoke: false });
   await page.click('#wallet-chip');
   await page.click('.bsheet.top [data-leave]');
-  ok(await idle(page, /^Connect$/) && (await remembered(page)) === null, 'a wallet without wallet_revokePermissions is let go of all the same');
+  ok(await idle(page, /^Sign in$/) && (await remembered(page)) === null, 'a wallet without wallet_revokePermissions is let go of all the same');
   ok(!errors.length && !blocked.length, `no page errors or blocked requests (${[...errors, ...blocked].slice(0, 2).join(' | ')})`);
   await page.close();
 
