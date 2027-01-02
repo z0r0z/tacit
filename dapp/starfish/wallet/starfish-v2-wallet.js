@@ -1967,12 +1967,13 @@ async function verifyKept(kept, landed) {
   if (hex(await sha256(bytes(tip.pv))).toLowerCase() !== landed.at.get(Number(tip.height))?.words) wrong(tip.height);
   return pools;
 }
-// The blocks this browser kept, for a wallet that has taken none yet; [] when there are none to use.
+// The blocks this browser kept, for a wallet that has taken none yet, or the ones read ahead for it; [] when there are none to use.
 async function keptBlocks(wallet, mine, to) {
   if (mine.resumed) return [];
   mine.resumed = true;
-  if (!mine.cache || Number(wallet.height()) !== 0) return [];
-  const kept = await mine.cache.load();
+  if (Number(wallet.height()) !== 0) return [];
+  let kept = mine.cache ? await mine.cache.load() : [];
+  if (!kept.length && ahead?.of === chainNamed()) kept = await ahead.run;
   if (kept.length > to) { mine.resumed = false; return []; }   // the node names a lower height than was verified here: not this scan's to judge
   return kept;
 }
@@ -1988,6 +1989,21 @@ async function nodeBlocks(from, to) {
     }
   }
   return got;
+}
+// The chain's blocks are the same for every wallet, and a first visit reads all of them, seconds of it, once the reader has signed. A page that knows a signature is coming has them read from here
+// while it is asked for. They are checked as any blocks are, and held to the chain once more, as kept ones are, before a wallet takes them: nothing in them is the reader's, and nothing of the reader is asked with them.
+const AHEAD_MS = 120_000;
+const chainNamed = () => `${Number(cfg.chainId || 1)}:${String(configuredContracts().chain || '').toLowerCase()}`;
+let ahead = null;
+export function readAhead() {
+  const of = chainNamed();
+  if (cfg.logSpans !== true || typeof cfg.getLogs !== 'function' || (ahead?.of === of && Date.now() - ahead.at < AHEAD_MS)) return;
+  const read = async () => {
+    const to = Number((await stateWhenRead())?.height || 0), landed = to ? landings(1, to) : null;
+    landed?.catch(() => {});
+    return to ? (await blocksAndRecords(1, to, null, landed)).blocks : [];
+  };
+  ahead = { of, at: Date.now(), run: read().catch(() => []) };
 }
 const recordLog = (height, pv, l1) => ({ topics: [PUBLISHED_TOPIC, `0x${word(height)}`], data: `0x${word(32)}${word(strip(pv).length / 2)}${strip(pv)}`, blockNumber: l1 });
 // Runs `job` over `items`, `lanes` at a time. -> the answers in order.
@@ -2097,13 +2113,14 @@ async function scanOnce(wallet, live = null) {
       }
       const { blocks, pools } = await fresh || { blocks: [] };
       await takeBlocksPaced(wallet, blocks, pools, to);
-      if (blocks.length) keepBlocks(mine);
+      keepBlocks(mine);   // (those read ahead are not kept yet; what is kept already is not written again)
       break;
     } catch (e) {
       if (!kept.length) throw e;
       // blocks the chain contradicts are thrown away and the node is asked for all of them; a read that failed leaves them for another scan
       if (!KEPT_WRONG.test(String(e?.message))) { mine.resumed = false; throw e; }
-      await mine.cache.clear();
+      await mine.cache?.clear();
+      ahead = null;
       kept = [];
     }
   }
@@ -3744,8 +3761,8 @@ async function anyOutQuote(asset, token, wei, wide = false, { among = null, seen
 // Tokens that one pool of Uniswap v3 was seen not to carry: looked at in all their markets from the first look on.
 const ANY_WIDE = new Set();
 /// → { quoted, tenth, floor, thin, ways }: `tenth` is what a tenth of it buys, `thin` when the full amount gets a rate more than 2% under that (and then `ways`, for `anyOutMost`: the routes that
-/// paid most, for the amount and for the tenth).
-export async function anyOutCheck(asset, token, wei) {
+/// paid most, for the amount and for the tenth). `once`: the first look alone, for a caller that only takes a good answer and asks for the rest itself.
+export async function anyOutCheck(asset, token, wei, { once = false } = {}) {
   const dx = BigInt(wei), pair = `${Number(asset)}>${String(token).toLowerCase()}`;
   if (!ANY_TO_WETH[Number(asset)] || !/^0x[0-9a-f]{40}$/i.test(String(token))) throw new Error('That swap cannot be made here. Nothing was sent.');
   if (dx <= 0n) return { quoted: 0n, tenth: 0n, floor: 0n, thin: false };
@@ -3753,7 +3770,7 @@ export async function anyOutCheck(asset, token, wei) {
   const look = (wide) => Promise.all([anyOutQuote(asset, token, dx, wide, { seen: seen[0] }), dx / 10n > 0n ? anyOutQuote(asset, token, dx / 10n, wide, { seen: seen[1] }) : 0n]);
   const says = ([quoted, tenth]) => ({ quoted, tenth, floor: quoted * (10000n - ANY_SLIP_BPS) / 10000n, thin: thinAt(dx, quoted, tenth) });
   const first = await look(ANY_WIDE.has(pair)), said = says(first), near = [...seen[0].keys()];
-  if (said.floor > 0n && !said.thin) return said;
+  if (once || (said.floor > 0n && !said.thin)) return said;
   // No one pool of Uniswap v3 carries it: its other markets are looked at, and the first ones once more, for a read that failed can only make a price look worse than it is.
   const more = await look(true), last = says(first.map((x, i) => (more[i] > x ? more[i] : x)));
   const top = (m, n) => [...m].filter(([, pays]) => pays > 0n).sort((a, b) => (a[1] > b[1] ? -1 : 1)).slice(0, n).map(([way]) => way);
@@ -4568,7 +4585,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { intentStands, dismissRow, stableOut, clearToSpend, swapSeal, swapUnseal, swapSealTag, packZeros, unpackZeros, swapCall, sealCarrier, OUT_SEAL_SLOT, escrowLocal, swapRecover, swapMetaOf, leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, pendingDrop, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { intentStands, dismissRow, stableOut, clearToSpend, swapSeal, swapUnseal, swapSealTag, packZeros, unpackZeros, swapCall, sealCarrier, OUT_SEAL_SLOT, escrowLocal, swapRecover, swapMetaOf, leaderRead, bytes, strip, stableAmountIn, owedTo, collectOwed, heldDeposits, takeBackDeposit, takeBlocks, takeBlocksPaced, standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, forgetAhead: () => { ahead = null; }, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), swapPrivate, swapPlan, swapStatus, swapScan, swapSlot, swapMark, swapMetaOk, SWAP_BASE, SWAP_PAIRS, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, pendingDrop, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

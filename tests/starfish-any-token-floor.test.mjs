@@ -46,6 +46,11 @@ test('a token one Uniswap v3 pool carries is priced as it was, with nothing else
   assert.equal(r.quoted, 30_000_000n * E18 * E18 / (10_001n * E18)); assert.equal(r.floor, r.quoted * 97n / 100n); assert.equal(r.thin, false);
   assert.equal(r.m.asked.length, 8); assert.equal(r.m.of(QUOTER), 8);
 });
+test('`once` is the first look alone: a good answer is the same one, and a poor one is given as it is, with no second look', async () => {
+  const look = (o, wei) => { const m = market(o); return anyOutCheck(ETH, '0x' + TOK, wei ?? E18, { once: true }).then((r) => ({ ...r, m })); };
+  const good = await look({ v3: { [`${WETH}>${TOK}:3000`]: deep } }); assert.equal(good.quoted, 30_000_000n * E18 * E18 / (10_001n * E18)); assert.equal(good.thin, false); assert.equal(good.m.asked.length, 8);
+  const thin = await look({ v3: { [`${WETH}>${TOK}:3000`]: shallow } }, 3n * E18); assert.equal(thin.thin, true); assert.equal(thin.m.asked.length, 8);
+});
 test('a token whose market is its Uniswap v2 pair is priced there, and held to 3% under it', async () => {
   for (const v3 of [{}, { [`${WETH}>${TOK}:3000`]: shallow }]) {
     const r = await check({ v3, v2: deep });
