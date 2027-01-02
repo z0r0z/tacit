@@ -6,9 +6,9 @@ const API = 'https://api.tacit.finance', KEPT = 'tacit-nft-art-v1', PICTURE = /^
 const SLOW = ['0x5af0d9827e0c53e4799bb226655a1de152a425a5', '0xc374a204334d4edd4c6a62f0867c752d65e9579c'];
 
 // The route's fetch, made anew for each try: one that failed leaves the road alone for a minute
-export const road = () => import('/private-route.js?cb=00000000').then((m) => m.nftFetch());
+export const road = () => import('/private-route.js?cb=0dbd891d').then((m) => m.nftFetch());
 // (for the face by the wallet button, which every page reads and none needs: the forwarders alone, without the public relays the route falls back on)
-export const near = () => import('/private-route.js?cb=00000000').then((m) => m.nftFetch({ nostr: false }));
+export const near = () => import('/private-route.js?cb=0dbd891d').then((m) => m.nftFetch({ nostr: false }));
 
 // Every NFT the wallet holds of the collections the shop sells: { cards: [{ collection, tokenId, kind, name?, address?, expires?, rank?, sale? }], counts, floors, stale }. Throws when it did not come.
 export async function ownList(owner, { api = API, route = road, signal } = {}) {

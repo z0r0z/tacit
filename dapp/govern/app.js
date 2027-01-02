@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect } from '/trade/connect.js?cb=3735ecba';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
@@ -12,10 +12,10 @@ import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { CHOICE_RULE, SIDES, big, day, left, listHtml, mark, outcomeWord, passedOf, pctOf, sideHtml, sideOf, sidesOf, tac, totals } from '/govern/parts.js?cb=0036151f';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=6b83a852';
+import { watchPfps } from '/pfp.js?cb=b63a13d2';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import '/relay-route.js?cb=82704b56';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=eb914a6d';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 

@@ -1,11 +1,11 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=3735ecba';
 import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
 import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
 import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
 import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=6b83a852';
+import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=b63a13d2';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
 alsoGwei();   // a wallet with no .wei name shows its .gwei one
 
@@ -75,7 +75,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=9f9e4341').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=6da4dcc8').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -491,7 +491,7 @@ const endSessions = () => run(async () => {
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
   store.set(sessionKey(request.account), null);
 });
-const changePicture = () => import('/pfp-ui.js?cb=3525403e').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
+const changePicture = () => import('/pfp-ui.js?cb=89698c50').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
 function mention(word) {
   const bare = word.replace(/^@/, '');
   if (bare.startsWith('0x')) {
@@ -507,7 +507,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=e8389e6c').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=df8eba1b').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.

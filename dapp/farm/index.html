@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VTTuerwZASpqj4wcsgCgrfZWrA4Q0i2L0PvHwolRbeY=' 'sha256-mtLkHYNqBQLrKMzpFklJUVAIKkxRV98clNeqQ/j+mug='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com https://tacit-points-s2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VTTuerwZASpqj4wcsgCgrfZWrA4Q0i2L0PvHwolRbeY=' 'sha256-k7Pb8qqi+sRgxxc35iZIRaqQmc1Pptde//9NjucxYu4='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-points.onrender.com https://tacit-points-s2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <!-- importmap:begin -->
-<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/community-nodes.js":"/community-nodes.js?cb=3ec4040b","/deposit-pause.js":"/deposit-pause.js?cb=dd2e862c","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/help/widget.js":"/help/widget.js?cb=417d6ff4","/nodes-list.js":"/nodes-list.js?cb=16e824fe","/nodes-pin.js":"/nodes-pin.js?cb=49328e48","/reward-pop.js":"/reward-pop.js?cb=6b58b3f5","/rpc-body.js":"/rpc-body.js?cb=c03b101c","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/tac-airdrop.js":"/tac-airdrop.js?cb=6a6bb45f","/trade/batch.js":"/trade/batch.js?cb=b5583320","/trade/rpc.js":"/trade/rpc.js?cb=696fc433","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0"}}</script>
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/community-nodes.js":"/community-nodes.js?cb=3ec4040b","/deposit-pause.js":"/deposit-pause.js?cb=dd2e862c","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/help/widget.js":"/help/widget.js?cb=417d6ff4","/nodes-list.js":"/nodes-list.js?cb=16e824fe","/nodes-pin.js":"/nodes-pin.js?cb=49328e48","/nostr-board.js":"/nostr-board.js?cb=da974721","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/reward-pop.js":"/reward-pop.js?cb=6b58b3f5","/rpc-body.js":"/rpc-body.js?cb=c03b101c","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/tac-airdrop.js":"/tac-airdrop.js?cb=6a6bb45f","/trade/batch.js":"/trade/batch.js?cb=b5583320","/trade/rpc.js":"/trade/rpc.js?cb=696fc433","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0"}}</script>
 <!-- importmap:end -->
 <meta name="color-scheme" content="light dark">
 <title>tacit farm · TAC / ETH</title>
@@ -35,8 +35,8 @@
 <link rel="preload" as="fetch" crossorigin href="https://tacit-points-s2.onrender.com/lp">
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=00bfbb8e">
-<link rel="modulepreload" href="/trade/connect.js?cb=c8d6b436">
+<link rel="modulepreload" href="/farm/app.js?cb=68a900b1">
+<link rel="modulepreload" href="/trade/connect.js?cb=3735ecba">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
 <link rel="modulepreload" href="/wallet-prompts.js?cb=8e3022e0">
@@ -625,6 +625,6 @@ addEventListener("click", (e) => {
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=00bfbb8e"></script>
+<script type="module" src="/farm/app.js?cb=68a900b1"></script>
 </body>
 </html>

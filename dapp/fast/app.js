@@ -12,7 +12,7 @@ import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=f6d20
 import { makeWants } from '/fast/want.js?cb=2b6bef5c';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=6b83a852';
+import { watchPfps } from '/pfp.js?cb=b63a13d2';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // The fast bridge page: TAC held on Bitcoin goes to the key's private balance through a provider, and any key can be a provider

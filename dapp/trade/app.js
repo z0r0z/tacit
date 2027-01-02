@@ -15,7 +15,7 @@ import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } 
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { tabKeyRead } from '/tab-key.js?cb=46b13a90';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=3735ecba';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=f72eadf4';
 import { mountLimit } from '/trade/limit.js?cb=465da159';

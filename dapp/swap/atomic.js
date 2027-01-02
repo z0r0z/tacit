@@ -3,7 +3,7 @@ import { tabKeyRead, onTabKey } from '/tab-key.js?cb=46b13a90';
 import { swapSetup } from '/pool-v2/swap-providers.js';
 
 const BTC_MODULE = '/trade/btc.js?cb=fcb0668f';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=63627692';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=3832a24f';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;

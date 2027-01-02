@@ -6,7 +6,7 @@
 // The list names the wallet and the pictures say who holds them, so both go by the private route alone (own-nfts.js), never in the open: when it does not answer, the page says so.
 // The last list is kept on this device, as the page keeps the last amounts it saw, so the next visit opens with it.
 import { VAULTS, readVaults, priceOf, quoteRemove, E18 } from '/shop/vault-core.js?cb=56ac08d2';
-import { ownList, ownArt, road } from '/own-nfts.js?cb=00000000';
+import { ownList, ownArt, road } from '/own-nfts.js?cb=cd542b67';
 
 // The collections the shop sells (shop/cards.js COLLECTIONS and WIDE, which tests/portfolio-gallery.test.mjs holds these to). `many`: how its button is named here.
 export const SETS = [
@@ -205,7 +205,7 @@ export function gallery({ html, fmt, usd, patch, store, api, many, px, soon, rou
     let src = null;
     try {
       if (c.kind === 'zorgz') { const { zorgzSvg } = await import('/prove/invader.js?cb=e8a5ec59'); src = `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(c.tokenId), 256))}`; }
-      else if (c.kind === 'vanity') { const { vanityArtUrl } = await import('/shop/cards.js?cb=47d18e85'); src = vanityArtUrl(c.address); }
+      else if (c.kind === 'vanity') { const { vanityArtUrl } = await import('/shop/cards.js?cb=9ec80362'); src = vanityArtUrl(c.address); }
       else src = await art(SETS[place.get(setOf(c.kind))].at, c.tokenId);
     } catch { /* said in its place */ }
     pics.set(k, src || null); show(k);
