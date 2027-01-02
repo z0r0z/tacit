@@ -215,7 +215,7 @@ function runCount(el) {
   const dec = (m[2].split('.')[1] || '').length, t0 = performance.now();
   const step = (t) => {
     if (!node.isConnected) return;
-    const k = Math.min(1, (t - t0) / 900);
+    const k = Math.min(1, Math.max(0, t - t0) / 900);      // (a first frame can be timed from just before the start)
     node.nodeValue = m[1] + nfmt({ minimumFractionDigits: dec, maximumFractionDigits: dec }).format(target * (1 - (1 - k) ** 3)) + m[3];
     if (k < 1) requestAnimationFrame(step);
   };

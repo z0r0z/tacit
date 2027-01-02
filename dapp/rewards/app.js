@@ -389,7 +389,7 @@ function countUp(el) {
   if (calm || !(to > 0)) { el.dataset.settled = '1'; return; }
   const t0 = performance.now(), ms = 650, dp = text.includes('.') ? text.split('.')[1].length : 0;
   const step = (now) => {
-    const k = Math.min(1, (now - t0) / ms), e = 1 - (1 - k) ** 3;
+    const k = Math.min(1, Math.max(0, now - t0) / ms), e = 1 - (1 - k) ** 3;      // (a first frame can be timed from just before the start)
     el.textContent = k >= 1 ? text : (to * e).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
     if (k < 1 && el.isConnected) requestAnimationFrame(step); else { el.textContent = text; el.dataset.settled = '1'; }
   };

@@ -581,3 +581,11 @@ test('TAC/ETH pool shares put into the Tide Pool are part of what the pool line 
   assert.deepEqual(await read(), { usd: 500, min: 20, perDay: 0.5 }, 'all of it in the Tide Pool: still a line');
   assert.ok(asked.includes(`/s2/lp?address=${USER}`) && asked.includes(`/s2/points/${USER}`));
 });
+
+test('a figure that counts up never shows less than nothing, though its first frame can be timed from just before the start', () => {
+  const body = cut('function countUp(el) {', 'function paint(sel, html) {', 'the count-up'), el = { dataset: { to: '0.22', text: '0.22' }, isConnected: true, textContent: '' }, frames = [];
+  new Function('el', 'calm', 'performance', 'requestAnimationFrame', `${body}\ncountUp(el);`)(el, false, { now: () => 1000 }, (f) => frames.push(f));
+  const seen = [996, 1000, 1200, 1700].map((at) => { frames.shift()(at); return el.textContent; });
+  assert.deepEqual([seen[0], seen[1], seen[3]], ['0.00', '0.00', '0.22']); assert.ok(Number(seen[2]) > 0 && Number(seen[2]) < 0.22); assert.equal(el.dataset.settled, '1'); assert.equal(frames.length, 0);
+  assert.match(readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'utf8'), /function runCount\(el\) \{[\s\S]{0,900}?const k = Math\.min\(1, Math\.max\(0, t - t0\) \/ 900\);/, 'nor do the front page\'s');
+});
