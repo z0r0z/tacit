@@ -165,7 +165,7 @@ async function runTac() {
   await page.waitForSelector('#tp-p-send:not([hidden])', { timeout: 30e3 });
   await page.fill('#tp-send-to', to);
   await page.fill('#tp-send-amt', '0.1');
-  const posted = () => seen.posts.filter((u) => !/\/evm-pool\/keeper\//.test(u));         // the page's own POSTs to the Ethereum pools' keepers are not this Send's
+  const posted = () => seen.posts.filter((u) => !/\/evm-pool\/keeper\/|^https:\/\/tacit-chain-leader\.onrender\.com\/address$/.test(u));         // the page's own POSTs are not this Send's: to the Ethereum pools' keepers, and the Tacit chain's record of this key (made once a session)
   down();
   await page.click('#tp-send-go');
   await page.waitForFunction(() => [...document.querySelectorAll('#tp-st-send button')].some((x) => x.textContent === 'Not now'), null, { timeout: 60e3 });

@@ -53,6 +53,8 @@ await new Promise((r) => api.listen(0, r));
 const API = `http://127.0.0.1:${api.address().port}`;
 const realFetch = globalThis.fetch;
 const HEAD = 0x123456, TAC = 10n ** 8n;
+// what the live chain contract answers for CHAIN() and TAC_ASSET(): the real chain code takes them from its own table (KNOWN_CHAINS in tacit-chain-client.js) and asks for no other chain's
+const CHAIN_ID = '0x9f37b5d63a21e8f8d4fb57cfee82681877fd344b61a5bedf6c5f19d1fb396f9d', TAC_ID = '0x18449ee50d1514fd1f8124bacf8e4ac738d73a44ea66508422a3fca21b276a11';
 const selOf = (sig) => bytesToHex(keccak_256(new TextEncoder().encode(sig)).slice(0, 4));
 const ethAnswer = (body) => {
   const one = (q) => {
@@ -60,8 +62,8 @@ const ethAnswer = (body) => {
     if (q.method === 'eth_chainId') return { jsonrpc: '2.0', id: q.id, result: '0x1' };
     if (q.method === 'eth_call') {
       const data = String(q.params?.[0]?.data || '');
-      if (data === '0x' + selOf('CHAIN()')) return { jsonrpc: '2.0', id: q.id, result: '0x' + 'cd'.repeat(32) };
-      if (data === '0x' + selOf('TAC_ASSET()')) return { jsonrpc: '2.0', id: q.id, result: '0x' + (9).toString(16).padStart(64, '0') };
+      if (data === '0x' + selOf('CHAIN()')) return { jsonrpc: '2.0', id: q.id, result: CHAIN_ID };
+      if (data === '0x' + selOf('TAC_ASSET()')) return { jsonrpc: '2.0', id: q.id, result: TAC_ID };
     }
     return { jsonrpc: '2.0', id: q.id, result: '0x' + '0'.repeat(64) };
   };
@@ -85,7 +87,7 @@ const chainId = await mkProposal('chain-page-chain', 'Should the reserve fund a 
 const chainIds = new Set([chainId]);
 
 // ── the stood-in chain side, steered by the test ──
-const SNAP = { eth_block: HEAD - 12, height: 1700, note_root: '0x' + 'ab'.repeat(32), leaves: 4306, nullifiers: 2145, pool: '52458411551843', shares: '51572950353496', chain: '0x' + 'cd'.repeat(32), asset: '9' };
+const SNAP = { eth_block: HEAD - 12, height: 1700, note_root: '0x' + 'ab'.repeat(32), leaves: 4306, nullifiers: 2145, pool: '52458411551843', shares: '51572950353496', chain: CHAIN_ID, asset: TAC_ID };
 const PLAN = { eligible: 3, worthUnits: String(130n * TAC), proofs: [{ tier: String(100n * TAC), notes: 2 }, { tier: String(10n * TAC), notes: 1 }], weight: String(110n * TAC), usedNotes: 3, leftUnits: '0', nullifiers: ['0x' + '01'.repeat(32), '0x' + '02'.repeat(32), '0x' + '03'.repeat(32)] };
 const ctl = {
   worth: String(130n * TAC), pq: null, plan: { ...PLAN }, planErr: null, readErr: null, proveErr: null,
