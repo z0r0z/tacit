@@ -253,7 +253,9 @@ const usdAgo = (secs) => { const t = now() - secs, e = ethAt(t), r = ethUsdAt(t)
 const RATE_DAYS = 43;      // (the tape on chain holds six weeks; the page's head asks for just this history)
 const ratesFrom = (lane) => { const t = lane === 'btc' ? Number(D.btc?.trades?.at(-1)?.ts) : D.tape.coarse[0]?.t; return Math.min(now() - RATE_DAYS * 86400, lane === 'btc' ? Math.min(t || Infinity, D.btc?.firstTrade || Infinity) : t || Infinity); };
 const ratesHere = (lane) => RATES[lane].reaches(ratesFrom(lane)) && RATES[lane].whole();
-const ratesReady = (lane) => rateOver[lane] || ratesHere(lane);
+const ratesReady = (lane) => (rateOver[lane] ||= ratesHere(lane));      // (and what has been drawn stays drawn)
+// A tab looked at again after some hours: what it missed is read before it is drawn again, so its figures stay as they were until they are right (and no longer than a slow node's wait).
+const catchUp = () => Promise.race([Promise.allSettled(['eth', 'btc'].filter((l) => RATES[l].size() > 1 && !RATES[l].whole()).map((l) => RATES[l].load(ratesFrom(l)))), new Promise((r) => setTimeout(r, 1600))]);
 const rateAsked = { eth: 0, btc: 0 };
 function wantRates(lane) {
   if (!(lane === 'eth' ? D.ethUsd : D.btcUsd) || Date.now() - rateAsked[lane] < 50e3) return;
@@ -1853,7 +1855,7 @@ function poll(back = false) {
   if (document.hidden) return;
   const n = ++polls, full = back || n % 5 === 0, lists = back || n % 2 === 0 || ['btc', 'mine'].includes(bookTab());
   polledAt = now();
-  Promise.allSettled([loadChain(), loadTapes({ coarse: full }), loadBitcoin({ lists }), loadBoards()]).then(() => { D.retrying = false; paintAll(); });
+  Promise.allSettled([loadChain().then(catchUp), loadTapes({ coarse: full }), loadBitcoin({ lists }), loadBoards()]).then(() => { D.retrying = false; paintAll(); });
   if ((S.quote || S.qfail) && !S.busy && !S.refreshing) requote(true);
   if (W.account && !S.busy) readBalances().then(() => { renderBalance(); renderGo(); });
   if (!farm.busy()) farm.refresh();
