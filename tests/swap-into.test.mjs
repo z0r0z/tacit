@@ -75,10 +75,16 @@ test('a second price under the box, or an amount the fee would swallow, is refus
 
 test('the swap out into another pool is sent once and remembers the box', async () => {
   const w = wallets(), r = routesOf([E18, E18]), { L } = make({ w, r });
-  const plan = await L.adopt(args());
-  const done = await L.swapOut(plan, { shown: await L.offer(plan), via: 'relay' });
+  const plan = await L.adopt(args()), boxes = [];
+  const done = await L.swapOut(plan, { shown: await L.offer(plan), via: 'relay', onBox: (b) => boxes.push({ ...b, sent: w.calls.withdrawAndCall.length }) });
   assert.strictEqual(done.state, 'done');
   assert.strictEqual(done.intoBox, BOX);
+  assert.deepStrictEqual(boxes.map(({ box, token, sent, intent }) => [box, token, sent, intent?.refund]), [[BOX, ZERO, 0, REFUND]], 'what sends the box back is handed over before anything is sent: the box, its intent and its coin');
+  assert.match(boxes[0].router, /^0x[0-9a-f]{40}$/i);
+  const tok = make({ w: wallets(), r: routesOf([E18, E18]) }), into_ = await tok.L.adopt(args({ token: DST.token, sym: 'USDT', dec: 6, into: into(DST) })), its = [];
+  await tok.L.swapOut(into_, { shown: await tok.L.offer(into_), via: 'relay', onBox: (b) => its.push(b) });
+  assert.deepStrictEqual(its.map((b) => [b.router, b.token]), [[DST.router, DST.token.toLowerCase()]], 'a token pool’s box goes back through that pool’s router');
+  assert.notStrictEqual(boxes[0].router, its[0].router);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(done.intoIntent)), { refund: REFUND, deadline: String(done.intoDeadline), amount: done.intoIntent.amount }, 'and the intent a reclaim of the surplus needs, with its deadline')
   assert.strictEqual(w.calls.withdrawAndCall.length, 1);
   assert.strictEqual(w.calls.withdrawAndCall[0].amount, 500n * 10n ** 6n);
@@ -111,6 +117,15 @@ test('the wallet’s ETH into a pool is sent only at a price within a thousandth
   assert.ok(sent[0].data.includes(word(BOX)) && sent[0].value === E18 / 10n, 'one swap, paying the box, with the ETH');
   assert.strictEqual(ok.box, BOX);
   assert.strictEqual(ok.arrives, (100n * 10n ** 6n * 997n) / 1000n - 100_000n);
+});
+
+test('a swap into a pool that was cancelled in the wallet, or that no block took, is not said to be on its way', async () => {
+  for (const [receipt, says] of [[async () => { throw Object.assign(new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined.'), { replaced: true }); }, /replaced in your wallet/],
+    [async () => { throw new Error('Sent, not confirmed yet. Check it on Etherscan before sending anything again.'); }, /not confirmed yet/], [async () => ({ status: '0x0' }), /failed on chain/]]) {
+    const signer = { address: '0x' + '01'.repeat(20), send: async () => '0x' + 'ee'.repeat(32), receipt };
+    const { L } = make({ w: wallets({ fee: 100_000n }), r: routesOf([100n * 10n ** 6n]), signer });
+    await assert.rejects(L.swapIntoPool({ swapWei: E18 / 10n, token: DST.token, into: { hop: DST }, refund: REFUND, shownMin: 100n * 10n ** 6n }), says);
+  }
 });
 
 // ── the states a plan keeps: only a waiting swap is sent, a read that failed before anything went is not a doubt, the browser must keep the plan ──

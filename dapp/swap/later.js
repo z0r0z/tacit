@@ -642,7 +642,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     onStep('confirm in your wallet');
     const h = await signer.send({ to: ZROUTER, data: r.callData, value: swap });
     onStep('waiting for the block');
-    const rc = signer.receipt ? await signer.receipt(h).catch(() => null) : null;
+    const rc = signer.receipt ? await signer.receipt(h) : null;          // (one cancelled in the wallet, or that no block took, is said as that: nothing is on its way)
     if (rc && !(rc.status === '0x1' || rc.status === 1 || rc.status === 'success')) throw new Error('The swap was sent but failed on chain, so nothing reached the deposit box.');
     return { hash: rc?.transactionHash || h, box: box.box, arrives: box.value, intent: box.intent ?? null, deadline: box.deadline ?? null };
   }
@@ -782,7 +782,10 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     const h = await signer.send({ to: router, data, value: 0n });
     onSent(h, held);
     onStep('waiting for the block');
-    const rc = await mined(h, 'The send-back failed on chain, so the box still holds it. Nothing was returned.');
+    const failed = 'The send-back failed on chain, so the box still holds it. Nothing was returned.';
+    let rc;
+    try { rc = await mined(h, failed); }
+    catch (e) { if (e?.message === failed || e?.replaced) onSent(null, held); throw e; }       // (nothing of it is on its way any more: it can be sent back again at once)
     return { hash: rc?.transactionHash || h, held, to: refund };
   }
 
@@ -825,7 +828,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (r.min < box.amount) throw Object.assign(new Error('The price moved while the deposit box was made. Nothing was sent; read it again.'), { moved: true });
     return { ...r, at: Date.now(), intoBox: box, arrives: box.value };
   }
-  async function swapOut(plan, { shown, slippageBps = 50, via = 'relay', onStep = () => {} } = {}) {
+  async function swapOut(plan, { shown, slippageBps = 50, via = 'relay', onStep = () => {}, onBox = null } = {}) {
     if (!shown) throw new Error('Read the price first.');
     const now_ = readPlans(store).find((x) => x.id === plan.id) || plan;
     if (now_.state !== 'waiting') throw new Error(`This swap is not waiting to be sent (${now_.state}). Check it first. Nothing was sent.`);
@@ -847,6 +850,8 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     plan.min = String(r.min); plan.route = r.name;
     plan.state = 'swapping'; plan.balBefore = String(s.balance); plan.swapBlock = s.block ?? null; plan.swapAt = Date.now(); plan.err = null; plan.outIns = null; plan.outTx = null; save(plan);
     boxesOffered.delete(plan.id);
+    // the deposit box it pays into, kept before anything is sent: should its relay never complete it, that record is what sends the box back
+    if (plan.into && r.intoBox) onBox?.({ box: r.intoBox.box, intent: r.intoBox.intent ?? null, deadline: r.intoBox.deadline ?? null, router: plan.into.hop?.router || ROUTER, token: plan.token });
     try {
       warm().catch(() => {});
       let h;
@@ -939,5 +944,5 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     } finally { save(plan); }
   }
 
-  return { start, startBoxed, ahead, adopt, swapIntoPool, depositBoxFor, blend, offer, swapOut, shield, check, reclaimBox, reclaimIntoBox, boxHolds, forget, warm, proverState, modules: mods, hopOf, openPool, plans: () => readPlans(store), get proveMs() { return prover.ms; }, get proverReady() { return prover.ready; } };
+  return { start, startBoxed, ahead, adopt, swapIntoPool, depositBoxFor, blend, offer, swapOut, shield, check, reclaimBox, reclaimIntoBox, receiptOf, boxHolds, forget, warm, proverState, modules: mods, hopOf, openPool, plans: () => readPlans(store), get proveMs() { return prover.ms; }, get proverReady() { return prover.ready; } };
 }

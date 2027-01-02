@@ -552,8 +552,9 @@ test('the press reads the plan afresh, sends from the connected wallet, tells th
 });
 
 test('removing a stopped swap whose deposit box may still hold ETH asks first, and says what is lost', () => {
-  assert.match(card, /stopped && p\.boxed && p\.boxIntent && !p\.reclaimedAt \? ' data-ask="1"' : ''\} aria-label="Remove"/, 'the x asks');
+  assert.match(card, /held \|\| \(stopped && p\.boxed && p\.boxIntent && !p\.reclaimedAt\) \? ' data-ask="1"' : ''\} aria-label="Remove"/, 'the x asks, as it does of a swap whose last step is still to be made');
   assert.match(card, /pl\?\.boxed && pl\.boxIntent && !pl\.reclaimedAt && pl\.state === 'stopped' \? 'Remove this swap\? Its deposit box may still hold ETH/, 'and the question names the box');
+  assert.match(card, /pl\?\.state === 'held' \? \(pl\.shieldTx \? 'Remove this swap\? What it bought is in your private balance and has not been sent on yet[^']*' : 'Remove this swap\? What it bought is at your key’s own address and is not private yet/, 'or the step');
 });
 
 test('a deposit declined after USDT\'s allowance was reset to zero says so, not "nothing was sent"', () => {
