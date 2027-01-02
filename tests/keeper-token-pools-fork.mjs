@@ -139,10 +139,12 @@ await W.sync();
 const feeSum = (await bal(POOLS.tac.token, A)) - b0;
 ok(W.summary().balance === dep - 1_000n * 10n ** 18n - 500n * 10n ** 18n - feeSum, `what is left is the deposit less the send, the withdrawal and the fees (${Number(W.summary().balance) / 1e18} TAC)`);
 // the stored history follows the chain on its own loop: read once it has caught up with the three TAC transactions
+// (the live pool has a history of its own by now, so what is looked for is these three, last and in their order)
 let ev = {};
-for (let i = 0; i < 90; i++) { ev = (await getJson('/1-tac/evm-pool/keeper/events')).body; if (ev.events?.length >= 3) break; await sleep(1000); }
+const made = [hd, hs, th].map((h) => h.toLowerCase()).join(), last3 = () => (ev.events || []).slice(-3).map((e) => e.tx.toLowerCase()).join();
+for (let i = 0; i < 90; i++) { ev = (await getJson('/1-tac/evm-pool/keeper/events')).body; if (last3() === made) break; await sleep(1000); }
 const evE = (await getJson('/1/evm-pool/keeper/events?from=26069245')).body;
-ok(ev.pool?.toLowerCase() === POOLS.tac.pool.toLowerCase() && ev.events?.length === 3, `the TAC keeper serves the TAC pool's own history (${ev.events?.length} events)`);
+ok(ev.pool?.toLowerCase() === POOLS.tac.pool.toLowerCase() && last3() === made, `the TAC keeper serves the TAC pool's own history, with these three last (${ev.events?.length} events)`);
 ok(evE.pool?.toLowerCase() === ETH_POOL.toLowerCase() && evE.events?.length > 290, `apart from the ETH pool's (${evE.events?.length} events)`);
 
 // TACD: dealt to the user on the fork, in and out the same way
