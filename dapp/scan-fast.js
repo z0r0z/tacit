@@ -1,22 +1,24 @@
-// The two slow steps of finding one's own notes, a batch at a time: the secp256k1 shared point of each memo, and for a Tacit chain memo its ML-KEM-768
-// decapsulation. They run in a small WebAssembly module (source: build/scan-wasm/src/lib.rs), constant-time in the key and about fifteen times faster than the script.
+// The slow steps of finding one's own notes, a batch at a time: the secp256k1 shared point of each memo, for a Tacit chain memo its ML-KEM-768 decapsulation, and the
+// notes a bridge mint could have made. They run in a small WebAssembly module (source: build/scan-wasm/src/lib.rs), constant-time in the key and about fifteen times
+// faster than the script.
 //
 //   const fast = await scanFast();                       // null where WebAssembly cannot run: the caller does every memo in script, as it always did
 //   fast.shared(scan, [point33, …])                      // → [Uint8Array(33) | null, …] | null     null for a point the module does not read
 //   fast.decapsulate(kemSecret, [ciphertext1088, …])     // → [Uint8Array(32), …] | null
+//   fast.walk({ grid, pairs, blinding, leaves, check })  // → [[pair, point], …] | null    (confidential-bridge-walk.js)
 //
 // A wrong answer here would hide a note from its owner, so the module is never taken at its word: with each key, its first answer is worked out in script as well
-// (`checkShared`, `checkKem`), and one that differs turns the module off for good. null for a whole answer means "do these in script". The key is held for the length of a
-// call and wiped.
+// (`checkShared`, `checkKem`; `check` looks at every answer of `walk`), and one that differs turns the module off for good. null for a whole answer means "do these in
+// script". The key is held for the length of a call and wiped.
 import { WASM } from './vendor/tacit-scan.js';
 
-const MAX = 64, CT = 1088, DK = 2400;
+const MAX = 64, CT = 1088, DK = 2400, NOT_HERE = 0xffffffff;
 const same = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; };
 const be32 = (n) => { const o = new Uint8Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(n & 255n); n >>= 8n; } return o; };
 
 // x: the module's exports. checkShared(scan: bigint, point33) → bytes and checkKem(kemSecret, ct) → bytes: the same answers in script.
-export function makeScanFast(x, { checkShared, checkKem }) {
-  let off = false, sharedOk = null, kemOk = null;
+export function makeScanFast(x, { checkShared, checkKem } = {}) {
+  let off = false, sharedOk = null, kemOk = null, gridIn = null;
   const io = () => new Uint8Array(x.memory.buffer, x.buf(), MAX * CT);
   const run = (f) => {
     if (off) return null;
@@ -59,7 +61,31 @@ export function makeScanFast(x, { checkShared, checkKem }) {
       return out;
     });
   }
-  return { shared, decapsulate, get off() { return off; } };
+
+  // grid: the points to add to the blinding, as [x, y] of 32 bytes each in one Uint8Array (given to the module once and kept there while it is the same array);
+  // pairs: [asset id, owner], 64 bytes each, and leaves, 32 bytes each, likewise. check(hits) → whether the answer is to be believed.
+  function walk({ grid, pairs, blinding, leaves, check }) {
+    return run(() => {
+      const size = MAX * CT, o = pairs.length / 64, w = leaves.length / 32;
+      if (typeof blinding !== 'bigint' || blinding <= 0n || blinding >> 256n || 32 + pairs.length + leaves.length > size) return null;
+      if (gridIn !== grid) {
+        gridIn = null;
+        for (let at = 0; at < grid.length; at += size) {
+          const part = grid.subarray(at, at + size);
+          io().set(part);
+          if (x.grid(at ? 0 : 1, part.length / 64) !== (at + part.length) / 64) return null;
+        }
+        gridIn = grid;
+      }
+      io().set(be32(blinding)); io().set(pairs, 32); io().set(leaves, 32 + pairs.length);
+      const n = x.walk(o, w) >>> 0;
+      if (n === NOT_HERE) return null;
+      const out = new DataView(io().slice(0, n * 8).buffer), hits = Array.from({ length: n }, (_, i) => [out.getUint32(i * 8, true), out.getUint32(i * 8 + 4, true)]);
+      if (!check(hits)) { off = true; return null; }
+      return hits;
+    });
+  }
+  return { shared, decapsulate, walk, get off() { return off; } };
 }
 
 let made = null;

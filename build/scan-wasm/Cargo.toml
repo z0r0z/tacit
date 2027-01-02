@@ -1,4 +1,4 @@
-# The two slow steps of finding one's own notes, for the browser: secp256k1 shared points and ML-KEM-768 decapsulation, a batch at a time.
+# The slow steps of finding one's own notes, for the browser: secp256k1 shared points, ML-KEM-768 decapsulation and the walk over bridge mints, a batch at a time.
 # Built by ./build.sh into dapp/vendor/tacit-scan.js; tests/scan-fast.test.mjs holds it to the JavaScript it stands in for.
 [package]
 name = "tacit-scan"
@@ -10,7 +10,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-k256 = { version = "0.13", default-features = false, features = ["arithmetic", "alloc"] }
+keccak = { version = "0.1", default-features = false }
+k256 = { version = "0.13", default-features = false, features = ["alloc", "arithmetic", "expose-field"] }
 ml-kem = { version = "0.2", default-features = false, features = ["zeroize"] }
 
 [profile.release]

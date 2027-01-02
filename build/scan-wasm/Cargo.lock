@@ -277,6 +277,7 @@ name = "tacit-scan"
 version = "0.1.0"
 dependencies = [
  "k256",
+ "keccak",
  "ml-kem",
 ]
 
