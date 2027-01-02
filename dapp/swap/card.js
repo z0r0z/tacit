@@ -1966,7 +1966,7 @@ function hopPrice(now_ = false) {
       .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: e?.again && offline() ? OFFLINE : wordsOf(e), again: !!e?.again, why: e })).then((q) => {
         if (HOP.asked !== k) return;
         if (!q.again) HOP.tries = 0;
-        else if (++HOP.tries < HOP_TRIES) HOP.timer = setTimeout(() => { if (HOP.asked === k && hopActive()) { HOP.at = 0; hopPrice(true); } }, 1500 * HOP.tries);
+        else if ((HOP.tries = offline() ? HOP_TRIES : HOP.tries + 1) < HOP_TRIES) HOP.timer = setTimeout(() => { if (HOP.asked === k && hopActive()) { HOP.at = 0; hopPrice(true); } }, 1500 * HOP.tries);
         // (a figure read minutes ago is better than a word about a node: the press reads it all again before anything is sent)
         if (q.again && HOP.q?.t && Date.now() - HOP.q.t < 300_000) return;
         if (q.err && HOP.q?.err === q.err) q.fits = HOP.q.fits;   // (refused again a minute on, in the same words: what was offered stays while it is looked at again)
@@ -1979,12 +1979,15 @@ function hopPrice(now_ = false) {
 }
 // The amount offered in place of one refused for its size, as the button names it.
 const hopFits = (q) => (q?.err && q.fits ? `${plain(q.fits, 8)} ${tokenOf(S.pay).sym}` : '');
-// What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; or, as the switch is
-// turned on, the public figure that was on the card (`hopSetOn`).
+// What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; as the switch is
+// turned on, the public figure that was on the card (`hopSetOn`); and for a pair with neither, what is left after the last fees known, at what the two coins are worth.
 const hopPair = () => `${S.pay}:${S.get}`;
 function hopGuess(units) {
-  const l = HOP.last, net = units - (l?.fees ?? 0n);
-  return l?.pair === hopPair() && units > 0n && net > 0n && l.net > 0n ? (l.about * net) / l.net : 0n;
+  const l = HOP.last, net = units - (l?.pair.startsWith(`${S.pay}:`) ? l.fees : 0n);
+  if (units <= 0n || net <= 0n) return 0n;
+  if (l?.pair === hopPair()) return l.net > 0n ? (l.about * net) / l.net : 0n;
+  const one = 10n ** BigInt(tokenOf(S.get).dec), worth = usdOf(S.pay, net * 10n ** 10n), each = usdOf(S.get, one);
+  return worth > 0 && each > 0 ? (BigInt(Math.floor((worth / each) * 1e6)) * one) / 1_000_000n : 0n;
 }
 // Starfish's own mark (the header's shape), not one coin's: the private way takes ETH, TAC, wstETH and DAI.
 const STARFISH_MARK = '<svg class="tk sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0e10"/><path transform="translate(12 12.2) scale(.72) translate(-12 -12)" fill="#fff" d="M9.9 9.7 Q12 -3 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></svg>';
@@ -2084,6 +2087,10 @@ function hopTick(sign = false) {
   if (!W.account || !(HOP.lib || hopKept())) return;
   hopLoad().then((h) => h.tick(sign)).then(paintHopRows).catch((e) => say(`<span class="err">${esc(wordsOf(e)).slice(0, 300)}</span>`, '', true));
 }
+const HOP_STEPS = {
+  sign: 'Sign the Starfish message in your wallet. It opens your private balance and moves nothing.', read: 'Reading your private balance. The first time takes some seconds.', prove: 'Proving the deposit on this device. Your wallet asks for it next.',
+  approve: 'Approve the coin in your wallet.', permit: 'Sign the permit in your wallet.', wallet: 'Confirm the deposit in your wallet.',
+};
 async function hopGo() {
   const units = hopUnits(), q = HOP.q;
   if (S.toBusy || S.toBad) return;
@@ -2094,8 +2101,8 @@ async function hopGo() {
   try {
     await wallet.ensureMainnet();
     const h = await hopLoad();
-    say('Sign the Starfish message if your wallet asks, then confirm the deposit.');
-    await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor });
+    say('Checking the price once more…');
+    await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor, onStep: (step) => { if (HOP_STEPS[step]) say(HOP_STEPS[step]); } });
     clearTo(); S.toOpen = true;   // (the next one, private or not, is asked where it goes)
     S.amt = ''; S.q = null; S.seq++; S.busy = false; HOP.asked = ''; changed(); paint();
     say('<span class="ok">Deposit sent.</span> Follow it above; you can leave and come back.', '', true);
@@ -4036,3 +4043,5 @@ export function mountSwapCard(root, host = {}) {
     get busy() { return S.busy; },
   };
 }
+// (a link that opens the card with "Swap privately" on: what that runs on is fetched while the page puts the card together)
+if (/[?&]private=swap(&|$)/.test(globalThis.location?.search || '')) hopLoad().then((h) => h.warm(), () => {});

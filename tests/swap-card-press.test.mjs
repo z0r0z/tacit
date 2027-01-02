@@ -348,10 +348,10 @@ test('a private deposit clears the address box, a name typed stays on the privat
 });
 
 // ── the private swap's figure: asked once, again when a read fails in passing, and never dropped ──
-function pricing(answers) {
+function pricing(answers, offline = () => false) {
   const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
   const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
-  const names = { wordsOf: (e) => e.message, offline: () => false, OFFLINE: 'offline', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+  const names = { wordsOf: (e) => e.message, offline, OFFLINE: 'You are offline.', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
     hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
     setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
   const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
@@ -373,6 +373,12 @@ test('a read that fails in passing is made again twice before a word is said of 
   await t.run(1500); await t.run(3000); assert.strictEqual(t.asked.length, 3);
   assert.ok(t.hopNow()?.again && /could not be read/.test(t.hopNow().err));
   Object.assign(t.HOP, { asked: '', tries: 0 }); t.hopPrice(true); await t.settle(); assert.strictEqual(t.hopNow()?.about, 7n);
+});
+test('with no connection that is said at once: asking twice more would only find the same', async () => {
+  let off = true; const t = pricing([broke, figure(7n)], () => off);
+  t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.err, t.hopNow()?.again], [1, 'You are offline.', true]);
+  await t.run(10_000); assert.strictEqual(t.asked.length, 1);
+  off = false; Object.assign(t.HOP, { at: 0, tries: 0 }); t.hopPrice(true); await t.settle(); assert.strictEqual(t.hopNow()?.about, 7n, 'and priced as the connection is back');
 });
 test('a figure on screen outlives a refresh that fails, and an answer of no replaces it', async () => {
   const no = async () => { throw new Error('The USDC pools are too thin for this much. Try less.'); };
@@ -460,14 +466,19 @@ test('while a price is read, the last one stands in, taken to the amount typed: 
 // ── what stands in for a private price until it is in ──
 test('another amount shows at once what the last private price makes of it, after the fees; the switch starts from the public figure', () => {
   const S = { pay: 'eth', get: 'dai', q: null }, HOP = { on: false, last: null, q: null }, src = `${card.slice(card.indexOf('const hopPair = '), card.indexOf('// Starfish\'s own mark'))}${fn('hopSetOn')}; return { hopGuess, hopSetOn };`;
-  const names = { S, HOP, hopAble: () => true, picked: (q) => q.rows[0], hopTo: () => {}, LATER: {}, isEth: () => false, changed: () => {}, paint: () => {}, requote: () => {} }, { hopGuess, hopSetOn } = new Function(...Object.keys(names), src)(...Object.values(names));
-  assert.strictEqual(hopGuess(5n), 0n, 'nothing to go by');
+  const worth = { eth: 1500, usdc: 1 }, usdOf = (k, wei) => (worth[k] ? (Number(wei) / 10 ** dec(k)) * worth[k] : null), dec = (k) => (k === 'usdc' ? 6 : 18);
+  const names = { S, HOP, usdOf, tokenOf: (k) => ({ dec: dec(k) }), hopAble: () => true, picked: (q) => q.rows[0], hopTo: () => {}, LATER: {}, isEth: () => false, changed: () => {}, paint: () => {}, requote: () => {} }, { hopGuess, hopSetOn } = new Function(...Object.keys(names), src)(...Object.values(names));
+  assert.strictEqual(hopGuess(5n), 0n, 'nothing to go by: no figure of this pair, and no price of what is received');
   S.q = { wei: 2n * 10n ** 18n, rows: [{ out: 3200n }] }; hopSetOn(true);
   assert.strictEqual(hopGuess(200_000_000n), 3200n); assert.strictEqual(hopGuess(100_000_000n), 1600n);
   HOP.last = { pair: 'eth:dai', about: 1900n, fees: 5_000_000n, net: 95_000_000n };   // 1 ETH, 0.05 of it in fees
   assert.strictEqual(hopGuess(100_000_000n), 1900n); assert.strictEqual(hopGuess(200_000_000n), 3900n, 'the fees are flat, so twice the amount is more than twice'); assert.strictEqual(hopGuess(4_000_000n), 0n, 'all of it fees');
   hopSetOn(false); hopSetOn(true); assert.strictEqual(hopGuess(100_000_000n), 1900n, 'a private figure is not given up for a public one');
-  S.get = 'usdc'; assert.strictEqual(hopGuess(100_000_000n), 0n, 'nor is it another pair\'s');
+  // another coin received: what the two are worth, after the last fees known of the coin paid
+  S.get = 'usdc'; assert.strictEqual(hopGuess(100_000_000n), 1_425_000_000n, '0.95 ETH of it, at 1,500 dollars'); assert.strictEqual(hopGuess(4_000_000n), 0n, 'all of it fees'); assert.strictEqual(hopGuess(0n), 0n);
+  S.get = 'link'; assert.strictEqual(hopGuess(100_000_000n), 0n, 'a coin with no price of its own has no stand-in');
+  S.get = 'usdc'; HOP.last = null; assert.strictEqual(hopGuess(100_000_000n), 1_500_000_000n, 'a link opened on it: no fees known yet');
+  HOP.last = { pair: 'dai:eth', about: 1n, fees: 99n * 10n ** 8n, net: 1n }; assert.strictEqual(hopGuess(100_000_000n), 1_500_000_000n, 'the fees of another coin are not this one\'s');
 });
 
 // ── which aggregators a quote asks ──
