@@ -19,7 +19,7 @@ const be32 = (n) => { const o = new Uint8Array(32); for (let i = 31; i >= 0; i--
 
 // x: the module's exports. checkShared(scan: bigint, point33) → bytes and checkKem(kemSecret, ct) → bytes: the same answers in script.
 export function makeScanFast(x, { checkShared, checkKem } = {}) {
-  let off = false, sharedOk = null, kemOk = null, gridIn = null, worthIn = null;
+  let off = false, sharedOk = [], kemOk = null, gridIn = null, worthIn = null;      // sharedOk: the last few keys whose first answer was checked (a wallet has more than one)
   const io = () => new Uint8Array(x.memory.buffer, x.buf(), MAX * CT);
   const run = (f) => {
     if (off) return null;
@@ -41,7 +41,7 @@ export function makeScanFast(x, { checkShared, checkKem } = {}) {
         for (let i = 0; i < part.length; i++) { const at = io().slice(i * 33, i * 33 + 33); if (at[0] === 2 || at[0] === 3) out[from + i] = at; }
       }
       const k = out.findIndex(Boolean);
-      if (k >= 0 && sharedOk !== scan) { if (!agrees(out[k], () => checkShared(scan, points[k]))) return null; sharedOk = scan; }
+      if (k >= 0 && !sharedOk.includes(scan)) { if (!agrees(out[k], () => checkShared(scan, points[k]))) return null; sharedOk = [scan, ...sharedOk].slice(0, 4); }
       return out;
     });
   }

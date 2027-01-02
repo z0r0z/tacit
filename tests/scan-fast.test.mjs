@@ -16,6 +16,10 @@ import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { memoKeys, sealMemo, openMemo, openMemos, memoChecks, KEM_CT } from '../dapp/tacit-chain-memo.js';
 import { bppH, G } from '../dapp/bulletproofs-plus.js';
 import { gridBytes, valuePoints, walkNullifiers } from '../dapp/confidential-bridge-walk.js';
+import { makeConfidentialStealth } from '../dapp/confidential-stealth.js';
+import { makeConfidentialAirdrop } from '../dapp/confidential-airdrop.js';
+import { makeBtcShieldedPool } from '../dapp/btc-shielded-pool.js';
+import { ripemd160 } from '../dapp/vendor/tacit-deps.min.js';
 
 const N = secp.CURVE.n, Pt = secp.ProjectivePoint;
 const rand = () => (BigInt('0x' + randomBytes(32).toString('hex')) % (N - 1n)) + 1n;
@@ -94,6 +98,46 @@ test('the chain\'s memos: the same note, or none, for every one, with the module
   assert.strictEqual(plain(openMemos(chainMemos, alice.secret, fast)), plain(opened));
   assert.strictEqual(fast.off, false);
   assert.strictEqual(plain(openMemos(chainMemos, alice.secret, null)), plain(opened));
+});
+
+// ── payment locks, and the Bitcoin pool's leaves ──
+test('a payment lock opens, or does not, the same with its shared point worked out by the module', async () => {
+  const fast = makeScanFast(await load(), memoChecks), b32x = (k) => '0x' + k.toString(16).padStart(64, '0'), asset = '0x' + 'a5'.repeat(32), refundPriv = b32x(rand()), deadline = 1999999999n;
+  const stealth = makeConfidentialStealth({ keccak256: keccak_256, secp, curveOrder: N, pool }), air = makeConfidentialAirdrop({ stealth, secp, sha256, keccak256: keccak_256, curveOrder: N, pool });
+  const refundPub = '0x' + hex(pointOf(BigInt(refundPriv)).slice(1));
+  const locks = Array.from({ length: 12 }, (_, i) => {
+    const ephemeralPriv = rand(), to = pub(i % 4 === 1 ? me : them), lBlinding = b32x(rand()), amount = BigInt(i + 1);
+    const { ephemeralPub, ownerPub } = stealth.oneTimeAddress({ recipientSpendPub: to, ephemeralPriv }), { cx, cy } = pool.commitXY(amount, lBlinding);
+    const memoHex = air.sealStealthMemo({ recipientSpendPub: to, ephemeralPriv, asset, amount, lBlinding, deadline, refundPub });
+    const tailHex = air.sealStealthSenderTail({ senderPriv: b32x(i % 3 ? them : me), ephemeralPub, asset, amount, lBlinding, deadline, refundPriv, ownerPub, recipientPub: to });
+    return { leaf: stealth.stealthLockLeafBlind(asset, cx, cy, ownerPub, deadline, refundPub), ephemeralPub, memoHex, tailHex };
+  });
+  const points = fast.shared(me, locks.map((l) => Buffer.from(l.ephemeralPub.slice(2), 'hex'))), priv = b32x(me);
+  let got = 0, sent = 0;
+  for (const [i, l] of locks.entries()) {
+    const open = (point) => air.openStealthMemo({ recipientSpendPriv: priv, leaf: l.leaf, memoHex: l.memoHex, point }), tail = (point) => air.openStealthSenderTail({ senderPriv: priv, ephemeralPub: l.ephemeralPub, leaf: l.leaf, tailHex: l.tailHex, point });
+    assert.strictEqual(plain(open(points[i])), plain(open()), `lock ${i}`);
+    assert.strictEqual(plain(tail(points[i])), plain(tail()), `what was sent, ${i}`);
+    assert.deepStrictEqual(stealth.recoverOneTimeKey({ recipientSpendPriv: priv, ephemeralPub: l.ephemeralPub, point: points[i] }), stealth.recoverOneTimeKey({ recipientSpendPriv: priv, ephemeralPub: l.ephemeralPub }));
+    if (open()) got++; if (tail()) sent++;
+  }
+  assert.deepStrictEqual([got, sent], [3, 4]);
+  assert.strictEqual(fast.off, false);
+});
+
+test('a leaf of the Bitcoin pool is received the same with its shared points worked out by the module', async () => {
+  const fast = makeScanFast(await load(), memoChecks), bp = makeBtcShieldedPool({ secp, keccak256: keccak_256, sha256, ripemd160 }), asset = '0x' + 'ab'.repeat(32);
+  const mine = bp.walletFromSeed(new Uint8Array(32).fill(7), 'signet'), other = bp.walletFromSeed(new Uint8Array(32).fill(9), 'signet');
+  const feed = Array.from({ length: 9 }, (_, i) => { const o = bp.createNote(i === 2 ? mine.address : i === 5 ? mine.internalAddress : other.address, asset, BigInt(i + 1), { network: 'signet', e: BigInt(i + 50) }); return { leafIndex: i, leaf: o.leaf, asset, pkEph: o.pkEph, ctNote: o.ctNote }; });
+  feed.push({ ...feed[2], pkEph: '0x04' + feed[2].pkEph.slice(4) }, { ...feed[2], pkEph: feed[2].pkEph.slice(0, 40) }, { ...feed[2], pkEph: undefined });
+  for (const w of [mine, bp.viewWallet(mine), bp.viewWallet(mine, { internal: true })]) {
+    const points = bp.sharedPoints(w, feed, fast), want = feed.map((f) => bp.tryReceive(w, f));
+    assert.ok(points[2].v?.length === 33 && !points[9].v && !points[10].v, 'a leaf whose key is no point is left to the script');
+    assert.ok(want[2], 'the fixture holds a note of the wallet');
+    assert.strictEqual(plain(feed.map((f, i) => bp.tryReceive(w, f, points[i]))), plain(want));
+  }
+  assert.strictEqual(fast.off, false);
+  assert.ok(bp.sharedPoints(mine, feed, { shared: () => null }).every((p) => !p.v && !p.vInt), 'no answer from the module: the script works them out');
 });
 
 test('a module that answers wrongly is found out by its first answer, and nothing is lost', async () => {

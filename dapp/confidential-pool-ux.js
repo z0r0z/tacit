@@ -1066,9 +1066,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   // What the walks of a key have worked out, kept for the next walk of it (the walk runs again for every new wrap in the pool): derived from the key, so dropped with it, by forget above.
   const _wrapMemos = new Map();
   const _walking = new Map();
-  // The WebAssembly the scan's workers use, for the one search that is made here (the walk over the key's own deposits): null where it does not run, and the walk is then all script.
+  // The WebAssembly the scan's workers use, for what is searched here (the walk over the key's own deposits, and the payment locks): null where it does not run, and that is then all script.
   let _fast = null;
-  const _fastScan = () => (_fast ||= import('./scan-fast.js').then((m) => m.scanFast(), () => null));
+  const _fastScan = () => (_fast ||= import('./scan-fast.js').then((m) => m.scanFast({ checkShared: (key, point) => secp.ProjectivePoint.fromHex(_hex(point)).multiply(key).toRawBytes(true) }), () => null));
   async function _walkWrapsOf(id, events) {
     const assets = [...new Map(_poolAssets.map((a) => [lc(a.assetId), a])).values()];
     const ids = new Map();
@@ -3240,8 +3240,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function _keepTriedLocks(wk, set, again) {
     try { const upTo = set.lockLeaves.length; localStorage.setItem(_lockCkKey(wk), JSON.stringify({ v: 1, upTo, digest: await _locksDigest(set, upTo), again })); } catch { /* the next visit tries them */ }
   }
+  // memo → its shared point with the key (33 bytes), for the memos the module reads: most of what trying one costs. Any other is worked out as the memo is opened.
+  async function _sharedPoints(priv, memos) {
+    const points = new Map(), fast = memos.length ? await _fastScan() : null, key = BigInt(_bytesHex(priv));
+    let t0 = Date.now();
+    for (let at = 0; fast && at < memos.length; at += 64) {
+      if (Date.now() - t0 > 12) { await _handBack(); t0 = Date.now(); }
+      const part = memos.slice(at, at + 64), got = fast.shared(key, part.map((m) => Uint8Array.from(m.slice(2, 68).match(/../g) || [], (x) => parseInt(x, 16))));
+      if (!got) break;
+      got.forEach((p, i) => { if (p) points.set(part[i], p); });
+    }
+    return points;
+  }
   async function _openLocks(side, walletPriv, set, open) {
-    const wk = `${side}|${lc(identity(walletPriv).pubHex)}`, tried = await (_notMine.get(wk) || _notMine.set(wk, _triedLocks(wk, set)).get(wk)), out = [], again = [];
+    const me = identity(walletPriv), wk = `${side}|${lc(me.pubHex)}`, tried = await (_notMine.get(wk) || _notMine.set(wk, _triedLocks(wk, set)).get(wk)), out = [], again = [];
+    const points = await _sharedPoints(me.priv, set.lockLeaves.flatMap((leaf, i) => _lockMemosAt(set, i).filter((m) => !tried.has(`${lc(leaf)}|${m}`))));
     let t0 = Date.now(), fresh = false;
     for (let i = 0; i < set.lockLeaves.length; i++) {
       const leaf = set.lockLeaves[i];
@@ -3250,7 +3263,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         if (tried.has(at)) continue;
         if (Date.now() - t0 > 12) { await _handBack(); t0 = Date.now(); }
         try {
-          const o = open(leaf, m);
+          const o = open(leaf, m, points.get(m));
           if (!o) { tried.add(at); fresh = true; continue; }
           out.push({ ...o, leaf, lIndex: i, lPath: set.tree.rootAndPath(i).path });
           again.push(i);
@@ -3263,9 +3276,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   }
   function _openReceivedLocks(walletPriv, set) {
     const recipientSpendPriv = _bytesHex(identity(walletPriv).priv);
-    return _openLocks('in', walletPriv, set, (leaf, memoHex) => {
-      const m = _airdrop.openStealthMemo({ recipientSpendPriv, leaf, memoHex });
-      return m && { ...m, oneTimePriv: _stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub: m.ephemeralPub }).oneTimePriv };
+    return _openLocks('in', walletPriv, set, (leaf, memoHex, point) => {
+      const m = _airdrop.openStealthMemo({ recipientSpendPriv, leaf, memoHex, point });
+      return m && { ...m, oneTimePriv: _stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub: m.ephemeralPub, point }).oneTimePriv };
     });
   }
   // the same locks with whether each was spent, a few asked at a time; null where that could not be read
@@ -3296,7 +3309,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   }
   async function _openSentLocks(walletPriv, set) {
     const senderPriv = _bytesHex(identity(walletPriv).priv), R = recovery();
-    return _flagSpentLocks(await _openLocks('out', walletPriv, set, (leaf, m) => R.openSentLocks({ senderPriv, lockLeaves: [leaf], lockMemos: [m] })[0]));
+    return _flagSpentLocks(await _openLocks('out', walletPriv, set, (leaf, m, point) => R.openSentLocks({ senderPriv, lockLeaves: [leaf], lockMemos: [m], points: [point] })[0]));
   }
 
   async function stealthClaim({ walletPriv, lockRecord, lockSetRoot, fee = 0n, selfRelay = false, selfSettle = null, waitOpts } = {}) {

@@ -34,7 +34,7 @@ function setupOf({ p, owners, values, roundValues, maxExp }) {
 const setupText = (s) => JSON.stringify([hexOf(s.p), s.values, s.roundValues, s.maxExp, s.owners.map((o) => [o.asset.assetId, hexOf(o.idBytes), o.notes.map((n) => [n.i, n.secret, n.owner])])]);
 
 export function makeBridgeWorkers({
-  url = new URL('./btc-pool/workers/scan-worker.js?cb=3f083295', import.meta.url),   // confidential-bridge-worker.js among the other scanners, with all it imports (build/build.mjs)
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=d29e3236', import.meta.url),   // confidential-bridge-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(4),
   make = (u) => startWorker(u, 'confidential-bridge'),
   available = () => typeof Worker === 'function',

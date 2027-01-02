@@ -16,7 +16,7 @@ export const CHUNK_MS = 60e3;
 export const IDLE_MS = 8e3;
 
 export function makeStealthWorkers({
-  url = new URL('./btc-pool/workers/scan-worker.js?cb=3f083295', import.meta.url),   // stealth-scan-worker.js among the other scanners, with all it imports (build/build.mjs)
+  url = new URL('./btc-pool/workers/scan-worker.js?cb=d29e3236', import.meta.url),   // stealth-scan-worker.js among the other scanners, with all it imports (build/build.mjs)
   count = () => workerCount(4),
   make = (u) => startWorker(u, 'stealth-scan'),
   available = () => typeof Worker === 'function',

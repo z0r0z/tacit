@@ -41,16 +41,18 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     return hx(cat([G.multiply(BigInt(ephemeralPriv)).toRawBytes(true), ksXor(plain, ss)]));
   };
 
-  const openStealthMemo = ({ recipientSpendPriv, leaf, memoHex }) => {
+  // `point`: the shared point of the memo's key with mine (33 bytes), where it has been worked out already (scan-fast.js). The memo and the one-time key both come from it.
+  const openStealthMemo = ({ recipientSpendPriv, leaf, memoHex, point = null }) => {
     try {
       const b = hb(memoHex);
       if (b.length < 33 + PLAIN_LEN) return null;
       const ephemeralPub = hx(b.subarray(0, 33));
-      const p = ksXor(b.subarray(33, 33 + PLAIN_LEN), sha256(pt(ephemeralPub).multiply(modN(BigInt(recipientSpendPriv))).toRawBytes(true)));
+      const shared = point || pt(ephemeralPub).multiply(modN(BigInt(recipientSpendPriv))).toRawBytes(true);
+      const p = ksXor(b.subarray(33, 33 + PLAIN_LEN), sha256(shared));
       const asset = hx(p.subarray(0, 32)), amount = bBig(p.subarray(32, 40)),
         lBlinding = hx(p.subarray(40, 72)),
         deadline = bBig(p.subarray(72, 80)), refundPub = hx(p.subarray(80, 112));
-      const { ownerPub } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub });
+      const { ownerPub } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub, point: shared });
       const { cx: lCx, cy: lCy } = pool.commitXY(amount, lBlinding);
       const lockLeaf = stealth.stealthLockLeafBlind(asset, lCx, lCy, ownerPub, deadline, refundPub);
       if (lockLeaf.toLowerCase() !== String(leaf).toLowerCase()) return null;
@@ -60,8 +62,8 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
 
   const SENDER_TAIL_LEN = 177;
   const SENDER_TAIL_DOMAIN = enc.encode('tacit-stealth-sender-v1');
-  const senderTailKey = (senderPriv, ephemeralPub) =>
-    sha256(cat([pt(ephemeralPub).multiply(modN(BigInt(senderPriv))).toRawBytes(true), SENDER_TAIL_DOMAIN]));
+  const senderTailKey = (senderPriv, ephemeralPub, point = null) =>
+    sha256(cat([point || pt(ephemeralPub).multiply(modN(BigInt(senderPriv))).toRawBytes(true), SENDER_TAIL_DOMAIN]));
 
   const sealStealthSenderTail = ({ senderPriv, ephemeralPub, asset, amount, lBlinding, deadline, refundPriv, ownerPub, recipientPub }) => {
     const plain = cat([
@@ -71,11 +73,11 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     return hx(ksXor(plain, senderTailKey(senderPriv, ephemeralPub)));
   };
 
-  const openStealthSenderTail = ({ senderPriv, ephemeralPub, leaf, tailHex }) => {
+  const openStealthSenderTail = ({ senderPriv, ephemeralPub, leaf, tailHex, point = null }) => {
     try {
       const t = hb(tailHex);
       if (t.length !== SENDER_TAIL_LEN) return null;
-      const p = ksXor(t, senderTailKey(senderPriv, ephemeralPub));
+      const p = ksXor(t, senderTailKey(senderPriv, ephemeralPub, point));
       const asset = hx(p.subarray(0, 32)), amount = bBig(p.subarray(32, 40)),
         lBlinding = hx(p.subarray(40, 72)), deadline = bBig(p.subarray(72, 80)),
         refundPriv = hx(p.subarray(80, 112)), ownerPub = hx(p.subarray(112, 144)),

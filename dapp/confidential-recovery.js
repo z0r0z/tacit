@@ -725,7 +725,8 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return out;
   }
 
-  function openSentLocks({ senderPriv, lockLeaves, lockMemos, lockMemoCandidates }) {
+  // `points`: for each of `lockMemos`, the shared point of its key with mine, where it has been worked out already (scan-fast.js)
+  function openSentLocks({ senderPriv, lockLeaves, lockMemos, lockMemoCandidates, points }) {
     const RECIPIENT_MEMO = 33 + 112;
     const out = [];
     for (let i = 0; i < lockLeaves.length; i++) {
@@ -734,7 +735,7 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
         if (!m) continue;
         const b = hexToBytes(m);
         if (b.length < RECIPIENT_MEMO + 177) continue;
-        const opened = airdrop.openStealthSenderTail({ senderPriv, ephemeralPub: '0x' + bytesToHex(b.subarray(0, 33)), leaf: lockLeaves[i], tailHex: '0x' + bytesToHex(b.subarray(RECIPIENT_MEMO)) });
+        const opened = airdrop.openStealthSenderTail({ senderPriv, ephemeralPub: '0x' + bytesToHex(b.subarray(0, 33)), leaf: lockLeaves[i], tailHex: '0x' + bytesToHex(b.subarray(RECIPIENT_MEMO)), point: cand && cand.length ? null : points?.[i] });
         if (opened) { out.push({ ...opened, leaf: lockLeaves[i], lIndex: i, ephemeralPub: '0x' + bytesToHex(b.subarray(0, 33)) }); break; }
       }
     }

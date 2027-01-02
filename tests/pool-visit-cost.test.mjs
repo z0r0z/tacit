@@ -97,6 +97,12 @@ async function work(f) {
   try { return { value: await f(), n }; } finally { P.multiply = was; }
 }
 
+const settled = () => new Promise((r) => setTimeout(r, 60));      // (the record is kept just after the answer)
+const newDevice = async () => { await settled(); store.clear(); forgetKeys(); };
+// the module the memos are tried with (scan-fast.js) has its first answer for a key checked in script, one multiplication more: done here, so that what is counted below is memos opened
+await page({ flag: () => '0x' + w32(0) }).ux.scanStealthLocks({ walletPriv: ME });
+await newDevice();
+
 test('a payment\'s memo that is not the key\'s is opened once while the key is open, and again only after the key is forgotten', async () => {
   const { ux, at } = page({ flag: () => '0x' + w32(0) });
   const first = await work(() => ux.scanStealthLocks({ walletPriv: ME }));
@@ -117,8 +123,6 @@ test('a payment\'s memo that is not the key\'s is opened once while the key is o
 });
 
 const lockCks = () => [...store.keys()].filter((k) => k.startsWith('tacit-lock-ck-v1:'));
-const settled = () => new Promise((r) => setTimeout(r, 60));      // (the record is kept just after the answer)
-const newDevice = async () => { await settled(); store.clear(); forgetKeys(); };
 test('the next visit opens the key\'s own payments and none of the others, and finds the same ones; a payment that came since is opened', async () => {
   await newDevice();
   const day1 = page({ flag: () => '0x' + w32(0) }), first = await work(() => day1.ux.scanStealthLocks({ walletPriv: ME }));
