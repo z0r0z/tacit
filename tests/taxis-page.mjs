@@ -97,14 +97,14 @@ async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown 
   const plain = async (sel) => ((await page.locator(sel).first().textContent()) || '').replace(/\s+/g, ' ').trim();   // as written in the page
   return { page, ctx, problems, outside, asked, text, plain };
 }
-// a txBTC lock's recorded answers, with its coin claimed to `paidTo`
+// a txBTC lock's recorded answers; with `paidTo`, its coin claimed to another address than it was
 const LOCK2 = JSON.parse(readFileSync(new URL('./fixtures/taxis-lock2-mainnet.json', import.meta.url), 'utf8'));
 function replayLock({ rec, paidTo }) {
   const claim = 'c1'.repeat(32), low = (a) => a.toLowerCase();
   window.__eth = (m, p) => (m === 'eth_getLogs'
     ? rec.logs.filter((l) => p[0].address.map(low).includes(low(l.address)) && BigInt(l.blockNumber) >= BigInt(p[0].fromBlock) && BigInt(l.blockNumber) <= BigInt(p[0].toBlock))
     : rec.calls.find((c) => c.method === m && JSON.stringify(c.params) === JSON.stringify(m === 'eth_call' ? [p[0]] : p))?.result ?? null);
-  window.__btc = (path) => (path.endsWith('/status') ? { confirmed: true, block_height: 982653 } : path.includes('/outspend/') ? { spent: true, txid: claim, status: { confirmed: true, block_height: 982700 } }
+  window.__btc = (path) => (!paidTo || path.endsWith('/status') ? rec.calls.find((c) => c.btc === path)?.result : path.includes('/outspend/') ? { spent: true, txid: claim, status: { confirmed: true, block_height: 982700 } }
     : path === `/tx/${claim}` ? { vout: [{ scriptpubkey_address: paidTo, value: 99624 }, { value: 0 }] } : null);
 }
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `taxis-${name}.png`), fullPage: true }); };
@@ -387,7 +387,7 @@ await check('dark scheme and phone widths: the nodes stack on a phone, no horizo
 await check('a redeemed txBTC lock, from its recorded mainnet data: the card says it was issued to one wallet and redeemed by another only when the sats are at the burner\u2019s own address, and the curve library comes from the site only then', async () => {
   const data = { ...REAL, txbtc: [LOCK2.cfg] }, own = 'bc1qnfzktavt635q6ggy4aackxa2rtke0mnvxukuzf', other = 'bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8';
   for (const [paidTo, width, scheme] of [[own, 1100, 'light'], [own, 390, 'dark'], [other, 1100, 'light']]) {
-    const p = await open({ data, width, scheme, lock: { rec: LOCK2, paidTo }, wait: '#txbtc-1 [data-step="claimed"][data-state="done"]', hash: '#txbtc' });
+    const p = await open({ data, width, scheme, lock: { rec: LOCK2, paidTo: paidTo === own ? null : paidTo }, wait: '#txbtc-1 [data-step="claimed"][data-state="done"]', hash: '#txbtc' });
     assert.deepEqual(await p.page.locator('#txbtc-1 .steps > li').evaluateAll((l) => l.map((x) => x.dataset.step)), ['paid', 'minted', 'moved', 'burned', 'claimed']);
     assert.equal(await p.page.locator('#txbtc-1 .sum').count(), paidTo === own ? 1 : 0);
     if (paidTo === own) assert.match(await p.plain('#txbtc-1 .sum'), /^Minted to one wallet, redeemed by another\./);

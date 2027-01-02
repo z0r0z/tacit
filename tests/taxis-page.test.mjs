@@ -960,13 +960,15 @@ test('txbtc: the data file lists locks of the right shape; amounts read in BTC; 
   assert.equal(tx.pictureOf('0x'), null);
 });
 
-// lock 2 on mainnet, replayed: issued to one wallet, sent to a second, burned by the second
+// lock 2 on mainnet, replayed: issued to one wallet, sent to a second, burned by the second, its coin paid to the second wallet's own Bitcoin address. `as` changes one thing
+// about the claim: 'unspent', or { paidTo, confirmed, txFails, note } for a payment that did not happen
 const L2 = JSON.parse(readFileSync(new URL('./fixtures/taxis-lock2-mainnet.json', import.meta.url), 'utf8'));
 const ISSUED_TO = '0x3eccb6c3a1a61a6e69f254c703eb09fbbac98b09', HOLDER = '0x2299d59e1b154d209f417c4dc7108285f38f0a74', HOLDER_BTC = 'bc1qnfzktavt635q6ggy4aackxa2rtke0mnvxukuzf';
 const keys = () => import('../dapp/vendor/tacit-deps.min.js');
 const BURN = L2.calls.find((c) => c.method === 'eth_getTransactionByHash').result;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-function replay({ paidTo, confirmed = true, txFails = false, note = `txBTC burn ${BURN.hash}` } = {}) {
+function replay(as = null) {
+  const { paidTo = HOLDER_BTC, confirmed = true, txFails = false, note = `txBTC burn ${BURN.hash}` } = as || {};
   const asked = [], claim = 'c1'.repeat(32);
   const rpc = async (method, params) => {
     asked.push(method);
@@ -980,8 +982,9 @@ function replay({ paidTo, confirmed = true, txFails = false, note = `txBTC burn 
   };
   const btc = async (path) => {
     asked.push(path);
-    if (path.endsWith('/status')) return { confirmed: true, block_height: 982653 };
-    if (path.includes('/outspend/')) return paidTo ? { spent: true, txid: claim, status: { confirmed, block_height: confirmed ? 982700 : undefined } } : { spent: false };
+    const real = L2.calls.find((c) => c.btc === path)?.result;
+    if (real && (!as || path.endsWith('/status'))) return real;
+    if (path.includes('/outspend/')) return as !== 'unspent' ? { spent: true, txid: claim, status: { confirmed, block_height: confirmed ? 982700 : undefined } } : { spent: false };
     if (path === `/tx/${claim}` && !txFails) return { vout: [{ scriptpubkey_address: paidTo, value: 99624 }, { scriptpubkey: `6a4c4d${Buffer.from(note).toString('hex')}`, value: 0 }] };
     throw new Error(`no answer: ${path}`);
   };
@@ -998,32 +1001,32 @@ test('txbtc: the key that signed the burn has one bc1q address, worked out from 
 });
 
 test('txbtc: lock 2, issued to one wallet and redeemed by another: each step names the wallet, and the card says so only once the sats are at the burner\u2019s own address', async () => {
-  const before = replay(), s0 = await before.read(), v0 = tx.lockView(s0);
+  const before = replay('unspent'), s0 = await before.read(), v0 = tx.lockView(s0);
   assert.equal(s0.mintedTo, ISSUED_TO); assert.equal(s0.burner, HOLDER); assert.deepEqual(s0.moves.map((m) => [m.from, m.to]), [[ISSUED_TO, HOLDER]]);
   assert.deepEqual(v0.steps.map((x) => `${x.key} ${x.state}`), ['paid done', 'minted done', 'moved done', 'burned done', 'claimed pending']);
   assert.equal(v0.status, 'Burned, claim pending'); assert.equal(v0.sum, null);
   assert.ok(!before.asked.includes('eth_getTransactionByHash'), 'the burn is not read before there is a claim to check');
 
-  const v1 = tx.lockView(await replay({ paidTo: HOLDER_BTC }).read()), last = v1.steps.at(-1);
+  const v1 = tx.lockView(await replay().read()), last = v1.steps.at(-1);
   assert.equal(v1.status, 'Redeemed'); assert.match(v1.sum, /^Minted to one wallet, redeemed by another\./);
   const went = '99,624 sats went to the Bitcoin address of the wallet that burned the token.';
   assert.equal(last.note, `${went} The payment names the burn.`);
-  const silent = tx.lockView(await replay({ paidTo: HOLDER_BTC, note: `txBTC burn 0x${'0'.repeat(64)}` }).read());
+  const silent = tx.lockView(await replay({ note: `txBTC burn 0x${'0'.repeat(64)}` }).read());
   assert.equal(silent.steps.at(-1).note, went, 'another burn\u2019s hash is not this one\u2019s');
 
-  const d = doc(), card = tx.drawLock(d, await replay({ paidTo: HOLDER_BTC }).read(), { links: DATA.links, n: 2 });
+  const d = doc(), card = tx.drawLock(d, await replay().read(), { links: DATA.links, n: 2 });
   assert.equal(txt(card.querySelector('.sum')), v1.sum); assert.equal(card.querySelector('.chip').className, 'chip');
   const href = (k) => [...card.querySelectorAll(`[data-step="${k}"] .refs a`)].map((a) => a.getAttribute('href'));
   assert.ok(href('minted').includes(`https://etherscan.io/address/${ISSUED_TO}`)); assert.ok(href('moved').includes(`https://etherscan.io/address/${HOLDER}`));
-  assert.ok(href('burned').includes(`https://etherscan.io/address/${HOLDER}`)); assert.ok(href('claimed').includes(`https://mempool.space/address/${HOLDER_BTC}`));
+  assert.ok(href('burned').includes(`https://etherscan.io/address/${HOLDER}`)); assert.ok(href('claimed').includes(`https://mempool.space/address/${HOLDER_BTC}`)); assert.ok(href('claimed').includes('https://mempool.space/tx/8d6078d0a0a17380428b5585a5190cbdf4fa0a32fedad69a8c84e218b640e31a'));
   for (const a of card.querySelectorAll('a[target]')) assert.equal(a.rel, 'noopener noreferrer');
 });
 
 test('txbtc: a claim is never said to be the burner\u2019s without the check: another address, no block yet, or a payment that could not be read', async () => {
   const other = tx.lockView(await replay({ paidTo: BOUND_ADDRESS }).read());
   assert.equal(other.status, 'Redeemed'); assert.equal(other.sum, null); assert.equal(other.steps.at(-1).note, '99,624 sats left the lock.');
-  const waiting = tx.lockView(await replay({ paidTo: HOLDER_BTC, confirmed: false }).read());
+  const waiting = tx.lockView(await replay({ confirmed: false }).read());
   assert.equal(waiting.sum, null); assert.equal(waiting.steps.at(-1).state, 'active');
-  const unread = tx.lockView(await replay({ paidTo: HOLDER_BTC, txFails: true }).read());
+  const unread = tx.lockView(await replay({ txFails: true }).read());
   assert.equal(unread.sum, null); assert.equal(unread.steps.at(-1).note, 'The lock\u2019s coin is spent.');
 });
