@@ -1101,11 +1101,13 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     const tries = job.tries();
     if (!tries.length) return null;
     const held = new Set(state().notes.map((n) => n.index)), spent = new Map((state().recentSpent || []).map((n) => [n.index, n])), named = !!job.name, dead = [];
+    // (a leaf this state has not read: behind its catch-up point, or past the block its node had got to when the history was read anew)
+    const unread = (i) => i >= state().tree.size || i < (state().from?.size ?? 0);
     for (const t of tries) {
       if (t.ins.every((i) => held.has(i))) continue;
       const gone = t.ins.map((i) => spent.get(i));
       if (gone.every(Boolean)) { const e = await spentBy(gone, named); if (isTry(t, e, gone)) return { tx: e.tx, t }; }
-      else if (state().from && t.ins.some((i) => !held.has(i) && !spent.has(i))) throw cannotTell(named);      // (behind a catch-up point: the history there is not read yet)
+      else if (t.ins.some((i) => !held.has(i) && !spent.has(i) && unread(i))) throw cannotTell(named);
       dead.push(t.k);
     }
     if (dead.length) job.drop(dead);

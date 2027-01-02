@@ -29,7 +29,7 @@ const PROOF = { pi_a: ['1', '2', '1'], pi_b: [['3', '4'], ['5', '6'], ['1', '0']
 //   refuse     refuses it, with nothing sent
 let mined = 0;
 function world() {
-  const tree = zk.incTree(), sizeOf = new Map([[tree.root, 0]]), logs = [], spent = new Set(), W = { relay: ['ok'], waiting: [], posts: 0, block: 0, paid: [], fee: 1000n, logsDown: 0, reads: 0 };
+  const tree = zk.incTree(), sizeOf = new Map([[tree.root, 0]]), logs = [], spent = new Set(), W = { relay: ['ok'], waiting: [], posts: 0, block: 0, paid: [], fee: 1000n, logsDown: 0, reads: 0, head: Infinity };
   W.transact = ({ out, memo = [null, null], nf = [0n, 0n], to = 0, ext = 0n, fee = 0n, call = false }) => {
     const b = ++W.block, firstIndex = tree.size, tx = '0x' + w64(0xabc000 + ++mined), m = memo.map((x) => Buffer.from(x ?? []).toString('hex')), pad = (h) => h + '0'.repeat((64 - (h.length % 64)) % 64), m0 = w64(m[0].length / 2) + pad(m[0]);
     if (out.some((x) => BigInt(x) !== 0n)) { tree.append(out.map(BigInt)); sizeOf.set(tree.root, tree.size); }
@@ -45,11 +45,11 @@ function world() {
     : W.transact({ out: [9, 10].map((i) => BigInt(tx.publicInputs[i])), memo: [bytes(tx.memo0), bytes(tx.memo1)], nf: [7, 8].map((i) => BigInt(tx.publicInputs[i])), to: tx.recipient, ext: BigInt(tx.extAmount), fee: BigInt(tx.fee), call }));
   W.mine = () => W.waiting.splice(0).map(land);
   W.node = async (m, p) => {
-    if (m === 'eth_blockNumber') { W.reads++; for (const x of [...W.waiting]) if (x.at && W.reads >= x.at) { W.waiting.splice(W.waiting.indexOf(x), 1); land(x); } return '0x' + W.block.toString(16); }
+    if (m === 'eth_blockNumber') { W.reads++; for (const x of [...W.waiting]) if (x.at && W.reads >= x.at) { W.waiting.splice(W.waiting.indexOf(x), 1); land(x); } return '0x' + Math.min(W.block, W.head).toString(16); }
     if (m === 'eth_getLogs') {
       const f = p[0], at = [f.address].flat().map(lc), one = f.fromBlock === f.toBlock;
       if (one && W.logsDown-- > 0) return [];                     // (a node behind the others serves a short answer)
-      return logs.filter((l) => at.includes(lc(l.address)) && [f.topics?.[0]].flat().includes(l.topics[0]) && Number(l.blockNumber) >= Number(f.fromBlock) && Number(l.blockNumber) <= Number(f.toBlock));
+      return logs.filter((l) => at.includes(lc(l.address)) && [f.topics?.[0]].flat().includes(l.topics[0]) && Number(l.blockNumber) >= Number(f.fromBlock) && Number(l.blockNumber) <= Math.min(Number(f.toBlock), W.head));
     }
     if (m === 'eth_call') return p[0]?.from ? (W.refused?.(p[0]) ?? '0x') : '0x' + w64(sizeOf.get(BigInt('0x' + p[0].data.slice(-64))) ?? 0);
     if (m === 'eth_getTransactionReceipt') { const l = logs.filter((x) => x.transactionHash === p[0]); return l.length ? { status: '0x1', logs: l, transactionHash: p[0], blockNumber: l[0].blockNumber } : null; }
@@ -272,6 +272,20 @@ test('notes that another payment has taken since: the open one cannot go out any
   await s.me.withdraw({ to: '0x' + '77'.repeat(20), amount: 12n * E15, via: 'relay' });      // takes the same note
   const h = await s.out();
   assert.equal(M.lastPress(h), '');
+  assert.deepEqual(s.paid(), ONE);
+});
+
+test('rebuilt from a node that is behind, the wallet has not read the note of the open payment: that one is not taken for gone, and nothing else is paid', async () => {
+  const s = await scene([60n, 50n]);
+  s.W.relay = ['lost:', 'never', 'never', 'ok'];
+  await assert.rejects(s.out(), open);                               // from the note of 50, made in block 2
+  s.W.head = 1;
+  await s.me.rescan();
+  assert.equal(s.me.summary().notes, 1, 'the other note would cover it');
+  await assert.rejects(s.out(), (e) => e.said && e.again && /^Could not check whether this payment went out already\. Nothing more was sent/.test(e.message));
+  s.W.head = Infinity;
+  s.W.mine();
+  assert.ok(M.lastPress(await s.out()));
   assert.deepEqual(s.paid(), ONE);
 });
 
