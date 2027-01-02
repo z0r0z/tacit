@@ -192,7 +192,7 @@ M.choose = false;
 await assert.rejects(mine.changeAccount({ pick: pickM }), /Choose another account in your wallet/);
 M.choose = true;
 ok('a wallet without a chooser is not left hanging: the person is told to choose in it', true);
-await assert.rejects(makeEvmWallet({}).changeAccount(), /no Ethereum wallet connected|no accounts/);
+await assert.rejects(makeEvmWallet({}).changeAccount(), /no Ethereum wallet connected|shared no account/);
 ok('and a page with no wallet connected is told so', true);
 
 // Disconnect

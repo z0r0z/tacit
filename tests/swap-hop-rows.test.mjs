@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
-globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
+globalThis.namesBox = () => false; globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
 const source = readFileSync(new URL('../dapp/swap/hop.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
 const { makeHops, amount } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../dapp/starfish/wallet/code-note.js', import.meta.url))).toString('base64'));
@@ -99,9 +99,9 @@ await check('figures shown while typing reuse the terms for half a minute; a sen
   assert.deepEqual(reads, { fee: 2, terms: 2 });
 });
 // a stand-in for the figures: `fees`, `terms`, `price` and `node` each answer or throw
-const priced = ({ fees = async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), terms = async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }), price, node, load }) => makeHops({
+const priced = ({ cap = null, most = null, fees = async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), terms = async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }), price, node, load }) => makeHops({
   storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, askYes: async () => true,
-  load: load || (async () => ({ v2: { readV2Fee: fees, V2_CONTRACTS: { liveRoute: '0xhelper' } }, swap: { swapQuoteAny: terms }, wm: { anyOutCheck: price }, ...(node ? { rpc: node } : {}) })),
+  load: load || (async () => ({ v2: { readV2Fee: fees, V2_CONTRACTS: { liveRoute: '0xhelper' } }, swap: { swapQuoteAny: terms }, wm: { anyOutCheck: price, ...(most ? { anyOutMost: most } : {}), ...(cap ? { feeCap: cap } : {}) }, ...(node ? { rpc: node } : {}) })),
 });
 const down = async () => { throw new Error('Failed to fetch'); };
 await check('a figure says what the swap should bring, and apart from it the least it is held to', async () => {
@@ -119,8 +119,50 @@ await check('an empty price is read twice, and is an answer of no only while a n
   let reads = 0;
   assert.equal((await priced({ price: async () => (++reads === 1 ? none : some), node: async () => '0x1' }).quote(1, 10n ** 8n, base.out)).floor, 994n);
   assert.equal(reads, 2);
-  await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /There is no price for WBTC/.test(e.message));
+  await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /^Uniswap has no price for WBTC to hold a private swap to\./.test(e.message));
   await assert.rejects(priced({ price: async () => none, node: down }).quote(1, 10n ** 8n, base.out), (e) => e.again === true && /could not be read/.test(e.message));
+});
+// Amounts refused for their size. `pool(quote)`: a market that pays `quote(wei)` for so much, held to the wallet's own rule (the rate within 2% of a tenth's).
+const pool = (pays, asked = []) => async (_from, _token, wei) => { asked.push(wei); const quoted = pays(wei), tenth = pays(wei / 10n); return { quoted, tenth, floor: quoted * 97n / 100n, thin: quoted * 100n < tenth * 10n * 98n }; };
+const why = (hops, units) => hops.quote(1, units, base.out).then(() => null, (e) => e), E18 = 10n ** 18n, eth = (n) => BigInt(Math.round(n * 1e8));
+await check('an amount the pools do not carry is refused, and the most that they do is named in two figures, once it was priced in full', async () => {
+  const R = 40n * E18, asked = [], looks = [], price = pool((wei) => 3000n * R * wei / (R + wei), asked);   // (carries R / 44, so 0.909 ETH after the fees of 0.021)
+  const hops = priced({ price, most: async (from, token, wei, was) => { looks.push([from, token, wei, was]); return 903n * E18 / 1000n; } }), e = await why(hops, eth(5));
+  assert.match(e.message, /^Uniswap’s WBTC pools are too thin to hold a private swap of this much to a fair price\.$/); assert.ok(!e.again);
+  asked.length = 0; assert.equal(await hops.fits(1, eth(5), base.out, e), eth(0.92), '0.903 and the fees, cut to two figures');
+  assert.equal(looks.length, 1); assert.deepEqual(looks[0].slice(0, 3), [1, base.out.token, 4_979n * E18 / 1000n]); assert.equal(looks[0][3].thin, true); assert.ok(looks[0][3].tenth > 0n);
+  assert.deepEqual(asked, [899n * E18 / 1000n], 'one look at the amount it names'); assert.equal(await why(hops, eth(0.92)), null, 'and a press of it is taken');
+});
+await check('an amount found along a few routes that a look along all of them refuses is looked for again from there', async () => {
+  const R = 40n * E18, hops = (answers, looks = []) => Object.assign(priced({ price: pool((wei) => 3000n * R * wei / (R + wei)), most: async (_f, _t, wei) => { looks.push(wei); return answers.shift() ?? 0n; } }), { looks });
+  const h = hops([2n * E18, 8n * E18 / 10n]), e = await why(h, eth(5));
+  assert.equal(await h.fits(1, eth(5), base.out, e), eth(0.82)); assert.deepEqual(h.looks, [4_979n * E18 / 1000n, 1_979n * E18 / 1000n]);   // (2.021 is cut to 2)
+  const never = hops([4n * E18, 3n * E18, 2n * E18, E18 / 10n]); assert.equal(await never.fits(1, eth(5), base.out, e), null, 'three looks and no more'); assert.equal(never.looks.length, 3);
+});
+await check('an amount named a minute ago is looked at first, and named again while it still goes through', async () => {
+  let R = 40n * E18; const looks = [], hops = priced({ price: (...a) => pool((wei) => 3000n * R * wei / (R + wei))(...a), most: async (_f, _t, wei) => { looks.push(wei); return R / 50n; } }), e = await why(hops, eth(5));
+  assert.equal(await hops.fits(1, eth(5), base.out, e, eth(0.92)), eth(0.92)); assert.equal(looks.length, 0);
+  R = 20n * E18; assert.equal(await hops.fits(1, eth(5), base.out, await why(hops, eth(5)), eth(0.92)), eth(0.42)); assert.equal(looks.length, 1);
+});
+await check('an amount too little for its fees is refused, and the least at which they are under a tenth is named', async () => {
+  const hops = priced({ price: pool((wei) => 3000n * wei) });   // (fees here: 0.01 to deposit, 0.01 to send, 0.001 to run)
+  const e = await why(hops, eth(0.015)); assert.match(e.message, /^That is too little: the fees come to 0\.021 ETH right now\.$/);
+  const u = await hops.fits(1, eth(0.015), base.out, e); assert.equal(u, eth(0.24)); assert.equal(await why(hops, u), null);
+  // (a run dearer than the wallet pays on the amount: a twentieth of it, here)
+  const dear = priced({ price: pool((wei) => 3000n * wei), cap: (_a, u2) => u2 / 20n, terms: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 2n * 10n ** 16n }) });
+  const d = await why(dear, eth(0.3)); assert.match(d.message, /running the swap costs 0\.02 ETH right now, more than the wallet pays/);
+  const v = await dear.fits(1, eth(0.3), base.out, d); assert.equal(v, eth(0.47)); assert.equal(await why(dear, v), null);
+});
+await check('where the pools carry no amount that is worth its fees, that is the answer, whichever way the amount was refused', async () => {
+  // (carries R / 44 = 0.227 of ETH 10; worth its fees of 0.021 from 0.21 on)
+  const at = (R, most) => priced({ price: pool((wei) => 3000n * R * wei / (R + wei)), most: async () => most });
+  const small = at(4n * E18, 9n * E18 / 100n), e = await why(small, eth(40)); assert.ok(e.pools); assert.equal(await small.fits(1, eth(40), base.out, e), 0n, '0.11 would go through, and a fifth of it in fees');
+  const some = at(20n * E18, 45n * E18 / 100n); assert.equal(await some.fits(1, eth(40), base.out, await why(some, eth(40))), eth(0.47), 'a small part of a large amount is still named');
+  const low = await why(small, eth(0.015)); assert.ok(low.worth && !low.pools); assert.equal(await small.fits(1, eth(0.015), base.out, low), 0n, 'nor does the least that would be worth them');
+});
+await check('no amount is named where none was seen to go through', async () => {
+  const thin = pool((wei) => 3000n * (wei > 10n ** 12n ? 10n ** 12n : wei)), shut = priced({ price: thin, most: async () => null }), e = await why(shut, eth(1)); assert.ok(e.pools); assert.equal(await shut.fits(1, eth(1), base.out, e), null, 'the nodes did not say');
+  let n = 0; const flaky = priced({ price: async (...a) => { if (n++) throw new Error('Failed to fetch'); return thin(...a); }, most: async () => 9n * E18 / 10n }), f = await why(flaky, eth(1)); assert.equal(await flaky.fits(1, eth(1), base.out, f), null, 'nor when the one found could not be priced'); assert.equal(n, 2);
 });
 // a deposit and a send over a stand-in wallet: `deposit(n, options)` and `exit(n, options)` are told which try they are, `view(n)` which read
 function moving({ deposit = async () => {}, exit = async () => {}, view = async (n) => ({ rows: [], balances: { 1: n === 1 && !row ? '0' : '99000000' } }), swap = {}, code = '0x', account = () => '0xabc', asks = [] }, row = null) {

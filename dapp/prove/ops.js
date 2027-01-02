@@ -2,8 +2,8 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=6cf496d9';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ea13b67f';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=225aac47';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
@@ -49,7 +49,6 @@ const errText = (e) => {
   if (e?.code === -32002 || /already (pending|processing)|request of type .* pending/i.test(m)) return 'Your wallet already has a request open. Answer it there, then try again.';
   if (/chain.*not approved|does not support 'wallet_switchEthereumChain'/i.test(m)) return 'Your wallet app did not allow Ethereum. Disconnect, then connect again.';
   if (/insufficient funds/i.test(m)) return 'Not enough ETH in that wallet for the network fee.';
-  if (/no Ethereum wallet detected/i.test(m)) return 'No Ethereum wallet found in this browser. Open this page in your wallet’s own browser, or install MetaMask, Rabby or Rainbow.';
   if (/does not match the canonical chain/i.test(m)) return 'The relay’s newest block is not the block the explorer has at that height (a reorg, or an explorer running behind). Tacit’s header relay returns it to Bitcoin’s main chain on its next run. Nothing was sent.';
   if (/^esplora /.test(m)) return 'Could not read Bitcoin’s blocks from the explorer. Try again in a moment.';
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
@@ -62,7 +61,7 @@ let repaintPlan = null;
 async function busy(btn, fn) {
   if (btn.getAttribute('aria-busy') === 'true') return;
   btn.setAttribute('aria-busy', 'true');
-  try { await fn(); } catch (e) { toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
+  try { await fn(); } catch (e) { if (!e?.closed) toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
 }
 // A send refused because the wallet's last one is still on its way: that one's link goes on the card's status line, under the button.
 function onItsWay(btn, hash) {
@@ -98,8 +97,10 @@ async function ensureMainnet() {
   if (!(await onMainnet())) throw new Error('Switch your wallet to Ethereum, then try again.');
 }
 async function connect({ change = false } = {}) {
-  const { provider, address } = await evm[change ? 'changeAccount' : 'connect']({});
-  S.provider = provider; S.address = '0x' + address;
+  if (change && S.provider?.isWalletConnect) { await evm.disconnect(); change = false; }   // another account of a wallet app is another pairing
+  const got = change ? await evm.changeAccount() : await (await import('/trade/sign-in.js?cb=532e1610')).connectEvmSheet(evm);
+  if (!got) throw Object.assign(new Error('No wallet was connected.'), { code: 4001, closed: true });
+  S.provider = got.provider; S.address = '0x' + got.address;
   paintWallet();
   return S.address;
 }
@@ -673,7 +674,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=0dbd891d')])
+  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=ed1738d5')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

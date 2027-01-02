@@ -161,8 +161,8 @@ export const bareCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ 
 const bareJs = (js) => transformSync(js, { charset: 'utf8', legalComments: 'none' }).code.trim();
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
-// `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
-// and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
+// `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css), and keeps a press on the wallet button
+// made before the page's module is here: a script the parser waits for, small and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
 // their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
 export const headHtml = (dapp, inline = false, early = false, pinned = false) => `${inline ? `<style>\n${bareCss(readFileSync(join(dapp, 'chrome.css'), 'utf8'))}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `${pinned ? `<script>${['side-early.js', ...(typeof pinned === 'string' ? [pinned] : [])].map((f) => bareJs(readFileSync(join(dapp, f), 'utf8'))).join('\n')}</script>` : `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>`}\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
 // a page whose own head already settles the side menu's place before the first paint

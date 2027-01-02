@@ -580,8 +580,19 @@ const go = (p, h) => p.evaluate((x) => { location.hash = ''; location.hash = x; 
 // The Portfolio page, open: its rows (#dash-g) are kept current while it is closed (an asset's rows are in it whether the asset is open or shut), and
 // are pressed with the page open: a row of a shut asset once its asset is opened (portPress).
 const PF_PAGE = 'html[data-view="portfolio"] #dash-g';
-// "Paste a key" is under the wallet sheet's "Other ways to sign in": that is opened, then the way pressed.
-const pasteWay = async (p, root) => { await p.waitForSelector(`${root} [data-in="paste"]`, { state: 'attached', timeout: 60000 }); if (root === '#wallet-body' && await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other'); await p.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; })); await p.click(`${root} [data-in="paste"]`); };
+// "Use a private key" is on the sign-in sheet's list, which is behind "Other ways to sign in" once a wallet was opened here
+const pasteWay = async (p, root) => { await p.waitForSelector(`${root} [data-in]`, { timeout: 60000 }); if (await p.$(`${root} #ws-other`)) await p.click(`${root} #ws-other`); await p.click(`${root} [data-in="paste"]`); };
+// A key saved in this browser behind a passphrase, as tacit.finance saves one (dapp/saved-key.js opens it)
+const saveKey = (p, hex, pass) => p.evaluate(async ([h, pw]) => {
+  const d = await import('/vendor/tacit-deps.min.js'), to = (u) => [...u].map((b) => b.toString(16).padStart(2, '0')).join(''), priv = Uint8Array.from(h.match(/../g), (b) => parseInt(b, 16));
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, priv));
+  localStorage.setItem('tacit-wallet-v1:mainnet', JSON.stringify({ v: 1, kdf: 'pbkdf2', iter: 600000, salt: to(salt), iv: to(iv), ct: to(ct), pub: to(d.secp.getPublicKey(priv, true)) }));
+}, [hex, pass]);
+// The sign-in sheet of a page that is not the front page: the browser's wallet in it is pressed
+const sheetIn = (p) => p.click('dialog.bsheet :is([data-in="known"], [data-in="eth"])', { timeout: 60000 });
 const port = async (p) => { if (!(await p.$(PF_PAGE))) await go(p, '#portfolio'); await p.waitForSelector(PF_PAGE, { timeout: 30000 }); };
 const portPress = async (p, sel) => { await port(p); await p.evaluate((s) => { const more = document.querySelector(s)?.closest('.ppg-more'); if (more?.hidden) more.previousElementSibling.click(); }, sel); await p.click(sel); };
 // a tab of the card: Bridge and Borrow sit under its More tab, which is opened first when they are not shown
@@ -604,15 +615,11 @@ const tacWays = async (p, which) => {
   if (which === 'forms' ? !!(await p.$('#tac-forms[hidden]')) : !(await p.$('#tac-pub'))) await p.click(sel);
 };
 const walletMethod = async (p, method) => {
-  if (method === 'eth' || method === 'btc') {
-    await p.waitForSelector(`#ws-connect, #wallet-body [data-in="${method}"]`, { state: 'attached' });
-    if (await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other');
-    // (a wallet this browser has is on the first screen; any other is behind the second)
-    const direct = await p.$(`#ws-entry:not([hidden]) [data-in="${method}"]`);
-    const connect = direct ? null : await p.$('#ws-entry:not([hidden]) #ws-connect');
-    if (connect) await connect.click();
-  }
-  await p.click(`#wallet-body [data-in="${method}"] >> visible=true`);
+  await p.waitForSelector('#wallet-body [data-in]');
+  if (await p.$('#wallet-body #ws-other')) await p.click('#wallet-body #ws-other');
+  // (a wallet this browser has is on the first list; any other is behind "Other wallets")
+  if (!(await p.$(`#wallet-body [data-in="${method}"]`))) await p.click('#wallet-body #ws-connect');
+  await p.click(`#wallet-body [data-in="${method}"]`);
 };
 const ethIn = async (p) => {
   await p.evaluate(() => { location.hash = ''; location.hash = '#wallet'; });
@@ -707,7 +714,6 @@ await step('airdrop', async () => {
   ok(/\/rewards\/$/.test(await leavesFor(r.page, r.url, '#airdrop', /\/rewards\//)), 'airdrop: the front page\'s #airdrop link opens the rewards page');
   await r.page.goto(r.url + 'rewards/?q=' + RECIPIENT);
   await r.page.waitForSelector('[data-claim="airdrop"]', { timeout: 120000 });
-  r.page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => r.page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
   await r.page.click('[data-claim="airdrop"]');
   await until(r.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
   await shot(r.page, 'airdrop');
@@ -2069,10 +2075,7 @@ await step('mainbond', async () => {
   try {
     await r.page.goto(r.url);
     await r.page.waitForSelector('#toast-container', { state: 'attached' });
-    const saving = r.page.evaluate(async (h) => { globalThis.__TACIT_NO_INIT__ = true; const T = await import('/tacit.js'); await T.wallet.setPriv(h); }, hex);
-    await r.page.waitForSelector('#pass-dialog[open] #pass-input-1', { timeout: 120000 });
-    await r.page.fill('#pass-input-1', pass); await r.page.fill('#pass-input-2', pass); await r.page.click('#pass-submit');
-    await saving;
+    await saveKey(r.page, hex, pass);
     const lock = { lockTxid: 'aa'.repeat(32), lockVout: 1, vBtc: '20000', blinding: '0x' + '11'.repeat(32) };
     await r.page.evaluate((l) => { localStorage.setItem('tacit-active-mode-v1', 'local'); localStorage.setItem('tacit-cbtc-pending-locks-v1', JSON.stringify([l])); }, lock);
     const acct = makeEvmAccount({ secp, keccak256: keccak_256, sha256 }).deriveEvmAccount(Buffer.from(hex, 'hex'), 'mainnet').address;
@@ -2461,8 +2464,6 @@ await step('redeemgo', async () => {
     ok(/Redeemed: .*The bond above can be taken back\./.test(await panel()) && /can come back/.test(await text(r.page, '#bw-bonds')) && !(await r.page.$('[data-bond-take]')),
       `redeemgo: once the pool has the lock redeemed the panel says so, and a bond posted from a wallet not connected here offers to connect it (${(await panel()).slice(0, 160)})`);
     await r.page.click('[data-bond-conn]');
-    // where the page asks which wallet, the browser's own is chosen
-    await Promise.race([r.page.waitForSelector('.bsheet .way:has-text("Browser wallet")', { timeout: 120000 }).then((b) => b.click()), r.page.waitForSelector(`[data-bond-take^="0x${OP}"]`, { timeout: 120000 })]).catch(() => {});
     await r.page.waitForSelector(`[data-bond-take^="0x${OP}"]`, { timeout: 240000 }).catch(async () => { throw new Error(`a redeemed lock's bond offers no take-back (${(await text(r.page, '#bw-bonds')).replace(/\s+/g, ' ').slice(0, 240)} | ${(await bwText(r.page)).replace(/\s+/g, ' ').trim().slice(0, 160)} | asking which wallet: ${!!(await r.page.$('.bsheet .way'))})`); });
     ok(true, 'redeemgo: with the wallet connected the bond can be taken back');
     const w0 = await wst(A0);
@@ -3253,7 +3254,7 @@ await step('keys', async () => {
   const addr = addrIn(txt);
   ok(/Opened with Ethereum/.test(txt) && addr, `keys: an Ethereum signature opens ${addr}`);
   await lock(r.page);
-  ok(/Open your wallet tacit1/.test(await walletText(r.page)), 'keys: once locked, the sheet offers to open the same wallet');
+  ok((await text(r.page, '#wallet-h')) === 'Open your wallet' && /tacit1/.test(await walletText(r.page)), 'keys: once locked, the sheet offers to open the same wallet');
   await r.page.click('#wallet-body [data-in="known"]');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   ok((await shown(r.page)).includes(addr), 'keys: continuing reopens the same tacit1 address');
@@ -3264,7 +3265,7 @@ await step('keys', async () => {
   await r.page.click('#wallet-body [data-in="key"]');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   const t1 = shownAddress(hex);
-  ok((await shown(r.page)).includes(`${t1.slice(0, 14)}…${t1.slice(-12)}`), `keys: a pasted key opens its own unified tacit1 address ${t1.slice(0, 14)}…`);
+  ok((await shownSettled(r.page)) === `${t1.slice(0, 14)}…${t1.slice(-12)}`, `keys: a pasted key opens its own unified tacit1 address ${t1.slice(0, 14)}…`);
   if (r.errors.length) { fails++; console.log('FAIL keys page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   await r.browser.close();
 });
@@ -3274,16 +3275,11 @@ await step('tacopen', async () => {
   await r.page.goto(r.url);
   await r.page.waitForSelector('#toast-container', { state: 'attached' });
   const hex = 'abcdef'.padEnd(64, '3'), pass = 'correct horse battery staple';
-  const saving = r.page.evaluate(async (h) => { globalThis.__TACIT_NO_INIT__ = true; const T = await import('/tacit.js'); await T.wallet.setPriv(h); return !!localStorage.getItem('tacit-wallet-v1:mainnet'); }, hex);
-  await r.page.waitForSelector('#pass-dialog[open] #pass-input-1', { timeout: 120000 });
-  await r.page.fill('#pass-input-1', pass); await r.page.fill('#pass-input-2', pass); await r.page.click('#pass-submit');
-  ok(await saving, 'tacopen: a key is saved the way tacit.finance saves it');
+  await saveKey(r.page, hex, pass);
   await r.page.evaluate(() => { localStorage.setItem('tacit-active-mode-v1', 'local'); localStorage.removeItem('tacit-lite-id-v1'); });
   await r.page.goto(r.url + '#tac'); await r.page.reload();
-  await r.page.waitForSelector('#tac-bal [data-in="known"]', { timeout: 60000 });
-  await r.page.click('#tac-bal [data-in="known"]');
-  await r.page.waitForSelector('#pass-dialog[open] #pass-input-1', { timeout: 120000 });
-  await r.page.fill('#pass-input-1', pass); await r.page.click('#pass-submit');
+  await r.page.click('#tac-bal [data-gate]', { timeout: 60000 });
+  await r.page.fill('#ws-pass', pass); await r.page.press('#ws-pass', 'Enter');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
   // Opened from inside the open sheet: its balance reads again for the key at once, not at the next minute's refresh.
   const t0 = Date.now();
@@ -3299,21 +3295,16 @@ await step('saved', async () => {
   await r.page.goto(r.url);
   await r.page.waitForSelector('#toast-container', { state: 'attached' });
   const hex = 'abcdef'.padEnd(64, '2'), pass = 'correct horse battery staple';
-  // Save a key the way tacit.finance does, through its own module and prompt.
-  const saving = r.page.evaluate(async (h) => { globalThis.__TACIT_NO_INIT__ = true; const T = await import('/tacit.js'); await T.wallet.setPriv(h); return !!localStorage.getItem('tacit-wallet-v1:mainnet'); }, hex);
-  await r.page.waitForSelector('#pass-dialog[open] #pass-input-1', { timeout: 120000 });
-  await r.page.fill('#pass-input-1', pass); await r.page.fill('#pass-input-2', pass); await r.page.click('#pass-submit');
-  ok(await saving, 'saved: a passphrase-locked key is saved in this browser');
+  await saveKey(r.page, hex, pass);
   await r.page.evaluate(() => { localStorage.setItem('tacit-active-mode-v1:mainnet', 'local'); localStorage.removeItem('tacit-lite-id-v1'); });       // the wallet choice is kept per network
   // A link straight to the TAC sheet, with no key open in the tab, offers the same wallet there.
   await r.page.goto(r.url + '#tac'); await r.page.reload();
-  ok(!!(await r.page.waitForSelector('#tac-bal [data-in="known"]', { timeout: 60000 }).catch(() => null)), 'saved: the TAC sheet offers to open the saved key');
+  ok(!!(await r.page.waitForSelector('#tac-bal [data-gate]', { timeout: 60000 }).catch(() => null)), 'saved: the TAC sheet offers to open the wallet');
   await r.page.goto(r.url + '#wallet'); await r.page.reload();
   await r.page.waitForSelector('#wallet-body [data-in="known"]', { timeout: 60000 });
   ok(/saved in this browser/.test(await walletText(r.page)), 'saved: the sheet offers the saved key');
   await r.page.click('#wallet-body [data-in="known"]');
-  await r.page.waitForSelector('#pass-dialog[open] #pass-input-1', { timeout: 120000 });
-  await r.page.fill('#pass-input-1', pass); await r.page.click('#pass-submit');
+  await r.page.fill('#ws-pass', pass); await r.page.press('#ws-pass', 'Enter');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
   const t1 = shownAddress(hex);
   ok((await shown(r.page)).includes(`${t1.slice(0, 14)}…${t1.slice(-12)}`), 'saved: the passphrase opens the same key tacit.finance saved');
@@ -5899,9 +5890,6 @@ await step('rewardsclaim', async () => {
     await ctx.route(/api\.tacit\.finance\/leaderboard/, (route) => json(route, [{ address: hex40('1'), points: 9e9 }, { address: LISTED, points: 12345.6 }]));
   };
   await rpc('anvil_impersonateAccount', [LISTED]); await rpc('anvil_setBalance', [LISTED, '0x' + (10n ** 18n).toString(16)]);
-  // The first connection opens the list of wallets (the browser's and WalletConnect), as it does for a person; the browser's is chosen, if the
-  // list opens (it is not waited for: what the page does next is read as it happens).
-  const choose = (page) => page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
   // A wallet on another account is told which to switch to, and nothing is sent.
   {
     const n = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
@@ -5910,7 +5898,7 @@ await step('rewardsclaim', async () => {
       await n.page.goto(n.url + 'rewards/?q=' + LISTED);
       await n.page.waitForSelector('[data-claim="airdrop"]', { timeout: 120000 });
       const sent = walletTxs.length, before = await tacOf(LISTED);
-      choose(n.page); await n.page.click('[data-claim="airdrop"]');
+      await n.page.click('[data-claim="airdrop"]');
       await until(n.page, () => /Switch it to/.test(document.querySelector('#done')?.textContent || ''), null, 30000);
       const t = (await text(n.page, '#done')).replace(/\s+/g, ' ');
       ok(/Your wallet is on 0xf39f…2266\. Switch it to 0x1c0a…5a20 to claim\./.test(t) && walletTxs.length === sent && (await tacOf(LISTED)) === before, `rewardsclaim: a wallet on another account is told which to switch to, and nothing is sent (${t.trim()})`);
@@ -5937,7 +5925,7 @@ await step('rewardsclaim', async () => {
       await n.page.goto(n.url + 'rewards/?q=' + LISTED);
       await n.page.waitForSelector('[data-claim="airdrop"]', { timeout: 120000 });
       const sent = walletTxs.length, before = await tacOf(LISTED);
-      choose(n.page); await n.page.click('[data-claim="airdrop"]');
+      await n.page.click('[data-claim="airdrop"]');
       await until(n.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
       const coins = await n.page.evaluate(() => Number(document.querySelector('#fx')?.dataset.coins || 0));
       const tx = walletTxs[walletTxs.length - 1], done = (await text(n.page, '#done')).replace(/\s+/g, ' ');
@@ -5973,7 +5961,7 @@ await step('rewardsclaim', async () => {
       await n.page.waitForSelector('[data-claim="points"]', { timeout: 120000 });
       const before = await tacOf(who), sent = walletTxs.length;
       if (stale) spoil = 1;
-      choose(n.page); await n.page.click('[data-claim="points"]');
+      await n.page.click('[data-claim="points"]');
       await until(n.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]') || /did not|refuse|nothing left|just updated/i.test(document.querySelector('#done')?.textContent || ''), null, 180000);
       const tx = walletTxs[walletTxs.length - 1];
       ok(walletTxs.length === sent + 1 && String(tx.to).toLowerCase() === DISTRIBUTOR && (await tacOf(who)) > before && (!stale || spoiled === 1), `rewardsclaim: points ${stale ? 'with a proof replaced since it was read: it is read again, once, and the claim goes through' : 'are claimed with the service\'s proof'} (${(await text(n.page, '#done')).replace(/\s+/g, ' ').trim().slice(0, 90)})`);
@@ -6000,7 +5988,6 @@ await step('rewardsseason2', async () => {
       if (!rc || rc.status !== '0x1') throw new Error(`${sig} ${rc ? 'reverted' : 'was not mined'} on the fork`);
     } finally { await rpc('anvil_stopImpersonatingAccount', [from]); }
   };
-  const choose = (page) => page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
   const E18 = 10n ** 18n, tree = buildPointsTree([{ address: A0, cumulativeAmountWei: 5n * E18 }, { address: '0x' + 'cd'.repeat(20), cumulativeAmountWei: 3n * E18 }]), mine = tree.claims[A0];
   ok(mine && mine.proof.length === 1 && BigInt(mine.cumulativeAmount) === 5n * E18, 'rewardsseason2: a two-leaf list gives the account a one-hash proof');
   const D2_CASED = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', D1_CASED = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
@@ -6049,7 +6036,7 @@ await step('rewardsseason2', async () => {
       try {
         const sent = walletTxs.length, before = await tacOf(A0);
         await n.page.waitForSelector('#c-pts2 [data-claim="points2"]', { timeout: 60000 });
-        choose(n.page); await n.page.click('#c-pts2 [data-claim="points2"]');
+        await n.page.click('#c-pts2 [data-claim="points2"]');
         await until(n.page, () => /refuse|just updated|Nothing left|Could not/i.test(document.querySelector('#done')?.textContent || ''), null, 120000);
         ok(walletTxs.length === sent && (await tacOf(A0)) === before, `rewardsseason2: a proof that is not the account's is refused before anything is sent (${(await text(n.page, '#done')).replace(/\s+/g, ' ').trim()})`);
       } finally { await n.browser.close(); }
@@ -6071,7 +6058,7 @@ await step('rewardsseason2', async () => {
       try {
         await n.page.waitForSelector('#c-pts2 [data-claim="points2"]', { timeout: 60000 });
         const sent = walletTxs.length, before = await tacOf(A0), d1Before = await callOn(D1, 'claimed(address)', addrWord(A0));
-        choose(n.page); await n.page.click('#c-pts2 [data-claim="points2"]');
+        await n.page.click('#c-pts2 [data-claim="points2"]');
         await until(n.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]') || /refuse|just updated|Nothing left|Could not/i.test(document.querySelector('#done')?.textContent || ''), null, 180000);
         const tx = walletTxs[walletTxs.length - 1], want = '0x' + sel('claim(uint256,bytes32[])') + word(5n * E18) + word(64) + word(1) + mine.proof[0].replace(/^0x/, '');
         ok(walletTxs.length === sent + 1 && String(tx.to).toLowerCase() === D2 && String(tx.from).toLowerCase() === A0, `rewardsseason2: the claim is one transaction to season 2's distributor, from the account (${tx?.to})`);
@@ -6108,10 +6095,10 @@ await step('rewardswallet', async () => {
     await n.page.waitForSelector('#wallet-chip');
     ok((await text(n.page, '#wallet-label')).trim() === 'Sign in' && (await n.page.$$('#wallet-chip')).length === 1, 'rewardswallet: the header carries a Sign in chip');
     await n.page.click('#wallet-chip');
-    await n.page.waitForSelector('.bsheet .way', { timeout: 15000 });
-    const ways = await n.page.$$eval('.bsheet .way', (w) => w.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+    await n.page.waitForSelector('dialog.bsheet [data-in="eth"]', { timeout: 15000 });
+    const ways = await n.page.$$eval('dialog.bsheet [data-in="eth"]', (w) => w.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
     ok(ways.some((x) => /Test wallet A/.test(x)) && ways.some((x) => /Test wallet B/.test(x)), `rewardswallet: with several wallets the chip opens a list to choose from (${ways.join(' | ')})`);
-    await n.page.click('.bsheet .way:has-text("Test wallet A")');
+    await n.page.click('dialog.bsheet [data-in="eth"]:has-text("Test wallet A")');
     await until(n.page, () => document.querySelector('#q').value === '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266' && /Your wallet is on this account/.test(document.querySelector('#wl')?.textContent || ''), null, 60000);
     ok(/2266/.test(await text(n.page, '#wallet-label')), `rewardswallet: connecting with nothing asked looks the wallet's own account up, and the chip shows it (${(await text(n.page, '#wallet-label')).trim()})`);
     await n.page.fill('#q', LISTED);
@@ -6270,8 +6257,7 @@ await step('rewardsearn', async () => {
 // rewards page, which shows the claim itself, keeps it up to date but does not draw it.
 await step('rewardsdot', async () => {
   const proof = ['0x' + '11'.repeat(32)];
-  const choose = (page) => page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
-  const plug = async (page) => { choose(page); await page.click('#wallet-chip'); await until(page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000); };
+  const plug = async (page) => { await page.click('#wallet-chip'); await until(page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000); };
   const dot = (page) => page.evaluate(() => { const a = document.querySelector('header.top .sn a[href="/rewards/"]'); return { on: document.querySelector('header.top .sn')?.hasAttribute('data-owed'), label: a?.getAttribute('aria-label'), drawn: !!a && getComputedStyle(a, '::after').content !== 'none' && getComputedStyle(a, '::after').content !== 'normal' }; });
   for (const owed of [true, false]) {
     const n = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
@@ -6324,19 +6310,18 @@ await step('rewardsfarm', async () => {
     await ctx.route(/api\.tacit\.finance\/leaderboard/, (route) => json(route, []));
     await ctx.route(/api\.tacit\.finance\/farm\/program/, (route) => json(route, JSON.parse(readFileSync(new URL('../tests/fixtures/farm-program-2026-10-14.json', import.meta.url), 'utf8'))));
   };
-  const choose = (page) => page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
   const eth = (v) => rpc('anvil_setBalance', [LISTED, '0x' + BigInt(v).toString(16)]);
   const view = async (account, q) => { const n = await openPage({ account, viewport: { width: 1000, height: 900 } }); await stubs(n.ctx); await n.page.goto(n.url + 'rewards/?q=' + q); return n; };
   const hidden = (page) => page.evaluate(() => document.querySelector('#farm').hidden);
   // A page opened afresh has no wallet connected; the chip connects the browser's.
-  const plug = async (page) => { choose(page); await page.click('#wallet-chip'); await until(page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000); };
+  const plug = async (page) => { await page.click('#wallet-chip'); await until(page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000); };
   await rpc('anvil_impersonateAccount', [LISTED]);
   const snap = await rpc('evm_snapshot');
   // The farm spends the TAC it is approved for; the permit that otherwise stands in for the approval is signed by an account that has a key.
   const approve = () => rpc('eth_sendTransaction', [{ from: LISTED, to: TAC, data: '0x095ea7b3' + addrWord(FARM) + 'f'.repeat(64) }]);
   const claimed = async (n) => {
     await n.page.waitForSelector('[data-claim="airdrop"]', { timeout: 120000 });
-    choose(n.page); await n.page.click('[data-claim="airdrop"]');
+    await n.page.click('[data-claim="airdrop"]');
     await until(n.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
   };
   // 1. With ETH to spare: a claim opens the card with the whole claim and its ETH, and one press farms it.
@@ -6447,7 +6432,6 @@ await step('rewardsfarm', async () => {
 // sheet on another page lead to the rewards page.
 await step('rewardsto', async () => {
   const LISTED = '0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20', DEST = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8', E18 = 10n ** 18n;
-  const choose = (page) => page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
   await rpc('anvil_impersonateAccount', [LISTED]); await rpc('anvil_setBalance', [LISTED, '0x' + (10n ** 18n).toString(16)]);
   const snap = await rpc('evm_snapshot');
   {
@@ -6461,11 +6445,11 @@ await step('rewardsto', async () => {
       ok(!(await n.page.$eval('#to-f', (f) => f.hidden)) && (await n.page.evaluate(() => document.activeElement?.id)) === 'to-q', 'rewardsto: the form opens with its bar focused');
       const before = await tacOf(DEST), sent = walletTxs.length;
       for (const bad of ['', '0x0000000000000000000000000000000000000000', '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', '0x12']) {
-        await n.page.fill('#to-q', bad); choose(n.page); await n.page.click('#to-f [data-claim]');
+        await n.page.fill('#to-q', bad); await n.page.click('#to-f [data-claim]');
         await until(n.page, () => /Enter a 0x address|could not be recovered|bad checksum/.test(document.querySelector('#done')?.textContent || ''), null, 30000);
       }
       ok(walletTxs.length === sent, 'rewardsto: no recipient that is empty, the zero address, TAC itself or not an address sends anything');
-      await n.page.fill('#to-q', DEST); choose(n.page); await n.page.click('#to-f [data-claim]');
+      await n.page.fill('#to-q', DEST); await n.page.click('#to-f [data-claim]');
       await until(n.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
       const tx = walletTxs[walletTxs.length - 1], got = (await tacOf(DEST)) - before, done = (await text(n.page, '#done')).replace(/\s+/g, ' ');
       ok(walletTxs.length === sent + 1 && String(tx.to).toLowerCase() === '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8' && String(tx.data).startsWith('0x4f54d47c') && got > 216000n * E18, `rewardsto: the allocation goes to the recipient by claimTo (${Number(got / 10n ** 16n) / 100} TAC; ${done.slice(0, 70)})`);
@@ -6493,7 +6477,7 @@ await step('rewardsto', async () => {
       ok(true, 'rewardsto: /airdrop is the rewards page');
       await n.page.goto(n.url + 'tasks/');
       await n.page.waitForSelector('#wallet-chip', { timeout: 60000 });
-      choose(n.page); await n.page.click('#wallet-chip');
+      await n.page.click('#wallet-chip');
       await until(n.page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000);
       await n.page.click('#wallet-chip');
       await n.page.waitForSelector('.bsheet a[href^="/rewards/"]', { timeout: 15000 });
@@ -6502,7 +6486,7 @@ await step('rewardsto', async () => {
       await n.page.waitForSelector('#wallet-chip', { timeout: 60000 });
       await sleep(2000);                                                              // the wallet used on the swap page is found again once the page is idle
       if (!/0x[0-9a-f]{4}/i.test(await text(n.page, '#wallet-label'))) {
-        choose(n.page); await n.page.click('#wallet-chip');
+        await n.page.click('#wallet-chip');
         await until(n.page, () => /0x[0-9a-f]{4}/i.test(document.querySelector('#wallet-label')?.textContent || ''), null, 30000);
         await until(n.page, () => !document.querySelector('.bsheet'), null, 30000);
       }
@@ -8996,10 +8980,9 @@ await step('hxsendpp', async () => {
     await until(p, () => /^They get: 0\.01 ETH \| Relay fee/.test(window.__said()), null, 60000);
     await p.click('#hx-go');
     await p.waitForURL(/\/pay\/eth\//, { timeout: 60000 });
-    // tacit pay asks for the key once more (the same wallet), then shows its Send
-    await p.waitForSelector('#g-in [data-in="eth"], #g-in [data-in="paste"]', { timeout: 60000 });
-    if (await p.$('#g-in [data-in="eth"]')) await p.click('#g-in [data-in="eth"]');
-    else { await pasteWay(p, '#g-in'); await p.fill('#g-hex', K0); await p.click('#g-in [data-in="key"]'); }
+    // tacit pay has the key this tab opened, or asks for it once more (the same wallet), then shows its Send
+    await p.waitForSelector('#form [data-gate], #f-to', { timeout: 60000 });
+    if (await p.$('#form [data-gate]')) { await p.click('#form [data-gate]'); await sheetIn(p); }
     await until(p, ([a]) => document.querySelector('#f-to')?.value === a && document.querySelector('#f-amt')?.value === '0.01', [to], 120000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | f-to ${await p.evaluate(() => document.querySelector('#f-to')?.value?.slice(0, 20))} f-amt ${await p.evaluate(() => document.querySelector('#f-amt')?.value)} hash ${new URL(p.url()).hash.slice(0, 40)}`); });
     ok(true, 'hxsendpp: and its Send has the Tacit address and the amount filled in, on Ethereum');
@@ -10359,11 +10342,10 @@ await step('shieldwc', async () => {
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | go ${await text(p, MV.go)} | ${await said(p)}`); });
     ok(true, 'shieldwc: Shield says it connects a wallet');
     await p.click(MV.go);
-    const paired = await until(p, () => !!document.querySelector('#sheet-wc[open] [data-wc-useacct]'), null, 45000).then(() => true, () => false);
-    if (!paired) { console.log(`     shieldwc: the pairing sheet did not open here (WalletConnect's relay unreachable from the test?): ${(await text(p, '#hx-swap')).replace(/\s+/g, ' ').slice(-160)}`); return; }
-    ok(/No wallet app\?/.test(await text(p, '#wc-body')), 'shieldwc: the pairing offers the key\'s own address to those with no wallet app');
-    await p.click('[data-wc-useacct]');
-    await until(p, () => !document.querySelector('#sheet-wc[open]'), null, 20000);
+    await p.waitForSelector('dialog.bsheet [data-in="wc"]', { timeout: 45000 });
+    ok(!!(await p.$('dialog.bsheet [data-in="instead"]')), 'shieldwc: the wallet apps are listed, and the key\'s own address for those with no wallet app');
+    await p.click('dialog.bsheet [data-in="instead"]');
+    await until(p, () => !document.querySelector('dialog.bsheet'), null, 20000);
     await toWallet(p);
     await until(p, () => document.querySelector('[data-pay="tacit"]')?.classList.contains('main'), null, 30000);
     ok(true, 'shieldwc: and pressed, the key\'s address pays');
@@ -12234,8 +12216,7 @@ await step('vaultborrow', async () => {
   try {
     await r.page.goto(r.url + 'vault/#btc');
     await r.page.click('#btc-mine [data-mine="open"]');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await r.page.waitForSelector('#bm-note', { timeout: 300000 });
     ok((await r.page.$$eval('#bm-note option', (o) => o.map((x) => x.textContent))).join() === '0.0002 cBTC' && /Up to [\d.,]+ cUSD at the \d+% floor/.test(await text(r.page, '#btc-tk')),
       `vaultborrow: a key holding a cBTC note is offered a loan against it, with the most the floor allows (${(await text(r.page, '#btc-tk .bm-form')).replace(/\s+/g, ' ').slice(0, 120)})`);
@@ -12309,8 +12290,7 @@ await step('rewardspriv', async () => {
     await sleep(1000);
     ok(await r.page.evaluate(() => !window.__pf), 'rewardspriv: nothing of a key or the pool is loaded until asked');
     await r.page.click('#pf-mine [data-pf="open"]');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await r.page.waitForSelector('#pf-mine [data-pf="harvest"]', { timeout: 300000 });
     const row = (await text(r.page, '#pf-mine')).replace(/\s+/g, ' ');
     ok(/0\.05 TAC earned/.test(row) && !(await r.page.isDisabled('#pf-mine [data-pf="harvest"]')) && await r.page.isDisabled('#pf-mine [data-pf="unbond"]') && !(await r.page.isDisabled('#pf-mine [data-pf="exit"]')),
@@ -12379,8 +12359,7 @@ await step('rewardsout', async () => {
     await r.page.goto(r.url + 'rewards/');
     await r.page.click('#pf-row > summary');
     await r.page.click('#pf-mine [data-pf="open"]');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await r.page.waitForSelector('#pf-mine [data-pf="exit"]', { timeout: 300000 });
     const shown = (await text(r.page, '#pf-mine')).replace(/\s+/g, ' ');
     ok(/Rewards to turn into TAC50 wTAC private/.test(shown) && !!(await r.page.$('#pf-mine [data-pf="totac"]')), `rewardsout: the private reward notes are shown to be turned into TAC (the wallet's own wTAC is read once it is connected) (${shown.slice(0, 200)})`);
@@ -12443,9 +12422,8 @@ await step('rewardsjoin', async () => {
     const rowSel = `#farms a[data-priv][href="/#farm/private-${Number(pool.pid)}"]`;
     await r.page.waitForSelector(rowSel, { timeout: 90000 });
     await r.page.click(rowSel);
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
     ok(new URL(r.page.url()).pathname === '/rewards/' && await r.page.evaluate(() => document.querySelector('#pf-row')?.open), 'rewardsjoin: a private farm\'s row opens the panel on this page');
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await r.page.waitForSelector('#pf-mine .pf-join[open] #pf-a', { timeout: 300000 });
     ok(await r.page.$eval('#pf-pool', (x) => x.value) === String(pool.pid), 'rewardsjoin: with that farm in the join form, which stays open while the pool is read');
     await r.page.fill('#pf-a', '1');
@@ -12554,8 +12532,7 @@ await step('bridgemove', async () => {
     ok((await r.page.$$('#mine-l [data-mv-act]')).length === 0 && (await r.page.$$('#mine-l a.mb-due')).length >= 3, 'bridgemove: before the key is open every press is a link to the front page');
     // the key opened here: the pass reads every bridge of the key again, with the key in tacit.js's wallet for the call
     await r.page.click('#mine-mv');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await until(r.page, () => document.querySelector('#mine-mv')?.getAttribute('aria-pressed') === 'true', null, 60000);
     await until(r.page, () => (window.__bm?.calls || []).filter((c) => c[0] === 'verify').length >= 3 && (window.__bm?.calls || []).some((c) => c[0] === 'out'), null, 120000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | ${JSON.stringify((await bm())?.calls)}`); });
@@ -12648,8 +12625,7 @@ await step('bridgepresses', async () => {
     await r.page.reload();
     await r.page.waitForSelector('#mine-l .mb', { timeout: 60000 });
     await r.page.click('#mine-mv');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await r.page.waitForSelector(`#mine-l [data-mv-act="reclaim"]`, { timeout: 120000 });
     const kinds = await r.page.$$eval('#mine-l [data-mv-act]', (b) => b.map((x) => `${x.dataset.mvAct}`).sort().join());
     ok(kinds === 'cancel,force,poll,poll,recheck,recheck,recover,reclaim,resign,retry'.split(',').sort().join(), `bridgepresses: each row offers the presses the front page's row does (${kinds})`);
@@ -12733,8 +12709,7 @@ await step('bridgefindhere', async () => {
     await r.page.goto(r.url + 'bridge/');
     ok(await r.page.isHidden('#lost-form') && !(await bf()), 'bridgefindhere: nothing of the key or tacit.js is loaded, and no form shown, until asked');
     await r.page.click('#lost-a');
-    await r.page.waitForSelector('.bsheet.top [data-in="eth"], .bsheet.top [data-in="known"]', { timeout: 60000 });
-    await r.page.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+    await sheetIn(r.page);
     await until(r.page, () => !!window.__bf?.discover?.length, null, 120000);
     const d = (await bf()).discover[0];
     ok(d.limit === 80 && d.skip === 0 && d.txs === 200 && d.priv === 32, `bridgefindhere: a key with none listed is searched through a long stretch of its history, with its key (${JSON.stringify(d)})`);

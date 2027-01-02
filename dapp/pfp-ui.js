@@ -2,9 +2,9 @@
 // Zombis and zOrgz the connected account holds (from our holdings index, which the server checks again before it accepts a choice). Loaded only when an account is
 // connected or the sheet is opened, so a page without a wallet pays nothing for it. What it holds, the pictures and the choice name the wallet, so they all go by the private route
 // (own-nfts.js, pfp.js): when that does not answer the sheet says so, and nothing is asked in the open.
-import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=b63a13d2';
-import { ownList, ownArt } from '/own-nfts.js?cb=cd542b67';
+import { overlay, esc } from '/trade/sheet.js?cb=222af970';
+import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=1d7737bb';
+import { ownList, ownArt } from '/own-nfts.js?cb=6051e5b0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 
 const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1', ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6', MILADY = '0x5af0d9827e0c53e4799bb226655a1de152a425a5';
@@ -42,7 +42,7 @@ const artOf = async (c, id) => { if (lc(c) !== ZORGZ) return (art ||= ownArt())(
 export function openPicker({ W, wallet, onDone = () => {} }) {
   const account = W.account;
   if (!account) return;
-  const o = overlay({ title: 'Profile picture', top: true });
+  const o = overlay({ title: 'Profile picture' });
   const say = (t, bad = false) => { const n = o.body.querySelector('.pfp-note'); if (n) { n.textContent = t; n.classList.toggle('bad', bad); } };
   let busy = false;
   const choose = async (pic) => {
@@ -57,21 +57,21 @@ export function openPicker({ W, wallet, onDone = () => {} }) {
     busy = false; o.body.querySelectorAll('button').forEach((b) => { b.disabled = false; });
   };
   (async function open() {
-    o.body.innerHTML = '<p class="hint" role="status">Finding the NFTs in this wallet…</p>';
+    o.body.innerHTML = '<p class="note" role="status">Finding the NFTs in this wallet…</p>';
     const shown = [ZOMBI, ZORGZ, MILADY, AEON, FACE, HABIT, NORMIES];
-    const later = (text) => { o.body.innerHTML = `<p class="hint">${esc(text)} <button class="linkbtn" type="button" data-again>Try again</button></p>`; o.body.querySelector('[data-again]').onclick = open; };
+    const later = (text) => { o.body.innerHTML = `<p class="note">${esc(text)} <button class="linkbtn" type="button" data-again>Try again</button></p>`; o.body.querySelector('[data-again]').onclick = open; };
     let held = null, why = null;
     try { held = await ownList(account); } catch (e) { why = e?.routeDown ? 'The private route is not answering, so the NFTs in this wallet could not be read.' : 'The NFTs in this wallet could not be read just now.'; }
     if (o.closed) return;
     if (!held) { later(why); return; }
     const all = held.cards.filter((c) => shown.includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))), cards = all.slice(0, 400);
     if (!cards.length && held.stale) { later('Still catching up on this wallet\'s NFTs, so it is too soon to say what it holds.'); return; }
-    if (!cards.length) { o.body.innerHTML = '<p class="hint">This wallet holds no NFT from the shop\'s collections. Hold one, and it can be your picture here and across tacit.finance.</p><p class="hint"><a href="/shop/">Browse the shop</a></p>'; return; }
+    if (!cards.length) { o.body.innerHTML = '<p class="note">This wallet holds no NFT from the shop\'s collections. Hold one, and it can be your picture here and across tacit.finance.</p><p class="note"><a href="/shop/">Browse the shop</a></p>'; return; }
     const chosen = pfpChoice(account);
-    o.body.innerHTML = `<p class="hint">Your picture shows by your address across tacit.finance: next to your wallet, on proposals and votes, on the prover board. It is only ever an NFT this wallet holds. The first time, your wallet signs a free message to prove it is yours.</p>
+    o.body.innerHTML = `<p class="note">Your picture shows by your address across tacit.finance: next to your wallet, on proposals and votes, on the prover board. It is only ever an NFT this wallet holds. The first time, your wallet signs a free message to prove it is yours.</p>
       <div class="pfp-grid">${cards.map((c) => `<button type="button" class="pfp-opt${chosen && lc(chosen.c) === lc(c.collection) && String(chosen.id) === String(c.tokenId) ? ' on' : ''}" data-c="${esc(c.collection)}" data-id="${esc(c.tokenId)}" aria-label="${esc(cardLabel(c.collection, c.tokenId))}"><span class="pfp-art wait"></span><small>${esc(cardLabel(c.collection, c.tokenId)).replace(' #', ' <br>#')}</small></button>`).join('')}</div>${all.length > cards.length ? `
-      <p class="hint">The first ${cards.length} of ${all.length.toLocaleString('en-US')} are shown.</p>` : ''}
-      <p class="hint pfp-note" role="status"></p>
+      <p class="note">The first ${cards.length} of ${all.length.toLocaleString('en-US')} are shown.</p>` : ''}
+      <p class="note pfp-note" role="status"></p>
       ${chosen ? '<button class="linkbtn" type="button" data-none>Remove my picture</button>' : ''}`;
     o.body.querySelectorAll('.pfp-opt').forEach((b) => { b.onclick = () => choose({ c: b.dataset.c, id: b.dataset.id }); });
     o.body.querySelector('[data-none]')?.addEventListener('click', () => choose(null));

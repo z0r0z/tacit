@@ -66,7 +66,7 @@ try {
   await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
   await page.waitForSelector('#w-keys summary', { timeout: 20000 });
-  ok(await page.$eval('#w-keys details', (d) => !d.open) && !(await page.isVisible('#w-keys .keyrow')), 'the public addresses and key are shut until asked for');
+  ok(await page.$eval('#w-keys', (d) => !d.open) && !(await page.isVisible('#w-keys .keyrow')), 'the public addresses and key are shut until asked for');
   await page.click('#w-keys summary');
   await page.waitForSelector('#w-keys .keyrow', { timeout: 20000 });
   const keys = '#w-keys';
@@ -86,7 +86,7 @@ try {
   ok((await page.evaluate(() => navigator.clipboard.readText())) === TACIT, 'Copy address puts the whole Tacit address on the clipboard, folded or not');
   ok((await page.$$eval('#toast-container .toast', (es) => es.map((e) => e.textContent))).some((t) => t.includes('Tacit address copied')), 'and says which thing was copied');
   ok(!(await page.$(row('Tacit address'))) && (await page.$$eval('#wallet-body code', (es, t) => es.filter((e) => e.textContent.trim() === t).length, TACIT)) === 1, 'the address is not listed again below the card');
-  ok(/^Opened with a pasted key/.test(await text(`${hero} .by`)) && !!(await page.$(`${hero} .by #w-lock`)), 'the card says how the key was opened, with Lock beside it');
+  ok(/^Opened with a private key/.test(await text(`${hero} .by`)) && !!(await page.$(`${hero} .by #w-lock`)), 'the card says how the key was opened, with Lock beside it');
 
   // the key's Ethereum address: its own 0x, the address Add ETH asks to be sent to
   const acct = await text(`${row('Ethereum address')} code`);
@@ -111,8 +111,8 @@ try {
   ok((await page.$$eval('#wbal-box .wbal li', (es) => es.every((e) => e.querySelectorAll('button, a').length <= 1))), 'a row is one press: no button of its own beside it');
   ok(await page.evaluate(() => { const b = document.querySelector('#wbal-box'), a = document.querySelector('#w-tacit'); return !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the Tacit address card comes before the balances');
 
-  // the key's backup sits right under the address card, ahead of the rest, and says what to do for a pasted key
-  ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#pay-h'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) && /Back up your key/.test(k.textContent) && /pasted this key in/.test(k.nextElementSibling?.textContent || ''); }), 'Back up your key comes right under the address card and says a pasted key is its own backup');
+  // the key's backup is the first row that opens in place, and says what to do for a typed key
+  ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#w-eth'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) && !k.open && /Back up your key/.test(k.textContent) && /typed this key in, so your own copy is the backup/.test(k.textContent); }), 'Back up your key comes ahead of the other rows and says a typed key is its own backup');
 
   // the old placeholder row is gone
   ok(!/connects when you lock BTC/.test(await text('#wallet-body')), 'the sheet no longer says the Bitcoin wallet "connects when you lock BTC to borrow"');

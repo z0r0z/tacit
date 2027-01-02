@@ -110,12 +110,12 @@ try {
 
   // a second press while the wallet's prompt is open asks it nothing more, and the chip says it is waiting
   await page.evaluate(() => { window.__cfg.hold = new Promise((r) => { window.__release = r; }); });
-  await page.evaluate(() => document.querySelector('#wallet-chip').click());
-  await page.waitForSelector('.bsheet.top .picker');
+  await page.click('#wallet-chip');
+  await page.waitForSelector('dialog.bsheet[open] [data-cancel]');
+  ok(/Connect Test Wallet/.test(await page.textContent('dialog.bsheet')), 'a press on Connect asks the one wallet here at once');
   await page.evaluate(() => document.querySelector('#wallet-chip').click());
   await page.waitForTimeout(200);
-  ok((await page.$$('.bsheet.top .picker')).length === 1, 'a second press on Connect while the wallet choice is open opens nothing more');
-  await page.click('.bsheet.top .picker .way:has-text("Test Wallet")');
+  ok((await page.$$('dialog.bsheet')).length === 1, 'a second press on Connect while the wallet sheet is open opens nothing more');
   await until(page, () => document.querySelector('#wallet-chip').hasAttribute('aria-busy'), null, 5000).catch(() => {});
   ok(await page.$eval('#wallet-chip', (e) => e.hasAttribute('aria-busy') && /Waiting/.test(e.getAttribute('aria-label')) && e.querySelector('#wallet-dot').classList.contains('warn')), 'while the wallet\'s prompt is open the chip says it is waiting (busy, orange dot) and keeps its label');
   ok((await label(page)) === 'Sign in', 'and its text does not move the header');
@@ -128,17 +128,17 @@ try {
 
   // Change account: the wallet's own chooser, and the page follows
   await page.click('#wallet-chip');
-  await page.waitForSelector('.bsheet.top [data-change]');
-  ok(/Change account/.test(await page.textContent('.bsheet.top')), 'the account sheet offers Change account');
+  await page.waitForSelector('dialog.bsheet [data-change]');
+  ok(/Change account/.test(await page.textContent('dialog.bsheet')), 'the account sheet offers Change account');
   c.clear();
-  await page.click('.bsheet.top [data-change]');
+  await page.click('dialog.bsheet [data-change]');
   ok(await showing(page, SHORT_B), 'Change account opens the wallet\'s chooser and the chip follows the account it answers');
   ok(c.asked('wallet_requestPermissions') === 1 && c.asked('eth_requestAccounts') === 0, `it asked the chooser, not a new connection (${c.calls.join(' ')})`);
 
   // a wallet without a chooser is told to choose in itself, and the page follows when it does
   await cfg(page, { chooser: false });
   await page.click('#wallet-chip');
-  await page.click('.bsheet.top [data-change]');
+  await page.click('dialog.bsheet [data-change]');
   await until(page, () => /Choose another account in your wallet/.test(document.body.innerText), null, 5000).catch(() => {});
   ok(/Choose another account in your wallet/.test(await page.evaluate(() => document.body.innerText)) && (await label(page)) === SHORT_B, 'a wallet without a chooser is told to choose in itself, and nothing changes');
   await page.evaluate((a) => { localStorage.setItem('stub-at', '0'); window.__walletEmit('accountsChanged', [a]); }, A);
@@ -147,7 +147,7 @@ try {
 
   // Disconnect hands the permission back; the next Connect asks
   await page.click('#wallet-chip');
-  await page.click('.bsheet.top [data-leave]');
+  await page.click('dialog.bsheet [data-leave]');
   ok(await idle(page, /^Sign in$/), 'Disconnect puts the page back to asking for a wallet');
   ok(c.asked('wallet_revokePermissions') === 1, 'and handed the site\'s permission back to the wallet');
   ok((await remembered(page)) === null, 'no page is left to connect it again on load');
@@ -155,13 +155,12 @@ try {
   ok((await label(page)) === 'Sign in', 'a reload stays disconnected');
   c.clear();
   await page.click('#wallet-chip');
-  await page.click('.bsheet.top .picker .way:has-text("Test Wallet")');
   ok((await showing(page, SHORT_A)) && c.asked('eth_requestAccounts') === 1, 'and the next Connect asks the wallet again (it shows its prompt)');
 
   // a wallet that cannot take the permission back is let go of all the same
   await cfg(page, { revoke: false });
   await page.click('#wallet-chip');
-  await page.click('.bsheet.top [data-leave]');
+  await page.click('dialog.bsheet [data-leave]');
   ok(await idle(page, /^Sign in$/) && (await remembered(page)) === null, 'a wallet without wallet_revokePermissions is let go of all the same');
   ok(!errors.length && !blocked.length, `no page errors or blocked requests (${[...errors, ...blocked].slice(0, 2).join(' | ')})`);
   await page.close();
@@ -171,9 +170,9 @@ try {
   ({ page, errors, blocked } = await open(c.ctx, '/vault/'));
   ok(await showing(page, SHORT_A), 'the vault page arrives connected to the wallet connected last');
   await page.click('#wallet-chip');
-  await page.waitForSelector('.bsheet.top [data-change]');
+  await page.waitForSelector('dialog.bsheet [data-change]');
   c.clear();
-  await page.click('.bsheet.top [data-change]');
+  await page.click('dialog.bsheet [data-change]');
   ok(await showing(page, SHORT_B) && c.asked('wallet_requestPermissions') === 1, 'and Change account works there too');
   ok(!errors.length && !blocked.length, `no page errors or blocked requests on the vault page (${[...errors, ...blocked].slice(0, 2).join(' | ')})`);
   await page.close();
@@ -185,22 +184,21 @@ try {
   await t1.page.waitForSelector('#wallet-chip'); await t2.page.waitForSelector('#wallet-chip');
   await t1.page.waitForTimeout(800);
   await t1.page.click('#wallet-chip');
-  await t1.page.click('.bsheet.top .picker .way:has-text("Test Wallet")');
   ok(await showing(t1.page, SHORT_A), 'connected in one tab');
   ok(await showing(t2.page, SHORT_A), 'the other tab shows it connected, with no prompt');
   ok(c.asked('eth_requestAccounts') === 1, 'it asked the wallet for the accounts already allowed, not to connect');
   await t1.page.click('#wallet-chip');
-  await t1.page.click('.bsheet.top [data-leave]');
+  await t1.page.click('dialog.bsheet [data-leave]');
   ok(await idle(t2.page, /^Connect$/), 'disconnected in one tab, the other tab is disconnected too');
   await t1.page.close(); await t2.page.close();
   await c.ctx.close();
 
   // ── the front page's wallet: front page, tacit pay's Ethereum page, the keeper page ───────────────────────────────
   const EVM = {
-    front: { path: '/', chip: '#wallet', sheet: '#sheet-wallet', change: '[data-wc-change]', off: '[data-wc-off]', menu: '.wl-connection-menu summary' },
-    eth: { path: '/pay/eth/', chip: '#wallet', sheet: '#sheet-wallet', change: '#w-wc-change', off: '#w-wc-off' },
+    front: { path: '/', chip: '#wallet', sheet: '#sheet-wallet', change: '[data-wc-change]', off: '[data-wc-off]' },
+    eth: { path: '/pay/eth/', chip: '#wallet', sheet: 'dialog.bsheet', change: '[data-wc-change]', off: '[data-wc-off]' },
     keeper: { path: '/prove/#tab=bitcoin', chip: '#wallet', sheet: '#sheet-wc', change: '[data-change]', off: '[data-off]' },
-    hub: { path: '/pay/', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off' },
+    hub: { path: '/pay/', chip: '#wallet', sheet: 'dialog.bsheet', change: '[data-wc-change]', off: '[data-wc-off]' },
   };
   for (const [k, P] of Object.entries(EVM)) {
     c = await newContext();
@@ -208,7 +206,6 @@ try {
     ({ page, errors, blocked } = await open(c.ctx, P.path));
     ok(await showing(page, SHORT_A), `${k}: arrives connected to the wallet connected last`);
     await page.click(P.chip);
-    if (P.menu) await page.click(`${P.sheet} ${P.menu}`);      // (both sit in the sheet's connection menu)
     await page.waitForSelector(`${P.sheet} ${P.off}`, { state: 'visible' });
     if (P.change) {
       ok(/Change account/.test(await page.textContent(P.sheet)), `${k}: the wallet sheet offers Change account`);
@@ -216,8 +213,7 @@ try {
       await page.click(`${P.sheet} ${P.change}`);
       ok(await showing(page, SHORT_B), `${k}: Change account opens the wallet's chooser and the page follows the account it answers`);
       ok(c.asked('wallet_requestPermissions') === 1 && c.asked('eth_requestAccounts') === 0, `${k}: it asked the chooser, not a new connection (${c.calls.join(' ')})`);
-      await page.click(P.chip).catch(() => {});
-      if (P.menu && !(await page.isVisible(`${P.sheet} ${P.off}`))) await page.click(`${P.sheet} ${P.menu}`).catch(() => {});
+      if (!(await page.isVisible(`${P.sheet} ${P.off}`))) await page.click(P.chip);
       await page.waitForSelector(`${P.sheet} ${P.off}`, { state: 'visible' }).catch(() => {});
     }
     c.clear();
@@ -237,7 +233,6 @@ try {
   const f = await open(c.ctx, '/'), kp = await open(c.ctx, '/prove/#tab=bitcoin');
   ok((await showing(f.page, SHORT_A)) && (await showing(kp.page, SHORT_A)), 'two tabs of the front page\'s wallet are connected');
   await f.page.click('#wallet');
-  await f.page.click('#sheet-wallet .wl-connection-menu summary');
   await f.page.waitForSelector('#sheet-wallet [data-wc-off]', { state: 'visible' });
   await f.page.click('#sheet-wallet [data-wc-off]');
   ok(await idle(kp.page, /Connect/), 'a Disconnect in one tab disconnects the other');

@@ -77,10 +77,14 @@ const WALLET_SCRIPT = (addr) => {
 };
 // the gate: the Tacit wallet is opened with the Ethereum wallet, which signs once (twice, to be sure it signs the same)
 async function unlock(page) {
-  const gate = page.locator('button', { hasText: /Connect wallet|Ethereum wallet|Tacit wallet/ }).first(), form = page.locator('#f-damt');
+  const gate = page.locator('#form [data-gate]'), form = page.locator('#f-damt');
   // a page that was opened before keeps the Tacit wallet open, and shows the form at once
   await Promise.race([gate.waitFor({ state: 'visible', timeout: 60000 }), form.waitFor({ state: 'attached', timeout: 60000 })]);
-  if (!(await form.count())) await gate.click();
+  if (!(await form.count())) {
+    const known = /^Open/.test(await gate.innerText());
+    await gate.click();
+    if (!known) await page.click('dialog.bsheet [data-in="eth"]');      // (one this browser opened before is asked at once)
+  }
   await form.waitFor({ state: 'attached', timeout: 60000 });
 }
 

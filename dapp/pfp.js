@@ -11,7 +11,7 @@ const API = 'https://api.tacit.finance';
 const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 const LS = 'tacit-pfp-v1', LS_ART = 'tacit-pfp-art-v1', LS_TOKEN = 'tacit-pfp-token:', TTL = 10 * 60e3, ART_CAP = 400000;
 const lc = (s) => String(s || '').toLowerCase();
-const own = () => import('/own-nfts.js?cb=cd542b67');
+const own = () => import('/own-nfts.js?cb=6051e5b0');
 // (the connected account's own face waits for the page's first work to be over: the one it had is drawn at once)
 const idle = () => new Promise((r) => { if (globalThis.requestIdleCallback) requestIdleCallback(r, { timeout: 2500 }); else setTimeout(r, 300); });
 const isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a));

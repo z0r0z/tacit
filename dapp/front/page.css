@@ -2153,13 +2153,6 @@ a.opt { color: inherit; text-decoration: none; }
 .eth-line b { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 12px; margin-left: auto; }
 .kv.pf { margin-top: 10px; }
 dialog.layer { width: min(460px, calc(100vw - 32px)); }
-#pass-modal .pass-hint { font-size: 12px; min-height: 18px; margin-top: 4px; color: var(--mute); }
-#pass-modal .pass-hint.error { color: var(--err); }
-#pass-modal .pass-hint.ok { color: var(--ok); }
-.picker { display: grid; gap: 8px; }
-.picker button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; cursor: pointer; text-align: left; transition: border-color .15s; }
-@media (hover: hover) { .picker button:hover { border-color: var(--ink); } }
-.picker img { width: 28px; height: 28px; }
 .wc-qr { width: min(264px, 100%); margin: 6px auto 18px; padding: 14px; background: #fff; border: 1px solid var(--hair); }
 .wc-qr svg { display: block; width: 100%; height: auto; }
 
@@ -2292,9 +2285,6 @@ html:root {
   & body { background: transparent; }
   & .hx canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .15; pointer-events: none; }
   @media (max-width: 520px) { & .hx canvas.gx-stamp { opacity: .12; } }      /* (a narrow card puts it behind the label and the coin) */
-  & #ws-in .opt { --tone: transparent; background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), color-mix(in srgb, var(--field) 58%, transparent); }
-  & #ws-in .opt:has(use[href="#tk-eth"]) { --tone: #627EEA; }
-  & #ws-in .opt:has(use[href="#tk-btc"]), & #ws-in .opt:has(use[href="#i-key"]) { --tone: #F7931A; }
 }
 /* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
    and what a section holds set on cards of one make. */

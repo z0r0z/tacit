@@ -131,6 +131,11 @@ const run = async (w, h, phone) => {
   await page.evaluate(() => { location.hash = '#card=send:eth'; });
   await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'eth');
   ok(await where(page) === 'Private · V1 pool', `${tag}: a link that names tETH opens on it (${await where(page)})`);
+  // the card writes its own link into the address as it is painted: one opened a moment before, and not read yet, stands
+  await take(page, 'pp');
+  await page.fill('#hx-amt', '0.3');
+  const kept = await page.evaluate(() => { location.hash = '#card=send:eth'; document.querySelector('#hx-amt').dispatchEvent(new Event('input', { bubbles: true })); return location.hash; });
+  ok(kept === '#card=send:eth' && await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'eth', null, { timeout: 10000 }).then(() => true, () => false), `${tag}: a link opened while the card is painted again is read all the same (${kept})`);
   await open(page);
   ok(await visible(page) === `${PRIVATE},eth` && await homes(page) === 'Starfish,Pay pool,V1 pool', `${tag}: and it is listed, under the V1 pool's name (${await homes(page)})`);
   await page.keyboard.press('Escape');

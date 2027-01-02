@@ -64,16 +64,16 @@ const named = () => {
 // A payment link opened while signed out waits for the sign-in. The one that comes may be the sign-in of a payment the user filled in themselves.
 const LINK = 'tacit1' + 'q'.repeat(90) + 'mallory';
 const linked = async (fill) => {
-  const t = page(['hxSendPin', 'hxSendGo', 'chainWantAt', 'chainWantLater', 'chainWantGo', 'hxPreset', 'hxSignIn', 'connect'], {
+  const t = page(['hxSendPin', 'hxSendGo', 'chainWantAt', 'chainWantLater', 'chainWantGo', 'hxPreset', 'hxSignIn'], { askKey: () => t.ctx.signs(),
     S: { key: null, address: '0xabc', wallet: '0xabc', provider: {} }, devResolve: async () => { await wait(60); return { bp: 'bp1bob' }; } });
   t.ctx.hxChainPayGo = (u, to) => t.did.push(`pays ${Number(u) / 1e8} to ${to}`); t.ctx.hxSendDepositGo = (k, a, to) => t.did.push(`deposits ${a} ${k} for ${to}`);
-  t.ctx.open = { eth: async () => { await wait(5); t.ctx.S.key = { pubHex: 'aa', tacit: 'tacit1me' }; setTimeout(() => { if (t.ctx.HX.chainWant) t.go('chainWantGo()'); }, 0); } };      // as setKey does
+  t.ctx.signs = async () => { await wait(5); t.ctx.S.key = { pubHex: 'aa', tacit: 'tacit1me' }; setTimeout(() => { if (t.ctx.HX.chainWant) t.go('chainWantGo()'); }, 0); };      // as setKey does
   t.go(`chainWantLater('send:ctac', '5', ${JSON.stringify(LINK)}); HX.rcpt = HX.chainWant.to; hxPreset('send'); HX.chainWant.at = chainWantAt();`);
   await fill(t); return t;
 };
 { const t = await linked(async (t) => { Object.assign(t.ctx.HX, { send: 'ether', rcpt: 'bob.eth', amt: '0.01', rcRes: { raw: 'bob.eth', k: 'ether', r: { bp: 'bp1bob', name: 'bob.eth' } } }); t.go('hxSendGo()'); await wait(250); });
   ok(t.did.join() === 'deposits 0.01 ether for bob.eth', 'the payment that was filled in goes, not the one of a link opened earlier', t.did); }
-{ const t = await linked(async (t) => { await t.ctx.open.eth(); await wait(30); });
+{ const t = await linked(async (t) => { await t.ctx.signs(); await wait(30); });
   ok(!t.did.length && t.ctx.HX.send === 'ctac' && t.ctx.HX.rcpt === LINK && t.ctx.HX.amt === '5', 'on a card nobody touched, the link’s request is filled in, and waits for a press', [t.did, t.ctx.HX.rcpt, t.ctx.HX.amt]); }
 
 { // Bitcoin: the amount and the fee of the press

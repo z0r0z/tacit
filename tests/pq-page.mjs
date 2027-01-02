@@ -94,6 +94,7 @@ async function run(browser, { label, delegate, viewport, pqid = null, used = fal
   await page.route((u) => !String(u).startsWith(BASE) && !NODE_HOSTS.includes(new URL(String(u)).host), (route) => route.fulfill({ status: 204, body: '' }));
 
   await page.goto(`${BASE}/pq/`);
+  await page.getByRole('button', { name: 'Connect wallet' }).click({ timeout: 20000 });
   await page.getByText('Not backed', { exact: false }).waitFor({ timeout: 20000 });
   // A plain key that has never sent a transaction is told registering publishes its public key; others are not.
   const neverSent = page.locator('#p-make .note', { hasText: 'never sent a transaction' });

@@ -351,7 +351,7 @@ test('a private deposit clears the address box, a name typed stays on the privat
 function pricing(answers) {
   const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
   const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
-  const names = { wordsOf: (e) => e.message, S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+  const names = { wordsOf: (e) => e.message, offline: () => false, OFFLINE: 'offline', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
     hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
     setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
   const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
@@ -552,8 +552,9 @@ test('the press reads the plan afresh, sends from the connected wallet, tells th
 });
 
 test('removing a stopped swap whose deposit box may still hold ETH asks first, and says what is lost', () => {
-  assert.match(card, /stopped && p\.boxed && p\.boxIntent && !p\.reclaimedAt \? ' data-ask="1"' : ''\} aria-label="Remove"/, 'the x asks');
+  assert.match(card, /held \|\| \(stopped && p\.boxed && p\.boxIntent && !p\.reclaimedAt\) \? ' data-ask="1"' : ''\} aria-label="Remove"/, 'the x asks, as it does of a swap whose last step is still to be made');
   assert.match(card, /pl\?\.boxed && pl\.boxIntent && !pl\.reclaimedAt && pl\.state === 'stopped' \? 'Remove this swap\? Its deposit box may still hold ETH/, 'and the question names the box');
+  assert.match(card, /pl\?\.state === 'held' \? \(pl\.shieldTx \? 'Remove this swap\? What it bought is in your private balance and has not been sent on yet[^']*' : 'Remove this swap\? What it bought is at your key’s own address and is not private yet/, 'or the step');
 });
 
 test('a deposit declined after USDT\'s allowance was reset to zero says so, not "nothing was sent"', () => {

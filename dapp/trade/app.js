@@ -14,8 +14,8 @@ import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { tabKeyRead } from '/tab-key.js?cb=46b13a90';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=3735ecba';
+import { tabKeyRead } from '/tab-key.js?cb=72e0208a';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=794af555';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=f72eadf4';
 import { mountLimit } from '/trade/limit.js?cb=465da159';
@@ -871,14 +871,15 @@ const btcOn = () => { try { return localStorage.getItem('tacit-trade-btc') !== '
 let bitcoin = null;
 function notify(msg, kind = '', ms = 5000) {
   const t = document.createElement('div');
-  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; document.body.append(t);
+  t.className = `btoast ${kind}`; t.setAttribute('role', 'status'); t.textContent = msg; t.popover = 'manual'; document.body.append(t);
+  t.showPopover?.();                                                        // over an open sheet too
   $('#live').textContent = msg;
   setTimeout(() => t.remove(), ms);
 }
-const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
+const pageWallet = () => connect.here();
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=fcb0668f').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=8fb8ddbb').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));

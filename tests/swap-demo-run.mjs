@@ -231,7 +231,6 @@ async function connect(r) {
   await r.page.waitForSelector(sel('#amt'), { timeout: 120000 });
   await until(r.page, () => /Connect wallet/.test(document.querySelector('#hx-swap #go')?.textContent || ''), null, 120000);
   await r.page.click(sel('#go'));
-  await r.page.click('#sheet-pick button:has-text("Test Wallet")');
   await until(r.page, () => !/Connect wallet/.test(document.querySelector('#hx-swap #go')?.textContent || ''), null, 60000);
 }
 async function signKeyIn(r, ms = 6000) {

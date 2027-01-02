@@ -11,6 +11,14 @@ const idOf = (info) => info?.rdns || info?.name || BARE;
 
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
+// An error worded for the reader: every page shows it as it is.
+const plain = (words, more) => Object.assign(new Error(words), { said: true, ...more });
+const stopped = () => Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true });
+const noWallet = () => plain('There is no Ethereum wallet connected. Connect one, then try again.');
+const noAccount = () => plain('Your wallet shared no account. Unlock it, then try again.');
+const badSignature = () => plain('Your wallet did not return a signature this page can use. Try again, or use another wallet.');
+const highS = () => plain('Your wallet’s signature came back in a form Tacit does not use (high-s), so nothing was opened. Reconnect the wallet, then try again.');
+
 // What a refused opening of the v2 wallet says (deriveV2Root), and what it offers in its place by default: a PQ ID, whose v2 root needs no Ethereum signature.
 export const V2_PQ_OFFER = 'Use a PQ ID instead: a passkey, or its 24-word backup phrase.';
 export const V2_REFUSED = Object.freeze({
@@ -75,28 +83,26 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     warmCurve();
     const sig = await asking;
     live();
-    if (typeof sig !== 'string' || !sig.startsWith('0x')) throw new Error('wallet returned invalid signature for the v2 wallet');
+    if (typeof sig !== 'string' || !sig.startsWith('0x')) throw badSignature();
     const b = hexToBytes(sig.slice(2));
-    if (b.length !== 65) throw new Error('the v2 signature must be 65 bytes');
+    if (b.length !== 65) throw badSignature();
     const recovered = recoverAddr(msg, sig);
-    if (recovered !== address) throw new Error(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
+    if (recovered !== address) throw plain(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
     if (b[64] === 0 || b[64] === 1) b[64] += 27;
     let s = 0n;
     for (let i = 32; i < 64; i++) s = (s << 8n) | BigInt(b[i]);
-    if (s > SECP_N / 2n) { b.fill(0); throw new Error('wallet returned a non-canonical (high-s) signature for the v2 wallet — nothing was derived'); }
+    if (s > SECP_N / 2n) { b.fill(0); throw highS(); }
     const root = hmac(sha256, b, enc('tacit-v2-identity-root'));
     b.fill(0);
     return root;
   }
   function eip191Hash(msg) { const m = enc(msg); return keccak256(concat(enc(`${ETH_SIGNED_PREFIX}${m.length}`), m)); }
   function recoverAddr(msg, sigHex) {
-    const clean = String(sigHex).toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{130}$/.test(clean)) throw new Error('eth signature must be 65 bytes');
-    const r = clean.slice(0, 64), s = clean.slice(64, 128), vByte = parseInt(clean.slice(128, 130), 16);
-    let rec; if (vByte === 27 || vByte === 28) rec = vByte - 27; else if (vByte === 0 || vByte === 1) rec = vByte; else throw new Error(`unsupported v: ${vByte}`);
-    const sig = secp.Signature.fromCompact(r + s).addRecoveryBit(rec);
-    const pub = sig.recoverPublicKey(eip191Hash(msg)).toRawBytes(false);
-    if (pub.length !== 65 || pub[0] !== 0x04) throw new Error('recovered pubkey malformed');
+    const clean = String(sigHex).toLowerCase().replace(/^0x/, ''), v = parseInt(clean.slice(128), 16), bit = v >= 27 ? v - 27 : v;
+    if (!/^[0-9a-f]{130}$/.test(clean) || (bit !== 0 && bit !== 1)) throw badSignature();
+    let pub = null;
+    try { pub = secp.Signature.fromCompact(clean.slice(0, 128)).addRecoveryBit(bit).recoverPublicKey(eip191Hash(msg)).toRawBytes(false); } catch { }
+    if (pub?.length !== 65 || pub[0] !== 0x04) throw badSignature();
     return bytesToHex(keccak256(pub.slice(1)).slice(12));
   }
   function isContractCode(code) {
@@ -136,17 +142,17 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     return id ? ordered().find((p) => idOf(p.info) === id)?.provider || null : null;
   };
 
-  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
+  async function reach({ pick, silent = false, quiet = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
     hear();
     if (!selected && !providers.length) await new Promise((r) => setTimeout(r, 120));
     let provider = wc || ask || uuid ? null : selected, chosen = null, guessed = false;
     if (!provider) {
       if (uuid) {
         chosen = uuid === 'injected' ? injected() : providers.find((p) => p.info.uuid === uuid && !p.provider.isWalletConnect)?.provider;
-        if (!chosen) throw new Error('Wallet not detected. Reopen the wallet picker and try again.');
+        if (!chosen) throw plain('Wallet not detected. Go back and choose a wallet again.');
       } else if (wc) {
         chosen = pairing()?.provider || null;
-        if (!chosen) throw new Error('WalletConnect is not available on this page. Reload and try again.');
+        if (!chosen) throw plain('WalletConnect is not available on this page. Reload and try again.');
       } else if (silent && !ask) {
         chosen = expect ? await holderOf(expect) : null;
         if (!chosen) { chosen = (expect && lastUsed()) || sole()?.provider || null; guessed = !!chosen; }
@@ -155,18 +161,19 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
         const uuid = await pick(listProviders());
         if (!uuid) throw Object.assign(new Error('Wallet choice cancelled'), { code: 4001 });
         chosen = providers.find((x) => x.info.uuid === uuid)?.provider;
-        if (!chosen) throw new Error('selected wallet vanished — reload the page and reconnect');
+        if (!chosen) throw plain('That wallet is no longer there. Reload the page, then connect it again.');
       }
       else if (!chosen && providers.length >= 1) chosen = ordered()[0].provider;
       provider = chosen || injected();
     }
-    if (!provider || typeof provider.request !== 'function') throw new Error('no Ethereum wallet detected — install MetaMask, Rabby, Rainbow, or Coinbase Wallet');
+    if (!provider || typeof provider.request !== 'function') throw plain('No Ethereum wallet was found in this browser. Open this page in your wallet’s own browser, or install MetaMask, Rabby or Rainbow.');
     guardProvider(provider);
     let accounts = silent ? await capped(provider.request({ method: 'eth_accounts' }), 1500, []) : [];
+    if (quiet && !accounts?.length) return null;
     if (!Array.isArray(accounts) || !accounts.length) { try { onConnect?.(); } catch { } accounts = await provider.request({ method: 'eth_requestAccounts' }); }
-    if (!Array.isArray(accounts) || !accounts.length) throw new Error('no accounts returned');
+    if (!Array.isArray(accounts) || !accounts.length) throw noAccount();
     const front = String(accounts[0]).toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{40}$/.test(front)) throw new Error('wallet returned malformed address');
+    if (!/^[0-9a-f]{40}$/.test(front)) throw plain('Your wallet gave an account this page can’t read. Reload the page, then try again.');
     // A sign-in for one account takes it when the wallet shows the site that account, whichever one the wallet has in front: it is asked to sign as that
     // account, and a signature that is another account's is refused where it is checked.
     const addr = expect && sameAccount(accounts, expect) ? expect : front;
@@ -278,34 +285,37 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   // `direct`: the one wallet this browser has is asked at once, with no choice between it and WalletConnect: for a page that offers WalletConnect
-  // beside its button, or after a refusal. `wc`: WalletConnect by name.
-  async function connect({ pick, direct = false, wc = false } = {}) {
+  // beside its button, or after a refusal. `wc`: WalletConnect by name. `uuid`: that wallet. `quiet`: only the account it shows without a prompt, else null.
+  // `signal`: the person's Cancel, after which an answer connects nothing.
+  async function connect({ pick, direct = false, wc = false, uuid = null, quiet = false, signal = null } = {}) {
     hear();
-    const one = direct && !wc ? sole() : null;
-    const c = await reach(one?.info?.uuid && !one.provider.isWalletConnect ? { pick, uuid: one.info.uuid } : { pick, wc });
+    const one = direct && !wc && !uuid ? sole() : null;
+    const c = await reach(uuid ? { uuid, silent: quiet, quiet } : one?.info?.uuid && !one.provider.isWalletConnect ? { pick, uuid: one.info.uuid } : { pick, wc });
+    if (signal?.aborted) throw stopped();
+    if (!c) return null;
     use(c);
     return { provider: c.provider, address: c.address };
   }
 
   async function changeAccount({ pick } = {}) {
     const provider = active || selected || injected();
-    if (!provider || typeof provider.request !== 'function') throw new Error('no Ethereum wallet connected');
+    if (!provider || typeof provider.request !== 'function') throw noWallet();
     guardProvider(provider);
     if (provider.isWalletConnect) { await disconnect(); return connect({ pick }); }
     try { await provider.request({ method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] }); }
     catch (e) {
-      if (e?.code === -32601 || e?.code === 4200 || /not (supported|implemented|found)|unsupported|does not (exist|support)|unknown method|invalid method/i.test(e?.message || '')) throw new Error('Choose another account in your wallet. This page follows it.');
+      if (e?.code === -32601 || e?.code === 4200 || /not (supported|implemented|found)|unsupported|does not (exist|support)|unknown method|invalid method/i.test(e?.message || '')) throw plain('Choose another account in your wallet. This page follows it.');
       throw e;
     }
     const address = String((await provider.request({ method: 'eth_accounts' }))?.[0] || '').toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{40}$/.test(address)) throw new Error('no accounts returned');
+    if (!/^[0-9a-f]{40}$/.test(address)) throw noAccount();
     use({ provider, chosen: provider });
     return { provider, address };
   }
 
   const NO_ANSWER = Symbol('no answer'), STILL_READING = Symbol('still reading');
   const CODE_WAIT_MS = 250;
-  const CONTRACT_WALLET = 'Smart-contract wallets produce non-deterministic signatures and cannot derive a stable tacit identity — use a passkey, seed, or an EOA wallet.';
+  const contractWallet = () => plain('Smart-contract wallets sign differently each time, so this one can’t open a Tacit wallet. Use a passkey or another wallet.');
   const codes = new Map();
   function codeOf(provider, address) {
     let read = codes.get(address);
@@ -337,8 +347,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   // is asked after it, and a signature that arrives late opens nothing.
   // A sign-in for one account (`want`) found the wallet answering as another (`have`).
   const short4 = (a) => `0x${a.slice(0, 4)}…${a.slice(-4)}`;
-  const wrongAccount = (want, have) => Object.assign(
-    new Error(`Switch your wallet to ${short4(want)}, the account this Tacit wallet was opened with. It is on ${short4(have)} now.`),
+  const wrongAccount = (want, have) => plain(`Switch your wallet to ${short4(want)}, the account this Tacit wallet was opened with. It is on ${short4(have)} now.`,
     { wrongAccount: { want: '0x' + want, have: '0x' + have } });
   // Waited for instead of refused, for a page that can show the wait (`follow`): the page is told both accounts (step 'switch', again if the wallet moves to a
   // third), the wallet's own account chooser is opened once where it has one, and this ends when the wallet shows the site the account: chosen there, or
@@ -361,7 +370,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
         const front = shownOf(accs)[0];
         if (front && front !== have && !over) { have = front; step('switch', { want: '0x' + want, have: '0x' + have }); }
       };
-      const stop = () => end(fail, Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }));
+      const stop = () => end(fail, stopped());
       if (waitMs > 0) late = setTimeout(() => end(fail, wrongAccount(want, have)), waitMs);
       const look = () => capped(Promise.resolve().then(() => provider.request({ method: 'eth_accounts' })), FOLLOW_MS, []).then(seen);
       if (signal?.aborted) { stop(); return; }
@@ -387,7 +396,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
 
   async function deriveIdentity({ pick, expect, onStep, wc = false, uuid, signal = null, follow = false } = {}) {
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
-    const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
+    const live = () => { if (signal?.aborted) throw stopped(); };
     live();
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
@@ -397,7 +406,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     const anchored = !!readAnchor(address);
     const reading = anchored ? null : codeOf(provider, address);
     const early = reading ? await capped(reading, CODE_WAIT_MS, STILL_READING) : '0x';
-    if (isContractCode(early)) throw new Error(CONTRACT_WALLET);
+    if (isContractCode(early)) throw contractWallet();
     live();
     const msg = derivationMsg();
     step('sign', { of: anchored ? 1 : 2 });
@@ -405,12 +414,12 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     warmCurve();
     const sig = await asking;
     live();
-    if (early === STILL_READING && isContractCode(await reading)) throw new Error(CONTRACT_WALLET);
-    if (typeof sig !== 'string' || !sig.startsWith('0x')) throw new Error('wallet returned invalid signature');
+    if (early === STILL_READING && isContractCode(await reading)) throw contractWallet();
+    if (typeof sig !== 'string' || !sig.startsWith('0x')) throw badSignature();
     const sigBytes = hexToBytes(sig.slice(2));
-    if (sigBytes.length !== 65) throw new Error('signature must be 65 bytes');
+    if (sigBytes.length !== 65) throw badSignature();
     const recovered = recoverAddr(msg, sig);
-    if (recovered !== address) throw new Error(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
+    if (recovered !== address) throw plain(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
     if (sigBytes[64] === 0 || sigBytes[64] === 1) sigBytes[64] += 27;
 
     const sHigh = (() => {
@@ -420,9 +429,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     })();
     if (sHigh) {
       sigBytes.fill(0);
-      throw new Error('wallet returned a non-canonical (high-s) signature — refusing to derive an identity '
-        + 'from it. Every compliant signer produces the canonical form, so this usually means the signature '
-        + 'was altered in transit. Reconnect with a wallet you trust and retry; nothing was derived or spent.');
+      throw highS();
     }
     if (!anchored) {
       step('confirm', { of: 2 });
@@ -434,8 +441,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
       if (b) b.fill(0);
       if (!same) {
         sigBytes.fill(0);
-        throw new Error('This wallet signed the Tacit message differently the second time, so it cannot hold a stable Tacit key: '
-        + 'anything sent to it could not be opened again. Nothing was derived. Use a passkey or another wallet.');
+        throw plain('This wallet signs differently each time, so it can’t open a Tacit wallet. Use a passkey or another wallet.');
       }
     }
     const priv = prfBytesToScalar(sha256(sigBytes)); sigBytes.fill(0);
@@ -443,9 +449,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     const pubHex = bytesToHex(secp.getPublicKey(priv instanceof Uint8Array ? priv : hexToBytes(privHex), true));
     const prior = readAnchor(address);
     if (prior && prior !== pubHex) {
-      throw new Error('this account previously derived a different Tacit identity — refusing to open a different, '
-        + 'empty wallet. Your funds are safe on-chain under the original key; reconnect the original wallet/account, '
-        + 'or clear this account\u2019s anchor if you are certain you want the new derivation.');
+      throw plain('Your wallet signed differently from when it opened your Tacit wallet before, so nothing was opened. Your funds are safe. Use the same wallet app and account as before.');
     }
     if (!prior) writeAnchor(address, pubHex);
     use(c);
@@ -484,7 +488,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null, follow = false, offer = V2_PQ_OFFER, guard = true } = {}) {
     if (typeof hmac !== 'function') throw new Error('This page cannot make a v2 key.');
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
-    const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
+    const live = () => { if (signal?.aborted) throw stopped(); };
     live();
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
@@ -539,11 +543,11 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
 
   async function fundTx({ from, to, data, valueWei = 0n }) {
     const provider = currentProvider();
-    if (!provider) throw new Error('no Ethereum wallet connected');
+    if (!provider) throw noWallet();
     const params = { from: '0x' + String(from).replace(/^0x/, ''), to, data };
     if (valueWei && BigInt(valueWei) > 0n) params.value = '0x' + BigInt(valueWei).toString(16);
     const h = await provider.request({ method: 'eth_sendTransaction', params: [params] });
-    if (!/^0x[0-9a-fA-F]{64}$/.test(String(h))) throw new Error('the wallet returned something that is not a transaction hash');
+    if (!/^0x[0-9a-fA-F]{64}$/.test(String(h))) throw plain('Your wallet did not say which transaction it sent. Look at its activity before you send again.');
     return h;
   }
 
@@ -551,9 +555,9 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
 
   async function signErc2612({ token, name, version = '1', owner, spender, value, nonce, deadline, provider: via = null }) {
     const provider = via || currentProvider();
-    if (!provider) throw new Error('no Ethereum wallet connected');
+    if (!provider) throw noWallet();
     const cid = via ? BigInt(await via.request({ method: 'eth_chainId' })) : await chainId();
-    if (cid == null) throw new Error('could not read the wallet\'s network');
+    if (cid == null) throw plain('Could not read which network your wallet is on. Try again.');
     const payload = {
       types: {
         EIP712Domain: [
@@ -574,12 +578,14 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     };
     const sig = await provider.request({ method: 'eth_signTypedData_v4', params: [owner, JSON.stringify(payload)] });
     const h = String(sig).replace(/^0x/, '');
-    if (h.length !== 130) throw new Error('permit signature malformed');
+    if (h.length !== 130) throw badSignature();
     let v = parseInt(h.slice(128, 130), 16);
     if (v < 27) v += 27;
     return { v, r: '0x' + h.slice(0, 64), s: '0x' + h.slice(64, 128) };
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, keptV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
+  // The wallet in use, under listProviders()'s name for it: { uuid }, or { wc: true } for a wallet app. Null while there is none.
+  const using = () => { const p = active || selected; return !p ? null : p.isWalletConnect ? { wc: true } : { uuid: providers.find((x) => x.provider === p)?.info?.uuid || 'injected' }; };
+  return { provider, using, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, keptV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

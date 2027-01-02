@@ -68,6 +68,11 @@ const state = (page) => page.evaluate((TAC_HREF) => {
     pill: (() => { const i = document.querySelector('#sec-head .sh-i'), on = tabs.find((a) => a.getAttribute('aria-current') === 'page'); if (!i || !on) return null; const a = i.getBoundingClientRect(), b = on.getBoundingClientRect(); return Math.abs(a.left - b.left) < 2 && Math.abs(a.width - b.width) < 2 && Math.abs(a.top - b.top) < 2; })(),
   };
 }, TAC_HREF);
+// the pill is put under the current tab in the frame's own turn, and again once the fonts are in: looked at after that, not in the gap (one that never gets there is read as it is, and fails)
+const pillSet = (page) => page.waitForFunction(() => {
+  const i = document.querySelector('#sec-head .sh-i')?.getBoundingClientRect(), on = document.querySelector('#sec-head .sh-t a[aria-current="page"]')?.getBoundingClientRect();
+  return !!i && !!on && document.fonts.status === 'loaded' && Math.abs(i.left - on.left) < 2 && Math.abs(i.width - on.width) < 2;
+}, null, { timeout: 5000 }).catch(() => {});
 const OPEN = (ids, ends = NOW_S + 86400) => ({ 'tacit-gov-open-v1': { at: Date.now(), open: ids.map((id) => ({ id, ends })) } });
 
 try {
@@ -76,7 +81,7 @@ try {
   // ── $TAC has a Vote tab, the last of six, and an open vote not yet shown is a dot on $TAC and on the tab
   {
     const { ctx, page } = await open(DESK, '/trade/tac/', OPEN([A]));
-    await page.waitForFunction(() => typeof window.tacitVotes === 'function');
+    await page.waitForFunction(() => typeof window.tacitVotes === 'function'); await pillSet(page);
     const s = await state(page);
     ok(s.sec === 'tac/price' && JSON.stringify(s.tabs) === JSON.stringify(['Price', 'Orders', 'Shield', 'Bridge', 'Fast bridge', 'Vote']), `$TAC's tabs end in Vote (${s.tabs.join(' · ')})`);
     ok(s.voteHref === '/govern/', `the tab opens the Govern page (${s.voteHref})`);
@@ -99,7 +104,7 @@ try {
     const { ctx, page } = await open(DESK, '/govern/', OPEN([A]));
     await page.waitForFunction(() => /A question for holders/.test(document.querySelector('#app')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForFunction(() => window.tacitVotes?.() === 0, null, { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(400);      // (an entry takes its ground over 150 ms: read after it has, not at its start)
+    await page.waitForTimeout(400); await pillSet(page);      // (an entry takes its ground over 150 ms: read after it has, not at its start)
     const s = await state(page);
     ok(s.sec === 'tac/vote' && s.of === 'tac' && s.head === '$TAC' && s.current === 'Vote', `/govern/ is $TAC › Vote (${s.sec}, ${s.head}, ${s.current})`);
     ok(s.entryOn, '$TAC is the header entry marked');
@@ -135,7 +140,7 @@ try {
   // ── a phone: six tabs in one row, each name whole; the dot is on the bar's $TAC
   {
     const { ctx, page } = await open(PHONE, '/trade/tac/', { ...OPEN([A, B]), 'tacit-gov-seen-v1': [A] });
-    await page.waitForFunction(() => typeof window.tacitVotes === 'function');
+    await page.waitForFunction(() => typeof window.tacitVotes === 'function'); await pillSet(page);
     const s = await state(page);
     ok(JSON.stringify(s.rows) === '[6]' && s.cut.length === 0, `on a phone the six tabs are one row, none cut (${JSON.stringify(s.rows)}${s.cut.length ? `, cut: ${s.cut}` : ''})`);
     ok(s.votes === 1 && s.barDot && s.tabDot, 'one vote not yet shown: a dot on the bar\'s $TAC and on the Vote tab');
@@ -145,7 +150,7 @@ try {
   }
   {
     const { ctx, page } = await open({ width: 320, height: 700 }, '/govern/', {});
-    await page.waitForFunction(() => document.documentElement.dataset.sec === 'tac/vote', null, { timeout: 10000 }).catch(() => {});
+    await page.waitForFunction(() => document.documentElement.dataset.sec === 'tac/vote', null, { timeout: 10000 }).catch(() => {}); await pillSet(page);
     const s = await state(page);
     ok(JSON.stringify(s.rows) === '[6]' && s.cut.length === 0 && !s.sideways && s.current === 'Vote' && s.pill === true, `at 320 px too, with Vote current (${JSON.stringify(s.rows)}${s.cut.length ? `, cut: ${s.cut}` : ''})`);
     await ctx.close();

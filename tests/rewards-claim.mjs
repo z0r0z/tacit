@@ -93,9 +93,7 @@ try {
       ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `before the claim: no loan box, and the vault page's quote module is not loaded (${airText.slice(0, 60)})`);
       // 2. The airdrop claimed through the page: the result shows the TAC claimed, and still no loan box and no quote module.
       const tac0 = await tacOf(LISTED);
-      const pick = r.page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => r.page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
       await r.page.click('[data-claim="airdrop"]');
-      await pick;
       await until(r.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
       const got = (await tacOf(LISTED)) - tac0;
       ok(got > 0n, `the airdrop is claimed through the page (${Number(got / 10n ** 16n) / 100} TAC)`);

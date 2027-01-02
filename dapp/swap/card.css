@@ -280,6 +280,7 @@
 .swc .q.ok { animation: swc-done .5s cubic-bezier(.2, .8, .2, 1) both; } @keyframes swc-done { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .swc .q.ok { animation: none; } }
 .swc .link { padding: 0; font: inherit; color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.swc .note .link { margin: 0; }   /* (the page's own rule for links in a note would take the space beside them) */
 .swc .sw-foot[hidden] { display: none; }
 .swc .sw-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 2px 2px 0; padding-top: 4px; font-size: 12px; color: var(--mute); }
 /* Swap privately: one row that switches it, the buffer and the three steps it takes while it is on; and the swaps in progress, as the same steps */

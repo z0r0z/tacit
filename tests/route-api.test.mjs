@@ -22,6 +22,9 @@ const check = async (name, fn) => { await fn(); await quiet(); n++; console.log(
 const sealedUrl = pathToFileURL(new URL('../dapp/sealed-request.js', import.meta.url).pathname).href;
 const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8').replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
+// (the page's own connection, which comes and goes: what private-route.js hears of it)
+const ups = []; globalThis.addEventListener ??= (type, f) => { if (type === 'online') ups.push(f); };
+const line = (up) => { Object.defineProperty(globalThis, 'navigator', { value: { onLine: up }, configurable: true, writable: true }); if (up) for (const f of ups) f(); };
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
 const { ROUTE, apiFetch, nftFetch, NFT_DOWN, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
@@ -542,6 +545,13 @@ await check('the swap provider behind the API is asked through the road alone: i
     for (const [path, init] of [['/info'], ['/quote', post({})], [`/swaps/${lock}/sign`, post({})]]) await assert.rejects(swapLpFetch({ now: () => clock })(base + path, init), (e) => e.message === SWAP_LP_DOWN && e.routeDown);
     assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(seen.length, 0);
   } finally { fwd = saved; forwarderUp = true; callerIp = previousIp; srv2.close(); lp.close(); clock += 61_000; }
+});
+
+// (the last check: for ten seconds after the connection is back, no road is left alone)
+await check('a connection that was down is not held against the road: what is read as it comes back goes by it again', async () => {
+  reset(); const g = f(), read = async () => (await g('https://api.test/confidential/status?job=1')).json();
+  line(false); forwarderUp = false; await read(); assert.equal(direct.length, 1);
+  forwarderUp = true; line(true); assert.deepEqual(await read(), { ok: true }); assert.equal(direct.length, 1, 'and not straight to the API'); assert.equal(worker.length, 1);
 });
 
 srv.close(); globalThis.fetch = realFetch;

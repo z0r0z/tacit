@@ -37,12 +37,16 @@ export function boot({ body, over = {}, deposits = true }) {
   const use = names.filter((n) => !new RegExp('^(?:const|let|var|function|async function|class) ' + n + '\\b', 'm').test(code) && !new RegExp('^(?:const|let|var) [^;]*[,{] ?' + n + '\\b(?: =|,| })', 'm').test(code));
   const H = new Function(...use, `${code}\nreturn { ${out.join(', ')} };`)(...use.map((n) => stub[n]));
   const missing = new Set();
-  const ctx = new Proxy({ ...H, render, v1DepositsOpen: () => deposits, ...over }, {
+  const ctx = new Proxy({ ...H, render, v1DepositsOpen: () => deposits, signHere: () => false, ...over }, {      // (signHere: the wallet sheet asks for the sign-in only without a key)
     get(t, k) { if (k in t) return t[k]; if (typeof k === 'symbol') return undefined; missing.add(k); return /^[A-Z][A-Z0-9_]*$/.test(k) ? (t[k] = {}) : (t[k] = () => H.html``); },
   });
   const src = fs.readFileSync(D + '/front/sheets.js', 'utf8').replace(/^import [^\n]*\n/gm, '').replace('export default function install', 'return function install');
-  const g = ['window', 'document', 'localStorage', 'sessionStorage', 'navigator', 'location', 'history', 'CustomEvent', 'Event', 'matchMedia', 'requestAnimationFrame', 'CSS', 'activityHistory', 'v1DepositsOpen'];
-  const vals = { ...stub, location: window.location, history: window.history, activityHistory: () => [], requestAnimationFrame: stub.requestAnimationFrame };
+  const g = ['window', 'document', 'localStorage', 'sessionStorage', 'navigator', 'location', 'history', 'CustomEvent', 'Event', 'matchMedia', 'requestAnimationFrame', 'CSS', 'activityHistory', 'v1DepositsOpen', 'copySecret', 'clearCopied', 'COPIED'];
+  // the way a key goes on the clipboard and off it, which the sheets share with the sign-in, on this window's clipboard
+  const si = fs.readFileSync(D + '/sign-in.js', 'utf8'), from = si.indexOf('export const COPIED = ');
+  if (from < 0) throw new Error('no COPIED in dapp/sign-in.js');
+  const clip = new Function('navigator', 'document', 'addEventListener', 'AbortController', `${si.slice(from).replace(/^export /gm, '')}\nreturn { copySecret, clearCopied, COPIED };`)(window.navigator, document, window.addEventListener.bind(window), window.AbortController);
+  const vals = { ...stub, ...clip, location: window.location, history: window.history, activityHistory: () => [], requestAnimationFrame: stub.requestAnimationFrame };
   const install = new Function(...g, src)(...g.map((n) => vals[n]));
   const api = install(ctx);
   return { dom, window, document, H, ctx, render, api, missing };

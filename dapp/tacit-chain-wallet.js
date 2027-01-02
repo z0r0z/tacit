@@ -381,8 +381,6 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
       if (!p) { const read = Promise.resolve(leader.notes(at, SCAN_PAGE)); ahead.set(at, (p = { read, opened: read.then(openPage) })); p.opened.catch(() => {}); }
       return p;
     };
-    // (the spent list is read beside the notes, which takes as long as its many pages do; what was added to it meanwhile is read at the end, below)
-    if (record) syncNullifiers(leader).catch(() => {});
     for (;;) {
       // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
       if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
@@ -390,6 +388,8 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
       ahead.delete(next);
       const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
       if (got >= 200 && page.next === next + got) for (let i = page.next; i < page.total && i < page.next + got * SCAN_AHEAD; i += got) pageAt(i);
+      // (on a long read the spent list, many pages too, is read beside the notes; what is added to it meanwhile is read at the end, below. One page of notes: it is read once, at the end)
+      if (record && rounds === 1 && page.next < page.total) syncNullifiers(leader).catch(() => {});
       if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const { memos, said } = await at.opened;
       page.leaves.forEach((leaf, i) => {

@@ -555,8 +555,7 @@ const rowAfter = async (setup, hash = chainId, o = {}) => {
     }
     await page.goto(`${BASE}/govern/#new`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#newform');
-    await page.click('#side-connect');
-    await page.click('.bsheet .way:has-text("Test wallet")');
+    await page.click('#side-connect');      // the one wallet here connects with nothing to choose
     await page.waitForSelector('#side-connect', { state: 'detached' });
     await page.waitForTimeout(700);
     return { page, ctx, errs, csp, seen };

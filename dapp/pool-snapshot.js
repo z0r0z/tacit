@@ -258,13 +258,18 @@ async function readBody(r) {
   return out;
 }
 
+// The pieces of a snapshot, many at a time, are spread over the first two gateways: each goes first to the one with less on its hands (`busy`, shared by the pieces), a failure counting as four
+// requests. All at one, filebase refused some of them (more than about eight at once), and each refused piece began again elsewhere.
+const leastBusy = (gateways, busy) => gateways.slice(0, 2).sort((a, b) => (busy.get(a) || 0) - (busy.get(b) || 0) || (b === fastest) - (a === fastest))[0];
+const count = (busy, g, n) => busy?.set(g, (busy.get(g) || 0) + n);
+
 // A block (a raw-block CID: its bytes must hash to the CID) from the gateways, raced: the first gateway is asked at once, the next only when NOTHING has arrived for `hedgeMs` (from any
 // snapshot request: the link is dead or the gateway does not answer) or when one has failed, which starts the next at once; the first answer whose bytes hash to the CID wins and the others
 // are cancelled. One at a time, a gateway that was slow (20 s before it gives up) held every piece behind it: on 2026-12-01 a first read of the pool's snapshot took 6 s to 35 s, and the
 // gateways differ by 100x (filebase 0.04-0.15 s a piece, orbitor 0.7-1.8 s, pinata 4-7 s, trustless-gateway.link answering 5xx). The pause is for a link that carries nothing, never for one
 // that is slow: pieces on a 2 Mbps link take seconds because they share it, and a second download beside each only shares the same link (38 s with one gateway at a time, 52 s with a second
 // asked after a fixed 1.2 s, 38 s with this). A gateway that served other bytes is never asked again; a second pass follows a pass in which every one failed.
-export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200 }) {
+export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200, busy = null }) {
   const want = cidSha(cid);
   if (!want) throw new Error(`pool-snapshot: ${cid} is not a raw-block CID`);
   let last = null;
@@ -281,7 +286,8 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
   };
   for (let pass = 0; pass < 2; pass++) {
     if (pass) { if (liars.size === gateways.length) break; await new Promise((r) => setTimeout(r, retryMs)); }
-    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === fastest) - (a === fastest));
+    const first = busy && !pass ? leastBusy(gateways, busy) : fastest;
+    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === first) - (a === first));
     if (!order.length) break;
     const ctls = [];
     const got = await new Promise((resolve) => {
@@ -290,9 +296,11 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
         if (over || started >= order.length) return;
         const i = started++, g = order[i], c = new AbortController(), t = setTimeout(() => c.abort(), timeoutMs);
         ctls[i] = c;
+        count(busy, g, 1);
         ask(g, c.signal).catch((e) => { last = e; return null; }).then((bytes) => {
           clearTimeout(t);
           settled++;
+          count(busy, g, bytes || over ? -1 : 3);
           if (over) return;
           if (bytes) { over = true; clearTimeout(hedge); fastest = g; for (const x of ctls) x.abort(); resolve(bytes); }
           else if (settled === order.length) resolve(null);
@@ -338,11 +346,12 @@ export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GAT
   if (onManifest) try { onManifest(m); } catch { /* a listener's failure is not the snapshot's */ }
   // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
   // Asked for beside the logs, two at a time.
+  const from = { fetchImpl, sha256, gateways, busy: new Map() };
   const inputs = m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length
-    ? pooled(m.txInputs.pieces, 2, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })))).then((got) => new Map(got.flat()), () => null)
+    ? pooled(m.txInputs.pieces, 2, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, from)))).then((got) => new Map(got.flat()), () => null)
     : null;
-  const pieces = await pooled(m.pieces, 4, async (p) => {
-    const got = unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })));
+  const pieces = await pooled(m.pieces, 6, async (p) => {
+    const got = unpackPiece(await gunzip(await fetchBlock(p.cid, from)));
     if (onPiece) try { onPiece(got); } catch { /* a listener's failure is not the snapshot's */ }
     return got;
   });

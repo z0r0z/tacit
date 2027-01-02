@@ -113,8 +113,6 @@ try {
 
   // Connect, then record.
   await page.locator('#feed-go').click();
-  await page.waitForTimeout(600);
-  if (await page.locator('.picker .way').count()) await page.locator('.picker .way', { hasText: 'Test wallet' }).click();
   await page.waitForFunction(() => /^Record \d+ price/.test(document.querySelector('#feed-go')?.textContent || ''), null, { timeout: 20000 });
   // The Borrow button says the same thing and is ready to do it: prices first.
   await page.locator('#acts [data-t="borrow"]').click();

@@ -1,21 +1,19 @@
-import { makeConnect } from '/trade/connect.js?cb=3735ecba';
+import { makeConnect } from '/trade/connect.js?cb=794af555';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { esc } from '/trade/sheet.js?cb=222af970';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
-import { openBtcWallet } from '/trade/btc-session.js?cb=4f376a25';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=246c5722';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { CHOICE_RULE, SIDES, big, day, left, listHtml, mark, outcomeWord, passedOf, pctOf, sideHtml, sideOf, sidesOf, tac, totals } from '/govern/parts.js?cb=0036151f';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=b63a13d2';
+import { watchPfps } from '/pfp.js?cb=1d7737bb';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import '/relay-route.js?cb=eb914a6d';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=1f01cfcd';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -60,13 +58,12 @@ $('#wallet-chip').hidden = false;
 let TS = null;
 const keyS = makeKeySession({
   moved: (why) => { keyS.lock(); S.btc = null; S.coins = null; say(why, true); render(); }, busy: () => S.busy,
-  ways: { btc: (k) => TS.turn(() => openBtcWallet(TS.T, { k, tPriv: TS.tPriv, passkey: isPasskeyAvailable() })), btcSeen: () => !!(window.btc_providers?.length || window.XverseProviders?.BitcoinProvider || window.LeatherProvider || window.unisat) },
 });
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 const tacitOn = () => keyS.unlocked;
 const gov = (fn) => TS.withKey((T) => fn(T.governanceApi()));
 keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null; S.tierOwn = false; S.own = ''; S.tip = false; chainReset(); render(); if (tacitOn()) { readBtc(); if (S.route.name === 'detail' ? chainCap(S.p) : chainOpenList()) readChain(S.route.name === 'detail' ? S.p : null); } });
-const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to vote with the TAC it holds on Bitcoin or the Tacit chain. Your exact balance stays private.' }).catch(() => {});
+const signIn = () => signInSheet(keyS, { here: conn.here(), why: 'Sign in to vote with the TAC your Tacit wallet holds. Your exact balance stays private.' }).catch(() => {});
 
 // ── data ──
 // a vote or a proposal that carries proofs goes through the private route (dapp/private-route.js apiFetch), so the API sees a forwarder and not the voter

@@ -1,10 +1,8 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=4f376a25';
-import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=246c5722';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=3d6131ed';
+import { mountFast } from '/fast/ui.js?cb=498959fd';
 import { mountProvide } from '/fast/provide.js?cb=0818e8c4';
 import { mountBound } from '/fast/bound.js?cb=37ac2327';
 import { mountReverse } from '/fast/reverse.js?cb=46ead966';
@@ -12,7 +10,7 @@ import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=f6d20
 import { makeWants } from '/fast/want.js?cb=2b6bef5c';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=b63a13d2';
+import { watchPfps } from '/pfp.js?cb=1d7737bb';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // The fast bridge page: TAC held on Bitcoin goes to the key's private balance through a provider, and any key can be a provider
@@ -23,7 +21,7 @@ const TACIT_URL = '/tacit.js?cb=746d06ca';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=a24fe3df'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=09a1704d'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {
@@ -84,10 +82,9 @@ const ask = (on) => {
   if (on) notify('The relay is holding a step of your bridge: confirm it in your wallet.');
 };
 const getUx = async () => { const ux = await loadUx(); ux.useWallet(() => walletRead() || connectedInjected()); return ux; };
-// a Bitcoin wallet opens the key through tacit.js, which this page loads for the bridge anyway. The wallet that opened the key moving to
-// another account, or locking, locks the key in full (the session, the pool module's copies and the provider go with it, through onChange),
-// and then the card says why.
-const keyS = makeKeySession({ moved: (why) => { keyS.lock(); ui?.lock(why); }, busy: () => !!provide?.busy?.(), ways: { btc: (k) => TS.turn(() => openBtcWallet(TS.T, { k, tPriv: TS.tPriv, passkey: isPasskeyAvailable() })) } });
+// The wallet that opened the key moving to another account, or locking, locks the key in full (the session, the pool module's copies and the provider
+// go with it, through onChange), and then the card says why.
+const keyS = makeKeySession({ moved: (why) => { keyS.lock(); ui?.lock(why); }, busy: () => !!provide?.busy?.() });
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 keyS.onChange(() => { if (!keyS.unlocked) { TS.drop(); forgetUx(); } });
 
@@ -107,12 +104,13 @@ const notify = (text) => {
 
 // /fast/#with=<id>: a provider's pairing link (fast/fmt.js pairId), kept for this visit
 const PIN = (/^#with=([0-9a-f]{16})$/i.exec(location.hash) || [])[1]?.toLowerCase() || null;
-const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to bridge or provide TAC.' });
+const signIn = () => signInSheet(keyS, { why: 'Sign in to bridge or provide TAC.' });
 // the header's chip, as on the section's other tabs: Sign in opens the wallet; signed in, it says so and a press signs out
 {
   const chip = document.getElementById('wallet'), label = document.getElementById('wallet-label'), dot = document.getElementById('wallet-dot');
   const paint = () => { const on = !!keyS.unlocked; label.textContent = on ? 'Signed in' : 'Sign in'; dot.className = `dot${on ? ' on' : ''}`; chip.title = on ? 'Sign out' : 'Open your Tacit wallet'; };
   if (chip) { chip.addEventListener('click', () => { if (keyS.unlocked) keyS.lock(); else signIn().catch?.(() => {}); }); keyS.onChange(paint); paint(); }
+  window.walletPressed?.(() => keyS.ready().then(() => { if (!keyS.unlocked) signIn().catch?.(() => {}); }));      // a press made before this was here (side-early.js)
 }
 // The providers online, read once for the card's two sides and the provider's panel: a reading under way is shared, and one a few seconds old is the answer. (Read twice they can
 // disagree: a provider puts its offer on the board again each minute, and what it can do changes with it.)
@@ -136,6 +134,8 @@ ui = mountFast({
   face,
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
   sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=f7e76f83')).sellEstimate({ units }),
+  // whether a BTC and ETH swap can be started now (swap/atomic.js PAUSED follows the same), which the way round by sats needs
+  swapsOpen: async () => !!(await import('/pool-v2/swap-providers.js')).swapSetup(),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: listedProviders,
   open: async () => {

@@ -1,9 +1,9 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=d4b2bf29';
-import { tabKeyRead, onTabKey } from '/tab-key.js?cb=46b13a90';
+import { tabKeyRead, onTabKey } from '/tab-key.js?cb=72e0208a';
 import { swapSetup } from '/pool-v2/swap-providers.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=fcb0668f';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=3832a24f';
+const BTC_MODULE = '/trade/btc.js?cb=8fb8ddbb';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=9fa22b06';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
@@ -113,20 +113,17 @@ export const clockText = (at, now = nowSecs()) => {
 };
 
 export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = null, v2 = V2, v2Root = null }) {
-  let bitcoin = null, T = null, loading = null;
-  const load = () => (loading ||= (async () => {
-    const m = await import(BTC_MODULE);
-    bitcoin = m.makeBitcoin({ notify, wallet, onChange, busy, asset: { id: TETH_ID, title: 'tETH on Bitcoin', after: '' }, purpose: 'swap BTC and ETH' });
-    T = await bitcoin.session.load();
-    return T;
-  })().catch((e) => { loading = null; throw e; }));
+  let bitcoin = null, T = null, making = null, loading = null;
+  const make = () => (making ||= import(BTC_MODULE).then((m) => (bitcoin = m.makeBitcoin({ notify, wallet, onChange, busy, asset: { id: TETH_ID, title: 'tETH on Bitcoin', after: '' }, purpose: 'swap BTC and ETH' })))
+    .catch((e) => { making = null; throw e; }));
+  const load = () => (loading ||= make().then(async () => (T = await bitcoin.session.load())).catch((e) => { loading = null; throw e; }));
   onTabKey(() => { if (!bitcoin) load().then(() => onChange?.()).catch(() => {}); });
   return {
     load,
     get kept() { return !!bitcoin || !!tabKeyRead(); },
     get unlocked() { return !!bitcoin?.session.unlocked; },
     get pubHex() { return bitcoin?.session.unlocked ? bitcoin.session.key?.pubHex || null : null; },
-    async signIn() { await load(); await bitcoin.signIn(); },
+    async signIn() { await make(); load().catch(() => {}); await bitcoin.signIn(); await load(); },
     fund(o) { bitcoin?.fund(o); },
     get address() { return bitcoin?.session.unlocked ? bitcoin.session.address || null : null; },
     async tacitAddress() {
@@ -380,7 +377,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (C && C.phase === 'paused') return { label: C.why === 'fee' ? 'Accept the fee' : 'Accept the new price', act: 'chainGo' };
     if (C) return { label: C.phase === 'adding' && !C.mined ? 'Adding ETH…' : 'Starting the swap…', off: true };
     if (L.busy) return { label: 'Swapping…', off: true };
-    if (PAUSED) return D.unlocked ? { label: 'Back with Tacit V2', off: true, act: 'paused' } : { label: 'Sign in to see your swaps', act: 'unlock' };
+    if (PAUSED) return !D.unlocked ? { label: 'Sign in to see your swaps', act: 'unlock' } : !pair && L.openErr ? { label: 'Try again', act: 'reopen' } : { label: 'Back with Tacit V2', off: true, act: 'paused' };
     if (!L.loaded) return { label: 'Loading…', off: true };
     if (!D.unlocked) {
       const t0 = termsFor(L.dir), a0 = amountBase(), sym = COINS[SIDES[L.dir][0]].sym;
@@ -646,7 +643,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paintRcpt(); paintRecs();
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
-    if (PAUSED && !L.chain) { if (!L.line || L.cls === 'qnote') say(esc(PAUSED_NOTE), 'qnote'); }
+    if (PAUSED && !L.chain && gt.act !== 'reopen') { if (!L.line || L.cls === 'qnote') say(esc(PAUSED_NOTE), 'qnote'); }
     else if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'qnote');

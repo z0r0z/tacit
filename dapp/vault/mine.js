@@ -3,8 +3,7 @@
 // a whole cBTC note and its repayment, the mint and the loans relayed. Paying the deposit address from a wallet in the browser, a note cut to
 // size and a relay that will not take it (the front page sends it from the Tacit account) are the front page's: those link there. Nothing here is loaded until the holder asks: this module, the key, the pool and Bitcoin's history come in on that press.
 import { sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=d9b2990c';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=246c5722';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readLocks, readLoans, readHeld, readEngine, sizeBond, lockStep, ENGINE, WSTETH } from '/cbtc/read.js?cb=5345a990';
 import { makeLoans, exactNotes, bondGap, bondCall, bondShareCall, bondBackCall, outpointOf, lockPad, lockRate, loanHealth, liqPhrase, healthLine, loanTag, borrowAt, SAFE_RATIOS } from '/btc-borrow.js?cb=4ae8331f';
@@ -47,11 +46,11 @@ const noteId = (x) => String(x.leaf || x.nullifier || `${x.cx}:${x.cy}`).toLower
 const btcUri = (addr) => (/^bc1/i.test(addr) ? `BITCOIN:${addr.toUpperCase()}` : `bitcoin:${addr}`);
 const depSig = (d) => `${d.sats}:${d.pending}:${d.unconfirmed.join()}`;
 
-export function mountMine(root, { ticket = null, pick, wallet = null, W = null, connect = null } = {}) {
+export function mountMine(root, { ticket = null, here = () => null, wallet = null, W = null, connect = null } = {}) {
   let D = null, seq = 0, histP = null, runner = null;
   const gone = new Set();                                                              // locks taken back here, left out before Bitcoin's history says so
   let lockedWhy = '';                                                                  // why the key was locked, when the wallet that opened it moved
-  const key = makeKeySession({ moved: (why) => { lockedWhy = why || ''; forget(); }, busy: () => !!D?.busy, ways: { btc: btcWay(), btcSeen } });
+  const key = makeKeySession({ moved: (why) => { lockedWhy = why || ''; forget(); }, busy: () => !!D?.busy });
   const LN = makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex: () => key.key?.pubHex, route: () => import('/esplora-route.js').then((m) => m.esploraBtcRoute) });   // (loaded when a lock is made, as the page's own reads load it)
   const run = () => (runner ||= makeRunner({ api: API, base: async () => (await import('/confidential-deployments.js')).getConfidentialDeployment('mainnet')?.relayBase || API, pub: () => key.key?.pubHex || null, btcConfirmed: async (txid) => !!(await esplora(`/tx/${txid}/status`))?.confirmed }));
   const history = () => (histP ||= import('/confidential-recovery-btc.js').then(async ({ makeBtcHistoryProvider, routedHistoryOptions }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o), ...(await routedHistoryOptions('bc')) })).catch((e) => { histP = null; throw e; }));
@@ -460,7 +459,7 @@ export function mountMine(root, { ticket = null, pick, wallet = null, W = null, 
       if (what === 'lockbtc') return act('lockbtc', lockBtc, at);
       if (what === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Could not copy'; }); return; }
       if (key.unlocked) return read();
-      signInSheet(key, { pick, first: btcSeen() ? 'btc' : 'eth', why: 'Open your Tacit wallet to see your locks, loans and cBTC. Nothing is stored or sent.' }).catch(() => {});   // the key opening is a change of it, and that starts the read (below)
+      signInSheet(key, { here: here(), first: 'btc', why: 'Sign in to see your locks, loans and cBTC.' }).catch(() => {});   // the key opening is a change of it, and that starts the read (below)
     });
   }
   key.onChange(() => { if (key.unlocked && D?.pub !== key.key.pubHex) read(); else paint(); });

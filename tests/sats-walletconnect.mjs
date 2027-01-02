@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// WalletConnect on the Secret Sats page, which signs in through tacit.js's Ethereum wallet (the same module the classic app uses): with no wallet in the
-// browser the Ethereum option still works, offering WalletConnect in a sheet that brings its own look (the page has none for it); a wallet app opens the
-// key with two signatures, and tacit.js ending the Ethereum wallet ends the session in the wallet app. The page runs the real dapp/walletconnect.js over a
-// stand-in for its bundle (tests/wc-fake.mjs); no network.
+// WalletConnect on the Secret Sats page, from the sheet every page signs in with (dapp/trade/sign-in.js): with no wallet in the browser a wallet app is two presses
+// away, its code shows in the sheet, it opens the key with two signatures, and Lock lets the key go while the wallet app stays paired. The page runs the real
+// dapp/walletconnect.js over a stand-in for its bundle (tests/wc-fake.mjs); no network.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/sats-walletconnect.mjs
 import { createRequire } from 'node:module';
@@ -41,20 +40,18 @@ try {
   page.on('console', (m) => { if (m.type() === 'error' && /Content Security Policy|Refused to/i.test(m.text())) errors.push(m.text().slice(0, 160)); });
   await page.exposeFunction('__wcRequest', async (method, params) => { if (method !== 'personal_sign') return undefined; asked.push(method); return personalSign(params[0]); });
   await page.goto(`http://127.0.0.1:${WEB}/sats/`);
-  await page.waitForSelector('#btn-eth');
-  await page.click('#btn-eth');
-  await page.waitForSelector('dialog.wcx[open] .wc-qr svg', { timeout: 60000 });
-  const sheet = (await page.textContent('dialog.wcx[open]')).replace(/\s+/g, ' ');
-  ok(/Connect a wallet app/.test(sheet) && /Copy link/.test(sheet), `with no wallet in the browser, the Ethereum option opens WalletConnect's pairing sheet (${sheet.slice(0, 70)})`);
-  ok(await page.$eval('dialog.wcx[open]', (d) => { const r = d.getBoundingClientRect(); return r.width > 300 && r.width <= 470 && getComputedStyle(d).backgroundColor !== 'rgba(0, 0, 0, 0)'; }), 'the sheet has its own look: a card of a readable width over the page');
+  const D = 'dialog.bsheet[open]';
+  await page.click('#btn-signin'); await page.click(`${D} [data-in="more"]`); await page.click(`${D} [data-in="wc"][data-provider=""]`);
+  await page.waitForSelector(`${D} .wc-qr svg`, { timeout: 60000 });
+  ok(/Copy link/.test(await page.textContent(D)) && (await page.locator('dialog[open]').count()) === 1, 'with no wallet in the browser, a wallet app is offered, and its code shows in the same sheet');
+  ok(await page.$eval(D, (d) => { const r = d.getBoundingClientRect(); return r.width > 300 && r.width <= 470 && getComputedStyle(d).backgroundColor !== 'rgba(0, 0, 0, 0)'; }), 'the sheet brings its own look to a page that has none for it');
   await page.evaluate(() => window.__wcfake.approve());
-  await page.waitForFunction(() => !/^(Sign in|Open wallet)$/.test(document.querySelector('#chip-label')?.textContent || 'Sign in'), null, { timeout: 90000 });
-  ok(asked.length === 2 && !(await page.$('dialog.wcx[open]')), `the wallet app opens the key with two signatures and the sheet goes (${await page.textContent('#chip-label')})`);
-  // tacit.js ending its Ethereum wallet ends the session in the wallet app
-  const url = readFileSync(join(DAPP, 'sats/app.js'), 'utf8').match(/const TACIT_URL = '([^']+)'/)[1];
-  await page.evaluate(async (u) => { (await import(u)).ethWallet.disconnect(); }, url);
-  await page.waitForFunction(() => window.__wcfake.disconnected === 1, null, { timeout: 15000 });
-  ok(true, 'ending the Ethereum wallet ends the WalletConnect session');
+  await page.waitForSelector('#connected:not(.hidden)', { timeout: 90000 });
+  ok(asked.length === 2 && !(await page.$('dialog[open]')) && /^bc1/.test(await page.textContent('#chip-label')), `the wallet app opens the key with two signatures and the sheet goes (${await page.textContent('#chip-label')})`);
+  await page.click('#btn-lock'); await page.waitForSelector('#connect:not(.hidden)', { timeout: 15000 });
+  ok(await page.textContent('#btn-signin') === 'Open your wallet', 'locked, the page offers the same wallet again');
+  await page.click('#btn-signin'); await page.waitForSelector('#connected:not(.hidden)', { timeout: 90000 });
+  ok(asked.length === 3, 'and one press and one signature in the wallet app open it, with no new code');
   ok(!errors.length, `no page errors or blocked requests (${errors.slice(0, 2).join(' | ')})`);
 } catch (e) { fails++; console.log('FAIL   ' + (e.stack || e).toString().split('\n').slice(0, 4).join(' / ')); }
 await browser.close(); server.close();

@@ -1,5 +1,10 @@
 (function () {
   // the sheets the first paint does not wait for are asked for as print ones (index.html): each is the screen's as soon as it is here
+  // Sign in, pressed before the page's module could answer: the button says so, and is answered when it is here (front/main.js)
+  document.addEventListener('click', function (e) {
+    var w = e.target.closest && e.target.closest('#wallet');
+    if (w && !w.onclick) { window.__walletAsk = 1; document.getElementById('wallet-label').textContent = 'Opening…'; }
+  }, true);
   // (the front page's own, #page-css, once something is painted: the styles in the page are the part of it that the plain page shows. `whole`: it is in already, see below)
   var whole = false;
   document.addEventListener('load', function (e) {
@@ -120,18 +125,16 @@
       var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
       else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
-      var w = e.target.closest && e.target.closest('#wallet');
-      if (w && !w.onclick) window.__walletAsk = 1;      // Sign in, pressed before the module could answer: it is answered when it is here (front/main.js)
     }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=ca2c5d54';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=bde454ff';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=658b3d93';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=6855e685';
         document.head.appendChild(tac);
       }
     }

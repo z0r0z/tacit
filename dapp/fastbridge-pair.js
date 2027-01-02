@@ -962,7 +962,8 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
   }
   async function recoverBatches(pages = 12) {
     if (typeof btc.history !== 'function') return 0;
-    const kept = await stores.fwd.list(), known = new Set(kept.map((r) => r.id)), held = new Set(kept.filter((r) => r.lock && r.lock.txid).map((r) => `${r.lock.txid}:${r.lock.vout}`));
+    // (an aborted swap is not known: its lock may have reached Bitcoin after all, and then this finds it again and tends its refund, as the lone lock's recovery does)
+    const kept = (await stores.fwd.list()).filter((r) => r.phase !== 'aborted'), known = new Set(kept.map((r) => r.id)), held = new Set(kept.filter((r) => r.lock && r.lock.txid).map((r) => `${r.lock.txid}:${r.lock.vout}`));
     const keys = await candidateKeys(), found = [];
     for (const tx of await btc.history(btc.address, pages)) {
       if (!tx.vin || !tx.vin.length || !tx.status || !tx.status.confirmed) continue;

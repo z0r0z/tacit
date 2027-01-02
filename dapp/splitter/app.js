@@ -1,7 +1,7 @@
-import '/relay-route.js?cb=eb914a6d';
+import '/relay-route.js?cb=1f01cfcd';
 // The tip splitter page: what an EthSplitter holds, who it pays and in what proportion, a button that sends the balance on, a form the owner
 // uses to change the list, and a form that deploys a new one. Reads go to Ethereum's public nodes, one after another; sends go through the
-// injected wallet. Nothing is kept except the address of the splitter being looked at (and the arguments of the one deployed here, for
+// connected wallet. Nothing is kept except the address of the splitter being looked at (and the arguments of the one deployed here, for
 // its Etherscan form).
 import {
   SEL, TOPIC, MAX_RECIPIENTS, encDistribute, encSetShares, encDeployArgs, deployData, decodeShares, decodeAddress,
@@ -10,7 +10,7 @@ import {
 import { SPLITTER_INITCODE } from '/splitter/bytecode.js?cb=6e21588e';
 import { bodyType } from '../rpc-body.js';
 import { addrView, addrFlat } from '../address-view.js';
-import { guardProvider, declinedWords } from '../wallet-prompts.js';
+import { makeConnect } from '/trade/connect.js?cb=794af555';
 import { ETH_NODES, ETH_LOG_NODES } from '/eth-nodes.js';
 
 const API = 'https://api.tacit.finance';
@@ -73,48 +73,27 @@ async function rpc(method, params, hosts = RPCS) {
   }
   throw last || new Error('no node answered');
 }
-// The wait follows a speed-up or cancel in the wallet (activity.js waitMined, loaded when first wanted: a speed-up sends another transaction at the same nonce and the
-// first hash never confirms); where that cannot load, it is the plain wait it was.
-async function waitMined(hash, ms) {
-  const A = await import('../activity.js').catch(() => null);
-  if (A?.waitMined) return A.waitMined({ read: rpc, hash, timeoutMs: ms, every: 4000 });
-  for (const end = Date.now() + ms; Date.now() <= end; await new Promise((res) => setTimeout(res, 4000))) {
-    const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (rc) return { rc };
-  }
-  return { timeout: true };
-}
-async function waitReceipt(hash, ms = 20 * 60e3) {
-  const w = await waitMined(hash, ms);
-  if (w.replaced) throw new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined.');
-  if (!w.rc) throw new Error('Not confirmed after 20 minutes. It can still land: check the transaction on Etherscan.');
-  if (w.rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
-  return w.rc;
-}
 
 // ── wallet ──
-const provider = () => guardProvider(window.ethereum || null);
-async function ensureChain() {
-  const id = await provider().request({ method: 'eth_chainId' });
-  if (parseInt(id, 16) === 1) return;
-  await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-  if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) !== 1) throw new Error('Switch your wallet to Ethereum, then try again.');
-}
-async function connect() {
-  if (!provider()) throw new Error('No wallet found in this browser. The Safe batch below works without one.');
-  const accts = await provider().request({ method: 'eth_requestAccounts' });
-  S.account = lc(accts[0]);
-  await ensureChain();
-  paint();
-  return S.account;
-}
+const conn = makeConnect({
+  name: 'tacit splitter', describe: 'Where wrap tips wait, and who they go on to.', rpc, rewards: false, busy: () => S.sending,
+  rows: () => (isOwner() ? '<div class="kv"><span>This splitter</span><b>You are its owner</b></div>' : ''),
+  say: (html, bad) => { OUT.deploy.className = `status ${bad ? 'err' : ''}`.trim(); OUT.deploy.innerHTML = html; },
+  onChange: () => { S.account = conn.W.account ? lc(conn.W.account) : null; paint(); },
+});
+$('#wallet-chip').hidden = false;
+const { wallet } = conn;
 async function sendTx(tx) {
-  if (!S.account) await connect();
-  await ensureChain();
-  const A = await import('../activity.js').catch(() => null), ask = () => provider().request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx, chainId: '0x1' }] });
-  return A?.sendGuess ? A.sendGuess({ read: rpc, request: ask, from: S.account, to: tx.to, value: tx.value ? BigInt(tx.value) : 0n, data: tx.data || '0x' }) : ask();   // (with the guess a wallet on a private mempool needs)
+  if (!S.account && !(await conn.connect())) throw new Error('Connect a wallet to send this, or use the Safe batch below.');
+  return wallet.sendTx({ from: S.account, ...tx });
 }
-const walletWords = (e) => (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message || '') ? declinedWords(e) : String(e?.message || e).slice(0, 240));
+// the receipt of what was sent, or of the speed-up that took its place
+async function waitReceipt(hash) {
+  const rc = await wallet.receipt(hash, { timeoutMs: 20 * 60e3, every: 4000 });
+  if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
+  return rc;
+}
+const walletWords = (e) => String(e?.message || e).slice(0, 240);
 
 // ── state ──
 const S = { addr: null, account: null, owner: null, shares: null, balance: 0n, block: 0, recip: [], quote: null, logs: [], err: null, rows: null, dirty: false, sending: false, deploy: { owner: OPS_MULTISIG, rows: START_ROWS.map((r) => [...r]), ownerOk: false }, gas: null };
@@ -225,15 +204,9 @@ function paint() {
   paintAddr(); paintState();
   if (!typing($('#p-edit'))) paintEdit(); else S.editCheck?.();       // what depends on who is connected is updated in place
   if (!typing($('#p-deploy'))) paintDeploy();
-  paintNext(); paintChip(); paintRelay();
+  paintNext(); paintRelay();
 }
 function paintAddr() { const i = $('#addr-in'); if (i && document.activeElement !== i) i.value = S.addr || ''; }
-function paintChip() {
-  const chip = $('#wallet-chip'); if (!provider()) return;
-  chip.hidden = false;
-  $('#wallet-dot').className = `dot ${S.account ? 'on' : ''}`;
-  $('#wallet-label').textContent = S.account ? `${short(S.account, 4)}${isOwner() ? ' · owner' : ''}` : 'Connect';
-}
 const ago = (blocks) => { const s = blocks * 12; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
 function paintState() {
@@ -435,18 +408,11 @@ function openAddr(a) {
   load();
 }
 $('#pick').addEventListener('submit', (e) => { e.preventDefault(); openAddr($('#addr-in').value.trim()); });
-$('#wallet-chip').addEventListener('click', () => connect().catch((e) => alert(walletWords(e))));
-if (provider()?.on) {
-  provider().on('accountsChanged', (a) => { S.account = a[0] ? lc(a[0]) : null; paint(); });
-  provider().on('chainChanged', () => paint());
-}
 (async () => {
   let missed = false;
   loadRelay(); setInterval(() => { if (document.hidden) missed = true; else loadRelay(); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && missed) { missed = false; loadRelay(); } });
   rpc('eth_gasPrice', []).then((g) => { S.gas = BigInt(g); if (!typing($('#p-deploy'))) paintDeploy(); }).catch(() => {});   // not under someone typing: the fee shows on the next redraw
-  paintChip();
-  if (provider()) provider().request({ method: 'eth_accounts' }).then((a) => { if (a[0]) { S.account = lc(a[0]); paint(); } }).catch(() => {});
   const fromHash = location.hash.replace(/^#/, '');
   const start = isAddress(fromHash) ? fromHash : store.get().addr;
   if (isAddress(start)) openAddr(start); else paint();

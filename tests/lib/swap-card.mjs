@@ -27,8 +27,8 @@ function answer3(rs) {
 }
 const ETH_USD = '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419', BTC_USD = '0xf4030086522a5beea4988f8ca5b36dbc97bee88c';   // Chainlink's feeds
 
-/// call(to, data): what a contract answers, or null for a revert. balance(address): its ETH, in wei. http(url): an answer of another service.
-export async function openCard({ url = 'https://tacit.finance/swap', call = () => null, balance = () => 10n * 10n ** 18n, gasPrice = 10n ** 9n, http = () => undefined, account = '0x' + '11'.repeat(20), wallet = {}, host = {} } = {}) {
+/// call(to, data, node): what a contract answers, or null for a revert. balance(address, node): its ETH, in wei. http(url): an answer of another service. before(): run once the page's storage is there.
+export async function openCard({ url = 'https://tacit.finance/swap', call = () => null, balance = () => 10n * 10n ** 18n, gasPrice = 10n ** 9n, http = () => undefined, account = '0x' + '11'.repeat(20), wallet = {}, host = {}, before = null } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><main><div id="card"></div></main></body></html>', { url, pretendToBeVisual: true }), w = dom.window;
   for (const k of ['window', 'document', 'localStorage', 'sessionStorage', 'location', 'history', 'HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'MouseEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser', 'customElements', 'HTMLDialogElement', 'HTMLInputElement', 'StorageEvent', 'requestAnimationFrame', 'cancelAnimationFrame']) {
     const v = k === 'window' ? w : w[k];
@@ -41,12 +41,12 @@ export async function openCard({ url = 'https://tacit.finance/swap', call = () =
   globalThis.WebSocket = class { constructor() { throw new Error('no sockets in this test'); } };
   w.HTMLElement.prototype.scrollIntoView = () => {};
   const asked = [], sent = [];   // every request made, and every transaction the wallet was asked for
-  const one = (to, data) => {
+  const one = (to, data, node) => {
     const t = to.toLowerCase(), now = Math.floor(Date.now() / 1000), sel = data.slice(0, 10);
     if (t === MC3 && sel === '0x0f28c97d') return '0x' + word(now);
-    if (t === MC3 && sel === '0x4d2301cc') return '0x' + word(balance('0x' + data.slice(34, 74)));
+    if (t === MC3 && sel === '0x4d2301cc') return '0x' + word(balance('0x' + data.slice(34, 74), node));
     if (sel === '0xfeaf968c' && (t === ETH_USD || t === BTC_USD)) return '0x' + word(1) + word((t === ETH_USD ? 3000n : 90000n) * 10n ** 8n) + word(now - 60) + word(now - 60) + word(1);
-    return call(t, data);
+    return call(t, data, node);
   };
   globalThis.fetch = w.fetch = async (to, init = {}) => {
     let body = null; try { body = init.body ? JSON.parse(init.body) : null; } catch { /* not JSON */ }
@@ -58,17 +58,18 @@ export async function openCard({ url = 'https://tacit.finance/swap', call = () =
       case 'eth_chainId': return ok('0x1');
       case 'eth_gasPrice': return ok('0x' + gasPrice.toString(16));
       case 'eth_blockNumber': return ok('0x1800000');
-      case 'eth_getBalance': return ok('0x' + BigInt(balance(body.params[0])).toString(16));
+      case 'eth_getBalance': return ok('0x' + BigInt(balance(body.params[0], String(to))).toString(16));
       case 'eth_getBlockByNumber': return ok({ number: '0x1800000', timestamp: '0x' + Math.floor(Date.now() / 1000).toString(16), baseFeePerGas: '0x' + gasPrice.toString(16) });
       case 'eth_call': {
         const { to: at, data } = body.params[0];
-        if (at.toLowerCase() === MC3 && data.startsWith('0x82ad56cb')) { const rs = []; for (const c of calls3(data)) rs.push(await one(c.to, c.data)); return ok(answer3(rs)); }
-        const r = await one(at, data);
+        if (at.toLowerCase() === MC3 && data.startsWith('0x82ad56cb')) { const rs = []; for (const c of calls3(data)) rs.push(await one(c.to, c.data, String(to))); return ok(answer3(rs)); }
+        const r = await one(at, data, String(to));
         return r == null ? no() : ok(r);
       }
       default: return no();
     }
   };
+  before?.();
   const { mountSwapCard } = await import(DAPP + 'swap/card.js');
   const $ = (s) => w.document.querySelector(s);
   const card = mountSwapCard($('#card'), { W: { account, prov: null }, moves: { key: () => null, chain: 1 }, copy: async () => true, connect: async () => {}, getUx: async () => { throw new Error('no pool here'); }, recent: false,

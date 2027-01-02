@@ -2,7 +2,7 @@
 // The pool is the Precision pool's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): ETH and TAC go into the pool, its shares land in the wallet, and season 2's
 // points program pays the wallet for holding them, so nothing is staked; what it pays is claimed on /rewards/. Figures are read as /assets/ and /rewards/ read them
 // (trade/farm-read.js), so the APR is the same on each. The form stands in the page before this script runs (build/build.mjs farmForm): it is worked here, not drawn.
-import { makeConnect } from '/trade/connect.js?cb=3735ecba';
+import { makeConnect } from '/trade/connect.js?cb=794af555';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
@@ -159,7 +159,7 @@ addEventListener('keydown', (e) => {
 });
 paint();
 readAll();
-// a button of the form or Sign in, pressed before this script was here to answer (the page's head keeps which): it is pressed now
+// a button of the form pressed before this script was here to answer (the page's head keeps which): it is pressed now
 const early = window.early; window.early = null;
 early?.click();
 addEventListener('visibilitychange', () => { if (!document.hidden && !form.busy() && S.read) readAll(); });

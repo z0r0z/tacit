@@ -108,6 +108,19 @@ Object.defineProperty(keeperFetch, 'sealed', { get: enabled });
 // may go direct: a chain read is public data, and a page that stopped reading the chain whenever the route did would be of no use. A route that fails is left alone for
 // a minute, so the page does not wait on it for every read. A refusal of a particular call (403: not a carried method, too wide a range) falls back for that call only, except a read that names the person's own (below).
 const RPC_PAUSE_MS = 60_000, RPC_WAIT_MS = 6000;
+// That minute, for one reader. It is not taken where the person's own connection was down or has only just come back: that says nothing of the route, and what they read next would go to a node in the open.
+// A connection that comes back ends every rest there is. `start(true)`: the route itself answered that it cannot.
+const LINE_SETTLES_MS = 10_000;
+let lineUps = 0, lineUpAt = -Infinity;
+globalThis.addEventListener?.('online', () => { lineUps++; lineUpAt = Date.now(); });
+function roadRest(now) {
+  let until = 0, ups = 0;
+  return {
+    get until() { return ups === lineUps ? until : 0; },
+    get on() { return now() < this.until; },
+    start(said = false) { if (!said && (globalThis.navigator?.onLine === false || Date.now() - lineUpAt < LINE_SETTLES_MS)) return; until = now() + RPC_PAUSE_MS; ups = lineUps; },
+  };
+}
 const isLocal = (u) => { try { const h = new URL(u).hostname; return h === 'localhost' || h === '[::1]' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h); } catch { return true; } };
 
 // A chain read that names something of the person's own: a fixed-pool note's commitment or nullifier hash, or a transaction they made. A node that answered it would learn which note or
@@ -140,14 +153,14 @@ export const namesBox = (body) => {
 };
 
 export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
-  let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
+  const rest = roadRest(now);   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
     // a read that names the person's own (see `namesNote`) is not given to a node when the road fails: it fails, and nothing is sent in the open
     const hold = post && !local && (namesBox(init.body) || !!sensitive?.(init.body));
     const direct = () => (hold ? Promise.reject(ownDown()) : fetchImpl(url, init));
     if (!keeperBase || !enabled() || !ready() || !post || local) return direct();
-    if (now() < rpcSkipUntil) return direct();
+    if (rest.on) return direct();
     try {
       let timer;
       const r = await Promise.race([
@@ -155,10 +168,10 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a chain read')), RPC_WAIT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (r.status === 200) return r;
-      if (r.status >= 500 || r.status === 429) rpcSkipUntil = now() + RPC_PAUSE_MS;
+      if (r.status >= 500 || r.status === 429) rest.start(true);
     } catch (e) {
       if (init.signal?.aborted) throw e;
-      rpcSkipUntil = now() + RPC_PAUSE_MS;
+      rest.start();
     }
     return direct();
   };
@@ -264,7 +277,8 @@ const routedSealed = (name, nostr = true, key = nostr ? name : `${name} near`) =
 // `nostr: false`: a read no page needs, which fails when no forwarder answers and opens no socket to the public relays.
 // The fetch it returns has `carries(url, init)`: whether that request is one of the carried ones, for a caller that sends nothing the road does not carry (dapp/pool-v2/relay.js).
 function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true, nostr = true } = {}) {
-  let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
+  const rest = roadRest(now);
+  let agreed = false, declinedUntil = 0, asking = null;
   const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
     agreed = !!answer;
     if (!agreed) declinedUntil = now() + RPC_PAUSE_MS;
@@ -298,7 +312,7 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     const named = hit[2] === 'named';
     const read = method === 'GET' || hit[2] === 'read' || named;
     const wait = hit[3] || readWait;
-    if (!read || now() >= skipUntil) {
+    if (!read || !rest.on) {
       try {
         let timer;
         const go = routedSealed(name, nostr).then((f) => f(u, init));
@@ -310,13 +324,13 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
         return r;
       } catch (e) {
         if (init.signal?.aborted) throw e;
-        if (!(e?.slow && !restOnSlow)) skipUntil = now() + RPC_PAUSE_MS;
+        if (!(e?.slow && !restOnSlow)) rest.start();
       }
     }
     if (read && !named) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
     if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) {
       // Keep a refusal quiet while failed writes continue, as before consent was shared.
-      declinedUntil = Math.max(declinedUntil, skipUntil);
+      declinedUntil = Math.max(declinedUntil, rest.until);
       throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true });
     }
     init.signal?.throwIfAborted();

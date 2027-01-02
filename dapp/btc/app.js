@@ -2,11 +2,11 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=24ea3ce4';
+import { makeAtomicLane, fmt, fmtMost, PAUSED, V2 } from '/swap/atomic.js?cb=6c5a43eb';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=d4b2bf29';
-import { makeAddEth } from '/btc/add-eth.js?cb=92d97b1d';
+import { makeAddEth } from '/btc/add-eth.js?cb=6666899e';
 import { mountSendPanel } from '/btc/panel.js?cb=8026fac9';
 import { makePayout } from '/btc/payout.js?cb=7e57c29a';
 
@@ -57,6 +57,8 @@ const marketModule = () => {
   return (marketModuleP ||= import('/swap/atomic-market.js?cb=587a6d8d').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
+  // while no new swap can start there is nothing to price and nobody to list: neither the boards nor the older lane's provider are asked
+  if (PAUSED) { $('cap').textContent = 'New BTC ⇄ ETH swaps return with Tacit V2, and the providers are listed here then.'; setSum('pv-at', 'back with Tacit V2'); return Promise.resolve(null); }
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
     mkAt = Date.now();
     const p = marketModule().then((M) => M.readMarket().then((m) => { const x = { ...m, estimate: (d, a) => M.estimate(m, d, a) }; paintProviders(x); return x; }));
@@ -107,9 +109,10 @@ function paintProviders(m) {
 }
 
 // ── the house provider's fees: back into its capacity up to its target, then to TAC buybacks (a line, a bar, the figures; nothing when it does not say) ──
+// (it is the older lane's provider: asked only while that lane takes new swaps)
 let fundAt = 0;
 function fund() {
-  if (Date.now() - fundAt < FUND_MS) return;
+  if (PAUSED || V2 || Date.now() - fundAt < FUND_MS) return;
   fundAt = Date.now();
   fetch(`${HOUSE}/info`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).then(paintFund, () => paintFund(null));
 }
@@ -258,6 +261,7 @@ $('wallet').addEventListener('click', () => {
   if (!lane.unlocked) { lane.signIn().then(paintChip, paintChip); return; }
   const pop = $('acct-pop'); pop.hidden = !pop.hidden; $('wallet').setAttribute('aria-expanded', String(!pop.hidden));
 });
+window.walletPressed?.(() => { paintChip(); lane.signIn().then(paintChip, paintChip); });      // a press made before this was here (side-early.js)
 $('acct-pop').addEventListener('click', (e) => { const c = e.target.closest('[data-copy]'); if (c) { try { navigator.clipboard.writeText($(c.dataset.copy).textContent).then(() => { c.textContent = 'Copied'; setTimeout(() => { c.textContent = 'Copy'; }, 1500); }, () => {}); } catch { /* no clipboard */ } return; } if (e.target.closest('[data-acct="out"]')) { $('acct-pop').hidden = true; lane.lock(); paintChip(); } });
 document.addEventListener('click', (e) => { if (!e.target.closest('#acct')) { $('acct-pop').hidden = true; $('wallet').setAttribute('aria-expanded', 'false'); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('acct-pop').hidden = true; $('wallet').setAttribute('aria-expanded', 'false'); } });
@@ -273,7 +277,7 @@ for (const ev of ['pointerenter', 'focusin', 'touchstart']) $('atomic').addEvent
 // panel, or a swap found again from the key, which does not know its amount) the amount is chosen here, up to the largest private amount that goes in one
 // withdrawal (Max), and the dialog sends it and shows the Etherscan link.
 async function withdraw({ id = null, units = null } = {}) {
-  const { overlay } = await import('/trade/sheet.js?cb=dc9667e1');
+  const { overlay } = await import('/trade/sheet.js?cb=222af970');
   const o = overlay({ title: 'Send ETH to an address' });
   const own = lane.ethAddress(), fixed = units != null && units > 0n;
   const field = 'min-height:40px;padding:6px 10px;font:13px var(--mono, monospace)';

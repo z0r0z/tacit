@@ -19,7 +19,7 @@ const MAINNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ || 'https
 let btcPoolRoute = null;
 const relayRouted = async (url, init) => {
   let f = null;
-  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=0dbd891d').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
+  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=ed1738d5').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
   if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');
   return (f || ((u, i) => globalThis.fetch(u, i)))(url, init);
 };
@@ -1347,7 +1347,7 @@ export function mount(root, ctx) {
   function errLine(id) { return errs[id] ? el('div', { class: 'err', role: 'alert' }, errs[id]) : null; }
 
   function buyBlocker() {
-    if (!who?.connected) return 'Connect a wallet above first.';
+    if (!who?.connected) return 'Sign in above first.';
     if (faucet.loading) return 'Checking the faucet…';
     if (faucet.error) return 'The faucet is offline right now. Try again in a few minutes.';
     if (!(faucet.status.open_sales || []).length) return 'No lots listed right now. The faucet relists every few minutes.';
@@ -1660,7 +1660,7 @@ export function mount(root, ctx) {
     autoscan();
     intro.textContent = who?.connected
       ? 'Each step is one signet transaction. Progress is saved in this browser.'
-      : 'Connect a wallet above to start. Each step is one signet transaction.';
+      : 'Sign in above to start. Each step is one signet transaction.';
     const ph = phases();
     renderSats(ph.sats);
     if (SINGLE_ACTION_JOIN) renderJoin(ph.join); else { renderGet(ph.get); renderShield(ph.shield); }
@@ -1880,7 +1880,7 @@ export function mountMainnet(root, ctx) {
         : 'Gasless relay: coming soon. Shielding, payments and exits all work now — each pays its own Bitcoin network fee.'));
 
     if (!who?.connected) {
-      items.push(el('p', { class: 'note' }, `Connect a wallet above to shield, pay and exit ${sel.ticker} in the pool.`));
+      items.push(el('p', { class: 'note' }, el('button', { class: 'link-btn', type: 'button', onclick: () => ctx.signIn?.() }, 'Sign in'), ` to shield, pay and exit ${sel.ticker} in the pool.`));
       root.replaceChildren(...items.filter((x) => x != null));
       return;
     }

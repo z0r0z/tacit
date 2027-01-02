@@ -79,7 +79,6 @@ try {
   {
     const { ctx, page, errors } = await open();
     await signIn(page, errors, 'new');
-    for (const sel of ['[data-in="create"]', 'button:has-text("Create")']) if (await page.locator(sel).count()) await page.click(sel).catch(() => {});
     await page.waitForFunction(() => !!(sessionStorage.length), null, { timeout: 30_000 });
     await waitText(page, '#a-go', /Swap BTC → ETH|Add|Fund|Not enough|enough/i, 90_000, errors).catch(async (e) => { await shot(page, 'passkey-stuck'); throw e; });
     ok('passkey: the page signs in and the lane quotes over pool v2');
@@ -136,7 +135,7 @@ try {
   {
     const { ctx, page, errors } = await open(false);
     await signIn(page, errors, 'new');
-    await page.waitForFunction(() => !!(sessionStorage.length), null, { timeout: 30_000 });
+    await page.click('[data-later]', { timeout: 30_000 });      // the offer of a copy of the key, which this device alone holds
     await waitText(page, 'body', /gives no v2 key/i, 60_000, errors).catch(async (e) => { await shot(page, 'device-bound'); throw new Error(e.message.slice(0, 200)); });
     await shot(page, 's4-device-bound');
     ok('a passkey that is not synced: the lane says it has no v2 key');

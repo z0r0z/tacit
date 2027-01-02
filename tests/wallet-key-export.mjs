@@ -80,16 +80,20 @@ try {
   // ── signed out ──
   await page.waitForSelector('#wallet');
   await openSheet();
+  await page.click('#ws-help');
   ok(/Where do I find my Tacit private key\?/.test(await text('#sheet-wallet')), 'signed out, the sheet’s help says where the key is once signed in');
+  await page.click('#ws-back');
 
   // ── signed in with the wallet ──
   await page.waitForTimeout(1500);
   await page.click('#sheet-wallet #ws-in [data-in="eth"]');
   await opened(1);
   await page.waitForSelector('#sheet-wallet #w-key', { timeout: 30000 }).catch(async (e) => { console.log('sheet said: ' + (await text('#wallet-body')).slice(0, 700), '| toasts:', await page.evaluate(() => (window.__toasts || []).join(' // ')), '| err:', await page.evaluate(() => [...document.querySelectorAll('.err, [role="alert"], .status')].map((e) => e.textContent.trim()).filter(Boolean).join(' / ')), 'calls:', await page.evaluate(() => (window.__calls || []).join()), errors.slice(0, 3), blocked.slice(0, 2)); throw e; });
-  const how = await page.evaluate(() => { const p = document.querySelector('#w-key').nextElementSibling, more = p.nextElementSibling; return (p.textContent + ' ' + (more.matches('details') ? more.textContent : '')).replace(/\s+/g, ' ').trim(); });   // the paragraph, and the line about another device that opens under it
-  ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#pay-h'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'Back up your key sits right under the address card, ahead of the rest');
-  ok(/recovery phrase/.test(how) && /device without your wallet/.test(how) && /Paste a key/.test(how), `a wallet sign-in is told its recovery phrase brings the key back, and that the copied key signs in on a device without the wallet: ${how.slice(0, 90)}…`);
+  ok(await page.$eval('#w-key', (d) => !d.open) && !(await page.isVisible('#w-backup')), 'a key its wallet brings back keeps its backup behind one row');
+  await page.click('#w-key > summary');
+  const how = await text('#w-key .note');
+  ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#w-eth'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'Back up your key comes ahead of the other rows');
+  ok(/recovery phrase/.test(how) && /without that wallet, copy the key, then choose Use a private key/.test(how), `a wallet sign-in is told its recovery phrase brings the key back, and that the copied key signs in without the wallet: ${how.slice(0, 90)}…`);
   ok(!!(await page.$('#w-backup')), 'a wallet sign-in has a Copy key button');
   const tacit = (await page.evaluate(() => document.querySelector('#w-tacit .full code')?.textContent || '')).trim();
   ok(tacit.length > 100, `the Tacit address is read (${tacit.length} characters)`);
@@ -102,10 +106,16 @@ try {
   await page.waitForFunction(() => /Key copied/.test(document.body.textContent), null, { timeout: 15000 }).catch(() => {});
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   ok(/^[0-9a-f]{64}$/.test(copied), 'the second press puts the 64-character key on the clipboard');
-  ok(await text('#w-backup') === 'Copy key', 'and the button goes back to Copy key');
-  ok(/cleared from the clipboard in a minute/.test(await page.evaluate(() => document.body.textContent)), 'the page says the copy is cleared from the clipboard in a minute');
+  ok(await text('#w-backup') === 'Clear clipboard', 'and for the next minute the same button takes it off again');
+  ok(/clears the clipboard after a minute/.test(await page.evaluate(() => document.body.textContent)), 'the page says the copy is cleared from the clipboard in a minute');
   await page.waitForTimeout(61000);
   ok((await page.evaluate(() => navigator.clipboard.readText())) === '', 'a minute later the key is no longer on the clipboard');
+  ok(await text('#w-backup') === 'Copy key', 'and the button goes back to Copy key');
+  await page.click('#w-backup'); await page.click('#w-backup');
+  await page.waitForFunction(() => document.querySelector('#w-backup').textContent === 'Clear clipboard', null, { timeout: 15000 });
+  await page.click('#w-backup');
+  await page.waitForFunction(() => document.querySelector('#w-backup').textContent === 'Copy key', null, { timeout: 15000 });
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === '', 'a press on Clear clipboard takes a key off it at once');
 
   // ── Show key: the same key on screen, so it never has to pass through the clipboard ──
   const secretHidden = () => page.$eval('#w-secret', (e) => e.hidden && !e.textContent);
@@ -171,13 +181,15 @@ try {
   await page.click('#w-lock');
   await page.waitForFunction(() => !document.querySelector('#sheet-wallet #w-key'), null, { timeout: 15000 });
   if (!(await page.$('#sheet-wallet[open]'))) await openSheet();
+  if (await page.$('#sheet-wallet #ws-other')) await page.click('#sheet-wallet #ws-other');      // the wallet opened before is offered first
   await page.evaluate(() => document.querySelector('#sheet-wallet [data-in="paste"]').click());
   await page.evaluate((h) => { const i = document.querySelector('#sheet-wallet input[type="password"]'); i.value = h; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sheet-wallet [data-in="key"]').click(); }, copied);
   await opened(2);
   await page.waitForSelector('#sheet-wallet #w-key', { timeout: 60000 });
   const again = (await page.evaluate(() => document.querySelector('#w-tacit .full code')?.textContent || '')).trim();
   ok(again === tacit, 'the copied key, pasted, opens the same Tacit address');
-  ok(/pasted this key in/.test(await page.evaluate(() => document.querySelector('#w-key').nextElementSibling.textContent)), 'a pasted key says its own copy is the backup');
+  await page.click('#w-key > summary');
+  ok(/typed this key in, so your own copy is the backup/.test(await text('#w-key .note')), 'a typed key says its own copy is the backup');
   ok(!(await page.$('#w-backup')) && !(await page.$('#w-reveal')), 'and has no Copy key or Show key button');
   // a pasted key is the same wallet, so its own Ethereum and Bitcoin keys are there too, and take a single press
   await page.click('#w-other summary');

@@ -113,7 +113,7 @@ async function open(chain, { plain = false, connected = true, batch = false, ind
   const note = async () => { await page.waitForFunction(() => { const n = document.querySelector('#cnote')?.innerText || ''; return n && !/^(Confirm|Sent\. Waiting|Checking|Sign in your wallet)/.test(n); }, null, { timeout: 20000, polling: 60 }).catch(async () => { throw new Error(`no answer: ${await txt('.vt-end')}`); }); await page.waitForTimeout(80); return txt('#cnote'); };
   // (by the page's own button where that is what it says, otherwise by the one at the top: an NFT can be picked before there is a wallet)
   const linked = () => page.waitForFunction(() => !/^Connect/.test(document.querySelector('#wallet-label')?.textContent || 'Connect') && !/Connect a wallet/.test(document.querySelector('#vt-go')?.textContent || 'Connect a wallet'), null, { timeout: 12000 });
-  const connect = async () => { if (/Connect a wallet/.test(await txt('#vt-go'))) await go(); else await page.click('#wallet-chip'); const b = page.locator('.bsheet button, .bm-modal button', { hasText: /browser wallet|injected|metamask|detected/i }).first(); await Promise.race([b.waitFor({ timeout: 12000 }).then(() => b.click()), linked()]).catch(() => {}); await linked(); };
+  const connect = async () => { if (/Connect a wallet/.test(await txt('#vt-go'))) await go(); else await page.click('#wallet-chip'); await linked(); };
   if (early) await early(page);
   await page.waitForFunction(() => [...document.querySelectorAll('.vt:not(.wait) .vt-steps button, .vt [data-vt-again]')].some((e) => e.offsetParent), null, { timeout: 30000, polling: 30 });
   // (the page opens on depositing; these checks start from getting one unless one asks for the page as it opens)

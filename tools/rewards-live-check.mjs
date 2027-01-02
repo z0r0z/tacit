@@ -27,10 +27,7 @@ const open = async (wallet) => {
   return p;
 };
 const wait = (p, fn, ms = 30000) => p.waitForFunction(fn, null, { timeout: ms });
-const connectBrowserWallet = async (p) => {
-  await p.click('#wallet-chip');
-  await p.waitForSelector('.bsheet .way', { timeout: 15000 }).then(() => p.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
-};
+const connectBrowserWallet = (p) => p.click('#wallet-chip');      // the one wallet here is asked at once
 try {
   // the page, the list of what pays TAC, a lookup by address and by name, the token row
   let p = await open();
