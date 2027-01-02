@@ -175,13 +175,14 @@ replace it.
 - **Sats in and out.** Atomic swaps move sats in and out with no custodian. A BitVM peg and, once Bitcoin
   allows them, covenants can back the same pool unchanged.
 
-**Private ETH is live** on Ethereum, Base and Robinhood Chain at the same addresses: pool
+**The Pay pool**, for private ETH, is on Ethereum, Base and Robinhood Chain at the same addresses: pool
 `0x000000c2A20657CE25f2Ba99737933D031AFBEE9`, router `0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5`, verifier
 `0x000000b1c0e84CEc8AdF8278B90c4d6400DfB153`. Its proving key comes from a
 [public ceremony](https://tacit.finance/ceremony): 176 contributions, sealed with Bitcoin block 968840 (key hash
-`43d11e6e…5757`). Use it at [anon.wei.limo](https://anon.wei.limo/), at
-[tacit.finance/pay/eth](https://tacit.finance/pay/eth/), or from the ETH tab at
-[tacit.finance/sats](https://tacit.finance/sats). Integration:
+`43d11e6e…5757`). tacit.finance takes no new deposits into it. What it holds is sent and withdrawn, at any time, at
+[tacit.finance/pay/eth](https://tacit.finance/pay/eth/) or from the ETH tab at
+[tacit.finance/sats](https://tacit.finance/sats), and new private ETH goes into
+[Starfish](https://tacit.finance/starfish/). Integration:
 [docs/EVM-POOL.md](./docs/EVM-POOL.md); deployments: [contracts/deployments/evm-pool.json](./contracts/deployments/evm-pool.json).
 
 Specification: [SPEC §3.10](./SPEC.md#310-bitcoin-native-shielded-pool-live-on-mainnet-experimental). Design:

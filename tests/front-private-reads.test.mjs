@@ -32,9 +32,9 @@ test('a read on the person’s own road reaches the private reader only; every o
   assert.deepEqual(nodes, [['eth_call', 'https://a,https://b,wallet']]);
 });
 test('Private receive: what a one-time address holds is asked on the private road, and what it signed goes to a node, not through the connected wallet', async () => {
-  const asked = [], RPCS = ['https://a'], OWN = [], LOGS = ['https://logs'], waited = [];
+  const asked = [], RPCS = ['https://a'], OWN = [], LOGS = ['https://logs'], waited = []; let open = true;
   const p = page(['stealthCtx'], { RPCS, OWN_ROAD: OWN, ETH_LOG_NODES: LOGS, S: { key: { pubHex: 'aa' } }, chainMods: async () => [{ tacitChain: () => ({ seatsFrom: 7 }) }], rpc: async (m, q, u) => { asked.push([m, u]); return '0x'; }, sendTx: async () => '0xh', waitTx: async (h) => waited.push(h),
-    walletPriv() {}, recipientOf() {}, chainClient() {}, SCAN: '', toast() {}, chainPqExits() {} });
+    walletPriv() {}, recipientOf() {}, chainClient() {}, SCAN: '', toast() {}, chainPqExits() {}, payDepositsOpen: () => open });
   p.ctx.stealthCtx = vm.runInContext(lift('stealthCtx').replace(/import\('\/stealth-inbox\.js\?cb=\w+'\)/, 'Promise.resolve({})').replace('async function stealthCtx', '(async function') + ')', p.ctx);
   const [, c] = await p.go('stealthCtx()');
   for (const m of ['eth_getBalance', 'eth_call', 'eth_estimateGas', 'eth_getTransactionCount', 'eth_getTransactionReceipt']) { asked.length = 0; await c.rpc(m, []); assert.equal(asked[0][1], OWN, m); }
@@ -42,6 +42,8 @@ test('Private receive: what a one-time address holds is asked on the private roa
   for (const i of [0, 1]) { assert.deepEqual([...asked[i][1]], RPCS); assert.notEqual(asked[i][1], RPCS, 'its own list: the page’s own adds the connected wallet’s node'); }
   assert.equal(asked[2][1], LOGS);
   await c.waitTx('0xh'); assert.deepEqual(waited, ['0xh']);
+  assert.equal(typeof c.privateDeposit, 'function', 'ETH at a one-time address can go into the pool while it takes deposits');
+  open = false; assert.equal((await p.go('stealthCtx()'))[1].privateDeposit, null, 'and is not offered a pool that takes none');
 });
 test('a name typed is looked up by three private readers, and never in the open', async () => {
   const src = lift('getNames'), voices = [], asked = [];

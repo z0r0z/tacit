@@ -11,6 +11,7 @@ import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=
 import { vkHash } from '/evm-pool-zk-prover.js?cb=00ff69c2';
 import { poolRecipient } from '/pool-recipient.js';
 import { L2_BRIDGES } from '/evm-pool-gateway.js';
+import { payDepositsOpen } from '/deposit-pause.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from '../vendor/tacit-poseidon.min.js';
 import { guardProvider } from '../wallet-prompts.js';
 import { addrView } from '../address-view.js';
@@ -211,7 +212,8 @@ export async function mount(root, ctx) {
   }
 
   function signedOut() {
-    body.replaceChildren(el('p', { class: 'note' }, el('button', { class: 'link-btn', type: 'button', onclick: () => ctx.signIn() }, 'Sign in'), ' to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.'));
+    body.replaceChildren(el('p', { class: 'note' }, el('button', { class: 'link-btn', type: 'button', onclick: () => ctx.signIn() }, 'Sign in'), payDepositsOpen() ? ' to use private ETH on Ethereum, Base and Robinhood Chain, with the same key as your sats.'
+      : ' to open the private ETH you hold on Ethereum, Base and Robinhood Chain, then send or withdraw it.'));
   }
 
   function wallet() {
@@ -305,7 +307,7 @@ export async function mount(root, ctx) {
     if (held > 0n) p.textContent = stuck
       ? `${fmtEth(held)} is at your private ETH address. The relay collects it once it reaches ${fmtEth(min)} at today's gas price.`
       : `${fmtEth(held)} is at your private ETH address, on its way into your private balance.`;
-    else if (min) p.textContent = `At today's gas price, send at least ${fmtEth(min)} at a time.`;
+    else if (min && payDepositsOpen()) p.textContent = `At today's gas price, send at least ${fmtEth(min)} at a time.`;
     p.hidden = !p.textContent;
     const collect = root.querySelector('#eth-collect');
     if (collect) collect.hidden = !(held > 0n && (stuck || !chain.keeper));
@@ -315,7 +317,7 @@ export async function mount(root, ctx) {
 
   function main() {
     const w = wallet();
-    const relayed = !!chain.keeper;
+    const relayed = !!chain.keeper, open = payDepositsOpen();      // closed: the pool takes nothing new, and what is held or on its way in is kept in reach
     const sendBtn = el('button', { class: 'btn', type: 'button', disabled: !relayed }, 'Send privately');
     const wdBtn = el('button', { class: 'btn quiet', type: 'button', disabled: !relayed }, 'Withdraw');
     const checkBtn = el('button', { class: 'btn quiet sm', type: 'button', disabled: !relayed }, 'Check for payments');
@@ -324,12 +326,12 @@ export async function mount(root, ctx) {
     const val = (id) => root.querySelector('#' + id).value;
 
     body.replaceChildren(...[
-      el('p', { class: 'note' }, `Private ETH on ${chain.name}: proved on this device, sent by a relay, so you need no gas. Deposits to your private ETH address and withdrawals show on chain; payments inside the pool do not.`),
+      el('p', { class: 'note' }, `Private ETH on ${chain.name}: proved on this device, sent by a relay, so you need no gas. ${open ? 'Deposits to your private ETH address and withdrawals show on chain; payments inside the pool do not.' : 'This pool takes no new deposits: what you hold here is yours to send privately or withdraw.'}`),
       el('div', { class: 'kv' }, el('span', {}, 'private balance'), el('b', { id: 'eth-bal' }, '…')),
-      ...copyRow('private ETH address', w.receiveBox, `Send ETH here from any wallet or exchange on ${chain.name}. It moves into your private balance within minutes, less at most 0.25%.`),
+      ...(open ? copyRow('private ETH address', w.receiveBox, `Send ETH here from any wallet or exchange on ${chain.name}. It moves into your private balance within minutes, less at most 0.25%.`) : []),
       el('p', { class: 'note small', id: 'eth-wait', hidden: true }),
       el('div', { class: 'row' }, el('button', { class: 'btn quiet sm', type: 'button', id: 'eth-collect', hidden: true }, 'Collect it now from my wallet')),
-      ...copyRow('pool address', w.address, 'For private payments from other Tacit users: ETH in this pool, TAC in the pool on Bitcoin. Nothing on chain links a payment to it.'),
+      ...(open ? copyRow('pool address', w.address, 'For private payments from other Tacit users: ETH in this pool, TAC in the pool on Bitcoin. Nothing on chain links a payment to it.') : []),
       el('div', { class: 'row' }, checkBtn),
       relayed ? null : el('p', { class: 'note' }, `Sending and withdrawing open on ${chain.name} when its relay is announced.`),
       el('p', { class: 'note small', id: 'eth-fee', hidden: true }),
@@ -341,7 +343,7 @@ export async function mount(root, ctx) {
       field('eth-wto', 'To: any 0x address (a fresh one leaves no link to you)', '0x…'),
       field('eth-wamt', 'Amount (ETH)', '0.01', 'decimal'),
       el('div', { class: 'row' }, wdBtn),
-      ...(chain.chainId === 1 && relayed ? [
+      ...(open && chain.chainId === 1 && relayed ? [
         el('h3', {}, 'Move to an L2'),
         el('p', { class: 'note small' }, 'Moves ETH from here to your private ETH address on Base or Robinhood Chain through its canonical bridge, in one relayed transaction. It arrives in minutes and is collected into your private balance there. The amount is public on Ethereum; which of your notes paid is not.'),
         el('div', { class: 'seg', role: 'group', 'aria-label': 'Destination', id: 'eth-bdest' },

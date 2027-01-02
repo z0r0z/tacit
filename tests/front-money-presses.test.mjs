@@ -40,10 +40,10 @@ function page(names, over = {}) {
 }
 
 // ── a deposit with no ETH ──
-function deposit({ held = 1000, fee = 5 } = {}) {
+function deposit({ held = 1000, fee = 5, open = true } = {}) {
   const sent = [], t = { slug: 'usdc', sym: 'USDC', dec: 6, token: '0xa0', router: '0xb0' }, U = (x) => BigInt(x) * 10n ** 6n;
-  const p = page(['tokDepositSend', 'RPLAN', 'depositNow', 'hxDepositGo'], {
-    TOKEN_POOLS: [t], HX_WPAY: {}, hxDevSlug: () => 'usdc', hxChain: () => null, PB: { at: {} }, SEL: { balanceOf: '70a08231' }, ethCall: async () => '0x' + U(held).toString(16).padStart(64, '0'),
+  const p = page(['payTakes', 'tokDepositSend', 'RPLAN', 'depositNow', 'hxDepositGo'], {
+    payDepositsOpen: () => open, TOKEN_POOLS: [t], HX_WPAY: {}, hxDevSlug: () => 'usdc', hxChain: () => null, PB: { at: {} }, SEL: { balanceOf: '70a08231' }, ethCall: async () => '0x' + U(held).toString(16).padStart(64, '0'),
     getDeviceMods: async () => ({ routerDeposit() {} }), relayDeposit: async () => ({ fee: U(fee), gasPrice: 1n }), payFromRelay: (x, amount, plan) => ({ plan }), payFromTok: () => assert.fail('the wallet has no ETH to pay with'),
     tokenWallet: async () => ({ connect(x) { this.by = x; }, deposit(o) { sent.push([Number(o.amount) / 1e6, Number(this.by.plan.fee) / 1e6]); return '0xhash'; } }), tokenPull: async () => assert.fail('no approval from an account with no ETH'),
     waitTx: async () => ({}), payBals: async () => {}, tokenSync: async () => {}, rewardPop() {}, hxPts: () => null });
@@ -66,6 +66,12 @@ test('what was said is for that deposit only, and for three minutes', async () =
   p.clock.add = 181e3; await p.press(200);
   assert.deepEqual(p.sent, [], 'a fee said too long ago is read again'); await p.press(200);
   assert.deepEqual(p.sent, [[200, 5]]);
+});
+test('a pool that takes nothing new: a press says so, and nothing is asked of the wallet or the relay', async () => {
+  const p = deposit({ open: false });
+  await p.press(100); await p.press(100);
+  assert.match(p.said.at(-1), /The Pay pool takes no new deposits\. Nothing was sent\./); assert.ok(!/Press again/.test(p.said.join(' ')));
+  assert.deepEqual(p.sent, []);
 });
 test('a deposit the relay would not take is refused on the first press, not offered and then refused', async () => {
   const small = deposit(); await small.press(19);

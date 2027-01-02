@@ -1,9 +1,10 @@
-// Opt-in: the pay page's "Through a pool" mode in a real browser (Chromium), against an anvil fork of Ethereum mainnet.
+// Opt-in: the pay page's "Through a pool" panel in a real browser (Chromium), against an anvil fork of Ethereum mainnet.
 // The page's Ethereum RPC is routed to the fork; the pool's approval API, the explorer's log API and the relayer are
-// stand-ins backed by the fork; the circuit files come from ASSOC_ARTIFACTS. What runs is the page itself: the key's
-// pool account, a deposit signed in the page, its review status, a withdrawal proved in the page's worker and relayed
-// to the page's own fresh receive address, the account found again after a reload, a public exit, and the recovery
-// phrase. The page's CSP stays on, so a host it does not allow fails the run.
+// stand-ins backed by the fork; the circuit files come from ASSOC_ARTIFACTS. What runs is the page itself. Two deposits
+// are signed in it with its test switch for deposits on; then it is opened as people have it, taking none, and the rest is
+// done there: the account found again from the key, what the pool key holds sent to a wallet, a withdrawal proved in the
+// page's worker and relayed to the page's own fresh receive address, a public exit, and the recovery phrase. The page's
+// CSP stays on, so a host it does not allow fails the run.
 //   ASSOC_ARTIFACTS=<dir with the six circuit files>   PLAYWRIGHT=<path to playwright-core>   RPC=<mainnet url>
 //   node tests/assoc-pool-page.mjs
 import assert from 'node:assert';
@@ -32,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const hq = (n) => '0x' + BigInt(n).toString(16);
 const ETH = 10n ** 18n;
-const FEE_TO = '0xEC15c20015e72748F03065ed80c41cb882E3fB66', SENDER = '0x8888888888888888888888888888888888888888';
+const FEE_TO = '0xEC15c20015e72748F03065ed80c41cb882E3fB66', SENDER = '0x8888888888888888888888888888888888888888', OWN = '0x7777777777777777777777777777777777777777';
 let steps = 0;
 const ok = (c, m) => { if (!c) throw new Error('✗ ' + m); console.log('  ✓', m); steps++; };
 
@@ -180,16 +181,36 @@ try {
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 1400 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await services(ctx);
+  // the page takes deposits until this flag is set, and a wallet is there that has not been connected to it
+  await ctx.addInitScript(() => { if (localStorage.getItem('test-takes-none') !== '1') globalThis.__TACIT_PAY_DEPOSITS__ = 'on'; });
+  await ctx.addInitScript((addr) => {
+    let on = false;
+    const provider = { async request({ method }) {
+      if (method === 'eth_requestAccounts') { on = true; return [addr]; }
+      if (method === 'eth_accounts') return on ? [addr] : [];
+      if (method === 'eth_chainId') return '0x1';
+      if (/^wallet_/.test(method)) return null;
+      throw Object.assign(new Error('unsupported ' + method), { code: 4200 });
+    }, on() {}, removeListener() {} };
+    const info = { uuid: '00000000-0000-4000-8000-000000000001', name: 'Test Wallet', icon: 'data:image/svg+xml;base64,PHN2Zy8+', rdns: 'test.wallet' };
+    const announce = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info, provider }) }));
+    window.addEventListener('eip6963:requestProvider', announce); announce();
+  }, OWN);
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|favicon|blocked by CORS policy|net::ERR/.test(m.text())) errors.push(m.text()); });
   const shot = async (name) => { if (!SHOTS) return; mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: join(SHOTS, name + '.png'), fullPage: true }); };
 
+  const signIn = async () => {
+    await p.click('#form [data-gate]'); await p.click('dialog.bsheet [data-in="paste"]'); await p.fill('#ws-hex', tacitHex); await p.click('dialog.bsheet [data-in="key"]');
+    await p.waitForSelector('#tabs:not([hidden])', { timeout: 60e3 });
+  };
+  const text = async (q) => (await p.textContent(q).catch(() => '') || '').replace(/\s+/g, ' ').trim();
+
+  // ── with deposits on: the account is opened and two deposits are made ──
   await p.goto(`http://127.0.0.1:${WEB}/pay/eth/?pool=1`);
-  const signIn = async () => { await p.click('#form [data-gate]'); await p.click('dialog.bsheet [data-in="paste"]'); await p.fill('#ws-hex', tacitHex); await p.click('dialog.bsheet [data-in="key"]'); };
   await signIn();
-  await p.waitForSelector('#tabs:not([hidden])', { timeout: 60e3 });
   await p.click('#tabs [data-tab="deposit"]').catch(() => {});
   await p.waitForSelector('#dep-pool', { timeout: 30e3 });
   ok(true, 'the flag shows a third Deposit mode');
@@ -213,11 +234,39 @@ try {
   ok((await p.textContent('.pn')).includes('0.04975'), 'the deposit is listed as reviewing with its amount');
   await shot('pool-reviewing');
 
-  // approval, then a take-in to the page's own fresh address
   await approve(dep1.label);
   await p.click('#p-refresh');
   await p.waitForSelector('.pn .chip.go:text("Approved")', { timeout: 60e3 });
   ok(true, 'once the poster lists the label the deposit reads Approved');
+  await p.fill('#p-amt', '0.03');
+  await p.click('#p-dep');
+  await p.waitForSelector('.pn .chip:text("Reviewing")', { timeout: 120e3 });
+
+  // ── the page as people have it: it takes no deposits, and the account is found again from the key alone ──
+  await p.evaluate(() => localStorage.setItem('test-takes-none', '1'));
+  await p.reload();
+  await p.waitForSelector('#tabs:not([hidden])', { timeout: 60e3 }).catch(signIn);
+  await p.waitForSelector('.pn .chip.go:text("Approved")', { timeout: 90e3 });
+  ok((await p.$$eval('#tabs [role="tab"]:not([hidden])', (b) => b.map((x) => `${x.dataset.tab}${x.getAttribute('aria-selected') === 'true' ? '*' : ''}`))).join() === 'send,withdraw*', 'the page has Send and Withdraw, and opens on Withdraw');
+  ok(!(await p.$('#dep-pool')) && !(await p.$('#p-dep')) && !(await p.$('#p-amt')) && !(await p.$('#f-damt')), 'there is no form to deposit with');
+  const rows = await p.$$eval('.pn', (x) => x.map((e) => e.textContent.replace(/\s+/g, ' ')));
+  ok(rows.length === 2 && rows.some((r) => r.includes('0.04975') && /Approved/.test(r)) && rows.some((r) => r.includes('0.02985') && /Reviewing/.test(r)), `both deposits are listed under Withdraw: ${rows.map((r) => r.slice(0, 40)).join(' | ')}`);
+  await shot('closed-found');
+
+  // what the pool key holds goes to the wallet
+  const held = await bal(poolKey.address), had = await bal(OWN);
+  ok(/Your pool key ?holds 4\.9/.test(await text('#pool-host')), 'the panel says what the pool key holds');
+  await p.click('#p-conn');
+  await p.waitForSelector('#p-back', { timeout: 30e3 });
+  await p.click('#p-back');
+  await p.waitForSelector('#p-status :text("Sent to")', { timeout: 120e3 }).catch(async (e) => { console.log('   status:', await text('#p-status'), errors.slice(0, 3)); throw e; });
+  const left = await bal(poolKey.address), got = (await bal(OWN)) - had;
+  ok(got > held - 10n ** 15n && got + left < held && left < 10n ** 14n, `one press sent it to the connected wallet: ${got} of ${held} wei, ${left} left for no one`);
+  await p.waitForSelector('#p-back', { state: 'detached', timeout: 30e3 });
+  ok(/send it a little ETH first/.test(await text('#pool-host')) && (await text('#pool-host .addr code')).toLowerCase() === poolKey.address.toLowerCase(), 'an empty key shows its address, as a public exit is sent from it');
+  await shot('closed-returned');
+
+  // a take-in to the page's own fresh address
   await p.click('[data-take]');
   await p.waitForSelector('.pn-sheet .kv:has-text("Relay fee")', { timeout: 60e3 });
   await p.fill('#p-take', '0.02');
@@ -234,7 +283,7 @@ try {
   await p.click('#p-go');
   const seen = new Set();
   const watch = setInterval(async () => { const t = (await p.textContent('#p-status').catch(() => '') || '').replace(/\s+/g, ' ').trim(); if (t && !seen.has(t)) { seen.add(t); console.log('   status:', t.slice(0, 160)); } }, 1500);
-  await p.waitForSelector('#p-status :text("Sent")', { timeout: 420e3 }).catch(async (e) => {
+  await p.waitForSelector('#p-status :text("to your fresh address")', { timeout: 420e3 }).catch(async (e) => {
     await shot('pool-take-stuck');
     console.log('   errors so far:', errors.slice(0, 4).map((x) => x.slice(0, 700)));
     throw e;
@@ -244,28 +293,20 @@ try {
   ok(boxes.includes(r1.recipient.toLowerCase()) && boxes.indexOf(r1.recipient.toLowerCase()) >= 1, `the relay paid one of this key's fresh receive addresses (index ${boxes.indexOf(r1.recipient.toLowerCase())})`);
   ok(r1.amount === 20000000000000000n && r1.bps === 15n, `for 0.02 ETH at ${r1.bps} bps (the quote plus a fifth)`);
   ok((await bal(r1.recipient)) === r1.amount - (r1.amount * r1.bps) / 10000n, 'the address holds the amount less the relay fee');
+  await p.waitForSelector('.pn:has-text("0.02975")', { timeout: 60e3 });
+  ok(true, 'the deposit is left with its change');
   await shot('pool-taken');
 
-  // a reload: the account is found again from the key alone
-  await p.reload();
-  await p.waitForSelector('#tabs:not([hidden])', { timeout: 60e3 }).catch(async () => {
-    await signIn();
-    await p.waitForSelector('#tabs:not([hidden])', { timeout: 60e3 });
-  });
-  await p.click('#tabs [data-tab="deposit"]').catch(() => {});
-  await p.click('#dep-pool');
-  await p.waitForSelector('.pn .chip.go:text("Approved")', { timeout: 90e3 });
-  const row = await p.textContent('.pn');
-  ok(row.includes('0.02975'), `after a reload the page finds the deposit again, with its change: ${row.replace(/\s+/g, ' ').slice(0, 80)}`);
-
-  // an unapproved deposit, then a public exit
-  await p.fill('#p-amt', '0.03');
-  await p.click('#p-dep');
-  await p.waitForSelector('.pn .chip:text("Reviewing")', { timeout: 120e3 });
+  // a public exit: refused while the key has nothing for the network fee, then made
+  const exit = async () => { await p.click('.pn:has(.chip:text("Reviewing")) [data-exit]'); await p.waitForSelector('[data-exit-go]', { timeout: 10e3 }); await p.click('[data-exit-go]'); };
+  await exit();
+  await p.waitForSelector('#p-status .err', { timeout: 300e3 });
+  ok(/Your pool key holds .*Send it more first/.test(await text('#p-status')) && !(await p.$('.pn .chip:text("Exited")')), `an exit the key cannot pay for says so: ${(await text('#p-status')).slice(0, 110)}`);
+  await rpc('anvil_setBalance', [poolKey.address, hq(ETH / 100n)]);
+  await p.click('#p-refresh');
+  await p.waitForSelector('#p-back', { timeout: 30e3 });
   const keyBefore = await bal(poolKey.address);
-  await p.click('.pn:has(.chip:text("Reviewing")) [data-exit]');
-  await p.waitForSelector('[data-exit-go]', { timeout: 10e3 });
-  await p.click('[data-exit-go]');
+  await exit();
   await p.waitForSelector('.pn .chip:text("Exited")', { timeout: 300e3 });
   ok((await bal(poolKey.address)) > keyBefore + 29000000000000000n, 'the exit returned the deposit to the pool key through the commitment circuit');
 
