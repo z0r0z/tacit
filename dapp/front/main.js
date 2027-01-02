@@ -6009,7 +6009,7 @@ async function usdtBackRows(t, arrives) {
 const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: VIEW.dev.deposit == null ? 'out' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
   const [zkm, wm, pm, pos, road] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'), import('/pool-road.js?cb=d8d395e6'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=b3ce34fd'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'), import('/pool-road.js?cb=d8d395e6'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash, ...road.onRoad(wm) };      // (every pool wallet made here asks its relay by the private road: pool-road.js)
@@ -6087,7 +6087,7 @@ const PSW = { w: null, n: 0, wait: new Map(), q: Promise.resolve() };
 function pswWorker() {
   try {
     if (PSW.w) return PSW.w;
-    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=7eee7406', { type: 'module' });
+    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=d2fee637', { type: 'module' });
     w.onmessage = (e) => { const f = PSW.wait.get(e.data?.id); if (f) { if (!e.data.write && e.data.part == null) PSW.wait.delete(e.data.id); f(e.data); } };
     w.onerror = () => { for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); PSW.w = null; };
     return w;
@@ -6386,14 +6386,15 @@ async function devResolve(raw) {
   return r.pool ? { bp: r.pool, label: r.name, id: r.address, ...(kh ? { kemHash: kh } : {}) } : { error: `${r.name} points to a Tacit address from before pool payments, so it cannot receive in this pool yet. Pay it from the Tacit pool tab instead.` };
 }
 
+// (`once`, here and in tokOutNow: a payment nobody answered for is kept, and pressed again it is that one, which lastPress says: evm-pool-wallet.js)
 async function devOutSend({ run, c, amount, dest, to = null, self = false, maxFee = null, step }) {
   if (DEV.chain !== c) setDeviceChain(c);
   const W2 = await deviceWallet(), via = self ? 'self' : null;
   if (dest === 'addr') {
     const label = `Withdraw ${fmt(amount, 18, 6)} ETH from this device${c.chainId === 1 ? '' : `, on ${chainFull(c.chainId)}`}`;
     if (via) { await payingAccount(); W2.connect(payFrom(c.chainId, label)); }
-    const sent = await W2.withdraw({ to: recipientOf(to), amount, via, maxFee, onStep: step });
-    return { h: via ? sent : keeperTx(sent, c.chainId, label), done: 'Withdrawn.' };
+    const sent = await W2.withdraw({ to: recipientOf(to), amount, via, maxFee, onStep: step, once: true });
+    return { h: via ? sent : keeperTx(sent, c.chainId, label), done: `Withdrawn.${(await getDeviceMods()).lastPress?.(sent, 'withdrawal') || ''}` };
   }
   return { h: await moveToV1(run, W2, amount, step, via, maxFee), done: 'Moved into the Tacit pool as tETH.' };
 }
@@ -12481,6 +12482,8 @@ function hxRcptChanged() {
 }
 // What a press is for. It goes on past a name check or a sign-in only while the card still reads the same.
 const hxPressAt = () => [HX.tab, hxSendSentKey(), HX.chain, !!HX.stealth, !!HX.stealthPq].join('|');
+// The card still has the private payment nobody answered for: pressing it again finishes that one, which may have taken the whole balance, so an empty one does not hold it.
+const hxAgain = () => !!HX.again && HX.again === hxPressAt();
 const HX_MOVED = html`<span class="err">This changed after you pressed Send, so nothing was sent. Check it and press again.</span>`;
 const hxSendMoved = () => { if (HX.tab === 'send') hxSendRun(async () => { say(HX.ss, HX_MOVED); }); };
 function hxSendGo() {
@@ -12516,10 +12519,10 @@ function hxSendGo() {
     return;
   }
   { const dp = hxDev(k);
-    if (dp) { if (S.key && devBal(dp.slug, S.key.pubHex) === 0n) return; if (S.key) return hxSendTokGo(dp, amt, to, hxRcptKind() === 'eth'); hxDraft({ mode: 'tsend', slug: dp.slug, to, amt }); return openLink(`device/${dp.slug}/${hxRcptKind() === 'eth' ? 'withdraw' : 'send'}`); } }
+    if (dp) { if (S.key && devBal(dp.slug, S.key.pubHex) === 0n && !hxAgain()) return; if (S.key) return hxSendTokGo(dp, amt, to, hxRcptKind() === 'eth'); hxDraft({ mode: 'tsend', slug: dp.slug, to, amt }); return openLink(`device/${dp.slug}/${hxRcptKind() === 'eth' ? 'withdraw' : 'send'}`); } }
   if (k === 'pp') {
     const c = hxChain();
-    if (S.key && devBal(c.chainId, S.key.pubHex) === 0n && !devBehind(c.chainId, S.key.pubHex)) return;
+    if (S.key && devBal(c.chainId, S.key.pubHex) === 0n && !devBehind(c.chainId, S.key.pubHex) && !hxAgain()) return;
     if (hxRcptKind() === 'eth') { if (S.key) return hxSendPoolOutGo(c, amt, to); DEV.dest = 'addr'; hxDraft({ mode: 'dout', amt, to, chain: c.chainId }); return openLink(`device/${chainSlug(c)}/withdraw`); }
     location.href = `/pay/eth/#send&chain=${c.chainId}&to=${encodeURIComponent(to)}${amt ? `&amount=${encodeURIComponent(amt)}` : ''}`; return;
   }
@@ -12587,7 +12590,7 @@ async function hxSendRun(job) {
 const hxArmedLabel = () => { const x = HX.xoSure; return x?.label && x.mode === HX.mode && x.units === String(hxUnits()) && Date.now() - x.at < 180e3 ? x.label : ''; };
 const hxSendSentKey = () => [HX.send, HX.rcpt, HX.amt].join('|');
 const hxSendSentNow = () => { if (HX.sendSent != null && HX.sendSent !== hxSendSentKey()) HX.sendSent = null; return HX.sendSent != null; };
-const hxSendClear = () => { if (HX.rcpt && HX.rcpt === HX.rcLink) hxRecentAdd(HX.rcpt, true); HX.amt = ''; const a = $('#hx-amt'); if (a) a.value = ''; hxTyped(true); };
+const hxSendClear = () => { if (HX.rcpt && HX.rcpt === HX.rcLink) hxRecentAdd(HX.rcpt, true); HX.amt = ''; HX.again = null; const a = $('#hx-amt'); if (a) a.value = ''; hxTyped(true); };
 const hxSendAfter = () => { HX.q = null; hxQuote(); hxBalPaint(); dashSoon(); };
 const hxSelfOff = () => { if (HX.tab !== 'send' || HX.sending || !(DEV.self || TK.self)) return; DEV.self = TK.self = false; if (HX.ss) say(HX.ss, ''); hxQuoteSoon(true); };
 async function hxSendPoolGo(k, units, raw, out) {
@@ -12761,7 +12764,7 @@ function hxSendPriv(k) {
 const hxWayText = (w) => `${w?.say || ''}${w && HX.tab === 'send' && HX.q?.note && !HX.q.busy ? ` ${HX.q.note}` : ''}`;
 function hxHaveSend(el, pub) {
   if (pub) xtCrossedRead();
-  const k = HX.send, [, unit, ic] = hxSendOf(k), h = pub || hxSendWallet(k) || hxSendSf(k) ? hxHeldOf(k) : null, none = !!h && h[0] === 0n, miss = hxSendMiss(), go = $('#hx-go');
+  const k = HX.send, [, unit, ic] = hxSendOf(k), h = pub || hxSendWallet(k) || hxSendSf(k) ? hxHeldOf(k) : null, none = !!h && h[0] === 0n && !hxAgain(), miss = hxSendMiss(), go = $('#hx-go');
   // (a balance on Bitcoin is read again by the press, and one in Starfish by its page: neither is stopped here)
   if (go && go.getAttribute('aria-busy') !== 'true') { go.disabled = miss ? !miss.to : (none && !hxSendBtc() && !hxSendSf()) || !!HX.rcBad || hxSendSentNow(); go.textContent = hxSendLabel(); }
   const way = $('#hx-way'), w = HX.rcBad ? null : hxSendWay();
@@ -15614,7 +15617,7 @@ async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after, show
       return say(st, html`<span class="err">${shown == null ? `The relay fee is ${fmt(fee, 18, 6)} ETH, on top of the amount.` : `The relay fee is now ${fmt(fee, 18, 6)} ETH, up from ${fmt(shown, 18, 6)}.`}</span> Check it and press again.`);
     }
     const maxFee = q ? ((fee < shown ? fee : shown) * 5n) / 4n : null;
-    if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null) {
+    if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null && !(dest === 'addr' && W.unanswered?.('withdraw', to || S.address, amount))) {
       throw pre(amount + fee > (DEV.bal ?? 0n) ? `More than your private balance${fee ? ', once the relay fee is counted' : ''}.` : 'More than one withdrawal can take: your private balance is spread over too many notes.');
     }
     const { h, done } = await devOutSend({ run, c, amount, dest, to: dest === 'addr' ? to || await payingAccount() : null, self, maxFee, step });
@@ -15633,7 +15636,7 @@ async function poolOutNow({ run, c, dest, amt, to = null, st, clear, after, show
       hxQuoteSoon(true);
     }
     else if (e?.pending) { clear(); txFail(run, st, e); }
-    else if (e?.said || waitRanOut(e)) { clear(); say(st, html`<span class="err">${errText(e)}</span>`); }
+    else if (e?.said || waitRanOut(e)) { if (e.again) HX.again = hxPressAt(); else clear(); say(st, html`<span class="err">${errText(e)}</span>`); }
     else if (!DEV.self && keeperTrouble(e)) viaWallet(errText(e));
     else txFail(run, st, e);
   } finally { PROVE_AT.el = null; }
@@ -15661,15 +15664,15 @@ async function tokOutNow({ run, t, op, amt, raw, st, clear, after, shown }) {
       HXD[t.slug] = { fee, at: Date.now(), p: null }; hxQuoteSoon(true);
       return say(st, html`<span class="err">${shown === null ? `The relay fee is ${fmt(fee, D, 4)} ${t.sym}, on top of the amount.` : `The relay fee is now ${fmt(fee, D, 4)} ${t.sym}, up from ${fmt(shown, D, 4)}.`}</span> Check it and press again.`);
     }
-    if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null) {
+    if (mods.mergePlan(W.notes().map((n) => n.v), amount + fee, fee) == null && !W.unanswered?.(op, to, amount)) {
       throw pre(amount + fee > (TK.bal ?? 0n) ? `More than your private balance${fee ? ', once the relay fee is counted' : ''}.` : `More than one ${op === 'send' ? 'payment' : 'withdrawal'} can take: your private balance is spread over too many notes.`);
     }
     await payingAccount(); W.connect(payFromTok(op === 'send' ? `Send ${fmt(amount, D, 6)} ${t.sym} privately from this device` : `Withdraw ${fmt(amount, D, 6)} ${t.sym} from this device`));
-    const h = await W[op === 'send' ? 'send' : 'withdraw']({ to, amount, via: relay ? 'relay' : 'self', maxFee, onStep: step });
+    const h = await W[op === 'send' ? 'send' : 'withdraw']({ to, amount, via: relay ? 'relay' : 'self', maxFee, onStep: step, once: true });
     await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
     TK.self = false;
     clear();
-    say(st, html`<span class="ok">${op === 'send' ? 'Sent.' : 'Withdrawn.'}</span> ${txLink(h, t.explorer)}`);
+    say(st, html`<span class="ok">${op === 'send' ? 'Sent.' : 'Withdrawn.'}${mods.lastPress?.(h, op === 'send' ? 'payment' : 'withdrawal') || ''}</span> ${txLink(h, t.explorer)}`);
     if (PB.pub) PB.at[t.slug] = 0;
     hxWalletBals(true); payBals([t.slug]).catch(() => {}); tokenSync(true, t).catch(() => {});
     after();
@@ -15678,7 +15681,7 @@ async function tokOutNow({ run, t, op, amt, raw, st, clear, after, shown }) {
     if (e?.pre) say(st, html`<span class="err">${errText(e)}</span>`);
     else if (e?.feeMoved != null) { TK.quote = null; TK.qAt = 0; HXD[t.slug] = { fee: BigInt(e.feeMoved), at: Date.now(), p: null }; if (HX.tab === 'send') hxQuoteSoon(true); say(st, html`<span class="err">The relay fee changed to ${fmt(e.feeMoved, D, 4)} ${t.sym}. Check it and press again.</span>`); }
     else if (e?.pending) { clear(); txFail(run, st, e); }
-    else if (e?.said || waitRanOut(e)) { clear(); say(st, html`<span class="err">${errText(e)}</span>`); }
+    else if (e?.said || waitRanOut(e)) { if (e.again) HX.again = hxPressAt(); else clear(); say(st, html`<span class="err">${errText(e)}</span>`); }
     else if (!!t.keeper && !TK.self && keeperTrouble(e)) viaWallet(errText(e));
     else txFail(run, st, e);
   } finally { PROVE_AT.el = null; }

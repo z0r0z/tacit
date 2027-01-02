@@ -1526,13 +1526,14 @@ function renderDevice(el) {
         if (feeUnread()) { mount(rc, feeNote()); rc.hidden = false; return; }
         const relayFee = relayFeeNow(), m = DEV.bal == null ? 0 : merges(amount, relayFee);
         shown = relayFee;
-        const over = m == null, pv = raw && !bad && !over ? privacyView(c, amount, raw, walletRoute()) : '';
-        mount(rc, html`${relayFee ? html`<div class="kv"><span>Relay fee, from your private balance</span><b>at most ${upEth(capOf(relayFee))} ETH</b></div>${combineRow(m, relayFee)}<div class="kv"><span>Arrives</span><b>${fmt(amount, 18, 6)} ETH</b></div>` : ''}${pv}`);
+        // (one pressed before that nobody answered for: pressing again finishes it, whatever is left in the balance)
+        const was = raw && W?.unanswered?.('withdraw', raw, amount) || '', over = m == null && !was, pv = raw && !bad && !over ? privacyView(c, amount, raw, walletRoute()) : '';
+        mount(rc, html`${relayFee ? html`<div class="kv"><span>Relay fee, from your private balance</span><b>at most ${upEth(capOf(relayFee))} ETH</b></div>${combineRow(m, relayFee)}<div class="kv"><span>Arrives</span><b>${fmt(amount, 18, 6)} ETH</b></div>` : ''}${pv}${was ? html`<p class="note">${was}</p>` : ''}`);
         go.disabled = !raw || !!bad || over;
         if (!raw) {}
         else if (bad && !/^0(x[0-9a-fA-F]{0,39})?$/i.test(raw)) warn(rc, bad.message);
         else if (over) warn(rc, overText(amount, relayFee));
-        else rc.hidden = !relayFee && !pv;
+        else rc.hidden = !relayFee && !pv && !was;
       } else {
         if (feeUnread()) { mount(rc, feeNote()); rc.hidden = false; return; }
         const relayFee = relayFeeNow(), m = DEV.bal == null ? 0 : merges(amount, relayFee);
@@ -1558,7 +1559,7 @@ function renderDevice(el) {
         if (dest === 'addr' || dest === 'v1') ({ h, done } = await devOutSend({ run, c, amount, dest, to: toEl?.value, self: walletRoute(), maxFee, step }));
         else {
           const W2 = await deviceWallet();
-          h = keeperTx(await W2.bridgeOut({ toChainId: l2.chainId, amount, maxFee, now: chainNow(), l2Rpc: (await getDeviceMods()).poolRpc(l2), onStep: step }), 1, `Move ${fmt(amount, 18, 6)} ETH to ${chainFull(l2.chainId)}`);
+          h = keeperTx(await W2.bridgeOut({ toChainId: l2.chainId, amount, maxFee, now: chainNow(), l2Rpc: (await getDeviceMods()).poolRpc(l2), onStep: step, once: true }), 1, `Move ${fmt(amount, 18, 6)} ETH to ${chainFull(l2.chainId)}`);
           devWalletOn(l2.chainId).then((w) => w.watchReceive()).catch(() => {});
           done = `On its way to ${chainFull(l2.chainId)}.`;
         }
@@ -1567,7 +1568,7 @@ function renderDevice(el) {
         afterAction(html`<span class="ok">${done}</span> ${h ? explorer(h) : ''}`);
       } catch (e) {
         if (e?.pending) { clearField(amt); rc.hidden = true; txFail(run, status, e); }
-        else if (e?.said || waitRanOut(e)) { clearField(amt); rc.hidden = true; afterAction(html`<span class="err">${errText(e)}</span>`); }
+        else if (e?.said || waitRanOut(e)) { if (!e.again) clearField(amt); rc.hidden = true; afterAction(html`<span class="err">${errText(e)}</span>`); }
         else if (e?.feeMoved != null) await feeMoved(e);
         else if (dest === 'addr' || dest === 'v1') failed(e);
         else if (l2 && l2.chainId !== 8453 && /^not enough in the pool/.test(e?.message || '')) sayErr(status, new Error(`More than your private balance, once ${chainFull(l2.chainId)}’s bridge fee is counted as well: its ticket is priced as the move is sent. Try a little less.`));
@@ -1679,9 +1680,10 @@ function renderTokenPool(el) {
       return;
     }
     if (e?.pending) { clearField(amt); rc.hidden = true; txFail(run, status, e); }
-    else if (e?.said || waitRanOut(e)) { clearField(amt); rc.hidden = true; afterAction(html`<span class="err">${errText(e)}</span>`); }
+    else if (e?.said || waitRanOut(e)) { if (!e.again) clearField(amt); rc.hidden = true; afterAction(html`<span class="err">${errText(e)}</span>`); }
     else txFail(run, status, e);
   };
+  const pressed = (kind, to, amount) => W?.unanswered?.(kind, to, amount) || '', pressedNote = (was) => (was ? html`<p class="note">${was}</p>` : '');      // as for ETH
 
   if (DEV.mode === 'deposit') {
     mount(f, html`<div id="d-fund"></div>${amountField('d-amt', 'Amount', html`<button type="button" id="d-max">${payName()} <span id="d-wb"><span class="sk" style="--w:5ch"></span></span> ${t.sym}</button>`)}
@@ -1762,10 +1764,10 @@ function renderTokenPool(el) {
       if (raw && dsv.r.error) { warn(rc, dsv.r.error); return; }
       if (!raw || !amount) return;
       if (feeUnread()) { mount(rc, feeNote()); rc.hidden = false; return; }
-      const m = TK.bal == null ? 0 : merges(amount), tooMuch = m == null;
+      const was = pressed('send', dsv.r.bp, amount), m = TK.bal == null ? 0 : merges(amount), tooMuch = m == null && !was;
       go.disabled = tooMuch;
       if (tooMuch) over(rc, amount);
-      else { mount(rc, html`<div class="kv"><span>To</span><b>${dsv.r.label ? html`${dsv.r.label} → ` : ''}${viewAddr(dsv.r.bp, 8)}</b></div>${idRow(dsv.r.id || dsv.r.bp)}${feeRow()}${combine(m)}`); rc.hidden = false; }
+      else { mount(rc, html`<div class="kv"><span>To</span><b>${dsv.r.label ? html`${dsv.r.label} → ` : ''}${viewAddr(dsv.r.bp, 8)}</b></div>${idRow(dsv.r.id || dsv.r.bp)}${feeRow()}${combine(m)}${pressedNote(was)}`); rc.hidden = false; }
     };
     toEl.addEventListener('input', check); amt.addEventListener('input', check); check();
     { const dr = hxLive('tsend'); if (dr?.slug === t.slug) { toEl.value = dr.to || ''; amt.value = dr.amt || ''; HX.draft = null; if (toEl.value || amt.value) check(); } }
@@ -1778,10 +1780,10 @@ function renderTokenPool(el) {
         if (r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and send again.');
         const W2 = await tokenWallet(t);
         await payingAccount(); W2.connect(payFromTok(`Send ${fmt(amount, D, 6)} ${t.sym} privately from this device`));
-        const relay = viaRelay(), h = await sealedTo(r, (pq, plain) => W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step, pq, plain }));
+        const relay = viaRelay(), h = await sealedTo(r, (pq, plain) => W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step, pq, plain, once: true }));
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); clearField(toEl); rc.hidden = true;
-        afterAction(html`<span class="ok">Sent.</span> ${explorer(h)}`);
+        afterAction(html`<span class="ok">Sent.${(await getDeviceMods()).lastPress?.(h) || ''}</span> ${explorer(h)}`);
       } catch (e) { fail(run, amt, rc, e); }
     });
   } else if (DEV.mode === 'out') {
@@ -1802,12 +1804,12 @@ function renderTokenPool(el) {
       let bad = null;
       if (raw) { try { recipientOf(raw); } catch (x) { bad = x; } }
       if (raw && !bad && feeUnread()) { mount(rc, feeNote()); rc.hidden = false; return; }
-      const m = TK.bal == null ? 0 : merges(amount), tooMuch = m == null;
+      const was = raw && !bad ? pressed('withdraw', raw, amount) : '', m = TK.bal == null ? 0 : merges(amount), tooMuch = m == null && !was;
       go.disabled = !raw || !!bad || tooMuch;
       if (!raw) return;
       if (bad && !/^0(x[0-9a-fA-F]{0,39})?$/i.test(raw)) warn(rc, bad.message);
       else if (tooMuch) over(rc, amount);
-      else if (!bad) { mount(rc, html`${feeRow()}${combine(m)}`); rc.hidden = !m && !feeRow(); }
+      else if (!bad) { mount(rc, html`${feeRow()}${combine(m)}${pressedNote(was)}`); rc.hidden = !m && !feeRow() && !was; }
     };
     toEl.addEventListener('input', check); amt.addEventListener('input', check); check();
     { const dr = hxLive('tsend'); if (dr?.slug === t.slug) { toEl.value = dr.to || ''; amt.value = dr.amt || ''; HX.draft = null; if (toEl.value || amt.value) check(); } }
@@ -1817,10 +1819,10 @@ function renderTokenPool(el) {
         if (!amount) throw new Error('Enter an amount.');
         const to = recipientOf(toEl.value), W2 = await tokenWallet(t);
         await payingAccount(); W2.connect(payFromTok(`Withdraw ${fmt(amount, D, 6)} ${t.sym} from this device`));
-        const relay = viaRelay(), h = await W2.withdraw({ to, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step });
+        const relay = viaRelay(), h = await W2.withdraw({ to, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step, once: true });
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); rc.hidden = true;
-        afterAction(html`<span class="ok">Withdrawn.</span> ${explorer(h)}`);
+        afterAction(html`<span class="ok">Withdrawn.${(await getDeviceMods()).lastPress?.(h, 'withdrawal') || ''}</span> ${explorer(h)}`);
       } catch (e) { fail(run, amt, rc, e); }
     });
   } else {
