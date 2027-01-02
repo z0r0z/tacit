@@ -293,6 +293,14 @@ function loadList() {
 }
 let LOGOS = null;
 export const tokenLogos = () => (LOGOS ||= listFiles().then(([{ LIST }, { UNI }, { EXTRA }]) => { if (!TL.at) takeList(LIST, UNI, EXTRA); return (a) => LOGO[lc(String(a || ''))] || null; }).catch((e) => { LOGOS = null; throw e; }));
+// A token this page does not list, read at its address: null is Ethereum's own answer that none is there. A read no node answered is made again for as long as it is wanted, a minute at most,
+// and then fails as a read: it is never taken for that answer.
+async function tokenAt(address, wanted) {
+  for (let i = 0, end = Date.now() + 60e3; ; i++) {
+    try { return await R.readToken({ ethCall, keccak256: keccak_256, address }); } catch (e) { if (Date.now() > end || !wanted()) throw e; }
+    await new Promise((ok) => setTimeout(ok, Math.min(4000, 500 * 2 ** i)));
+  }
+}
 const pooled = (k) => !!SERVED[k];
 const tacitPooled = (k) => isEth(k) || tacitKey(k) || pooled(k);
 let LISTED = { rows: null, custom: null, list: [], by: new Map() };
@@ -1806,7 +1814,8 @@ async function anyAccess(q, from, { permit2 = true } = {}) {
   const t = tokenOf(lc(q.token)), acc = await R.readAccess({ ethCall, token: q.token, owner: from });
   if (acc.balance < q.maxIn) throw new Error(`Not enough ${t.sym}: the swap may spend up to ${tidy(amtFmt(q.maxIn, t.dec))}.`);
   if (acc.allowed >= q.maxIn) return { kind: 'approved' };
-  if (t.permit === undefined) t.permit = (await R.readToken({ ethCall, keccak256: keccak_256, address: q.token }).catch(() => null))?.permit ?? null;
+  // (a read no node answered is not "this token has no permit": that would be remembered, and each press would pay for an approval)
+  if (t.permit === undefined) { const till = Date.now() + 3000; t.permit = (await tokenAt(q.token, () => Date.now() < till).catch((e) => { if (e?.unread) throw e; return null; }))?.permit ?? null; }
   // (not DAI's permit: it can only grant an allowance without limit, and one that lasts)
   if (t.permit && t.permit !== 'dai' && acc.nonce != null) {
     say(`Sign the permit for your ${esc(t.sym)} in your wallet. The signature costs nothing.`);
@@ -1923,7 +1932,7 @@ function hopTo(on = HOP.on) {
   if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
 }
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=f8791623').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=54cd2952').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -3379,9 +3388,9 @@ function openPicker(side, again = false, trigger = null, animate = false) {
       if (tokenOf(k)) { l.querySelectorAll('.pk-r').forEach((b) => { b.hidden = b.dataset.k !== k; }); return; }
       l.querySelectorAll('.pk-r:not([data-add])').forEach((b) => { b.hidden = true; });
       $('#pk-n').textContent = 'Reading the token…';
-      const t = await R.readToken({ ethCall, keccak256: keccak_256, address: k }).catch(() => null);
-      if (my !== seq || !qEl.isConnected || drawer?.exiting) return;
-      if (!t) { $('#pk-n').textContent = 'No token at that address on Ethereum.'; return; }
+      const still = () => my === seq && qEl.isConnected && !drawer?.exiting, t = await tokenAt(k, still).catch(() => undefined);
+      if (!still()) return;
+      if (!t) { $('#pk-n').textContent = t === null ? 'No token at that address on Ethereum.' : 'The network gave no answer for that address just now. Paste it again in a moment.'; return; }
       const add = { addr: k, sym: t.sym, name: t.name, dec: t.dec, permit: t.permit, icon: null, custom: true };
       $('#pk-n').insertAdjacentHTML('beforebegin', `<button type="button" class="pk-r" data-k="${esc(k)}" data-add="${esc(JSON.stringify(add))}">${letter(add, '')}<span><b>${esc(t.sym)}</b><small>${esc(t.name)}</small></span><em>Add</em></button>`);
       $('#pk-n').textContent = 'Check the address: anyone can make a token with any name.';
@@ -3461,6 +3470,7 @@ async function readFarms() {
 function params() {
   if (S.atomic) return atomicParams();
   if (ATOM.waitP && ASKED?.p === ATOM.waitP) return new URLSearchParams(ATOM.waitP);
+  if (S.note?.asked) { const p = new URLSearchParams(S.note.asked); p.delete('ext'); return p; }   // (a link still being looked up; `ext` is the page's own mark, no part of it)
   const p = new URLSearchParams(), sym = (k) => { const t = tokenOf(k); return t?.custom || (t?.addr && listed().filter((x) => nameIs(x, lc(t.sym))).length > 1) ? t.addr : t?.sym; };
   if (S.btc && !moving()) return p;
   if (S.pay !== lc(R.ZERO)) p.set('from', sym(S.pay));
@@ -3517,40 +3527,38 @@ function applyParams(p) {
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }
 let ASKED = null;
-function load(p, { fresh = true, late = true } = {}) {
+const knows = (v) => { const x = linkName(v); return x === 'teth' || x === 'btc' || listed().some((t) => nameIs(t, x) || t.addr === x); };   // (BTC is a side of the card, in no list)
+// What a link names and this page does not know yet (a name of the long token list, an address) is looked up, both sides of it, and the link is then opened once, whole. Until then the card says that
+// it is looking and the address bar keeps the link; that a token is not there is said once that is known.
+async function lookUp(p) {
+  const asks = [p.get('from'), p.get('to')].filter((v) => v && !knows(v));
+  if (!asks.length) return;
+  const sides = () => `${S.pay}>${S.get}:${S.inP}${S.outP}`, was = sides(), amt = S.amt, of = S.pay, same = () => ASKED?.p === p && !S.busy && sides() === was;
+  S.note = { h: 'Looking up the token in this link…', cls: '', asked: p }; ASKED = { p };   // (no pair yet: nothing else opens the link meanwhile)
+  const addrs = [...new Set(asks.map(lc))].filter((v) => /^0x[0-9a-f]{40}$/.test(v));
+  const [got] = await Promise.all([Promise.all(addrs.map((a) => tokenAt(a, same).catch(() => undefined))), loadList()]);
+  if (!same()) return;   // (the person chose another pair meanwhile)
+  const found = addrs.flatMap((a, i) => (got[i] && !listedAt(a) ? [{ addr: a, sym: got[i].sym, name: got[i].name, dec: got[i].dec, permit: got[i].permit, icon: null, custom: true }] : []));
+  if (found.length) S.custom = [...found, ...S.custom].slice(0, 20);
+  load(p, { late: false, typed: S.amt !== amt ? { amt: S.amt, of } : null });
+  const left = asks.filter((v) => !knows(v)), none = (v) => got[addrs.indexOf(lc(v))] === null;
+  if (left.some((v) => (addrs.includes(lc(v)) ? !none(v) : !TL.at))) S.note = { h: 'The network gave no answer for the token in this link, so the card opened on another pair. Reload the page to try it again.', cls: '', asked: p };
+  else if (left.some(none)) S.note = { h: 'There is no token at the address in this link, so the card opened on another pair.', cls: '' };
+  else if (left.includes(p.get('from')) && !S.note) S.note = { h: 'The token this link pays with is not in the list, so the card opened on another one. Paste its address in the From picker to add it.', cls: '' };
+  changed(); paintQuote();
+  if (W.account) readBalances().then(paintSides, () => {});
+}
+function load(p, { fresh = true, late = true, typed = null } = {}) {
   if (S.busy) return false;
   if (S.atomic && !atomicAsk(p)) setAtomic(false);
   if (fresh) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.mq = null; S.pay = lc(R.ZERO); S.get = lc(R.TAC); S.amt = ''; LATER.on = false; clearTo(); }
   for (const v of [p.get('from'), p.get('to')]) if (v) LINKED.add(linkName(v));
   S.note = ''; applyParams(p);
   if (FLOW && !flowFit()) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.amt = ''; applyParams(new URLSearchParams(FLOW_PAIR[FLOW])); flowFit(); }
+  if (typed && S.pay === typed.of) S.amt = fitAmt(typed.amt);   // (typed while the link was being looked up, and still in the coin it was typed in)
   ASKED = { p, pair: `${S.pay}>${S.get}` };
   S.q = null; S.pick = null; S.hold = false; S.ack = false;
-  const named = [p.get('from'), p.get('to')].filter((v) => v && !/^0x/i.test(v)), mine = `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}`;
-  // Two sides that both have to be read (an address this page does not know, a name not in the list yet) are read first and the link is then applied once, whole.
-  const unknown = (v) => /^0x[0-9a-fA-F]{40}$/.test(v || '') && !tokenOf(lc(v)), toA = p.get('to');
-  const both = late && unknown(p.get('from')) && !!toA && (unknown(toA) || (!/^0x/i.test(toA) && linkName(toA) !== 'teth' && !listed().some((t) => nameIs(t, linkName(toA)))));
-  if (!both && named.some((v) => !listed().some((t) => nameIs(t, linkName(v))) && linkName(v) !== 'teth')) loadList().then(() => { if (ASKED?.p !== p || S.busy || `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` !== mine) return; const was = `${S.pay}>${S.get}:${S.inP}${S.outP}`; S.note = ''; applyParams(p); if (`${S.pay}>${S.get}:${S.inP}${S.outP}` !== was) { S.q = null; changed(); paint(); readBalances().then(paintSides); if (S.amt || moveOf()) requote(true); else syncMove(); } });
-  const f = p.get('from');
-  const pair0 = ASKED.pair, amt0 = S.amt;
-  if (!both && unknown(f)) R.readToken({ ethCall, keccak256: keccak_256, address: lc(f) }).then((t) => {
-    if (!t || ASKED?.p !== p) return;
-    S.custom = [{ addr: lc(f), sym: t.sym, name: t.name, dec: t.dec, permit: t.permit, icon: null, custom: true }, ...S.custom].slice(0, 20);
-    if (`${S.pay}>${S.get}` !== pair0 || S.amt !== amt0) { paint(); return; }
-    S.inP = false; S.pay = lc(f);
-    if (FLOW === 'shield' && flowFit()) { } else if (!kindOf(S.pay, S.get)) S.get = lc(R.TAC);
-    const a = p.get('amt'); if (a && parseUnits(a, t.dec)) S.amt = fitAmt(a);
-    paint(); readBalances().then(paintSides); if (S.amt) requote(true);
-  }).catch(() => {});
-  if (both || (late && unknown(toA))) (async () => {
-    const same = () => ASKED?.p === p && !S.busy && `${S.pay}>${S.get}:${S.amt}:${S.inP}${S.outP}` === mine;
-    await loadList().catch(() => {});
-    if (!same()) return;
-    const ask = [both ? f : null, toA].filter(unknown).map(lc), got = await Promise.all(ask.map((address) => R.readToken({ ethCall, keccak256: keccak_256, address }).catch(() => null)));
-    if (!same() || (ask.length && !got.some(Boolean))) return;
-    got.forEach((tk, i) => { if (tk) S.custom = [{ addr: ask[i], sym: tk.sym, name: tk.name, dec: tk.dec, permit: tk.permit, icon: null, custom: true }, ...S.custom.filter((x) => x.addr !== ask[i])].slice(0, 20); });
-    load(p, { fresh: true, late: false });
-  })();
+  if (late && !atomicAsk(p)) lookUp(p);
   if ([S.pay, S.get].some((k) => { const t = tokenOf(k); return t && !SPRITE.has(t.icon) && !LOGO[k]; })) loadList();
   if (S.inP || S.outP) { warmPrivate(); farmsSoon(); privUp(); }
   if (hidden()) laterUp();
