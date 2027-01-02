@@ -171,7 +171,10 @@ test('no key is left in the module after a call', async () => {
   await walk(fast, { nulls: nulls.slice(0, 1) });
   const all = Buffer.from(x.memory.buffer), scan = Buffer.from(alice.secret.scan.toString(16).padStart(64, '0'), 'hex');
   assert.strictEqual(new Uint8Array(x.memory.buffer, x.buf(), 64 * KEM_CT).every((b) => b === 0), true);
-  for (const k of [scan, b32(deriveBlinding(null, nulls[0].n)), owners[0].notes[0].ownerBytes]) assert.strictEqual(all.includes(k), false);
+  for (const [name, k] of Object.entries({ scan, blinding: b32(deriveBlinding(null, nulls[0].n)), owner: Buffer.from(owners[0].notes[0].ownerBytes) })) {
+    assert.strictEqual(all.includes(k), false, name);
+    assert.strictEqual(all.includes(Buffer.from(k).reverse()), false, `${name}, as the curve's arithmetic holds a number`);
+  }
   assert.strictEqual(all.includes(Buffer.from(alice.secret.kem.slice(0, 64))), false);
 });
 

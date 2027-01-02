@@ -1,7 +1,7 @@
 //! The slow steps of finding one's own notes: the secp256k1 shared point of a memo; for a Tacit chain memo, its ML-KEM-768 decapsulation; and for a note a bridge mint
 //! left without a memo, every note the mint could have made. All are constant-time in the key. One buffer carries the input in and the output out (`buf`); keys live in
 //! this module until `clear`.
-use core::ptr::addr_of_mut;
+use core::{hint::black_box, ptr::addr_of_mut};
 use k256::elliptic_curve::{ops::Reduce, sec1::{FromEncodedPoint, ToEncodedPoint}, BatchNormalize};
 use k256::{AffinePoint, EncodedPoint, FieldBytes, FieldElement, ProjectivePoint, Scalar, U256};
 use ml_kem::{kem::{Decapsulate, DecapsulationKey}, Ciphertext, EncodedSizeUser, MlKem768, MlKem768Params};
@@ -104,7 +104,7 @@ pub extern "C" fn walk(o: u32, w: u32) -> u32 {
     let (o, w, b, g) = (o as usize, w as usize, io(), unsafe { &*addr_of_mut!(GRID) });
     if g.is_empty() || o == 0 || w == 0 || 32 + o * 64 + w * 32 > b.len() { return u32::MAX; }
     let s = <Scalar as Reduce<U256>>::reduce(U256::from_be_slice(&b[..32]));
-    let pairs: Vec<([u64; 4], [u64; 4])> = b[32..32 + o * 64].chunks_exact(64).map(|p| (lanes(&p[..32]), lanes(&p[32..]))).collect();
+    let mut pairs: Vec<([u64; 4], [u64; 4])> = b[32..32 + o * 64].chunks_exact(64).map(|p| (lanes(&p[..32]), lanes(&p[32..]))).collect();
     let want: Vec<[u64; 4]> = b[32 + o * 64..32 + o * 64 + w * 32].chunks_exact(32).map(lanes).collect();
     let q = (ProjectivePoint::GENERATOR * s).to_affine().to_encoded_point(false);
     let (Some(qx), Some(qy)) = (q.x().and_then(|x| field(x)), q.y().and_then(|y| field(y))) else { return u32::MAX };
@@ -143,12 +143,14 @@ pub extern "C" fn walk(o: u32, w: u32) -> u32 {
             }
         }
     }
+    black_box(&mut pairs).fill(Default::default());
     hits as u32
 }
 
-/// Forgets both keys and whatever the buffer holds.
+/// Forgets the keys, whatever the buffer holds and what the last call left on the stack.
 #[no_mangle]
 pub extern "C" fn clear() {
     unsafe { *addr_of_mut!(SCALAR) = Scalar::ZERO; *addr_of_mut!(KEM) = None; }
     io().fill(0);
+    black_box(&mut [0u8; 1 << 17]);
 }
