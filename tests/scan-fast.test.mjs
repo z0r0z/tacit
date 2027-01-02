@@ -14,6 +14,8 @@ import { makeMemoProbe } from '../dapp/confidential-memo-probe.js';
 import { makeConfidentialMemo } from '../dapp/confidential-memo.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { memoKeys, sealMemo, openMemo, openMemos, memoChecks, KEM_CT } from '../dapp/tacit-chain-memo.js';
+import { bppH, G } from '../dapp/bulletproofs-plus.js';
+import { gridBytes, valuePoints, walkNullifiers } from '../dapp/confidential-bridge-walk.js';
 
 const N = secp.CURVE.n, Pt = secp.ProjectivePoint;
 const rand = () => (BigInt('0x' + randomBytes(32).toString('hex')) % (N - 1n)) + 1n;
@@ -110,12 +112,97 @@ test('a module that answers wrongly is found out by its first answer, and nothin
   assert.strictEqual(c.off, true);
 });
 
+// ── the walk over bridge mints ──
+const b32 = (x) => Buffer.from(x.toString(16).padStart(64, '0'), 'hex');
+const word = () => '0x' + hex(randomBytes(32));
+const owners = Array.from({ length: 3 }, () => { const id = word(); return { asset: { assetId: id }, idBytes: b32(BigInt(id)), notes: [0, 1].map((i) => { const o = word(); return { i, secret: word(), owner: o, ownerBytes: b32(BigInt(o)) }; }) }; });
+const pts = await valuePoints({ H: bppH(), values: [1234567n], maxExp: 2 });
+const blindings = new Map(), deriveBlinding = (_, n) => blindings.get(n) || blindings.set(n, rand()).get(n);
+// the leaf of one candidate: the note of `owners[a].notes[i]` worth the grid's value `k`, minted against burn `n`
+const leafOf = (n, a, i, k) => { const { x, y } = pts[k][1].add(G.multiply(deriveBlinding(null, n))).toAffine(); return '0x' + hex(keccak_256(Buffer.concat([owners[a].idBytes, b32(x), b32(y), owners[a].notes[i].ownerBytes]))); };
+const nulls = Array.from({ length: 9 }, () => ({ n: word(), want: new Set([word(), word()]) }));
+for (const [j, a, i, k] of [[1, 0, 0, 0], [1, 2, 1, pts.length - 1], [4, 1, 1, 77], [4, 1, 0, 200], [8, 0, 1, 5]]) nulls[j].want.add(leafOf(nulls[j].n, a, i, k));
+const walk = (fast, over = {}) => walkNullifiers({ G, keccak256: keccak_256, deriveBlinding, p: null, owners, pts, nulls, grid: over.pts ? gridBytes(over.pts) : grid, fast, ...over });
+const grid = gridBytes(pts), walked = await walk(null);
+
+test('the walk over bridge mints finds the script\'s notes, in its order, and tries as many candidates', async () => {
+  assert.strictEqual(walked.found.length, 5);
+  const fast = makeScanFast(await load());
+  let asked = 0;
+  const counted = { walk: (job) => { const r = fast.walk(job); if (r) asked++; return r; } };
+  for (let again = 0; again < 2; again++) assert.strictEqual(plain(await walk(counted)), plain(walked));
+  assert.strictEqual(asked, 2 * nulls.length, 'every burn was looked through by the module');
+  const few = pts.slice(0, 20);
+  assert.strictEqual(plain(await walk(counted, { pts: few })), plain(await walk(null, { pts: few })), 'another grid takes the place of the first');
+  assert.strictEqual(plain(await walk(counted)), plain(walked));
+  assert.strictEqual(fast.off, false);
+});
+
+test('a walk the module cannot do is done in script, and the module goes on', async () => {
+  const fast = makeScanFast(await load()), n = nulls[1].n, mine = G.multiply(deriveBlinding(null, n));
+  for (const P of [mine, mine.negate()]) {                                    // the grid holds the blinding's own point: that addition is another formula
+    const odd = [...pts.slice(0, 5), [9n, P]];
+    assert.strictEqual(plain(await walk(fast, { pts: odd })), plain(await walk(null, { pts: odd })));
+  }
+  const many = [{ n, want: new Set([...nulls[1].want, ...Array.from({ length: 2200 }, word)]) }];
+  assert.strictEqual(plain(await walk(fast, { nulls: many })), plain(await walk(null, { nulls: many })), 'more leaves than the module\'s buffer holds');
+  for (const over of [{ owners: [] }, { pts: [] }, { nulls: [{ n, want: new Set() }] }, { nulls: [{ n, want: ['0x12', ...nulls[1].want] }] }]) assert.strictEqual(plain(await walk(fast, over)), plain(await walk(null, over)));
+  assert.strictEqual(fast.off, false);
+  const broken = gridBytes(pts); broken.fill(255, 64, 96);
+  assert.strictEqual(plain(await walk(fast, { grid: broken })), plain(walked), 'a grid that is not one');
+});
+
+test('a module that misses a note of the walk, or names one that is not there, loses and invents nothing', async () => {
+  const real = await load(), out = () => new DataView(real.memory.buffer, real.buf(), 4096);
+  const says = (f) => makeScanFast({ ...real, walk: (o, w) => f(real.walk(o, w)) });
+  const none = says(() => 0), last = says((n) => n - 1), shifted = says((n) => { for (let i = 0; i < n; i++) out().setUint32(i * 8 + 4, (out().getUint32(i * 8 + 4, true) + 1) % pts.length, true); return n; });
+  const wild = says((n) => { out().setUint32(n * 8, 99, true); out().setUint32(n * 8 + 4, 1e6, true); return n + 1; }), thrown = says(() => { throw new WebAssembly.RuntimeError('unreachable'); });
+  for (const [name, fast] of Object.entries({ none, last, shifted, wild, thrown })) {
+    assert.strictEqual(plain(await walk(fast)), plain(walked), name);
+    assert.strictEqual(fast.off, true, name);
+  }
+  const extra = says((n) => { out().setUint32(n * 8, 1, true); out().setUint32(n * 8 + 4, 3, true); return n + 1; });
+  assert.strictEqual(plain(await walk(extra)), plain(walked), 'a match that is not one does not count');
+});
+
+// ── the walk over one's own deposits ──
+const worthOf = (ps) => Uint8Array.from(ps.flatMap(([v]) => [...b32(v).subarray(24)]));
+const b0x = (x) => '0x' + hex(b32(x));
+const job = (ps, over = {}) => ({ grid: gridBytes(ps), worth: worthOf(ps), blinding: rand(), owner: b32(rand()), asset: b32(rand()), check: () => true, ...over });
+const idsOf = (ps, { blinding, owner, asset }) => ps.map(([v, P]) => { const { x, y } = P.add(G.multiply(blinding)).toAffine(); return pool.depositId('0x' + hex(asset), v, b0x(x), b0x(y), '0x' + hex(owner)).slice(2, 18); }).join('');
+
+test('the ids of the deposits a key could have made are the pool\'s own, for every amount, blinding, owner and asset', async () => {
+  const fast = makeScanFast(await load()), many = [...pts.slice(0, 40), [(1n << 64n) - 1n, pts[40][1]], [1n, pts[41][1]], [1n << 63n, pts[42][1]]], few = pts.slice(7, 24);
+  const first = job(many), jobs = [[many, first], [many, { ...first, blinding: rand() }], [many, { ...first, owner: b32(rand()) }], [many, { ...first, asset: b32(rand()) }], [few, job(few)], [many, first]];
+  for (const [ps, j] of jobs) { let seen = null; const got = fast.deposits({ ...j, check: (b) => { seen = hex(b); return true; } }); assert.strictEqual(hex(got), idsOf(ps, j)); assert.strictEqual(seen, hex(got)); }
+  assert.strictEqual(plain(await walk(fast)), plain(walked), 'the other search gives its own points');
+  assert.strictEqual(hex(fast.deposits(first)), idsOf(many, first), 'and this one its own again');
+  assert.strictEqual(fast.off, false);
+});
+
+test('deposits the module cannot work out are left to the script, and an answer that is not believed is its last', async () => {
+  const fast = makeScanFast(await load()), few = pts.slice(0, 20), j = job(few), mine = G.multiply(j.blinding);
+  for (const P of [mine, mine.negate()]) assert.strictEqual(fast.deposits(job([...few, [5n, P]], { blinding: j.blinding })), null);
+  for (const over of [{ blinding: 0n }, { blinding: 1n << 256n }, { owner: new Uint8Array(31) }, { asset: new Uint8Array(33) }, { worth: worthOf(few.slice(1)) }, { grid: new Uint8Array(0), worth: new Uint8Array(0) }, { grid: new Uint8Array(64 * 20).fill(255) }]) assert.strictEqual(fast.deposits({ ...j, ...over }), null);
+  assert.strictEqual(hex(fast.deposits(j)), idsOf(few, j));
+  assert.strictEqual(fast.off, false);
+  assert.strictEqual(fast.deposits({ ...j, check: () => false }), null);
+  assert.strictEqual(fast.off, true);
+  assert.strictEqual(fast.deposits(j), null);
+});
+
 test('no key is left in the module after a call', async () => {
   const x = await load(), fast = makeScanFast(x, memoChecks);
   fast.shared(alice.secret.scan, [pointOf(rand())]); fast.decapsulate(alice.secret.kem, [chainMemos[0].subarray(0, KEM_CT)]);
+  await walk(fast, { nulls: nulls.slice(0, 1) });
+  const own = job(pts.slice(0, 20));
+  fast.deposits(own);
   const all = Buffer.from(x.memory.buffer), scan = Buffer.from(alice.secret.scan.toString(16).padStart(64, '0'), 'hex');
   assert.strictEqual(new Uint8Array(x.memory.buffer, x.buf(), 64 * KEM_CT).every((b) => b === 0), true);
-  assert.strictEqual(all.includes(scan), false);
+  for (const [name, k] of Object.entries({ scan, blinding: b32(deriveBlinding(null, nulls[0].n)), owner: Buffer.from(owners[0].notes[0].ownerBytes), 'a deposit\'s blinding': b32(own.blinding), 'a deposit\'s owner': own.owner })) {
+    assert.strictEqual(all.includes(k), false, name);
+    assert.strictEqual(all.includes(Buffer.from(k).reverse()), false, `${name}, as the curve's arithmetic holds a number`);
+  }
   assert.strictEqual(all.includes(Buffer.from(alice.secret.kem.slice(0, 64))), false);
 });
 

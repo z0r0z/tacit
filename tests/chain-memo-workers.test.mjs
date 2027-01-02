@@ -95,6 +95,41 @@ test('whatever the workers do, the notes are the same', async () => {
   await same('pages of 30', fake(), 30);
 });
 
+test('the next pages are opened while one is still at the workers, whatever order they come in, and the notes are the same', async () => {
+  const many = Array.from({ length: 1300 }, (_, i) => rows[i % rows.length]), at = [], began = [], ended = [];
+  const notes = async (from, limit) => {
+    at.push(from);
+    await new Promise((r) => setTimeout(r, from === 400 ? 60 : from === 0 ? 1 : 10));                   // (the page at 400 comes after those behind it)
+    const take = many.slice(from, from + Math.min(limit, 200));
+    return { leaves: take.map((r) => r.leaf), memos: take.map((r) => r.memo), next: from + take.length, total: many.length };
+  };
+  const plain = json(await make().scan(alice, { notes, spent: async () => false }));
+  at.length = 0;
+  const openMany = async (memos, secret) => { const n = began.length; began.push(ended.length); await new Promise((r) => setTimeout(r, 30)); ended.push(n); return memos.map((m) => openMemo(m, secret)); };
+  assert.strictEqual(json(await make(openMany).scan(alice, { notes, spent: async () => false })), plain);
+  assert.deepStrictEqual([...at].sort((a, b) => a - b), [0, 200, 400, 600, 800, 1000, 1200], 'each page is asked for once');
+  assert.ok(began.some((done, n) => n > done + 1), 'a page was given to the workers while at least two before it were not done');
+});
+
+test('a page that cannot be read, or holds something that is no memo, ends the scan with its own error', async () => {
+  const page = (from, bad) => { const take = rows.slice(0, 200 - 110 * (from > 0)); while (take.length < 200) take.push(...rows.slice(0, 200 - take.length)); return { leaves: take.map((r) => r.leaf), memos: take.map((r, i) => (bad && i === 7 ? '0x00' : r.memo)), next: from + 200, total: 800 }; };
+  await assert.rejects(make(fake()).scan(alice, { notes: async (from) => page(from, from === 400), spent: async () => false }), /memo/);
+  await assert.rejects(make(fake()).scan(alice, { notes: async (from) => { if (from === 400) throw new Error('the leader is away'); return page(from); }, spent: async () => false }), /the leader is away/);
+});
+
+test('the spent list is read beside the notes, and what was added to it meanwhile is read at the end', async () => {
+  const gone = [base.notes[0].nullifier, base.notes[2].nullifier], other = '0x' + 'ab'.repeat(32), list = [other, gone[0]], asked = [];
+  const l = {
+    state: async () => ({ leaves: rows.length, noteRoot: '0x0' }),
+    notes: async (from, limit) => { asked.push('notes'); await new Promise((r) => setTimeout(r, 20)); list.push(...(list.includes(gone[1]) ? [] : [gone[1]])); return leader(30).notes(from, limit); },
+    nullifiers: async (from) => { asked.push('spent'); return { total: list.length, nullifiers: list.slice(from) }; },
+  };
+  const r = await make().scan(alice, l);
+  assert.deepStrictEqual(r.spent.map((n) => n.nullifier).sort(), [...gone].sort());
+  assert.strictEqual(r.notes.length, base.notes.length - 2);
+  assert.deepStrictEqual([asked.indexOf('spent') <= 1, asked.lastIndexOf('spent') === asked.length - 1], [true, true], 'asked for at the start and again at the end');
+});
+
 test('a page of a few memos is opened here: no workers are started for it', async () => {
   const made = [];
   const r = await make(fake({ made })).scan(alice, { notes: async () => ({ leaves: rows.slice(0, 5).map((x) => x.leaf), memos: rows.slice(0, 5).map((x) => x.memo), next: 5, total: 5 }), spent: async () => false });

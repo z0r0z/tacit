@@ -198,6 +198,48 @@ test('the connected wallet serves a log read of the pool\'s own events when ever
   assert.ok(w2.asked.some(([, m]) => m === 'eth_getLogs'), 'the public nodes were tried');
 });
 
+// The wait before a second node is asked (LOG_HEDGE_MS), gone through in a few milliseconds.
+function quickHedge(t) {
+  const timer = globalThis.setTimeout, now = Date.now;
+  let offset = 0;
+  t.mock.method(Date, 'now', () => now() + offset);
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => (ms === 5000 ? timer(() => { offset += 5000; fn(...args); }, 5) : timer(fn, ms, ...args)));
+}
+const silent = () => new Promise(() => {});
+const logHosts = (w) => w.asked.filter(([, m]) => m === 'eth_getLogs').map(([u]) => u);
+
+test('a node that takes a log read and never answers is not waited for: the next one is asked, and the silent one rests', { timeout: 8000 }, async (t) => {
+  mem.clear(); quickHedge(t);
+  const head = '0x1c9c380', [ours, next] = [ETH_LOG_NODES[0], ETH_LOG_NODES.find((u) => u.includes('nodereal'))];
+  const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? head : u === ours ? silent() : [])]))), ux = w.ux();
+  ux.useWallet(() => ({ request: async () => { throw new Error('the wallet was asked while a node could still answer'); } }));
+  assert.deepEqual(await ux.fetchEvents({ fromBlock: 29_999_000, toBlock: 30_000_000 }), []);
+  assert.deepEqual(logHosts(w), [ours, next], 'our node first, then the next, and no more once one has answered');
+  await ux.fetchEvents({ fromBlock: 29_998_000, toBlock: 30_000_000 });
+  assert.deepEqual(logHosts(w).slice(2), [next], 'the silent node rests: the next read does not begin with it');
+});
+
+test('when every node is silent or failing but one, that one\'s answer is taken, however late', { timeout: 8000 }, async (t) => {
+  mem.clear(); quickHedge(t);
+  const ours = ETH_LOG_NODES[0], timer = setTimeout;
+  const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x1c9c380' : u === ours ? new Promise((r) => timer(r, 120, [])) : 'reset')]))), ux = w.ux();
+  let asked = 0; ux.useWallet(() => ({ request: async () => { asked++; return []; } }));
+  assert.deepEqual(await ux.fetchEvents({ fromBlock: 29_999_000, toBlock: 30_000_000 }), []);
+  assert.equal(logHosts(w).filter((u) => u === ours).length, 1, 'our node was asked once and its answer used');
+  assert.equal(asked, 0, 'the wallet is not asked while a node is still being waited for');
+});
+
+test('a log read that names the key\'s own account is with one node at a time, however slow that one is', { timeout: 8000 }, async (t) => {
+  mem.clear(); quickHedge(t);
+  let answer; const ours = ETH_LOG_NODES[0], slow = new Promise((r) => { answer = r; });
+  const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x18cbb00' : method === 'eth_getLogs' ? (u === ours ? slow : []) : 'reset')]))), ux = w.ux();
+  const bonds = ux.cbtcBonds('0x' + '07'.repeat(32), { btcHistory: { lockOutputs: [] } }).catch(() => 'failed later');
+  await new Promise((r) => setTimeout(r, 120));
+  const first = logHosts(w);
+  assert.equal(new Set(first).size, 1, `only one node has the account: ${[...new Set(first)].join(', ')}`);
+  answer([]); await bonds;
+});
+
 function outage(up = () => false) {
   return world(Object.fromEntries(ETH_LOG_NODES.map(url => [url, method =>
     method === 'eth_blockNumber' ? '0x1c9c380' : up() ? [] : 'reset'])));

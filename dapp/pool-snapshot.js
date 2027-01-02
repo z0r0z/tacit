@@ -328,13 +328,14 @@ async function pooled(items, n, fn, quickMs = 1500) {
 }
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
-// `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold.
-export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null }) {
+// `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold, and `onManifest(m)` of the manifest before any piece is asked for.
+export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null, onManifest = null }) {
   const m = JSON.parse(new TextDecoder().decode(await fetchBlock(cid, { fetchImpl, sha256, gateways })));
   if (!m || m.v !== SNAPSHOT.version || Number(m.chainId) !== Number(expect.chainId) || lc(m.pool) !== lc(expect.pool)) throw new Error('pool-snapshot: a manifest for another pool');
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
   if (!expect.addresses.every((a) => has.has(lc(a))) || !expect.topics.every((t) => topics.has(lc(t)))) throw new Error('pool-snapshot: a manifest that leaves out logs the page reads');
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
+  if (onManifest) try { onManifest(m); } catch { /* a listener's failure is not the snapshot's */ }
   // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
   // Asked for beside the logs, two at a time.
   const inputs = m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length

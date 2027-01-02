@@ -145,5 +145,23 @@ await test('hedgedRpc believes the node: one answer saying "retry in 51528 s" ta
   assert.deepEqual(asked, [A, B], 'past the hour it is asked again');
 });
 
+await test('in a page, a rest is kept for the next one only when this page stays a moment: the reads cancelled by leaving it are nobody\'s failure', () => {
+  const real = [globalThis.setTimeout, globalThis.clearTimeout]; let due = null, clock = 0;
+  const pass = (ms) => { clock += ms; if (due && due.at <= clock) { const f = due.f; due = null; f(); } };
+  globalThis.document = {}; globalThis.setTimeout = (f, ms) => (due = { f, at: clock + ms }); globalThis.clearTimeout = (x) => { if (x && x === due) due = null; };
+  try {
+    const store = mem(), now = () => 5e5, kept = () => Object.keys(JSON.parse(store.getItem('k-leave') || '{}')), first = nodeHealth({ now, store, key: 'k-leave' });
+    first.fail(A, 'down');
+    assert.equal(first.order([A, B])[0], B, 'this page rests it at once');
+    pass(2900); first.fail(B, 'down');
+    assert.equal(store.getItem('k-leave'), null, 'a page left now leaves nothing behind');
+    assert.equal(nodeHealth({ now, store, key: 'k-leave' }).order([A, B])[0], A, 'and the next one asks in the usual order');
+    pass(200); assert.equal(kept().length, 2, 'a page that stayed tells the next');
+    first.ok(A); pass(3100); assert.equal(kept().length, 1, 'and so does a node that answers again');
+    for (let i = 0; i < 4; i++) { pass(1000); first.fail(A, 'down'); }
+    assert.equal(kept().length, 2, 'and a page where nodes go on failing');
+  } finally { delete globalThis.document; [globalThis.setTimeout, globalThis.clearTimeout] = real; }
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

@@ -265,7 +265,7 @@ test('the record is read from the WNS text record', () => {
 
 // The page, its nodes and gateways stood in for. `chain`: every log on chain; `snap`: what the snapshot holds (up to snapTo); `storage`: the pool's words.
 // A JSON-RPC batch is answered item by item (`batches` counts them); `swap(h)` → the transaction a lying node hands back in a batch in place of h.
-function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0, hold = null }) {
+function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0, hold = null, refuse = null }) {
   const asked = [], txAsked = [], batches = [];
   const record = snap ? (() => { const v = enc.encode(JSON.stringify({ v: 1, cid: snap.cid, to: snapTo })); return '0x' + W(32) + W(v.length) + hex(v).padEnd(Math.ceil(v.length / 32) * 64, '0'); })() : '0x' + W(32) + W(0);
   const node = (method, params) => {
@@ -286,6 +286,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
     if (/\/(ipfs|snapshot\/block)\//.test(url)) { if (hold) await hold(url); if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(PAGE_GATEWAYS.map((g) => new URL(g).host)) : new Set() })(url); }
     if (/\/pool\/snapshot$/.test(url)) return new Response('no', { status: 503 });
     const body = JSON.parse(opts.body);
+    if (refuse && !Array.isArray(body) && refuse(body.method)) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'not just now' } }), { status: 200, headers: { 'content-type': 'application/json' } });
     if (Array.isArray(body)) {
       batches.push(body.length);
       const outs = body.map((b) => { const h = swap && b.method === 'eth_getTransactionByHash' ? swap(b.params[0]) : null; return { jsonrpc: '2.0', id: b.id, result: h ? node(b.method, [h]) : node(b.method, b.params) }; });
@@ -312,6 +313,34 @@ test('a first read starts from a snapshot that holds: only the blocks after it a
   assert.ok(asked[0][0] === snapTo + 1, `the first log read starts after the snapshot (${asked[0][0]})`);
   await settle();
   assert.ok(asked.some(([a]) => a === Number(cfg.deployBlock)), 'its range was read again afterwards');
+});
+
+// A snapshot of four fifths of a history, and the page's reads while its pieces are on their way: `seen` is what had been asked for when the last piece was let go.
+async function heldBack({ refuse = null, until }) {
+  mem.clear();
+  const chain = history(90), head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500, snapTo = Number(BigInt(chain[140].blockNumber));
+  const snap = await snapshotOf(chain.filter((l) => Number(BigInt(l.blockNumber)) <= snapTo), snapTo);
+  const words = storageFor(treesFor(chain)), slots = [], w = { pieces: true, refused: [] };
+  const hold = async (url) => { if (url.includes(snap.cid)) return; for (let i = 0; i < 300 && !until(w); i++) await new Promise((r) => setTimeout(r, 20)); w.seen ??= { logs: [...w.asked], slots: slots.length }; w.pieces = false; };
+  const p = page({ chain, head, snap, snapTo, hold, auditMs: 60e3, storage: new Proxy(words, { get: (t, k) => { slots.push(k); return t[k]; } }), refuse: refuse && ((method) => { const no = refuse(method, w); if (no) w.refused.push([method, Date.now()]); return no; }) });
+  Object.assign(w, { asked: p.asked, slots, snapTo });
+  const evs = await p.ux.fetchEvents();
+  assert.deepEqual(evs.filter((e) => e.type === 'LeavesInserted').flatMap((e) => e.leaves), treesForLeaves(chain), 'every note, in order');
+  return w;
+}
+
+test('the blocks after a snapshot, and the trees it is held to, are asked for while its pieces are on their way, and once', async () => {
+  const w = await heldBack({ until: (w) => w.asked.length && w.slots.length });
+  assert.deepEqual(w.seen.logs.map(([a]) => a), [w.snapTo + 1], 'the newest blocks were asked for before the pieces were in');
+  assert.ok(w.seen.slots > 0, 'and the pool\'s trees');
+  assert.deepEqual(w.asked.map(([a]) => a), [w.snapTo + 1], 'neither is read a second time');
+});
+
+test('what was asked for early and refused by every node is asked for again once the pieces are in, and nothing is read from launch', async () => {
+  const quiet = (w) => w.refused.some(([m]) => m === 'eth_getLogs') && w.refused.some(([m]) => m === 'eth_getStorageAt') && Date.now() - w.refused[w.refused.length - 1][1] > 2500;
+  const w = await heldBack({ refuse: (method, w) => w.pieces && (method === 'eth_getLogs' || method === 'eth_getStorageAt'), until: quiet });
+  assert.equal(w.seen.logs.length, 0, 'no node gave the newest blocks while the pieces were on their way');
+  assert.deepEqual(w.asked.map(([a]) => a), [w.snapTo + 1], 'then they were read, and only they');
 });
 
 test('a snapshot whose trees differ from the pool\'s is dropped, and the page reads from launch', async () => {
