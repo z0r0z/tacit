@@ -171,25 +171,22 @@ ok('route() answers in one round trip (the single quotes and the coarse grid), a
 }
 ok('quoteSplit searches the fine grid only for an order worth refineAbove (what is paid in ETH, or what a sale pays), and the coarse grid alone is within 0.02% of it');
 
-// The page needs both checks, even when a small gain covers gas.
+// The page says why a split on offer is not taken: what it gains, and whether the gas price was known.
 {
   const buy = (hundredths, gasPrice) => makeEvmTradeVenues(makeEthCall()).route({
     dir: 'ETH_TO_TAC', amountIn: E18 * hundredths / 100n, account: A1, gasPrice,
   });
-  for (const [amount, price, cost, preference] of [
-    [60n, 10n ** 13n, false, true], [35n, 10n ** 9n, true, false],
-    [35n, 10n ** 13n, false, false], [60n, 10n ** 9n, true, true],
-  ]) {
+  for (const [amount, price, cost] of [[60n, 10n ** 13n, false], [35n, 10n ** 9n, true], [35n, 10n ** 13n, false], [60n, 10n ** 9n, true]]) {
     const rt = await buy(amount, price);
-    assert.equal(rt.pick, cost && preference ? 'split' : 'single');
-    assert.deepEqual(rt.splitCheck, { clearsCost: cost, clearsPreference: preference, hasGasPrice: true,
+    assert.equal(rt.pick, cost ? 'split' : 'single');
+    assert.deepEqual(rt.splitCheck, { clearsCost: cost, hasGasPrice: true,
       gainOverSingleBps: Number((rt.split.amountOut - rt.single.amountOut) * 10000n / rt.single.amountOut) });
   }
   const fallback = await buy(35n, Promise.reject(new Error('no gas price')));
   assert.equal(fallback.splitCheck.hasGasPrice, false);
   assert.equal(fallback.splitCheck.clearsCost, false);
 }
-ok('route() reports the cost and buy preference checks separately, including the fallback without a gas price');
+ok('route() reports what a split gains and whether it covers its gas, including the fallback without a gas price');
 
 // ── Precision's fee and policy ride in the lens's read for the pool it is expected to name ──
 {
@@ -338,30 +335,32 @@ const DL = 2000000000n;
   ok('splitWorth: a 0.3% margin without a gas price; with one the gain (in ETH) must exceed 1.2x the extra gas, to the wei, both directions; and against a named route');
 }
 
-// ── route: which way an order runs, with the points preference a purchase carries ──
+// ── route: which way an order runs: the best price on offer, whichever pool pays it ──
 {
   const venues = makeEvmTradeVenues({ ethCall: makeEthCall().ethCall, keccak256 });
   const gp = 2n * 10n ** 9n;
-  // a large purchase: the split pays far over 1% more than Precision, so it is taken
+  // a large purchase: the split pays far more than one pool, so it is taken
   const big = await venues.route({ dir: 'ETH_TO_TAC', amountIn: 2n * E18, account: A1, gasPrice: gp });
-  assert.equal(big.pick, 'split'); assert.equal(big.single.venue, 'precision', 'the single it is weighed against is Precision');
-  // 0.5 ETH: the split pays 0.7% more than Precision, under the 1% a purchase needs to leave it (its points), though worth its gas
+  assert.equal(big.pick, 'split'); assert.equal(big.single, big.r.best, 'the single it is weighed against is the one that pays most');
+  // 0.5 ETH: the split pays 0.7% more, which is worth its gas
   const mid = await venues.route({ dir: 'ETH_TO_TAC', amountIn: E18 / 2n, account: A1, gasPrice: gp });
-  assert.equal(mid.pick, 'single'); assert.ok(mid.split && mid.split.gainBps >= 60 && mid.split.gainBps < 100, `the split is on offer at ${mid.split?.gainBps} bps`);
+  assert.equal(mid.pick, 'split'); assert.ok(mid.split.gainBps >= 60 && mid.split.gainBps < 100, `the split gains ${mid.split?.gainBps} bps`);
   // small orders gain nothing from a split at all
   for (const eth of [E18 / 50n, E18 / 10n]) assert.equal((await venues.route({ dir: 'ETH_TO_TAC', amountIn: eth, account: A1, gasPrice: gp })).pick, 'single');
-  // a sale has no points, so any split worth its gas is taken
+  // the single pool is the one that pays most, by however little: no pool is preferred
+  for (const dir of ['ETH_TO_TAC', 'TAC_TO_ETH']) {
+    const rt = await venues.route({ dir, amountIn: dir === 'ETH_TO_TAC' ? E18 / 50n : 50n * E18, account: A1, gasPrice: gp });
+    for (const v of rt.r.ranked) assert.ok(BigInt(rt.single.amountOut) >= BigInt(v.amountOut), `${dir}: ${v.venue} pays no more than ${rt.single.venue}`);
+  }
   const sale = await venues.route({ dir: 'TAC_TO_ETH', amountIn: 8000n * E18, account: A1, gasPrice: gp });
-  assert.equal(sale.pick, 'split', 'a sale takes a split that is worth its gas, 1% or not');
-  const noPref = await venues.route({ dir: 'ETH_TO_TAC', amountIn: E18 / 2n, account: A1, gasPrice: gp, preferPrecision: false });
-  assert.equal(noPref.pick, 'split', 'without the points preference the 0.7% split is worth its gas');
+  assert.equal(sale.pick, 'split', 'a sale takes a split that is worth its gas');
   // gas too dear: nothing is worth a split
   const dear = await venues.route({ dir: 'ETH_TO_TAC', amountIn: 2n * E18, account: A1, gasPrice: 10n ** 13n });
   assert.equal(dear.pick, 'single'); assert.ok(dear.split, 'the split is still reported');
   // a single venue only: no split, and a venue that is down is simply absent
   const oneVenue = await makeEvmTradeVenues({ ethCall: makeEthCall({ tacitDown: true }).ethCall, keccak256 }).route({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1, gasPrice: gp });
   assert.equal(oneVenue.pick, 'single'); assert.equal(oneVenue.split, null); assert.equal(oneVenue.single.venue, 'precision');
-  ok('route(): a purchase leaves Precision only for something over 1% better (a split included), a sale takes any split worth its gas, and gas too dear or a venue down keeps one pool');
+  ok('route(): the pool that pays most, or both when the split is worth its gas; gas too dear or a venue down keeps one pool');
 }
 
 // ── plan: the split is taken only when it is worth its gas, and only when it runs ──

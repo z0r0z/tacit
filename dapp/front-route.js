@@ -108,6 +108,11 @@
     }
     // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
     if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
+    // A section's view of this page (/#/tac/bridge) is named before the first paint, so the landing is never drawn under it: as chrome.js names it, which reads the address again
+    // and has the last word. What is under the header waits for the section's head (index.html, data-sec-wait). A view that is a page of its own is left to chrome.js, which goes there.
+    var VIEWS_HERE = { payments: ['send', 'request'], defi: ['swap'], chains: ['overview', 'bridge'], tac: ['', 'bridge'] };
+    var sv = loc.pathname === '/' && /^#\/(payments|defi|chains|tac)(?:\/([a-z]+))?$/.exec(loc.hash), named = sv ? sv[2] || VIEWS_HERE[sv[1]][0] : '';
+    if (named && VIEWS_HERE[sv[1]].indexOf(named) !== -1) { document.documentElement.setAttribute('data-sec', sv[1] + '/' + named); document.documentElement.setAttribute('data-sec-wait', ''); }
     // any address but the plain one shows more than the styles in the page dress (a view of the app, the card open, a sheet): its first paint waits for the whole sheet
     if (loc.pathname === '/' && (loc.hash.length > 1 || document.documentElement.classList.contains('hx-on')) && document.querySelector && document.write) {
       var sheet = document.querySelector('link[rel="preload"][href^="/front/page.css"]');      // only the front page has it: the pages made from it carry the sheet whole

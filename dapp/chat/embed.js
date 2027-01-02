@@ -2,7 +2,7 @@
 // Everything here is read for whoever is looking, from the chain and our own API; nothing comes from the post but which vault or which number.
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=337da1f0';
+import { chartBars, decodeTape, invert, rollup } from '/trade/tape.js?cb=4080839b';
 import { VAULTS, TAC_ETH, readVaults, tapeData, wordsIn, priceOf, poolCalls, poolFrom, ethPerTac } from '/shop/vault-core.js?cb=56ac08d2';
 import { AEON, FACE, HABIT, MILADY, NORMIES, ZOMBI, ZORGZ } from '/shop/cards.js?cb=47d18e85';
 import { NAMES, shopHref } from '/chat/text.js?cb=c1bd9980';

@@ -1,14 +1,14 @@
 import '/relay-route.js?cb=e240e154';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=5d773d82';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=0601c52e';
 import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=e4b255c1';
-import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=4a125d50';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=bd013ca1';
+import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=1a651a6e';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=d1ef8331';
 import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=552ddbf9';
 import { overlay } from '/trade/sheet.js?cb=222af970';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { mountDepth } from '/trade/depth.js?cb=3e92735f';
-import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
+import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
+import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=4080839b';
 import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=c8763966';
 import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=d4b2bf29';
 
@@ -65,7 +65,7 @@ function renderLanes() {
   $('#gapnote').textContent = apart >= 0.01 ? 'A private pool prices tETH from its own reserves, so a thin one can sit well away from ETH, and a swap in it gets that price. Taking tETH out as ETH is one for one, less the relay’s fee.' : '';
 }
 
-const chart = mountChart($('#chart'), (h) => paintRead(h));
+const chart = mountChart($('#chart'), (h) => { S.read = h; paintRead(); });
 const RANGE_WORDS = { 1: 'past day', 7: 'past week', 30: 'past month', 90: 'past 3 months', 0: 'all time' };
 const KINDS = { held: 'ETH held', btc: 'On Bitcoin' };
 const btcTrades = () => D.btc?.trades || [];
@@ -87,8 +87,8 @@ function renderControls() {
   $('#chart-name').innerHTML = kind === 'btc' ? tn('tETH price on Bitcoin') : 'ETH held in the pool';
   $('#chart-pair').innerHTML = icon('teth') + (kind === 'btc' ? icon('btc') : '');
 }
-function paintRead(h = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, h = S.read || null;
   let out = '';
   if (V?.bars.length) {
     const { bars, unit, range, kind } = V, b = h?.b || bars.at(-1), first = bars[0].close, k = unit === 'usd' ? ethUsd() : 1;
@@ -184,7 +184,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=0776cef1')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=cfcab5a1')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }

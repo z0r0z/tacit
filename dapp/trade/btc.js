@@ -2,7 +2,7 @@ import { makeBtcSession, short } from '/trade/btc-session.js?cb=3f2bee5e';
 import { overlay, esc } from '/trade/sheet.js?cb=222af970';
 import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=d92da280';
 import { btcWallets, btcPayer, payWithBtc } from '/btc-login.js?cb=42f90f98';
-import { count } from '/metrics.js?cb=48a20c0d';
+import { count } from '/metrics.js?cb=fed7ffe2';
 
 const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=ddc90e20';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -224,6 +224,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await refreshMe();
       const ctx = await buildCtx();
       if (main !== mine) return;
+      if (prime?.side) { ctx.initialSide = prime.side; ctx.initialType = prime.type; }
       box.replaceChildren();
       ctl = market.mountBtcMarket(box, ctx);
       meTimer = setInterval(() => { if (!document.hidden && session.unlocked) refreshMe().then(() => ctl?.refresh?.({ soft: true })).catch(() => {}); }, 45e3);

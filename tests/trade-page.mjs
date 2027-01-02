@@ -47,6 +47,7 @@ bids.intents = bids.intents.map((x) => ({ ...x, expiry: soon }));
 // does not set it against Ethereum's price, which is what the lanes and the line under them are checked for here (the old-trade wording has its own checks in trade-btc.mjs).
 const recent = Math.floor(Date.now() / 1000) - 3600;
 asset.last_trade = { ...asset.last_trade, ts: recent }; asset.mark_price = { ...asset.mark_price, ts: recent };
+const moved = recent - Math.max(...asset.trades.map((x) => x.ts)); asset.trades = asset.trades.map((x) => ({ ...x, ts: x.ts + moved }));      // (the page reads the last trade off the list: the whole list moves)
 const apiBody = (url) => (/preauth-sales/.test(url) ? sales : /bid-intents/.test(url) ? bids : asset);
 const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'tacit-node-gw.onrender.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
 
@@ -101,7 +102,7 @@ async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { 
   const browser = await chromium.launch(LAUNCH);
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
-  const seen = { rpc: [], api: [], apiT: [] };
+  const seen = { rpc: [], api: [], apiT: [], terms: [], book: 0 };
   await ctx.addInitScript((h) => { try { localStorage.setItem('tacit-trade-hedge-ms', h); } catch { /* storage is a convenience */ } }, hedge);   // a cold fork is slow for every node: a hedge would only multiply its load
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     if (hangFirst && h === RPC_HOSTS[0]) return new Promise(() => {});                 // a node that never answers
@@ -113,11 +114,11 @@ async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { 
   });
   await ctx.route(/^https:\/\/api\.tacit\.finance\/assets\//, (route) => {
     seen.api.push(new URL(route.request().url()).pathname.replace(/^\/assets\/[0-9a-f]{64}/, '')); seen.apiT.push(Date.now());
+    if (/preauth-sales\?.*view=book/.test(route.request().url())) seen.book += 1;      // (the short list the book shows; the full one is asked for a listing's outpoint, at most once in 30 s)
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(apiBody(route.request().url())) });
   });
-  // The points program's terms, stubbed so a pass shows they are read: ETH swapped into TAC pays 1,000 points an ETH.
-  await ctx.route(/^https:\/\/api\.tacit\.finance\/leaderboard/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
-    body: JSON.stringify({ day: 1, programDay: 1, programDays: 90, program: { startDay: 1, days: 90, dayBudgetWei: '1111111111111111111111', rates: { zswapeth: 1000 }, weights: [{ fromDay: 1, weights: {} }] }, totalPoints: 0, dayBudgetWei: '1111111111111111111111', taking: 0, rows: [] }) }));
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/profile\//, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }));      // the account's picture
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/(market|leaderboard)\b/, (route) => { seen.terms.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }); });
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
@@ -144,7 +145,7 @@ const lines = (page) => page.$$eval('#chart polyline', (b) => b.length);
 // otherwise times out, over and over, until the node has finished; an earlier quote used to warm them by accident).
 let BASE_BOARDS = null;      // (read until every board has answered: on a cold fork one that has not shows nothing, and the count of what the boards hold already would be short)
 for (let i = 0; i < 8 && !(BASE_BOARDS?.answered >= 8); i++) { BASE_BOARDS = await readBook({ ethCall: (to, data, block = 'latest') => rpcA('eth_call', [{ to, data }, block]), base: TACADDR, now: Math.floor(Date.now() / 1000) }).catch(() => null); if (!(BASE_BOARDS?.answered >= 8)) await sleep(15000); }
-const DUSTLESS = (rows) => (rows || []).filter((o) => o.base >= 10n ** 16n).length, BASE = { asks: DUSTLESS(BASE_BOARDS?.asks), bids: DUSTLESS(BASE_BOARDS?.bids) };      // what the real boards hold already: the fork is of the chain as it is today
+const DUSTLESS = (rows) => (rows || []).filter((o) => o.base >= 10n ** 18n).length, BASE = { asks: DUSTLESS(BASE_BOARDS?.asks), bids: DUSTLESS(BASE_BOARDS?.bids) };      // what the real boards hold already, less the crumbs under 1 TAC the page leaves out: the fork is of the chain as it is today
 let r;
 try {
   r = await openPage({ width: 1280, height: 900 });
@@ -167,7 +168,7 @@ try {
   // What an amount of ETH buys follows the pool's price on the day (the fork is the chain's own): at least 80% of the amount at that price, which leaves room for the impact and the fee of 2 ETH.
   const ethPerTac = Number((sub.match(/1 TAC = ([\d.]+) ETH/) || [])[1]), minTac = (eth) => Math.floor((eth / ethPerTac) * 0.8);
   ok(/^\$\d+\.\d{2,}/.test(head), `the head shows TAC's price in dollars (${head})`);
-  ok(/1 TAC = [\d.]+ ETH/.test(sub) && /24h volume [\d.,]+ ETH/.test(sub), `and in ETH and the day's volume, each figure with its name (${sub.slice(0, 120)})`);
+  ok(/1 TAC = [\d.]+ ETH/.test(sub) && /24h volume \$[\d.,]+[kM]?/.test(sub), `and in ETH and the day's volume in dollars, each figure with its name (${sub.slice(0, 120)})`);
   const lanes = await p.$$eval('#lanes .lane', (ls) => ls.map((l) => l.textContent.replace(/\s+/g, ' ').trim()));
   ok(lanes.length === 4 && /Precision pool.*\$\d+\.\d+.*ETH.*the reference/.test(lanes[0]) && /Tacit pool.*\$\d+\.\d+.*ETH.*vs Precision/.test(lanes[1]) && /Bitcoin · last trade.*\$0\.\d+.*150 sats/.test(lanes[2]) && /Bitcoin · cheapest ask.*\$0\.\d+.*157 sats/.test(lanes[3]), `four prices, each in dollars with ETH or sats and its gap against Precision (${lanes.map((l) => l.slice(0, 60)).join(' | ')})`);
   ok(/^On Bitcoin, the last trade was (level with|\d+% (above|below)) Ethereum’s price(, (and|but) the cheapest ask is (level with|\d+% (above|below)) it)?\.$/.test((await text(p, '#gapnote')).trim()), `Bitcoin's last trade and its cheapest ask are each set against Ethereum's price in words (${(await text(p, '#gapnote')).slice(0, 160)})`);
@@ -185,7 +186,7 @@ try {
   const offered = await p.$$eval('#range-seg button', (b) => b.map((x) => x.textContent));
   ok(offered.at(-1) === 'All' && offered[0] === '1D' && new Set(offered).size === offered.length, `the ranges offered are the ones that differ for the history there is (${offered.join(' ')})`);
   const sub2 = (await text(p, '#px-sub')).replace(/\s+/g, ' ');
-  ok(/1h\s*[+−]?[\d.]+%/.test(sub2) && /24h\s*[+−]?[\d.]+%/.test(sub2) && /Liquidity \$[\d.,]+[kM]?/.test(sub2) && /FDV \$[\d.,]+[kM]?/.test(sub2), `the headline gives the move over 1h, 6h, 24h and 7d, the pool's liquidity and the fully diluted value (${sub2.slice(0, 150)})`);
+  ok([/1h\s*[+−]?[\d.]+%/, /24h\s*[+−]?[\d.]+%/, /7d\s*[+−]?[\d.]+%/, /30d\s*[+−]?[\d.]+%/, /Liquidity \$[\d.,]+[kM]?/, /FDV \$[\d.,]+[kM]?/].every((re) => re.test(sub2)), `the headline gives the move over 1h, 24h, 7d and 30d, the pool's liquidity and the fully diluted value (${sub2.slice(0, 150)})`);
   await p.hover('#chart svg', { position: { x: 300, y: 150 } });
   await until(p, () => /\d{2}:\d{2}/.test(document.querySelector('#ch-read')?.textContent || ''), null, 10000);
   ok(await p.$eval('#chart .cross .cd', (c) => c.getAttribute('visibility') === 'visible') && (await p.$eval('.chart-tip', (e) => e.hidden)) && /^\$\d+\.\d{2,4}/.test(await text(p, '#ch-read')), 'a pointer on the line reads the price and time at that bar in the line above, with a dot on the line and no box over it');
@@ -258,7 +259,7 @@ try {
   ok(/Every trade on the Bitcoin order book since \d{1,2} \w{3,4} 2026/.test(await text(p, '#chart-note')), 'and says where they come from');
   await p.click('[data-lane="cmp"]'); await until(p, () => document.querySelectorAll('#chart polyline').length === 2);
   ok((await lines(p)) === 2 && !(await p.$('#chart .body')), 'Compare draws the two lanes as lines in dollars');
-  ok(/Ethereum and Bitcoin in dollars, at today’s ETH and BTC prices/.test(await text(p, '#chart-note')), 'and says they are at today\'s rates');
+  ok(/Ethereum and Bitcoin in dollars, each at the rate of its moment/.test(await text(p, '#chart-note')), 'and says each is at the rate of its moment');
   // prices a hair apart (the Tacit pool beside the Precision pool) each keep a whole tag: they are spaced out, not drawn one over the other
   const tagYs = await p.evaluate(async () => {
     const { mountChart } = await import('/trade/chart.js');
@@ -277,6 +278,10 @@ try {
   await p.hover('#chart svg', { position: { x: 400, y: 150 } });
   await until(p, () => /\d{2}:\d{2}/.test(document.querySelector('#ch-read')?.textContent || ''), null, 5000).catch(() => {});
   ok(/Bitcoin against Ethereum · \d+ \w{3} \d{2}:\d{2}/.test(await text(p, '#ch-read')) && (await p.$$eval('#chart .cross .cd[visibility="visible"]', (d) => d.length)) === 2, 'hovering reads the two prices and their gap at that time, with a dot on each line');
+  const readAt = (await text(p, '#ch-read')).replace(/\s+/g, ' ');
+  await p.evaluate(() => { const c = document.querySelector('#chart'); c.style.height = `${c.getBoundingClientRect().height - 20}px`; }); await p.waitForTimeout(400);      // (a new size draws the chart afresh, as new figures do)
+  ok((await text(p, '#ch-read')).replace(/\s+/g, ' ') === readAt && (await p.$$eval('#chart .cross .cd[visibility="visible"]', (d) => d.length)) === 2, 'and a chart drawn afresh keeps the moment being read');
+  await p.evaluate(() => { document.querySelector('#chart').style.height = ''; });
   await p.click('[data-lane="eth"]');
   ok(await p.evaluate(() => { const e = document.querySelector('[data-lane="eth"]'), c = getComputedStyle(e); return e.matches(':hover') && c.color !== c.backgroundColor; }), 'the chosen lane stays readable with the pointer on it');
   if (SHOTS) await p.screenshot({ path: join(SHOTS, 'trade-desktop-top.png') });
@@ -298,9 +303,7 @@ try {
   const route = (await text(p, '#route')).replace(/\s+/g, ' ');
   ok((await contrast(p, '.splitbar .pp')) >= 4.5 && (await contrast(p, '.splitbar .tp')) >= 4.5, `the split bar's labels read on the colours behind them (${(await contrast(p, '.splitbar .pp')).toFixed(2)}, ${(await contrast(p, '.splitbar .tp')).toFixed(2)})`);
   ok(/Split across two pools \+[\d.]+%/.test(route) && /Precision \d+%\s*Tacit \d+%/.test(route) && !!(await p.$('#route .splitbar')), `2 ETH is quoted as a split, drawn as a bar of the two pools with what it gains (${route.slice(0, 160)})`);
-  await until(p, () => /Points\s*[\d,]+\+ points/.test(document.querySelector('#route')?.textContent || ''), null, 60000);
-  const earned = Number(((await text(p, '#route')).match(/Points\s*([\d,]+)\+ points/) || [])[1]?.replace(/,/g, ''));
-  ok(earned > 0 && earned < 2000, `a split earns on its Precision leg only: ${earned}+ points for 2 ETH, under the 2,000 a whole buy through the Precision pool would`);
+  ok(!/points/i.test(route) && !r.seen.terms.includes('/leaderboard'), 'and nothing is promised in points, nor asked for: swaps earn none since season 1 ended');
   ok(/^[\d,]+(\.\d+)?$/.test((await text(p, '#out')).trim()) && Number((await text(p, '#out')).replace(/,/g, '')) > minTac(2), `with the TAC it pays (${await text(p, '#out')}: at least ${minTac(2).toLocaleString('en-US')}, 80% of 2 ETH at the pool's price, even after the price impact)`);
   const rows = await p.$$eval('#venues tbody tr', (t) => t.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
   ok(rows.length >= 5 && rows.length <= 7, `the quotes table holds the places that quote: the pools, the split, the private swap and the Bitcoin book (${rows.length} rows)`);
@@ -385,7 +388,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders .ob.pools [data-pool]').length >= 8, null, 150000);
   const pool = await p.$$eval('#ladders .ob.pools [data-pool]', (r) => r.map((x) => ({ side: x.dataset.pool, amt: x.dataset.amt, step: x.querySelector('.p small')?.textContent, label: x.getAttribute('aria-label'), peek: x.dataset.peek })));
   const pmid = (await text(p, '#ladders .ob.pools .ob-spread')).replace(/\s+/g, ' ');
-  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note [data-limit-open]')) && !(await p.$('#depth-note a[href^="https://zswap"]')) && !(await p.$('#ladders .ob.boards')),
+  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note [data-limit-open]')) && !(await p.$('#depth-note a[href^="https://zswap"]')),
     `the Ethereum tab draws the two pools as a ladder around their price, eight prices a side, and offers to place an order (${pmid})`);
   await p.click('#depth-note [data-limit-open]');
   ok((await p.getAttribute('#tk-type [data-type="limit"]', 'aria-pressed')) === 'true' && !(await p.$eval('#limit', (e) => e.hidden)), '"Place an order" under the book opens the ticket\'s Limit tab, on this page');
@@ -418,14 +421,18 @@ try {
   await p.click('[data-book="btc"]');
   ok(/\d+ listings \([\d,]+ TAC\), taken whole/.test(await text(p, '#depth-note')) && !(await p.$('#depth-note a')), 'with how deep the book is (the buttons beside it do what the old links did)');
   const facts = (await text(p, '#facts')).replace(/\s+/g, ' '), more = (await text(p, '#facts-more')).replace(/\s+/g, ' ');
-  ok(/21,000,000/.test(await text(p, '#about')) && /ERC-20.*0xA1313e.*TAC minted there/.test(facts) && /2,032 holders/.test(facts) && /Precision pool.*holds [\d.,]+ ETH and [\d,]+ TAC/.test(more), `the facts are live (${facts.slice(0, 120)})`);
+  ok(/private money/.test(await text(p, '#about')) && /Ethereum\s*0xA1313e.*[\d,]{7,} TAC, each minted only against TAC that left Bitcoin/.test(facts) && /Bitcoin\s*Asset f0bbe868.*sats.*traded in 24h/.test(facts) && /Precision pool.*holds [\d.,]+ ETH and [\d,]+ TAC/.test(more), `the facts are live (${facts.slice(0, 160)})`);
+  const why = (await p.$$eval('.why > div', (d) => d.map((x) => x.textContent.replace(/\s+/g, ' ').trim())));
+  ok(why.length === 4 && /^Fixed supply\s*21,000,000/.test(why[0]) && /^Shielded\s*[\d,]{6,}\s*TAC in Starfish, worth \$[\d.]+[kM]: \d+% of all on Ethereum\./.test(why[1]) && /^30-day volume\s*\$[\d.]+[kM]\s*[\d,]+ ETH of swaps on Ethereum/.test(why[2]) && /^Holders\s*2,032/.test(why[3]), `why TAC, in four live figures (${why.map((x) => x.slice(0, 44)).join(' | ')})`);
+  ok((await p.$$eval('.why a[href]', (a) => a.map((x) => x.getAttribute('href')))).join() === '/verify.html,/starfish/?asset=tac,/#/tac/bridge', 'each with where it leads');
   const lay = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { inSide: !!document.querySelector('.side > .p-info'), infoLeft: r('.p-info').left, ticketLeft: r('.p-ticket').left, farmBottom: r('.p-farm').bottom, infoTop: r('.p-info').top, }; });
   ok(lay.inSide && Math.abs(lay.infoLeft - lay.ticketLeft) < 1 && lay.infoTop >= lay.farmBottom, `on a wide page the facts sit under the farm, in the ticket's column (${JSON.stringify(lay)})`);
-  ok(!/Uniswap v4/.test(more) && /TacBuyback/.test(more) && !(await p.$eval('details.more:has(#facts-more)', (d) => d.open)), 'Uniswap v4\'s pools and the buyback are named, behind a "more" that starts closed');
+  ok(!/Uniswap v4|TacBuyback/.test(more) && !(await p.$eval('details.more:has(#facts-more)', (d) => d.open)), 'the two pools and their contracts are behind a "more" that starts closed');
 
-  const nav = await p.$eval('.sn > a:not([aria-current])', (a) => { const c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth, bg: c.backgroundColor, h: a.getBoundingClientRect().height }; });
+  // (the menu is at the side on a wide window and in the header otherwise: whichever shows)
+  const nav = await p.evaluate(() => { const a = [...document.querySelectorAll('a')].find((x) => /^(Portfolio|Rewards)$/.test(x.textContent.trim()) && x.getBoundingClientRect().height > 0), c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth, bg: c.backgroundColor, h: a.getBoundingClientRect().height }; });
   const col = await p.$eval('#venues th.opt', (a) => { const c = getComputedStyle(a); return { display: c.display, border: c.borderTopWidth }; });
-  ok(nav.display === 'flex' && nav.border === '0px' && nav.bg === 'rgba(0, 0, 0, 0)' && nav.h <= 40, `the header's links are plain links, not boxes (${JSON.stringify(nav)})`);
+  ok(nav.display === 'flex' && nav.border === '0px' && nav.bg === 'rgba(0, 0, 0, 0)' && nav.h <= 44, `the menu's links are plain links, not boxes (${JSON.stringify(nav)})`);
   ok(col.display === 'table-cell' && col.border === '0px', `and a table column that hides on phones keeps its own style (${JSON.stringify(col)})`);
   ok(r.errors.length === 0, `no page errors (${r.errors.slice(0, 3).join(' | ')})`);
   ok(r.blocked.length === 0, `nothing blocked by the page's CSP (${r.blocked.slice(0, 2).join(' | ')})`);
@@ -487,9 +494,9 @@ try {
 
     // a purchase that splits
     await q.evaluate(() => { window.__go = new Set(); new MutationObserver(() => window.__go.add(document.querySelector('#go').textContent)).observe(document.querySelector('#go'), { childList: true, characterData: true, subtree: true }); });
-    // 6 ETH: an amount that moves the price well over 10% in pools this size (about 2% an ETH on 2026-11-23), so the acceptance box is asked for (2 ETH did until the pools grew past it, then 3).
+    // 9 ETH: an amount that moves the price well over 10% in pools this size (1.3% an ETH on 2027-01-01), so the acceptance box is asked for (2 ETH did until the pools grew past it, then 3, then 6).
     // The wallet holds 10.
-    const BIG_ETH = 6;
+    const BIG_ETH = 9;
     await q.fill('#amt', String(BIG_ETH));
     await until(q, () => /Split across/.test(document.querySelector('#route')?.textContent || '') && /buy TAC/i.test(document.querySelector('#go')?.textContent || ''), null, 240000);
     ok(await q.evaluate(() => window.__go.has('Updating the quote…')), `while a new amount is quoted the button says so and waits (${await q.evaluate(() => [...window.__go].join(' / '))})`);
@@ -498,7 +505,7 @@ try {
     ok(/Split across two pools/.test(rv) && /Price impact\d+(\.\d)?%/.test(rv) && /At least[\d,.]+ TAC/.test(rv) && /Slippage/.test(rv) && !!(await q.$('#slip-seg')) && /checked before it is sent/.test(await text(q, '#tk-note')) && !(await q.$('#review')), `the quote itself says the route, the price impact and the least it takes, with slippage in it and no review step (${rv.slice(0, 200)})`);
     ok(/Network fee(≈ \$\d+\.\d\d|under \$0\.01)/.test(rv) && /gas at [\d.]+ gwei/.test(await q.$eval('#route .kv b[title*="gas at"]', (b) => b.title)), `the quote says what the network takes, at the gas price now (${(rv.match(/Network fee[^S]*/) || [''])[0]})`);
     const floorTxt = (rv.match(/At least([\d,.]+) TAC/) || [])[1];
-    ok(await q.$eval('#go', (b) => b.disabled) && /I accept losing about \d+%/.test(await text(q, '#route')), 'a purchase that moves the price over 10% waits for the box to be ticked');
+    ok(await q.$eval('#go', (b) => b.disabled) && /I accept losing about \d+%/.test(await text(q, '#ack-slot')), 'a purchase that moves the price over 10% waits for the box to be ticked');
     ok(/^Accept the loss to buy TAC$/.test(await text(q, '#go')), `the waiting button says what it waits for (${await text(q, '#go')})`);
     await q.check('#ack');
     ok((await text(q, '#go')) === 'Buy TAC', 'and ticking the box makes it Buy TAC');
@@ -506,7 +513,7 @@ try {
     await q.clock.fastForward(61000); await q.waitForTimeout(2500);
     ok(await q.$eval('#ack', (c) => c.checked) && !(await q.$eval('#go', (b) => b.disabled)), 'a minute passing (the page\'s own refresh) keeps the ticked box and the button ready');
     // what a minute's refresh reads: the Bitcoin lists when the book shows them (else every second minute), the 4-hour tape every fifth minute
-    const PP = '0x0155358241411db868ba714ae7c83a27087e3d6e', sales = () => w.seen.api.filter((x) => /preauth-sales/.test(x)).length;
+    const PP = '0x0155358241411db868ba714ae7c83a27087e3d6e', sales = () => w.seen.book;
     const coarse = () => w.seen.rpc.filter((x) => x.to === PP && x.data.startsWith('0x29a65241') && BigInt('0x' + x.data.slice(10, 74)) === 14400n).length;
     const minute = async () => { await q.clock.fastForward(61000); await q.waitForTimeout(1800); };
     await q.click('[data-book="btc"]');
@@ -536,10 +543,10 @@ try {
     ok(/Balance [\d.,]+ ETH/.test(await text(q, '#in-bal')) && (await q.inputValue('#amt')) === '', 'the balance and the form are refreshed');
     ok(!!(await q.$('#status #farm-it')), 'a purchase offers to farm it');
     await q.click('#farm-it');
-    await until(q, () => document.querySelector('[data-fm="tac"]')?.getAttribute('aria-pressed') === 'true' && Number(document.querySelector('#fm-tacamt').value) > 0 && /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
+    await until(q, () => document.querySelector('[data-fm="pair"]')?.getAttribute('aria-pressed') === 'true' && Number(document.querySelector('#fm-tacamt').value) > 0 && Number(document.querySelector('#fm-amt').value) > 0 && /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
     await q.waitForTimeout(1200);
     const fi = await q.evaluate(() => { const r = document.querySelector('#farm').getBoundingClientRect(); return { tac: Number(document.querySelector('#fm-tacamt').value), eth: document.querySelector('#fm-amt').value, inView: r.top < innerHeight && r.bottom > 0 }; });
-    ok(Math.abs(fi.tac - Number(got / 10n ** 16n) / 100) < 0.01 && fi.eth === '' && fi.inView, `Farm it opens the farm on TAC with the TAC just bought typed in and quoted (${fi.tac} of ${Number(got / 10n ** 16n) / 100} TAC)`);
+    ok(fi.tac > 0 && fi.tac <= Number(got / 10n ** 16n) / 100 && Number(fi.eth) > 0 && BigInt(Math.round(Number(fi.eth) * 1e6)) * 10n ** 12n < (await ethBal(me.account)) && fi.inView, `Earn with it opens the farm with the TAC just bought beside the ETH the wallet has for it, quoted (${fi.tac} of ${Number(got / 10n ** 16n) / 100} TAC with ${fi.eth} ETH)`);
     await until(q, () => !!document.querySelector('#chart path.tpt.up'), null, 30000).catch(() => {});
     ok(!!(await q.$('#chart path.tpt.up')) && /your purchases and sales/.test(await text(q, '#legend')), `the purchase is flagged on the chart at its price, and the key under it says what the flags are (${(await text(q, '#legend')).trim()})`);
 
@@ -568,7 +575,7 @@ try {
     await q.click('[data-side="sell"]');
     await q.fill('#amt', '30000');                // large enough to move the price over 10% at the pools' depth today (12,000 TAC moved it 7.5%)
     await until(q, () => /Split across/.test(document.querySelector('#route')?.textContent || '') && /sell TAC/i.test(document.querySelector('#go')?.textContent || ''), null, 240000);
-    ok(await q.$eval('#go', (b) => b.disabled) && /I accept losing about \d+%/.test(await text(q, '#route')), 'a sale that moves the price over 10% waits for the box to be ticked');
+    ok(await q.$eval('#go', (b) => b.disabled) && /I accept losing about \d+%/.test(await text(q, '#ack-slot')), 'a sale that moves the price over 10% waits for the box to be ticked');
     await q.check('#ack'); ok(!(await q.$eval('#go', (b) => b.disabled)), 'ticking it lets the sale go');
     const e1 = await ethBal(me.account), t1 = await tacBal(me.account), n1 = BigInt(await rpcA('eth_getTransactionCount', [me.account, 'latest']));
     await q.click('#go');
@@ -718,8 +725,8 @@ try {
     ok((await tacBal(MC3)) === mc0 && await q.$eval('#pin', (e) => e.hidden), 'the filled order has left the book, the pin is gone, and Multicall3 holds nothing');
 
     // a sale into the bid: the permit is signed, then one transaction
-    const bidKey = await q.$eval('#ladders .ob-bids .ob-row[data-fill]', (b) => b.dataset.fill);
-    ok(bidKey === `v2:${idV2 + 1n}`, `the bid is the Swapboard v2 one (${bidKey})`);
+    const bidKey = `v2:${idV2 + 1n}`, bidKeys = await q.$$eval('#ladders .ob-bids .ob-row[data-fill]', (b) => b.map((x) => x.dataset.fill));      // (a real bid may stand above it)
+    ok(bidKeys.includes(bidKey), `the bid placed here is on the ladder (${bidKeys.join(' ')})`);
     await q.click(`[data-fill="${bidKey}"]`);
     await until(q, () => !document.querySelector('#out').classList.contains('ph') && !document.querySelector('.p-ticket').classList.contains('stale') && /sell TAC/i.test(document.querySelector('#go')?.textContent || ''), null, 240000);
     ok((await q.inputValue('#amt')) === '1000' && /Filling Swapboard v2 order/.test(await text(q, '#pin')) && /^0\.015/.test((await text(q, '#out')).trim()), `Fill on a bid sets the ticket to sell 1,000 TAC for ${await text(q, '#out')} ETH`);
@@ -827,10 +834,11 @@ try {
   ok((await m.$eval('#chart', (e) => e.getBoundingClientRect().width)) > 300, 'the chart takes the phone\'s width');
   // a phone: the header's sections are in the bar at the foot (four of them and More), the two it has no room for first in the menu
   ok(await m.$$eval('.sn > a', (a) => a.every((x) => getComputedStyle(x).display === 'none')) && (await m.$$eval('nav.bn a', (a) => a.length)) === 5 && (await m.$$eval('.sm-p a.pr', (a) => a.length)) === 1, 'and the header\'s sections are in the bar at the foot and its menu there');
-  const hd = await m.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { top: r('.top').height, brand: r('.brand').top, chip: r('#wallet-chip').top, menu: r('.sn summary').width }; });
-  ok(hd.top < 90 && Math.abs(hd.brand - hd.chip) < 30 && hd.menu > 30, `the brand, the menu and the wallet chip share one row on a phone (${JSON.stringify(hd)})`);
-  const subh = await m.$eval('#px-sub', (e) => e.getBoundingClientRect().height);
-  ok(subh >= parseFloat(await m.$eval('#px-sub', (e) => getComputedStyle(e).minHeight)) - 1 && (await m.$$eval('#px-sub .st', (a) => a.every((x) => x.getBoundingClientRect().height < 26))), `the headline's figures are one line each, in a block that holds its height (${subh}px)`);
+  const hd = await m.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { top: r('.top').height, brand: r('.brand').top, chip: r('#wallet-chip').top, menu: r('.sn summary').width, more: r('nav.bn a[href="/#/menu"]').width }; });
+  ok(hd.top < 90 && Math.abs(hd.brand - hd.chip) < 30 && hd.menu === 0 && hd.more > 44, `the brand and the wallet chip share one row on a phone, and the menu is the bar's More (${JSON.stringify(hd)})`);
+  const fig = await m.evaluate(() => { const r = (e) => e.getBoundingClientRect(), moves = r(document.querySelector('#px-sub > .chgs')), st = [...document.querySelectorAll('#px-sub .stats > .st')].map(r);
+    return { moves: Math.round(moves.height), n: st.length, tall: Math.round(Math.max(...st.map((x) => x.height))), rows: new Set(st.map((x) => Math.round(x.top))).size, inside: [...st, moves].every((x) => x.left >= 0 && x.right <= innerWidth) }; });
+  ok(fig.moves < 30 && fig.n === 4 && fig.rows === 2 && fig.tall < 40 && fig.inside, `the moves are one row beside the price, and the four figures two rows of two, each a name over its number (${JSON.stringify(fig)})`);
   const hs = await m.$eval('#hints-sum', (e) => ({ h: e.getBoundingClientRect().height, t: e.textContent.replace(/\s+/g, ' ').trim() }));
   ok(hs.h < 32 && /Ethereum \$\d+\.\d+/.test(hs.t) && /Bitcoin \$0\.\d+/.test(hs.t), `the prices under the headline are one line on a phone, the chains' names kept for a screen reader (${Math.round(hs.h)}px: ${hs.t})`);
   const shift = await m.evaluate(() => new Promise((done) => { let v = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) v += e.value; }).observe({ type: 'layout-shift', buffered: true }); setTimeout(() => done(v), 100); }));

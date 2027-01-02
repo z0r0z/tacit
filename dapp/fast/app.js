@@ -2,14 +2,14 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=e4b255c1';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=bce7ddfa';
+import { mountFast } from '/fast/ui.js?cb=3d6131ed';
 import { mountProvide } from '/fast/provide.js?cb=0818e8c4';
 import { mountBound } from '/fast/bound.js?cb=37ac2327';
-import { mountReverse } from '/fast/reverse.js?cb=87bfee45';
-import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=72074be1';
-import { makeWants } from '/fast/want.js?cb=41285a3e';
+import { mountReverse } from '/fast/reverse.js?cb=46ead966';
+import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=f6d2011e';
+import { makeWants } from '/fast/want.js?cb=2b6bef5c';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { invaderSvg } from '/prove/invader.js';
+import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=6b83a852';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -21,7 +21,7 @@ const TACIT_URL = '/tacit.js?cb=adcd56c7';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=36f466aa'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=a24fe3df'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {
@@ -46,6 +46,19 @@ const hasOpen = (pub) => {
     const p = OPEN_PREFIX(pub);
     // (a record that cannot be read is not a reason to say that none is open: each is read on its own)
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(p)) continue; try { if (!ENDED.includes(JSON.parse(localStorage.getItem(k)).phase)) return true; } catch { /* this one is not a record */ } }
+  } catch { /* nothing kept */ }
+  return false;
+};
+// and so are the sends to Bitcoin of a key (fast/wire.js openReverse): one that is not over, or is still being asked for
+const SENDS = (pub) => `tacit-fastbridge-reverse-v1:mainnet:${pub}:`;
+const hasSend = (pub) => {
+  try {
+    const p = SENDS(pub);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(p)) continue;
+      try { const r = JSON.parse(localStorage.getItem(k)); if (k.includes(':swaps:') ? !ENDED.includes(r.phase) : k.includes(':quotes:') && r.swapId && !r.settled && !r.gaveUp) return true; } catch { /* this one is not a record */ }
+    }
   } catch { /* nothing kept */ }
   return false;
 };
@@ -99,6 +112,17 @@ const signIn = () => signInSheet(keyS, { why: 'Sign in to bridge or provide TAC.
   if (chip) { chip.addEventListener('click', () => { if (keyS.unlocked) keyS.lock(); else signIn().catch?.(() => {}); }); keyS.onChange(paint); paint(); }
   window.walletPressed?.(() => keyS.ready().then(() => { if (!keyS.unlocked) signIn().catch?.(() => {}); }));      // a press made before this was here (side-early.js)
 }
+// The providers online, read once for the card's two sides and the provider's panel: a reading under way is shared, and one a few seconds old is the answer. (Read twice they can
+// disagree: a provider puts its offer on the board again each minute, and what it can do changes with it.)
+// A provider leaves its terms for the other way out of its offer in a minute when it could not read its own Bitcoin: the ones it had a moment ago stand meanwhile.
+let online = { at: 0, list: null, flight: null };
+const sold = new Map();
+const keepSold = (list) => { for (const p of list) { const had = sold.get(p.id); if (p.reverse) sold.set(p.id, { at: Date.now(), reverse: p.reverse }); else if (had && Date.now() - had.at < 180000) p.reverse = had.reverse; } return list; };
+const listedProviders = () => {
+  if (online.flight) return online.flight;
+  if (online.list && Date.now() - online.at < 15000) return Promise.resolve(online.list);
+  return (online.flight = LISTS.then((l) => discoverProviders(l)).then((list) => { online = { at: Date.now(), list: keepSold(list), flight: null }; return list; }, (e) => { online.flight = null; throw e; }));
+};
 const faces = new Map();
 const face = (id) => {
   try {
@@ -111,7 +135,7 @@ ui = mountFast({
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
   sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=f7e76f83')).sellEstimate({ units }),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
-  discover: async () => discoverProviders(await LISTS),
+  discover: listedProviders,
   open: async () => {
     const pubHex = keyS.key.pubHex, priv = keyS.priv(), [ux, { openFast }] = await Promise.all([getUx(), wire()]);
     return TS.withKey((T) => openFast({ T, withKey: (fn) => TS.withKey(fn, pubHex), ux, priv, pubHex, wallet: sendWallet, ask }), pubHex);
@@ -126,20 +150,45 @@ mountBound({
   },
 });
 
-// Sending private TAC for TAC on Bitcoin, with a provider whose ad says it sells that way (its `reverse` terms). The panel stays hidden until one does.
-// The boards are read for it at most once a minute.
-let sellers = { at: 0, list: [] };
-const listedProviders = async () => { if (Date.now() - sellers.at > 60000) sellers = { at: Date.now(), list: await discoverProviders(await LISTS) }; return sellers.list; };
+// The same card turned round: private TAC sent for TAC on Bitcoin, with a provider whose ad says it sells that way (its `reverse` terms).
 const send = mountReverse({
-  root: document.getElementById('send'), keyS, signIn, providers: listedProviders,
+  root: document.getElementById('send'), costs: document.getElementById('rv-costs'), keyS, signIn, face, hasOpen: hasSend, providers: listedProviders,
   open: async () => {
     const pubHex = keyS.key.pubHex, priv = keyS.priv(), [ux, { openReverse }] = await Promise.all([getUx(), wire()]);
     return TS.withKey((T) => openReverse({ T, withKey: (fn) => TS.withKey(fn, pubHex), ux, priv, pubHex, wallet: sendWallet, ask }), pubHex);
   },
 });
+// Which way the page is turned: the flip between a card's two fields turns it, with what is typed, and /fast/#send opens it turned. A key with a send that is not over
+// is taken to it when it opens.
+{
+  const at = document.querySelector('.fx-page'), FIELD = { in: ['fx-amt', 'fx-pre-amt'], out: ['rv-amt'] };
+  const shown = (dir) => FIELD[dir].map((id) => document.getElementById(id)).find((e) => e && !e.closest('[hidden]'));
+  const turn = (out) => {
+    const dir = out ? 'out' : 'in';
+    if (at.dataset.dir === dir) return;
+    const from = shown(at.dataset.dir);
+    at.dataset.dir = dir; send.show(out);
+    const to = shown(dir);
+    if (from && to && from.value && !to.value) { to.value = from.value; to.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  const named = () => { if (location.hash === '#send') turn(true); };
+  at.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-flip]')) return;
+    const out = at.dataset.dir !== 'out';
+    turn(out);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${out ? '#send' : ''}`);
+    at.querySelector(out ? '#send [data-flip]' : `#${shown('in')?.id === 'fx-amt' ? 'fx-form' : 'fx-pre'} [data-flip]`)?.focus({ preventScroll: true });
+  });
+  // the key's session is opened as the flip is reached for, so the balance is often there when the card turns
+  for (const ev of ['pointerover', 'focusin']) at.addEventListener(ev, (e) => { if (at.dataset.dir !== 'out' && e.target.closest?.('[data-flip]')) send.warm(); });
+  addEventListener('hashchange', named); named();
+  const unfinished = () => { if (keyS.unlocked && hasSend(keyS.key.pubHex)) turn(true); };
+  keyS.onChange(unfinished); unfinished();
+}
 
 const provide = mountProvide({
-  base: PROVIDER_DEFAULTS, notify, ask: () => wants.ask(), root: document.getElementById('provide'), keyS, hasOpen, settings, waiting: () => wants.waiting(), market: listedProviders, signIn,
+  base: PROVIDER_DEFAULTS, notify, ask: () => wants.ask(), root: document.getElementById('provide'), keyS, hasOpen, settings, market: listedProviders, signIn,
+  waiting: async () => { const w = await wants.waiting(); ui.waits(w); return w; },      // (read once, for this panel and for the card's own list of what waits)
   open: async () => {
     const pubHex = keyS.key.pubHex, priv = keyS.priv(), [ux, { openProvider }] = await Promise.all([getUx(), wire()]), { boards } = await LISTS;
     return TS.withKey((T) => openProvider({ T, withKey: (fn) => TS.withKey(fn, pubHex), ux, priv, pubHex, boards, wallet: sendWallet, ask }), pubHex);

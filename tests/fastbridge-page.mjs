@@ -114,7 +114,7 @@ const BOARD = `http://127.0.0.1:${boardServer.address().port}`;
 {
   const priv = new Uint8Array(32).fill(9), keys = gatewayOf(priv);
   const info = { btcAsset: TAC_ID, evmAsset: TAC_ID, minAmount: '1000000000', maxAmount: '50000000000', available: '20000000000', feeBps: 50, flatFee: '0', csvBlocks: 144, evmWindowSecs: 14400 };
-  await makeAdPublisher({ board, handle: async () => ({ status: 200, body: info }), claimPriv: priv, claimPub: bytesToHex(secp.getPublicKey(priv, true)), keys, name: 'Board provider', everySecs: 60 }).publish();
+  await makeAdPublisher({ board, handle: async ({ path }) => ({ status: 200, body: path === '/reverse/info' ? { ...info, direction: 'out', minAmount: '1500000000', maxAmount: '100000000000', available: '100000000000', feeBps: 25, flatFee: '200000000' } : info }), claimPriv: priv, claimPub: bytesToHex(secp.getPublicKey(priv, true)), keys, name: 'Board provider', everySecs: 60 }).publish();
 }
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
@@ -141,15 +141,26 @@ try {
   {
     const { page, bad, shot } = await visit(`/fast/?lp=${encodeURIComponent(lp.base)}&claimPub=${claimPub}`);
     await page.waitForFunction(() => /fee/.test(document.getElementById('fx-lp')?.textContent || ''), null, { timeout: 15000 });
-    // its own heading, under a header of sections the Chains section's head (#sec-head) over it with the Fast TAC tab marked
-    const own = await page.evaluate(() => document.querySelector('.hero h1')?.textContent.trim() || ''), sec = await page.evaluate(() => document.querySelector('#sec-head') ? `${document.querySelector('#sec-head h1')?.textContent}|${document.querySelector('#sec-head .sh-t a[aria-current="page"]')?.textContent}` : '');
-    ok((await page.title()) === 'tacit fast' && /^Bridge in minutes/.test(own) && (!sec || sec === 'Bridge|Bitcoin ⇄ Ethereum'), `the page is "tacit fast", headed "Bridge in minutes"${sec ? ' (under Bridge, its Bitcoin ⇄ Ethereum tab marked)' : ''}`);
-    ok(await page.$eval('#fx-alt a', (a) => a.getAttribute('href') === '/#card=bridge'), 'the regular bridge is linked from the card');
+    // headed by the section it is a view of, with its tab marked; no heading of its own under it
+    const sec = await page.evaluate(() => `${document.querySelector('#sec-head h1')?.textContent}|${document.querySelector('#sec-head .sh-t a[aria-current="page"]')?.textContent}|${document.querySelectorAll('h1').length}`);
+    ok((await page.title()) === 'tacit fast' && /^\$TAC\|Fast\s*bridge\|1$/.test(sec), `the page is "tacit fast", a tab of $TAC (${sec})`);
+    ok(await page.$eval('#fx-alt a', (a) => a.getAttribute('href') === '/#/tac/bridge'), 'the regular bridge is linked from the card');
+    // the amount first, before any wallet: what goes in and where, what arrives and where
+    ok(/^From\s*Bitcoin/.test(await text(page, '#fx-pre .fx-f')) && /^To\s*Private/.test(await text(page, '#fx-pre .fx-f.priv')) && (await text(page, '#fx-pre-big')) === '—', 'the two sides say where the TAC goes from and to, and nothing arrives of no amount');
     ok(await page.$eval('#provide', (e) => !e.hidden) && (await text(page, '#pv-go')) === 'Sign in', 'anyone who comes by finds the provider panel, with a way to open the wallet');
     ok(/0\.30% \+ 0\.000002 TAC fee/.test(await text(page, '#fx-lp')), `the provider's fee is shown (${await text(page, '#fx-lp')})`);
     ok((await text(page, '#fx-go')) === 'Sign in' && !(await page.$eval('#fx-go', (e) => e.hidden)), 'the button reads Sign in');
     ok(await page.$eval('#fx-form', (e) => e.hidden), 'no form before a key');
     ok(!(await page.$('.fx-keep')), 'with nothing under way the page does not say to keep it open');
+    // turned round, with a provider that does not sell that way: said, and the press is the regular bridge
+    await page.fill('#fx-pre-amt', '120');
+    await page.click('#fx-pre [data-flip]');
+    await page.waitForFunction(() => /No provider is sending TAC to Bitcoin/.test(document.getElementById('rv-lp').textContent), null, { timeout: 15000 });
+    ok(await page.evaluate(() => !document.getElementById('gate').offsetHeight && !!document.getElementById('send').offsetHeight && location.hash === '#send' && document.getElementById('rv-amt').value === '120'), 'the flip turns the card, with what was typed, and the address says so');
+    ok(await page.$eval('#rv-slow', (a) => !a.hidden && a.getAttribute('href') === '/#/tac/bridge') && await page.$eval('#rv-go', (b) => b.hidden), 'with no one selling that way, the press is the regular bridge');
+    await page.click('#send [data-flip]');
+    ok(await page.evaluate(() => !!document.getElementById('gate').offsetHeight && !document.getElementById('send').offsetHeight && location.hash === ''), 'and it turns back');
+    await page.fill('#fx-pre-amt', '');
     await shot('fast-signed-out');
     await page.click('#fx-go');
     await page.waitForSelector('.bsheet', { timeout: 5000 });
@@ -205,6 +216,15 @@ try {
     ok(!(await page.$eval('#fx-go', (e) => e.hidden)), 'the page offers to open the wallet');
     ok(bad.length === 0, `no errors (${bad.join(' | ')})`);
     await page.context().close();
+    // the same provider sells the other way: /fast/#send opens the card turned, with its price before any wallet
+    const r = await visit(`/fast/?board=${encodeURIComponent(BOARD)}#send`);
+    await r.page.waitForFunction(() => / fee/.test(document.getElementById('rv-lp')?.textContent || ''), null, { timeout: 15000 });
+    ok(await r.page.$eval('.fx-page', (e) => e.dataset.dir === 'out') && /0\.25% \+ 2 TAC fee/.test(await text(r.page, '#rv-lp')) && /15 to 1,000 TAC/.test(await text(r.page, '#rv-lp')), `/fast/#send opens the card turned to Bitcoin (${await text(r.page, '#rv-lp')})`);
+    await r.page.click('#rv-costs tr[data-size="100000000000"] button');
+    ok((await r.page.inputValue('#rv-amt')) === '1000' && (await text(r.page, '#rv-big')) === '995.5' && /Fee\s*4\.5 TAC/.test(await text(r.page, '#rv-recv')) && (await text(r.page, '#rv-go')) === 'Sign in to send', `a size in the table is put in the field and estimated (${await text(r.page, '#rv-recv')})`);
+    await r.shot('fast-send');
+    ok(r.bad.length === 0, `no errors (${r.bad.join(' | ')})`);
+    await r.page.context().close();
   }
   // the page's states with a key open, drawn by the real page logic over a stand-in wallet and provider: the form, the quote, the press, the bridges
   {
@@ -275,6 +295,10 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('fast-phone');
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll on a phone');
+    await page.fill('#fx-amt', '12345.5678');
+    await page.setViewportSize({ width: 320, height: 700 });
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && ((i) => i.scrollWidth <= i.clientWidth + 1)(document.getElementById('fx-amt'))), 'nor on a narrow one, and a long amount is drawn whole');
+    await shot('fast-narrow');
     ok(bad.length === 0, `no errors (${bad.join(' | ')})`);
     await page.context().close();
   }

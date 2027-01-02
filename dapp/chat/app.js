@@ -1,4 +1,4 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=5d773d82';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=0601c52e';
 import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
 import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
@@ -75,7 +75,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=603b9cda').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=99203fbf').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -507,7 +507,7 @@ function mention(word) {
   return m;
 }
 let cardsModule = null;
-const cards = () => (cardsModule ||= import('/chat/embed.js?cb=78d1b155').catch((e) => { cardsModule = null; throw e; }));
+const cards = () => (cardsModule ||= import('/chat/embed.js?cb=e8389e6c').catch((e) => { cardsModule = null; throw e; }));
 const grown = () => { if (following) latest(); };
 // A preview is read only once it is near the reader's view, so a room full of links does not fetch them all at once; and it is kept, so a
 // post drawn again (a reaction on it) keeps the preview it had.

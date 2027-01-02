@@ -24,7 +24,7 @@ export const CHROME_PAGES = {
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
   'build/index.html': '', 'etch/index.html': 'etch', 'stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
-  'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
+  'discord/index.html': '', 'govern/index.html': 'tac', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'tac', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
   'crowd/index.html': 'crowd', 'quantum/index.html': '', 'taxis/index.html': 'taxis',
 };
@@ -84,9 +84,8 @@ const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : 
 // notes on Bitcoin; Rewards is a page of its own. Borrowing is off for now (z, 12-27): /vault/ stays for loans already open, and nothing links to it as a way to borrow. The menu holds the pages no section is, in three named groups: the holder's own
 // (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
 // the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
-// entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
-// counts and nothing else.
-const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
+// entry opens the trade page, where a visitor who wants to buy or sell TAC looks first.
+const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/', '$TAC'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
 const SUBS = {
   // no MAIN entry is keyed `defi` (z, 12-24), so it draws no panel: its last one is the menu's first on a phone (REST)
   defi: [['swap', '/#/defi/swap', 'Swap'], ['farm', '/farm/', 'Farm'], ['chains', '/#/chains', 'Bridge']],
@@ -174,11 +173,7 @@ const SAYS_SIDE = /<!-- route:begin -->|dataset\.side\s*=/;
 // drawn by chrome.js once it runs, the head pushed the whole page down under the reader (tools/layout-shift-check.mjs). The vault is two views,
 // told apart by the address's #btc, which chrome.js reads: it is stamped as its section alone, with the head of its first view.
 //   <!-- chrome:sec:begin -->…<!-- chrome:sec:end -->     the section's head, first in <main>
-export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'trade/tac/orders/index.html': 'tac/orders', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'providers/index.html': 'chains/providers', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
-// A page that is a section's view only when its address says so (Govern: the menu's page, and $TAC's Vote tab at /govern/?in=tac). The head is
-// stamped all the same, marked data-also and hidden by chrome.css until <html data-sec> is set, which /sec-early.js does from the address before
-// the first paint; the page's <html> is left without the mark, since opened plainly it is no view. chrome.js takes the head over or takes it out.
-export const SEC_ALSO = { 'govern/index.html': 'tac/vote' };
+export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'trade/tac/orders/index.html': 'tac/orders', 'fast/index.html': 'tac/fast', 'govern/index.html': 'tac/vote', 'btc/index.html': 'chains/btc', 'providers/index.html': 'chains/providers', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
 // the sections' names, lines and views are chrome.js's (its SEC table), read from it so the two cannot differ
 const secTable = (dapp) => {
   const m = /\n  const SEC = (\{\n[\s\S]*?\n  \});\n/.exec(readFileSync(join(dapp, 'chrome.js'), 'utf8'));
@@ -186,12 +181,13 @@ const secTable = (dapp) => {
   return JSON.parse(m[1]);
 };
 const escHtml = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const tabName = (label) => escHtml(label).replace(/\|(.+)$/, '<span class="sh-w">$1</span>');      // what follows | is left out on a phone
 // the head as chrome.js draws it (its sync())
 export function secHtml(dapp, key) {
   const [sec, view] = key.split('/'), [name, line, views] = secTable(dapp)[sec], cur = view || views[0]?.[0], note = views.find((v) => v[0] === cur)?.[3] || '';
   const lit = views.find((v) => v[0] === cur)?.[4] || cur, tabs = views.filter((v) => !v[4]);      // a view with a fifth entry has no tab: it lights the one it names
   if (tabs.length === 1 && note) return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(tabs[0][1])}</h1><p>${escHtml(note)}</p></div>`;      // no tabs to choose between: the page is headed by its own name and line
-  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${escHtml(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
+  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${tabName(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
 }
 
 // a block is the begin marker's line, what is stamped (indented as the marker is) and the end marker's line
@@ -215,13 +211,6 @@ export function chromePage(text, rel, dapp) {
     if (!BLOCK('sec').test(out) || !HTML.test(out)) throw new Error(`${rel} is a section's view: it should have chrome:sec markers first in <main>, and <html lang="en">`);
     out = out.replace(BLOCK('sec'), (m, ind, begin) => block('sec', ind, begin, secHtml(dapp, sec)));
     out = out.replace(HTML, `<html lang="en" data-sec="${sec}">`);
-  }
-  const also = SEC_ALSO[rel];
-  if (also) {
-    if (!BLOCK('sec').test(out) || !/<script src="\/sec-early\.js[^"]*"><\/script>/.test(out)) throw new Error(`${rel} is a section's view by its address: it should have chrome:sec markers first in <main>, and /sec-early.js in its <head>`);
-    out = out.replace(BLOCK('sec'), (m, ind, begin) => block('sec', ind, begin, secHtml(dapp, also).replace('<div class="sh" id="sec-head"', '<div class="sh" id="sec-head" data-also')));
-    // (it holds the first paint, so it is fetched once and kept: stamped as the header's own script is, and new when it changes)
-    out = out.replace(/<script src="\/sec-early\.js[^"]*"><\/script>/, `<script src="/sec-early.js?cb=${token(dapp, 'sec-early.js')}"></script>`);
   }
   return out;
 }

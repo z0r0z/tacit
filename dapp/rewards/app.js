@@ -1,6 +1,6 @@
 import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=5d773d82';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=0601c52e';
 import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
@@ -730,7 +730,7 @@ const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 const styles = (href) => new Promise((done) => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href }); l.onload = l.onerror = done; document.head.append(l); });
 const ethCall = (to, data, block = 'latest', o = {}) => readRpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=b28193be'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=f72eadf4'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
     .then(([{ mountFarm }]) => {
       const done = () => { react('up', 3000); said('Farm updated'); showFarm(); farmChanged(); };
       return mountFarm($('#farm-host'), { ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc: readRpc, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => ethUsd, txLink, onDone: done });

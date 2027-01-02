@@ -43,6 +43,13 @@ test('a provider of Bitcoin for ETH on the same board is not listed on the TAC b
   assert.deepEqual(tac.map((p) => p.id), [ads[0].claimPub], 'the bridge page, by default, sees TAC providers only');
   assert.deepEqual(tac[0].assets, { btcAsset: TAC, evmAsset: TAC });
   const pair = await discoverProviders({ providers: [], boards: ['https://board.example'], fetchImpl, assets: { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET } });
+  // one the site's list names for a pair is asked for that pair alone: a page of TAC does not wait for it
+  const asked = [], counting = (u, o) => { asked.push(String(u)); return Promise.resolve({ ok: false, status: 503, json: async () => ({}), text: async () => '' }); };
+  const listed = [{ name: 'Pair', base: 'https://pair.example', claimPub: '02' + 'ab'.repeat(32), btcAsset: SATS_ASSET, evmAsset: ETH_ASSET }, { name: 'Any', base: 'https://any.example', claimPub: '02' + 'cd'.repeat(32) }];
+  await discoverProviders({ providers: listed, boards: [], fetchImpl: counting });
+  assert.ok(asked.length && asked.every((u) => u.startsWith('https://any.example/')), `for TAC only the one that names no other pair is asked: ${asked}`);
+  asked.length = 0; await discoverProviders({ providers: listed, boards: [], fetchImpl: counting, assets: { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET } });
+  assert.ok(asked.some((u) => u.startsWith('https://pair.example/')), 'and for its own pair it is asked as before');
   assert.deepEqual(pair.map((p) => p.id).sort(), [ads[1].claimPub, ads[2].claimPub].sort());
   assert.deepEqual(pair.find((p) => p.id === ads[1].claimPub).assets, { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET });
   assert.equal(pair.find((p) => p.id === ads[1].claimPub).reverse.minAmount, 1000000n);

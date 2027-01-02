@@ -10,7 +10,7 @@ const {
   E18, TAC_ERC20, WETH, ZERO_ADDR, curveLegs, buildPlaceCurve, buildDutchFill, buildDutchCancel, decListings, classifyDutch, priceAt, dutchRow, swapRow, unitAt,
   visibleTo, canTake, bestPlan, topOfBook, decTakeFor,
 } = await import('../dapp/evm-dutch-orders.js');
-const { niceSpan, horizonFor, pctFrom, durText, axisTicks, axisText } = await import('../dapp/trade/orders/curves.js');
+const { niceSpan, horizonFor, pctFrom, durText, axisTicks, axisText, tagLayout } = await import('../dapp/trade/orders/curves.js');
 const { kindOf, nameOf } = await import('../dapp/trade/orders/names.js');
 
 let n = 0;
@@ -148,12 +148,19 @@ t('buildDutchFill: an ask is paid in ETH with the cost as the cap, a bid in TAC 
 
 t('the curve drawing helpers', () => {
   assert.equal(niceSpan([3, -4]), 10, 'the floor of 5 plus headroom rounds up to the next step'); assert.equal(niceSpan([11]), 15); assert.equal(niceSpan([-48]), 75); assert.equal(niceSpan([]), 10); assert.equal(niceSpan([1], 2), 5);
-  assert.equal(horizonFor([{ fixed: true }]), 6 * 3600, 'an hour plus headroom steps up to six'); assert.equal(horizonFor([{ fixed: false, t1: 80000 }]), 3 * 86400, 'a day less a little plus headroom steps up to three days'); assert.equal(horizonFor([{ fixed: false, t1: 3000 }]), 3600 * 6);
+  assert.equal(horizonFor([{ fixed: true }]), 2 * 3600, 'an hour plus headroom steps up to two'); assert.equal(horizonFor([{ fixed: false, t1: 80000 }]), 2 * 86400, 'a day less a little plus headroom steps up to two days'); assert.equal(horizonFor([{ fixed: false, t1: 3000 }]), 3600 * 2);
+  for (const [s] of [['3600'], ['21600'], ['86400'], ['259200'], ['604800']]) { const h = horizonFor([{ fixed: false, t1: Number(s) }]); assert.ok(Number(s) / h >= 0.5 && Number(s) / h < 0.9, `a slide of ${s}s takes at least half of the map's width and ends inside it (${Number(s) / h})`); }
   assert.equal(horizonFor([{ fixed: false, t1: 86400 * 40 }]), 30 * 86400);
   assert.equal(Math.round(pctFrom(1.1, 1)), 10); assert.equal(pctFrom(1, 0), 0);
   assert.deepEqual(axisTicks(6 * 3600).map(axisText), ['now', '+2h', '+4h', '+6h'], 'a six-hour axis is read in round steps (its quarters, 1h 30m and 4h 30m, used to read +2h and +5h)');
   assert.deepEqual(axisTicks(3600).map(axisText), ['now', '+15m', '+30m', '+45m', '+1h']); assert.deepEqual(axisTicks(3 * 86400).map(axisText), ['now', '+1d', '+2d', '+3d']);
-  for (const h of [3600, 6 * 3600, 86400, 3 * 86400, 7 * 86400, 14 * 86400, 30 * 86400]) { const t = axisTicks(h); assert.ok(t.length >= 3 && t.length <= 5 && t[0] === 0 && t.every((x, i) => x <= h && (i === 0 || x > t[i - 1])), `the axis of ${h}s has 3 to 5 ticks inside it`); assert.ok(t.every((x) => !/ /.test(axisText(x))), 'and every label is one number and one unit'); }
+  for (const h of [3600, 2 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 3 * 86400, 4 * 86400, 7 * 86400, 8 * 86400, 14 * 86400, 30 * 86400]) { const t = axisTicks(h); assert.ok(t.length >= 3 && t.length <= 5 && t[0] === 0 && t.every((x, i) => x <= h && (i === 0 || x > t[i - 1])), `the axis of ${h}s has 3 to 5 ticks inside it`); assert.ok(t.every((x) => !/ /.test(axisText(x))), 'and every label is one number and one unit'); }
+  // the words at the end of the lines: each at its line, moved apart where two would touch, never past the edges, the smallest left out when there is no room
+  assert.deepEqual(tagLayout([{ y: 20, size: 5 }, { y: 100, size: 9 }], 10, 200), [20, 100], 'with room each one is at its own line');
+  { const a = tagLayout([{ y: 100, size: 1 }, { y: 102, size: 2 }, { y: 101, size: 3 }], 10, 200), o = [...a].sort((x, y) => x - y); assert.ok(o[1] - o[0] >= 13 && o[2] - o[1] >= 13 && a[0] < a[2] && a[2] < a[1], 'three on one spot are spread, in the order of their lines'); }
+  { const a = tagLayout([{ y: 198, size: 1 }, { y: 199, size: 2 }], 10, 200); assert.ok(Math.max(...a) <= 200 && Math.abs(a[0] - a[1]) >= 13, 'at the bottom edge they are pushed up, not out'); }
+  { const a = tagLayout(Array.from({ length: 30 }, (_, i) => ({ y: 10 + i, size: i })), 10, 100); assert.equal(a.filter((x) => x != null).length, 7, 'with room for seven the seven largest are written'); assert.ok(a.slice(0, 23).every((x) => x === null) && a.slice(23).every((x) => x >= 10 && x <= 100)); }
+  assert.deepEqual(tagLayout([], 0, 100), []);
   assert.equal(durText(45), '45s'); assert.equal(durText(3 * 3600), '3h'); assert.equal(durText(3 * 86400), '3d');
 });
 

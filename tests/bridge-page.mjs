@@ -113,7 +113,7 @@ async function openPage(viewport, { scheme = 'light', seed = true, path = '/brid
   });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(/^Failed to load resource/.test(m.text()) ? `${m.text()} ${m.location()?.url || ''}` : m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(`http://127.0.0.1:${WEB}${path}`, { waitUntil: 'load' });
   return { browser, page, errors };

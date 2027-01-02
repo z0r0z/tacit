@@ -1318,7 +1318,9 @@ html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), h
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
 html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #pool-v2, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
 /* (beside the Bridge section's own tabs: the line over the card and the links to Bitcoin notes and to providing say again what the head and the tabs say) */
-html[data-sec="chains/bridge"] #hx :is(#hx-lead, #hx-brl a[href="/tac/#notes"], #hx-lp-br) { display: none; }
+html[data-sec="chains/bridge"] #hx :is(#hx-lead, #hx-brl a[href="/tac/#notes"], #hx-lp-br), html[data-sec="tac/bridge"] #hx-lead { display: none; }
+/* (front-route.js names the view before the first paint. What is under the header waits for the section's head, chrome.js, so nothing is drawn and then moved or taken away; 3 seconds without it and it shows) */
+html[data-sec-wait] :is(main, .pgf) { animation: hx-dress 0s 3s backwards !important; }      /* (a wait, not a motion: it stands with motion reduced too) */
 html:is([data-sec="chains/bridge"], [data-sec="tac/bridge"]) #hx .hx-more, html[data-sec="menu/"] .hero { display: none !important; }
 html[data-sec="chains/overview"] .hero { display: none !important; }
 html[data-sec]:not([data-page="tac"]) .hero { padding-top: 0; }

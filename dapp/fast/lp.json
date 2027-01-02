@@ -1,6 +1,7 @@
 {
   "providers": [
-    { "name": "Tacit", "base": "https://tacit-fastbridge-pair-lp.onrender.com", "claimPub": "028bfd499e1c84805a3d8ceaf671e6bb46507fb13c02102f27f65f1682a2cf4171" }
+    { "name": "Tacit", "base": "https://tacit-fastbridge-pair-lp.onrender.com", "claimPub": "028bfd499e1c84805a3d8ceaf671e6bb46507fb13c02102f27f65f1682a2cf4171",
+      "btcAsset": "0000000000000000000000000000000000000000000000000000000000000000", "evmAsset": "3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34" }
   ],
   "boards": ["https://tacit-fast-board.onrender.com"]
 }

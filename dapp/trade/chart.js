@@ -88,14 +88,15 @@ function nearestBar(bars, t, period) {
 }
 
 export function mountChart(host, onHover = null, { onSelect = null, onView = null } = {}) {
-  let opts = null, size = { w: 0, h: 0 }, tip = null, zoom = null;
+  let opts = null, size = { w: 0, h: 0 }, tip = null, zoom = null, at = null;      // (at: the bar being read, so that fresh figures do not take the reading away)
   host.classList.add('chart');
   const draw = () => {
     if (!opts || !size.w) return;
+    const was = at, typing = !!was && host.contains(document.activeElement);
     const { series: given = [], period = 3600, tags: given0 = [], label = 'Price chart', log = false, minSpan = 0, readout = false, zoomable = false, points = [] } = opts, all = given.flatMap((s) => s.bars);
-    host.replaceChildren();
+    at = null; host.replaceChildren();
     const W = size.w, H = size.h, m = { l: 8, r: 64, t: 10, b: 24 };
-    if (!all.length) { host.append(Object.assign(document.createElement('p'), { className: 'chart-empty', textContent: opts.empty || 'No trades to draw yet.' })); return; }
+    if (!all.length) { host.append(Object.assign(document.createElement('p'), { className: 'chart-empty', textContent: opts.empty || 'No trades to draw yet.' })); if (was) onHover?.(null); return; }
     const T0 = Math.min(...all.map((b) => b.t)), T1 = Math.max(...all.map((b) => b.t)) + period;
     if (zoom && !(zoom.t1 > T0 + period && zoom.t0 < T1 - period)) { zoom = null; onView?.(null); }
     const t0 = zoom ? Math.max(T0, zoom.t0) : T0, t1 = zoom ? Math.min(T1, zoom.t1) : T1, atEnd = t1 >= T1 - 1;
@@ -216,7 +217,7 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
     };
     function show(near, rows = null, py = null) {
       if (!near) return;
-      cur = near;
+      cur = near; at = { id: near.s.id, t: near.b.t, py };
       rows ||= series.map((s) => (s === near.s ? near : s.bars.length ? { s, b: nearestBar(s.bars, near.b.t + period / 2, period) } : null)).filter(Boolean);
       const cx = X(near.b.t) + half, candle = near.s.kind === 'candles';
       cross.setAttribute('visibility', 'visible');
@@ -247,7 +248,7 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
       tip.style.left = `${Math.max(4, Math.min(W - tw - 4, cx + 12))}px`; tip.style.top = `${m.t + 6}px`;
       onHover?.(near, rows);
     }
-    const leave = () => { cur = null; cross.setAttribute('visibility', 'hidden'); for (const d of dots) d.setAttribute('visibility', 'hidden'); tip.hidden = true; onHover?.(null); };
+    const leave = () => { if (!svg.isConnected) return; cur = null; at = null; cross.setAttribute('visibility', 'hidden'); for (const d of dots) d.setAttribute('visibility', 'hidden'); tip.hidden = true; onHover?.(null); };
     let drag = null;
     const xAt = (e) => Math.max(m.l, Math.min(W - m.r, e.clientX - svg.getBoundingClientRect().left)), tAt = (x) => t0 + ((x - m.l) / pw) * (t1 - t0);
     const span = () => [Math.min(drag.x, drag.to), Math.max(drag.x, drag.to)];
@@ -259,7 +260,7 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
     hit.addEventListener('pointermove', (e) => {
       if (drag) drag.to = xAt(e);
       if (!drag || (!drag.moved && Math.abs(drag.to - drag.x) < 5)) { move(e); return; }
-      drag.moved = true;
+      drag.moved = true; at = null;
       const [a, b] = span();
       band.setAttribute('x', a); band.setAttribute('width', b - a); band.setAttribute('visibility', 'visible');
       cross.setAttribute('visibility', 'hidden'); for (const d of dots) d.setAttribute('visibility', 'hidden');
@@ -270,12 +271,12 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
       const moved = drag.moved, [a, b] = moved ? span() : [0, 0];
       drag = null; band.setAttribute('visibility', 'hidden');
       if (!moved) return;
-      if (zoomIn && b - a >= 12 && tAt(b) - tAt(a) >= period * 2) { const w = stretch(a, b); zoom = { t0: w.t0, t1: b >= W - m.r - 2 ? Infinity : w.t1 }; draw(); onView?.(zoom); }
+      if (zoomIn && b - a >= 12 && tAt(b) - tAt(a) >= period * 2) { const w = stretch(a, b); at = null; zoom = { t0: w.t0, t1: b >= W - m.r - 2 ? Infinity : w.t1 }; draw(); onView?.(zoom); }
       else onSelect?.(null);
     };
     hit.addEventListener('pointerup', () => release(true)); hit.addEventListener('pointercancel', () => release(false));
     hit.addEventListener('pointerleave', leave);
-    hit.addEventListener('dblclick', () => { if (zoom) { zoom = null; draw(); onView?.(null); } });
+    hit.addEventListener('dblclick', () => { if (zoom) { zoom = null; at = null; draw(); onView?.(null); } });
     svg.setAttribute('tabindex', '0');
     svg.addEventListener('keydown', (e) => {
       const s = (cur?.s || series[0]), bars = s?.bars || [];
@@ -288,6 +289,10 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
       show({ s, b: bars[Math.max(0, Math.min(bars.length - 1, to))] });
     });
     svg.addEventListener('blur', leave);
+    if (!was) return;
+    const s = series.find((x) => x.id === was.id);
+    if (s?.bars.length) show({ s, b: nearestBar(s.bars, was.t + period / 2, period) }, null, was.py); else onHover?.(null);
+    if (typing) svg.focus({ preventScroll: true });
   };
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { const r = host.getBoundingClientRect(); const w = Math.round(r.width), h = Math.round(r.height); if (w !== size.w || h !== size.h) { size = { w, h }; draw(); } }) : null;
   ro?.observe(host);
@@ -296,7 +301,7 @@ export function mountChart(host, onHover = null, { onSelect = null, onView = nul
   let sig = '';
   return {
     update(next) { const s = JSON.stringify([next, next.series?.map((x) => x.fmt?.(1))]); if (s === sig && opts) return; sig = s; opts = next; draw(); },
-    zoomOut() { if (!zoom) return; zoom = null; draw(); onView?.(null); },
+    zoomOut() { if (!zoom) return; zoom = null; at = null; draw(); onView?.(null); },
     destroy() { ro?.disconnect(); host.replaceChildren(); },
   };
 }

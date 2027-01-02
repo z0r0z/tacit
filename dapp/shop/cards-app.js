@@ -5,20 +5,20 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZORGZ, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, listedAgain, noDearer, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=00000000';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, EARN_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=47d18e85';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=00000000';
-import { zorgzSvg } from '/prove/invader.js?cb=00000000';
-import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, liveOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=00000000';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=6c68a894';
+import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { FLOOR, WETH, priceAt, proceedsFor, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, liveOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3f9d83af';
 import { olderOwn } from '/evm-limit-orders.js';
-import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=00000000';
-import { rewardPop, warmChime } from '/reward-pop.js?cb=00000000';
-import { mountMarket } from '/shop/market.js?cb=00000000';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=00000000';
+import { buyPoints, listPoints, topPrice, isName, asTac, BUY_PERCENT, BUY_MAX, BUY_HABIT, LIST_PER_WALLET, HOLD_DAYS } from '/shop/points-rules.js?cb=485c5864';
+import { rewardPop, warmChime } from '/reward-pop.js?cb=6b58b3f5';
+import { mountMarket } from '/shop/market.js?cb=65bf7118';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=a354b19f';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
-import { pfpChoice, onPfp } from '/pfp.js?cb=00000000';
+import { pfpChoice, onPfp } from '/pfp.js?cb=6b83a852';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
-  reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=00000000';
+  reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
 
 // deps come from the page (app.js): its wallet connection, its node, its helpers and the dollar prices it reads
 export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText }) {
@@ -1136,7 +1136,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       price: L ? `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}` : '', status: own ? 'In your wallet, not listed' : 'Not for sale here', buy: !!L && !own && !C.busy,
       link: `${location.origin}${here()}${hashOf({ kind, id: String(t) })}` };
   }
-  const viewer = () => (viewerP ||= import('/shop/viewer.js?cb=00000000').then((m) => (VW = m.makeViewer({ esc, words: viewerWords,
+  const viewer = () => (viewerP ||= import('/shop/viewer.js?cb=e08c93c7').then((m) => (VW = m.makeViewer({ esc, words: viewerWords,
     artHtml: (x) => inked(artSlot(x.c, x.t)), want: (x) => { if (x) wantArt(x.c, x.t, { first: true }); }, ready: (x) => { const m = art.get(keyOf(x.c, x.t)); return m !== undefined && m !== 'wait'; },
     onDetails: (x) => openAny(x.c, x.t),
     onBuy: (x) => { const y = listingOf(x.c, x.t); if (y && !C.busy) openView({ id: y.id }, true); else openAny(x.c, x.t); },
@@ -1179,7 +1179,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=00000000').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=775ec816').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -1210,7 +1210,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the vault (shop/vault.js, loaded when it is first looked at): a collection's NFTs for a token and back, and the pool that token trades in ──
   let VM = null, vaultP = null;
-  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=00000000').catch(() => {}), import('/shop/vault.js?cb=00000000')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
+  const VT = {}, vault = () => (vaultP ||= (import('/shop/vault-core.js?cb=56ac08d2').catch(() => {}), import('/shop/vault.js?cb=3edab56a')).then((m) => { VM = m; render(true); }).catch(() => { vaultP = null; }));
   // the cheapest listing of a collection, whichever it is priced in: { price, eth }
   const cheapest = (c) => { const t = floorIn(c, 'tac'), e = floorIn(c, 'eth'); return t === null && e === null ? null : e === null || (t !== null && !(Number(e) * ethUsd() < Number(t) * tacUsd())) ? { price: t, eth: false } : { price: e, eth: true }; };
   // NFTs that came to this wallet or left it by what it just sent, without reading every collection again
@@ -1224,7 +1224,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     keptOf[kind] = { at: Date.now(), got }; return got;
   }
   // on the way to a vault its code and that reading are fetched, from the moment a pointer, a finger or the keyboard is on the link
-  const toVault = (e) => { const a = e.target.closest?.('a[href*="/vault"], [data-to="vault"], [data-pane^="vault"]'); if (!a) return; import('/shop/vault-core.js?cb=00000000').catch(() => {}); import('/shop/vault.js?cb=00000000').catch(() => {}); const k = a.dataset.kind || a.getAttribute('href')?.slice(1).split('/')[0] || C.kind; keptVaults(a.dataset.pane !== 'vaults' && VAULT_KINDS.includes(k) ? k : ''); };
+  const toVault = (e) => { const a = e.target.closest?.('a[href*="/vault"], [data-to="vault"], [data-pane^="vault"]'); if (!a) return; import('/shop/vault-core.js?cb=56ac08d2').catch(() => {}); import('/shop/vault.js?cb=3edab56a').catch(() => {}); const k = a.dataset.kind || a.getAttribute('href')?.slice(1).split('/')[0] || C.kind; keptVaults(a.dataset.pane !== 'vaults' && VAULT_KINDS.includes(k) ? k : ''); };
   for (const ev of ['pointerover', 'focusin']) cardsEl.addEventListener(ev, toVault, { passive: true });
   // every vault and what one of its NFTs costs at its pool: read twice a minute at most; a node that does not answer leaves what was read last
   let VC = null, vaultsAt = 0;
@@ -1232,7 +1232,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (Date.now() - vaultsAt < 30e3) return;
     vaultsAt = Date.now();
     try {
-      const kept = keptVaults(); VC ||= await import('/shop/vault-core.js?cb=00000000');
+      const kept = keptVaults(); VC ||= await import('/shop/vault-core.js?cb=56ac08d2');
       const k = await kept, had = k && await VC.readVaults(VC.answersOf(k.reads)).catch(() => null);
       const got = had && Object.values(had).every(Boolean) ? had : await VC.readVaults(async (calls) => (calls.length ? decodeBatch(await rpc('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls) }, 'latest']), calls.length) : []));
       C.vaults = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v || C.vaults?.[k] || null]));
@@ -1788,7 +1788,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const note = (text, bad = false) => { const e = modal.querySelector('#pfpnote'); if (e) { e.textContent = text; e.classList.toggle('bad', bad); } };
     note('Confirm in your wallet if it asks: a free signature, no transaction.');
     try {
-      const { useCard } = await import('/pfp-ui.js?cb=00000000');
+      const { useCard } = await import('/pfp-ui.js?cb=d056e3da');
       const r = await useCard({ account: W.account, collection: m.collection, tokenId: m.tokenId, wallet: conn.wallet });
       if (r?.ok) { renderModal(true); note('Done: this is your picture across tacit.finance.'); }
       else note(r?.error ? r.error[0].toUpperCase() + r.error.slice(1) + '.' : 'It did not go through.', true);
@@ -1904,7 +1904,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       let fullRefund = false;
       check.disabled = true; result.textContent = 'Checking…';
       try {
-        const { walletRpcFetch } = await import('/private-route.js?cb=00000000');
+        const { walletRpcFetch } = await import('/private-route.js?cb=ea8c5718');
         if (ticket !== selection) return;
         const sealed = walletRpcFetch(1, { sensitive: () => true, fetchImpl: () => Promise.reject(Error('private route unavailable')) });
         const status = await checkShopReceipt(current, async (method, params) => {

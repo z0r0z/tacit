@@ -30,7 +30,8 @@ ok(scripts.length > 0 && scripts.every((t) => /\b(defer|async)\b|type="module"/.
 {
   const inline = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]), pins = [.../\bscript-src ([^;"]*)/.exec(head)[1].matchAll(/'sha256-([^']+)'/g)].map((m) => m[1]);
   ok(inline.length === 1 && head.includes(`<!-- route:begin -->\n<script>${inline[0]}</script>\n<!-- route:end -->`), `the routing script stands in the page, its one inline script (${inline.length})`);
-  ok(pins.length === 1 && pins[0] === createHash('sha256').update(inline[0] || '').digest('base64') && !/'unsafe-inline'/.test(/\bscript-src ([^;"]*)/.exec(head)[1]), 'and the page\'s policy lets that one run, by its hash, and no other');
+  const sha = (t) => createHash('sha256').update(t || '').digest('base64'), map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(head)?.[1];
+  ok(map && pins.length === 2 && pins.includes(sha(inline[0])) && pins.includes(sha(map)) && !/'unsafe-inline'/.test(/\bscript-src ([^;"]*)/.exec(head)[1]), 'and the page\'s policy lets that one and the import map stand, each by its hash, and no other');
   const run = head.indexOf('<!-- route:begin -->');
   ok(run > head.indexOf('</style>') && run < head.search(/<link rel="stylesheet"[^>]*media="print"/), 'after the page\'s first styles and before the sheets it lets in');
   const font = head.indexOf('as="font"'), sheet = head.search(/<link rel="preload"[^>]*as="style"/), sheetTags = [...head.matchAll(/<link rel="preload"[^>]*as="style"[^>]*>/g)].map((m) => m[0]).filter((t) => !/media=/.test(t));

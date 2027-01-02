@@ -3,31 +3,32 @@ import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import {
   makeEvmTradeVenues, zswapDeepLink, encErc20Approve, PRECISION_POOL, TAC_ERC20, TACIT_AMM, MULTICALL3, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, _internal,
-} from '/evm-trade-venues.js?cb=59ea4223';
+} from '/evm-trade-venues.js?cb=a71bcd61';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
-import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=337da1f0';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
-import { mountDepth } from '/trade/depth.js?cb=3e92735f';
+import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
+import { makeRates } from '/trade/rates.js?cb=809e0f14';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
+import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { tabKeyRead } from '/tab-key.js?cb=72e0208a';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=5d773d82';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=0601c52e';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=b28193be';
-import { mountLimit } from '/trade/limit.js?cb=d697599b';
+import { mountFarm } from '/trade/farm.js?cb=f72eadf4';
+import { mountLimit } from '/trade/limit.js?cb=465da159';
 import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
-import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { count as metric, SOURCES } from '/metrics.js?cb=48a20c0d';
+import { count as metric } from '/metrics.js?cb=fed7ffe2';
 
 const API = 'https://api.tacit.finance';
 const TAC_BTC_ID = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const RPCS = ETH_NODES;
 const CHAINLINK = { ethUsd: '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', btcUsd: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c' };
 const ZSWAP_HOST = 'https://zswap.wei.limo';
+const STARFISH = '0x000000000000001a8F86d612dB457D7C0252A282';
 const SCAN = 'https://etherscan.io/address/';
 const POOL_ADDR = DEPLOY_OVERRIDES?.mainnet?.pool || null;
 const E10 = 10n ** 10n, E18 = 10n ** 18n;
@@ -42,15 +43,18 @@ const wordAt = (hex, i) => BigInt('0x' + (strip(hex).slice(i * 64, (i + 1) * 64)
 const now = () => Math.floor(Date.now() / 1000);
 
 // A node that failed lately is asked last (nodeHealth, carried across the visit's pages), and a read asked for twice at once goes to the nodes once (shareReads).
-const health = nodeHealth({ store: (() => { try { return localStorage; } catch { return null; } })() });
+const localStore = (() => { try { return localStorage; } catch { return null; } })();
+const health = nodeHealth({ store: localStore });
 const shared = shareReads((hosts, method, params, o) => hedgedRpc(hosts, method, params, { ...o, health }));
 const rpc = (method, params) => takeEarly(RPCS, method, params, { rpc: shared });
 const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: o.value } : {}), ...(o.gas ? { gas: o.gas } : {}) }, block]);
 const batch = async (calls) => _internal.decAggregate3(await ethCall(MULTICALL3, _internal.encAggregate3(calls)), calls.length);
 const venues = makeEvmTradeVenues({ ethCall, keccak256: keccak_256 });
 const api = (path) => fetch(`${API}${path}`, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const PN = makePointsNote({ read: () => api('/leaderboard?day=today&limit=1') });
-setTimeout(() => PN.load().then(() => { if (S.quote && !S.quote.busy) renderQuote(S.quote); }), 1500);
+// The dollar price of ETH and of BTC over time (trade/rates.js): a past price on this page is in the dollars of its own day. `over` says the wait for it is done, read or not.
+const RATES = { eth: makeRates({ feed: CHAINLINK.ethUsd, key: 'tacit-trade-ethusd-v1', batch, store: localStore }), btc: makeRates({ feed: CHAINLINK.btcUsd, key: 'tacit-trade-btcusd-v1', batch, store: localStore, perHour: 1.7 }) };
+const rateOver = { eth: false, btc: false };
+const ethUsdAt = (t) => RATES.eth.at(t) ?? D.ethUsd, btcUsdAt = (t) => RATES.btc.at(t) ?? D.btcUsd;
 
 function privatePoolId(fee) {
   const hexBytes = (h) => Uint8Array.from(strip(h).match(/../g).map((x) => parseInt(x, 16)));
@@ -77,14 +81,13 @@ try {
   if (['eth', 'btc'].includes(v.book)) S.book = v.book;                                              // the book last looked at: Ethereum's or Bitcoin's
 } catch { }
 // A link can open the page on a venue: /trade/tac/?lane=btc is the Bitcoin order book (the chart, the ticket and the book below it), ?lane=eth the Ethereum pools, ?lane=cmp both.
-// It is what the link asks for, whatever this browser chose last. ?src=menu, chip, lander, assets or share says which link it was (counted, nothing else).
+// It is what the link asks for, whatever this browser chose last.
 const LANES = { eth: 'eth', ethereum: 'eth', btc: 'btc', bitcoin: 'btc', cmp: 'cmp', compare: 'cmp' };
 const FROM_LINK = (() => {
   try {
     const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.replace(/^#/, ''));
-    const lane = LANES[String(q.get('lane') ?? h.get('lane') ?? '').toLowerCase()] || null, src = String(q.get('src') ?? h.get('src') ?? '').toLowerCase();
-    return { lane, src: SOURCES.includes(src) ? src : null };
-  } catch { return { lane: null, src: null }; }
+    return { lane: LANES[String(q.get('lane') ?? h.get('lane') ?? '').toLowerCase()] || null };
+  } catch { return { lane: null }; }
 })();
 if (FROM_LINK.lane) { S.lane = FROM_LINK.lane; if (FROM_LINK.lane === 'btc') S.book = 'btc'; }
 const keepChart = () => { try { localStorage.setItem(CHART_KEY, JSON.stringify({ lane: S.lane, range: S.range, kind: S.kind, unit: S.unit, log: S.log, tf: S.tf, book: ['eth', 'btc'].includes(S.book) ? S.book : null })); } catch { } };
@@ -105,6 +108,7 @@ async function readChain() {
   const r = await batch(calls), P = 6;
   const fresh = (x) => (x && wordAt(x, 3) > BigInt(now() - 6 * 3600) && wordAt(x, 1) > 0n ? Number(wordAt(x, 1)) / 1e8 : null);
   D.ethUsd = fresh(r[1]); D.btcUsd = fresh(r[2]);
+  if (D.ethUsd) RATES.eth.add(r[1]); if (D.btcUsd) RATES.btc.add(r[2]);
   const ct = r[P + PRIV_TIERS.length]; if (ct) { D.chainT = Number(wordAt(ct, 0)); D.chainAt = now(); }
   if (r[0]) { D.root = wordAt(r[0], 0); const root = Number(D.root) / 1e18; D.perEth = root > 0 ? root * root : null; }
   if (r[3] && r[4]) D.precision = { eth: wordAt(r[3], 0), tac: wordAt(r[4], 0) };
@@ -123,7 +127,8 @@ const RANGE_KEY = 'tacit-trade-range-v1';
 try { const v = JSON.parse(localStorage.getItem(RANGE_KEY) || 'null'); if (v?.pool === PRECISION_POOL && /^\d+$/.test(v.lo) && /^\d+$/.test(v.hi)) D.range = { lo: BigInt(v.lo), hi: BigInt(v.hi) }; } catch { }
 async function loadRange() {
   try {
-    const [lo, hi] = await batch([{ to: PRECISION_POOL, data: '0x5c5ac485' }, { to: PRECISION_POOL, data: '0x87e43840' }]);
+    const [lo, hi, sf] = await batch([{ to: PRECISION_POOL, data: '0x5c5ac485' }, { to: PRECISION_POOL, data: '0x87e43840' }, { to: TAC_ERC20, data: '0x70a08231' + word(BigInt(STARFISH)) }]);
+    if (sf) D.starfish = wordAt(sf, 0);
     if (!lo || !hi) return;
     D.range = { lo: wordAt(lo, 0), hi: wordAt(hi, 0) };
     try { localStorage.setItem(RANGE_KEY, JSON.stringify({ pool: PRECISION_POOL, lo: String(D.range.lo), hi: String(D.range.hi) })); } catch { }
@@ -186,10 +191,10 @@ function rebuildBook() {
 }
 
 const BOARD_CALLS = 8;
-// An order of under 0.01 TAC (a couple of cents) is not a market: left in, it is the best price on the ladder, sets the spread and leads the route for the gas of a leg
+// An order of under 1 TAC (about a dollar) is not a market: left in, it is the best price on the ladder, sets the spread and leads the route for the gas of a leg
 // that fills nothing. It stays out unless it is the viewer's own, who can still see it and cancel it. The boards as read are kept (`zbRaw`) so that a wallet
 // connecting after the read brings its own small orders back without another read.
-const BOARD_DUST = 10n ** 16n;
+const BOARD_DUST = 10n ** 18n;
 const tidyBoards = (b) => { const keep = (o) => o.base >= BOARD_DUST || isMine(o); return { ...b, asks: b.asks.filter(keep), bids: b.bids.filter(keep) }; };
 let boardRetries = 0, boardSeq = 0, boardApplied = 0;
 async function loadBoards() {
@@ -241,7 +246,19 @@ async function chainDeadline(s) {
 const tacitEth = () => D.priv?.price ?? null;
 
 const ethAt = (t) => { const f = D.tape.fine; return f.length && t >= f[0].t ? closeAt(f, t) : closeAt(D.tape.coarse, t); };
-const priceAgo = (secs) => ethAt(now() - secs);
+// TAC's dollar price `secs` ago: the pool's price then at what an ETH was worth then.
+const usdAgo = (secs) => { const t = now() - secs, e = ethAt(t), r = ethUsdAt(t); return e && r ? r / e : null; };
+// How far back each market's prices go, and whether their dollar history is here (or the wait for it is over): until then nothing is drawn in dollars that would move when it lands.
+const ratesFrom = (lane) => { const t = lane === 'btc' ? Number(D.btc?.trades?.at(-1)?.ts) : D.tape.coarse[0]?.t; return Math.min(now() - 43 * 86400, lane === 'btc' ? Math.min(t || Infinity, D.btc?.firstTrade || Infinity) : t || Infinity); };
+const ratesReady = (lane) => rateOver[lane] || RATES[lane].reaches(ratesFrom(lane));
+const rateAsked = { eth: 0, btc: 0 };
+function wantRates(lane) {
+  if (!(lane === 'eth' ? D.ethUsd : D.btcUsd) || Date.now() - rateAsked[lane] < 50e3) return;
+  rateAsked[lane] = Date.now();
+  const over = () => { if (!rateOver[lane]) { rateOver[lane] = true; paintSoon(); } };
+  RATES[lane].load(ratesFrom(lane)).then(() => { rateOver[lane] = true; paintSoon(); }, over);
+  setTimeout(over, 1600);
+}
 const compact = (x) => (x >= 1e6 ? `$${(x / 1e6).toFixed(x >= 1e7 ? 0 : 1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(x >= 1e4 ? 0 : 1)}k` : usd(x));
 // The last price read is shown at once on the next visit, dimmed until a fresh read replaces it, so the number is there at first paint.
 const PX_KEY = 'tacit-trade-px-v1';
@@ -259,13 +276,16 @@ function renderHead() {
   $('#px-usd').textContent = px != null ? usd(px) : eth != null ? `${sig(eth)} ETH` : 'TAC';
   if (px != null) { $('#px-usd').classList.remove('stale'); keepPx(usd(px)); }
   document.title = px != null ? `TAC ${usd(px)} · tacit trade` : 'tacit trade · TAC';
-  const vol = volumeSince(D.tape, now() - 86400, now(), fineStart());
+  const vol = volumeSince(D.tape, now() - 86400, now(), fineStart()), btcVol = D.btc?.vol24 && D.btcUsd ? (D.btc.vol24 * D.btcUsd) / 1e8 : 0;
   const bits = [], stats = [], st = (k, v, title = '') => stats.push(html`<span class="st"${title ? ` title="${esc(title)}"` : ''}><i>${k}</i> <b class="num">${v}</b></span>`);
-  const changes = [['1h', 3600], ['6h', 21600], ['24h', 86400], ['7d', 604800]].map(([l, s]) => { const then = priceAgo(s); return then && D.perEth ? [l, then / D.perEth - 1] : null; }).filter(Boolean);
-  if (changes.length) bits.push(`<span class="chgs">${changes.map(([l, c]) => `<span class="chg ${c >= 0.0005 ? 'up' : c <= -0.0005 ? 'down' : 'mute'}"><i>${l}</i> ${esc(pct(c))}</span>`).join(' ')}</span>`);
+  // (in dollars, as the price beside them; in ETH, and saying so, where the dollar history could not be read)
+  const ready = ratesReady('eth'), inUsd = px != null && RATES.eth.reaches(now() - 30 * 86400);
+  const changes = [['1h', 3600], ['24h', 86400], ['7d', 604800], ['30d', 2592000]].map(([l, s]) => { const was = inUsd ? usdAgo(s) : ethAt(now() - s) ? 1 / ethAt(now() - s) : null, is = inUsd ? px : eth; return was && is ? [l, is / was - 1] : null; }).filter(Boolean);
+  if (changes.length && px != null && !ready) bits.push(`<span class="chgs">${changes.map(([l]) => `<span class="chg mute"><i>${l}</i> …</span>`).join(' ')}</span>`);
+  else if (changes.length) bits.push(`<span class="chgs"${inUsd ? '' : ' title="Against ETH"'}>${changes.map(([l, c]) => `<span class="chg ${c >= 0.0005 ? 'up' : c <= -0.0005 ? 'down' : 'mute'}"><i>${l}</i> ${esc(pct(c))}</span>`).join(' ')}</span>`);
   if (eth != null) st('1 TAC =', `${sig(eth)} ETH`, 'At the Precision pool');
-  if (D.tape.coarse.length) st('24h volume', vol >= 0.01 ? `${grp(vol, vol < 10 ? 2 : 0)} ETH` : 'under 0.01 ETH', `Swaps in the Precision pool over the last 24 hours${D.btc?.vol24 ? `. The Bitcoin order book traded ${grp(D.btc.vol24, 0)} sats` : ''}`);
-  if (D.precision && D.ethUsd) st('Liquidity', compact(2 * Number(D.precision.eth) / 1e18 * D.ethUsd), 'Both sides of the Precision pool, in dollars');
+  if (D.tape.coarse.length) st('24h volume', !(D.btc || D.btcFailed) ? '…' : D.ethUsd ? compact(vol * D.ethUsd + btcVol) : `${grp(vol, vol < 10 ? 2 : 0)} ETH`, `${grp(vol, vol < 10 ? 2 : 0)} ETH of swaps in the Precision pool${btcVol ? ` and ${grp(D.btc.vol24, 0)} sats on the Bitcoin order book` : ''}, over the last 24 hours`);
+  if (D.precision && px != null) st('Liquidity', compact(Number(D.precision.eth) / 1e18 * D.ethUsd + Number(D.precision.tac) / 1e18 * px), 'The ETH and the TAC in the Precision pool, in dollars');
   if (px != null) st('FDV', compact(21e6 * px), 'Fully diluted value: all 21,000,000 TAC at this price');
   if (stats.length) bits.push(`<span class="stats">${stats.join(' ')}</span>`);
   setHtml($('#px-sub'), bits.length ? bits.join('') : D.chainFailed ? `<span class="mute">Could not read the pools. ${retryBtn()}</span>` : '<span class="mute">Reading the pools…</span>');
@@ -298,7 +318,7 @@ function renderLanes() {
 }
 
 const chartHost = $('#chart');
-const chart = mountChart(chartHost, (h, rows) => paintRead(h, rows), { onSelect: (w) => { S.sel = w; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = null; paintRead(); } });
+const chart = mountChart(chartHost, (h, rows) => { S.read = h ? { h, rows } : null; paintRead(); }, { onSelect: (w) => { S.sel = w; S.read = null; paintRead(); }, onView: (w) => { S.zoom = w; S.sel = S.read = null; paintRead(); } });
 function priceFmt(unit, lane) {
   if (unit === 'usd') return (v) => usd(v);
   return lane === 'btc' ? (v) => `${satsFmt(v)} sats` : (v) => `${sig(v)} ETH`;
@@ -308,7 +328,8 @@ function tickFmt(unit, lane) {
   if (unit === 'usd') return (step) => { const d = Math.max(2, placesOf(step)); return (v) => `$${v.toFixed(d)}`; };
   return lane === 'btc' ? (step) => { const d = placesOf(step); return (v) => `${grp(v, d)} sats`; } : (step) => { const d = placesOf(step); return (v) => `${v.toFixed(d)} ETH`; };
 }
-const inUnit = (lane, unit) => (lane === 'btc' ? (v) => (unit === 'usd' && D.btcUsd ? (v * D.btcUsd) / 1e8 : v) : (v) => (unit === 'usd' ? D.ethUsd / v : 1 / v));
+// (a price with no date is one of now: what the book asks and bids)
+const inUnit = (lane, unit) => (lane === 'btc' ? (v, t = now()) => (unit === 'usd' && D.btcUsd ? (v * btcUsdAt(t)) / 1e8 : v) : (v, t = now()) => (unit === 'usd' ? ethUsdAt(t) / v : 1 / v));
 const RANGE_SET = [['1D', 1], ['1W', 7], ['1M', 30], ['3M', 90]];
 function spanDays(lane) {
   if (lane === 'btc') { const ts = (D.btc?.trades || []).map((t) => Number(t.ts)).filter(Number.isFinite); return ts.length ? (now() - Math.min(...ts)) / 86400 : 0; }
@@ -377,16 +398,18 @@ function spanStats(V, w) {
   const before = bars.filter((b) => b.t + tf <= w.t0).at(-1), last = inW.at(-1), toEnd = last === bars.at(-1);
   const from = before ? before.close : line ? inW[0].close : inW[0].open, to = toEnd && V.now != null ? V.now : last.close;
   const lows = inW.map((x) => (line || !(x.low > 0) ? x.close : x.low)), highs = inW.map((x) => (line ? x.close : x.high));
-  return { from, to, lo: Math.min(...lows, from, to), hi: Math.max(...highs, from, to), vol: inW.reduce((a, x) => a + (x.vol || 0), 0), t0: Math.max(w.t0, bars[0].t), t1: toEnd ? now() : Math.min(w.t1, last.t + tf) };
+  return { from, to, in: inW, lo: Math.min(...lows, from, to), hi: Math.max(...highs, from, to), vol: inW.reduce((a, x) => a + (x.vol || 0), 0), t0: Math.max(w.t0, bars[0].t), t1: toEnd ? now() : Math.min(w.t1, last.t + tf) };
 }
+// What an ETH traded in these bars was worth, by how much was traded in each.
+const volRate = (bars) => { const w = bars.reduce((a, b) => a + (b.vol || 0), 0); return w > 0 ? bars.reduce((a, b) => a + (b.vol || 0) * ethUsdAt(b.t), 0) / w : D.ethUsd; };
 function spanText(t0, t1) {
   const one = fmtLocalTime(t0, true) === fmtLocalTime(t1, true), d = t1 - t0;
   const len = d >= 2 * 86400 ? `${Math.round(d / 86400)} days` : d >= 2 * 3600 ? `${Math.round(d / 3600)} h` : `${Math.max(1, Math.round(d / 60))} min`;
   return `${fmtLocalTime(t0, true)} ${fmtLocalTime(t0)}${one ? ' to ' : ` to ${fmtLocalTime(t1, true)} `}${fmtLocalTime(t1)} · ${len}`;
 }
 const chgHtml = (chg) => { const up = chg >= 0.0005, down = chg <= -0.0005; return html`<span class="chg ${up ? 'up' : down ? 'down' : 'mute'}">${up ? '▲' : down ? '▼' : ''} ${pct(chg).slice(1)}</span>`; };
-function paintRead(h = null, rows = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, { h = null, rows = null } = S.read || {};
   let out = '';
   if (V?.lane === 'cmp') {
     const at = (id) => rows?.find((r) => r.s.id === id)?.b.close, e = h ? at('eth') : V.ethNow, b = h ? at('btc') : V.btcNow, g = e > 0 && b > 0 ? b / e - 1 : null;
@@ -396,8 +419,8 @@ function paintRead(h = null, rows = null) {
     const nowPx = V.now ?? bars.at(-1).close, start = V.base ?? bars[0]?.close ?? nowPx;
     const num = (v) => (lane === 'btc' ? grp(v, 0) : v < 10 ? v.toFixed(2) : grp(v, 0)), px = (v) => readPx(v, unit, lane);
     const traded = (x) => (x.vol > 0 ? html`<span><b>${num(x.vol)}</b> ${U} in ${x.n ? `${x.n} trade${x.n === 1 ? '' : 's'}` : 'this bar'}</span>` : html`<span>nothing traded in this bar</span>`);
-    const usdVol = (v) => (lane === 'eth' && D.ethUsd && v > 0 ? ` (${compact(v * D.ethUsd)})` : '');
-    const summary = (lo, hi, vol) => html`<span>low <b>${px(lo)}</b></span> <span>high <b>${px(hi)}</b></span>${vol > 0 ? html` <span><b>${num(vol)}</b> ${U}${usdVol(vol)} traded</span>` : ''}`;
+    const usdVol = (v, on) => (lane === 'eth' && D.ethUsd && v > 0 ? ` (${compact(v * volRate(on))})` : '');
+    const summary = (lo, hi, vol, on = bars) => html`<span>low <b>${px(lo)}</b></span> <span>high <b>${px(hi)}</b></span>${vol > 0 ? html` <span><b>${num(vol)}</b> ${U}${usdVol(vol, on)} traded</span>` : ''}`;
     const w = S.sel || S.zoom, st = !b && w ? spanStats(V, w) : null;
     if (b) {
       const word = `${fmtLocalStamp(b.t)}${b.held ? ' · no trades, price held' : ''}`;
@@ -405,7 +428,7 @@ function paintRead(h = null, rows = null) {
       const right = (line ? traded(b) : html`<span>O <b>${px(b.open)}</b></span> <span>H <b>${px(b.high)}</b></span> <span>L <b>${px(b.low)}</b></span> ${traded(b)}`) + (mine.length ? html` <span class="you">${esc(mine.join(', '))}</span>` : '');
       out = html`<div class="l"><span class="px num">${px(b.close)}</span> ${chgHtml(b.close / (line ? start : b.open) - 1)} <em>${esc(word)}</em></div> <div class="r">${right}</div>`;
     } else if (st) {
-      out = html`<div class="l"><span class="px num">${px(st.to)}</span> ${chgHtml(st.to / st.from - 1)} <em>${esc(spanText(st.t0, st.t1))}</em>${S.zoom && !S.sel ? ' <button type="button" class="linkbtn" data-zoomout>Zoom out</button>' : ''}</div> <div class="r">${summary(st.lo, st.hi, st.vol)}</div>`;
+      out = html`<div class="l"><span class="px num">${px(st.to)}</span> ${chgHtml(st.to / st.from - 1)} <em>${esc(spanText(st.t0, st.t1))}</em>${S.zoom && !S.sel ? ' <button type="button" class="linkbtn" data-zoomout>Zoom out</button>' : ''}</div> <div class="r">${summary(st.lo, st.hi, st.vol, st.in)}</div>`;
     } else {
       const lows = line ? bars.map((x) => x.close) : bars.map((x) => (x.low > 0 ? x.low : x.close)), highs = line ? bars.map((x) => x.close) : bars.map((x) => x.high);
       const word = V.range ? RANGE_WORDS[V.range] : bars.length ? `all time · since ${fmtLocalTime(bars[0].t, true)}` : 'all time';
@@ -437,6 +460,13 @@ function renderChart() {
     S.view = null; paintRead(); renderControls();
     return;
   }
+  const need = unit === 'usd' ? (lane === 'cmp' ? ['eth', 'btc'] : [lane]) : [];
+  need.forEach((l) => { if (!RATES[l].reaches(ratesFrom(l))) wantRates(l); });
+  if (!need.every(ratesReady)) {
+    chart.update({ series: [], tags: [], period: tf, label: 'TAC price', empty: 'Reading the price history…' });
+    $('#legend').innerHTML = ''; S.view = null; paintRead(); renderControls();
+    return;
+  }
   const range = effRange(lane), since = range ? now() - range * 86400 : 0;
   const cmp = lane === 'cmp', line = cmp || S.kind === 'line';
   const trades = tradePrices(D.btc?.trades || []).map((x) => ({ t: x.t, close: x.price, vol: x.vol }));
@@ -449,8 +479,8 @@ function renderChart() {
   // The line holds the last trade's price through a quiet stretch; it is not pushed up to a price that is not a trade when the last trade is old (the tag at the edge says the price now).
   const lvNow = lastView(), askNow = lvNow.stale && lvNow.source === 'ask';
   if (line && lane !== 'eth') btc = lineBars(btc, tf, btcFrom, btcFrom ? closeAt(trades, btcFrom) : null, askNow ? 0 : D.btc?.mark || 0);
-  const ethBars = eth.map((b) => (unit === 'usd' ? ethLaneUsd(b, D.ethUsd) : invert(b)));
-  const btcBars = btc.map((b) => (unit === 'usd' && D.btcUsd ? btcLaneUsd(b, D.btcUsd) : b));
+  const ethBars = eth.map((b) => (unit === 'usd' ? ethLaneUsd(b, tf, ethUsdAt, now()) : invert(b)));
+  const btcBars = btc.map((b) => (unit === 'usd' && D.btcUsd ? btcLaneUsd(b, tf, btcUsdAt, now()) : b));
   const series = [], tags = [], legend = [];
   const priv = tacitEth(), deviates = priv != null && priceEth() != null && Math.abs(priv / priceEth() - 1) >= 0.01;
   const ethSpot = unit === 'usd' ? usdOf(priceEth()) : priceEth(), privSpot = unit === 'usd' ? usdOf(priv) : priv;
@@ -467,13 +497,13 @@ function renderChart() {
     series.push({ id: 'btc', name: 'Bitcoin order book', color: ORANGE, kind: line ? 'line' : 'candles', area: !cmp, bars: btcBars, fmt: priceFmt(unit, 'btc'), tickFmt: tickFmt(unit, 'btc'), volFmt: (v) => `${grp(v, 0)} TAC` });
     if (btcSpot != null) tags.push({ y: btcSpot, label: tagPx(btcSpot, 'btc') + (askNow ? ' ask' : ''), color: ORANGE });
   }
-  const points = cmp ? [] : myTrades(lane).map((p) => ({ ...p, y: lane === 'btc' ? inUnit('btc', unit)(p.px) : inUnit('eth', unit)(1 / p.px) })).filter((p) => p.y > 0 && p.t + tf > since);
+  const points = cmp ? [] : myTrades(lane).map((p) => ({ ...p, y: inUnit(lane, unit)(lane === 'btc' ? p.px : 1 / p.px, p.t) })).filter((p) => p.y > 0 && p.t + tf > since);
   const names = { eth: 'Precision pool on Ethereum', btc: 'Bitcoin order book', cmp: 'Ethereum and Bitcoin, in dollars' };
   const quiet = !cmp && !series[0].bars.length && (lane === 'btc' ? trades.length : D.tape.coarse.length) ? `No trades ${lane === 'btc' ? 'on the Bitcoin order book' : 'in the Precision pool'} in the ${RANGE_WORDS[range] || 'range'}.` : undefined;
   chart.update({ series, tags, period: tf, log: S.log, minSpan: 0.04, readout: true, zoomable: !cmp, points: points.map(({ t, y, up }) => ({ t, y, up })), label: `TAC price, ${names[lane]}, ${sizeName(tf)} ${line ? 'line' : 'candles'}`, empty: chartEmpty(lane) ?? quiet });
   const base = since ? (lane === 'btc' ? closeAt(trades, since) : ethAt(since)) : null;
   S.view = cmp ? { lane, ethNow: ethSpot, btcNow: btcSpot, askNow }
-    : { lane, unit, range, line, tf, points, bars: series[0].bars, base: base ? inUnit(lane, unit)(base) : null, now: lane === 'btc' ? btcLast : ethSpot, askNow: lane === 'btc' && askNow, askPx: lane === 'btc' && askNow && btcSpot != null ? readPx(btcSpot, unit, 'btc') : null, lastWords: lvNow.words, stale: lane === 'btc' && lvNow.stale, top: lane === 'btc' ? bookTop(unit) : null,
+    : { lane, unit, range, line, tf, points, bars: series[0].bars, base: base ? inUnit(lane, unit)(base, since) : null, now: lane === 'btc' ? btcLast : ethSpot, askNow: lane === 'btc' && askNow, askPx: lane === 'btc' && askNow && btcSpot != null ? readPx(btcSpot, unit, 'btc') : null, lastWords: lvNow.words, stale: lane === 'btc' && lvNow.stale, top: lane === 'btc' ? bookTop(unit) : null,
       vol: lane === 'btc' ? trades.filter((x) => x.t >= since).reduce((a, x) => a + x.vol, 0) : volumeSince(D.tape, since || (D.tape.coarse[0]?.t ?? 0), now(), fineStart()) };
   paintRead();
   const sw = (c) => `<i class="sw" style="background:${c}"></i>`;
@@ -481,11 +511,11 @@ function renderChart() {
   if (lane !== 'eth') legend.push(`<span>${sw(ORANGE)}Bitcoin order book${btcSpot != null ? ` · ${askNow ? 'cheapest ask ' : ''}${priceFmt(unit, 'btc')(btcSpot)}` : ''}${askNow && btcLast != null ? ` <span class="mute">(last trade ${priceFmt(unit, 'btc')(btcLast)}, ${esc(lvNow.words)})</span>` : ''}</span>`);
   if (lane !== 'btc' && priv != null) legend.push(`<span>${sw(GREEN)}Tacit pool · ${priceFmt(unit, 'eth')(privSpot)}${deviates ? `, ${pct(priv / priceEth() - 1)} vs Precision` : ', level with Precision'}</span>`);
   $('#legend').innerHTML = lane === 'cmp' ? legend.join('') : points.length ? '<span><b class="up">▲</b><b class="down">▼</b> your purchases and sales</span>' : '';
-  const first = D.tape.coarse[0], days = first ? Math.max(1, Math.round((now() - first.t) / 86400)) : 0;
+  const own = unit === 'usd' ? ' Dollars are at the rate of each moment, from Chainlink’s rounds.' : '';
   $('#chart-note').textContent = lane === 'eth'
-    ? `Executed prices (fees included) from the Precision pool’s onchain tape. A quiet stretch holds the last price, and the right edge is the price now. Each candle opens where the one before closed. The tape holds a day of 5-minute bars and six weeks of 4-hour bars; this browser keeps what it has read${first ? ` (${days} days so far)` : ''}.`
-    : lane === 'btc' ? `Every trade on the Bitcoin order book since ${D.btc?.firstTrade ? dayFmt(D.btc.firstTrade) : 'it began'}${D.btc?.trades?.length ? ` (${D.btc.trades.length} trades)` : ''}; a stretch with no trades holds the price before it.${askNow ? ` The last trade was ${lvNow.words}; the tag at the edge is the cheapest ask now.` : ''}`
-    : 'Ethereum and Bitcoin in dollars, at today’s ETH and BTC prices. The figure above is how far Bitcoin sits from Ethereum.';
+    ? `Every swap in the Precision pool, fees included, read from the pool’s own price tape on chain. The right edge is the price now.${own}`
+    : lane === 'btc' ? `Every trade on the Bitcoin order book since ${D.btc?.firstTrade ? dayFmt(D.btc.firstTrade) : 'it began'}${D.btc?.trades?.length ? ` (${D.btc.trades.length} trades)` : ''}; a stretch with no trades holds the price before it.${own}${askNow ? ` The last trade was ${lvNow.words}; the tag at the edge is the cheapest ask now.` : ''}`
+    : 'Ethereum and Bitcoin in dollars, each at the rate of its moment. The figure above is how far Bitcoin sits from Ethereum.';
   if (lane !== 'cmp') $('#chart-note').textContent += ' Drag across the chart to zoom; double-click to zoom out. Your own trades are flagged when a wallet is connected.';
   renderControls();
 }
@@ -757,22 +787,8 @@ function renderQuote(q) {
     if (rt.chosen) note = `<p class="splitnote">Your choice. ${back}</p>`;
     else if (rt.pick === 'split') note = `<p class="splitnote">Split: <b>${gainTxt}</b> ${buy ? 'more TAC' : 'more ETH'} than the better pool alone.</p>`;
     else if (rt.split) {
-      const { clearsCost, clearsPreference, hasGasPrice, gainOverSingleBps } = rt.splitCheck;
-      const reasons = [];
-      const percent = (bps) => bps < 1 ? 'under 0.01%' : (bps / 100).toFixed(2) + '%';
-      if (!clearsCost) {
-        const basis = rt.single.venue === rt.split.single.venue
-          ? 'The gain' : `The gain over the best single pool (${percent(rt.split.gainBps)})`;
-        reasons.push(hasGasPrice
-          ? `${basis} must exceed the estimated extra network fee plus a 20% margin.`
-          : `${basis} must be at least 0.3% when the gas price is unavailable.`);
-      }
-      if (!clearsPreference) reasons.push(rt.single.venue === 'precision'
-        ? 'Auto favors Precision for points unless a split pays at least 1% more.'
-        : 'Auto requires at least 1% more to split a buy.');
-      const button = buy && clearsCost && !clearsPreference
-        ? ' <button type="button" class="linkbtn" data-route="split">Split anyway</button>' : '';
-      note = `<p class="splitnote mute">A split pays ${percent(gainOverSingleBps)} more than the ${name}. ${reasons.join(' ')}${button}</p>`;
+      const { hasGasPrice, gainOverSingleBps: bps } = rt.splitCheck;
+      note = `<p class="splitnote mute">Two pools would pay ${bps < 1 ? 'under 0.01%' : `${(bps / 100).toFixed(2)}%`} more, ${hasGasPrice ? 'less than the extra network fee' : 'too little to split without the gas price'}.</p>`;
     }
   }
   outEl.textContent = fmtOut(out, buy); outEl.classList.remove('ph');
@@ -781,12 +797,11 @@ function renderQuote(q) {
   $('#out-usd').textContent = usdOut ? `≈ ${usdOut}` : '';
   const priceTxt = `${D.ethUsd ? `${usd(usdOf(perTac))} · ` : ''}${sig(perTac)} ETH per TAC`;
   const split = via === 'pools' && rt.pick === 'split' ? rt.split : null;
-  const pts = buy && via === 'pools' ? PN.floor(split ? split.legs[0].amountIn : rt.single.venue === 'precision' ? wei : 0n) : '';
   route.innerHTML = (split
     ? html`<div class="kv"><span>Route</span><b>Split across two pools${split.gainBps >= 1 ? ` <i class="gain">+${(split.gainBps / 100).toFixed(split.gainBps < 100 ? 2 : 1)}%</i>` : ''}</b></div>
       <div class="splitbar" role="img" aria-label="${esc(splitWhat(split))}"><span style="flex:${splitShare(split)}" class="pp" title="${esc(legTxt(split.legs[0], buy))}">Precision ${splitShare(split)}%</span><span style="flex:${100 - splitShare(split)}" class="tp" title="${esc(legTxt(split.legs[1], buy))}">Tacit ${100 - splitShare(split)}%</span></div>`
     : html`<div class="kv"><span>Route</span><b>${esc(name)}</b></div>`)
-    + html`<div class="kv"><span>Price</span><b>${esc(priceTxt)}</b></div>` + (pts ? html`<div class="kv"><span>Points</span><b>${pts}</b></div>` : '') + (split && !rt.chosen ? '' : note)
+    + html`<div class="kv"><span>Price</span><b>${esc(priceTxt)}</b></div>` + (split && !rt.chosen ? '' : note)
     + detailsHtml(planOf(q))
     + (q.priv && via === 'pools' ? html`<p class="privnote"><a href="${esc(privLink(q))}">Swap privately through the Tacit pool →</a></p>` : '');
   setHtml($('#ack-slot'), ackHtml(planOf(q)));      // (over the button: a loss this large is accepted before the button can be pressed)
@@ -858,7 +873,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => connect.here();
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=0776cef1').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=cfcab5a1').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1035,8 +1050,8 @@ const ago = (t) => { const d = Math.max(0, now() - t); return d < 90 ? 'just now
 function tradesHtml() {
   if (D.tradesErr && !D.trades) return `<p class="note">Could not read the pool’s recent swaps. Try again in a moment.</p>`;
   if (!D.trades) return `<p class="note">Reading recent trades…</p>`;
-  const rows = [...D.trades.map((x) => ({ ...x, usd: D.ethUsd ? x.eth / x.tac * D.ethUsd : null })),
-    ...tradePrices(D.btc?.trades || []).slice(-40).map((x) => ({ lane: 'btc', t: x.t, side: null, tac: x.vol, sats: x.price, usd: D.btcUsd ? x.price * D.btcUsd / 1e8 : null }))].sort((a, b) => b.t - a.t).slice(0, 40);
+  const rows = [...D.trades.map((x) => ({ ...x, usd: D.ethUsd ? x.eth / x.tac * ethUsdAt(x.t) : null })),
+    ...tradePrices(D.btc?.trades || []).slice(-40).map((x) => ({ lane: 'btc', t: x.t, side: null, tac: x.vol, sats: x.price, usd: D.btcUsd ? x.price * btcUsdAt(x.t) / 1e8 : null }))].sort((a, b) => b.t - a.t).slice(0, 40);
   if (!rows.length) return '<p class="note">No trades yet.</p>';
   const shown = S.tradesAll ? rows : rows.slice(0, TRADES_ROWS);
   const cell = (x) => (x.lane === 'eth' ? `${fmtUnits(BigInt(Math.round(x.eth * 1e6)) * 10n ** 12n, 18, 4)} ETH` : `${satsFmt(x.sats * x.tac)} sats`);
@@ -1321,20 +1336,46 @@ function pinOrder(key) {
   renderBalance(); renderPin(); requote();
   $('.p-ticket').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
+// Four figures on TAC, each read live; one not read yet keeps its place.
+function renderWhy() {
+  const px = usdOf(priceEth()), put = (id, v, s) => { setHtml($(`#w-${id}`), v); setHtml($(`#w-${id}-s`), s); };
+  if (D.starfish > 0n) {
+    const sf = Number(D.starfish) / 1e18, of = D.ethSupply ? sf / (Number(D.ethSupply) / 1e18) : 0;
+    put('sf', grp(sf, 0), `TAC in Starfish${px != null ? `, worth ${compact(sf * px)}` : ''}${of >= 0.01 ? `: ${Math.round(of * 100)}% of all on Ethereum` : ''}.`);
+  }
+  if (D.ethUsd && D.tape.coarse.length && ratesReady('eth')) {
+    const since = now() - 30 * 86400, eth = volumeSince(D.tape, since, now(), fineStart()), sold = tradePrices(D.btc?.trades || []).filter((x) => x.t >= since);
+    const sats = sold.reduce((a, x) => a + (x.vol * x.price * (btcUsdAt(x.t) || 0)) / 1e8, 0);
+    put('vol', compact(eth * volRate(D.tape.coarse.filter((b) => b.t >= since)) + sats), `${grp(eth, 0)} ETH of swaps on Ethereum${sold.length ? ` and ${count(sold.length, 'trade')} on Bitcoin` : ''}.`);
+  }
+  if (D.btc?.holders) put('own', grp(D.btc.holders, 0), 'hold TAC on Bitcoin, where amounts are hidden by default.');
+}
+// The last month as one small line beside the price, on a phone, where the chart is a screen or two down.
+const phone = matchMedia('(max-width: 760px)');
+function renderSpark() {
+  const el = $('#spark'), since = now() - 30 * 86400;
+  if (!el || !phone.matches || !D.ethUsd || !D.perEth || !D.tape.coarse.length || !ratesReady('eth')) return;
+  const pts = lineBars(chartBars(D.tape, TAPE_COARSE).filter((b) => b.t + TAPE_COARSE > since), TAPE_COARSE, since, ethAt(since), D.perEth).map((b) => ethLaneUsd(b, TAPE_COARSE, ethUsdAt, now()).close);
+  if (pts.length < 8) return;
+  const lo = Math.min(...pts), span = Math.max(...pts) - lo || 1, line = pts.map((v, i) => `${i ? 'L' : 'M'}${(i / (pts.length - 1) * 120).toFixed(1)} ${(33 - ((v - lo) / span) * 30).toFixed(1)}`).join('');
+  el.setAttribute('class', `spark ${pts.at(-1) >= pts[0] ? 'up' : 'down'}`);
+  setHtml(el, `<path class="a" d="${line}V36H0Z"/><path class="l" d="${line}"/>`);
+}
+phone.addEventListener('change', renderSpark);
+const copyBtn = (v, what) => ` <button type="button" class="linkbtn" data-copy="${esc(v)}" aria-label="Copy ${what}">Copy</button>`;
 function renderAbout() {
-  setHtml($('#about'), `<p><b>TAC</b> is Tacit’s private money: 21,000,000, issued once on Bitcoin, confidential by default. On Ethereum it is an ERC-20 minted only against TAC that left Bitcoin. <a href="/verify.html">Check the supply →</a></p>`);
+  setHtml($('#about'), '<p><b>TAC</b> is Tacit’s private money. It pays for gas, pays the people whose computers prove the network, and votes on how Tacit is run.</p>');
   const link = (a, t) => `<a href="${SCAN}${a}" target="_blank" rel="noopener noreferrer">${t || addrFlat(a, 6, 8)}</a>`;
   const pool = POOL_ADDR, vol24Usd = D.btc?.vol24 && D.btcUsd ? (D.btc.vol24 * D.btcUsd) / 1e8 : null;
   const main = [
-    ['Ethereum', `ERC-20 ${link(TAC_ERC20)}${D.ethSupply != null ? ` · ${grp(Number(D.ethSupply) / 1e18, 0)} TAC minted there so far` : ''}`, CM_ETH],
-    ['Bitcoin', `Asset <code>${TAC_BTC_ID.slice(0, 8)}…${TAC_BTC_ID.slice(-6)}</code>${D.btc?.holders ? ` · ${grp(D.btc.holders, 0)} holders` : ''}${D.btc?.vol24 ? ` · ${grp(D.btc.vol24, 0)} sats${vol24Usd != null ? ` (${vol24Usd < 10 ? usd(vol24Usd) : `$${grp(vol24Usd, 0)}`})` : ''} traded in 24h` : ''}`, CM_BTC],
-    ['Bridging', `<a href="/#bridge">The bridge</a> takes TAC from Bitcoin to Ethereum, usually within a few hours and sometimes up to a day.`],
+    ['Ethereum', `${link(TAC_ERC20)}${copyBtn(TAC_ERC20, 'TAC’s address on Ethereum')}<br>${D.ethSupply != null ? `${grp(Number(D.ethSupply) / 1e18, 0)} TAC, each` : 'An ERC-20,'} minted only against TAC that left Bitcoin`, CM_ETH],
+    ['Bitcoin', `Asset <code>${TAC_BTC_ID.slice(0, 8)}…${TAC_BTC_ID.slice(-6)}</code>${copyBtn(TAC_BTC_ID, 'TAC’s asset id on Bitcoin')}${D.btc?.vol24 ? `<br>${grp(D.btc.vol24, 0)} sats${vol24Usd != null ? ` (${vol24Usd < 10 ? usd(vol24Usd) : `$${grp(vol24Usd, 0)}`})` : ''} traded in 24h` : ''}`, CM_BTC],
+    ['Between them', `<a href="/#/tac/bridge">The bridge</a> moves TAC either way in a few hours. Out of Bitcoin, the <a href="/fast/">fast bridge</a> takes minutes, for a fee.`],
   ];
   const more = [
     ['Precision pool', `${link(PRECISION_POOL)} · TAC/ETH${D.precision ? ` · holds ${fmtUnits(D.precision.eth, 18, 2)} ETH and ${fmtUnits(D.precision.tac, 18, 0)} TAC` : ''}`],
     ['Tacit pool', `${pool ? link(pool) : ''} · TAC/tETH, 0.30% fee${D.priv ? ` · holds ${fmtUnits(D.priv.rEth, 8, 2)} tETH and ${fmtUnits(D.priv.rTac, 8, 0)} TAC` : ''} · public swaps via ${link(TACIT_AMM)}, private swaps from private balances`],
-    ['Buybacks', `${link('0x6919cbEf0e70AFFA02Ae02c86c532A137154f250', 'TacBuyback')} buys up to 0.25 ETH of TAC every 6 hours`],
-    ['More', `<a href="https://github.com/src-company/tacit/blob/main/docs/TAC.md" target="_blank" rel="noopener noreferrer">About TAC ↗</a> · <a href="/#asset/tac">TAC in the app →</a> · <a href="/stats/">Stats →</a>`],
+    ['More', `<a href="https://github.com/src-company/tacit/blob/main/docs/TAC.md" target="_blank" rel="noopener noreferrer">About TAC ↗</a> · <a href="/stats/">Stats →</a>`],
   ];
   const li = ([k, v, mark = '']) => `<li><b>${mark}${esc(k)}</b><span>${v}</span></li>`;
   setHtml($('#facts'), main.map(li).join(''));
@@ -1619,7 +1660,7 @@ async function landed(rc, { hash, from, buy, P, eth0 }) {
   loadChain().then(paintAll).catch(() => {});
   loadTapes({ coarse: false }).then(paintAll).catch(() => {});
   loadBoards().then(paintAll).catch(() => {});
-  say(`<span class="ok">${buy ? 'Bought' : 'Sold'}.</span> ${got != null ? `${buy ? 'Received' : 'Received about'} ${esc(fmtUnits(got, 18, buy ? 2 : 6))} ${buy ? 'TAC' : 'ETH'} · ` : ''}${txLink(hash)}${buy && !tacAdded() ? ' · <button class="linkbtn" type="button" id="add-tac">Add TAC to your wallet</button>' : ''}${buy && got ? ` · <button class="linkbtn" type="button" id="farm-it" data-tac="${got}">Farm it</button>` : ''}`);
+  say(`<span class="ok">${buy ? 'Bought' : 'Sold'}.</span> ${got != null ? `${buy ? 'Received' : 'Received about'} ${esc(fmtUnits(got, 18, buy ? 2 : 6))} ${buy ? 'TAC' : 'ETH'} · ` : ''}${txLink(hash)}${buy && !tacAdded() ? ' · <button class="linkbtn" type="button" id="add-tac">Add TAC to your wallet</button>' : ''}${buy && got ? ` · <button class="linkbtn" type="button" id="farm-it" data-tac="${got}">Earn with it</button> · <a class="linkbtn" href="/starfish/?asset=tac">Shield it</a>` : ''}`);
 }
 function clearTicket() { S.seq++; S.quote = null; S.qfail = false; S.ack = null; S.amt = ''; S.pin = null; $('#amt').value = ''; fitAmt(); keepInHash(); renderBalance(); renderQuote(null); renderVenues(null); renderPin(); }
 // A trade not seen landing within the wait keeps its hash (S.pending) and what the wait learned of it (its sender and nonce), and a press asks the chain about it
@@ -1718,7 +1759,14 @@ $('#side-seg').addEventListener('click', (e) => {
 document.addEventListener('click', (e) => { const h = $('#hints'); if (h.open && !h.contains(e.target)) h.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#hints').open) { $('#hints').open = false; $('#hints summary').focus(); } });
 $('#depth-note').addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) { S.book = g.dataset.goto; renderBook(); } });
-$('#book-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-book]'); if (b) { S.book = b.dataset.book; keepChart(); renderBook(); if (S.book === 'trades') ensureTrades(); } });
+$('#w-trades').addEventListener('click', () => { $('#book-seg [data-book="trades"]').click(); $('.p-depth').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+$('.p-info').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copy]');
+  if (!b) return;
+  const ok = await navigator.clipboard.writeText(b.dataset.copy).then(() => true, () => false);
+  b.textContent = ok ? 'Copied' : 'Could not copy'; setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+});
+$('#book-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-book]'); if (b) { S.book = b.dataset.book; keepChart(); renderBook(); if (S.book === 'trades') { ensureTrades(); wantRates('btc'); } } });
 $('#ladders').addEventListener('click', (e) => {
   if (e.target.closest('[data-far]')) { S.farAsks = !S.farAsks; renderBook(); return; }
   if (e.target.closest('[data-more]')) { S.bookAll = !S.bookAll; renderBook(); return; }
@@ -1759,15 +1807,14 @@ $('.p-chart').addEventListener('click', (e) => {
   if (b.dataset.kind) S.kind = b.dataset.kind; else if (b.dataset.unit) S.unit = b.dataset.unit; else if (b.dataset.tf) S.tf[S.lane] = Number(b.dataset.tf); else if (b.dataset.range != null) S.range = Number(b.dataset.range); else if (b.dataset.log) S.log = !S.log;
   keepChart(); renderChart();
 });
-function paintAll() { renderHead(); renderLanes(); renderChart(); renderBook(); renderPin(); renderAbout(); farm.paint(); renderBtcAlt(); renderBtcTicket(); if (S.quote) renderVenues(S.quote); }
+function paintAll() { renderHead(); renderSpark(); renderLanes(); renderChart(); renderWhy(); renderBook(); renderPin(); renderAbout(); farm.paint(); renderBtcAlt(); renderBtcTicket(); if (S.quote) renderVenues(S.quote); }
 let paintFrame = 0;
 function paintSoon() { if (!paintFrame) paintFrame = requestAnimationFrame(() => { paintFrame = 0; paintAll(); }); }
 metric('trade_view', { once: true });
-if (FROM_LINK.src) metric(`trade_via_${FROM_LINK.src}`, { once: true });
 if (FROM_LINK.lane === 'btc') metric('lane_btc_link', { once: true });
 renderQuote(null); renderVenues(null); renderControls(); renderAbout(); renderLanes();
 const loads = [loadChain().then(paintSoon), loadTapes().then(paintSoon), loadBitcoin().then(paintSoon), loadBoards().then(paintSoon)];
-loads[0].then(() => loadRange().then(renderBook, renderBook), () => { D.rangeDone = true; });
+loads[0].then(() => loadRange().catch(() => {}).then(() => { renderBook(); renderWhy(); }), () => { D.rangeDone = true; });
 Promise.allSettled(loads).then((rs) => {
   D.readAt = now();
   if (rs.every((r) => r.status === 'rejected')) $('#chart').innerHTML = '<p class="chart-empty">Could not read the pools. Try again in a moment.</p>';

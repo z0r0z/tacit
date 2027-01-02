@@ -1,0 +1,92 @@
+// What one ETH (or one BTC) was worth in dollars at a past moment, from Chainlink's own rounds on chain. A past price of TAC in dollars is the market's price then at the rate
+// then, not at today's. A round never changes once it is written, so the ones read are kept in this browser and a later visit asks only for the new ones.
+const ROUND = '0x9a6fc8f5';                              // getRoundData(uint80)
+const LOW = (1n << 64n) - 1n, NEAR = 18, STEP = 20, MAX_KEPT = 1200;
+const hex64 = (v) => BigInt(v).toString(16).padStart(64, '0');
+
+// An answer of latestRoundData or getRoundData as { phase, pt: [round, time, price] }, or null when it is not a round with a price.
+export function roundOf(hex) {
+  const h = String(hex || '').replace(/^0x/, '');
+  if (!/^[0-9a-f]{320,}$/i.test(h)) return null;
+  const w = (i) => BigInt(`0x${h.slice(i * 64, (i + 1) * 64)}`), px = w(1), t = w(3);
+  if (px <= 0n || px >> 100n || t <= 0n || t >> 40n) return null;
+  return { phase: String(w(0) >> 64n), pt: [Number(w(0) & LOW), Number(t), Number(px) / 1e8] };
+}
+
+// How far apart the rounds asked for are, `i` rounds back from the newest: every one of the last hours, then further and further apart, up to `step`.
+const gapAt = (i, step) => Math.min(step, Math.max(1, Math.round(i / NEAR)));
+const nearest = (rounds, id) => { let lo = 0, hi = rounds.length; while (lo < hi) { const m = (lo + hi) >> 1; if (rounds[m] < id) lo = m + 1; else hi = m; } return Math.min(Math.abs((rounds[lo] ?? Infinity) - id), Math.abs((rounds[lo - 1] ?? -Infinity) - id)); };
+// The rounds to ask for, as far back as `back`, leaving out the ones with a kept round beside them.
+export function roundsToAsk(newest, back, pts = [], step = Math.max(STEP, Math.ceil(back / 180))) {
+  const have = pts.map((p) => p[0]).filter((r) => r > 0).sort((a, b) => a - b), out = [];
+  for (let i = 0; i <= back && newest - i >= 1;) { const g = gapAt(i, step); if (nearest(have, newest - i) > (g > 1 ? g * 0.75 : 0)) out.push(newest - i); i += g; }
+  return out;
+}
+// How many rounds back `since` is: as the kept ones say, else at `perHour`.
+export function backTo(pts, since, perHour = 2.6) {
+  const end = pts[pts.length - 1], reach = pts.filter((p) => p[0] > 0);
+  const at = [...reach].reverse().find((p) => p[1] <= since);
+  if (at) return end[0] - at[0];
+  const old = reach[0], span = end[1] - old[1], rate = span > 86400 ? ((end[0] - old[0]) / span) * 3600 * 1.1 : perHour;
+  return Math.ceil(Math.max(0, (end[1] - since) / 3600) * rate);
+}
+// What is kept: about as many as would be asked for again, so a browser that has visited all year keeps a few hundred.
+export function thin(pts) {
+  const out = [], end = pts[pts.length - 1];
+  let last = null;
+  for (let k = pts.length - 1; k >= 0; k--) { const p = pts[k]; if (!last || p[0] <= 0 || last[0] - p[0] >= gapAt(end[0] - p[0], STEP) / 2) { out.push(p); last = p[0] > 0 ? p : last; } }
+  return out.slice(0, MAX_KEPT).reverse();
+}
+// The rate at `t`: on the line between the rounds on either side of it; before the first, the first; after the last, or with no time given, the last.
+export function rateAt(pts, t) {
+  if (!pts?.length) return null;
+  const end = pts[pts.length - 1];
+  if (t <= pts[0][1]) return pts[0][2];
+  if (!(t < end[1])) return end[2];
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][1] <= t) lo = m; else hi = m; }
+  const [, a, p] = pts[lo], [, b, q] = pts[hi];
+  return b > a ? p + ((q - p) * (t - a)) / (b - a) : q;
+}
+
+// One feed's history. `add(hex)` takes each latestRoundData the page reads anyway; `load(since)` fills in the rounds behind it, in one read of the chain (two or three the first
+// time, when the feed wrote more often than reckoned); `at(t)` is the rate then; `reaches(since)` says the history goes back that far without a hole of more than two days at its end.
+export function makeRates({ feed, key, batch, store = null, perHour = 2.6 }) {
+  let phase = null, pts = [], loading = null;
+  try {
+    const v = JSON.parse(store?.getItem(key) || 'null');
+    if (v?.v === 1 && v.feed === feed && Array.isArray(v.pts)) { phase = String(v.phase); pts = v.pts.filter((p) => Array.isArray(p) && p.length === 3 && p.every((x) => Number.isFinite(x)) && p[1] > 0 && p[2] > 0).sort((a, b) => a[1] - b[1]); }
+  } catch { }
+  const merge = (more) => { const by = new Map(pts.map((p) => [p[1], p])); for (const p of more) by.set(p[1], p); pts = [...by.values()].sort((a, b) => a[1] - b[1]); };
+  const keep = () => { try { store?.setItem(key, JSON.stringify({ v: 1, feed, phase, pts: thin(pts) })); } catch { } };
+  let hole = Infinity;
+  return {
+    add(hex) {
+      const r = roundOf(hex);
+      if (!r) return false;
+      // (a feed that moved to a new aggregator counts its rounds from one again: the old ones keep their times and prices and lose their numbers)
+      if (phase !== r.phase) { pts = pts.map((p) => [0, p[1], p[2]]); phase = r.phase; }
+      const last = pts[pts.length - 1];
+      if (last && r.pt[1] < last[1]) return true;
+      if (last && hole === Infinity) hole = r.pt[1] - last[1];
+      merge([r.pt]);
+      return true;
+    },
+    at: (t) => rateAt(pts, t),
+    reaches: (since) => pts.length > 1 && pts[0][1] <= since + 43200 && hole < 2 * 86400,
+    size: () => pts.length,
+    load(since) {
+      return (loading ||= (async () => {
+        for (let pass = 0; pass < 3 && phase != null && pts.length; pass++) {
+          const end = pts[pts.length - 1], ask = roundsToAsk(end[0], backTo(pts, since, perHour), pts);
+          if (!ask.length) break;
+          const got = (await batch(ask.map((id) => ({ to: feed, data: ROUND + hex64((BigInt(phase) << 64n) | BigInt(id)) })))).map((x, i) => { const r = roundOf(x); return r && r.phase === phase && r.pt[0] === ask[i] && r.pt[1] <= end[1] ? r.pt : null; }).filter(Boolean);
+          if (!got.length) break;
+          merge(got); hole = 0;
+          if (pts[0][1] <= since || ask[ask.length - 1] <= 1) break;
+        }
+        if (pts.length > 1) keep();
+      })().finally(() => { loading = null; }));
+    },
+  };
+}

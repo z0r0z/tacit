@@ -256,7 +256,7 @@ const reset = () => { ctl.emptySnap = false; ctl.worth = String(130n * TAC); ctl
   ok(ctl.loads >= 1 && ctl.opened.length === 1, 'the chain code loads once the Tacit wallet is open on a proposal that takes chain votes');
   ok(ctl.opened[0].priv === tacitPriv, 'and is handed this tab\'s Tacit key, which stays on the page');
   const row = await text(page, '#src-chain');
-  ok(/Tacit chain/.test(row) && /New/.test(row) && /Your Tacit chain TAC/.test(row), 'the row is named, and marked New');
+  ok(/Tacit chain/.test(row) && /Your Tacit chain TAC/.test(row), 'the row is named');
   ok(/Counts as at least 110 TAC from 3 notes held at block 1193034\./.test(row), 'it says what it counts: at least 110 TAC from 3 notes, at the snapshot block');
   ok(/Nothing is spent or moved\./.test(row) && /2 proofs, up to a minute each on this page\./.test(row), 'that nothing is spent or moved, and how many proofs it takes and how long each may');
   ok(/The amount stays private\. Your choice, the tier and a code for each note used \(its nullifier\) are public\./.test(row), 'and what the vote shows and what it does not');
@@ -267,7 +267,7 @@ const reset = () => { ctl.emptySnap = false; ctl.worth = String(130n * TAC); ctl
   ok(await text(page, '#vote') === 'Vote from the Tacit chain' && !(await page.isDisabled('#vote')), 'the button names the source and is ready');
   const side = await text(page, '#side');
   ok((await page.$$('#side .acct')).length === 3 && /Tacit chain ?130 TAC/.test(side), 'the side card shows the 130 TAC the wallet holds on the chain, as a third account');
-  ok(await page.$eval('#lane-c', (e) => /Tacit chain 0 TAC · 0/.test(e.textContent)) && await page.$('.track i.c') !== null, 'the results carry a third lane');
+  ok(await page.$('#lane-c') === null && await page.$('.track i.c') !== null, 'the results carry a third lane, named once it has a vote');
   await shot(page, 'gov-chain-row');
   await page.uncheck('#src-chain input');
   ok(await text(page, '#vote') === 'Nothing to vote with' && await page.isDisabled('#vote'), 'unchecked, there is nothing to vote with');

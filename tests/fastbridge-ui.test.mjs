@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { mountFast, fmtTac, parseTac } from '../dapp/fast/ui.js';
 import { termsOf } from '../dapp/fastbridge-client.js';
 import { pairId } from '../dapp/fast/fmt.js';
+import { cardHtml } from '../dapp/fast/parts.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -18,7 +19,7 @@ const TERMS = { claimPub: '02' + 'ab'.repeat(32), minAmount: String(10n * TAC), 
 const provider = (name, over = {}) => ({ id: name, name, ref: { kind: 'http', base: `https://${name}.example`, claimPub: name }, terms: termsOf({ ...TERMS, ...over }) });
 
 function page() {
-  const dom = new JSDOM('<!doctype html><body><section id="gate"></section><section id="fx-tiles" hidden></section></body>');
+  const dom = new JSDOM('<!doctype html><body><section id="gate"></section><section id="fx-costs" hidden></section><section id="fx-tiles" hidden></section></body>');
   return { dom, doc: dom.window.document, root: dom.window.document.getElementById('gate') };
 }
 function keyStub() {
@@ -62,6 +63,7 @@ const rec = (o) => ({ phase: 'broadcast', title: 'Waiting for Bitcoin', detail: 
 
 function mount(over = {}) {
   const p = page(), key = over.key || keyStub(), st = over.session || sessionStub();
+  if (over.before) over.before(p);
   const state = { signIns: 0, opens: 0, says: [], discovers: 0 };
   const ui = mountFast({
     root: p.root, keyS: key, sellEstimate: over.sellEstimate, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
@@ -117,7 +119,7 @@ test('waiting for a provider: an amount nobody takes is waited for, kept for the
   const m = mount({ wants, notify: (t) => told.push(t), refreshMs: 20, discover: async () => online });
   await until(() => /No provider is online/.test(text(m.$('fx-lp'))), 'the offline line');
   await signIn(m);
-  assert.match(text(m.$('fx-lp')), /Enter an amount to wait for one, or provide below/);
+  assert.match(text(m.$('fx-lp')), /Enter an amount to wait for one\./);
   typeIn(m, '1000');
   await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
   assert.equal(m.$('fx-go').disabled, false);
@@ -271,7 +273,7 @@ test('before a key: the amount can be typed, the cheapest provider with room is 
   m.$('fx-pre-amt').value = '100'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input'));
   await until(() => !m.$('fx-pre-out').hidden, 'the estimate');
   assert.equal(m.$('fx-pre-big').textContent, '96.5', '100 less 1.5 and 2 TAC');
-  assert.match(text(m.$('fx-pre-recv')), /Fee 3\.5 TAC/); assert.match(text(m.$('fx-pre-recv')), /Mid/); assert.doesNotMatch(text(m.$('fx-pre-recv')), /Full/);
+  assert.match(text(m.$('fx-pre-recv')), /Fee 3\.5 TAC 3\.50% of it Time 15 to 35 minutes 1 to 3 Bitcoin confirmations/); assert.match(text(m.$('fx-pre-recv')), /Mid/); assert.doesNotMatch(text(m.$('fx-pre-recv')), /Full/);
   assert.equal(m.$('fx-go').textContent, 'Sign in to bridge');
   assert.deepEqual(m.st.calls.asked, [], 'nothing is asked of a provider before a key');
   m.$('fx-pre-amt').value = '5'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input')); await tick(2);
@@ -298,8 +300,8 @@ test('the amount: checked against the providers\' limits and the balance, quoted
   assert.deepEqual(m.st.calls.asked, [], 'nothing was asked of a provider for these');
   typeIn(m, '100'); await until(() => !m.$('fx-recv').hidden, 'the quote');
   assert.deepEqual(m.st.calls.asked, [{ names: ['Tacit'], units: 100n * TAC }]);
-  assert.equal(m.$('fx-out').hidden, false); assert.equal(m.$('fx-big').textContent, '98.7'); assert.match(text(m.$('fx-out')), /You receive, private/); assert.match(text(m.$('fx-recv')), /Fee 1\.3 TAC 1\.30%/);
-  assert.match(text(m.$('fx-recv')), /Time about 15 minutes 1 Bitcoin confirmation, then a pool settle/);
+  assert.equal(m.$('fx-out').hidden, false); assert.equal(m.$('fx-big').textContent, '98.7'); assert.match(text(m.$('fx-out')), /Private TAC on Ethereum, in your Tacit wallet/); assert.match(text(m.$('fx-recv')), /Fee 1\.3 TAC 1\.30%/);
+  assert.match(text(m.$('fx-recv')), /Time about 15 minutes 1 Bitcoin confirmation, then the pool/);
   assert.doesNotMatch(text(m.$('fx-recv')), /Provider/, 'with one provider the receipt does not name it');
   assert.equal(m.$('fx-go').disabled, false); assert.equal(m.$('fx-st').textContent, '');
   typeIn(m, '101'); assert.equal(m.$('fx-recv').hidden, true, 'a changed amount drops the old quote'); assert.equal(m.$('fx-out').hidden, true); assert.equal(m.$('fx-go').disabled, true);
@@ -530,7 +532,7 @@ test('a provider with nothing to take is full, not a range that ends at nothing;
   assert.equal(m.$('fx-tiles').hidden, true, 'a lone provider is the summary line, not a tile as well');
   const n = mount({ providers: [] });
   await until(() => /No provider is online/.test(text(n.$('fx-lp'))), 'the offline line');
-  assert.equal(n.$('fx-alt').querySelector('a').getAttribute('href'), '/#card=bridge', 'the regular bridge is one click away');
+  assert.equal(n.$('fx-alt').querySelector('a').getAttribute('href'), '/#/tac/bridge', 'the regular bridge is one click away');
   assert.match(text(n.$('fx-alt')), /regular bridge/);
 });
 
@@ -1086,113 +1088,120 @@ test('a priced want is told of the providers that keep no more than its price, a
   n.ui.destroy();
 });
 
-// ── the depth ladder: what each size costs, and who is waiting ──
+// ── the two sides of the card: what goes in, what arrives, the sizes worth a press ──
 
-const openDepth = (m) => { m.$('fx-depth').open = true; m.$('fx-depth').dispatchEvent(new m.dom.window.Event('toggle')); };
-const closeDepth = (m) => { m.$('fx-depth').open = false; m.$('fx-depth').dispatchEvent(new m.dom.window.Event('toggle')); };
-
-test('the depth ladder: there when providers are, with no key, closed until it is opened; drawn then with what each size costs and the most that can be had', async () => {
+test('the card before an amount: what arrives is a dash, not a zero; an amount that is typed, pressed or pasted is the same amount', async () => {
   const m = mount({ providers: [provider('Tacit')] });
-  assert.equal(m.$('fx-depth').hidden, true, 'not before the providers are read');
-  await until(() => !m.$('fx-depth').hidden, 'the ladder');
-  assert.equal(m.key.unlocked, false, 'no key was needed');
-  assert.equal(m.$('fx-depth').open, false);
-  assert.equal(m.$('fx-depth-in').innerHTML, '', 'nothing is drawn while it is closed');
-  assert.match(text(m.$('fx-depth')), /Cost by size, and who is waiting/);
-  openDepth(m);
-  const t = text(m.$('fx-depth-in'));
-  assert.match(t, /What it costs, by size/);
-  assert.match(t, /Each is the way it would be bridged now\./);
-  // 0.30% and 1 TAC: 1.03 of 10, 1.3 of 100, 4 of 1,000; one provider, so nothing is split
-  assert.match(t, /10 TAC 1\.03 TAC 10\.30% · Tacit/);
-  assert.match(t, /100 TAC 1\.3 TAC 1\.30% · Tacit/);
-  assert.match(t, /1,000 TAC 4 TAC 0\.40% · Tacit/);
-  assert.match(t, /The most that can be bridged now is 1,000 TAC\./);
-  assert.doesNotMatch(t, /split/);
-  assert.doesNotMatch(t, /Waiting for a provider/, 'a page with no way to read the wants says nothing of them');
+  await until(() => m.$('fx-pre-quick').children.length > 0, 'the sizes under the field');
+  assert.equal(m.$('fx-pre-big').textContent, '—'); assert.ok(m.$('fx-pre-big').classList.contains('ph'));
+  // 0.30% and 1 TAC: the round sizes it takes at a fair fee
+  const sizes = [...m.$('fx-pre-quick').children];
+  assert.deepEqual(sizes.map((b) => b.textContent), ['100', '500', '1,000']);
+  sizes[1].click();
+  assert.equal(m.$('fx-pre-amt').value, '500'); assert.equal(m.$('fx-pre-big').textContent, '497.5');
+  assert.deepEqual([...m.$('fx-pre-quick').children].map((b) => b.getAttribute('aria-pressed')), ['false', 'true', 'false'], 'the size in the field is the one marked');
+  m.$('fx-pre-amt').value = 'x'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input'));
+  assert.equal(m.$('fx-pre-big').textContent, '—', 'nothing arrives of what is not an amount');
   m.ui.destroy();
 });
 
-test('a size no one provider takes is shown split, across whom; providers that are full leave a line saying so; none listed, no ladder', async () => {
+test('the page ships the card already drawn: the script takes it as it is, and what was typed before it ran stays and is estimated', async () => {
+  let field;
+  const m = mount({ before: (p) => { p.root.innerHTML = cardHtml(); field = p.doc.getElementById('fx-pre-amt'); field.value = '100'; } });
+  assert.equal(m.$('fx-pre-amt'), field, 'the same field, not a new one: a press or a caret in it is not lost');
+  await until(() => !m.$('fx-pre-out').hidden, 'the estimate');
+  assert.equal(m.$('fx-pre-amt').value, '100'); assert.equal(m.$('fx-pre-big').textContent, '98.7');
+  // and the card it ships is the card it would have drawn
+  const n = mount(), fresh = mount({ before: (p) => { p.root.innerHTML = cardHtml(); } });
+  assert.equal(n.root.innerHTML.trim(), fresh.root.innerHTML.trim());
+  for (const x of [m, n, fresh]) x.ui.destroy();
+});
+
+test('the sizes with a key open stop at what the key holds, and a press on one asks for its quote', async () => {
+  const m = mount({ session: sessionStub({ balance: 600n * TAC }) });
+  await signIn(m);
+  await until(() => m.$('fx-quick').children.length > 0, 'the sizes');
+  assert.deepEqual([...m.$('fx-quick').children].map((b) => b.textContent), ['100', '500'], '1,000 is more than it holds');
+  m.$('fx-quick').children[0].click();
+  await until(() => !m.$('fx-recv').hidden, 'the quote');
+  assert.equal(m.$('fx-amt').value, '100'); assert.equal(m.$('fx-big').textContent, '98.7');
+  m.ui.destroy();
+});
+
+// ── what each size costs, and who is waiting ──
+
+test('what it costs: there when the providers are, with no key; what goes in, what arrives and the fee at each size, and the most that can go', async () => {
+  const m = mount({ providers: [provider('Tacit')] });
+  assert.equal(m.$('fx-costs').hidden, false, 'its place is held while the providers are read');
+  assert.equal(m.$('fx-costs').querySelectorAll('tbody tr[aria-hidden="true"]').length, 6); assert.equal(text(m.$('fx-costs').querySelector('tbody')).trim(), '');
+  await until(() => m.$('fx-costs').querySelector('tr[data-size]'), 'the table');
+  assert.equal(m.key.unlocked, false, 'no key was needed');
+  // 0.30% and 1 TAC: 1.3 of 100, 4 of 1,000. Ten, the least it takes, would cost over a tenth of itself: it is not put forward
+  const rows = () => [...m.$('fx-costs').querySelectorAll('tbody tr')].map((r) => text(r));
+  assert.deepEqual(rows(), ['30 28.91 3.63%', '100 98.70 1.30%', '300 298.10 0.63%', '1,000 the most now 996.00 0.40%']);
+  assert.match(text(m.$('fx-costs')), /0\.40% Part of the fee is flat, so more at once costs less\.$/);
+  assert.doesNotMatch(text(m.$('fx-costs')), /parts|Waiting for a provider/, 'one provider, so nothing is split; no one waiting, so nothing is said of it');
+  // a size is a press: it goes into the field, before a key and after
+  m.$('fx-costs').querySelectorAll('tbody tr')[2].click();
+  assert.equal(m.$('fx-pre-amt').value, '300'); assert.equal(m.$('fx-pre-big').textContent, '298.1');
+  await signIn(m);
+  m.$('fx-costs').querySelector('tbody button').click();
+  assert.equal(m.$('fx-amt').value, '30');
+  m.ui.destroy();
+  // a provider whose fee is a rate alone: a larger bridge costs no less in proportion, and nothing says it does
+  const flat = mount({ providers: [provider('Rate', { flatFee: '0' })] });
+  await until(() => flat.$('fx-costs').querySelector('tr[data-size]'), 'the table');
+  assert.doesNotMatch(text(flat.$('fx-costs')), /flat/);
+  flat.ui.destroy();
+});
+
+test('a size no one provider takes is shown in parts; providers that are full leave a line saying so; none listed, nothing', async () => {
   const split = [provider('A', { available: String(500n * TAC), anyTac: true }), provider('B', { available: String(400n * TAC), anyTac: true })];
   const m = mount({ providers: split });
-  await until(() => !m.$('fx-depth').hidden, 'the ladder');
-  openDepth(m);
-  const t = text(m.$('fx-depth-in'));
-  assert.match(t, /900 TAC .* split in 2: A 500, B 400/);
-  assert.match(t, /The most that can be bridged now is 900 TAC\. A size no one provider takes is split across several, each part a bridge of its own\./);
+  await until(() => m.$('fx-costs').querySelector('tr[data-size]'), 'the table');
+  const t = text(m.$('fx-costs'));
+  assert.match(t, /900 the most now 895\.30 0\.52% in 2 parts/, 'A 500 and B 400, each with its own 0.30% and 1 TAC');
+  assert.match(t, /What no one provider takes whole is split across several\./);
   m.ui.destroy();
   const f = mount({ providers: [provider('Tacit', { available: '0' })] });
-  await until(() => !f.$('fx-depth').hidden, 'the ladder, with the providers full');
-  openDepth(f);
-  assert.match(text(f.$('fx-depth-in')), /Every provider is full right now\./);
+  await until(() => /Every provider is full right now\./.test(text(f.$('fx-costs'))), 'the line, with the providers full');
+  assert.equal(f.$('fx-pre-quick').children.length, 0, 'and no size is offered');
   f.ui.destroy();
   const none = mount({ providers: [] });
   await until(() => /No provider is online/.test(text(none.$('fx-lp'))), 'the offline line');
-  assert.equal(none.$('fx-depth').hidden, true, 'no ladder with no providers');
+  assert.equal(none.$('fx-costs').hidden, true, 'no table with no providers');
   none.ui.destroy();
 });
 
-test('the ladder lists who is waiting by the price they will pay, reads the wants when it opens and each minute while it stays open, and stops when it closes or the page ends', async () => {
+test('who is waiting, once it is told: under the sizes, by the price they will pay; no one waiting is not a line', async () => {
   const item = (tac, maxFeeBps) => ({ pub: 'p' + tac, amount: BigInt(tac) * TAC, maxFeeBps });
-  let waits = { count: 3, total: 0n, items: [item(7999, null), item(3873, 150), item(100, 150)] };
-  let reads = 0;
-  const wants = { ask: async () => {}, kept: () => null, start: async () => null, stop: async () => {}, waiting: async () => { reads++; return waits; } };
-  const sets = [], clears = [], realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
-  globalThis.setInterval = (fn, ms, ...a) => { const id = realSet(fn, ms, ...a); if (ms === 60000) sets.push({ id, fn }); return id; };
-  globalThis.clearInterval = (id) => { clears.push(id); return realClear(id); };
-  try {
-    const m = mount({ providers: [provider('Tacit')], wants });
-    await until(() => !m.$('fx-depth').hidden, 'the ladder');
-    assert.equal(reads, 0, 'nothing is read while it is closed');
-    openDepth(m);
-    await until(() => /Waiting for a provider/.test(text(m.$('fx-depth-in'))), 'the waiting bridges');
-    assert.equal(reads, 1);
-    const t = text(m.$('fx-depth-in'));
-    assert.match(t, /Waiting for a provider 3/);
-    assert.match(t, /any fee 1 bridge 7,999 TAC/);
-    assert.match(t, /up to 1\.50% 2 bridges 3,973 TAC/);
-    assert.ok(t.indexOf('any fee') < t.indexOf('up to 1.50%'), 'the ones that name no price first');
-    assert.equal(sets.length, 1, 'read again each minute while it is open');
-    waits = { count: 0, total: 0n, items: [] };
-    await sets[0].fn();
-    assert.equal(reads, 2);
-    assert.match(text(m.$('fx-depth-in')), /No one is waiting\./);
-    closeDepth(m);
-    assert.ok(clears.includes(sets[0].id), 'closing it stops the reads');
-    m.ui.destroy();
-    // a board that does not answer leaves the ladder as it was, with no waiting section
-    const down = mount({ providers: [provider('Tacit')], wants: { ...wants, waiting: async () => { throw new Error('down'); } } });
-    await until(() => !down.$('fx-depth').hidden, 'the ladder');
-    openDepth(down);
-    await tick(30);
-    assert.match(text(down.$('fx-depth-in')), /What it costs, by size/);
-    assert.doesNotMatch(text(down.$('fx-depth-in')), /Waiting for a provider/);
-    down.ui.destroy();
-    // the page ending while it is open stops the reads too
-    const last = mount({ providers: [provider('Tacit')], wants });
-    await until(() => !last.$('fx-depth').hidden, 'the ladder');
-    openDepth(last);
-    const id = sets.at(-1).id;
-    last.ui.destroy();
-    assert.ok(clears.includes(id), 'destroy stops the reads');
-  } finally { globalThis.setInterval = realSet; globalThis.clearInterval = realClear; }
+  const m = mount({ providers: [provider('Tacit')] });
+  await until(() => m.$('fx-costs').querySelector('tr[data-size]'), 'the table');
+  assert.doesNotMatch(text(m.$('fx-costs')), /Waiting/);
+  m.ui.waits({ count: 3, total: 0n, items: [item(7999, null), item(3873, 150), item(100, 150)] });
+  const t = text(m.$('fx-costs'));
+  assert.match(t, /Waiting for a provider 3/);
+  assert.match(t, /any fee 1 bridge 7,999 TAC/);
+  assert.match(t, /up to 1\.50% 2 bridges 3,973 TAC/);
+  assert.ok(t.indexOf('any fee') < t.indexOf('up to 1.50%'), 'the ones that name no price first');
+  m.ui.waits({ count: 0, total: 0n, items: [] });
+  assert.doesNotMatch(text(m.$('fx-costs')), /Waiting/);
+  m.ui.destroy();
 });
 
-test('the ladder follows the providers: a refresh redraws it while it is open, with the new cost and the new most', async () => {
+test('the table follows the providers: a refresh draws it again with the new cost and the new most, and leaves it alone when nothing changed', async () => {
   let online = [provider('Tacit')];
   const m = mount({ refreshMs: 20, discover: async () => online });
-  await until(() => !m.$('fx-depth').hidden, 'the ladder');
-  openDepth(m);
-  assert.match(text(m.$('fx-depth-in')), /The most that can be bridged now is 1,000 TAC\./);
+  await until(() => /1,000 the most now/.test(text(m.$('fx-costs'))), 'the table');
+  const before = m.$('fx-costs').querySelector('table');
+  await tick(40);
+  m.$('fx-amt').dispatchEvent(new m.dom.window.Event('input')); await tick(10);
+  assert.equal(m.$('fx-costs').querySelector('table'), before, 'the same terms are the same table: a press on it is not lost to a redraw');
   online = [provider('Tacit', { feeBps: 10, flatFee: '0', available: String(200n * TAC) }), provider('Other', { available: String(300n * TAC) })];
   await tick(40);                                  // past the page's refresh interval, so the next look reads the providers again
   m.$('fx-amt').dispatchEvent(new m.dom.window.Event('input'));
-  await until(() => /The most that can be bridged now is 300 TAC\./.test(text(m.$('fx-depth-in'))), 'the new most');
-  assert.match(text(m.$('fx-depth-in')), /100 TAC 0\.1 TAC 0\.10% · Tacit/, 'the cheaper provider is the one for 100');
-  // (that a toggle which changes nothing reads the boards and starts a timer only once is held by the reads and timers counted in the test above:
-  // JSDOM sends a toggle of its own as well as the one sent here)
-  assert.equal(m.$('fx-depth').open, true, 'it stayed open through the refreshes');
+  await until(() => /300 the most now/.test(text(m.$('fx-costs'))), 'the new most');
+  assert.match(text(m.$('fx-costs')), /100 99\.90 0\.10%/, 'the cheaper provider is the one for 100');
   m.ui.destroy();
 });
 

@@ -90,7 +90,7 @@ export function mountFarm(host, ctx) {
     if (!x) { if (F.err) el.innerHTML = '<p class="note">Could not read the pool. Try again in a moment.</p>'; return; }      // not read yet: the figures' places stand empty
     const lp = F.lp, unread = !lp && !F.lpDone, on = lp?.enabled && now() < (Number(lp.endSec) || Infinity), daily = on && lp.terms?.dailyWei ? Number(lp.terms.dailyWei) / 1e18 : null;
     const html = cellHtml('APR now', unread ? null : aprTxt(aprNow()), 'paid in TAC points, swap fees on top')
-      + cellHtml('Points a day', unread ? null : daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', daily != null && tacUsd(wad(daily)) ? `≈ ${tacUsd(wad(daily))} for all providers` : '')
+      + cellHtml('Points a day', unread ? null : daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', daily != null && tacUsd(wad(daily)) ? `≈ ${tacUsd(wad(daily)).replace(/^(\$[\d,]{3,})\.\d+$/, '$1')} for all providers` : '')
       + cellHtml('Pool size', poolUsd(x) ? usd(poolUsd(x)) : `${(x.value / 1e18).toFixed(2)} ETH`, `${amt(x.r0, 2)} ETH + ${group(Math.round(Number(x.r1) / 1e18))} TAC`)
       + cellHtml('Program ends', unread ? null : lp?.endSec ? day(Number(lp.endSec)) : '—', on ? stepTxt(lp) : '');
     if (html !== statsHtml) { statsHtml = html; el.innerHTML = html; }

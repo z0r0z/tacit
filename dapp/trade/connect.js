@@ -1,6 +1,6 @@
 // The wallet chip in a page's header: connects an Ethereum account, and shows the one that is connected. A page drives it through what makeConnect returns.
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
-import { makeWallet, UserStopped } from '/trade/wallet.js?cb=c80eef57';
+import { makeWallet, UserStopped } from '/trade/wallet.js?cb=de572451';
 import { overlay, esc } from '/trade/sheet.js?cb=222af970';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 

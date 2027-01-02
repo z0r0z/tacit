@@ -393,14 +393,14 @@ try {
 
   // A link opens the page on the Bitcoin order book (?lane=btc), whatever this browser chose last; the chart's headline then leads with what the book asks now, with the TAC behind it,
   // and the last trade (days old in these fixtures) is small and dated; the ticket's venue switch says Bitcoin and the book below is Bitcoin's.
-  r = await openPage({ width: 1280, height: 900 }, { query: '?lane=btc&src=chip', hash: '', stored: { lane: 'eth', book: 'eth' }, live: true });
+  r = await openPage({ width: 1280, height: 900 }, { query: '?lane=btc', hash: '', stored: { lane: 'eth', book: 'eth' }, live: true });
   p = r.page;
   await until(p, () => /Cheapest ask/.test(document.querySelector('#btc-ticket')?.textContent || '') && document.querySelector('#ch-read')?.textContent, null, 120000);
   const dl = await p.evaluate(() => ({ lane: document.querySelector('#lane-seg [aria-pressed="true"]')?.dataset.lane, on: document.querySelector('.p-ticket').classList.contains('on-btc'), venue: [...document.querySelectorAll('#tk-venue button')].map((b) => `${b.dataset.venue}:${b.getAttribute('aria-pressed')}`).join(), book: document.querySelector('#book-seg [aria-pressed="true"]')?.dataset.book, read: document.querySelector('#ch-read').innerText.replace(/\s+/g, ' ') }));
   ok(dl.lane === 'btc' && dl.on && dl.venue === 'eth:false,btc:true' && dl.book === 'btc', `?lane=btc opens the chart, the ticket and the book on Bitcoin though the browser last chose Ethereum (${JSON.stringify({ ...dl, read: '' })})`);
   ok(/^\$?[\d.,]+ (sats )?cheapest ask now · [\d.,]+ TAC for sale/.test(dl.read) && /best bid .*TAC/.test(dl.read) && /last trade .*(day|week|month)s? ago/.test(dl.read) && !/%/.test(dl.read), `the chart's headline is the cheapest ask now with its TAC, the best bid, and the old last trade dated, with no change chip (${dl.read.slice(0, 200)})`);
   await p.waitForTimeout(400);
-  ok(r.beacons.includes('trade_view') && r.beacons.includes('trade_via_chip') && r.beacons.includes('lane_btc_link'), `the visit is counted as a view, from the chip, onto the Bitcoin lane (${r.beacons.join(',')})`);
+  ok(r.beacons.includes('trade_view') && r.beacons.includes('lane_btc_link'), `the visit is counted as a view, onto the Bitcoin lane (${r.beacons.join(',')})`);
   ok(r.beacons.every((b) => /^[a-z_]{1,32}$/.test(b)), 'and what is sent is a name and nothing else');
   await p.click('#tk-venue [data-venue="eth"]');
   const back2 = await p.evaluate(() => ({ lane: document.querySelector('#lane-seg [aria-pressed="true"]')?.dataset.lane, title: document.querySelector('#tk-title').textContent, venue: document.querySelector('#tk-venue [aria-pressed="true"]')?.dataset.venue, eth: getComputedStyle(document.querySelector('#side-seg')).display }));
@@ -444,22 +444,18 @@ try {
     }
     await r.browser.close();
   }
-  // a browser that asked not to be tracked is not counted at all; one that did not is counted from the menu's link
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu', hash: '', live: 'dnt' });
+  // a browser that asked not to be tracked is not counted at all; one that did not is counted, and nothing says where it came from
+  r = await openPage({ width: 1280, height: 900 }, { hash: '', live: 'dnt' });
   await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
   await r.page.click('#tk-venue [data-venue="btc"]');
   await r.page.waitForTimeout(1500);
   ok(r.beacons.length === 0, `a browser that sends Do Not Track is not counted, whatever it does (${r.beacons.join(',')})`);
   await r.browser.close();
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu', hash: '', live: true });
+  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu&lane=btc', hash: '', live: true });
   await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
   await r.page.waitForTimeout(1500);
-  ok(r.beacons.includes('trade_via_menu') && !r.beacons.includes('lane_btc_link'), `a link from the menu is counted as such (${r.beacons.join(',')})`);
-  await r.browser.close();
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=nonsense', hash: '', live: true });
-  await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
-  await r.page.waitForTimeout(1500);
-  ok(r.beacons.join() === 'trade_view', `a source that is not one of the five counts only the view (${r.beacons.join(',')})`);
+  ok(r.beacons.slice().sort().join() === 'lane_btc_link,trade_view', `an old link that says where it was pressed counts only what was opened (${r.beacons.join(',')})`);
+  ok((await r.page.evaluate(() => location.search)) === '?lane=btc', 'and its mark is taken off the address, with the rest left as it was');
   await r.browser.close();
   // Bitcoin off in this browser: the venue switch is not offered
   r = await openPage({ width: 1280, height: 900 }, { hash: '#btc=off' });

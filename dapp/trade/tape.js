@@ -94,8 +94,15 @@ export function candlesFromTrades(trades, period, decimals = 8) {
   return [...out.values()].sort((a, b) => a.t - b.t);
 }
 
-export const ethLaneUsd = (bar, ethUsd) => scale(invert(bar), ethUsd);
-export const btcLaneUsd = (bar, btcUsd) => scale(bar, btcUsd / 1e8);
+// A bar of `period` seconds priced in a coin, in dollars at the rates of its own time: it opens at the rate when it opened and closes at the rate when it closed (the bar still
+// open: at the rate `now`), so a day on which only the coin moved moves here too and one bar's close is still the next one's open. `rate(t)` is the coin's price in dollars at t.
+export function atRates(bar, period, rate, now = Infinity) {
+  const a = rate(bar.t), z = rate(Math.min(bar.t + period, now)), mid = (a + z) / 2, open = bar.open * a, close = bar.close * z;
+  const high = bar.high * mid, low = bar.low * mid;
+  return { ...bar, open, close, high: Math.max(open, close, Number.isFinite(high) ? high : 0), low: Math.min(open, close, low > 0 ? low : Infinity) };
+}
+export const ethLaneUsd = (bar, period, rate, now) => atRates(invert(bar), period, rate, now);
+export const btcLaneUsd = (bar, period, rate, now) => atRates(bar, period, (t) => rate(t) / 1e8, now);
 
 export const gap = (a, b) => (a > 0 && b > 0 ? b / a - 1 : null);
 

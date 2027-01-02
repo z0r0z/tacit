@@ -2,13 +2,13 @@
 // The pool is the Precision pool's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): ETH and TAC go into the pool, its shares land in the wallet, and season 2's
 // points program pays the wallet for holding them, so nothing is staked; what it pays is claimed on /rewards/. Figures are read as /assets/ and /rewards/ read them
 // (trade/farm-read.js), so the APR is the same on each. The form stands in the page before this script runs (build/build.mjs farmForm): it is worked here, not drawn.
-import { makeConnect } from '/trade/connect.js?cb=5d773d82';
+import { makeConnect } from '/trade/connect.js?cb=0601c52e';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=e6c499d7';
 import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
-import { mountFarm } from '/trade/farm.js?cb=b28193be';
+import { mountFarm } from '/trade/farm.js?cb=f72eadf4';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, fine = matchMedia('(pointer: fine)').matches;

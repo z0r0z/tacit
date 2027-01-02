@@ -25,9 +25,9 @@ import { ETH_NODES, batchSize } from '/eth-nodes.js';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
-import { discoverProviders } from '/fast/discover.js?cb=72074be1';
+import { discoverProviders } from '/fast/discover.js?cb=f6d2011e';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=36f466aa';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=a24fe3df';
 import { apiFetch } from '/private-route.js?cb=ea8c5718';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 

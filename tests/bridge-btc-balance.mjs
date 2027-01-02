@@ -122,13 +122,15 @@ try {
   const max = await page.$eval('#hx-max', (b) => ({ off: b.disabled, t: b.textContent })).catch(() => null);
   ok(!!max && !max.off && !/Max/.test(max.t), 'and offers no Max, since notes bridge whole, but a way to the notes instead of a dead button');
   ok(!(await page.$('#hx-bal .quick')), 'and no quick amounts');
-  ok(/whole notes, picked below/.test(await text('#hx .f .say')), `the From field points to where the note is picked: "${await text('#hx .f .say')}"`);
+  ok(/^Your TAC on Bitcoin$|^6,388,437\.4905$/.test(await text('#hx .f [data-say]')), `the From field says what goes, and how much once it is picked: "${await text('#hx .f [data-say]')}"`);
 
   // the one note, of millions of TAC, bridges whole: it is picked and the card quotes all of it
   await page.waitForFunction(() => /Bitcoin fee\s*about/.test(document.querySelector('#hx-receipt')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
   const row = await page.$eval('#hx-routes [data-hxr]', (b) => ({ off: b.disabled, on: b.getAttribute('aria-checked'), t: b.textContent.replace(/\s+/g, ' ').trim() })).catch(() => null);
   ok(!!row && !row.off && row.on === 'true' && /ready to bridge/.test(row.t) && !/split/i.test(row.t), `the note is picked and ready to bridge, with no split asked: ${row && row.t}`);
   ok(/^Bridge TAC from Bitcoin$/.test(await text('#hx-go')), `the button bridges it: "${await text('#hx-go')}"`);
+  const both = [await text('#hx .f [data-say]'), await text('#hx-out')];
+  ok(both.join() === '6,388,437.4905,6,388,437.4905', `both fields show the amount that is picked: ${both.join(' → ')}`);
   const rc = await text('#hx-receipt');
   ok(/Arrives\s*6,388,437\.4905 private TAC on Ethereum/.test(rc) && /Bitcoin fee\s*about [\d,]+ sats/.test(rc) && !/Splits off|Keeps/.test(rc), `the receipt says all of it arrives, and the Bitcoin fee: ${rc}`);
   await shot('whole');
