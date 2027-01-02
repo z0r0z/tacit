@@ -154,11 +154,12 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
   });
   // season 1's points service and the API's farm list: the pool page does not use their answers, so a request is counted
   await ctx.route('https://tacit-points.onrender.com/**', (route) => { st.s1Asked = (st.s1Asked || 0) + 1; return json(route, { error: 'down' }, 503); });
-  await ctx.route('https://api.tacit.finance/**', (route) => {
+  await ctx.route('https://api.tacit.finance/**', async (route) => {
     const u = new URL(route.request().url());
     if (/farm\/program/.test(u.pathname)) st.programAsked = (st.programAsked || 0) + 1;
     if (u.pathname !== '/s2/lp') return json(route, null, 404);
     st.asked.push(u.pathname + u.search);
+    if (st.holdMine) await st.holdMine;
     return st.s2Down ? json(route, { error: 'down' }, 503) : json(route, { mine: st.mine || null });
   });
   await ownRoad(ctx);
@@ -510,8 +511,13 @@ try {
   }
   if (runs('mine')) {
     const lp = 100n * E18;                                                            // 10% of the pool: 0.3 ETH + 3,000 TAC
-    const r = await openPage({ wallet: true, st: { lp, mine: { daysCredited: 3, streak: 2, creditedWei: String(12n * E18) } } }), { page, st } = r;
+    let come; const holdMine = new Promise((done) => { come = done; });
+    const r = await openPage({ wallet: true, st: { lp, holdMine, mine: { daysCredited: 3, streak: 2, creditedWei: String(12n * E18) } } }), { page, st } = r;
     ok(await until(page, () => !document.querySelector('#fm-pos').hidden && /Your liquidity/.test(document.querySelector('#fm-pos')?.textContent || '')), 'a wallet holding shares sees its liquidity');
+    const early = await page.evaluate(() => [...document.querySelectorAll('#fm-pos .kv')].find((d) => /Points earned/.test(d.textContent))?.textContent.replace(/\s+/g, ' ').trim());
+    ok(early === 'Points earned—' && /TAC/.test(await text(page, '#fm-stats')), `and the pool's figures, while what it has been credited is still on its way (${early})`);
+    come();
+    ok(await until(page, () => /12(\.00)? TAC/.test([...document.querySelectorAll('#fm-pos .kv')].find((d) => /Points earned/.test(d.textContent))?.textContent || '')), 'which is there when it comes');
     const kv = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#fm-pos .kv')].map((d) => [d.querySelector('span').textContent, d.querySelector('b').textContent.replace(/\s+/g, ' ').trim()])));
     ok(/^0\.3(000)? ETH \+ 3,?000 TAC$/.test(kv['In the pool']), `in the pool: ${kv['In the pool']} (10% of 3 ETH and 30,000 TAC)`);
     ok(/about \$1,440/.test(kv.Worth) && /10\.00% of the pool/.test(kv.Worth), `worth: ${kv.Worth}`);
@@ -537,6 +543,8 @@ try {
       // what is still staked in the ended farm: shown, claimed, taken out
       const b = await openPage({ wallet: true, st: { staked: 50n * E18, earned: 3n * E18 } }), q = b.page, o = b.st;
       ok(await until(q, () => /Old farm/.test(document.querySelector('#fm-pos')?.textContent || '')), 'a wallet with a stake in the ended farm sees it, with no liquidity of its own');
+      await q.waitForTimeout(500);
+      ok(!(await q.evaluate(() => (window.__ownReads || []).some((u) => u.includes('/s2/lp')))), 'nothing is asked about what it was credited, which is shown only beside shares');
       ok(await q.evaluate(() => /staking farm has ended/.test(document.querySelector('#fm-pos').textContent) && !!document.querySelector('#fm-claim') && !!document.querySelector('#fm-oldexit')), 'it says the farm has ended, and offers Claim and Withdraw it all');
       await q.click('#fm-claim');
       ok(await until(q, () => /Claimed/.test(document.querySelector('#fm-pos-status')?.textContent || ''), null, 25000), 'Claim sends');

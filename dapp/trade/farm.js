@@ -26,7 +26,7 @@ const now = () => Math.floor(Date.now() / 1000);
 
 export function mountFarm(host, ctx) {
   const { ethCall, batch, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
-  const F = { mode: 'pair', modeSet: false, rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, q: null, w: null, outPct: '100', lpDone: false, busy: false, err: false, wdOpen: false, src: null };
+  const F = { mode: 'pair', modeSet: false, rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, asking: null, q: null, w: null, outPct: '100', lpDone: false, busy: false, err: false, wdOpen: false, src: null };
   const $ = (s) => host.querySelector(s);
   const plain = (v) => { const n = BigInt(v), b = 10n ** 18n, f = (n % b).toString().padStart(18, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
   const amt = (v, dp) => { let d = dp; const n = BigInt(v); while (n > 0n && d < 12 && fmt(n, 18, d).replace(/[^1-9]/g, '').length < 2) d++; return fmt(n, 18, d); };
@@ -67,16 +67,19 @@ export function mountFarm(host, ctx) {
     if (my !== F.rseq || W.account !== who) return;
     F.x = x; F.err = false;
   }
-  // The points program's side: the terms (what the pocket pays a day, its cap) and, by the private route alone (own-reads.js), the days this wallet has been credited as a provider.
-  async function readPoints() {
+  // The points program's terms: what the pocket pays a day, its cap.
+  async function readTerms() { F.lp = (await readLpS2()) || F.lp; F.lpDone = true; }
+  // The days a wallet has been credited as a provider name it, so they are asked for by the private route alone (own-reads.js), only of a wallet that holds shares (they are shown to no other), and
+  // nothing else waits for them. One that did not come is asked for again at the next look.
+  async function readMine() {
     const who = W.account;
-    F.lp = (await readLpS2()) || F.lp; F.lpDone = true;
-    if (who && F.mineFor !== who) {
-      const j = await ownJson(`/s2/lp?address=${who.toLowerCase()}`, { ms: 15e3 });
-      if (W.account !== who) return;
-      F.mine = j?.mine || null; F.mineFor = j ? who : null;      // (unread: asked again at the next look)
-    }
-    if (!who) { F.mine = null; F.mineFor = null; }
+    if (!who || F.mineFor === who || F.asking === who || F.x?.who !== who || !(F.x.lp > 0n)) return;
+    F.asking = who;
+    const j = await ownJson(`/s2/lp?address=${who.toLowerCase()}`, { ms: 15e3 });
+    if (F.asking === who) F.asking = null;
+    if (!j || W.account !== who) return;
+    F.mine = j.mine || null; F.mineFor = who;
+    if (!F.busy) renderPos();
   }
   const poolUsd = (x = F.x) => (x && ethUsd() ? (x.value / 1e18) * ethUsd() : null);
   const aprNow = (x = F.x) => (x && F.lp && poolUsd(x) ? lpAprOf(F.lp, poolUsd(x), x.tacEth * ethUsd(), now()) : null);
@@ -392,10 +395,12 @@ export function mountFarm(host, ctx) {
   }
 
   async function refresh() {
-    await Promise.allSettled([read().catch(() => { if (!F.x) F.err = true; }), readPoints()]);
+    if (F.mineFor !== W.account) { F.mine = null; F.mineFor = null; }      // (another wallet's are not this one's)
+    await Promise.allSettled([read().catch(() => { if (!F.x) F.err = true; }), readTerms()]);
     renderStats(); renderForm();
     // (one side typed before the pool was read: the other follows it now)
     if (!F.busy) { renderPos(); if (ethIn.value || tacIn.value) requote(F.src?.value && !(ethIn.value && tacIn.value) ? F.src : null); }
+    readMine();
   }
   F.src = ethIn.value ? ethIn : tacIn.value ? tacIn : null;            // (typed before this script was here)
   renderForm(); if (eager) refresh();
