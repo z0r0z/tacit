@@ -260,8 +260,9 @@ const rateAsked = { eth: 0, btc: 0 };
 function wantRates(lane) {
   if (!(lane === 'eth' ? D.ethUsd : D.btcUsd) || Date.now() - rateAsked[lane] < 50e3) return;
   rateAsked[lane] = Date.now();
-  const over = () => { if (!rateOver[lane]) { rateOver[lane] = true; paintSoon(); } };
-  RATES[lane].load(ratesFrom(lane)).then(() => { rateOver[lane] = true; paintSoon(); }, over);
+  const show = () => { rateOver[lane] = true; if (lane === 'eth' || S.lane !== 'eth' || S.book === 'trades') paintSoon(); };      // (Bitcoin's is on no other view: nothing is drawn again for it)
+  const over = () => { if (!rateOver[lane]) show(); };
+  RATES[lane].load(ratesFrom(lane)).then(show, over);
   setTimeout(over, 1600);
 }
 const compact = (x) => (x >= 1e6 ? `$${(x / 1e6).toFixed(x >= 1e7 ? 0 : 1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(x >= 1e4 ? 0 : 1)}k` : usd(x));
