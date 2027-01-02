@@ -47,6 +47,8 @@ export function makeHops(env) {
     return (lib ||= Promise.all([
       import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=ea13b67f'), import('/json-rpc.js?cb=56a2ec58'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b166e449'),
       import('/starfish/wallet/starfish-v2.js?cb=edd504be'), import('/starfish/wallet/swap.js?cb=30a0ad0c'), import('/starfish/wallet/code-note.js?cb=411af89f'),
+      // (what those import in their turn, asked for with them: found one level after another, each level is one more wait for the server)
+      import('/starfish/wallet/tacit_wallet_v2.js'), import('/starfish/wallet/activity.js?cb=7c413636'), import('/starfish/wallet/scan-cache.js?cb=bace8f03'), import('/starfish/wallet/exodus-local.js?cb=ed8913cd'), import('/starfish/wallet/move.js?cb=c88994bc'), import('/starfish/wallet/box-complete.js?cb=58f2353e'), import('/starfish/wallet/move-guard.js?cb=933eedef'), import('/starfish/wallet/points-link.js?cb=65fe3a01'),
     ]).then(([d, ew, jr, wm, v2, sw, cn]) => {
       // the Starfish node and the relay are asked through the private route or not at all
       (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(new Error('The private route is not answering, so nothing was sent. Try again in a minute.')), ask: () => false });
@@ -116,16 +118,19 @@ export function makeHops(env) {
     return { w, h, who };
   }
 
-  // The leader's fees and the relay's terms, kept half a minute for the figures shown while an amount is typed. Whatever sends money reads them again.
+  // The leader's fees and the relay's terms, kept for the figures shown while an amount is typed: half a minute as they are, and up to two while they are read again behind the figure. Whatever sends money
+  // reads them itself.
   const held = new Map();
   const soon = (key, read) => {
-    const had = held.get(key);
-    if (had && Date.now() - had.at < 30_000) return had.value;
-    const value = read();
-    held.set(key, { at: Date.now(), value });
-    value.catch(() => held.delete(key));
-    return value;
+    const had = held.get(key), age = had ? Date.now() - had.at : Infinity;
+    if (age < 30_000 || (age < 120_000 && had.next)) return had.value;
+    const now = { at: Date.now(), value: read(), in: false, next: false };
+    now.value.then(() => { now.in = true; held.set(key, now); }, () => { if (had) had.next = false; if (held.get(key) === now) held.delete(key); });
+    if (age < 120_000 && had.in) { had.next = true; return had.value; }
+    held.set(key, now);
+    return now.value;
   };
+  const known = (key) => !!held.get(key)?.in;
   const fresh = (_key, read) => read();
   // A read that failed in passing, as opposed to an answer of no: `again` tells the page to ask once more before it says a word of it.
   const passing = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { again: true });
@@ -152,6 +157,8 @@ export function makeHops(env) {
   // be priced, or a relay that is not taking swaps, is found here and not after the deposit.
   async function quote(from, units, out, { recent = false } = {}) {
     const h = await load().catch((e) => { throw passing(e); }), ask = recent ? soon : fresh;
+    // (where the fees are still to be read, the whole amount is priced meanwhile. What they leave of it buys at that rate or a better one: see `got`)
+    const whole = desk || (recent && known('fee') && known(`terms:${from}`)) ? null : Promise.resolve(h.wm.anyOutCheck(from, out.token, units * UNIT, { once: true })).catch(() => null);
     const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from)).catch((e) => { throw passing(e); })]);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
     if (!entry) { held.delete('fee'); throw passing(new Error('The Starfish fees could not be read just now. Try again in a minute.')); }
@@ -167,7 +174,9 @@ export function makeHops(env) {
     const spend = spendOf(units);
     if (spend <= 0n) throw tooLittle(`That is too little: the fees come to ${fig(flat + run)} ${SYM[from]} right now.`);
     const price = () => (desk ? desk.price(from, spend) : h.wm.anyOutCheck(from, out.token, spend));
-    let got = await price();
+    // (its part of the price of the whole, never more than it would fetch by itself, and hardly less where the fees take under a fifth; anything but a good answer is asked for again, for the very amount)
+    const near = whole && spend * 5n >= units * UNIT * 4n ? await whole : null, part = (x) => BigInt(x) * spend / (units * UNIT);
+    let got = near?.floor > 0n && !near.thin ? { ...near, floor: part(near.floor), quoted: part(near.quoted ?? near.floor) } : await price();
     // (the pools' quotes come back empty when the nodes do not answer, too: read once more, and a coin is called one without a price only while a node is answering)
     if (got.floor <= 0n && !desk) {
       got = await price();
@@ -209,18 +218,24 @@ export function makeHops(env) {
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.
-  async function start({ pay, units, out, to, auto: go, shown = null }) {
+  /// `onStep(step)`: what is being waited for, for the page to say: 'sign' (the Starfish message), 'read' (the private balance), 'prove' (the deposit), 'approve' and 'permit' (a coin that needs them), 'wallet' (the transaction).
+  async function start({ pay, units, out, to, auto: go, shown = null, onStep = () => {} }) {
     if (busy) throw new Error('Another hop is being worked on. Try again in a moment.');
     busy = true;
     const from = HOP_COINS[lc(pay)], owner = lc(env.account()), id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     try {
       const was = asks, clean = () => asks === was;
+      // (what comes after the price is begun with it: the private balance is read, where this device keeps its key; where it does not, the chain's blocks are, the same for everyone, for the seconds the
+      // reader takes to sign. Nothing is asked of the wallet by it.)
+      const early = open(false).then(async (s) => { if (!s) { (await load()).wm.readAhead?.(); return null; } return { w: s.w, seen: await s.w.view() }; }).catch(() => null);
       const q = await twice(() => quote(from, units, out), clean);
       if (desk && shown && q.floor * 100n < BigInt(shown) * 98n) throw new Error('The price moved. Look at it again: nothing was sent.');
+      if (!roots.get(owner)) onStep('sign');
       const s = await open(true);
+      onStep('read');
       if (!s || s.who !== owner || lc(env.account()) !== owner) throw new Error('The wallet switched account since you pressed. Nothing was sent.');
       // the chain is read before anything is deposited: a browser that has not read it would number this deposit as an earlier one was, and no block takes a repeat
-      const seen = await twice(async () => (await s.w.view().catch(() => null)) || Promise.reject(new Error('Your private balance could not be read, so nothing was sent. Try again in a minute.')), () => true);
+      const first = await early, seen = (first?.w === s.w && first.seen) || await twice(async () => (await s.w.view().catch(() => null)) || Promise.reject(new Error('Your private balance could not be read, so nothing was sent. Try again in a minute.')), () => true);
       // (`floor` is the figure the reader was shown; `had` is what the private balance held before)
       write([...read(), { id, owner, from, units: String(units), lands: String(q.lands), had: String(seen.balances?.[from] ?? 0), floor: String(shown ?? q.floor), bounty: String(q.bounty), out, to: lc(to), stage: 'depositing', at: Date.now() }]);
       inflight.add(id);
@@ -228,8 +243,10 @@ export function makeHops(env) {
       let sent = false;
       await twice(() => new Promise((ok, no) => {
         if (lc(env.account()) !== owner) throw new Error('The wallet switched account since you pressed. Nothing was sent.');
+        onStep('prove');
         s.w.deposit(from, String(units), {
           onStage: (stage, info) => {
+            if (stage === 'approve' || stage === 'sign' || stage === 'wallet') onStep(stage === 'sign' ? 'permit' : stage);
             if (stage === 'approve' || stage === 'sign' || stage === 'wallet') asks++;
             // (the deposit's body, which the block that takes it in publishes: saved before the wallet is asked, so it is known even if the page goes)
             if (stage === 'wallet') patch(id, { body: lc(info.reclaim?.body), ...(info.lands ? { lands: String(info.lands) } : {}) });
