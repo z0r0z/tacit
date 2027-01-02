@@ -119,6 +119,11 @@ export function makeAssocPanel(ctx) {
 
   const S = { phase: 'idle', err: null, notes: [], keyBal: 0n, head: 0, terms: { minDeposit: 10n ** 16n, vettingBps: 50n }, busy: null, status: null, open: null, quote: null, sure: null, phrase: null, takes: ctx.store ? (() => { try { return JSON.parse(ctx.store.get(storeKey) || '[]'); } catch { return []; } })() : [] };
   let host = null, timer = 0, poll = 0, quoteTimer = 0, got = 0;
+  // What is in the amount fields, by id: kept here, as the page can put the panel in a new form at any moment.
+  const typed = { 'p-amt': '', 'p-take': '' };
+  const setTyped = (id, v) => { typed[id] = v; const el = host?.querySelector('#' + id); if (el) el.value = v; };
+  const showTyped = () => { for (const id in typed) { const el = host.querySelector('#' + id); if (el) el.value = typed[id]; } };
+  const fullOf = (n) => fmt(n.balance, 18, 18).replace(/,/g, '');
   const saveTakes = () => ctx.store?.set(storeKey, JSON.stringify(S.takes.slice(-5)));
   // Addresses a take-in went to lately: never offered again, while the page's own list of used addresses catches up.
   const recentTo = () => new Set(S.takes.filter((t) => Date.now() - t.at < 6 * 3600e3).map((t) => String(t.to).toLowerCase()));
@@ -208,12 +213,10 @@ export function makeAssocPanel(ctx) {
 
   function paint() {
     if (!host) return;
-    const keepAmt = host.querySelector('#p-amt')?.value, keepTake = host.querySelector('#p-take')?.value;
     const on = document.activeElement && host.contains(document.activeElement) && document.activeElement.id ? document.activeElement : null;
     const at = on?.selectionStart != null ? [on.selectionStart, on.selectionEnd] : null;
     mount(host, view());
-    const a = host.querySelector('#p-amt'); if (a && keepAmt) a.value = keepAmt;
-    const t = host.querySelector('#p-take'); if (t && keepTake) t.value = keepTake;
+    showTyped();
     if (on) { const again = host.querySelector('#' + on.id); if (again) { again.focus({ preventScroll: true }); if (at) try { again.setSelectionRange(...at); } catch {} } }
     bind();
   }
@@ -230,10 +233,10 @@ export function makeAssocPanel(ctx) {
   note = (k, n) => { if (k !== 'files') return; got += n; const t = Math.min(99, Math.round((got / 24e6) * 100)); say(html`<span class="spin" aria-hidden="true"></span> Getting the pool’s proving files once · ${t}%`); };
 
   async function doDeposit(from) {
-    const el = host.querySelector('#p-amt'), amt = parseUnits(el.value);
+    const amt = parseUnits(typed['p-amt']);
     if (amt == null || amt < S.terms.minDeposit) throw new Error(`The pool takes at least ${eth(S.terms.minDeposit)} ETH.`);
     const r = await session.deposit({ amount: amt, from });
-    el.value = '';
+    setTyped('p-amt', '');
     toast('Deposited. The pool reviews it before you can take it in.');
     say(html`<span class="ok">Deposited ${eth(r.value)} ETH.</span> The pool reviews it now.`);
   }
@@ -247,14 +250,14 @@ export function makeAssocPanel(ctx) {
   }
   async function doTake(label) {
     const n = S.notes.find((x) => String(x.label) === String(label));
-    const el = host.querySelector('#p-take'), amt = parseUnits(el.value), to = ctx.fresh(recentTo());
+    const amt = parseUnits(typed['p-take']), to = ctx.fresh(recentTo());
     if (!n || amt == null || amt <= 0n || amt > n.balance) throw new Error('Enter an amount within the deposit.');
     if (!to) throw new Error('Your fresh address is not ready yet. Try again in a moment.');
     const r = await session.withdraw({ note: n, amount: amt, recipient: to.address, onStep: progress(' · about 10 seconds') });
     // The funds are on their way: nothing after this point may report a failure.
     S.takes.push({ tx: r.tx, amount: r.received.toString(), to: to.address, at: Date.now() });
     try { saveTakes(); ctx.arrived?.(to.index); } catch {}
-    S.open = null; S.quote = null;
+    S.open = null; S.quote = null; typed['p-take'] = '';
     toast('Taken in. It reaches your private balance in a few minutes.');
     say(html`<span class="ok">Sent ${eth(r.received)} ETH to your fresh address.</span> The relay moves it into your private balance in a few minutes. <a href="${ctx.explorer}/tx/${r.tx}" target="_blank" rel="noopener">${short(r.tx, 6)} ↗</a>`);
   }
@@ -268,9 +271,9 @@ export function makeAssocPanel(ctx) {
   }
   function quoteSoon(label) {
     clearTimeout(quoteTimer);
-    const n = S.notes.find((x) => String(x.label) === String(label)), el = host?.querySelector('#p-take');
-    if (!n || !el) return;
-    const amt = parseUnits(el.value);
+    const n = S.notes.find((x) => String(x.label) === String(label));
+    if (!n) return;
+    const amt = parseUnits(typed['p-take']);
     if (amt == null || amt <= 0n || amt > n.balance) { S.quote = null; patchSheet(n); return; }
     S.quote = { label: n.label, amt, q: null };
     patchSheet(n);
@@ -286,18 +289,19 @@ export function makeAssocPanel(ctx) {
   function patchSheet(n) {
     const el = host?.querySelector(`.pn[data-label="${n.label}"] .pn-sheet`);
     if (!el) return paint();
-    const keep = el.querySelector('#p-take')?.value;
     el.outerHTML = takeSheet(n).s;
-    const t = host.querySelector('#p-take'); if (t) { t.value = keep || ''; t.focus({ preventScroll: true }); }
+    showTyped();
+    host.querySelector('#p-take')?.focus({ preventScroll: true });
     bindSheet(n);
   }
   function bindSheet(n) {
-    host.querySelector('#p-take')?.addEventListener('input', () => quoteSoon(n.label));
-    host.querySelector('#p-max')?.addEventListener('click', () => { const t = host.querySelector('#p-take'); t.value = fmt(n.balance, 18, 18).replace(/,/g, ''); quoteSoon(n.label); });
+    host.querySelector('#p-take')?.addEventListener('input', (e) => { typed['p-take'] = e.target.value; quoteSoon(n.label); });
+    host.querySelector('#p-max')?.addEventListener('click', () => { setTyped('p-take', fullOf(n)); quoteSoon(n.label); });
     host.querySelector('#p-go')?.addEventListener('click', wrap(`take:${n.label}`, () => doTake(n.label)));
   }
   function bind() {
     host.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => copy(b.dataset.copy); });
+    host.querySelector('#p-amt')?.addEventListener('input', (e) => { typed['p-amt'] = e.target.value; });
     host.querySelector('#p-dep')?.addEventListener('click', wrap('deposit', () => doDeposit('key')));
     host.querySelector('#p-depw')?.addEventListener('click', wrap('deposit', () => doDeposit('wallet')));
     host.querySelector('#p-back')?.addEventListener('click', wrap('return', doReturn));
@@ -307,9 +311,9 @@ export function makeAssocPanel(ctx) {
     host.querySelector('#p-show')?.addEventListener('click', async () => { S.phrase = await session.phrase(); clearTimeout(timer); timer = setTimeout(() => { S.phrase = null; paint(); }, 60e3); paint(); });
     host.querySelector('#p-hide')?.addEventListener('click', () => { S.phrase = null; clearTimeout(timer); paint(); });
     host.querySelectorAll('[data-take]').forEach((b) => b.addEventListener('click', () => {
-      const lab = b.dataset.take;
-      S.open = S.open === lab ? null : lab; S.quote = null; S.sure = null; paint();
-      if (S.open) { const t = host.querySelector('#p-take'); const n = S.notes.find((x) => String(x.label) === lab); if (t && n) { t.value = fmt(n.balance, 18, 18).replace(/,/g, ''); quoteSoon(lab); } }
+      const lab = b.dataset.take, n = S.notes.find((x) => String(x.label) === lab);
+      S.open = S.open === lab ? null : lab; S.quote = null; S.sure = null; typed['p-take'] = S.open && n ? fullOf(n) : ''; paint();
+      if (S.open) quoteSoon(lab);
     }));
     host.querySelectorAll('[data-exit]').forEach((b) => b.addEventListener('click', () => { S.sure = b.dataset.exit; S.open = null; paint(); }));
     host.querySelector('[data-exit-no]')?.addEventListener('click', () => { S.sure = null; paint(); });

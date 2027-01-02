@@ -285,6 +285,8 @@ try {
   });
   const receiveText = await p.textContent('.pn-sheet');
   ok(/0\.01996|0\.019964|0\.01996/.test(receiveText.replace(/,/g, '')) || /You receive/.test(receiveText), 'the sheet quotes the relay fee and what arrives');
+  await p.click('#tabs [data-tab="withdraw"]');
+  ok((await p.inputValue('#p-take')) === '0.02' && /You receive/.test(await text('.pn-sheet')), 'the amount typed and its quote stay when the page draws its form again');
   await shot('pool-sheet');
   await p.click('#p-go');
   const seen = new Set();
