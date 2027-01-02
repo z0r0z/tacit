@@ -32,11 +32,17 @@
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
 //   w.terminate()                   → stops the built-in prove worker; a `prove` you passed is left alone
-// Each action takes an optional last argument { via: 'self' | 'relay', maxFee, onStep(msg) }. Without `relay`
+//   w.unanswered(kind, to, wei)     → a sentence for the form of a 'send', 'withdraw' or 'bridge' (to: the chain id) asked for with
+//                                     `once` before and never answered for, else ''
+//   w.lastPress(hash)               → a sentence when `hash` is the payment of an earlier call, found by `once`, else ''
+// Each action takes an optional last argument { via: 'self' | 'relay', maxFee, onStep(msg), once }. Without `relay`
 // everything is proved here and submitted by `provider`; with it, send and withdraw go through that keeper unless
 // via: 'self', and confirmed history is read from the keeper's /events feed, checked against the pool before it is
 // kept. maxFee (wei) is the most a relayed spend may pay the relayer, the fee the caller showed: a dearer quote is
 // refused before anything is signed, with an error whose `feeMoved` is the new fee.
+// once: true for what a person pressed a button for (send, withdraw, bridgeOut). A relay's answer can be lost after it
+// has sent the payment. With `once` such a payment is kept in `store`, and the same one asked for again is that one,
+// not another: an error with `again` means just that, so leave the form as it is and let them press again.
 //
 // provider:    an EIP-1193 provider on `chainId` (the user's wallet); it signs and, unless `rpc` is given, reads.
 //              Opening does not ask it to connect; the first action that sends does. Optional with `rpc` for a
@@ -65,7 +71,7 @@ import { poseidon4 } from 'poseidon-lite/poseidon4';
 import { poseidon5 } from 'poseidon-lite/poseidon5';
 import { poseidon7 } from 'poseidon-lite/poseidon7';
 import { makeEvmPoolZk, publicSignals as signalsOf } from '../dapp/evm-pool-zk.js';
-import { evmPoolKeys, makeEvmPoolWallet as makeCore, jsonRpc } from '../dapp/evm-pool-wallet.js';
+import { evmPoolKeys, makeEvmPoolWallet as makeCore, jsonRpc, lastPress } from '../dapp/evm-pool-wallet.js';
 import { vkHash, encodeProof } from '../dapp/evm-pool-zk-prover.js';
 import WORKER_SRC from 'evm-pool-worker-source';
 
@@ -163,7 +169,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     chain: { chainId: id, pool: POOL, router: ROUTER, rpc: read, deployBlock: deployBlock ?? CHAINS[id]?.deployBlock ?? 0, logChunk: logChunk ?? CHAINS[id]?.logChunk, confirmations },
   });
   let last = null;
-  const opts = (o = {}) => ({ via: o.via ?? null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}) });
+  const opts = (o = {}) => ({ via: o.via ?? null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}), once: o.once ?? false });
   return {
     address: w.address,
     sync: async () => (last = await w.sync()),
@@ -179,8 +185,10 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
     withdrawStealth: (a) => w.withdrawStealth(a),
+    unanswered: (kind, to, wei) => w.unanswered(kind, to, wei),
+    lastPress: (hash) => lastPress(hash),
     quote: (gas) => w.quote(gas),
-    bridgeOut: (toChainId, wei, o = {}) => w.bridgeOut({ toChainId, amount: wei, l2Rpc: o.l2Rpc ? jsonRpc(o.l2Rpc) : null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}) }),
+    bridgeOut: (toChainId, wei, o = {}) => w.bridgeOut({ toChainId, amount: wei, l2Rpc: o.l2Rpc ? jsonRpc(o.l2Rpc) : null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}), once: o.once ?? false }),
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),
     held: () => w.held(),
     finishHeld: (box, o) => w.finishHeld(box, opts(o)),

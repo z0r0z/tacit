@@ -1304,6 +1304,12 @@ their intent opens. The wallet keeps that intent in `store` before anything is s
 box was paid but not run. `held()` lists such boxes and `finishHeld(box)` finishes or returns one from the user's wallet. Do
 not send the payment again.
 
+**Pass `once: true` for a payment a person pressed a button for.** A relay can send a payment while its answer is lost on the way
+back. With `once`, `send`, `withdraw` and `bridgeOut` keep such a payment in `store` and throw an error with `again` set. Leave the
+form as it is and let them press again: the same payment (the same call, recipient and amount) is then that one, found on the chain
+or built from the same notes, so it goes out once. `unanswered(kind, to, wei)` gives the sentence for the form and
+`lastPress(hash)` the one for the result.
+
 **`bridgeOut` and `toV1` change shape if you drop to the lower-level module — don't mix the two up.** As shown
 above, the standalone wallet's `bridgeOut`/`toV1` take their chain id/amount/commit positionally, with the
 extras trailing in one object. `dapp/evm-pool-wallet.js` — the module underneath, useful on its own if you
