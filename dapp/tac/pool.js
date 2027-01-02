@@ -7,7 +7,7 @@ const askYes = (text, opts) => {
 };
 const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
-const SECRET_URL = '/sats/secret.js?cb=b8b72151';
+const SECRET_URL = '/sats/secret.js?cb=47c4fa13';
 const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
 const CLAIM_URL = '/tac/claim.js?cb=f7fe82a5';
 const WORKER = 'https://api.tacit.finance';
