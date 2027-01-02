@@ -235,6 +235,8 @@ await check('an error for the whole list is the node\'s, whatever it says; answe
   const good = lists((c) => ({ result: c.params[0].data }));
   const revert = async (u, i) => (u.includes('bad') ? new Response('{"id":null,"error":{"code":3,"message":"execution reverted"}}') : good(u, i));
   assert.deepEqual(said(await asks(makeNodeRequest(['https://bad.test', 'https://ok.test'], { fetchImpl: revert }), 3)), ['0x0', '0x1', '0x2']);
+  const only = async (u, i) => (Array.isArray(JSON.parse(i.body)) ? revert('bad') : new Response('', { status: 502 }));
+  for (const r of await asks(makeNodeRequest(['https://bad.test'], { fetchImpl: only }), 3)) assert.ok(r.reason.code !== 3 && !/revert/i.test(r.reason.message), 'and it does not reach the page as the read\'s own');
   const shuffled = async (u, i) => { if (!u.includes('odd')) return good(u, i); const b = JSON.parse(i.body); return new Response(JSON.stringify(b.slice(1).reverse().map((c) => ({ id: c.id, result: c.params[0].data })))); };
   good.seen.length = 0;
   assert.deepEqual(said(await asks(makeNodeRequest(['https://odd.test', 'https://ok.test'], { fetchImpl: shuffled }), 4)), ['0x0', '0x1', '0x2', '0x3']);

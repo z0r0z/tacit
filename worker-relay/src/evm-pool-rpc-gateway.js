@@ -121,8 +121,8 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
         throw Object.assign(new Error(`HTTP ${r.status}`), { busy: !spent && r.status === 429, rest: spent ? SPENT_REST_MS : [401, 403, 429].includes(r.status) || r.status >= 500 ? REST_MS : 0 });
       }
       if (!j) throw new Error('an answer that is not JSON');
-      // one error for the lot is the node's, whatever it says: it does not name the read it is about
-      if (many && !Array.isArray(j)) { try { judge(j); } catch (e) { throw Object.assign(e, { chain: false }); } }
+      // one error for the lot is the node's, whatever it says: it does not name the read it is about, so its words are not handed on as an answer to each
+      if (many && !Array.isArray(j)) { try { judge(j); } catch ({ busy, rest }) { throw Object.assign(new Error('one error for a list of reads'), { busy, rest }); } }
       const byId = many && new Map(j.map((x) => [x?.id, x])), failed = [];
       reads.forEach((read, i) => { try { read.ok(judge(many ? byId.get(calls[i].id) || { error: { message: 'no answer to this read' } } : j)); } catch (e) { failed.push([read, e]); } });
       for (const [read, e] of failed) read.no(e);   // last, so a node too busy for one of them does rest
