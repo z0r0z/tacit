@@ -15,6 +15,10 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const dom = new JSDOM('<!doctype html><html><head></head><body><button id="wallet-chip"><span id="wallet-label"></span></button></body></html>', { url: 'https://tacit.finance/shop/' });
 Object.assign(globalThis, { document: dom.window.document, Image: dom.window.Image, localStorage: dom.window.localStorage, MutationObserver: dom.window.MutationObserver });
+// (what jsdom leaves out of a window and a dialog)
+globalThis.matchMedia = dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+const Dialog = dom.window.HTMLDialogElement?.prototype;
+if (Dialog && !Dialog.showModal) Object.assign(Dialog, { showModal() { this.open = true; }, close() { if (this.open) { this.open = false; this.dispatchEvent(new dom.window.Event('close')); } } });
 // (the pictures kept on the device: one box, in the order they were put)
 const box = new Map(); globalThis.caches = { open: async () => ({ match: async (k) => box.get(k)?.clone(), put: async (k, r) => { box.delete(k); box.set(k, r); }, keys: async () => [...box.keys()], delete: async (k) => box.delete(k) }) };
 
