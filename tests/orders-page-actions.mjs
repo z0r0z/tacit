@@ -317,6 +317,7 @@ try {
     const hoverKey = before[at + 1];
     await p.hover(`#cards .oc[data-key="${hoverKey}"]`);
     const topOf = () => p.evaluate((k) => { const e = document.querySelector(`.oc[data-key="${k}"]`); return e ? Math.round(e.getBoundingClientRect().top + scrollY) : null; }, hoverKey), top0 = await topOf();
+    const tall = () => p.evaluate(() => [...document.querySelectorAll('.sh, .hero, .p-map, #map, #cards .oc')].map((e) => `${e.dataset.key || e.id || e.className} ${Math.round(e.getBoundingClientRect().height)}px ${e.dataset.key ? e.textContent.replace(/\s+/g, ' ').trim().slice(0, 110) : ''}`)), tall0 = await tall();
     await sendFrom(maker.account, buildCancel({ id: vId.id, order: vId }));      // the order goes, on the chain
     const hb = await (await p.$(`#cards .oc[data-key="${hoverKey}"]`)).boundingBox(), hx = hb.x + hb.width / 2, hy = hb.y + Math.min(30, hb.height / 2);
     const r0 = reads;
@@ -325,8 +326,8 @@ try {
     await sleep(2500);
     const during = await order();
     ok(reads > r0 && during.join() === before.join(), 'with the pointer over the cards, the boards are read again and no card is added, taken away or moved');
-    const top1 = await topOf();      // (its text can change under the pointer, a clock in it ticking over: it is replaced in place, so the place is what is kept)
-    ok(top0 != null && top1 === top0, `the card under the pointer has not moved (${top0} → ${top1})`);
+    const top1 = await topOf(), tall1 = await tall();      // (its text can change under the pointer, a clock in it ticking over: it is replaced in place, so the place is what is kept)
+    ok(top0 != null && top1 === top0, `the card under the pointer has not moved (${top0} → ${top1}${top1 === top0 ? '' : `; changed: ${tall0.map((x, i) => (x === tall1[i] ? '' : `[${x}] → [${tall1[i]}]`)).filter(Boolean).join(' ')}`})`);
     // the pointer is left where it is: 15 seconds after its last movement the hold ends, and the next pass takes the order that is gone away (the card under the pointer stays)
     const rest0 = Date.now();
     await until(p, (k) => !document.querySelector(`.oc[data-key="${k}"]`), vKey, 60000).catch(() => {});
