@@ -2,13 +2,13 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=950ba4e3';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=42d44a21';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=d4b2bf29';
-import { makeAddEth } from '/btc/add-eth.js?cb=066b43d9';
+import { makeAddEth } from '/btc/add-eth.js?cb=6666899e';
 import { mountSendPanel } from '/btc/panel.js?cb=8026fac9';
-import { makePayout } from '/btc/payout.js?cb=f46a6bd8';
+import { makePayout } from '/btc/payout.js?cb=7e57c29a';
 
 const $ = (id) => document.getElementById(id);
 const MARKET_MS = 60000;
@@ -318,7 +318,13 @@ async function withdraw({ id = null, units = null } = {}) {
       const r = await lane.sendEth({ units: v, to: t });
       say.innerHTML = `Sent: about ${esc(fmt(r.net || v))} ETH to ${esc(t.slice(0, 6))}…${esc(t.slice(-4))}.${/^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? ` <a href="https://etherscan.io/tx/${esc(r.txHash)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}`;
       notify('ETH sent to your address'); ddOpen('myeth');
-    } catch (e) { busy = false; say.textContent = `Couldn’t send: ${String(e?.message || 'try again in a moment').replace(/^./, (c) => c.toUpperCase()).replace(/([^.])$/, '$1.')}`; go.disabled = false; }
+    } catch (e) {
+      const at = `${t.slice(0, 6)}…${t.slice(-4)}`;
+      busy = false; go.disabled = false;
+      say.textContent = e?.unsure ? `The relay has not confirmed this yet, and it may still arrive at ${at}. Look there in a few minutes, before you send again.`
+        : e?.left ? `This ETH has already left your private balance. Look at ${at} before you send again.`
+          : `Couldn’t send: ${String(e?.message || 'try again in a moment').replace(/^./, (c) => c.toUpperCase()).replace(/([^.])$/, '$1.')}`;
+    }
   };
   if (!fixed) lane.largestEth().then((m) => { max = m; q('[data-max]').disabled = !(m > 0n); paint(); }, () => { max = 0n; paint(); });
   paint();

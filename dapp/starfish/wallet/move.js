@@ -6,9 +6,9 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch, walletRpcFetch } from '/private-route.js?cb=ea8c5718';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=c627dc22';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
@@ -37,14 +37,15 @@ const MISSES = 3, MAX_BOXES = 512;
 export const DUST = 5n * 10n ** 16n;
 
 const recKey = (short) => `tacit-starfish-move-v1:${short}`;
+const unkept = new Map();   // a record the browser refused to keep, for as long as this page is open
 export function readRec(short, storage = globalThis.localStorage) {
-  try {
-    const r = JSON.parse(storage.getItem(recKey(short)) || 'null');
-    return r && Number.isSafeInteger(r.n) && r.n >= 0 && /^\d+$/.test(r.units) ? r : null;
-  } catch { return null; }
+  const whole = (r) => (r && Number.isSafeInteger(r.n) && r.n >= 0 && /^\d+$/.test(r.units) ? r : null);
+  try { const r = whole(JSON.parse(storage.getItem(recKey(short)) || 'null')); if (r) return r; } catch { /* unreadable */ }
+  return whole(unkept.get(short));
 }
 function writeRec(short, rec, storage = globalThis.localStorage) {
-  try { if (rec) storage.setItem(recKey(short), JSON.stringify(rec)); else storage.removeItem(recKey(short)); } catch { /* the keys still find the box */ }
+  unkept.delete(short);
+  try { if (rec) storage.setItem(recKey(short), JSON.stringify(rec)); else storage.removeItem(recKey(short)); } catch { if (rec) unkept.set(short, rec); }
 }
 // The last completed move, per Starfish account: what its box held when it was completed. A deposit pays back what it paid above its shares to its
 // refund address (the box), so a box that later holds a small balance after a move holds that refund, not a new move.
@@ -112,7 +113,7 @@ export async function scanBoxes(env, w) {
 export async function pendingDeposits(env, boxes) {
   const mine = new Map(boxes.filter((b) => b.created).map((b) => [b.address, b.n]));
   if (!mine.size) return [];
-  const logs = await (env.getLogs || defaultLogs)({ address: V2_CONTRACTS.chain, topics: [DEPOSITED, '0x' + word(TAC), '0x' + word(V2_CONTRACTS.boxes)] });
+  const logs = await (env.getLogs || newLogs)({ address: V2_CONTRACTS.chain, topics: [DEPOSITED, '0x' + word(TAC), '0x' + word(V2_CONTRACTS.boxes)] });
   const out = [];
   for (const l of logs || []) {
     const d = String(l.data).replace(/^0x/, '');
@@ -146,19 +147,23 @@ export async function relayQuote(path = '/starfish-move/quote') {
 }
 /// Hands a signed completion to the relay and waits for it on Ethereum: its transaction hash. An error marked `ambiguous` may still have been sent; one marked `busy` was turned away for now.
 /// `next`: what the person is told to do about a refusal (a caller that tries again by itself says so).
-export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3, next = null } = {}) {
+export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3, next = null, againMs = 15e3 } = {}) {
   const id = bytesToHex(keccak_256(hexToBytes(data.replace(/^0x/, ''))));
-  let job = null;
-  try {
-    const r = await relayFetch('/starfish-move/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }) });
-    const j = await r.json().catch(() => null);
-    if (r.ok && j?.state) job = j;
-    else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
-      throw said(r.status === 402 ? `Gas moved while this was being prepared. Your funds are in your box; ${next || 'press again.'}` : `The relay answered: ${j.error}. Your funds are in your box; ${next || 'press again in a minute.'}`, { definite: true, busy: r.status === 429 || r.status === 503 });
+  let job = null, handed = 0, handedAt = 0;
+  const hand = async () => {
+    handed++; handedAt = Date.now();
+    try {
+      const r = await relayFetch('/starfish-move/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }) });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.state) job = j;
+      else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
+        throw said(r.status === 402 ? `Gas moved while this was being prepared. Your funds are in your box; ${next || 'press again.'}` : `The relay answered: ${j.error}. Your funds are in your box; ${next || 'press again in a minute.'}`, { definite: true, busy: r.status === 429 || r.status === 503 });
+      }
+    } catch (e) {
+      if (e?.definite) throw e;
     }
-  } catch (e) {
-    if (e?.definite) throw e;
-  }
+  };
+  await hand();
   const until = Date.now() + waitMs;
   let told = false;
   for (;;) {
@@ -167,28 +172,40 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
     if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said(`Ethereum did not take that completion. Your funds are in your box; ${next || 'press again.'}`);
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     await pause(pollMs);
+    let unknown = false;
     try {
       const r = await relayFetch(`/starfish-move/status/${id}`);
-      if (r.ok) job = await r.json();
+      if (r.ok) job = await r.json(); else unknown = r.status === 404 && !job;
     } catch { /* asked again */ }
+    // The relay has no such completion: the hand-over was lost on its way. It goes again (the same bytes are one job to the relay, however often they come), and
+    // after a few times with nothing to show for it the box is simply left as it was.
+    if (unknown && Date.now() - handedAt >= againMs) {
+      if (handed >= 4) throw said(`The relay could not be reached. Your funds are in your box; ${next || 'press again in a minute.'}`, { definite: true, busy: true });
+      await hand();
+    }
   }
 }
 
 /// Completes box `b` into Starfish with everything it holds, less the relay's tip.
-export async function completeMove(env, w, b, { say = () => {}, maxTip = null, maxFee = null, confirm = () => false, pollMs = 4000 } = {}) {
+/// `auto`: nobody pressed anything, so nothing is asked: what would be asked is said, and the TAC waits in its box for a press.
+export async function completeMove(env, w, b, { say = () => {}, maxTip = null, maxFee = null, confirm = () => false, pollMs = 4000, auto = false } = {}) {
+  const agree = async (question, waits) => {
+    if (auto) throw said(`${waits} Your TAC waits in your box: press Move into Starfish to go on.`, { waits: true });
+    if (!(await confirm(question))) throw said('Your TAC stays in your box. Press again whenever you like.');
+  };
   const [q, s, room, quoted] = await Promise.all([relayQuote(), boxState(env, b.address), tacRoom(env.read), readV2Fee().catch(() => null)]);
   const units = (s.held - q.tip) / UNIT;
   if (s.held <= q.tip || units <= 0n) throw said(`The box holds ${show(s.held / UNIT)} TAC and the relay takes ${show(q.tip / UNIT)}. Send a little more TAC to it.`);
   if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Your TAC waits in your box until there is room.`);
   // the tip is the relay's word: it is signed for only within what was agreed when the move began, or once it has been shown here
-  if ((maxTip == null || q.tip > maxTip) && !(await confirm(maxTip == null
+  if (maxTip == null || q.tip > maxTip) await agree(maxTip == null
     ? `Move ${show(units)} TAC into Starfish\n\nThe relay takes ${show(q.tip / UNIT)} of the ${show(s.held / UNIT)} TAC in your box. Continue?`
-    : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`))) throw said('Your TAC stays in your box. Press again whenever you like.');
+    : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`, `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC.`);
   // Starfish's fee is near flat, so on a small move it is past the wallet's share-of-amount limit: it is paid within what was shown, or asked about
   const fee = tacFee(quoted);
   let feeCap = null;
   if (fee > 0n && fee * 20n > units) {
-    if ((maxFee == null || fee > maxFee) && !(await confirm(`Move ${show(units)} TAC into Starfish\n\nThe Starfish fee is about ${show(fee)} TAC of it. Continue?`))) throw said('Your TAC stays in your box. Press again whenever you like.');
+    if (maxFee == null || fee > maxFee) await agree(`Move ${show(units)} TAC into Starfish\n\nThe Starfish fee is about ${show(fee)} TAC of it. Continue?`, `The Starfish fee is about ${show(fee)} TAC of this right now.`);
     feeCap = (maxFee != null && fee <= maxFee ? maxFee : fee * 5n / 4n);
     if (feeCap >= units) throw said(`The Starfish fee is about ${show(fee)} TAC right now. Send a little more TAC to your box.`);
   }
@@ -246,6 +263,7 @@ const el = (tag, props = {}, ...kids) => {
 const amountText = (units) => { const f = String(units % 100_000_000n).padStart(8, '0').replace(/0+$/, ''); return `${units / 100_000_000n}${f ? `.${f}` : ''}`; };
 const rememberQuiet = (a) => { try { rememberBox(a); } catch { /* the room check before the V1 withdrawal is a courtesy */ } };
 const mounted = new WeakMap();
+const AUTO_MS = 90e3, AUTO_MOST_MS = 15 * 60e3;   // between two tries a move makes by itself: twice as long after each that failed
 export function injectCss() { if (!document.getElementById('sfm-css')) document.head.append(el('style', { id: 'sfm-css' }, CSS)); }
 
 /// Draws the move into `root`. env: { wallet(): the Starfish wallet or null, connect(), read(to, data), rpc(method, params), address(), sendTx(tx), amount? }.
@@ -254,7 +272,7 @@ export function mountMove(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden && !m.state.busy) m.look(); return m; }
   if (!document.getElementById('sfm-css')) document.head.append(el('style', { id: 'sfm-css' }, CSS));
-  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, busy: false, looking: false, msg: '', amount: env.amount || '', scanned: false, autoAt: 0, room: null, done: false, painted: null, quote: null, src: readSrc() };
+  const S = { short: null, rec: null, used: [], next: null, deposits: [], unread: false, fee: null, busy: false, looking: false, msg: '', amount: env.amount || '', scanned: false, autoAt: 0, autoWait: AUTO_MS, room: null, done: false, painted: null, quote: null, src: readSrc() };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
   const act = async (f) => {
@@ -280,8 +298,12 @@ export function mountMove(root, env) {
         if (S.rec && !known.some((b) => b.n === S.rec.n)) known.push({ n: S.rec.n, address: lc(await w.boxAt(MOVE_BASE + S.rec.n, TAC)) });
         const fresh = await Promise.all(known.filter((b) => b.held !== 0n || b.n === S.rec?.n).map(async (b) => ({ n: b.n, ...await boxState(m.env, b.address) })));
         S.used = known.map((b) => fresh.find((x) => x.n === b.n) || b).filter((b) => b.used);
+        // The first box never used is looked at too: it is the one a move begun here and let go of ("Change the amount") was to be paid to, and the payment may be on its way.
+        if (S.next && S.rec?.n !== S.next.n && (await boxState(m.env, S.next.address)).used) { const r = await scanBoxes(m.env, w); Object.assign(S, { used: r.used, next: r.next }); }
       }
-      S.deposits = await pendingDeposits(m.env, S.used);
+      // (a read that fails here stands in front of nothing, the boxes are what a move goes by; but until it has answered, a move is not called taken in)
+      const waits = await pendingDeposits(m.env, S.used).catch(() => null);
+      Object.assign(S, { deposits: waits || S.deposits, unread: !waits });
       const [fee, room, quote] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null), relayQuote().catch(() => null)]);
       S.fee = fee; S.quote = quote;
       if (room) S.room = room.cap === NO_CAP ? null : room.room;
@@ -290,24 +312,32 @@ export function mountMove(root, env) {
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       paint();
       // the TAC of a confirmed move has arrived: it goes on without another press
-      if (mine?.held >= DUST && S.rec?.auto && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine); }
+      if (mine?.held >= DUST && S.rec?.auto && !S.busy && Date.now() - S.autoAt > S.autoWait) { S.autoAt = Date.now(); finish(mine, { auto: true }); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your move right now. Your TAC is safe, and this keeps retrying.';
       paint();
     } finally { S.looking = false; }
   }
-  function finish(b) {
+  // (the record a box's move goes by is its account's and its own: another account may be open by the time this one is done)
+  const letGo = (short, n) => {
+    if (readRec(short)?.n === n) writeRec(short, null);
+    if (S.short === short && S.rec?.n === n) S.rec = null;
+  };
+  function finish(b, { auto = false } = {}) {
+    const short = S.short;
     const run = () => act(async (w) => {
       const maxTip = S.rec?.n === b.n && S.rec.tip ? BigInt(S.rec.tip) * 3n / 2n : null;
       const maxFee = S.rec?.n === b.n && S.rec.fee ? BigInt(S.rec.fee) * 3n / 2n : null;
-      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => askYes(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
-      writeLast(S.short, { n: b.n, held: String(b.held), at: Date.now() });
-      writeRec(S.short, null);
-      Object.assign(S, { rec: null, done: true, scanned: false });
+      try { await completeMove(m.env, w, b, { say, maxTip, maxFee, auto, confirm: (t) => askYes(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) }); }
+      catch (e) { S.autoWait = auto ? Math.min(S.autoWait * 2, AUTO_MOST_MS) : AUTO_MS; throw e; }
+      S.autoWait = AUTO_MS;
+      writeLast(short, { n: b.n, held: String(b.held), at: Date.now() });
+      letGo(short, b.n);
       say('');
+      if (S.short === short) Object.assign(S, { done: true, scanned: false });
     });
     // one tab finishes a move
-    if (globalThis.navigator?.locks) navigator.locks.request(`tacit-starfish-move:${S.short}`, { ifAvailable: true }, (lock) => (lock ? run() : null));
+    if (globalThis.navigator?.locks) navigator.locks.request(`tacit-starfish-move:${short}`, { ifAvailable: true }, (lock) => (lock ? run() : null));
     else run();
   }
   const feeUnits = () => feeShown(S.fee?.assets?.find((x) => Number(x.asset) === TAC), 'deposit') ?? 0n;
@@ -351,7 +381,9 @@ export function mountMove(root, env) {
     act(async (w) => {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!(await askYes(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`, { ok: 'Send' }))) throw said('');
+      const short = S.short;
       await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN, read: own(m.env).read });
+      letGo(short, b.n);   // (it goes where its owner said: this page does not move it into Starfish behind that, or call it moved there)
       say('Sent.');
       S.scanned = false;
     });
@@ -363,7 +395,7 @@ export function mountMove(root, env) {
   function paint() {
     const w = m.env.wallet();
     // nothing is redrawn under the reader's hands unless what it says has changed
-    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.src, S.scanned, S.busy, S.done, String(S.room), String(S.quote?.tip), String(feeUnits()), S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => [d.data, d.ready])]);
+    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.src, S.scanned, S.busy, S.done, S.unread, String(S.room), String(S.quote?.tip), String(feeUnits()), S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => [d.data, d.ready])]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) kept[i.name] = i.value;
@@ -417,7 +449,7 @@ export function mountMove(root, env) {
           earn.replaceChildren(earnControl(m.env, el, { box: a, index: MOVE_BASE + waiting.n, asset: TAC, say }));
         }, () => {});
       }
-      if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
+      if (S.done && !S.unread && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
       if (!waiting && !holding.length) {
         out.push(el('div', { class: 'sfm-tile' },
           el('b', {}, 'Where is your TAC?'),
@@ -440,9 +472,13 @@ export function mountMove(root, env) {
   return m;
 }
 
-async function defaultLogs(filter) {
+// The deposits boxes have made, read from the launch once and then only from where the last read ended (a few blocks over, for a block that was replaced).
+const seenLogs = { next: BORN, rows: new Map() };
+async function newLogs(filter) {
   const node = globalThis.__tacitV2?.moveFetch ? jsonRpc(['https://ethereum-rpc.publicnode.com']) : own(null).rpc;
   const head = BigInt(await node('eth_blockNumber', [])), asks = [];
-  for (let a = BORN; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
-  return (await Promise.all(asks)).flat();
+  for (let a = seenLogs.next; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+  for (const l of (await Promise.all(asks)).flat()) seenLogs.rows.set(lc(l.data), l);   // (its own numbers name a deposit: the same one in another block is the same row)
+  if (head - 20n > seenLogs.next) seenLogs.next = head - 20n;
+  return [...seenLogs.rows.values()];
 }

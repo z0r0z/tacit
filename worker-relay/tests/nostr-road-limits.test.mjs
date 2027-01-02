@@ -33,13 +33,13 @@ test('each envelope reaches the gateway under its own address, and the road caps
   await tick();
   const ws = FakeWS.last, subId = ws.sub;
   assert.ok(subId, 'the road subscribed');
-  for (let i = 0; i < 5; i++) ws.onmessage({ data: JSON.stringify(['EVENT', subId, makeRequestEvent(bytes, { bits: 0 })]) });
+  for (let i = 0; i < 5; i++) ws.onmessage({ data: JSON.stringify(['EVENT', subId, await makeRequestEvent(bytes, { bits: 0 })]) });
   await tick(30);
   assert.equal(seen.length, 3, 'the road takes its burst, then refuses');
   assert.equal(new Set(seen).size, 3, 'each envelope has its own address');
   assert.ok(seen.every((a) => /^10\./.test(a)));
   ms += 60_000;
-  ws.onmessage({ data: JSON.stringify(['EVENT', subId, makeRequestEvent(bytes, { bits: 0 })]) });
+  ws.onmessage({ data: JSON.stringify(['EVENT', subId, await makeRequestEvent(bytes, { bits: 0 })]) });
   await tick(30);
   assert.equal(seen.length, 4, 'the road refills');
   road.stop();

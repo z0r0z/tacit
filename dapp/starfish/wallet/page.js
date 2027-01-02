@@ -4,14 +4,14 @@ import { keep, saw, forget, recall, stillConnected } from '/starfish/wallet/reme
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=ea13b67f';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=38695a66';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=c627dc22';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
+import { configureV2Wallet, receiptStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=beaebab6';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=f83a9d12';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 // preload-later:begin
-for (const u of ["/starfish/wallet/move.js?cb=413f164e","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/starfish/wallet/move.js?cb=f4bc4a4d","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=0d895f8f"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
@@ -58,7 +58,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null, last: null, keeping: null };   // last: the balances this device last saw, for showing only
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=d92da280').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=532e1610').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 // Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
@@ -181,10 +181,10 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   $('move').hidden = V2_ALPHA || !moveOpen();
   if (!$('move').hidden) {
-    (moveMod ||= import('/starfish/wallet/move.js?cb=413f164e')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=f4bc4a4d')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
-      address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
-    }));
+      address: () => S.address, provider: () => provider(), read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
+    }), () => { moveMod = null; });   // (not loaded: asked for again at the next paint)
   }
 }
 if (V2_ALPHA) {

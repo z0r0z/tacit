@@ -86,7 +86,9 @@ export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeo
           clearTimeout(timer); ctrls.delete(ctrl); live--; if (over) return;
           if (e.revert) return finish(reject, e);
           if (health && (!e.rpc || (health.strict && !SPENT.test(e.message)) || LIMITED.test(e.message))) { const kind = ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down'; health.fail(h, kind, kind === 'quota' ? toldMs(e) : null); }
-          last = e; if (next < list.length) launch(); else if (!live) { if (softNull) finish(resolve, null); else finish(reject, last); }
+          // what a node said of the call itself stands over a later node that was only busy or out of reach: whoever reads the error has to know a refusal from a lost line
+          if (!(last?.rpc && !LIMITED.test(last.message)) || (e.rpc && !LIMITED.test(e.message))) last = e;
+          if (next < list.length) launch(); else if (!live) { if (softNull) finish(resolve, null); else finish(reject, last); }
         },
       );
     };

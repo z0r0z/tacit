@@ -90,6 +90,7 @@ const wallet = {
   shortAddress: () => 'cafe',
   exodusCommitCalls: (to) => JSON.stringify([{ to: CORE, data: '0x47885781' + COMMITMENT }]),
   exodusBindCall: (to) => new Uint8Array(Buffer.from('aabbccdd' + BINDKEY + NK + word(BigInt('0x' + Buffer.from(to).toString('hex'))), 'hex')),
+  notes: () => JSON.stringify([11, 22, 33].map((x) => ({ asset: 1, value: '5', spent: x === 33 ? 3 : null }))),
   exodusNullifiers: () => new Uint8Array(Buffer.from('11'.repeat(32) + '22'.repeat(32) + '33'.repeat(32), 'hex')),
   exodusExitCalls: (state, witnesses, bound, to) => {
     assert.equal(Buffer.from(state).toString('hex'), Buffer.from(STATE).toString('hex'));

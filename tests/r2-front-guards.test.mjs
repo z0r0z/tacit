@@ -30,11 +30,18 @@ await test('poolPost and poolCollectOnce use the route fetch, never a bare fetch
     ok(!/(^|[^.\w])fetch\(/.test(s), `${name} has a bare fetch`);
     ok(/quietRelayFetch\(/.test(s), `${name} does not use the route fetch`);
   }
-  ok(/quietRelayFetch = apiFetch\(\{ ask: async \(\) => false, fetchImpl: noDirect \}\)/.test(SRC), 'the route fetch for vouchers never asks to go direct');
+  ok(/const quietRelayFetch = apiFetch\(\{ ask: async \(\) => false, fetchImpl: noDirect \}\)/.test(SRC), 'the route fetch for vouchers never asks to go direct');
+});
+
+await test('the page has its sealed reader before its first read: the route is imported with the page\'s other modules, under the one plain URL', async () => {
+  const at = SRC.indexOf("import { apiFetch, keeperFetch, walletRpcFetch } from '/private-route.js';"), set = SRC.indexOf('globalThis.__tacitRelayFetch ||= apiFetch();');
+  ok(at > 0 && set > at, 'a static import, then the reader');
+  ok(SRC.indexOf('\nresumeActivity();') > set, 'and only then the first look at what was under way (it asks after the jobs of the last visit by their ids)');
+  ok(!/import\('\/private-route\.js'\)/.test(SRC), 'no later import that the first reads would run ahead of');
 });
 
 await test('the voucher route fetch has a direct path that always fails', async () => {
-  const src = between(SRC, 'const noDirect = ', '\nconst quietRelayFetch = ');
+  const src = between(SRC, 'const noDirect = ', '\nconst quietRelayFetch');
   const lib = run(src, {}, 'noDirect');
   let err = null;
   try { await lib.noDirect('https://x/prover/pool/result?ids=1', {}); } catch (e) { err = e; }
@@ -196,6 +203,15 @@ await test('redeem: a new build waits for the resume and refuses while a kept pa
 await test('fast return says the offer changed only when it did', async () => {
   const go = between(SRC, 'async function tfGo(', '\nfunction ');
   ok(/const again = !!\(TF\.pin && !tfNoWorse\(o, TF\.pin\)\);/.test(go), 'again compares the new offer with the pinned one');
+});
+
+await test('a part of the page is asked for by its id, never by a bare name that finds nothing; a wallet left takes its Private receive sheet with it', async () => {
+  // (`$` is document.querySelector in the page's own files: a dashed name with no # or . in front would be a tag nobody wrote)
+  for (const f of ['front/main.js', 'front/sheets.js', 'front/tac.js', 'swap/card.js']) {
+    const bare = readFileSync(new URL(`../dapp/${f}`, import.meta.url), 'utf8').match(/\$\((['"`])[a-z]+(?:-[a-z0-9]+)+\1/g);
+    ok(!bare, `${f}: ${bare}`);
+  }
+  ok(between(SRC, 'function resetPrivate() {', '\n  pvReset();').includes("$('#sheet-stealth')?.remove();"), 'the sheet goes with the keys');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

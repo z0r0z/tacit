@@ -71,7 +71,7 @@ function setup({ paid, held, wrapStatus, plan: over = {}, sendFails = false, dep
     buildWrap: (a) => ({ ...a, depositId: '0x' + a.index.toString(16).padStart(64, 'd'), wrapOp: {} }),
     submitWrapSettle: async (a) => { M.order.push('settle'); M.settles.push(a); if (settleErr) throw new Error(settleErr); M.deposit = 2; } };
   const sendPrivate = async (o) => { M.order.push('send'); M.sends.push(o); if (sendFails) throw new Error('the relay is busy'); return { sent: { txHash: '0x' + 'ee'.repeat(32) } }; };
-  const L = makeLater({ keyHex: async () => '11'.repeat(32), signer: { address: '0x' + '01'.repeat(20) }, ethCall: async () => '0x', ux: async () => t, sendPrivate, store, chain: { chainId: 1, rpc: ['http://node.test'], keeper: null, deployBlock: 0, confirmations: 0 } });
+  const L = makeLater({ keyHex: async () => '11'.repeat(32), signer: { address: '0x' + '01'.repeat(20) }, ethCall: async () => '0x', ux: async () => t, sendPrivate, store, chain: { chainId: 1, rpc: ['http://127.0.0.1:9'], keeper: null, deployBlock: 0, confirmations: 0 } });
   const plan = { id: 'p', at: Date.now(), swapWei: '1', depositWei: '2', token: TAC, sym: 'TAC', dec: 18, to: ACCT, dest: { kind: 'tacit', pubHex: '02' + 'cd'.repeat(32), name: 'bob.wei' }, state: 'shielding', swapTx: SWAP_TX, tacBefore: '0', min: '1', ...over };
   return { L, M, plan };
 }
@@ -259,7 +259,7 @@ function node(over = {}) {                                  // every read answer
 }
 function later({ signer = {}, walletOf = null, knows = null, callRan = null, plans = [] } = {}) {
   const mem = new Map([['tacit-swap-later-v1', JSON.stringify(plans)]]), store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
-  return makeLater({ keyHex: async () => '11'.repeat(32), signer, ethCall: async () => '0x', store, walletOf, knows, callRan, prove: async () => ({}), chain: { chainId: 1, rpc: ['http://node.test'], keeper: null } });
+  return makeLater({ keyHex: async () => '11'.repeat(32), signer, ethCall: async () => '0x', store, walletOf, knows, callRan, prove: async () => ({}), chain: { chainId: 1, rpc: ['http://127.0.0.1:9'], keeper: null } });
 }
 const fakePool = (hash) => ({ sync: async () => ({ balance: 10n ** 18n, block: 123, leaves: 0 }), notes: () => [], refundBox: async () => REFUND, withdrawAndCall: async () => hash });
 const swapPlan = (o = {}) => ({ id: 'sw', at: Date.now(), state: 'waiting', swapWei: '1000', depositWei: '2000', token: '0x' + '70'.repeat(20), sym: 'USDC', dec: 6, to: ACCT, dest: { kind: 'address' }, gasWei: '0', depositedAt: Date.now(), ...o });

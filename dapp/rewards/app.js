@@ -1,6 +1,6 @@
 import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=0601c52e';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=ca55fc2e';
 import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
@@ -642,7 +642,7 @@ function paintPrivate(list) {
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
 let farmsP = null;
-const openFarms = () => (farmsP ||= Promise.all([import('/rewards/farms.js?cb=2bf9aaff'), readProgram()]).then(([m]) => { const f = m.mountFarms($('#pf-mine'), { here: connect.here, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
+const openFarms = () => (farmsP ||= Promise.all([import('/rewards/farms.js?cb=cce40656'), readProgram()]).then(([m]) => { const f = m.mountFarms($('#pf-mine'), { here: connect.here, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
   .catch((err) => { farmsP = null; console.warn('your positions:', err?.message || err); }));
 $('#pf-mine').addEventListener('click', (e) => {
   if (farmsP || !e.target.closest('[data-pf="open"]')) return;

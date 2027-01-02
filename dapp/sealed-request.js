@@ -263,7 +263,7 @@ export function makeSealedFetch({ keeper, chainId, gateway, forwarders = [], nos
     if (nostr) {
       try {
         const sealed = await sealRequest(gateway, reqs.length === 1 ? reqs[0] : reqs, { now: clock });
-        const out = await sealed.open(await nostr.carry(sealed.bytes, { signal }));
+        const out = await sealed.open(await nostr.carry(sealed.bytes, { signal, check: (b) => sealed.open(b) }));
         return reqs.length === 1 ? [out] : out;
       } catch (e) { last = e; }
     }

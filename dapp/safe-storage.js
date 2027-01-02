@@ -21,7 +21,8 @@ export function guardedStorage(base, { regenerable = [] } = {}) {
     return freed > 0;
   };
   return {
-    getItem(k) { try { const b = live(); const v = b ? b.getItem(k) : null; return v != null ? v : (mem.has(k) ? mem.get(k) : null); } catch { return mem.has(k) ? mem.get(k) : null; } },
+    // (what a full origin would not take is newer than what it still holds)
+    getItem(k) { if (mem.has(k)) return mem.get(k); try { const b = live(); return b ? b.getItem(k) ?? null : null; } catch { return null; } },
     setItem(k, v) {
       const s = String(v), b = live();
       if (b) {

@@ -126,8 +126,10 @@ const text = async (page, sel) => ((await page.textContent(sel).catch(() => ''))
 const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
 // a page on the harness. `ads`: what the board lists; `stubs`: the wallet module, the opener and the pair client are stood in for.
-async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false, adsDelay = 0 } = {}) {
+async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false, adsDelay = 0, kept = null } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme });
+  // (`kept`: records the lane left in this browser on an earlier visit, by their storage key)
+  if (kept) await page.addInitScript((k) => { for (const [key, rec] of Object.entries(k)) localStorage.setItem(key, JSON.stringify(rec)); }, kept);
   // new swaps wait for V2 (swap/atomic.js PAUSED): this test is of the live lane
   await page.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });
   const seen = [], errs = [], csp = [];
@@ -194,6 +196,34 @@ for (const [what, ads] of [['an empty board', []], ['a board with an ad of anoth
     ok(/Bitcoin and ETH swap is not available just now/.test(note) && !/That token is not in the list/.test(note), `${link.split('?')[1]}: the note names the swap, not a missing token (${note.slice(0, 90)})`);
     await l.page.close();
   }
+}
+
+console.log('no provider, with a swap started earlier: the card says where it is');
+{
+  const KEY = `tacit-fastbridge-pair-v1:mainnet:02${'ab'.repeat(32)}:`;
+  const rec = (role, phase) => ({ v: 1, role, id: 'aa11', phase, created: 1, updated: 1 });
+  const wayBack = (page) => page.evaluate(() => document.querySelector('#q a[href="/btc/#mine"]')?.textContent || null);
+  for (const [what, kept, path, says] of [
+    ['BTC locked, waiting for its claim', { [`${KEY}fwd:aa11`]: rec('bl', 'offered') }, '/swap/', true],
+    ['ETH locked with a provider', { [`${KEY}p1:swaps:aa11`]: rec('el', 'locked') }, '/swap/', true],
+    ['BTC locked, and a link that asks for the pair', { [`${KEY}fwd:aa11`]: rec('bl', 'refund-wait') }, '/swap/?from=BTC&to=ETH&amt=0.01', true],
+    ['a swap that is over', { [`${KEY}fwd:aa11`]: rec('bl', 'done'), [`${KEY}p1:swaps:bb22`]: rec('el', 'refunded') }, '/swap/', false],
+    ['a swap of which nothing was sent', { [`${KEY}fwd:aa11`]: rec('bl', 'built'), [`${KEY}p1:swaps:bb22`]: rec('el', 'accepted') }, '/swap/', false],
+    ['a quote, which is no swap', { [`${KEY}p1:quotes:aa11`]: { phase: 'asked' } }, '/swap/', false],
+    ['a record that cannot be read', { [`${KEY}fwd:aa11`]: 'not a record' }, '/swap/', false],
+    ['one that cannot be read beside one under way', { [`${KEY}fwd:aa11`]: null, [`${KEY}fwd:bb22`]: rec('bl', 'claimed') }, '/swap/', true],
+  ]) {
+    const { page, errs } = await fresh({ kept, path });
+    await probed(page);
+    const a = await wayBack(page), note = await text(page, '#q');
+    ok(says ? a === 'open it' && /You have a Bitcoin and ETH swap under way/.test(note) : a === null && !/under way/.test(note), `${what}: ${says ? 'its way back is shown' : 'nothing is said'} (${note.slice(0, 160)})`);
+    ok(errs.length === 0, `${what}: no page errors (${errs.join(' | ')})`);
+    await page.close();
+  }
+  const { page } = await fresh({ kept: { [`${KEY}fwd:aa11`]: rec('bl', 'offered') }, path: '/swap/?amt=0.5' });
+  await probed(page);
+  ok((await wayBack(page)) === null, 'a card that already holds an amount keeps its own line');
+  await page.close();
 }
 
 console.log('a provider: the switch appears, and the lane opens');

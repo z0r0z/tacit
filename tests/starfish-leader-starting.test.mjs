@@ -82,10 +82,11 @@ test('a deposit the leader refuses says what the leader said and that nothing wa
   leader.spend = () => reply(400, { error: { code: 7 } });
   const bare = await T.announce(spent, { short: 'cafe', pending: { kind: 'deposit' } }, false).then(() => null, (x) => x);
   assert.equal(bare.message, 'The leader did not take this deposit. Nothing was sent and nothing was taken. Press Deposit again for a fresh one.');
-  // a send keeps the leader's own answer (its row is what "Send it yourself" uses)
+  // a send says the same, and keeps its row (what "Send it yourself" uses)
   leader.spend = () => reply(400, { error: 'bad proof' });
   const send = await T.announce(spent, { short: 'cafe', pending: { kind: 'send' } }, false).then(() => null, (x) => x);
-  assert.equal(send.message, 'The Starfish node returned 400.');
+  assert.equal(send.message, 'The leader did not take this (it said: "bad proof"). Nothing was sent, and nothing left your balance.');
+  assert.equal(send.nodeReason, 'bad proof');
   assert.equal(rows().length, 1);
   assert.equal(rows()[0].status, 'refused');
   assert.equal(rows()[0].error, 'bad proof');

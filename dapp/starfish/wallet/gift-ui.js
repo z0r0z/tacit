@@ -3,8 +3,8 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
+import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=bbd47e0a';
 
 const CSS = `
 .sfg { display: grid; gap: 14px; margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
@@ -301,7 +301,7 @@ export function mountMakeGift(root, env) {
     list.dataset.key = key;
     list.replaceChildren(...(S.rows.length ? S.rows.map(row) : [el('li', {}, el('small', {}, 'No gift links made on this device.'))]));
   }
-  const stateText = (r) => (r.state === 'failed' ? 'Not sent' : r.state === 'sending' ? 'Not finished: press Check' : 'Sent');
+  const stateText = (r) => (r.state === 'failed' ? 'Not sent' : r.state === 'sending' ? 'Not finished: press Check' : r.state === 'unsure' ? 'No answer yet: press Check' : 'Sent');
   function row(r) {
     const a = assetOf(r.asset), d = S.detail?.[r.i];
     const acts = el('div', { class: 'sfg-acts' },
@@ -331,7 +331,7 @@ export function mountMakeGift(root, env) {
     try {
       const a = assetOf(r.asset), g = await giftAt(genv(), r.i, r.pinned), c = await giftContents(g.adapter);
       const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;   // `coming` is in balance terms (10 bps under the gift's worth), so no figure is given for it
-      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
+      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : r.state === 'unsure' ? 'Nothing is here yet. It may still be on its way: your activity says when that is known.' : 'Nothing is left here: it was claimed, or it never went out.' });
     } catch (e) { setDetail(r.i, { text: readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e) }); }
     S.looking = false;
   }

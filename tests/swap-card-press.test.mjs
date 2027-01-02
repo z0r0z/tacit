@@ -605,7 +605,7 @@ function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
   const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('function payoutRun('));
   assert.ok(src.includes('function payoutLine('), 'the payout store and its line are one block of card.js');
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
+  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, paidPayout, payoutLine, payoutAmt, payoutAuto, payoutHeld };`);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ }) };
 }
@@ -631,13 +631,33 @@ test('a kept payout is dropped after a week, and an entry that is not one is ign
   assert.deepStrictEqual(p.readPayouts(), []);
 });
 
-test('a payout that went through drops the kept one to that address and coin, and no other', () => {
+// (A payment that worked used to drop every one kept for the same address and coin: 100 TAC's payout, promised "by itself in a minute", was forgotten when 50 TAC was paid to the same person.)
+test('a payment that went through drops its own record, and what another swap left for the same address stays', () => {
+  const TO = ADDR1.toUpperCase().replace('0X', '0x'), ids = (p) => p.readPayouts().map((x) => x.id).sort(), P = { pub: '02' + 'ab'.repeat(32) };
   const p = payouts();
-  p.savePayout(rec({ id: 'a' })); p.savePayout(rec({ id: 'b', get: USDC_ })); p.savePayout(rec({ id: 'c', to: ADDR2 }));
-  p.dropPayoutsTo(ADDR1.toUpperCase().replace('0X', '0x'), ETH_);
-  assert.deepStrictEqual(p.readPayouts().map((x) => x.id).sort(), ['b', 'c'], 'the other coin and the other address stay');
-  p.dropPayout('b');
-  assert.deepStrictEqual(p.readPayouts().map((x) => x.id), ['c']);
+  p.savePayout(rec({ id: 'hundred', was: '0xtac:100', ...P })); p.savePayout(rec({ id: 'fifty', value: '3110000', was: '0xtac:50', ...P })); p.savePayout(rec({ id: 'usdc', get: USDC_ })); p.savePayout(rec({ id: 'other', to: ADDR2 }));
+  p.paidPayout({ to: TO, get: ETH_, leaf: 'fifty', units: null, was: '0xtac:50' });
+  assert.deepStrictEqual(ids(p), ['hundred', 'other', 'usdc'], 'its own coin’s record goes, and no other');
+  assert.strictEqual(p.payoutAuto(p.readPayouts().find((x) => x.id === 'hundred')), true, 'the other payment still goes on by itself');
+  // paid by hand with the tETH that was waiting: the one of that amount, one only
+  p.savePayout(rec({ id: 'twin', was: '0xtac:99', ...P }));
+  p.paidPayout({ to: TO, get: ETH_, units: 6220000n, was: 'teth:6220000' });
+  assert.deepStrictEqual(ids(p), ['hundred', 'other', 'usdc'], 'the first of that amount');
+  p.paidPayout({ to: TO, get: ETH_, units: 999n, was: 'teth:999' });
+  assert.deepStrictEqual(ids(p), ['hundred', 'other', 'usdc'], 'another amount pays none of them');
+  p.dropPayout('usdc');
+  assert.deepStrictEqual(ids(p), ['hundred', 'other']);
+});
+
+test('the same payment asked for twice, the first still under way: once the second went through, the first is asked about and never made by itself', () => {
+  const p = payouts(), pub = '02' + 'ab'.repeat(32);
+  p.savePayout(rec({ id: 'first', value: null, seen: false, pub, was: '0xtac:100' }));
+  p.paidPayout({ to: ADDR1, get: ETH_, leaf: 'second', units: null, was: '0xtac:100' });
+  const [x] = p.readPayouts();
+  assert.deepStrictEqual({ id: x.id, hold: x.hold, auto: p.payoutAuto(x), held: p.payoutHeld(x) }, { id: 'first', hold: true, auto: false, held: true });
+  p.putPayout('first', { seen: true, value: '6220000' });
+  assert.strictEqual(p.payoutHeld(p.readPayouts()[0]), false, 'once its coin has shown there is nothing left to look for');
+  assert.match(p.payoutLine(p.readPayouts()[0]), /0\.0622 tETH from your swap is in your private balance, not lost, but it was not sent to 0xa1a1…a1a1 yet\. <button/, 'and the line leaves it to the person');
 });
 
 test('the line says what is kept and where it was going, with the two buttons', () => {
@@ -661,8 +681,8 @@ test('a payout that did not start is kept when the swap says its tETH is waiting
   assert.match(go, /const rec = \(leaf, x\) => \(\{ id: leaf, to: lc\(to\), get: tokenOut,/);
   assert.match(go, /plan\.onLeaf = \(leaf\) => \{[^\n]*savePayout\(rec\(leaf, \{ value: null, seen: false \}\)\); \};\s*let res;\s*try \{ res = await pv\.swapOut\(plan/, 'noted before anything is sent');
   assert.match(go, /if \(e\?\.left\?\.leaf\) \{\s*savePayout\(rec\(e\.left\.leaf, \{ value: e\.left\.value, seen: e\.left\.seen, min: e\.left\.min \}\)\);/);
-  assert.match(go, /else if \(noted && !e\?\.pending\) dropPayout\(noted\);/, 'a job that may still go through keeps what was noted');
-  assert.match(go, /dropPayoutsTo\(to, tokenOut\);/);
+  assert.match(go, /else if \(noted && e\?\.pending\) \{[^\n]*\n\s*if \(e\.paying\) putPayout\(noted, \{ seen: true, run: now\(\) \}\);\s*payoutSoon\(PAYOUT_WAIT\[0\]\);\s*\} else if \(noted\) dropPayout\(noted\);/, 'a job that may still go through keeps what was noted, and it is looked at again');
+  assert.match(go, /paidPayout\(\{ to, get: tokenOut, leaf: noted, units: k0 === 'eth' \? units : null, was \}\);/);
   assert.match(card, /function payoutSay\(\) \{\s*const p = readPayouts\(\)\.find\(\(x\) => x\.seen !== false\);[^\n]*\n\s*if \(p && !S\.busy && !S\.note\) say\(payoutLine\(p\), 'err', true\);/, 'said when the card is idle and holds no other note');
   assert.ok(!/async function checkExits[\s\S]*?\n\}\n/.exec(card)[0].includes('payoutLine'), 'and not from checkExits, which runs while the card is still being mounted: its first paints would clear the line');
   assert.match(card, /const pr = e\.target\.closest\('\[data-payout-run\]'\);\s*if \(pr\) payoutRun\(pr\.dataset\.payoutRun\);/, 'and its button sets the card up');
@@ -673,9 +693,11 @@ test('a swap that stopped after the swap pays again with what it made, not with 
   assert.match(go, /S\.amt = e\.left\?\.value \? tidy\(plain\(BigInt\(e\.left\.value\), 8\)\) : kind === 'pout' \? '' : fitAmt\(S\.amt, true\)/, '100 TAC in is about 0.06 tETH out: the card is not left with 100 tETH');
 });
 
-test('a send on that stopped after the swap clears the amount, in both flows: another press would swap again', () => {
-  const clears = card.match(/else if \(e\?\.stayed\) \{ if \(S\.pay === payKey\) \{ S\.amt = ''; S\.q = null; \} say\(esc\(e\.message\), 'err', true\); \}/g) || [];
-  assert.strictEqual(clears.length, 2, 'the private swap, and the swap that begins with a public token (whose swapped flag is true by then)');
+test('a send on that stopped after the swap, and one that may still go through, clear the amount, in both flows: another press would pay again', () => {
+  assert.match(fn('privateGo'), /else if \(e\?\.stuck \|\| e\?\.stayed \|\| e\?\.pending\) \{ if \(S\.pay === payKey\) \{ S\.amt = ''; S\.q = null; \} say\(e\.stuck && !e\.pending \? exitLine\(e\.stuck\) : esc\(e\.message\), 'err', true\); \}/, 'the private swap');
+  const pin = fn('pinGo');
+  assert.match(pin, /else if \(e\?\.stayed \|\| e\?\.pending\) \{ if \(S\.pay === payKey\) \{ S\.amt = ''; S\.q = null; \} say\(esc\(e\.message\), 'err', true\); \}/, 'the swap that begins with a public token (whose swapped flag is true by then)');
+  assert.ok(pin.indexOf('e?.pending') < pin.indexOf('else if (swapped)'), 'before the branch that offers to swap the ETH again');
   assert.ok(!/e\?\.stayed && !swapped/.test(card), 'no branch waits for a state that cannot happen');
 });
 
@@ -809,6 +831,34 @@ test('a try that fails with its note held back (a job may be in flight) keeps th
   const t = tickOf({ standOf: () => (held ? 'busy' : 'free'), swapOut: async () => { held = true; throw new Error('settle timed out'); } }); t.put(t.mk());
   await t.payoutTick();
   assert.strictEqual(t.readPayouts()[0].run, t.clock.t, 'no tab sends it again until the job has had its time');
+});
+
+test('a try whose job may still go through says so, and not that the payment was not sent', async () => {
+  const may = Object.assign(new Error('The relay has it and has not said how it ended. This payment may still go through: do not send it again.'), { pending: true, paying: true, cause: new Error('settle timed out') });
+  const t = tickOf({ swapOut: async () => { throw may; } }); t.put(t.mk({ tries: 2 }));
+  await t.payoutTick();
+  assert.match(t.said.at(-1)[0], /may still go through: do not send it again/);
+  assert.ok(!t.said.some((s) => /was not sent to/.test(s[0])));
+  const x = t.readPayouts()[0];
+  assert.deepStrictEqual({ run: x.run, why: x.why }, { run: t.clock.t, why: 'relay: settle timed out' });
+  // a token payout: the way back to its escrow is kept as well, and the coin is still this payment’s until it is gone
+  const s = tickOf({ swapOut: async () => { throw Object.assign(may, { stuck: { recipe: { deadline: '1' }, escrow: '0x' + 'e5'.repeat(20), jobId: 'j' } }); } });
+  s.put(s.mk({ get: USDC_, sym: 'USDC', outMin: '690', outWei: '495', slip: 50 }));
+  await s.payoutTick();
+  assert.strictEqual(s.exits.length, 1); assert.strictEqual(s.readPayouts().length, 1);
+  assert.match(s.said.at(-1)[0], /may still go through/, 'not that its ETH is out of the pool, which is not known');
+});
+
+test('a payment that was asked for twice is never made the second time by itself: its coin is waited for, and then the person is asked', async () => {
+  let there = false;
+  const t = tickOf({ standOf: () => (there ? 'free' : 'gone'), noteAt: () => ({ leaf: '0xaa01', value: 6500000n }) }); t.put(t.mk({ value: null, seen: false, hold: true }));
+  await t.payoutTick();
+  assert.strictEqual(t.said.length, 0); assert.strictEqual(t.timers.at(-1).ms, 300e3);
+  there = true;
+  await t.payoutTick();
+  assert.strictEqual(t.swaps.length, 0, 'nothing is sent');
+  assert.match(t.said.at(-1)[0], /0\.065 tETH from your swap is in your private balance, not lost, but it was not sent to 0xa1a1…a1a1 yet\. <button/);
+  const n = t.timers.length; await t.payoutTick(); assert.strictEqual(t.swaps.length, 0); assert.strictEqual(t.timers.length, n, 'and it is not looked at again');
 });
 
 test('a token payout is sent at the price and slippage the holder accepted, and one without them is not run', async () => {

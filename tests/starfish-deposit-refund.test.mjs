@@ -17,7 +17,7 @@ const { rows, paintActs } = runInNewContext(part('const KINDS =', 'function bala
   part('const lands =', 'const no =') + part('const pct =', 'function gainOf(') + part('const fmt =', 'function feeStop(') + ';({ rows: line, paintActs })', {
   S, VIRTUAL, V2_ASSETS, V2_CONTRACTS: { swapZap: true }, feeShown, formatValue, document, $: id => document.getElementById(id),
   setInterval() {}, WAIT: 'usual wait', yld: null, gainOf: () => null, typed: () => amount, available: () => null,
-  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null, anyPick: () => null,
+  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null, anyPick: () => null, boxTip: () => null,
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
   psRows: () => [], psOn: () => null,   // no private swap is under way in this picture
 });

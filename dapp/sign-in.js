@@ -485,3 +485,5 @@ export async function copySecret(text) {
     } catch { /* not let yet */ }
   }
 }
+// Off the clipboard at once: for a press, which every browser lets a page do it on.
+export async function clearCopied() { await navigator.clipboard.writeText(''); copied?.abort(); }

@@ -25,7 +25,8 @@ const ROOT = new Uint8Array(32).fill(7);
 const FEE = 5_000n, E8 = 100_000_000n;
 const ETH = { id: 1, symbol: 'ETH' };
 const flush = (ms = 15) => new Promise((ok) => setTimeoutOf(ok, ms));
-const until = async (cond, what, ms = 6000) => { const stop = Date.now() + ms; while (Date.now() < stop) { const v = cond(); if (v) return v; await flush(10); } throw new Error(`timed out waiting for ${what}`); };
+// (a gift derives a key at 600,000 rounds: seconds on a busy machine)
+const until = async (cond, what, ms = 30_000) => { const stop = Date.now() + ms; while (Date.now() < stop) { const v = cond(); if (v) return v; await flush(10); } throw new Error(`timed out waiting for ${what}`); };
 
 // ───────── a stand-in wallet world: sends move value between the wallets by address, and land when told to ─────────
 function world() {

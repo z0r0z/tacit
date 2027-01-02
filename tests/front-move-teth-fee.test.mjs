@@ -29,13 +29,13 @@ const between = (from, to) => {
   if (a < 0 || b < 0) throw new Error(`cannot find ${JSON.stringify(from)} .. ${JSON.stringify(to)} in dapp/index.html`);
   return page.slice(a, b);
 };
-const src = between('const V1_MOVE_GAS', 'async function hxSendPoolOutGo') + '\n' + between('function hxMoveRows', 'function hxHandoff');
+const src = between('const V1_MOVE_GAS', 'async function hxSendPoolOutGo') + '\n' + between('function hxMoveRows', 'function hxHandoff') + '\n' + between('const feeAgreed = ', 'async function assetOutNow');
 
 // The relay: a fee per gas (what a quote at 450,000 gas costs is the plain quote), as the keeper's /quote does.
 const PER_GAS = 271_000_000n, PLAIN_GAS = 450_000n;
 const feeFor = (gas) => PER_GAS * BigInt(gas ?? PLAIN_GAS);
 
-function make({ bal = 10n ** 18n, onSend = null, h = '0xhash' } = {}) {
+function make({ bal = 10n ** 18n, onSend = null, h = '0xhash', shown = feeFor(700_000) } = {}) {
   const log = { quotes: [], sends: [], said: [], redraw: 0, links: 0 };
   const DEV = { chain: { chainId: 1, keeper: 'k' }, quote: null, gq: {}, bal, self: false, W: null };
   const W = {
@@ -45,7 +45,7 @@ function make({ bal = 10n ** 18n, onSend = null, h = '0xhash' } = {}) {
   DEV.W = W;
   const html = (s, ...v) => s.reduce((a, x, i) => a + x + (v[i] ?? ''), '');
   const stubs = {
-    say: (_, t) => log.said.push(String(t)), html, your: () => 'your wallet', HX: { tab: 'swap', mode: 'ppv1' }, DEV, HXD: {},
+    say: (_, t) => log.said.push(String(t)), html, your: () => 'your wallet', HX: { tab: 'swap', mode: 'ppv1' }, DEV, HXD: shown == null ? {} : { 1: { fee: shown, at: 0, p: null } },      // (what the card's fee row holds: hxDevFee)
     hxQuoteSoon: () => { log.redraw++; }, PROVE_AT: {}, E10: 10n ** 10n,
     parseUnits: (s) => BigInt(Math.round(Number(s) * 1e8)) * 10n ** 10n,
     setDeviceChain: () => {}, deviceSync: async () => {}, keeperRead: async () => {}, keeperDown: () => false,
@@ -90,6 +90,14 @@ await test('the press reads the quote at the move\'s gas and goes through', asyn
   ok(/Moved\./.test(t.log.said.at(-1)), `said ${t.log.said.at(-1)}`);
   ok(!t.log.said.some((x) => /fee/.test(x)), `a fee message appeared: ${t.log.said}`);
   ok(t.log.links === 1 && /\[link\]/.test(t.log.said.at(-1)), 'the transaction was not linked');
+});
+
+await test('a fee the card has not shown yet is shown first, and the next press pays it', async () => {
+  const t = make({ shown: null });
+  await t.press('v1');
+  ok(!t.log.sends.length && /The relay fee is 0\.000190 ETH, on top of the amount\./.test(t.log.said.at(-1)) && /press again/.test(t.log.said.at(-1)), `said ${t.log.said.at(-1)}`);
+  await t.press('v1');
+  ok(t.log.sends.length === 1 && t.log.sends[0].maxFee === (feeFor(700_000) * 5n) / 4n && /Moved\./.test(t.log.said.at(-1)), `second press said ${t.log.said.at(-1)}`);
 });
 
 await test('a move that landed with no hash to show (its answer was lost) says it is done, with no link', async () => {
@@ -156,7 +164,7 @@ function feeReader(answers) {
   const log = { fetched: 0 }, clock = { now: 1_000_000 };
   const scope = {
     HXD: {}, Date: { now: () => clock.now }, AbortSignal,
-    fetch: async () => { const a = answers[Math.min(log.fetched++, answers.length - 1)]; if (a === 'down') throw new TypeError('Failed to fetch'); return a; },
+    fetch: () => { throw new Error('the relay is asked through the private route only'); }, keeperFetch: async () => { const a = answers[Math.min(log.fetched++, answers.length - 1)]; if (a === 'down') throw new TypeError('Failed to fetch'); return a; },
   };
   const f = new Function('scope', `with (scope) { ${between('function hxDevFee', 'const hxDevKeep')}\nreturn { hxDevFee }; }`)(new Proxy(scope, { has: (t, k) => typeof k === 'string' && k in t }));
   const p = { slug: 1, keeper: 'https://k.test', pool: POOL };
@@ -229,7 +237,7 @@ await test('once the card has left the move into tETH, the ask is not made', () 
 });
 
 await test('the card\'s move branch reads the fee, asks again only for the quote that is current, and never for a missing wallet', () => {
-  const branch = between("if (m === 'ppv1' && units) {", '{ const h = hxHandoff(m, units)');
+  const branch = between("if ((m === 'ppv1' || m === 'ppout') && units) {", '{ const h = hxHandoff(m, units)');
   ok(/hxDevFee\(hxPp\(\)\)/.test(branch), 'does not read the fee');
   ok(/if \(my === HX\.seq\) hxFeeRetry\(!!fee \|\| !S\.key, String\(units\)\)/.test(branch), 'the retry is not tied to the current quote');
   ok(/return done\(hxMoveRows\(hxHandoff\(m, units\), fee\)\)/.test(branch), 'the row is not painted with the fee');

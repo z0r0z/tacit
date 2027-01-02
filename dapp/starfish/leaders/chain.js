@@ -30,7 +30,7 @@ export async function getReader(force = false) {
   const { jsonRpc } = await import('/json-rpc.js?cb=e832415e');
   const own = ownNode();
   if (own && localNode(own)) return (reader = jsonRpc([own], globalThis.fetch.bind(globalThis)));
-  const { walletRpcFetch } = await import('/private-route.js?cb=ea8c5718');
+  const { walletRpcFetch } = await import('/private-route.js?cb=c627dc22');
   return (reader = jsonRpc(CFG.nodes, walletRpcFetch(CFG.chainId)));
 }
 
@@ -66,6 +66,7 @@ export async function readState(r) {
     SEAT: W(v.SEAT), slotBlocks: Number(W(v.SLOT_BLOCKS)), houseSeats: Number(W(v.HOUSE_SEATS)), stakeToken: asAddress(v.stakeToken),
     houseGoneFrom: Number(W(v.houseGoneFrom)), proposedHouse: asAddress(v.proposedHouse),
   };
+  if (!isAddress(st.stakeToken)) throw new Error('seats: the stake token did not read as an address');      // (it goes into the commands the page offers to copy)
   // second round, which needs the first: this epoch's seed, who holds each seat, the slots still to come in this epoch, the token's symbol and decimals
   const epochLen = st.slotBlocks * EPOCH_SLOTS, firstSlot = st.epoch * EPOCH_SLOTS, lastSlot = firstSlot + EPOCH_SLOTS - 1;
   const later = [];                      // the first block of each slot of this epoch: leaderAt is read as the seats stand, so past slots answer too
@@ -114,13 +115,15 @@ async function logs(r, filter, from, to) {
   return (await Promise.all(parts.map(([a, b]) => one(a, b)))).flat();
 }
 
+// The block to read again from when a height is missing between two that are kept (a node that was behind answered "none" for a range it did not have yet): the landing before it.
+const gapFrom = (c) => { for (let i = 1; i < c.landed.length; i++) if (c.landed[i][0] !== c.landed[i - 1][0] + 1) return c.landed[i - 1][1]; return Infinity; };
 // Reads what is new since the cached scan and returns the picture. `onPart` is told when the landings are in (the seat events come in beside them).
 export async function readLogs(r, head, onPart) {
   const c = load();
   const to = Math.max(0, head - SAFE);
   const tasks = [];
   if (to > c.coreScanned) tasks.push((async () => {
-    const ls = await logs(r, { address: CFG.core, topics: [TOPIC.Landed] }, c.coreScanned + 1, to);
+    const ls = await logs(r, { address: CFG.core, topics: [TOPIC.Landed] }, Math.min(c.coreScanned + 1, gapFrom(c)), to);
     const known = new Set(c.landed.map((x) => x[0]));
     for (const l of ls) {
       const p = parseLanded(l); if (!p || known.has(p.height)) continue;
@@ -143,8 +146,9 @@ export async function readLogs(r, head, onPart) {
   if (tasks.length) save(c);
   const v = view(c); onPart?.(v);
   // the newest SAFE blocks are not kept (they can still move); they are read each time and added to the picture
-  const fresh = await readTail(r, c, to + 1, head);
-  return { ...v, landings: v.landings.concat(fresh.landings), seatEvents: v.seatEvents.concat(fresh.seatEvents), endpoints: v.endpoints.concat(fresh.endpoints) };
+  // (from where the kept ones end: a head lower than an earlier one's would read some of them twice)
+  const fresh = await readTail(r, c, Math.max(to, c.coreScanned, c.seatsScanned) + 1, head), kept = new Set(c.landed.map((x) => x[0]));
+  return { ...v, landings: v.landings.concat(fresh.landings.filter((x) => !kept.has(x.height))), seatEvents: v.seatEvents.concat(fresh.seatEvents), endpoints: v.endpoints.concat(fresh.endpoints) };
 }
 async function readTail(r, c, from, head) {
   if (from > head) return { landings: [], seatEvents: [], endpoints: [] };

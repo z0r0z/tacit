@@ -5,10 +5,10 @@
 // Box n of this flow is the wallet's ETH box at index TORNADO_BASE + n, and a new note takes the first n never used, so the keys alone find every
 // box again. A box is its own deposit's refund address.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=ea8c5718';
+import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=c627dc22';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=413f164e';
+import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
+import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=f4bc4a4d';
 import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js?cb=82058dec';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js?cb=9a63931b';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
@@ -136,7 +136,8 @@ export const isSpent = (text) => makeFlow({ provider: reader(), account: null, c
 const SHARED = { prover: null, cache: { pools: new Map(), loaded: null, inflight: new Map(), busy: 0 } };
 const prover = () => (SHARED.prover ||= workerProver('/fixed-pool-worker.js?cb=2999c092'));
 function dropProver() { try { SHARED.prover?.close(); } catch { /* gone */ } SHARED.prover = null; SHARED.cache.loaded = null; SHARED.cache.inflight.clear(); }
-const poolFlow = () => makeFlow({ provider: reader(), account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch() });
+// (the bundler is reached through the private route or not at all: this page's own policy lets it reach no bundler, so a direct send is not offered)
+const poolFlow = () => makeFlow({ provider: reader(), account: null, chainId: 1, poll: 3000, history: poolHistory(1), fetchImpl: bundlerFetch({ ask: () => false }) });
 const failedAt = new Map();
 export function warmProver() { if (!globalThis.navigator?.connection?.saveData) { try { prover(); } catch { /* made when it is needed */ } } }
 /// Reads the pool of a note of `den` wei and builds its tree ahead of the withdrawal. A failure is quiet: the withdrawal does it again.
@@ -213,13 +214,15 @@ const starfishFee = (fee) => BigInt(feeShown(fee?.assets?.find((x) => Number(x.a
 
 // The boxes this browser is waiting on, per account: { boxes: [{ n, at, inbox? }] }. One written before there could be several is a single { n, at }.
 const recKey = (short) => `tacit-starfish-tornado-v1:${short}`;
+const unkept = new Map();   // boxes the browser refused to keep, for as long as this page is open: two notes moved together must still not share one
 export function readRecs(short) {
+  if (unkept.has(short)) return unkept.get(short);
   try {
     const r = JSON.parse(localStorage.getItem(recKey(short)) || 'null');
     return (Array.isArray(r?.boxes) ? r.boxes : r ? [r] : []).filter((x) => Number.isSafeInteger(x?.n) && x.n >= 0 && x.n < 1e6);
   } catch { return []; }
 }
-function writeRecs(short, boxes) { try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { /* the keys still find the box */ } }
+function writeRecs(short, boxes) { unkept.delete(short); try { if (boxes.length) localStorage.setItem(recKey(short), JSON.stringify({ boxes })); else localStorage.removeItem(recKey(short)); } catch { unkept.set(short, boxes); } }
 const addRec = (short, rec) => writeRecs(short, [...readRecs(short).filter((r) => r.n !== rec.n), rec]);
 const dropRec = (short, n) => writeRecs(short, readRecs(short).filter((r) => r.n !== n));
 const FORGET_MS = 14 * 24 * 3600e3;   // an address nothing came to in two weeks is no longer watched here (the keys still find it)
@@ -231,6 +234,7 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const mounted = new WeakMap();
+const AUTO_MS = 90e3, AUTO_MOST_MS = 15 * 60e3;   // between two tries a box makes by itself: twice as long after each that failed
 
 const CSS = `
 .sft-in { display: grid; gap: 6px; }
@@ -260,15 +264,17 @@ const CSS = `
 
 /// Draws the move into `root`. env: { wallet(), connect(), address(), provider(), landed() }. Called again it repaints; while `root.hidden` it reads nothing.
 /// Notes can be added before signing in: they wait here, in memory, while their pool is read and its tree is built.
+/// A page that lays the move out in steps (/tornado/) gives `env.places` { notes, move, state }, elements inside `root`: each part is drawn into its own. `env.painted(m)` is called after a drawing.
 export function mountTornado(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden) { if (!m.state.busy) m.look(true); m.warm(); } return m; }
   injectCss();
   if (!document.getElementById('sft-css')) document.head.append(el('style', { id: 'sft-css' }, CSS));
   // notes: [{ text, den, on, spent }]   run: [{ den, step, text, bad, held }], the notes being moved now. gap: while the next note waits its turn, { until, go, stop }
-  const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, done: false, painted: null, inbox: null, inboxIndex: null, earn: false, recent: false, spread: false, gap: null };
-  root.classList.add('sfm');
-  const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
+  const S = { short: null, recs: [], used: [], deposits: [], fee: null, quote: null, gas: null, pricedAt: 0, lookedAt: 0, note: '', notes: [], run: [], busy: false, looking: false, msg: '', scanned: false, again: false, autoAt: 0, autoWait: AUTO_MS, done: false, painted: null, inbox: null, inboxIndex: null, earn: false, recent: false, spread: false, gap: null };
+  const places = env.places || null;
+  for (const p of places ? Object.values(places) : [root]) p.classList.add('sfm');
+  const say = (t) => { S.msg = t || ''; for (const p of root.querySelectorAll('.sfm-say')) p.textContent = S.msg; };
   const act = async (f) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
@@ -337,22 +343,24 @@ export function mountTornado(root, env) {
       S.lookedAt = Date.now();
       paint();
       const ready = S.used.filter((b) => waiting(b) && S.recs.some((r) => r.n === b.n));
-      if (ready.length && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
+      if (ready.length && !S.busy && Date.now() - S.autoAt > S.autoWait) { S.autoAt = Date.now(); finish(ready, { auto: true }); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your boxes right now. This keeps retrying.';
       paint();
     } finally { S.looking = false; if (S.again) { S.again = false; look(true); } }
   }
-  const agreed = (n) => { const v = readRecs(S.short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
+  const agreed = (short, n) => { const v = readRecs(short).find((r) => r.n === n)?.maxFee; return /^\d{1,18}$/.test(v || '') ? BigInt(v) : null; };
   function finish(boxes, { self = false, auto = false } = {}) {
+    const short = S.short;   // (the account of the press: another may be open by the time a box is done)
     act((w) => alone(async () => {
       let bad = null;
       for (const b of boxes) {
         // a box found by its keys alone is watched from the first press on
         const watched = waiting(b);
-        if (watched && !readRecs(S.short).some((r) => r.n === b.n)) addRec(S.short, { n: b.n, at: Date.now() });
-        try { await completeFromBox(w, b, { say, confirm: askYes, self, auto, watched, maxFee: agreed(b.n) }); dropRec(S.short, b.n); S.run = S.run.filter((r) => r.n !== b.n); S.done = true; m.env.landed?.(); } catch (e) { bad ||= e; }
+        if (watched && !readRecs(short).some((r) => r.n === b.n)) addRec(short, { n: b.n, at: Date.now() });
+        try { await completeFromBox(w, b, { say, confirm: askYes, self, auto, watched, maxFee: agreed(short, b.n) }); dropRec(short, b.n); S.run = S.run.filter((r) => r.n !== b.n); S.done ||= S.short === short; m.env.landed?.(); } catch (e) { bad ||= e; }
       }
+      S.autoWait = bad && auto ? Math.min(S.autoWait * 2, AUTO_MOST_MS) : AUTO_MS;
       S.scanned = false;
       if (bad) throw bad;
       say('');
@@ -548,7 +556,9 @@ export function mountTornado(root, env) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!m.env.address()) throw said('Connect an Ethereum wallet to send this.');
       if (!(await askYes(`Send ${show(b.held)} ETH from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`))) throw said('');
+      const short = S.short;
       await w.reclaimBox(TORNADO_BASE + b.n, ETH, to, { read });
+      dropRec(short, b.n); S.recs = readRecs(short);   // (it goes where its owner said: this page does not move it into Starfish behind that, or call it moved there)
       say('Sent.');
       S.scanned = false;
     });
@@ -565,7 +575,7 @@ export function mountTornado(root, env) {
     el('small', { role: 'status' }, r.text),
     el('span', { class: 'sft-bar', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { 'data-on': i < r.step || r.step === 2, 'data-now': i === r.step && r.step < 2 && !r.bad && !r.late && !r.held && !NOT_YET.test(r.text) }))))),
     S.gap ? el('div', { class: 'sft-gap' }, el('button', { type: 'button', onclick: S.gap.go }, S.gap.left > 1 ? 'Move the rest now' : 'Move it now'), el('button', { type: 'button', onclick: S.gap.stop }, 'Stop here')) : null);
-  function paintRun() { const t = root.querySelector('.sft-runs'); if (t) t.replaceWith(runTile()); else paint(); }
+  function paintRun() { const t = root.querySelector('.sft-runs'); if (t) { t.replaceWith(runTile()); m.env.painted?.(m); } else paint(); }
   function goLabel() {
     const c = cost();
     if (S.busy) return S.run.length ? 'Moving…' : 'One moment…';
@@ -583,40 +593,40 @@ export function mountTornado(root, env) {
         el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
   }
   function form(w) {
-    const out = [], spent = S.notes.filter((x) => x.spent).length;
+    const spent = S.notes.filter((x) => x.spent).length;
     const file = el('input', { type: 'file', name: 'backup', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
-    out.push(el('div', { class: 'sfm-tile' },
+    const notes = [
       S.notes.length ? el('div', { class: 'sft-list' }, ...S.notes.map((x) => el('label', { class: 'sft-note', 'data-spent': !!x.spent },
         el('input', { type: 'checkbox', checked: x.on, disabled: S.busy || !!x.spent, onchange: (e) => { x.on = e.target.checked; paint(); warm(); } }),
         el('b', {}, `${show(x.den)} ETH`), el('small', {}, x.spent ? 'Already withdrawn' : `note …${x.text.slice(-6)}`)))) : null,
       el('label', { class: 'sft-in' }, S.notes.length ? 'Add another note' : 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste tornado-eth-…, one or several', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => typed(e.target) })),
-      el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file,
+      el('div', { class: 'sfm-src' }, el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a backup'), el('button', { type: 'button', disabled: S.busy, onclick: () => (m.env.address() ? find() : m.env.connect()) }, 'Find with my wallet')), file];
+    const figures = [
       el('div', { class: 'sft-cost', 'aria-live': 'polite' }, ...costs()),
       picked().length > 1 ? el('div', { class: 'sft-spread' }, el('label', {}, el('input', { type: 'checkbox', name: 'spread', checked: S.spread, disabled: S.busy, onchange: (e) => { S.spread = e.target.checked; } }), 'Space them out, 10 to 40 minutes apart'),
         el('p', {}, 'Notes moved together are easy to link by their timing. To space them out, keep this page open until the last one leaves.')) : null,
-      w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null));
-    out.push(S.sayEl, el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()));
-    out.push(el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.'));
-    if (!w) return out;
-    out.push(S.inbox
+      w && picked().length ? earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }) : null];
+    const press = [el('button', { type: 'button', class: 'sfm-go', disabled: S.busy || (!!w && !picked().length), onclick: () => (m.env.wallet() ? start() : m.env.connect()) }, goLabel()),
+      el('p', {}, spent && !picked().length ? 'A note that was already withdrawn has nothing left to move.' : 'Your notes stay on this device. Keep this page open until they are withdrawn; the rest carries on when you come back.')];
+    const own = !w ? [] : [S.inbox
       ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
         el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }, () => {}); } }, 'Copy address'),
         earnControl(m.env, el, { box: S.inbox, index: S.inboxIndex, asset: ETH, say }),
         el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. It moves in by itself when it lands and this page is open.'))
-      : el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s own site instead'));
-    return out;
+      : el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s own site instead')];
+    return { notes, figures, press, own };
   }
+  const tile = (kids) => el('div', { class: 'sfm-tile' }, ...kids);
+  const sayLine = () => el('p', { class: 'sfm-say', role: 'status' }, S.msg);
   function paint() {
     const w = m.env.wallet();
-    S.sayEl = el('p', { class: 'sfm-say', role: 'status' }, S.msg);   // sits above the Move button, so a phone shows it
     const key = JSON.stringify([!!w, m.env.address(), S.short, S.busy, S.done, S.recent, S.run.length, S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => String(d.units)), S.notes.map((x) => [x.text.slice(-6), x.on, x.spent]), S.inbox]);
-    if (key === S.painted && root.childElementCount) { say(S.msg); return; }
+    if (key === S.painted && root.childElementCount) { say(S.msg); m.env.painted?.(m); return; }
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) if (i.type !== 'file') kept[i.name] = i.value;
     const open = new Set([...root.querySelectorAll('details[open]')].map((d) => d.dataset.k));
     const focus = root.contains(document.activeElement) ? document.activeElement.name : null;
-    const out = [], moving = S.busy && S.run.length;
-    if (S.run.length) out.push(runTile());
+    const out = [], moving = S.busy && S.run.length;   // out: what stands between the notes being moved and the form
     const holding = !w || moving ? [] : S.used.filter(waiting), change = !w || moving ? [] : S.used.filter((b) => b.held >= CHANGE_SEEN && isChange(b) === true);
     for (const b of holding) {
       out.push(el('div', { class: 'sfm-tile' },
@@ -635,17 +645,27 @@ export function mountTornado(root, env) {
       } else if ((S.done || (S.recent && !S.notes.length && !S.run.length)) && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved. Your ETH is private in Starfish.'),
         el('p', {}, 'It is in your balance above. The longer it stays, the harder it is to link to what went in.')));
     }
-    if (moving) out.push(S.sayEl, el('p', {}, S.spread && S.run.length > 1 ? 'Keep this page open until the last note leaves. A note that has not left yet is untouched.' : 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.'));
-    else out.push(...form(w));
-    if (change.length) out.push(changeBox(change, open, kept));
-    if (w && !holding.length && !moving) out.push(claimControl(el, say));
-    root.replaceChildren(...out);
+    const wait = moving ? el('p', {}, S.spread && S.run.length > 1 ? 'Keep this page open until the last note leaves. A note that has not left yet is untouched.' : 'Keep this page open. Proving takes about a minute on a computer and longer on a phone.') : null;
+    const after = [...(change.length ? [changeBox(change, open, kept)] : []), ...(w && !holding.length && !moving ? [claimControl(el, say)] : [])];
+    const running = S.run.length ? [runTile()] : [];
+    // (the line that says what is happening sits above the Move button, so a phone shows it; in steps, each step has it, and one step is open at a time)
+    if (places) {
+      const f = form(w);
+      places.notes.replaceChildren(tile(f.notes), sayLine(), ...(moving ? [] : f.own));
+      places.move.replaceChildren(...running, ...(moving ? [sayLine(), wait] : [tile(f.figures), sayLine(), ...f.press]));
+      places.state.replaceChildren(...out, sayLine(), ...after);
+    } else if (moving) root.replaceChildren(...running, ...out, sayLine(), wait, ...after);
+    else { const f = form(w); root.replaceChildren(...running, ...out, tile([...f.notes, ...f.figures]), sayLine(), ...f.press, ...f.own, ...after); }
     if (focus) root.querySelector(`input[name="${focus.replace(/["\\]/g, "")}"]`)?.focus({ preventScroll: true });
+    m.env.painted?.(m);
   }
   root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('sft-drop'); });
   root.addEventListener('dragleave', () => root.classList.remove('sft-drop'));
   root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('sft-drop'); upload(e.dataTransfer?.files?.[0]); });
-  m = { env, paint, look, warm, state: S };
+  /// Where the move stands, for a page that shows it in steps of its own. `total`: the chosen notes, in wei.
+  const facts = () => ({ notes: picked().length, total: picked().reduce((t, x) => t + x.den, 0n), busy: S.busy, moving: !!(S.busy && S.run.length), stuck: S.run.some((r) => r.bad || r.late || r.held), looked: !!S.lookedAt,
+    holding: S.used.filter(waiting).length, arriving: S.deposits.length, done: S.done, recent: S.recent });
+  m = { env, paint, look, warm, facts, state: S };
   mounted.set(root, m);
   paint();
   warm();

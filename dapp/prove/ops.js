@@ -98,7 +98,7 @@ async function ensureMainnet() {
 }
 async function connect({ change = false } = {}) {
   if (change && S.provider?.isWalletConnect) { await evm.disconnect(); change = false; }   // another account of a wallet app is another pairing
-  const got = change ? await evm.changeAccount() : await (await import('/trade/sign-in.js?cb=d92da280')).connectEvmSheet(evm);
+  const got = change ? await evm.changeAccount() : await (await import('/trade/sign-in.js?cb=532e1610')).connectEvmSheet(evm);
   if (!got) throw Object.assign(new Error('No wallet was connected.'), { code: 4001, closed: true });
   S.provider = got.provider; S.address = '0x' + got.address;
   paintWallet();
@@ -674,7 +674,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=ea8c5718')])
+  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=c627dc22')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

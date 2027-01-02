@@ -1,9 +1,10 @@
 import { hexToBytes, keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import { calmText } from '/relay-outcome.js?cb=ad7c898d';
-import { bestRoute } from '/swap/aggregate.js?cb=51f537d2';
-import { checkRoute, readAccess, readToken, permitTyped, permit2Typed, splitSig, randomNonce as permit2Nonce, encApprove, quoteTacitToToken, buildTacitToToken, quoteAnyToTac, buildAnyToTac } from '/swap/route.js?cb=34f9fb59';
+import { bestRoute } from '/swap/aggregate.js?cb=5d1deeeb';
+import { checkRoute, readAccess, readToken, permitTyped, permit2Typed, splitSig, randomNonce as permit2Nonce, encApprove, quoteTacitToToken, buildTacitToToken, quoteAnyToTac, buildAnyToTac } from '/swap/route.js?cb=dcef7280';
 import { makeTokenPools, poolState, RELAYER, KEEPERS, SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
+import { onRoad, relayFetchOf } from '/pool-road.js?cb=d8d395e6';
 export { SERVED };
 
 export const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -207,14 +208,14 @@ export async function notifyPool(token, get = globalThis.fetch, keepers = KEEPER
   return r.ok ? r.json().catch(() => null) : null;
 }
 export const HOP_GAS = BASE_GAS + 900_000n;
-export async function relayFee(gas = Number(BASE_GAS + 400_000n), get = globalThis.fetch, keeper = CHAIN.keeper, pool = null) {
-  const r = await get(`${keeper}/quote?gas=${gas}`, { signal: AbortSignal.timeout(10_000) });
+export async function relayFee(gas = Number(BASE_GAS + 400_000n), get = null, keeper = CHAIN.keeper, pool = null) {
+  const r = await (get || relayFetchOf(keeper))(`${keeper}/quote?gas=${gas}`, { signal: AbortSignal.timeout(20_000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !/^\d+$/.test(String(j.fee ?? '')) || (pool && lc(j.pool) !== lc(pool))) throw new Error('The relay could not quote its fee right now. Try again in a moment.');
   return BigInt(j.fee);
 }
-export async function depositFee(get = globalThis.fetch, keeper = CHAIN.keeper) {
-  const r = await get(`${keeper}/quote?gas=${BOX_GAS}`, { signal: AbortSignal.timeout(10_000) });
+export async function depositFee(get = null, keeper = CHAIN.keeper) {
+  const r = await (get || relayFetchOf(keeper))(`${keeper}/quote?gas=${BOX_GAS}`, { signal: AbortSignal.timeout(20_000) });
   const least = depositFeeOf(await r.json().catch(() => ({})));
   if (!r.ok || least == null) throw new Error('The relay could not quote its fee right now. Try again in a moment.');
   return BigInt(least);
@@ -279,7 +280,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   const mods = () => (modsP ||= (async () => {
     const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
     const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
-    return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm, gw, vkHash: pm.vkHash };
+    return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm: { ...wm, ...onRoad(wm) }, gw, vkHash: pm.vkHash };
   })().catch((e) => { modsP = null; throw e; }));
 
   async function artifact(name, sha) {
@@ -356,7 +357,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     await (await import('/pq-keys.js')).withPqKeys(keys, priv);      // the key's post-quantum root, as every page puts it on (pq-keys.js)
     if (wallets.has(key)) return wallets.get(key);
     const kv = { open: true, get: (k) => { try { return store.getItem(k); } catch { return null; } }, set: (k, v) => { try { store.setItem(k, v); } catch { } } };
-    rpc ||= m.wm.jsonRpc(chain.rpc);
+    rpc ||= m.wm.poolRpc(chain);
     const base = { chainId: chain.chainId, rpc, confirmations: chain.confirmations, logChunk: chain.logChunk };
     const w = hop
       ? m.wm.makeEvmPoolWallet({ zk: m.zk, keys, keeper: keeperOf(hop), store: kv, feed: true, prove,
@@ -389,18 +390,21 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (knows) return knows(h);
     if (walletOf) return true;
     if (!h) return undefined;
-    try { rpc ||= (await mods()).wm.jsonRpc(chain.rpc); return (await rpc('eth_getTransactionReceipt', [h], { found: true })) != null; } catch { return undefined; }
+    try { rpc ||= (await mods()).wm.poolRpc(chain); return (await rpc('eth_getTransactionReceipt', [h], { found: true })) != null; } catch { return undefined; }
   }
   async function receiptOf(h) {
-    try { rpc ||= (await mods()).wm.jsonRpc(chain.rpc); return await rpc('eth_getTransactionReceipt', [h], { found: true }); } catch { return undefined; }
+    try { rpc ||= (await mods()).wm.poolRpc(chain); return await rpc('eth_getTransactionReceipt', [h], { found: true }); } catch { return undefined; }
   }
   async function ranCall(plan) {
     if (!plan.escrow) return undefined;
     if (callRan) return callRan(plan);
     if (!plan.swapBlock || walletOf) return undefined;
     try {
-      rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
-      const logs = await rpc('eth_getLogs', [{ address: plan.hop?.router || ROUTER, topics: [CALL_EXECUTED, '0x' + word(plan.escrow)], fromBlock: '0x' + Math.max(0, Number(plan.swapBlock) - 2).toString(16), toBlock: 'latest' }]);
+      rpc ||= (await mods()).wm.poolRpc(chain);
+      // (as far back as one read on the private road goes, from the swap on: its call can run only before its deadline, minutes later)
+      const from = Math.max(0, Number(plan.swapBlock) - 2), to = Math.min(Number(BigInt(await rpc('eth_blockNumber', []))), from + 19_000);
+      if (to < from) return undefined;
+      const logs = await rpc('eth_getLogs', [{ address: plan.hop?.router || ROUTER, topics: [CALL_EXECUTED, '0x' + word(plan.escrow)], fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16) }]);
       return Array.isArray(logs) && logs.length ? { tx: logs[0].transactionHash } : null;
     } catch { return undefined; }
   }
@@ -408,12 +412,12 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   async function parked(plan) {
     if (!plan.escrow || walletOf) return false;
     try {
-      rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
+      rpc ||= (await mods()).wm.poolRpc(chain);
       return BigInt(plan.hop ? await rpc('eth_call', [{ to: plan.hop.token, data: '0x70a08231' + word(plan.escrow) }, 'latest']) : await rpc('eth_getBalance', [plan.escrow, 'latest'])) > 0n;
     } catch { return false; }
   }
   async function mined(h, failed = 'The approval did not go through. Nothing was deposited.') {
-    rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
+    rpc ||= (await mods()).wm.poolRpc(chain);
     const rc = signer.receipt ? await signer.receipt(h) : await (async () => { for (let i = 0; i < 80; i++) { const r = await rpc('eth_getTransactionReceipt', [h]).catch(() => null); if (r) return r; await sleep(3000); } return null; })();
     if (!rc) throw new Error('It has not confirmed yet. Check your wallet before sending anything again.');
     if (rc.status !== '0x1') throw new Error(failed);
@@ -692,7 +696,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     return plan;
   }
 
-  const boxRead = async (method, params, opts) => { rpc ||= (await mods()).wm.jsonRpc(chain.rpc); return rpc(method, params, opts); };
+  const boxRead = async (method, params, opts) => { rpc ||= (await mods()).wm.poolRpc(chain); return rpc(method, params, opts); };
   const boxArgs = (plan) => {
     const i = plan.boxIntent || {};
     try { return [BigInt(i.amount), BigInt(i.outLeaf0), BigInt(i.outLeaf1), String(i.memo0Hash), String(i.memo1Hash), String(i.refund), BigInt(i.deadline), BigInt(i.nonce)]; }
