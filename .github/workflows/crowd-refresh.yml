@@ -24,6 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # Count setup against the budget too. Leave about three minutes for cache save and cleanup.
+      - name: Set snapshot deadline
+        run: echo "CROWD_DEADLINE=$(( $(date +%s) + 22 * 60 ))" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,10 +44,36 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright-core install --with-deps chromium
 
+      - name: Restore completed helpdesk days
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/crowd-helpdesk
+          key: crowd-helpdesk-v1-${{ hashFiles('tools/crowd-helpdesk.mjs', 'helpdesk/lease.mjs', 'helpdesk/server.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: crowd-helpdesk-v1-${{ hashFiles('tools/crowd-helpdesk.mjs', 'helpdesk/lease.mjs', 'helpdesk/server.mjs') }}-
+
       - name: Take the snapshot
+        id: snapshot
         env:
+          CROWD_HELPDESK_CACHE: ${{ runner.temp }}/crowd-helpdesk
           GH_TOKEN: ${{ github.token }}
-        run: node tools/crowd-snapshot.mjs
+        run: |
+          remaining=$(( CROWD_DEADLINE - $(date +%s) ))
+          if (( remaining <= 0 )); then
+            echo "::error::Setup exhausted the Crowd snapshot budget"
+            exit 1
+          fi
+          timeout -k 10s "${remaining}s" node tools/crowd-snapshot.mjs
+
+      # Retain verified days even on an interrupted walk. Snapshot failure still blocks the PR.
+      - name: Save completed helpdesk days
+        if: "!cancelled() && github.ref == 'refs/heads/main' && (steps.snapshot.outcome == 'success' || steps.snapshot.outcome == 'failure')"
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/crowd-helpdesk
+          key: crowd-helpdesk-v1-${{ hashFiles('tools/crowd-helpdesk.mjs', 'helpdesk/lease.mjs', 'helpdesk/server.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Rebuild and check
         run: |
