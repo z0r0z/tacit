@@ -14,9 +14,9 @@ import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } 
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { tabKeyRead } from '/tab-key.js?cb=72e0208a';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=f3a9094f';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=5f2d6db3';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=c18eff8c';
+import { mountFarm } from '/trade/farm.js?cb=b28193be';
 import { mountLimit } from '/trade/limit.js?cb=d697599b';
 import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
 import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
@@ -858,7 +858,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => connect.here();
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=fe493f42').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=0776cef1').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));

@@ -56,7 +56,7 @@ function loadHost(who) {
     return { use, evm, factory: wm.default, core: v2.V2_CONTRACTS.chain, quote: v2.readV2Fee };
   }).catch((e) => { lib = null; throw e; }));
 }
-const pickSheet = (list) => import('/trade/sign-in.js?cb=ab614e29').then((m) => m.pickWalletSheet(list));
+const pickSheet = (list) => import('/trade/sign-in.js?cb=d92da280').then((m) => m.pickWalletSheet(list));
 
 export function makeStarfishPay({ conn, host = loadHost, kept = recall, keepRoot = keep, drop = forget, pick: sheet = pickSheet }) {
   let owner = null;                                   // the Ethereum account of the Starfish wallet in use

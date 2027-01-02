@@ -2,7 +2,7 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and as smoothly as it
 // moves, at half the frames once it has been left alone for a while, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=a031f1ae";
-import { lander } from "/lander/scene.js?cb=c5948894";
+import { lander } from "/lander/scene.js?cb=38d08408";
 import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=223362fc";
 
 const ACCENT = "155,208,176", MOST = 2400;           // MOST: the most device pixels across that are drawn
@@ -11,7 +11,7 @@ const EASE = 17;                                     // how quickly the picture 
 const IDLE = 4;                                      // seconds of stillness after which the drift is drawn at half the frames
 const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(() => fn(performance.now()), 16);
 
-let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, top = 0, right = 0, still = false, near = false, drift = false, light = false;
+let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, top = 0, right = 0, head = 0, still = false, near = false, drift = false, light = false;
 let beat = 0, rested = 0;                            // the least time between two frames (ms), and how long the page has been still (s)
 let away = 0, open = false;                          // the first screen's coins: 0 there, 1 turned away for the card
 let arrive = 1;                                      // and on a page just opened at its first screen: 0 not yet there, 1 there. They come in over IN seconds, from the first frame drawn
@@ -22,7 +22,7 @@ let stage = null, scene = null, phase = -LEAD, to = -LEAD, mid = -LEAD, shown = 
 export function handle(msg) {
   if (msg.type === "add") { canvas = msg.canvas; still = !!msg.still; drift = !!msg.drift && !still; }
   if (msg.type === "add" || msg.type === "size") {
-    if (msg.width !== width || msg.height !== height || msg.ratio !== ratio || !!msg.narrow !== narrow || msg.top !== top || msg.right !== right) { ({ width, height, ratio, top, right } = msg); narrow = !!msg.narrow; stage = null; }
+    if (msg.width !== width || msg.height !== height || msg.ratio !== ratio || !!msg.narrow !== narrow || msg.top !== top || msg.right !== right || msg.head !== head) { ({ width, height, ratio, top, right, head } = msg); narrow = !!msg.narrow; stage = null; }
   }
   if ("light" in msg && !!msg.light !== light) { light = !!msg.light; stage = null; }      // the page's own light or dark: the inks are laid for it
   if ("near" in msg) { if (msg.near && !near) snap = true; near = !!msg.near; }
@@ -38,7 +38,7 @@ function build() {
   const a = width / height, w = Math.min(960, 540 * a), h = Math.min(540, 960 / a);
   const dots = Math.min(2, ratio, MOST / width), was = scene?.live;
   stage = createStage(canvas, { crop: [(960 - w) / 2, (540 - h) / 2, w, h], clear: true, weave: true, light, grid: Math.min(1, Math.max(level || width > 900 ? FINE[level] : PHONE, (CELL * w) / (3 * width * dots))) });
-  scene = lander({ inkId: (rgb) => stage.inkId(rgb) }, ACCENT, { narrow, wide: w, high: h, top: (540 - h) / 2 + (top * h) / height, right: (960 - w) / 2 + (right * w) / width, bar: (84 * h) / height });
+  scene = lander({ inkId: (rgb) => stage.inkId(rgb) }, ACCENT, { narrow, wide: w, high: h, top: (540 - h) / 2 + (top * h) / height, right: (960 - w) / 2 + (right * w) / width, bar: (84 * h) / height, head: (540 - h) / 2 + (head * h) / height });
   if (was) Object.assign(scene.live, was);
   stage.fit(width, dots);
   shown = NaN;

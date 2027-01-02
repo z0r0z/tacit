@@ -1,10 +1,19 @@
 (function () {
   // the sheets the first paint does not wait for are asked for as print ones (index.html): each is the screen's as soon as it is here
-  document.addEventListener('load', function (e) { var l = e.target; if (l && l.tagName === 'LINK' && l.rel === 'stylesheet' && l.media === 'print') l.media = 'all'; }, true);
   // Sign in, pressed before the page's module could answer: the button says so, and is answered when it is here (front/main.js)
   document.addEventListener('click', function (e) {
     var w = e.target.closest && e.target.closest('#wallet');
     if (w && !w.onclick) { window.__walletAsk = 1; document.getElementById('wallet-label').textContent = 'Opening…'; }
+  }, true);
+  // (the front page's own, #page-css, once something is painted: the styles in the page are the part of it that the plain page shows. `whole`: it is in already, see below)
+  var whole = false;
+  document.addEventListener('load', function (e) {
+    var l = e.target, on = function () { if (l) l.media = 'all'; l = null; };
+    if (!l || l.tagName !== 'LINK' || l.rel !== 'stylesheet' || l.media !== 'print') return;
+    if (l.id !== 'page-css') return on();
+    if (whole) return;
+    try { new PerformanceObserver(function () { setTimeout(on, 0); }).observe({ type: 'paint', buffered: true }); } catch (err) { }
+    setTimeout(on, 1000);      // a tab in the background paints nothing
   }, true);
   // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
   var rail = false;
@@ -99,6 +108,11 @@
     }
     // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
     if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
+    // any address but the plain one shows more than the styles in the page dress (a view of the app, the card open, a sheet): its first paint waits for the whole sheet
+    if (loc.pathname === '/' && (loc.hash.length > 1 || document.documentElement.classList.contains('hx-on')) && document.querySelector && document.write) {
+      var sheet = document.querySelector('link[rel="preload"][href^="/front/page.css"]');      // only the front page has it: the pages made from it carry the sheet whole
+      if (sheet) { whole = true; document.write('<link rel="stylesheet" href="' + sheet.getAttribute('href') + '">'); }
+    }
     // at its top the front page wears the top menu; scrolled, the side one (front/menu.js). Not on the app's own views, which are links with a hash
     if (loc.pathname === '/' && (!loc.hash || loc.hash === '#' || /^#(?:card=|(?:shield|earn)\/)/.test(loc.hash))) document.documentElement.setAttribute('data-menu', 'top');
     // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there
@@ -110,7 +124,7 @@
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=3d302830';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=23f438d5';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
@@ -118,6 +132,11 @@
         tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=0b1b47ab';
         document.head.appendChild(tac);
       }
+    }
+    // and a link to the swap card the card's code, whose links wait in the page's #warm template until something reaches for it (front/main.js swcWarm)
+    if (/^#(?:card=(?:swap|shield)|shield\/|\/defi\/swap)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search)) {
+      var warm = document.getElementById('warm');
+      if (warm && warm.content) document.head.appendChild(warm.content);
     }
   } catch (e) { }
 })();

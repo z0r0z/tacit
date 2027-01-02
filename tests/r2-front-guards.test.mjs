@@ -30,11 +30,11 @@ await test('poolPost and poolCollectOnce use the route fetch, never a bare fetch
     ok(!/(^|[^.\w])fetch\(/.test(s), `${name} has a bare fetch`);
     ok(/quietRelayFetch\(/.test(s), `${name} does not use the route fetch`);
   }
-  ok(/quietRelayFetch = m\.apiFetch\(\{ ask: async \(\) => false, fetchImpl: noDirect \}\)/.test(SRC), 'the route fetch for vouchers never asks to go direct');
+  ok(/quietRelayFetch = apiFetch\(\{ ask: async \(\) => false, fetchImpl: noDirect \}\)/.test(SRC), 'the route fetch for vouchers never asks to go direct');
 });
 
 await test('the voucher route fetch has a direct path that always fails', async () => {
-  const src = between(SRC, 'const noDirect = ', '\nimport(');
+  const src = between(SRC, 'const noDirect = ', '\nconst quietRelayFetch = ');
   const lib = run(src, {}, 'noDirect');
   let err = null;
   try { await lib.noDirect('https://x/prover/pool/result?ids=1', {}); } catch (e) { err = e; }

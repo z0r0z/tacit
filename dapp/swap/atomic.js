@@ -2,7 +2,7 @@ import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=d4b2bf2
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=72e0208a';
 import { swapSetup } from '/pool-v2/swap-providers.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=fe493f42';
+const BTC_MODULE = '/trade/btc.js?cb=0776cef1';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=92a18526';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;

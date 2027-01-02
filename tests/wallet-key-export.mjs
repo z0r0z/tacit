@@ -107,7 +107,7 @@ try {
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   ok(/^[0-9a-f]{64}$/.test(copied), 'the second press puts the 64-character key on the clipboard');
   ok(await text('#w-backup') === 'Copy key', 'and the button goes back to Copy key');
-  ok(/cleared from the clipboard in a minute/.test(await page.evaluate(() => document.body.textContent)), 'the page says the copy is cleared from the clipboard in a minute');
+  ok(/clears the clipboard after a minute/.test(await page.evaluate(() => document.body.textContent)), 'the page says the copy is cleared from the clipboard in a minute');
   await page.waitForTimeout(61000);
   ok((await page.evaluate(() => navigator.clipboard.readText())) === '', 'a minute later the key is no longer on the clipboard');
 

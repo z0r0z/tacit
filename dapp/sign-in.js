@@ -93,7 +93,7 @@ const CSS = `
 .si-get { padding: 3px 9px; font-size: 12px; color: var(--mute); border: 1px solid var(--hair-2); border-radius: 999px; }
 .si-lbl { margin: 8px 2px 0; font-size: 12px; color: var(--mute); }
 .si-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; margin-top: 2px; }
-.si-link { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; margin: 0; padding: 0 4px; font: 400 13px/1.3 var(--sans, system-ui, sans-serif); color: var(--mute); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.si-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin: 0; padding: 0 4px; font: 400 13px/1.3 var(--sans, system-ui, sans-serif); color: var(--mute); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .si-link b { margin-inline-start: 4px; font-weight: 600; color: var(--ink); }
 @media (hover: hover) { .si-link:hover { color: var(--ink); } }
 .si-note { margin: 0; font-size: 13px; color: var(--mute); }
@@ -280,7 +280,7 @@ export function mountSignIn(root, { open, evm, frame = null, onOpen = () => {}, 
   const askPass = ({ error = '' } = {}) => new Promise((done) => {
     draw('pass', { title: 'Open your wallet', help: false, back: leave, focus: '#ws-pass', body: html`<div class="si si-in" id="ws-in">
       <p class="si-note">Enter the passphrase you saved this key with.</p>
-      <input id="ws-pass" type="password" aria-label="Passphrase" aria-describedby="ws-key-error" autocomplete="current-password">
+      <input id="ws-pass" type="password" aria-label="Passphrase" aria-describedby="ws-key-error" autocomplete="new-password">
       <p class="si-bad" id="ws-key-error" role="alert">${error}</p>
       <button class="si-btn" type="button" id="ws-pass-go" disabled>Open wallet</button></div>` });
     const input = $('#ws-pass'), go = $('#ws-pass-go');

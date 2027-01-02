@@ -308,8 +308,8 @@ export function starCalls(S, p, { wei, to, deadline }) {
 export function planPut(S, me, { ids, sell = false, pay = 'tac', slip = 10, seen, name = VAULTS.habit }) {
   const n = ids.length;
   if (!n) return fail(`Pick ${name.a || 'a'} ${name.one} of yours.`);
-  if (n > MOST) return fail(`Put in up to ${MOST} at a time.`);
-  const shares = sharesFor(S.vault, n), calls = [...allowNfts(S, me, 'vault', name.many), { to: S.vault.address, data: depositData(ids, me.address), value: 0n, what: `put ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} in the vault` }];
+  if (n > MOST) return fail(`Deposit up to ${MOST} at a time.`);
+  const shares = sharesFor(S.vault, n), calls = [...allowNfts(S, me, 'vault', name.many), { to: S.vault.address, data: depositData(ids, me.address), value: 0n, what: `deposit ${n === 1 ? `the ${name.one}` : `${n} ${name.many}`} in the vault` }];
   if (!sell) return { calls, shares, tac: 0n, lost: 0 };
   const s = planSellShares(S, me, { amount: shares, pay, slip, seen, name, fresh: true });
   return s.error ? s : { ...s, calls: [...calls, ...s.calls], shares };
@@ -369,7 +369,7 @@ export function planRemove(S, me, { lp, side = SIDE.both, ids = [], slip = 10, d
 // Open the pool: the wallet's NFTs against `price` TAC for each share they mint.
 export function planOpen(S, me, { ids, price, deadline, name = VAULTS.habit }) {
   if (S.pool) return fail('There is a pool already: add to it.');
-  if (!ids.length) return fail(`Pick the ${name.many} to put in.`);
+  if (!ids.length) return fail(`Pick the ${name.many} to deposit.`);
   if (ids.length > MOST) return fail(`Open it with up to ${MOST} ${name.many}, and add the rest after.`);
   if (!(price > 0n)) return fail(`Name the price of one ${name.one} in TAC.`);
   const shares = sharesFor(S.vault, ids.length), tac = (shares * price) / E18, enough = (n) => { const x = sharesFor(S.vault, n); return x * ((x * price) / E18) >= (name.deep || DEEP); };

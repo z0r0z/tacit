@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 
 const rd = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const main = rd('dapp/front/main.js'), html = rd('dapp/index.html'), card = rd('dapp/swap/card.css');
+const main = rd('dapp/front/main.js'), html = rd('dapp/index.html') + rd('dapp/front/page.css'), card = rd('dapp/swap/card.css');
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ok   ' + m); } else { fail++; console.log('FAIL   ' + m); } };
 

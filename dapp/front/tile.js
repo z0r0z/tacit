@@ -57,12 +57,23 @@ export function sfAmount(raw, pool, pay) {
   if (fraction.length > places) return { error: `Use at most ${places} decimal places for this deposit.` };
   return { amount: (whole || '0') + (fraction ? '.' + fraction : '') };
 }
+/** What is wrong with the amount, under its field: in the place and shape front/main.js has for the same (amountHint), so each takes up what the other said. */
+function amountSays(input, text) {
+  const row = input.closest('.fm'), next = row?.nextElementSibling;
+  let n = next?.matches('[data-amt-hint]') ? next : null;
+  if (!text) { if (n) { n.remove(); input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); } return; }
+  if (!n) { n = document.createElement('p'); n.className = 'note err'; n.dataset.amtHint = ''; n.id = `${input.id}-hint`; n.setAttribute('role', 'status'); row.after(n); }
+  n.textContent = text;
+  input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', n.id);
+  input.focus();
+}
 /** Where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`). */
 export function linkOf(s, input) {
   const p = poolOf(s.pool), [pk] = payOf(p, s.pay), q = new URLSearchParams();
   const { amount, error } = sfAmount(input?.value ?? s.amt, p, pk);
   input?.setCustomValidity(error || '');
-  if (error) { input?.reportValidity(); return null; }
+  if (input) amountSays(input, error);
+  if (error) return null;
   if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (amount) q.set('amt', amount); return `/starfish/?${q}`; }
   if (amount) { q.set('enter', amount); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
   const qs = q.toString();
@@ -71,7 +82,9 @@ export function linkOf(s, input) {
 /** What a coin it can be paid with becomes, under its name in the picker. */
 export const paySub = (p, k) => (p.solo ? `private ${p.sym}` : p.at === 'tide' ? (k === 'eth' ? 'half is swapped for the pair’s coin' : 'half is swapped for ETH')
   : { usdc: 'zapped into private DAI', usdt: 'zapped into private DAI' }[k] || `private ${p.sym}`);
-/** The receipt's three rows, [name, value, what it means]. `f` is what is known of the pool, in words: { gain, apr, pts }. One not known yet is said so, never guessed. */
+/** The days a figure was read over, in words: "over the last …". */
+export const spanText = (days) => (days >= 1.5 ? `${Math.round(days)} days` : 'day');
+/** The receipt's three rows, [name, value, what it means]. `f` is what is known of the pool, in words: { gain, apr, span, pts }. One not known yet is said so, never guessed. */
 export function rowsOf(p, pk, f = {}) {
   const sf = p.at === 'sf', [, psym] = payOf(p, pk), pts = sf ? f.pts : null;
   return [
@@ -79,7 +92,7 @@ export function rowsOf(p, pk, f = {}) {
       sf ? 'A private note in Starfish, yours alone to spend' : p.solo ? `A private note of ${p.sym} in the Tide Pool, yours alone to spend` : 'A private note of the pair’s liquidity in the Tide Pool, yours alone to spend'],
     sf ? ['Earned since launch', f.gain || '–', `A share of the Starfish ${p.sym} pool is worth this much more than when the pool opened, from the fees that stay in it`]
       : ['Yield a year', f.apr || (p.solo ? 'none yet' : '–'), p.solo ? `From the pool's own fees: every send and exit leaves a little in the pool, for the ${p.sym} that stays. What the pool paid, not a promise`
-        : `The ${p.sym}/ETH pair's swap fees over the last 7 days, plus what the pool's own rules add. What the pool paid, not a promise`],
+        : `The ${p.sym}/ETH pair's swap fees over the last ${f.span || '7 days'}, plus what the pool's own rules add. What the pool paid, not a promise`],
     pts ? ['Points on top', `≈ ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% in TAC, over ${pts.days} days`, 'Starfish points: season 2 pays TAC for them each day, at today’s deposits and prices']
       : ['Exit fee', '0.1%, kept by the pool', 'Each exit leaves 0.1% in the pool, for the notes that stay'],
   ];
@@ -140,7 +153,13 @@ export function wireTile(box, api, signal) {
     else if (t.id === 'sf-go') go();
     else api.ask('sfw' in t.dataset ? 'withdraw' : 'sfv1' in t.dataset ? 'v1' : 'pay');
   });
-  on('input', (e) => { if (e.target.id !== 'sf-amt') return; e.target.setCustomValidity(''); api.amount(e.target.value); });
+  on('input', (e) => {
+    if (e.target.id !== 'sf-amt') return;
+    const s = api.get(), p = poolOf(s.pool);
+    e.target.setCustomValidity('');
+    if (!sfAmount(e.target.value, p, payOf(p, s.pay)[0]).error) amountSays(e.target, '');
+    api.amount(e.target.value);
+  });
   on('change', (e) => { if (e.target.id !== 'sf-coin') return; const s = api.get(), k = e.target.value; if (k === payOf(poolOf(s.pool), s.pay)[0]) return; api.set({ ...pickPool(s.pool, k) }); focus('.coin[data-pk="sf-coin"]'); });
   on('keydown', (e) => {
     if (e.target.id === 'sf-amt') { if (e.key === 'Enter') { e.preventDefault(); go(); } return; }
@@ -177,4 +196,23 @@ function early() {
   for (const ev of ['pointerdown', 'keydown']) box.addEventListener(ev, () => { TILE.touched = true; }, on);
   wireTile(box, { get: () => TILE, set, amount: (v) => { TILE.amt = v; }, ask: (what) => { TILE.then = what; } }, off.signal);      // its own code opens these: done when main.js is there
 }
-if (typeof document !== 'undefined') early();
+/* ---- the page the button leads to ---- */
+const warmed = new Set();
+/** What a page is made of, its scripts and styles by the list in its own head, less those this page has: fetched behind everything else, so the page itself is most of what is left to
+ *  load when it is opened. Once for each page, and not where the browser is told to save data. Asking for the page also has the site's edge look for a newer one before it is needed. */
+export async function warm(page) {
+  if (!page || page === location.pathname || warmed.has(page) || navigator.connection?.saveData) return;
+  warmed.add(page);
+  const html = await fetch(page, { priority: 'low' }).then((r) => (r.ok ? r.text() : ''), () => '');
+  for (const [, href] of html.matchAll(/<link rel="(?:modulepreload|stylesheet)" href="(\/[^"]+)"/g)) {
+    if (!performance.getEntriesByName(new URL(href, location.href).href).length) fetch(href, { priority: 'low' }).then((r) => r.blob()).catch(() => {});
+  }
+}
+if (typeof document !== 'undefined') {
+  early();
+  // once the card is opened or being used, whoever holds it, for the pool it then shows: heard on the window, after everything that draws the card for the same press
+  window.addEventListener('click', (e) => {
+    const k = e.target.closest?.('.hero-go [data-hx], #hx-body') && !e.target.closest('#sf-go') && document.querySelector('#hxd [aria-checked="true"]')?.dataset.pl;
+    if (k) warm(poolOf(k).page || '/starfish/');
+  }, { passive: true });
+}

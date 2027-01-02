@@ -1,5 +1,5 @@
 // The sign-in of every page beside the front page, and its connect: the shared view (sign-in.js) in a sheet of its own.
-import { mountSignIn, pickWallet } from '/sign-in.js?cb=2ba18af0';
+import { mountSignIn, pickWallet } from '/sign-in.js?cb=32df20b4';
 import { announceWalletConnect, wcOffered, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { overlay } from '/trade/sheet.js?cb=222af970';
 import { makeKeyWays, publicPart } from '/key-ways.js?cb=5651480a';

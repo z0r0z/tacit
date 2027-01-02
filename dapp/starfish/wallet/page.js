@@ -58,7 +58,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null, last: null, keeping: null };   // last: the balances this device last saw, for showing only
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=ab614e29').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=d92da280').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 // Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.

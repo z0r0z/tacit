@@ -36,7 +36,7 @@ test('a bridge that stopped after its first step says the bridge was never sent'
 });
 
 const againLine = (it) => {
-  const src = cut(sheets, 'function againLine(it) {', '\nconst ethLine');
+  const src = cut(sheets, 'function againLine(it) {', '\nconst payName');
   const html = (s, ...v) => s.reduce((t, x, i) => t + x + (i < v.length ? v[i] : ''), '');
   return String(new Function('html', 'otherKey', 'LEGACY_SHEET', '$', 'farmLinkOf', 'keptLine', 'failText', `${src}\nreturn againLine;`)(html, () => false, [], () => null, () => null, () => '', (x) => x.err || '')(it));
 };

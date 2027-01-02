@@ -7,7 +7,7 @@ import { makePools } from '/vault/pools.js?cb=9e25d036';
 import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=0c356a79';
 import { makeCloser } from '/vault/close.js?cb=fa18e001';
 import { TAC_PAUSED, PAUSED_ACTS, PAUSE_LINE, NEW_DEPOSIT_LINE } from '/vault/pause.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=f3a9094f';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=5f2d6db3';
 import { tabKeyRead } from '/tab-key.js?cb=72e0208a';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 
@@ -501,7 +501,7 @@ let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=446cceea').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), here: connect.here, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=5683fa86').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), here: connect.here, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {
