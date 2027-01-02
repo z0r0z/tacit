@@ -3265,7 +3265,7 @@ await step('keys', async () => {
   await r.page.click('#wallet-body [data-in="key"]');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   const t1 = shownAddress(hex);
-  ok((await shown(r.page)).includes(`${t1.slice(0, 14)}…${t1.slice(-12)}`), `keys: a pasted key opens its own unified tacit1 address ${t1.slice(0, 14)}…`);
+  ok((await shownSettled(r.page)) === `${t1.slice(0, 14)}…${t1.slice(-12)}`, `keys: a pasted key opens its own unified tacit1 address ${t1.slice(0, 14)}…`);
   if (r.errors.length) { fails++; console.log('FAIL keys page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   await r.browser.close();
 });
