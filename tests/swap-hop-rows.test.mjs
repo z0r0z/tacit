@@ -239,8 +239,19 @@ await check('a press reads the private balance with the price, once, and says wh
   assert.deepEqual(steps, ['read', 'prove', 'permit', 'wallet'], 'its key is kept here: no message to sign');
 });
 await check('with no key kept for the account, a press has the chain\'s blocks read while the signature is asked for', async () => {
-  const order = [], steps = [], s = moving({ account: () => '0xnew', evm: { deriveV2Root: async () => { order.push('sign'); return new Uint8Array(32); } }, readAhead: () => order.push('blocks'), view: async () => { order.push('balance'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });
+  const order = [], steps = [], s = moving({ account: () => '0xnew', evm: { deriveV2Root: async ({ onStep }) => { onStep('account'); onStep('sign-v2', { of: 1 }); order.push('sign'); return new Uint8Array(32); } }, readAhead: () => order.push('blocks'), view: async () => { order.push('balance'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });
   await s.press(false, (x) => steps.push(x)); assert.deepEqual(order, ['blocks', 'sign', 'balance']); assert.deepEqual(steps, ['sign', 'read', 'prove', 'wallet']); assert.equal(s.row().stage, 'waiting');
+});
+await check('an account that opens its private balance here for the first time is asked twice, and each time it is said which of the two it is', async () => {
+  const steps = [], s = moving({ account: () => '0xfirst', evm: { deriveV2Root: async ({ onStep }) => { onStep('account'); onStep('sign-v2', { of: 2 }); onStep('confirm', { of: 2 }); return new Uint8Array(32); } }, readAhead: () => {}, deposit: async (n, options) => out(options) });
+  await s.press(false, (x) => steps.push(x)); assert.deepEqual(steps, ['sign1', 'sign2', 'read', 'prove', 'wallet']);
+});
+await check('"Sign in to carry on": why the private balance was not opened is thrown for the page to say, and the row still offers it; a look nobody asked for says nothing', async () => {
+  const steps = []; let no = 'Cancelled in your wallet.', asked = 0;
+  const s = moving({ account: () => '0xabc9', evm: { deriveV2Root: async ({ onStep }) => { asked++; onStep('sign-v2', { of: 1 }); if (no) throw new Error(no); return new Uint8Array(32); } } }, { owner: '0xabc9', stage: 'waiting', body: '0xb0', depositId: 7 });
+  await s.hops.tick(); assert.equal(asked, 0, 'by itself it never asks the wallet'); assert.match(s.hops.html(), /data-hop-sign/);
+  await assert.rejects(s.hops.tick(true, (x) => steps.push(x)), /^Error: Cancelled in your wallet\.$/); assert.deepEqual(steps, ['sign']); assert.match(s.hops.html(), /data-hop-sign/); assert.equal(s.row().stage, 'waiting');
+  no = ''; await s.hops.tick(true); assert.equal(asked, 2); assert.equal(s.row().stage, 'ready'); assert.doesNotMatch(s.hops.html(), /data-hop-sign/);
 });
 await check('the private balance is read twice before a press is turned away for it', async () => {
   const s = moving({ view: async (n) => { if (n === 1) throw new Error('Failed to fetch'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });

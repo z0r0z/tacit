@@ -10,9 +10,9 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   return s.startsWith('/swap/hop.js') ? { url: 'data:text/javascript,' + encodeURIComponent('export const makeHops = () => globalThis.__hops;'), format: 'module', shortCircuit: true } : next(s, c);
 }`));
 // the private way: ENS takes up to `most` and is worth its fees from `least` on; `offer` holds back what `fits` answers
-const way = { most: 42_000_000n, least: 5_000_000n, asked: [], looked: [], offer: null, readied: 0 };
+const way = { most: 42_000_000n, least: 5_000_000n, asked: [], looked: [], offer: null, readied: 0, row: '', tick: async () => {} };
 const fees = { depositFee: 40_000n, sendFee: 40_000n, bounty: 90_000n };
-globalThis.__hops = { rows: () => [], html: () => '', tick: async () => {}, warm: async () => {}, busy: () => false, goes: () => false, ready: async () => { way.readied++; },
+globalThis.__hops = { rows: () => [], html: () => way.row, tick: (...a) => way.tick(...a), warm: async () => {}, busy: () => false, goes: () => false, ready: async () => { way.readied++; },
   quote: async (_from, units) => { way.asked.push(units); if (units > way.most) throw Object.assign(new Error('Uniswap’s ENS pools are too thin to hold a private swap of this much to a fair price.'), { pools: {} });
     if (units < way.least) throw Object.assign(new Error('That is too little: the fees come to 0.0017 ETH right now.'), { worth: () => true });
     return { ...fees, floor: units * 300n * 10n ** 10n, about: units * 310n * 10n ** 10n }; },
@@ -54,4 +54,13 @@ test('read again a minute on, the amount named stays while it is looked at again
     assert.ok(await until(() => way.looked.length), 'it is read again'); assert.deepEqual(way.looked[0], [700_000_000n, true, 42_000_000n], 'and told what was named before');
     assert.equal(go().textContent.trim(), 'Use 0.42 ETH'); free(); assert.ok(await says(/Up to 0\.3 ETH goes through/), line()); assert.equal(go().textContent.trim(), 'Use 0.3 ETH');
   } finally { Date.now = now; }
+});
+test('"Sign in to carry on" under a private swap on its way: what the wallet is asked for is said, and gone once it is signed; why it was not signed is said', async () => {
+  const q = () => $('#q').textContent.trim(), SIGN = 'Sign the Starfish message in your wallet. It opens your private balance and moves nothing.'; let end;
+  way.row = '<section class="plan"><button type="button" class="btn" data-hop-sign>Sign in to carry on</button></section>';
+  way.tick = (sign, onStep) => (sign ? new Promise((ok, no) => { end = { ok, no }; onStep('sign'); }) : Promise.resolve());
+  document.dispatchEvent(new window.Event('visibilitychange')); const press = async () => { end = null; (await until(() => $('#hop-rows [data-hop-sign]'))).click(); assert.ok(await until(() => end)); };
+  await press(); assert.equal(q(), SIGN); end.ok(); assert.ok(await until(() => q() === ''), q());
+  await press(); assert.equal(q(), SIGN); end.no(new Error('Cancelled in your wallet.')); assert.ok(await until(() => q() === 'Cancelled in your wallet.'), q());
+  way.row = '';
 });

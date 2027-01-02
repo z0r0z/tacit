@@ -13,6 +13,8 @@ const SYM = { 1: 'ETH', 2: 'TAC', 3: 'DAI', 4: 'wstETH' };
 const BAD_ROW = ['failed', 'notmade', 'returned', 'superseded', 'gone'];   // a deposit no block will take
 const HELD_UP = ['held', 'reclaimable', 'refused'];                        // Ethereum may hold it and a block may still take it: the row keeps watching
 const HELD_WHY = 'No block has taken the deposit yet. One still may; Starfish shows it and can take it back.';
+// said, as on the Starfish page, to a wallet that cannot open one: it signs differently each time, or is a smart contract
+const ONE_WAY = 'Starfish opens with an Ethereum wallet: use one that gives the same signature every time.';
 const FINAL = ['done', 'returned', 'failed', 'unsent'];
 const RAN = 'abbdf9af';                                                    // ran(address) on the Starfish swap router
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -84,8 +86,9 @@ export function makeHops(env) {
     }).catch((e) => { lib = null; throw e; }));
   }
 
-  // The Starfish wallet of the connected account: the one this device keeps, else (`sign`) signed for now.
-  async function open(sign) {
+  // The Starfish wallet of the connected account: the one this device keeps, else (`sign`) signed for now. An account that never opened one on this device is asked twice, to know that it opens the same one
+  // every time: `onStep` says which of the two it is (see `start`).
+  async function open(sign, onStep = () => {}) {
     const who = lc(env.account());
     if (!who) return null;
     const h = await load();
@@ -100,7 +103,7 @@ export function makeHops(env) {
         const own = h.evm.available?.().find((x) => x.provider === env.provider())?.info?.uuid;
         return own && list.some((x) => x.uuid === own) ? own : import('/trade/sign-in.js?cb=569081b4').then((m) => m.pickWalletSheet(list));
       };
-      root = await h.evm.deriveV2Root({ pick, expect: who });
+      root = await h.evm.deriveV2Root({ pick, expect: who, offer: ONE_WAY, onStep: (x, i) => { if (x === 'confirm') onStep('sign2'); else if (x === 'sign-v2') onStep(i?.of === 2 ? 'sign1' : 'sign'); } });
       keep(who, root);
     }
     if (!root) return null;
@@ -224,7 +227,7 @@ export function makeHops(env) {
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.
-  /// `onStep(step)`: what is being waited for, for the page to say: 'sign' (the Starfish message), 'read' (the private balance), 'prove' (the deposit), 'approve' and 'permit' (a coin that needs them), 'wallet' (the transaction).
+  /// `onStep(step)`: what is being waited for, for the page to say: 'sign' (the Starfish message; 'sign1' and 'sign2' where it is asked twice), 'read' (the private balance), 'prove' (the deposit), 'approve' and 'permit' (a coin that needs them), 'wallet' (the transaction).
   async function start({ pay, units, out, to, auto: go, shown = null, onStep = () => {} }) {
     if (busy) throw new Error('Another hop is being worked on. Try again in a moment.');
     busy = true;
@@ -236,8 +239,7 @@ export function makeHops(env) {
       const early = open(false).then(async (s) => { if (!s) { (await load()).wm.readAhead?.(); return null; } return { w: s.w, seen: await s.w.view() }; }).catch(() => null);
       const q = await twice(() => quote(from, units, out), clean);
       if (desk && shown && q.floor * 100n < BigInt(shown) * 98n) throw new Error('The price moved. Look at it again: nothing was sent.');
-      if (!roots.get(owner)) onStep('sign');
-      const s = await open(true);
+      const s = await open(true, onStep);
       onStep('read');
       if (!s || s.who !== owner || lc(env.account()) !== owner) throw new Error('The wallet switched account since you pressed. Nothing was sent.');
       // the chain is read before anything is deposited: a browser that has not read it would number this deposit as an earlier one was, and no block takes a repeat
@@ -369,8 +371,8 @@ export function makeHops(env) {
     }
   }
 
-  /// Moves each row on as far as what can be read allows. `sign`: the reader asked, so the wallet may be opened with a signature.
-  async function tick(sign = false) {
+  /// Moves each row on as far as what can be read allows. `sign`: the reader asked, so the wallet may be opened with a signature (`onStep`, as in `start`), and why it was not is thrown.
+  async function tick(sign = false, onStep) {
     if (busy || ticking) return;
     ticking = true;
     try {
@@ -378,9 +380,10 @@ export function makeHops(env) {
       // (a deposit once given up on is still looked for: the block's own record of it is what counts)
       const rows = mine().filter((r) => (!FINAL.includes(r.stage) || (r.stage === 'failed' && r.body)) && !inflight.has(r.id));
       if (!rows.length) return;
-      const s = await open(sign).catch(() => null);
+      let no = null;
+      const s = await open(sign, onStep).catch((e) => { no = e; return null; });
       locked = !s;
-      if (!s) { env.onChange(); return; }
+      if (!s) { env.onChange(); if (sign && no) throw no; return; }
       const view = await s.w.view().catch(() => null);
       for (const r of rows) {
         if ((r.stage === 'waiting' || r.stage === 'depositing' || r.stage === 'failed') && r.body) {

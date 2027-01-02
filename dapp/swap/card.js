@@ -2088,12 +2088,14 @@ function hopSetOn(on) {
 const hopKept = () => { try { return !!localStorage.getItem('tacit-swap-hops'); } catch { return false; } };
 function hopTick(sign = false) {
   if (!W.account || !(HOP.lib || hopKept())) return;
-  hopLoad().then((h) => h.tick(sign)).then(paintHopRows).catch((e) => say(`<span class="err">${esc(wordsOf(e)).slice(0, 300)}</span>`, '', true));
+  let said = false;   // (the signature that "Sign in to carry on" asks for)
+  hopLoad().then((h) => h.tick(sign, (step) => { said = true; hopStep(step); })).then(() => { if (said) say(''); paintHopRows(); }).catch((e) => say(`<span class="err">${esc(wordsOf(e)).slice(0, 300)}</span>`, '', true));
 }
-const HOP_STEPS = {
-  sign: 'Sign the Starfish message in your wallet. It opens your private balance and moves nothing.', read: 'Reading your private balance. The first time takes some seconds.', prove: 'Proving the deposit on this device. Your wallet asks for it next.',
+const HOP_SIGN = 'Sign the Starfish message in your wallet. It opens your private balance and moves nothing.', HOP_STEPS = {
+  sign: HOP_SIGN, sign1: `${HOP_SIGN} Step 1 of 2.`, sign2: 'Sign the same message once more. The first time asks twice, so the same private balance opens every time. Step 2 of 2.', read: 'Reading your private balance. The first time takes some seconds.', prove: 'Proving the deposit on this device. Your wallet asks for it next.',
   approve: 'Approve the coin in your wallet.', permit: 'Sign the permit in your wallet.', wallet: 'Confirm the deposit in your wallet.',
 };
+const hopStep = (step) => { if (HOP_STEPS[step]) say(HOP_STEPS[step]); };
 async function hopGo() {
   const units = hopUnits(), q = HOP.q;
   if (S.toBusy || S.toBad) return;
@@ -2105,7 +2107,7 @@ async function hopGo() {
     await wallet.ensureMainnet();
     const h = await hopLoad();
     say('Checking the price once more…');
-    await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor, onStep: (step) => { if (HOP_STEPS[step]) say(HOP_STEPS[step]); } });
+    await h.start({ pay, units, out, to, auto: HOP.auto, shown: q.floor, onStep: hopStep });
     clearTo(); S.toOpen = true;   // (the next one, private or not, is asked where it goes)
     S.amt = ''; S.q = null; S.seq++; S.busy = false; HOP.asked = ''; changed(); paint();
     say('<span class="ok">Deposit sent.</span> Follow it above; you can leave and come back.', '', true);
