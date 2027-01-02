@@ -44,7 +44,7 @@ const SETUP = {
     return { factory: wm.default, worth: async () => ({}) };
   },
   async tide() {
-    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=933496b7'), import('/spx/tide-lp.js?cb=699770c1')]);
+    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=046ca597'), import('/spx/tide-lp.js?cb=0e0932aa')]);
     const factory = await t.loadWallet({ address: () => null, provider: () => null }), slots = lp.slotsOf(t.TIDE), sel = await t.selectors(), c = t.chainOf();
     return { factory, worth: async (asset, units) => {
       const slot = slots[asset];
