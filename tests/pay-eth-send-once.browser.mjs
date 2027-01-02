@@ -3,10 +3,11 @@
 //   private   to a Tacit user, still waiting for its block at the second press
 //   withdraw  the whole balance from the Withdraw form: nothing is left to pay with, and the same press is still taken
 //   link      a payment link: asked for again it is the same link, with one payment in it; then the link is taken, and that answer is lost too
+//   token     a token's own two forms on /pay/eth (USDC): a withdrawal, then a payment to a Tacit user
 //   sats      the panel on /sats: a withdrawal, whose confirmation says it was pressed before
 // The pages are the ones that ship, under their own content-security policy. The pool, its chain and its relay are small ones that can lose what they say, and the proof is a stand-in: nothing
 // leaves the machine.
-//   PLAYWRIGHT=<path to playwright-core> [SHOTS=<dir>] [ONLY=send|private|withdraw|link|sats] [DAPP=<dir>] node tests/pay-eth-send-once.browser.mjs
+//   PLAYWRIGHT=<path to playwright-core> [SHOTS=<dir>] [ONLY=send|private|withdraw|link|token|sats] [DAPP=<dir>] node tests/pay-eth-send-once.browser.mjs
 
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -41,8 +42,10 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 let fails = 0;
 const ok = (c, m) => { if (!c) fails++; console.log(c ? 'ok  ' : 'FAIL', m); };
 const P = { 2: poseidon2, 3: poseidon3, 4: poseidon4, 5: poseidon5, 7: poseidon7 }, zk = makeEvmPoolZk({ poseidon: (xs) => P[xs.length](xs) });
-const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', RELAYER = '0x' + 'a1'.repeat(20), ASSET = poolAsset({ chainId: 1n, pool: POOL, token: '0x' + '00'.repeat(20) });
-const E15 = 10n ** 15n, FEE = 2n * 10n ** 14n, START = 26069245;      // (the pool's first block: where its history begins)
+const RELAYER = '0x' + 'a1'.repeat(20), E15 = 10n ** 15n, FEE = 2n * 10n ** 14n;
+// a pool, its relay's path, the block its history begins in, what the relay takes, and what a note of 1 is
+const ETH = { pool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', token: '0x' + '00'.repeat(20), slug: '1', start: 26069245, fee: FEE, unit: E15 };
+const USDC = { pool: '0x6C0be904750Fe1b50cd7207cc94731642d99e908', token: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', slug: '1-xa0b86991c6', start: 26264051, fee: 20_000n, unit: 1_000_000n };
 const lc = (x) => String(x).toLowerCase(), w64 = (x) => BigInt.asUintN(256, BigInt(x)).toString(16).padStart(64, '0'), bytes = (h) => Buffer.from(String(h ?? '').replace(/^0x/, ''), 'hex');
 const topic = (s) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(s))).toString('hex'), sel = (s) => topic(s).slice(0, 10);
 const TRANSACT = topic('Transact(bytes32,bytes32,bytes32,bytes32,uint256,bytes32,address,int256,address,uint256,bytes,bytes)'), ROOT = sel('rootSize(bytes32)'), SPENT = sel('isSpent(bytes32[])');
@@ -52,8 +55,9 @@ const keysOf = (hex) => evmPoolKeys(zk, hexToBytes(hex)), newKey = () => '1' + r
 
 // A chain with the pool on it and its relay. `W.relay`: what becomes of the payments handed to the relay, one after the other, the last one again for all after it:
 //   ok     taken, and in a block at once          lost   taken, and the answer is lost; it waits for W.mine()          never   the request does not arrive
-function chain() {
-  const tree = zk.incTree(), sizeOf = new Map([[tree.root, 0]]), logs = [], spent = new Set(), W = { relay: ['ok'], waiting: [], posts: 0, block: START, paid: [], taken: 0 };
+function chain({ pool: POOL, token, slug, start: START, fee: FEE }) {
+  const ASSET = poolAsset({ chainId: 1n, pool: POOL, token });
+  const tree = zk.incTree(), sizeOf = new Map([[tree.root, 0]]), logs = [], spent = new Set(), W = { slug, relay: ['ok'], waiting: [], posts: 0, block: START, paid: [], taken: 0 };
   W.transact = ({ out, memo = [null, null], nf = [0n, 0n], to = 0, ext = 0n, fee = 0n }) => {
     const b = W.block += 6, at = tree.size,      // (a block after the head as it was told, as a chain's is)
        tx = '0x' + w64(0xabc000 + b), m = memo.map((x) => Buffer.from(x ?? []).toString('hex')), pad = (h) => h + '0'.repeat((64 - (h.length % 64)) % 64), m0 = w64(m[0].length / 2) + pad(m[0]);
@@ -94,7 +98,7 @@ function chain() {
     return '0x0';
   };
   W.keeper = (r, path) => {
-    if (path === '/quote') return json(r, { chainId: 1, pool: POOL, relayer: RELAYER, fee: String(FEE), receiveMin: String(E15) });
+    if (path === '/quote') return json(r, { chainId: 1, pool: POOL, relayer: RELAYER, fee: String(FEE), receiveMin: String(10n * FEE) });
     if (path === '/receive' || path === '/watch') return json(r, { ok: true });
     if (path !== '/relay') return json(r, { error: 'not here' }, 404);
     W.posts++;
@@ -111,10 +115,10 @@ function chain() {
 }
 
 const DARK = ['lost', 'never', 'never'];      // the relay takes the first request, and the line is down for it and the two after it
-async function world(name, notes, { key = newKey() } = {}) {
-  const W = chain(), me = keysOf(key);
+async function world(name, notes, of = ETH) {
+  const W = chain(of), key = newKey(), me = keysOf(key);
   Object.assign(W, { key, me, errors: [], name });
-  for (const n of notes) W.deposit(me, n * E15);
+  for (const n of notes) W.deposit(me, n * of.unit);
   const b = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
   W.tab = async (path) => {
     const ctx = await b.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
@@ -124,8 +128,8 @@ async function world(name, notes, { key = newKey() } = {}) {
     await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => {
       const q = r.request(), u = new URL(q.url());
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
-      const k = /^\/1\/evm-pool\/keeper(\/[a-z]+)$/.exec(u.pathname);
-      if (k) return W.keeper(r, k[1]);
+      const k = /^\/([0-9a-z-]+)\/evm-pool\/keeper(\/[a-z]+)$/.exec(u.pathname);
+      if (k) return k[1] === W.slug ? W.keeper(r, k[2]) : json(r, { error: 'not here' }, 404);
       let body = null; try { body = q.method() === 'POST' ? q.postDataJSON() : null; } catch { /* not a node's */ }
       const calls = body && [body].flat();
       if (!calls?.length || !calls.every((c) => /^eth_/.test(c?.method || ''))) return json(r, { error: 'not here' }, 404);
@@ -254,6 +258,27 @@ const runs = {
     const paid = W.paid.filter((x) => x.to === to);
     ok(paid.length === 1 && paid[0].v === 10n * E15 && W.taken === 1, `take: taken once (${paid.map((x) => eth(x.v)).join(', ')})`);
     await G.shot('taken');
+    await W.end();
+  },
+  async token() {
+    const W = await world('token', [20n, 20n, 20n], USDC), to = fresh(), them = keysOf(newKey()), T = await W.tab('/pay/eth/?chains=all#send'), { page } = T;
+    const at = async (tab) => { await page.click('[data-tok="usdc"]'); await page.click(`#tab-${tab}`); await page.waitForSelector('#form #f-go'); }, fill = async (x, v) => { await page.fill('#f-to', x); await page.fill('#f-amt', v); };
+    await at('withdraw');
+    ok(await T.until(/60 ?USDC/, '#bal'), `token: the balance reads ${(await T.text('#bal')).slice(0, 60)}`);
+    for (const [tab, x, said] of [['withdraw', to, 'withdrawal'], ['send', them.address, 'payment']]) {
+      if (tab === 'send') await at(tab);
+      await fill(x, '5'); await T.can();
+      ok(!OPEN.test(await T.text('#f-rcpt')), `token: a first ${said} is offered as one`);
+      W.relay = [...DARK, 'ok']; W.taken = 0;
+      await page.click('#f-go');
+      ok(await T.until(KEPT), `token: after a lost answer it says: ${await T.text('#status')}`);
+      ok(await T.can() && await page.inputValue('#f-amt') === '5' && OPEN.test(await T.text('#f-rcpt')), `token: the ${said} stays in the form, which says it is open`);
+      W.mine(); await page.click('#f-go');
+      ok(await T.until(AGAIN), `token: pressed again, it is found: ${await T.text('#status')}`);
+      const got = tab === 'send' ? W.holds(them) : W.paid.filter((p) => p.to === to).reduce((a, p) => a + p.v, 0n);
+      ok(got === 5_000_000n && W.taken === 1, `token: they have ${Number(got) / 1e6} USDC, from one ${said} (the relay took ${W.taken})`);
+    }
+    await T.shot('found');
     await W.end();
   },
   async sats() {
