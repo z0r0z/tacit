@@ -111,9 +111,55 @@ test('a payment\'s memo that is not the key\'s is opened once while the key is o
   const other = await ux.scanStealthLocks({ walletPriv: PAYER });
   assert.equal(other.mine.length, 0, 'another key tries them for itself');
   assert.deepEqual((await ux.scanStealthLocks({ walletPriv: ME })).mine.map((l) => l.lIndex), MINE);
-  forgetKeys();
+  store.clear(); forgetKeys();
   const after = await work(() => ux.scanStealthLocks({ walletPriv: ME }));
   assert.equal(after.n, first.n, 'forgetting the key forgets what was not its');
+});
+
+const lockCks = () => [...store.keys()].filter((k) => k.startsWith('tacit-lock-ck-v1:'));
+const settled = () => new Promise((r) => setTimeout(r, 60));      // (the record is kept just after the answer)
+const newDevice = async () => { await settled(); store.clear(); forgetKeys(); };
+test('the next visit opens the key\'s own payments and none of the others, and finds the same ones; a payment that came since is opened', async () => {
+  await newDevice();
+  const day1 = page({ flag: () => '0x' + w32(0) }), first = await work(() => day1.ux.scanStealthLocks({ walletPriv: ME }));
+  await day1.ux.scanSentLocks({ walletPriv: ME });
+  await settled();
+  assert.equal(lockCks().length, 2, 'one record for what was sent to the key and one for what it sent');
+  for (const k of lockCks()) { assert.ok(!k.includes(day1.ux.identity(ME).pubHex.slice(2, 20)), 'kept under a hash of the key'); assert.equal(JSON.parse(store.get(k)).upTo, N); }
+  forgetKeys();
+  const day2 = page({ flag: () => '0x' + w32(0) }), again = await work(() => day2.ux.scanStealthLocks({ walletPriv: ME }));
+  assert.deepEqual(again.value.mine, first.value.mine, 'the same payments, whole');
+  assert.ok(again.n < first.n * 0.75, `those that are another's are not opened again (${first.n} multiplications, then ${again.n})`);
+  assert.equal((await day2.ux.scanSentLocks({ walletPriv: ME })).sent.length, 0);
+  assert.equal((await day2.ux.scanStealthLocks({ walletPriv: PAYER })).mine.length, 0, 'another key does not take this one\'s record');
+});
+
+test('a record of other payments or other memos is not trusted: every one is opened again', async () => {
+  await newDevice();
+  const first = await work(() => page({ flag: () => '0x' + w32(0) }).ux.scanStealthLocks({ walletPriv: ME }));
+  await settled();
+  const [k] = lockCks(), good = JSON.parse(store.get(k));
+  for (const bad of [{ ...good, digest: '00'.repeat(32), again: [] }, { ...good, upTo: N + 1, again: [] }, { ...good, v: 2, again: [] }, 'not a record']) {
+    store.set(k, typeof bad === 'string' ? bad : JSON.stringify(bad)); forgetKeys();
+    const r = await work(() => page({ flag: () => '0x' + w32(0) }).ux.scanStealthLocks({ walletPriv: ME }));
+    assert.deepEqual(r.value.mine.map((l) => l.lIndex), MINE); assert.equal(r.n, first.n);
+    await settled();
+  }
+});
+
+test('a record made when there were fewer payments is carried on from: only those that came since are opened', async () => {
+  const visit = () => { forgetKeys(); return work(() => page({ flag: () => '0x' + w32(0) }).ux.scanStealthLocks({ walletPriv: ME })); };
+  await newDevice();
+  const first = await visit(); await settled();
+  const again = await visit(), each = (first.n - again.n) / (N - MINE.length);
+  const [k] = lockCks(), set = await page({ flag: () => '0x' + w32(0) }).ux.scanLockSet(), memosAt = (i) => (set.lockMemoCandidates?.[i]?.length ? set.lockMemoCandidates[i] : [set.lockMemos[i]]);
+  const ten = set.lockLeaves.slice(0, 10).map((l, i) => `${l.toLowerCase()}|${memosAt(i).join(',')};`).join('');
+  store.set(k, JSON.stringify({ v: 1, upTo: 10, digest: createHash('sha256').update(ten).digest('hex'), again: MINE.filter((i) => i < 10) }));
+  const since = await visit();
+  assert.deepEqual(since.value.mine, first.value.mine);
+  assert.equal(since.n, again.n + each, 'of the two that came since, one is the key\'s and the other is opened once');
+  for (let i = 0; i < 100 && JSON.parse(store.get(k)).upTo !== N; i++) await settled();
+  assert.equal(JSON.parse(store.get(k)).upTo, N, 'and the record now covers them');
 });
 
 test('whether each was claimed is asked a few at a time and answered beside its own payment; one that could not be read says so', async () => {

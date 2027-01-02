@@ -771,13 +771,13 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   }
   const _joined = (h, b) => { const c = new Uint8Array(32 + b.length); c.set(h); c.set(b, 32); return c; };
   const _fold = (h, b) => sha256(_joined(h, b));
-  // takes `state` over the whole blocks below `upTo` with the browser's own hash; what it does not do (no such hash here, or it failed) _leavesDigest does
+  // takes `state` over the whole blocks below `upTo` with the browser's own hash; what it does not do (no such hash here, or it failed) _leavesDigest does. `state.was`, a Map, is given the fold at each
   async function _foldAhead(leaves, upTo, state) {
     try {
       while (state.at + 256 <= upTo) {
         const h = await _browserSha(_joined(state.h, _leavesBlock(leaves, state.at, state.at + 256)));
         if (!h) return;
-        state.h = h; state.at += 256;
+        state.h = h; state.at += 256; state.was?.set(state.at, h);
       }
     } catch { }
   }
@@ -1053,6 +1053,15 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (!p) _paths.at.set(leafIndex, (p = tree.rootAndPath(leafIndex).path));
     return p;
   }
+  // Two whole scans of one key at once (the front page's and its swap card's, or one begun ahead of being asked for) take turns at each search, so the second finds the work of the first done and
+  // passes over it instead of doing it again beside it.
+  const _turns = new Map();
+  function _inTurn(name, f) {
+    const mine = (_turns.get(name) || Promise.resolve()).then(f), over = mine.then(() => {}, () => {});
+    _turns.set(name, over);
+    over.then(() => { if (_turns.get(name) === over) _turns.delete(name); });
+    return mine;
+  }
   const _wrapWalks = new Map();
   // What the walks of a key have worked out, kept for the next walk of it (the walk runs again for every new wrap in the pool): derived from the key, so dropped with it, by forget above.
   const _wrapMemos = new Map();
@@ -1115,7 +1124,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       return true;
     };
     // (the digest of the leaves, as far as the checkpoint's check took it: the checkpoints this scan writes carry on from there, so every leaf is read once)
-    const _ck = _ckKey(id.pubHex), ckState = { at: 0, h: new Uint8Array(32) }, covered = deep ? null : await _loadMemoCk(_ck, leaves, ckState);
+    const _ck = _ckKey(id.pubHex), ckState = { at: 0, h: new Uint8Array(32) };
+    let covered = recent > 0 && !deep ? await _loadMemoCk(_ck, leaves, ckState) : null;
     const quick = recent > 0 && !covered;
     if (quick) { cbtc = false; bridge = false; }
     const emptyLeaves = leaves.filter((l) => l && (!l.memo || l.memo === '0x'));
@@ -1125,57 +1135,46 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       : null;
     if (btcHist) btcHist.catch(() => {});
 
-    const held = leaves.filter(Boolean);
-    // a partial checkpoint stops at a whole block of 256 leaves, so the digest of what is kept is carried on from the one before
-    let ckAt = 0, ckUpTo = covered ? covered.upTo : 0;
-    const keepProgress = quick ? null : ({ upTo, mine }) => {
-      const now = Date.now(), at = upTo - (upTo % 256);
-      if (now - ckAt < 2500 || at <= ckUpTo) return;
-      ckAt = now; ckUpTo = at;
-      _saveMemoCk(_ck, leaves, mine, at, ckState);
-    };
-    const fromMemos = await memo.scanSliced(_scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
-    if (!quick) _saveMemoCk(_ck, leaves, fromMemos, leaves.length, ckState);
+    const wk = lc(id.pubHex);
+    const held = leaves.filter(Boolean), fast = !deep, forgets = _forgets;
     diag.quick = quick;
-    for (const n of fromMemos) all.set(lc(n.leaf), { ...n, inboundUnverified: true });
-    diag.memoNotes = all.size;
-
-    diag.wrap = { found: 0, pending: [], unsettled: [], scanned: [], truncated: [] };
-    try {
-      const w = await _walkWrapsOf(id, events);
-      diag.wrap.scanned = w.scanned;
-      diag.wrap.truncated = w.scanned.filter((s) => s.stoppedAtMaxIndex).map((s) => s.assetId);
-      const wrapTx = new Map((events || []).filter((e) => e && e.type === 'Wrap' && e.txHash).map((e) => [lc(e.depositId), e.txHash]));
-      for (const n of w.found) {
-        if (slot.has(lc(n.leaf))) { if (addDerived(n, 'wrap', { wrapIndex: n.index })) diag.wrap.found++; }
-        else if (!all.has(lc(n.leaf))) diag.wrap.unsettled.push({ index: n.index, asset: n.asset, value: n.value, depositId: n.depositId, txHash: wrapTx.get(lc(n.depositId)) || null });
-      }
-    } catch (e) { diag.errors.wrap = String(e && e.message || e); }
-    diag.wrap.pending = await _stillWaiting(diag.wrap.unsettled);
-
-    const tx = R.txIndex(events);
-    const unexplained = () => emptyLeaves.filter((l) => !all.has(lc(l.leaf)));
-
     diag.bridge = { attempted: false, found: 0, unexplainedLeaves: 0, unsearchedLeaves: 0, candidatesTried: 0 };
-    const fast = !deep;
-    const amounts = [...new Set([...(bridgeAmounts || []), ..._storedBridgeAmounts(id.pubHex)].map((v) => { try { return BigInt(v); } catch { return 0n; } }).filter((v) => v > 0n).map(String))].sort();
-    diag.bridge.amountsTried = amounts.length;
-    {
+    const openMemos = async () => {
+      if (!covered && !quick && !deep) covered = await _loadMemoCk(_ck, leaves, ckState);
+      // a partial checkpoint stops at a whole block of 256 leaves, so the digest of what is kept is carried on from the one before
+      // (the digests are made beside the scan by the browser, off this thread; one not ready when it is wanted is made here)
+      const folds = { at: ckState.at, h: ckState.h, was: new Map() }, folding = quick ? null : _foldAhead(leaves, leaves.length, folds);
+      let ckAt = 0, ckUpTo = covered ? covered.upTo : 0;
+      const keepProgress = quick ? null : ({ upTo, mine }) => {
+        const now = Date.now(), at = upTo - (upTo % 256);
+        if (now - ckAt < 2500 || at <= ckUpTo) return;
+        ckAt = now; ckUpTo = at;
+        _saveMemoCk(_ck, leaves, mine, at, folds.was.has(at) ? { at, h: folds.was.get(at) } : ckState);
+      };
+      const got = await memo.scanSliced(_scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
+      await folding;
+      if (!quick) _saveMemoCk(_ck, leaves, got, leaves.length, folds.at < ckState.at ? ckState : folds);
+      return got;
+    };
+    const searchBridge = async (explained) => {
+      const finds = [];
+      const amounts = [...new Set([...(bridgeAmounts || []), ..._storedBridgeAmounts(id.pubHex)].map((v) => { try { return BigInt(v); } catch { return 0n; } }).filter((v) => v > 0n).map(String))].sort();
+      diag.bridge.amountsTried = amounts.length;
       const todo = new Map();
-      const wk = lc(id.pubHex);
       const triedSet = fast ? _bridgeFastTried : _bridgeTried;
       const triedKey = (lf) => `${wk}:${amounts.join(',')}:${lf}`;
       _loadTried(wk, fast, amounts.join(','), triedSet);
       const hints = _loadFoundHints(wk), rebuild = new Map();
       const keep = (n) => {
-        _bridgeFound.set(wk + ':' + lc(n.leaf), n);
+        if (forgets === _forgets) _bridgeFound.set(wk + ':' + lc(n.leaf), n);
         hints.set(lc(n.leaf), { leaf: lc(n.leaf), value: String(n.value), asset: n.asset, destIndex: Number(n.destIndex) || 0, burnNullifier: n.burnNullifier });
-        if (addDerived(n, 'bridge-mint', { burnNullifier: n.burnNullifier })) diag.bridge.found++;
+        finds.push(n);
       };
-      for (const l of unexplained()) {
+      for (const l of emptyLeaves) {
         const lf = lc(l.leaf);
+        if (explained.has(lf)) continue;
         const kept = _bridgeFound.get(wk + ':' + lf);
-        if (kept) { if (addDerived(kept, 'bridge-mint', { burnNullifier: kept.burnNullifier })) diag.bridge.found++; continue; }
+        if (kept) { finds.push(kept); continue; }
         const t = tx.txOfLeaf.get(lf);
         if (!t || !(tx.nullifiersOfTx.get(t) || []).length) continue;
         if (hints.has(lf)) { if (!rebuild.has(t)) rebuild.set(t, []); rebuild.get(t).push(lf); continue; }
@@ -1214,11 +1213,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
             }
             if (part.length) slices.push([part, n]);
           } else slices.push([[...todo].reverse(), 16]);
-          const covered = new Set();
+          const searched = new Set();
           for (const [part, budget] of slices) {
             const slice = new Map([...part].reverse());
             const r = await walk(slice, budget);
-            for (const t of (r.searched || slice.keys())) covered.add(t);
+            for (const t of (r.searched || slice.keys())) searched.add(t);
             diag.bridge.candidatesTried += r.tried;
             const got = new Set(r.found.map((n) => lc(n.leaf)));
             for (const n of r.found) keep(n);
@@ -1226,11 +1225,39 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
             _saveTried(wk, fast, amounts.join(','), triedSet);
             _saveFoundHints(wk, hints);
           }
-          diag.bridge.unsearchedLeaves = [...todo].filter(([t]) => !covered.has(t)).reduce((sN, [, a]) => sN + a.length, 0);
+          diag.bridge.unsearchedLeaves = [...todo].filter(([t]) => !searched.has(t)).reduce((sN, [, a]) => sN + a.length, 0);
         } catch (e) { diag.errors.bridge = String(e && e.message || e); }
       }
       _saveFoundHints(wk, hints);
-    }
+      return finds;
+    };
+    // The three searches run beside each other: the memos in one set of workers, the walk over the key's own deposits here, and the search for its bridge mints in other workers, which needs to
+    // know only which leaves the walk explained (a leaf with a memo is never among the ones it looks through). What they find is put together in one order, whichever ends first.
+    const memosRun = quick ? openMemos() : _inTurn(`memos ${wk}`, openMemos), walkRun = _walkWrapsOf(id, events), tx = R.txIndex(events);
+    const bridgeRun = walkRun.then((w) => w.found, () => []).then((own) => {
+      const explained = new Set(own.map((n) => lc(n.leaf))), search = () => searchBridge(explained);
+      return bridge ? _inTurn(`bridge ${fast} ${wk}`, search) : search();
+    });
+    for (const p of [memosRun, walkRun, bridgeRun]) p.catch(() => {});
+
+    for (const n of await memosRun) all.set(lc(n.leaf), { ...n, inboundUnverified: true });
+    diag.memoNotes = all.size;
+
+    diag.wrap = { found: 0, pending: [], unsettled: [], scanned: [], truncated: [] };
+    try {
+      const w = await walkRun;
+      diag.wrap.scanned = w.scanned;
+      diag.wrap.truncated = w.scanned.filter((s) => s.stoppedAtMaxIndex).map((s) => s.assetId);
+      const wrapTx = new Map((events || []).filter((e) => e && e.type === 'Wrap' && e.txHash).map((e) => [lc(e.depositId), e.txHash]));
+      for (const n of w.found) {
+        if (slot.has(lc(n.leaf))) { if (addDerived(n, 'wrap', { wrapIndex: n.index })) diag.wrap.found++; }
+        else if (!all.has(lc(n.leaf))) diag.wrap.unsettled.push({ index: n.index, asset: n.asset, value: n.value, depositId: n.depositId, txHash: wrapTx.get(lc(n.depositId)) || null });
+      }
+    } catch (e) { diag.errors.wrap = String(e && e.message || e); }
+    diag.wrap.pending = await _stillWaiting(diag.wrap.unsettled);
+
+    for (const n of await bridgeRun) if (addDerived(n, 'bridge-mint', { burnNullifier: n.burnNullifier })) diag.bridge.found++;
+    const unexplained = () => emptyLeaves.filter((l) => !all.has(lc(l.leaf)));
 
     diag.cbtc = { attempted: false, found: 0, anchors: 0, lockOutputs: 0, locksRecorded: 0 };
     if (cbtc && btcHist && unexplained().length) {
@@ -1297,6 +1324,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     finally { if (_ahead.who === who) { _ahead.who = null; _ahead.pieces = []; } }
     await _ahead.step?.catch(() => {});      // the piece in hand is finished first: the same workers do both, one request at a time, and the scan would only try it again
     const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: o.btcHistory || null, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0 });
+    // What a quick pass left out is what its caller asks for next, once it has drawn what the pass found. It begins meanwhile, over the same history: which memos are not the key's and which mints
+    // were looked for is kept with the key, so that read waits for its turn and finds them done.
+    if (st.diag.quick) { const f = _forgets; _handBack().then(() => (f === _forgets ? _scanNotes({ walletPriv: scanPriv, events, cbtc: false, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [] }) : null)).catch(() => {}); }
     const notes = st.notes;
     const byAsset = {};
     for (const n of notes) {
@@ -3191,11 +3221,28 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   };
   // A key's locks among the pool's, each memo opened at most once while the key is open: almost all of them are another's, and that does not change, but every look (one a minute while the page is
   // in view, for what was sent to the key and again for what it sent) tried them all. What is kept is which are not the key's, by leaf and memo; forget, above, drops it with the key. They are
-  // opened in slices, so the page draws and answers meanwhile.
+  // opened in slices, so the page draws and answers meanwhile. From one visit to the next a record like the notes' checkpoint is kept: how many locks were tried, a digest of those and their
+  // memos, and which to open again (the key's own, and any that could not be tried); with other locks or other memos below that count, every one is tried again.
   const _notMine = new Map();
+  const _lockCkKey = (wk) => `tacit-lock-ck-v1:${network || activeNetwork()}:${_hex(sha256(_enc.encode('tacit-lock-ck-v1:' + wk))).slice(0, 32)}`;
+  const _locksDigest = (set, upTo) => { let s = ''; for (let i = 0; i < upTo; i++) s += `${lc(set.lockLeaves[i])}|${_lockMemosAt(set, i).join(',')};`; return _shaHex(s); };
+  async function _triedLocks(wk, set) {
+    const tried = new Set();
+    try {
+      const o = JSON.parse(localStorage.getItem(_lockCkKey(wk)) || 'null');
+      if (o && o.v === 1 && Number.isInteger(o.upTo) && o.upTo <= set.lockLeaves.length && Array.isArray(o.again) && o.digest === await _locksDigest(set, o.upTo)) {
+        const again = new Set(o.again);
+        for (let i = 0; i < o.upTo; i++) if (!again.has(i)) for (const m of _lockMemosAt(set, i)) tried.add(`${lc(set.lockLeaves[i])}|${m}`);
+      }
+    } catch { /* no record: every one is tried */ }
+    return tried;
+  }
+  async function _keepTriedLocks(wk, set, again) {
+    try { const upTo = set.lockLeaves.length; localStorage.setItem(_lockCkKey(wk), JSON.stringify({ v: 1, upTo, digest: await _locksDigest(set, upTo), again })); } catch { /* the next visit tries them */ }
+  }
   async function _openLocks(side, walletPriv, set, open) {
-    const wk = `${side}|${lc(identity(walletPriv).pubHex)}`, tried = _notMine.get(wk) || _notMine.set(wk, new Set()).get(wk), out = [];
-    let t0 = Date.now();
+    const wk = `${side}|${lc(identity(walletPriv).pubHex)}`, tried = await (_notMine.get(wk) || _notMine.set(wk, _triedLocks(wk, set)).get(wk)), out = [], again = [];
+    let t0 = Date.now(), fresh = false;
     for (let i = 0; i < set.lockLeaves.length; i++) {
       const leaf = set.lockLeaves[i];
       for (const m of _lockMemosAt(set, i)) {
@@ -3204,12 +3251,14 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         if (Date.now() - t0 > 12) { await _handBack(); t0 = Date.now(); }
         try {
           const o = open(leaf, m);
-          if (!o) { tried.add(at); continue; }
+          if (!o) { tried.add(at); fresh = true; continue; }
           out.push({ ...o, leaf, lIndex: i, lPath: set.tree.rootAndPath(i).path });
+          again.push(i);
           break;
-        } catch { }
+        } catch { again.push(i); }
       }
     }
+    if (fresh) _keepTriedLocks(wk, set, again);
     return out;
   }
   function _openReceivedLocks(walletPriv, set) {
