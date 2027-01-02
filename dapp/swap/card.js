@@ -3553,7 +3553,9 @@ async function lookUp(p) {
   const sides = () => `${S.pay}>${S.get}:${S.inP}${S.outP}`, was = sides(), amt = S.amt, of = S.pay, same = () => ASKED?.p === p && !S.busy && sides() === was;
   S.note = { h: 'Looking up the token in this link…', cls: '', asked: p }; ASKED = { p };   // (no pair yet: nothing else opens the link meanwhile)
   const addrs = [...new Set(asks.map(lc))].filter((v) => /^0x[0-9a-f]{40}$/.test(v));
-  const [got] = await Promise.all([Promise.all(addrs.map((a) => tokenAt(a, same).catch(() => undefined))), loadList()]);
+  // (one that the long list turns out to hold needs no node's word: only an address it does not hold is waited for)
+  const read = async (a) => { const t = tokenAt(a, () => same() && !listedAt(a)).catch(() => undefined); await loadList(); return listedAt(a) ? undefined : t; };
+  const [got] = await Promise.all([Promise.all(addrs.map(read)), loadList()]);
   if (!same()) return;   // (the person chose another pair meanwhile)
   const found = addrs.flatMap((a, i) => (got[i] && !listedAt(a) ? [{ addr: a, sym: got[i].sym, name: got[i].name, dec: got[i].dec, permit: got[i].permit, icon: null, custom: true }] : []));
   if (found.length) S.custom = [...found, ...S.custom].slice(0, 20);

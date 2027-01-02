@@ -16654,7 +16654,7 @@ function swcBar(k) {
 }
 // (its modules are asked for together, by the links in the page's #warm template: the import alone would find them a level at a time)
 const swcWarm = () => { const t = $('#warm'); if (t) document.head.append(t.content); };
-const swcLoad = () => (SWC.p ||= (swcWarm(), import('/swap/card.js?cb=d0ef5787')).catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= (swcWarm(), import('/swap/card.js?cb=1fc1b4b8')).catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
