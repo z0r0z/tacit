@@ -636,7 +636,7 @@ try {
       if (method === 'eth_requestAccounts' || method === 'eth_accounts') return ['${ADDR}'];
       if (method === 'eth_chainId') return '0x1';
       throw Object.assign(new Error('not used by this check: ' + method), { code: -32601 });
-    } }; try { sessionStorage.setItem('tacit-pay-pts-ok-v1', '${ADDR}'); } catch {}`;
+    } }; globalThis.__TACIT_PAY_DEPOSITS__ = 'on'; try { sessionStorage.setItem('tacit-pay-pts-ok-v1', '${ADDR}'); } catch {}`;      // (the card shows while the pool takes deposits)
     // One visit: s1 is the TAC season 1's distributor says is owed (0 for none); s2 is what season 2's service does ('none' is a 404, as before its route is out) with owed2 the TAC its distributor
     // says is owed under the proof it was given ('claimedalready': 0).
     const visit = async (name, { at, s1 = 0n, s2 = 'none', owed2 = 5n, lede, two, claim, link, boundary = null }) => {
