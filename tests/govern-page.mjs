@@ -1255,6 +1255,20 @@ let id2;
   ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
   await page.context().close();
 }
+// the connected account's own face, drawn beside its vote: its picture is not asked for in the open, however late the wallet button's own code comes (here the road its own reads go by is shut)
+{
+  const asked = [], { page, errs } = await open(rich, `#${id}`, { before: async (p) => {
+    p.on('request', (r) => { if (/\/profile\/pfps/.test(r.url())) asked.push(r.url().toLowerCase()); });
+    await p.route(/\/pfp-ui\.js(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue().catch(() => {}); });
+  } });
+  await connect(page);
+  const own = `img[data-pfp="${rich.addr.toLowerCase()}" i]`;
+  ok(await page.waitForSelector(`#side ${own}, #app ${own}`, { state: 'attached', timeout: 10e3 }).then(() => true, () => false), 'the page draws the connected account beside its vote');
+  await page.waitForTimeout(1200);
+  ok(!asked.some((u) => u.includes(rich.addr.toLowerCase())), `and does not ask for its picture in the open (${asked.length} asked: ${asked.join(' ').slice(0, 160)})`);
+  ok(errs.length === 0, `no script errors (${errs.join(' | ')})`);
+  await page.context().close();
+}
 // a way in pressed before the page's script has come is answered when it does; until then the page has its shape
 {
   let was = null;

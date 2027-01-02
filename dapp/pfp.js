@@ -78,9 +78,10 @@ async function ask(part, mine = false) {
 const askOwn = (k) => { const out = (S.out ||= new Map()); if (!out.has(k)) out.set(k, ask([k], true).finally(() => out.delete(k))); return out.get(k); };
 
 // Ask for the pictures of these addresses (once each, kept ten minutes). Resolves when they are known; a page redraws from `onPfp` or this. `mine`: they are this person's own (the account
-// connected here, an address typed as theirs), and from then on each is asked about by itself and by the private route, wherever else on the page it is drawn.
+// connected here, an address typed as theirs), and from then on each is asked about by itself and by the private route, wherever else on the page it is drawn. The header says which account is
+// connected before a page draws it (trade/connect.js), so a page that only tags its faces need not.
 export function ensurePfps(addresses, mine = false) {
-  const now = Date.now(), ours = (S.mine ||= new Set());
+  const now = Date.now(), ours = (globalThis.__tacitOwn ||= new Set());
   if (mine) for (const a of addresses) ours.add(lc(a));
   for (const a of addresses || []) {
     if (!isAddr(a)) continue;

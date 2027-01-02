@@ -41,6 +41,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
 
   function renderChip() {
     const on = !!W.account, wrong = on && W.chain && W.chain !== '0x1', waits = !!asking || changing;
+    if (on) (globalThis.__tacitOwn ||= new Set()).add(W.account.toLowerCase());          // (said before the page draws this account: its picture is asked for by the private route, pfp.js)
     $('#wallet-dot').classList.toggle('on', on && !wrong && !waits); $('#wallet-dot').classList.toggle('warn', !!wrong || waits);
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', waits ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);

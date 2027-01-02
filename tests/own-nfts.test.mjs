@@ -3,6 +3,7 @@
 //   node --test tests/own-nfts.test.mjs
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { JSDOM } from 'jsdom';
 
@@ -74,6 +75,16 @@ test('each address of this person\'s own goes by the route and by itself: the ac
   for (const k of [me, typed]) globalThis.__tacitPfp.known.delete(k);      // (ten minutes later)
   road = []; open = []; await ensurePfps([typed, other(8), me]);
   assert.deepEqual(pfps(), [one(me), one(typed)].sort(), 'later too, the first one no less than the last'); assert.deepEqual(open, [one(other(8))]);
+});
+
+test('a page that only tags the faces it draws asks for the connected account\'s by the route as well: the header says which account that is before the page draws it', async () => {
+  const me = who(9); answer = () => json({ ok: true, pfps: {} });
+  const head = readFileSync(new URL('../dapp/trade/connect.js', import.meta.url), 'utf8'), chip = head.slice(head.indexOf('function renderChip()'), head.indexOf('function accountSheet()'));
+  const says = chip.match(/if \(on\) (\(globalThis\.__tacitOwn[^;]*\.add\(W\.account\.toLowerCase\(\)\));/); assert.ok(says, 'the header says it'); assert.ok(says.index < chip.indexOf('/pfp-ui.js'), 'without waiting for a file');
+  assert.match(head, /wallet\.onChange\(\(\) => \{ renderChip\(\); onChange\(\);/, 'and before the page is told of the account');
+  new Function('W', says[1])({ account: me.toUpperCase().replace('0X', '0x') });
+  await ensurePfps([other(9), me]);
+  assert.deepEqual(road.map((r) => r.path), [`/profile/pfps?owners=${me}`]); assert.deepEqual(open, [`/profile/pfps?owners=${other(9)}`]);
 });
 
 test('with the road down its face stays the usual one, nothing is asked in the open, and it is not asked again at once', async () => {
