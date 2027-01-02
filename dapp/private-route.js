@@ -252,17 +252,18 @@ export const API_DIRECT_NO = 'No direct request was sent. The private request ma
 const NOT_CARRIED = 'this request is not carried on the private route';
 const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
 // The sealed fetch for a service the page reaches through its own gateway (ROUTE[name]: its url, id and key), made when first asked for and kept; a route that is built again after
-// setRouteEndpoints changes the forwarders is made anew.
+// setRouteEndpoints changes the forwarders is made anew. `nostr: false`: one that goes by the forwarders alone.
 const routedMade = {};
-const routedSealed = (name) => (routedMade[name] ||= sealedModule()
-  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
-  .catch((e) => { delete routedMade[name]; throw e; }));
+const routedSealed = (name, nostr = true, key = nostr ? name : `${name} near`) => (routedMade[key] ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostr ? nostrCarrier() : null }))
+  .catch((e) => { delete routedMade[key]; throw e; }));
 // fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
 // `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.
 // `readWait`: how long a read is waited on before it counts as the road not answering. `restOnSlow: false`: a read slower than that fails without leaving the road alone for a minute (a slow explorer
 // behind the road is not a road that failed), so one slow read does not switch off every other.
+// `nostr: false`: a read no page needs, which fails when no forwarder answers and opens no socket to the public relays.
 // The fetch it returns has `carries(url, init)`: whether that request is one of the carried ones, for a caller that sends nothing the road does not carry (dapp/pool-v2/relay.js).
-function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true } = {}) {
+function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true, nostr = true } = {}) {
   let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
   const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
     agreed = !!answer;
@@ -300,7 +301,7 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     if (!read || now() >= skipUntil) {
       try {
         let timer;
-        const go = routedSealed(name).then((f) => f(u, init));
+        const go = routedSealed(name, nostr).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
           ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), wait); })]).finally(() => clearTimeout(timer))
@@ -370,12 +371,13 @@ export function swapLpFetch(opts = {}) {
   return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
 }
 
-// A wallet's NFTs and their pictures (the portfolio's gallery, dapp/front/gallery.js), through the same gateway. Both name the wallet, the list by its address and the pictures by who holds
-// them, so neither ever goes straight: when the road fails they fail, and the page says the gallery is not available right now. The same list is in server/sealed-api.mjs.
-const NFT_PATHS = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/]];
+// A wallet's NFTs, their pictures and the one it has chosen as its own (dapp/own-nfts.js, dapp/pfp.js), through the same gateway. Each of them names the wallet, the list and the choice by its
+// address and the pictures by who holds them, so none ever goes straight: when the road fails they fail, nobody is asked to send them in the open, and the page says so. The same list is in
+// server/sealed-api.mjs.
+const NFT_PATHS = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/], ['GET', /^\/profile\/pfps$/], ['POST', /^\/profile\/pfp$/]];
 export const NFT_DOWN = 'The private route is not answering. Try again in a minute.';
 export function nftFetch(opts = {}) {
   const refuse = () => Promise.reject(Object.assign(new Error(NFT_DOWN), { routeDown: true }));
-  const f = routedFetch('api', NFT_PATHS, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse });      // (a picture made for the first time can take its collection's server many seconds)
+  const f = routedFetch('api', NFT_PATHS, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse, ask: () => false });      // (a picture made for the first time can take its collection's server many seconds)
   return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
 }

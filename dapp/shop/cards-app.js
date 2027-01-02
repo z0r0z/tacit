@@ -1,7 +1,7 @@
 // The shop's second tab: Zombi, Zorgified Zombis and zOrgz, sold by their holders for TAC or ETH through TacitShop (contracts/src/TacitShop.sol). The shelf is
 // read from the shop's events and every card on it is checked against its collection (still the seller's, still approved, not sold) before it is shown; a buy is one
-// transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
-// asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
+// transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are
+// our API's list of them, asked for by the private route and checked against each collection, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZORGZ, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, listedAgain, noDearer, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
@@ -17,6 +17,7 @@ import { mountMarket } from '/shop/market.js?cb=65bf7118';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, cheapestWay, isLow, underText, routeOf, hashOf, wholeRows, VAULT_KINDS, vaultSaid } from '/shop/book-core.js?cb=a354b19f';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { pfpChoice, onPfp } from '/pfp.js?cb=6b83a852';
+import { ownList, road, keptPicture, keepPicture } from '/own-nfts.js?cb=00000000';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
 
@@ -33,7 +34,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', sellTo: null, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
-    view: null, sf: [], stepWay: 'private', cmp: {}, ranks: {}, ranksAt: 0, sort: 'mix', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
+    view: null, sf: [], stepWay: 'private', cmp: {}, ranks: {}, ranksAt: 0, sort: 'mix', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, unlisted: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     // the tab's view: which part of it is shown, what narrows the shelf, how many tiles are drawn, and which side a purchase opens on ('wallet' or 'private'; `priv` is the choice kept).
     // `whole`: every card of the collection is shown, not only those for sale (`wantWhole` is what was asked for, kept while a collection that cannot is looked at); `size`: the tiles'
     pane: 'items', whole: false, wantWhole: false, size: 'm', ranksBad: {}, q: '', pay: 'any', traits: {}, facets: new Set(), room: 40, filt: false, side: null, priv: false, step: 0, head: null, own: {}, bookCur: null, bookNear: true, feed: 'all', feedRoom: 24, colSales: {}, colAt: {},
@@ -758,7 +759,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       try { art.set(k, { image: `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(id), 256))}`, name: null, description: null, attributes: [], partial: true, asked: !lite }); } catch { art.set(k, 'wait'); }
       if (lite && art.get(k) !== 'wait') { paintArt(k); return; }
     } else art.set(k, 'wait');
-    (first ? artFirst : artQueue).push({ collection, id, k }); pumpArt(); paintArt(k);
+    const x = { collection, id, k }, ask = () => { (first ? artFirst : artQueue).push(x); pumpArt(); };
+    // (one of this wallet's own that this device has shown before: the picture is here, and the rest of it is read when something shows that)
+    if (lite && short(id) && isMine(k)) keptPicture(collection, BigInt(id)).then((image) => (image ? artHere(x, { image, name: null, description: null, attributes: [], partial: true }) : ask())); else ask();
+    paintArt(k);
   }
   // A vanity token's card: its nonce and address are read from the market (two eth_calls), the picture is drawn from the address here, no server. A token the market does not know
   // (burned, or never minted) is a card with no art.
@@ -782,15 +786,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // day, so the shelf of a second visit asks nothing), and past that the cards waiting are read from their own contract, sixteen in one call.
   let apiLeft = 36, apiAt = Date.now();
   const apiTake = () => { const now = Date.now(), back = Math.floor((now - apiAt) / 1500); if (back > 0) { apiLeft = Math.min(36, apiLeft + back); apiAt = now; } if (apiLeft <= 0) return false; apiLeft--; return true; };
-  // a card's metadata from the server (read once from the contract, cached for a day, the same for everyone): undefined when it did not answer, and the card's own contract is asked
+  // (the server reads collections with short ids; a name's or an address's id is a hash, which it refuses)
+  const short = (id) => String(BigInt(id)).length < 10;
+  // a card's metadata from the server (read once from the contract, cached for a day, the same for everyone): undefined when it did not answer, and the card's own contract is asked.
+  // This wallet's own are asked for by the private route, since those asked for together say whose they are, and each picture is kept on this device. (One route for the visit: when it fails it is
+  // left alone for a minute, and the contracts are asked at once.)
+  let roadP = null;
+  const byRoad = async (...a) => (await (roadP ||= road().catch((e) => { roadP = null; throw e; })))(...a);
   async function metaFromApi(collection, id) {
-    const t0 = Date.now();
+    const t0 = Date.now(), mine = isMine(keyOf(collection, id));
     try {
-      const r = await fetch(`${ART_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(10000) });
+      const r = await (mine ? byRoad : fetch)(`${ART_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(mine ? 25000 : 10000) });
       if (r.status === 429) apiLeft = 0;                                    // the server's own count ran out first: the contract is asked from here on
       const j = await r.json();
       if (Date.now() - t0 < 30 && apiLeft < 36) apiLeft++;                  // (the browser had it: nothing was asked of the server)
-      if (j?.ok && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(j.image || '')) return { image: j.image, name: j.name ?? null, description: j.description ?? null, attributes: Array.isArray(j.attributes) ? j.attributes.slice(0, 24) : [] };
+      if (j?.ok && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(j.image || '')) { if (mine) keepPicture(collection, BigInt(id), j.image); return { image: j.image, name: j.name ?? null, description: j.description ?? null, attributes: Array.isArray(j.attributes) ? j.attributes.slice(0, 24) : [] }; }
     } catch { /* the contract is asked below */ }
     return undefined;
   }
@@ -805,8 +815,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (m && (C.filt || wordy() || ['wns', 'gns'].includes(kindOf(x.collection, x.id)))) renderSoon();
   }
   const fromChain = (x) => call(x.collection, tokenURIData(x.id)).then((r) => parseTokenUri(decodeString(r)), () => undefined);
-  // (the server reads collections with short ids; a name's or an address's id is a hash, which it refuses)
-  const readOne = (x, api = true) => (api && String(BigInt(x.id)).length < 10 ? metaFromApi(x.collection, x.id) : Promise.resolve(undefined)).then((m) => m ?? fromChain(x)).then((m) => { artBusy--; artHere(x, m); pumpArt(); });
+  const readEach = (list, api = true) => { const done = () => { artBusy--; pumpArt(); }; Promise.all(list.map((x) => (api && short(x.id) ? metaFromApi(x.collection, x.id) : Promise.resolve(undefined)).then((m) => m ?? fromChain(x)).then((m) => artHere(x, m)))).then(done, done); };
+  // (this wallet's own go sixteen to an envelope of the private route, so those waiting go together and take one place)
+  const withOwn = (x) => { const list = [x], own = (y) => short(y.id) && isMine(y.k); if (own(x)) for (let i = 0; i < artQueue.length && list.length < 16; i++) if (own(artQueue[i]) && apiTake()) list.push(...artQueue.splice(i--, 1)); return list; };
   // sixteen cards of one collection in one call (Multicall3): each answer is the card's own tokenURI, as a read of one gives it. A call that fails sends its cards back to be
   // read one by one, and after two such the page stops trying (a node that will not run so much in one call).
   async function readMany(list) {
@@ -825,14 +836,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const artInView = () => { const vis = new Set(), h = window.innerHeight || 800; for (const el of document.querySelectorAll('#cards div.art.wait[data-art], #mine div.art.wait[data-art]')) { const r = el.getBoundingClientRect(); if (r.width && r.bottom > -200 && r.top < h + 500) vis.add(el.dataset.art); } return vis; };
   function pumpArt() {
     while (artBusy < 10 && (artFirst.length || artQueue.length)) {
-      if (artFirst.length) { artBusy++; readOne(artFirst.shift()); continue; }
+      if (artFirst.length) { artBusy++; readEach([artFirst.shift()]); continue; }
       const many = manyFails < 2 && artQueue.length >= 6;
-      if (!many || apiTake()) { artBusy++; readOne(MK.nextArt(artQueue)); continue; }
+      if (!many || apiTake()) { artBusy++; readEach(withOwn(MK.nextArt(artQueue))); continue; }
       if (manyBusy >= 3) break;                                              // (three such calls at a time: forty-eight cards on their way)
       const vis = artInView(), first = artQueue.splice(Math.max(0, artQueue.findIndex((x) => vis.has(x.k))), 1)[0], list = [first];
       for (const on of [true, false]) for (let i = 0; i < artQueue.length && list.length < 16; i++) { const x = artQueue[i]; if (vis.has(x.k) === on && sameAddress(x.collection, first.collection)) { list.push(x); artQueue.splice(i--, 1); } }
       artBusy++; manyBusy++;
-      if (list.length > 1) readMany(list); else { manyBusy--; readOne(first, false); }
+      if (list.length > 1) readMany(list); else { manyBusy--; readEach([first], false); }
     }
   }
   // A card's art arrives into its skeleton: the placeholder is swapped for the image in place (nothing else is redrawn), and the image fades in once decoded.
@@ -1294,7 +1305,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function drawVault(el, force) {
     if (!VM) { vault(); put(el, `<p class="vt-hid" role="status">Opening the vault…</p><div class="vt wait pick" aria-hidden="true">${[['how', 118], ['shelf', 262], ['top', 46], ['end', 82]].map(([x, h]) => `<section class="vt-${x}"><div class="vt-sk" style="height:${h}px"></div></section>`).join('')}</div>`); return; }
     const c = colOfKind(C.kind).address;
-    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: fromIndex, scan: scanMine, moved, redraw: render, face: chipThumb(C.kind), kept: keptVaults, rank: (id) => { const k = rankOf(c, id); return k && [k.r, k.n]; }, more: (list, html) => list.insertAdjacentHTML('beforeend', inked(html)),
+    (VT[C.kind] ||= VM.makeVault(C.kind, { address: c, ids: scanIds(c) }, { conn, rpc, esc, put, state: C, NOTE, say, paintNote, sendAll, txLink, artSlot, nameOf: cardName, connect: connectHere, holdings: heldBy, scan: scanMine, moved, redraw: render, face: chipThumb(C.kind), kept: keptVaults, rank: (id) => { const k = rankOf(c, id); return k && [k.r, k.n]; }, more: (list, html) => list.insertAdjacentHTML('beforeend', inked(html)),
       marks: { tac: TAC_MARK, eth: ETH_MARK }, usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), floor: () => cheapest(c) })).draw(el, force);
   }
 
@@ -2441,83 +2452,53 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
 
   // ── your cards ──
-  // Each collection's balanceOf first (a wallet with none of a collection costs nothing more); then its ids, asked of their owners 250 at a time through Multicall3 (a
-  // burned Zombi answers nothing), stopping once as many are found as the balance says. Zorgified ids (from the transmutations) are asked first.
-  // our node's index first (tacit-api /nft/holdings): one read for the wallet's cards, checked against the collections in one more; the scan below only when it does not answer
-  // `only`: one collection's cards, counted by whoever asks (a vault knows how many it holds), so the others are not asked about
-  async function fromIndex(who, only = null) {
-    try {
-      const r = await fetch(`${HOLDINGS_API}?owner=${who.toLowerCase()}`, { signal: AbortSignal.timeout(8000) });
-      if (!r.ok) return null;
-      const j = await r.json();
-      if (!Array.isArray(j?.cards)) return null;
-      const cards = j.cards.filter((c) => (only ? sameAddress(c.collection, only) : collectionOf(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 500).map((c) => ({ collection: c.collection, tokenId: BigInt(c.tokenId) }));
-      // the index is trusted only when it agrees with each collection's own count for this wallet; otherwise the scan finds them
-      const want = only ? [] : await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
-      if (!only && COLLECTIONS.some((c, i) => want[i] === null || BigInt(cards.filter((k) => sameAddress(k.collection, c.address)).length) !== want[i])) return null;
-      if (!cards.length) return [];
-      // the index is a few blocks behind the chain: each card is checked against its collection now
-      const out = decodeBatch(await call(MULTICALL3, encodeBatch(cards.map((c) => ({ to: c.collection, data: ownerOfData(c.tokenId) })))), cards.length);
-      return cards.filter((c, i) => sameAddress(decodeAddress(out[i]), who));
-    } catch { return null; }
-  }
-  // A wallet's tokens of the collections that are not scanned by id (vanity addresses, Normies, .wei and .gwei names): Blockscout lists them by holder (public, no key), then each is checked
-  // against the collection's own ownerOf. Only for a collection the shop sells; one that fails to answer leaves only its own cards out.
-  const vanityMine = async (who) => (await Promise.all(WIDE.map((col) => wideMine(who, col.address)))).flat();
-  async function wideMine(who, collection) {
-    if (C.open[lcAddr(collection)] === false) return [];
-    try {
-      const out = [];
-      let next = '';
-      for (let page = 0; page < 5; page++) {
-        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${collection}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
-        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection, tokenId: BigInt(x.id) });
-        const np = j?.next_page_params;
-        if (!np) break;
-        next = '&' + new URLSearchParams(Object.entries(np).map(([k, v]) => [k, String(v)])).toString();
-      }
-      if (!out.length) return [];
-      const owners = decodeBatch(await call(MULTICALL3, encodeBatch(out.map((c) => ({ to: c.collection, data: ownerOfData(c.tokenId) })))), out.length);
-      return out.filter((c, i) => sameAddress(decodeAddress(owners[i]), who));
-    } catch { return []; }
-  }
+  // Our API's list of them, every collection the shop sells in one read, names the wallet: it goes by the private route alone (own-nfts.js). Beside it the chain is asked how many of each collection
+  // the wallet holds, and each one listed is checked with its collection now (the list is a few blocks behind). Where a collection holds more for it than the list does, which is everywhere when no
+  // list came, its ids are asked of their owners 250 at a time through Multicall3 (a burned Zombi answers nothing), stopping once as many are found as it says, the Zorgified ids (from the
+  // transmutations) first. Names, addresses and Normies cannot be looked through so: the page says how many could not be listed.
+  const batch = async (calls, size = 250) => (await Promise.all(Array.from({ length: Math.ceil(calls.length / size) }, async (_, i) => { const part = calls.slice(i * size, (i + 1) * size); return decodeBatch(await call(MULTICALL3, encodeBatch(part)), part.length); }))).flat();
+  const heldNow = async (cards, who) => { const at = await batch(cards.map((c) => ({ to: c.collection, data: ownerOfData(c.tokenId) }))); return cards.filter((_, i) => sameAddress(decodeAddress(at[i]), who)); };
   async function scanMine() {
     const who = W.account;
     if (!who) return;
     // a newer scan (another account) makes this one stop where it is
     const gen = ++C.scanGen;
     const stale = () => gen !== C.scanGen || !sameAddress(W.account, who);
-    C.scanning = true; C.scanFor = who; C.mine = null; C.scanDone = 0; C.scanAll = 0; renderMine();
+    C.scanning = true; C.scanFor = who; C.mine = null; C.unlisted = 0; C.scanDone = 0; C.scanAll = 0; renderMine();
     try {
-      const indexed = await fromIndex(who);
+      const sets = [...COLLECTIONS, ...WIDE.filter((c) => C.open[lcAddr(c.address)] !== false)], list = ownList(who, { signal: AbortSignal.timeout(15000) }).then((j) => j.cards, () => []);
+      const want = (await batch(sets.map((c) => ({ to: c.address, data: nftBalanceData(who) })))).map(decodeWord);
+      if (want.some((n, i) => n === null && i < COLLECTIONS.length)) throw new Error('unread');
+      // (a wallet with none of any is told so without waiting for the list)
+      const cards = want.every((n) => n === 0n) ? [] : await heldNow((await list).filter((c) => /^\d{1,78}$/.test(String(c?.tokenId)) && sets.some((s) => sameAddress(s.address, c.collection))).slice(0, 2000).map((c) => ({ collection: c.collection, tokenId: BigInt(c.tokenId) })), who);
       if (stale()) return;
-      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; wantRanks(); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
-      const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
-      if (want.some((n) => n === null)) throw new Error('unread');
-      const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
-      // the Zorgified ids (from the transmutations); a node that cannot give the log only makes the scan longer: every hybrid id is then asked for
-      const hy = head ? await logsBetween(ZOMBI, [TRANSMUTED], ZOMBI_FROM_BLOCK, head).then(hybridIds, () => Array.from({ length: 10000 }, (_, i) => 1000000n + BigInt(i))) : [];
-      const found = [];
-      C.scanAll = COLLECTIONS.reduce((s, c, i) => s + (want[i] > 0n ? scanIds(c.address, hy).length : 0), 0);
-      for (const [ci, c] of COLLECTIONS.entries()) {
-        if (!(want[ci] > 0n)) continue;
-        const ids = scanIds(c.address, hy);
-        let mineHere = 0n;
-        for (let i = 0; i < ids.length && mineHere < want[ci]; i += 250) {
+      const held = sets.map((s) => cards.filter((c) => sameAddress(c.collection, s.address))), look = COLLECTIONS.map((_, i) => i).filter((i) => BigInt(held[i].length) < want[i]);
+      if (look.length) {
+        const head = look.some((i) => COLLECTIONS[i].address === ZOMBI) ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
+        // the Zorgified ids (from the transmutations); a node that cannot give the log only makes the scan longer: every hybrid id is then asked for
+        const hy = head ? await logsBetween(ZOMBI, [TRANSMUTED], ZOMBI_FROM_BLOCK, head).then(hybridIds, () => Array.from({ length: 10000 }, (_, i) => 1000000n + BigInt(i))) : [];
+        const ids = look.map((i) => { const had = new Set(held[i].map((c) => c.tokenId)); return scanIds(COLLECTIONS[i].address, hy).filter((id) => !had.has(id)); });
+        C.scanAll = ids.reduce((s, x) => s + x.length, 0);
+        for (const [n, i] of look.entries()) for (let k = 0; k < ids[n].length && BigInt(held[i].length) < want[i]; k += 250) {
           if (stale()) return;
-          const part = ids.slice(i, i + 250);
-          const out = decodeBatch(await call(MULTICALL3, encodeBatch(part.map((id) => ({ to: c.address, data: ownerOfData(id) })))), part.length);
-          part.forEach((id, k) => { if (sameAddress(decodeAddress(out[k]), who)) { found.push({ collection: c.address, tokenId: id }); mineHere++; } });
+          const part = ids[n].slice(k, k + 250).map((id) => ({ collection: COLLECTIONS[i].address, tokenId: id }));
+          held[i].push(...await heldNow(part, who));
           C.scanDone += part.length; renderMine();
         }
+        if (stale()) return;
       }
-      const vm = await vanityMine(who);
-      if (stale()) return;
-      found.push(...vm);
-      C.mine = found; wantRanks();
-      readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
+      C.mine = held.flat(); C.unlisted = held.reduce((n, h, i) => n + Math.max(0, Number(want[i] ?? 0n) - h.length), 0); wantRanks();
+      readHybrids(C.mine.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
     } catch { if (!stale()) C.mine = 'failed'; }
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
+  }
+  // Which NFTs of its collection a vault holds, by our node's index, each checked with the collection: a vault's address is its own and nobody's wallet, so it is asked in the open, as the shelf is.
+  // null when there is no answer (the vault's page then looks through its ids).
+  async function heldBy(vault, collection) {
+    try {
+      const r = await fetch(`${HOLDINGS_API}?owner=${vault.toLowerCase()}`, { signal: AbortSignal.timeout(8000) }), j = r.ok ? await r.json() : null;
+      return Array.isArray(j?.cards) ? await heldNow(j.cards.filter((c) => sameAddress(c.collection, collection) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 500).map((c) => ({ collection: c.collection, tokenId: BigInt(c.tokenId) })), vault) : null;
+    } catch { return null; }
   }
   function myListing(m) { return C.list.find((x) => sameAddress(x.listing.seller, W.account) && sameAddress(x.listing.collection, m.collection) && x.listing.tokenId === BigInt(m.tokenId)) || null; }
   // How to sell, under Your cards in every state: the steps as the page does them (a signature, then one transaction that posts the listing, with the collection's approval the first time)
@@ -2600,8 +2581,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       else if (C.mine === 'failed') html = `${title}<p class="empty">Your NFTs could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>${yourOffersHtml()}`;
       else {
         const rows = C.kind === 'all' ? C.mine : C.mine.filter((m) => kindOf(m.collection, m.tokenId) === C.kind), floors = floorsByKind();
-        const none = !rows.length ? `<div class="nothing"><p><b>${C.mine.length ? `No ${esc(kindName(C.kind))} in this wallet.` : 'This wallet holds none of the NFTs sold here.'}</b></p>${C.mine.length ? '<button class="linkbtn" type="button" data-kind="all">Show all your NFTs</button>' : '<button class="btn ghost" type="button" data-pane="items">See what is for sale</button>'}</div>` : '';
-        html = `${title}${rows.length ? mineSummary(rows, floors) : none}${note}${rows.length ? `<ul class="${sizeCls()}">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : ''}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
+        const few = C.unlisted ? `<p class="note" role="status">${C.unlisted.toLocaleString('en-US')} ${C.mine.length ? 'more ' : ''}of your NFTs could not be listed just now. <button class="linkbtn" type="button" id="mscan">Try again</button></p>` : '';
+        const none = !rows.length && !few ? `<div class="nothing"><p><b>${C.mine.length ? `No ${esc(kindName(C.kind))} in this wallet.` : 'This wallet holds none of the NFTs sold here.'}</b></p>${C.mine.length ? '<button class="linkbtn" type="button" data-kind="all">Show all your NFTs</button>' : '<button class="btn ghost" type="button" data-pane="items">See what is for sale</button>'}</div>` : '';
+        html = `${title}${rows.length ? mineSummary(rows, floors) : none}${few}${note}${rows.length ? `<ul class="${sizeCls()}">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : ''}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
       }
       if (put(mineEl, html)) paintNote();
     }

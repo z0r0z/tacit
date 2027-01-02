@@ -24,7 +24,7 @@ export const SCAN_FROM = BOARDS.length ? Math.min(...BOARDS.map((b) => b.fromBlo
 // swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
 export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
 export const CARD_ZAP_V2 = '0x000000004d760092f71524c8a29b0659ba959170';   // the royalty shop's own zap: the same contract over its 12-field listing
-// who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
+// who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js). A vault's is read from here; a wallet's own by the private route (dapp/own-nfts.js)
 export const ART_API = 'https://api.tacit.finance/nft/art';   // a card's metadata, read once from its contract by the server and cached for a day
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
@@ -60,7 +60,7 @@ export const COLLECTIONS = [
   { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
   { address: HABIT, key: 'habit', name: 'Bad Habits', first: 1, last: 1000 },
 ];
-// Collections that are never scanned by id (a holder's tokens come from Blockscout, each checked against the contract's own ownerOf): the vanity-address market (VanityMarket,
+// Collections that are never scanned by id (a holder's tokens come from tacit-api's list, each checked against the contract's own ownerOf): the vanity-address market (VanityMarket,
 // philogy's CREATE3 address tokens: a token is the right to deploy any contract to one address, its picture drawn from the address itself), the two name services whose ids are
 // 256-bit name hashes (WNS .wei, GNS .gwei: the picture and the name are in tokenURI on chain), and Normies (6,829 pixel people, the picture and traits on chain in tokenURI).
 export const VANITY_MARKET = '0x000000000000b361194cfe6312EE3210d53C15AA';

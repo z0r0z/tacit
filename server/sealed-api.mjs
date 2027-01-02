@@ -7,7 +7,7 @@
 // senderToken), and the API counts the envelope under an address made from that token: the same network is one sender for a day, nothing in it is an address, and a caller cannot
 // be followed from one day to the next. A token is believed only from a listed forwarder; anyone else is counted under the address they came from.
 //
-// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal, and a read of a Bitcoin script's, address's or transaction's history. What the relay's own services call
+// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal, a wallet's NFTs and the picture it has chosen, and a read of a Bitcoin script's, address's or transaction's history. What the relay's own services call
 // (the job queue, acknowledgements, refresh) is not reachable this way.
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -34,8 +34,9 @@ export const SWAP_LP_CARRIED = [
   ['GET', /^\/swap-lp\/v2\/info$/], ['POST', /^\/swap-lp\/v2\/(quote|swaps)$/],
   ['GET', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})$/], ['POST', /^\/swap-lp\/v2\/swaps\/(?:[0-9a-f]{64}-0|0x[0-9a-f]{64})\/(nonce|sign|refund)$/],
 ];
-// a wallet's NFTs (the read names its address) and each one's picture (together they name it as well), for the portfolio's gallery (dapp/private-route.js nftFetch): many by nature, as the explorer reads are
-const NFT_ENTRIES = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/]];
+// a wallet's NFTs (the read names its address), each one's picture (together they name it as well) and the one it has chosen as its own (dapp/private-route.js nftFetch): many by nature, as the explorer
+// reads are. Setting that one (POST /profile/pfp) is a write, counted with the others.
+const NFT_ENTRIES = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/], ['GET', /^\/profile\/pfps$/]];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -59,7 +60,7 @@ export const API_CARRIED = [
   CHAIN_MAIN_BATCH_ENTRY,
   CHAIN_MAIN_BROADCAST_ENTRY,
   ...CHAIN_TAC_ENTRIES,
-  ...NFT_ENTRIES,
+  ...NFT_ENTRIES, ['POST', /^\/profile\/pfp$/],
   ...V2_CARRIED, ...V2_BETA_CARRIED, ...TIDE_NODE_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
   ...MOVE_CARRIED,                     // a deposit box completion and the reads that follow it (server/starfish-move.mjs)
   ...SWAP_CARRIED,                     // a private swap handed to the relay to run, its quote and where it stands (server/starfish-swap.mjs)

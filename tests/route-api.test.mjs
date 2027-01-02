@@ -337,6 +337,21 @@ await check('a wallet\'s NFTs and their pictures go through the route together, 
   try { await assert.rejects(g()(url), (e) => e.message === NFT_DOWN); assert.equal(direct.length + worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
 });
 
+await check('the picture a wallet chose, read for it and saved by it, goes through the route alone, and nobody is asked to send it in the open', async () => {
+  reset(); clock += 61_000;
+  let asked = 0; const g = () => nftFetch({ now: () => clock, ask: () => { asked++; return true; } }), me = '0x' + 'ab'.repeat(20), face = `https://api.test/profile/pfps?owners=${me}`, set = 'https://api.test/profile/pfp', body = JSON.stringify({ owner: me, collection: null, tokenId: null, at: 1, token: 'f'.repeat(64) });
+  const save = (o = {}) => g()(set, { method: 'POST', headers: { 'content-type': 'application/json' }, body, ...o });
+  assert.equal((await g()(face)).status, 200); assert.equal((await save()).status, 200);
+  assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), [['GET', `/profile/pfps?owners=${me}`, null], ['POST', '/profile/pfp', body]]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'the API sees no address of the person\'s');
+  // (the other way round, neither is carried)
+  for (const [u, i] of [[set], [face, { method: 'POST', body }], ['https://api.test/profile/pfps/x'], ['https://api.test/profile/other']]) await assert.rejects(g()(u, i), (e) => e.message === NFT_DOWN && e.routeDown);
+  reset(); forwarderUp = false;
+  try { await assert.rejects(g()(face), (e) => e.routeDown); await assert.rejects(save({ signal: AbortSignal.timeout(20000) }), (e) => e.message === NFT_DOWN && e.routeDown); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length + asked, 0, 'the road is down: both fail, nothing is sent in the open and nobody is asked to');
+  clock += 61_000;
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);

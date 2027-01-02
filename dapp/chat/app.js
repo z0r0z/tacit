@@ -62,7 +62,7 @@ async function setup() {
   const dismissed = !!store.get('tacit-chat-setup:' + account), ask = store.get(onlineKey()) === null || (showMe() && !savedSession(account));
   if (dismissed && !ask) return;
   ensureWeiNames([account]);
-  await ensurePfps([account]);
+  await ensurePfps([account], true);
   const picture = pfpChoice(account);
   await new Promise((r) => setTimeout(r, 900));   // the name has been read by then
   if (me() !== account) return;
