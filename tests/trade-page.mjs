@@ -101,7 +101,18 @@ async function fundedWallet(eth, tac) {
 // What a coin was worth over the last weeks is read by a call with no address (trade/rates.js, historyRead). It touches some hundreds of slots, which a cold fork would fetch one at a
 // time for minutes, so the chain the fork is of answers that one itself; everything else is the fork's.
 const HISTORY = /"params":\[\{"data":"0x73/;
+// The page reads a day of swaps in one call (6,900 blocks). The node the fork is of answers 1,500 at a time without a key, so a longer read is asked of the fork in parts.
+const LOG_SPAN = 1400;
+async function logsInParts(body) {
+  let q; try { q = JSON.parse(body); } catch { return null; }
+  const f = q?.method === 'eth_getLogs' ? q.params?.[0] : null;
+  if (!/^0x/.test(f?.fromBlock || '') || !/^0x/.test(f?.toBlock || '') || Number(f.toBlock) - Number(f.fromBlock) < LOG_SPAN) return null;
+  const parts = []; for (let b = Number(f.fromBlock); b <= Number(f.toBlock); b += LOG_SPAN) parts.push([b, Math.min(b + LOG_SPAN - 1, Number(f.toBlock))]);
+  const got = []; for (const [x, y] of parts) got.push(...await rpcA('eth_getLogs', [{ ...f, fromBlock: '0x' + x.toString(16), toBlock: '0x' + y.toString(16) }]));
+  return JSON.stringify({ jsonrpc: '2.0', id: q.id, result: got });
+}
 async function nodeSays(body) {
+  const parts = await logsInParts(body || ''); if (parts) return parts;
   const ask = (url) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, ...(url === ANVIL ? {} : { signal: AbortSignal.timeout(20000) }) }).then((r) => r.text());
   if (HISTORY.test(body || '')) for (const url of [FORK, 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org']) { const t = await ask(url).catch(() => ''); if (/"result":"0x0{9}/.test(t)) return t; }
   return ask(ANVIL);
