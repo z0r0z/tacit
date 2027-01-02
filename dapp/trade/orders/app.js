@@ -1,10 +1,14 @@
-// TAC orders: one book for every resting order on zSwap's two order boards (the Swapboard's fixed orders and the Dutchboard's sliding ones), drawn as
-// curves against the pool's price, with a ticket to place a fixed, sliding or private order and one to take the best price across both.
+// TAC orders: one book for every resting order on zSwap's two order boards (the Swapboard's fixed orders and the Dutchboard's sliding ones) and on TAC's
+// Bitcoin order book, drawn as curves against the pool's price, with a ticket to place a fixed, sliding or private order and one to take the best price across
+// zSwap's two. A Bitcoin price is taken in the Bitcoin market (trade/btc-ticket.js).
 // The calldata and the pricing are evm-limit-orders.js and evm-dutch-orders.js (both run against a mainnet fork); this file reads, draws and sends.
 import { makeConnect } from '/trade/connect.js?cb=d1a9b785';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=d4b2bf29';
-import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=2d7b2ea0';
-import { mountBtcTicket } from '/trade/btc-ticket.js?cb=0e42b87a';
+import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=4574d64c';
+import { mountBtcTicket } from '/trade/btc-ticket.js?cb=dfe90363';
+import { ladderLevels, foldFarAsks } from '/btc-book.js';
+import { satsFmt } from '/trade/fmt.js?cb=5c0001b1';
+import { makeLots } from '/trade/lots.js?cb=f0b666f0';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
 import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=2ac64ba4';
 import {
@@ -66,6 +70,48 @@ function setVenue(v, { save = true } = {}) {
   document.querySelector('.p-ticket').classList.toggle('on-btc', S.venue === 'btc');
   $('#tk-venue').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.venue === S.venue)));
   btcTicket.show(S.venue === 'btc');
+  paintMap();                                              // (the price being written on the Ethereum ticket is on the map only while that ticket is)
+}
+// Bitcoin's order book as rows beside zSwap's: one a price (the same listings at one price are one press in the Bitcoin market), its sats turned into ETH per TAC
+// at the two dollar rates, so one scale and one sort hold both. They are for the map, the list and the head only. What the Ethereum ticket fills is picked from
+// S.rows, which never holds one.
+// (the bridge's list of what it can carry is a big read: it is asked for once the orders are on the page)
+const lots = makeLots({ keccak: () => import('/vendor/tacit-deps.min.js').then((m) => m.keccak_256), asks: () => btcTicket?.book?.asks, on: btcOn, changed: () => { paintHero(); paintCards(true); } });
+// What the bridge to Ethereum says of the TAC at a price: 'stay' when it tracks none of it, 'part' when some, 'young' when it has not looked yet, '' otherwise.
+function bridgeOf(r) {
+  if (r.venue !== 'btc' || r.kind !== 'sell' || r.mine) return '';
+  const st = r.ids.map((id) => lots.state.get(id)), stay = st.filter((s) => s === 'untracked').length;
+  return stay === r.count ? 'stay' : stay ? 'part' : lots.live && st.some((s) => s !== 'tracked') ? 'young' : '';
+}
+// TAC on offer on Bitcoin is held against the pool's price (the cheapest seller, a price in green) only once the bridge is known to carry all of it: TAC that may
+// have to stay on Bitcoin is not the same thing for less. Until the bridge's list is read nothing is said either way.
+const crosses = (r) => r.venue !== 'btc' || r.kind !== 'sell' || (!!lots.live && r.ids.every((id) => lots.state.get(id) === 'tracked'));
+const BTC_LEVELS = 12;
+let btcMade = { of: null, rows: [], more: 0 };
+function btcBook() {
+  const b = btcOn() ? btcTicket?.book : null, rate = btcTicket?.btcUsd && S.ethUsd ? btcTicket.btcUsd / S.ethUsd : 0;
+  if (!b || !rate) return { rows: [], more: 0 };
+  if (btcMade.of === b && btcMade.rate === rate) return btcMade;
+  let more = 0;
+  const side = (levels, kind) => {
+    for (const l of levels.slice(BTC_LEVELS)) more += l.count;
+    return levels.slice(0, BTC_LEVELS).map((l) => ({
+      key: `b-${kind}-${l.key}`, venue: 'btc', kind, mine: l.flag === 'mine', flag: l.flag, unit: l.unit, count: l.count, sats: l.sats, ids: l.rows.map((r) => r.id), live: true, started: true, private: false, curve: null,
+      ends: Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)), tac: l.amount * 10n ** 10n, eth: BigInt(Math.round(l.sats * rate * 1e10)), priceNow: BigInt(Math.round(l.unit * rate * 1e10)),
+    }));
+  };
+  const { near, far } = foldFarAsks(ladderLevels(b.asks, 'ask'));      // (asks over three times the cheapest are not prices anybody trades at: the price page folds them too)
+  more += far?.count || 0;
+  return (btcMade = { of: b, rate, rows: [...side(near, 'sell'), ...side(ladderLevels(b.bids, 'bid'), 'buy')], get more() { return more; } });
+}
+const btcRows = () => btcBook().rows;
+function takeBtc(key) {
+  const r = btcRows().find((x) => x.key === key);
+  if (!r) { toast('That price is no longer on offer.'); paintCards(); return; }
+  setVenue('btc', { save: false });
+  const buy = r.kind === 'sell';
+  if (S.venue === 'btc') btcTicket.show(true, buy ? 'buy' : 'sell');
+  btcTicket.open(r.mine ? { focus: 'orders' } : { side: buy ? 'buy' : 'sell', type: 'market', atUnit: r.unit, flag: r.flag });
 }
 
 // ── wallet ─────────────────────────────────────────────────────────────────────
@@ -148,9 +194,11 @@ function reprice() {
 // What is left of an order under 1 TAC is the crumb a run of fills leaves behind: a price on it is not one anybody can trade at, so it is not the book (not on
 // the map, not a row, not the best price, not a leg of a fill). Its maker still sees it, to cancel and take the rest back. The price page's ladder has the same rule.
 const DUST = 10n ** 18n;
-const isMine = (r) => lc(r.maker) === lc(me());
+const isMine = (r) => (r.venue === 'btc' ? r.mine : lc(r.maker) === lc(me()));
 const visible = () => S.rows.filter((r) => visibleTo(r, me()) && (r.live || isMine(r)) && (r.tac >= DUST || isMine(r)));
 const mineRows = () => S.rows.filter(isMine);
+const shown = () => [...visible(), ...btcRows()];      // what the map, the list and the head draw: zSwap's orders and Bitcoin's prices
+const countOf = (rows) => rows.reduce((n, r) => n + (r.count || 1), 0);
 const ammE18 = () => (S.amm ? BigInt(Math.round(S.amm * 1e18)) : null);
 
 // ── formatting ─────────────────────────────────────────────────────────────────
@@ -201,9 +249,12 @@ function typeOf(r) {
 function seriesOf(r, t) {
   const left = r.curve ? Math.max(0, r.curve.t1 - t) : 0, sliding = !!r.curve && left > 0;
   const p0 = f18(r.priceNow), end = r.curve ? f18(r.curve.to) : p0;
-  const label = `${r.kind === 'sell' ? 'Selling' : 'Buying'} ${tacTxt(r.tac)} TAC at ${priceTxt(r.priceNow)}${S.amm ? `, ${vsPool(pctFrom(p0, S.amm))}` : ''}${sliding ? `, ${r.kind === 'sell' ? 'falling' : 'climbing'} to ${priceTxt(r.curve.to)}` : ''}`;
-  return { key: r.key, label, tag: `${tacTxt(r.tac)} TAC`, far: priceTxt(r.priceNow), size: Number(r.tac) / 1e18, kind: r.kind, fixed: !sliding, p0, p1: end, t0: 0, t1: left, mine: lc(r.maker) === lc(me()), fn: sliding && r.kind === 'buy' ? (dt) => f18(unitAt(r, t + dt)) : null };
+  const btc = r.venue === 'btc';
+  const label = `${r.kind === 'sell' ? 'Selling' : 'Buying'} ${tacTxt(r.tac)} TAC${btc ? ' on Bitcoin' : ''} at ${priceTxt(r.priceNow)}${S.amm ? `, ${vsPool(pctFrom(p0, S.amm))}` : ''}${sliding ? `, ${r.kind === 'sell' ? 'falling' : 'climbing'} to ${priceTxt(r.curve.to)}` : ''}`;
+  return { key: r.key, label, tag: `${tacTxt(r.tac)} TAC`, far: priceTxt(r.priceNow), size: Number(r.tac) / 1e18, kind: r.kind, fixed: !sliding, p0, p1: end, t0: 0, t1: left, mine: isMine(r), mark: btc ? 'c-btc' : null, fn: sliding && r.kind === 'buy' ? (dt) => f18(unitAt(r, t + dt)) : null };
 }
+
+const coin = (c) => `<svg class="tk xs oc-c" aria-hidden="true"><use href="#c-${c}"/></svg>`;
 
 // ── hero ───────────────────────────────────────────────────────────────────────
 function paintHero() {
@@ -213,27 +264,31 @@ function paintHero() {
   const top = topOfBook(visible(), me()), a = ammE18();
   // the same small-label stats as the price page's head: what the pool says, the best a taker can get from the orders on either side, and what is on the boards
   const st = (label, v) => `<span class="st"><i>${label}</i> <span class="v">${v}</span></span>`;
-  const best = (label, p, sign) => {
+  // (the better of zSwap's best and Bitcoin's; one's own is not an offer to oneself)
+  const on = { sell: null, buy: null };
+  for (const r of btcRows()) if (!r.mine && crosses(r) && (!on[r.kind] || (r.kind === 'sell' ? r.priceNow < on.sell : r.priceNow > on.buy))) on[r.kind] = r.priceNow;
+  const askBtc = on.sell != null && (!top.ask || on.sell < top.ask), bidBtc = on.buy != null && (!top.bid || on.buy > top.bid);
+  const best = (label, p, sign, btc) => {
     if (!S.loaded) return st(label, '<span class="mute">…</span>');
     if (!(p && a)) return st(label, '<span class="mute">None yet</span>');
     const pc = pctFrom(f18(p), S.amm), good = -sign * pc;
-    return st(label, `<b class="num">${priceTxt(p)}</b> <span class="${good >= 0.5 ? 'good' : 'mute'}">${vsShort(pc)}</span>`);
+    return st(label, `${btc ? `${coin('btc')}<span class="sr">on Bitcoin, </span>` : ''}<b class="num">${priceTxt(p)}</b> <span class="${good >= 0.5 ? 'good' : 'mute'}">${vsShort(pc)}</span>`);
   };
-  const open = visible().filter((r) => r.live), total = worth(sum(open, 'eth'));
-  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Cheapest seller', top.ask, 1)}${best('Best buyer', top.bid, -1)}${st('Open orders', !S.loaded ? '<span class="mute">…</span>' : `<b class="num">${open.length}</b>${open.length && total ? ` worth ${total}` : ''}`)}</span>`;
+  const open = shown().filter((r) => r.live), total = worth(sum(open, 'eth'));
+  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Cheapest seller', askBtc ? on.sell : top.ask, 1, askBtc)}${best('Best buyer', bidBtc ? on.buy : top.bid, -1, bidBtc)}${st('Open orders', !S.loaded ? '<span class="mute">…</span>' : `<b class="num">${countOf(open)}</b>${open.length && total ? ` worth ${total}` : ''}`)}</span>`;
 }
 
 // ── map ────────────────────────────────────────────────────────────────────────
 const filtered = () => {
-  const rows = visible();
+  const rows = shown();
   if (S.filter === 'sell') return rows.filter((r) => r.kind === 'sell');
   if (S.filter === 'buy') return rows.filter((r) => r.kind === 'buy');
-  if (S.filter === 'mine') return mineRows();
+  if (S.filter === 'mine') return [...mineRows(), ...btcRows().filter(isMine)];
   return rows;
 };
 function previewSeries() {
   const P = S.P;
-  if (S.tab !== 'place' || S.amm == null) return null;
+  if (S.venue === 'btc' || S.tab !== 'place' || S.amm == null) return null;
   if (P.type === 'curve') {
     if (!P.from || !P.to) return null;
     const ok = P.side === 'sell' ? P.from >= P.to : P.to >= P.from, dur = Number(P.dur);
@@ -254,7 +309,7 @@ function paintMap() {
   const host = $('#map');
   const t = chainNow(), rows = filtered().filter((r) => r.live);
   const series = rows.map((r) => seriesOf(r, t)), pv = previewSeries();
-  const empty = !S.loaded || S.amm == null ? `<p class="chart-empty">${S.failed ? 'Could not read the order boards.' : 'Reading the order boards…'}</p>`
+  const empty = !(S.loaded || (S.failed && series.length)) || S.amm == null ? `<p class="chart-empty">${S.failed ? 'Could not read the order boards.' : 'Reading the order boards…'}</p>`
     : !series.length && !pv ? '<p class="chart-empty">No orders here yet. Place the first one.</p>' : null;
   if (empty) { if (host.__sig !== empty) { host.__sig = empty; host.innerHTML = empty; } return; }
   const all = pv ? [...series, pv] : series, focus = S.focus || S.hover;
@@ -270,7 +325,7 @@ function paintMap() {
 const grips = $('#grips'), GRIP = { price: 'Your price', from: 'Start', to: 'End' };
 const pcOf = (f) => pctFrom(f18(S.P[f]), S.amm);
 function paintGrips() {
-  const m = S.map, list = m && S.amm != null && S.tab === 'place' ? (S.P.type === 'curve' ? ['from', 'to'] : ['price']).filter((f) => S.P[f]) : [];
+  const m = S.map, list = m && S.amm != null && S.tab === 'place' && S.venue !== 'btc' ? (S.P.type === 'curve' ? ['from', 'to'] : ['price']).filter((f) => S.P[f]) : [];
   for (const g of [...grips.children]) if (!list.includes(g.dataset.grip)) g.remove();
   for (const f of list) {
     let g = grips.querySelector(`[data-grip="${f}"]`);
@@ -331,8 +386,24 @@ grips.addEventListener('keydown', (e) => {
 // ── the rows ───────────────────────────────────────────────────────────────────
 // One line an order: its price and how far that is from the pool, what is left of it, how long it is open, and the button. Only an order that beats the pool is
 // green and has the full button: the others wait for the price to come to them.
+const satsTxt = (n) => (n >= 1e6 ? `${Number((n / 1e6).toPrecision(3))}M` : satsFmt(n));      // (the exact figure is in the Bitcoin market, where it is paid)
+const BRIDGE = { stay: 'no bridge', part: 'part no bridge', young: 'not checked' };
+function btcCardHtml(r) {
+  const sell = r.kind === 'sell', br = bridgeOf(r), good = !r.mine && crosses(r) && beats(r), one = r.count === 1, left = Number.isFinite(r.ends) ? r.ends - wallNow() : 0, value = worth(r.eth);
+  const where = S.amm ? `<span class="oc-e${good ? ' good' : ''}">${vsPool(pctFrom(f18(r.priceNow), S.amm)).replace(/(above|below) the pool/, '$1<i> the pool</i>')}</span>` : '';
+  const how = sell ? (r.flag === 'maker' ? (one ? 'Whole only, once the seller confirms' : 'Each sold whole, once its seller confirms') : r.flag === 'part' ? '' : one ? 'Whole only' : 'Each sold whole') : r.flag === 'manual' ? 'Settles when the bidder is online' : r.flag === 'auto' ? 'Settles within minutes' : '';
+  const act = r.mine ? `<button class="btn ghost oc-b" type="button" data-act="btc" data-key="${esc(r.key)}" aria-label="Manage yours on Bitcoin">Manage</button>`
+    : `<button class="btn oc-b ${good ? '' : 'alt'}" type="button" data-act="btc" data-key="${esc(r.key)}" aria-label="${sell ? 'Buy' : 'Sell'} on Bitcoin, ${sell ? 'up' : 'down'} to ${priceTxt(r.priceNow)} a TAC">${sell ? 'Buy' : 'Sell'}</button>`;
+  return `<article class="oc ${r.kind} btc${r.mine ? ' mine' : ''}${good ? ' beats' : ''}" data-key="${esc(r.key)}" tabindex="0" aria-label="${esc(seriesOf(r, 0).label)}${r.mine ? ', yours' : ''}">
+    <div class="oc-p"><b class="num">${priceTxt(r.priceNow)}${coin('btc')}</b>${where}</div>
+    <div class="oc-kv"><b class="num">${tacTxt(r.tac)} TAC</b><span class="num">${satsTxt(r.sats)} sats${value ? ` · ${value}` : ''}</span></div>
+    <div class="oc-l">${r.mine ? `<span class="oc-k">${sell ? 'Selling' : 'Buying'}</span>` : ''}${br ? `<span class="oc-t${br === 'young' ? '' : ' stay'}">${BRIDGE[br]}</span>` : ''}<span>${one ? `${span(left)} left` : `${r.count} ${sell ? 'listings' : 'bids'}`}</span>${how ? `<span>${how}</span>` : ''}</div>
+    <div class="oc-a">${act}</div>
+  </article>`;
+}
 function cardHtml(r, t) {
   if (r.head) return headHtml(r);
+  if (r.venue === 'btc') return btcCardHtml(r);
   const mine = isMine(r), sell = r.kind === 'sell', left = r.curve ? Math.max(0, r.curve.t1 - t) : 0, good = !mine && beats(r);
   const chips = [];
   if (r.private) chips.push(`<span class="oc-t pv">${mine ? `Private, for ${esc(short(r.counterparty))}` : 'Private, for you'}</span>`);
@@ -351,7 +422,7 @@ function cardHtml(r, t) {
       : `<span class="oc-na">${r.private ? 'Private' : 'Soon'}</span>`;
   const value = worth(r.eth);
   return `<article class="oc ${r.kind}${mine ? ' mine' : ''}${good ? ' beats' : ''}${S.T.pin === r.key ? ' chosen' : ''}${S.fresh === r.key ? ' new' : ''}" data-key="${r.key}" tabindex="0" aria-label="${esc(seriesOf(r, t).label)}${mine ? ', yours' : ''}">
-    <div class="oc-p"><b class="num">${priceTxt(r.priceNow)}</b>${where}</div>
+    <div class="oc-p"><b class="num">${priceTxt(r.priceNow)}${coin('eth')}</b>${where}</div>
     <div class="oc-kv"><b class="num">${tacTxt(r.tac)} TAC</b><span class="num">${sig(Number(r.eth) / 1e18, 4)} ETH${value ? ` · ${value}` : ''}</span></div>
     <div class="oc-l">${mine ? `<span class="oc-k">${sell ? 'Selling' : 'Buying'}</span>` : ''}${chips.join('')}<span>${line}</span>${!r.partial && !r.curve ? '<span>Whole only</span>' : ''}${filled ? `<span>${filled}</span>` : ''}</div>
     ${r.curve && left > 0 ? `<div class="oc-s" data-spark="${r.key}"></div>` : ''}
@@ -361,7 +432,7 @@ function cardHtml(r, t) {
 // A heading over each group: yours first, then who sells and who buys, each with what there is in all.
 const HEAD = { mine: 'Yours', sell: 'Selling TAC', buy: 'Buying TAC' };
 function headHtml(h) {
-  const v = worth(h.eth), all = h.head === 'sell' ? `<b class="num">${tacTxt(h.tac)}</b> TAC for sale` : h.head === 'buy' ? `<b class="num">${sig(Number(h.eth) / 1e18, 4)}</b> ETH waiting to buy${v ? `<i> · ${v}</i>` : ''}` : '';
+  const v = worth(h.eth), all = h.head === 'sell' ? `<b class="num">${tacTxt(h.tac)}</b> TAC for sale` : h.head === 'buy' ? `${h.btc && v ? `<b class="num">${v}</b> waiting to buy` : `<b class="num">${sig(Number(h.eth) / 1e18, 4)}</b> ETH waiting to buy${v ? `<i> · ${v}</i>` : ''}`}` : '';
   return `<div class="oh ${h.head}" data-key="${h.key}"><h3>${HEAD[h.head]}</h3><span>${all}</span></div>`;
 }
 // The cards on the page, by key. A pass makes new only the cards whose markup changed (a sliding order's price, a fill, the filter): the others keep their
@@ -397,18 +468,34 @@ function syncCards(host, order, t, auto = false) {
     if (el) drawCurves(el, { series: [seriesOf(rowOf.get(key), t)], amm: S.amm, mini: true, width: 120, height: 30 });
   }
 }
+// Under the list: what of it is not there. One chain's orders are drawn without the other's when those could not be read, and said to be so.
+function moreHtml() {
+  const out = [], b = btcBook(), on = btcOn();
+  if (S.failed && b.rows.length) out.push('Could not read the order boards on Ethereum. <button type="button" class="linkbtn" data-act="reload">Try again</button>');
+  if (on && (S.loaded || S.failed)) {
+    if (btcTicket?.failed) out.push('Could not read the orders on Bitcoin. They are read again in a minute.');
+    else if (!btcTicket?.book) out.push('Reading the orders on Bitcoin…');
+    else if (!b.of && (btcTicket.book.asks.length || btcTicket.book.bids.length) && S.marketRead) out.push('The dollar rates could not be read, so the orders on Bitcoin are not shown.');
+    if (b.more && S.filter !== 'mine') out.push(`${b.more} more on Bitcoin, further from the price. <a href="/trade/tac/?lane=btc">See them on the Price page</a>`);
+  }
+  const said = new Set((S.loaded || S.failed ? filtered() : []).map(bridgeOf));
+  if (said.has('stay') || said.has('part')) out.push(`<span class="oc-t stay">no bridge</span> The bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.`);
+  if (said.has('young')) out.push(`<span class="oc-t">not checked</span> The bridge has not checked this TAC yet: it cannot say if it will cross.`);
+  return out.map((x) => `<p class="note">${x}</p>`).join('');
+}
 function paintCards(auto = false) {
   const host = $('#cards'), t = chainNow(), rows = filtered();
-  const n = { sell: 0, buy: 0, mine: mineRows().length };
-  for (const r of visible()) if (r.live) n[r.kind]++;
+  const n = { sell: 0, buy: 0, mine: mineRows().length + countOf(btcRows().filter(isMine)) };
+  for (const r of shown()) if (r.live) n[r.kind] += r.count || 1;
+  still($('#cards-more')).innerHTML = moreHtml(); $('#map-key').hidden = !btcRows().length;
   document.querySelectorAll('[data-filter]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)); const c = b.querySelector('i.n'); if (c) c.textContent = b.dataset.filter === 'all' ? '' : n[b.dataset.filter] || ''; });
-  document.querySelector('[data-filter="mine"]').hidden = !me();
-  const note = !S.loaded ? `<p class="note">${S.failed ? 'Could not read the order boards. <button type="button" class="linkbtn" data-act="reload">Try again</button>' : 'Reading the order boards…'}</p>`
+  document.querySelector('[data-filter="mine"]').hidden = !me() && !btcRows().some(isMine);
+  const note = !S.loaded && !(S.failed && rows.length) ? `<p class="note">${S.failed ? 'Could not read the order boards. <button type="button" class="linkbtn" data-act="reload">Try again</button>' : 'Reading the order boards…'}</p>`
     : !rows.length ? `<p class="note">${S.filter === 'mine' ? 'You have no open orders.' : 'No orders here yet.'}</p>` : null;
   if (note) { cardEls.clear(); if (host.__note !== note) { host.__note = note; host.innerHTML = note; } return; }
   // yours first, then best price first: asks cheapest first, then bids dearest first (equal prices keep the boards' order)
   const byPrice = (a, b) => (a.kind === b.kind ? (a.kind === 'sell' ? (a.priceNow < b.priceNow ? -1 : a.priceNow > b.priceNow ? 1 : 0) : (a.priceNow > b.priceNow ? -1 : a.priceNow < b.priceNow ? 1 : 0)) : a.kind === 'sell' ? -1 : 1);
-  const group = (head, list) => (list.length ? [{ key: `h-${head}`, head, tac: sum(list, 'tac'), eth: sum(list, 'eth') }, ...list.sort(byPrice)] : []);
+  const group = (head, list) => (list.length ? [{ key: `h-${head}`, head, tac: sum(list, 'tac'), eth: sum(list, 'eth'), btc: list.some((r) => r.venue === 'btc') }, ...list.sort(byPrice)] : []);
   const others = rows.filter((r) => !isMine(r));
   syncCards(host, [...group('mine', rows.filter(isMine)), ...group('sell', others.filter((r) => r.kind === 'sell')), ...group('buy', others.filter((r) => r.kind === 'buy'))], t, auto);
   applyFocus();
@@ -419,7 +506,7 @@ function applyFocus() {
 }
 function setHover(k) { if (S.hover === k) return; S.hover = k; applyFocus(); if (!S.focus) paintMap(); }
 function pickRow(k) {
-  const el = document.querySelector(`.oc[data-key="${k}"]`);
+  const el = document.querySelector(`.oc[data-key="${CSS.escape(k)}"]`);
   if (!el) return;
   S.focus = k; applyFocus(); paintMap();
   el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -615,7 +702,7 @@ function updatePlace() {
   if (pv) {
     const ps = previewSeries();
     if (ps && S.amm && P.type === 'curve') {
-      const t = chainNow(), others = filtered().filter((r) => r.live).slice(0, 40).map((r) => ({ ...seriesOf(r, t), ghost: false, faint: true }));
+      const t = chainNow(), others = filtered().filter((r) => r.live && r.venue !== 'btc').slice(0, 40).map((r) => ({ ...seriesOf(r, t), ghost: false, faint: true }));
       const all = [...others, ps], drawn = [q4(S.amm), ...all.map(drawnAs)].join('|');
       if (pv.__sig !== drawn) { pv.__sig = drawn; drawCurves(pv, { series: all, amm: S.amm, horizon: horizonFor([ps], 3600), mini: true, width: 320, height: 70, focus: 'new', span: Math.max(12, Math.abs(pctFrom(ps.p0, S.amm)) * 1.3, Math.abs(pctFrom(ps.p1, S.amm)) * 1.3) }); }
     } else if (pv.__sig) { pv.__sig = ''; pv.replaceChildren(); }
@@ -997,7 +1084,7 @@ function toTicket() {
   host.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 document.addEventListener('click', (e) => {
-  const f = e.target.closest('[data-filter]'), act = e.target.closest('#cards [data-act], #status [data-copy]'), cp = e.target.closest('[data-copy]');
+  const f = e.target.closest('[data-filter]'), act = e.target.closest('#cards [data-act], #cards-more [data-act], #status [data-copy]'), cp = e.target.closest('[data-copy]');
   press(false);
   if (f) { S.filter = f.dataset.filter; keep(); paintCards(); paintMap(); return; }
   if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => { const was = cp.textContent; cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = was; }, 1600); }, () => {}); return; }
@@ -1006,6 +1093,7 @@ document.addEventListener('click', (e) => {
     const a = act.dataset.act, key = act.dataset.key;
     if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } setVenue('eth', { save: false }); S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; S.T.ack = false; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
     else if (a === 'cancel') { setVenue('eth', { save: false }); cancel(key); }      // (what it says is said under the Ethereum ticket)
+    else if (a === 'btc') takeBtc(key);
     else if (a === 'reload') { S.failed = false; paintCards(); readBook().then(repaintAll); }
   }
 });
@@ -1019,7 +1107,9 @@ cardsEl.addEventListener('pointerleave', () => setHover(null));
 cardsEl.addEventListener('focusin', (e) => { const c = e.target.closest('.oc'); setHover(c ? c.dataset.key : null); });
 cardsEl.addEventListener('focusout', () => setHover(null));
 
-btcTicket = mountBtcTicket($('#btc-ticket'), { buy: S.P.side !== 'sell', wallet: () => connect.here(), notify: toast, onEth: () => setVenue('eth') });
+btcTicket = mountBtcTicket($('#btc-ticket'), { buy: S.P.side !== 'sell', wallet: () => connect.here(), notify: toast, onEth: () => setVenue('eth'),
+  onData: () => { setTimeout(lots.read, 1500); if (!S.loaded && !S.failed) return; paintHero(); paintCards(true); paintMap(); } });
+btcTicket.watch(btcOn());      // the book is on the map and in the list whichever ticket is up
 $('#tk-venue').addEventListener('click', (e) => { const b = e.target.closest('[data-venue]'); if (b) setVenue(b.dataset.venue); });
 
 // ── start ──────────────────────────────────────────────────────────────────────

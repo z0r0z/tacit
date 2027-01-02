@@ -115,6 +115,13 @@ async function openPage(wallet, path = '/trade/tac/orders/') {
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/api\.tacit\.finance\/profile|Failed to load resource/.test(t)) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
+  // TAC's Bitcoin order book, as the API gives it: nothing on it unless a check puts orders there (`null`: the API does not answer)
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/(assets\/|market\b)/, (route) => {
+    const u = new URL(route.request().url()).pathname, b = {};
+    if (!b) return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+    const j = /preauth-sales/.test(u) ? { sales: b.sales || [] } : /bid-intents/.test(u) ? { intents: b.bids || [] } : /market/.test(u) ? { listings: [] } : { ticker: 'TAC', decimals: 8, trades: [] };
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(j) });
+  });
   await page.goto(`http://127.0.0.1:${WEB}${path}`);
   return { browser, page, errors, blocked, walletLog };
 }

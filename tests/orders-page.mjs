@@ -85,7 +85,7 @@ async function stubWallet(ctx, { account }) {
   await ctx.addInitScript(() => { window.__h = {}; window.ethereum = { isStub: true, request: ({ method, params }) => window.__wallet(method, params), on(ev, fn) { window.__h[ev] = fn; }, removeListener() {} }; });
   return log;
 }
-async function openPage(viewport, wallet, { scheme = 'light', path = '/trade/tac/orders/' } = {}) {
+async function openPage(viewport, wallet, { scheme = 'light', path = '/trade/tac/orders/', btc = {} } = {}) {
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
@@ -96,9 +96,18 @@ async function openPage(viewport, wallet, { scheme = 'light', path = '/trade/tac
       await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await r.text() });
     } catch (e) { await route.fulfill({ status: 502, headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: e.message }) }).catch(() => {}); }
   });
+  // (the block of each listing's coin, as the page keeps it in the browser: the explorer is not asked for coins that are made up)
+  if (btc?.blocks) await ctx.addInitScript((v) => { try { localStorage.setItem('tacit-trade-lot-blocks-v1', v); } catch { } }, JSON.stringify(btc.blocks));
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
+  // TAC's Bitcoin order book, as the API gives it: nothing on it unless a check puts orders there (`null`: the API does not answer)
+  await ctx.route(/^https:\/\/api\.tacit\.finance\/(assets\/|market\b|reflection\/live\b)/, (route) => {
+    const u = new URL(route.request().url()).pathname, b = btc;
+    if (!b) return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+    const j = /reflection/.test(u) ? { height: 2_000_000, liveTriples: b.live || [] } : /preauth-sales/.test(u) ? { sales: b.sales || [] } : /bid-intents/.test(u) ? { intents: b.bids || [] } : /market/.test(u) ? { listings: b.sales || [] } : { ticker: 'TAC', decimals: 8, trades: [] };
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(j) });
+  });
   await page.goto(`http://127.0.0.1:${WEB}${path}`);
   return { browser, page, errors, blocked, walletLog };
 }
@@ -317,6 +326,58 @@ try {
   ok(r.errors.length === 0, `no errors on the page${r.errors.length ? ': ' + r.errors.slice(0, 3).join(' | ') : ''}`);
   ok(r.blocked.length === 0, `nothing blocked by the page's CSP${r.blocked.length ? ': ' + r.blocked.slice(0, 2).join(' | ') : ''}`);
   await r.browser.close();
+
+  // ── Bitcoin's orders beside them, on the map and in the list ──────────────────
+  {
+    const btcUsd = Number(BigInt('0x' + (await ethCall('0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c', '0xfeaf968c')).slice(66, 130))) / 1e8;
+    const at = (pc) => Math.round((pool * (1 + pc / 100) * ethUsd / btcUsd) * 1e8), soon = Math.floor(Date.now() / 1000) + 5 * 86400, AID = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
+    let n = 0;
+    const hex64 = () => (++n).toString(16).padStart(64, '0');
+    const sale = (tac, pc) => ({ kind: 'preauth', sale_id: hex64(), asset_id: AID, asset_opening: { amount: String(tac * 1e8) }, asset_outpoint: { txid: hex64(), vout: 0 }, min_price_sats: tac * at(pc), expiry: soon, created_at: soon - 6 * 86400, seller_pubkey: '02' + 'ab'.repeat(32) });
+    const bid = (tac, pc, watchtower) => ({ bid_id: hex64().slice(0, 32), asset_id: AID, amount: String(tac * 1e8), price_sats: tac * at(pc), expiry: soon, created_at: soon - 6 * 86400, buyer_pubkey: '03' + 'cd'.repeat(32), watchtower });
+    // the bridge carries the 1,000 TAC; it has looked at the cheaper 150 and does not track them
+    const good = sale(1000, -20), stays = sale(150, -25), two = [sale(200, 30), sale(300, 30)];
+    const live = [good, ...two].map((x) => [cast('keccak', '0x' + x.asset_outpoint.txid.match(/../g).reverse().join('') + '00000000')]);
+    const btc = { sales: [stays, good, ...two, sale(50, 900)], bids: [bid(700, -40, false)], live, blocks: { [stays.asset_outpoint.txid]: 1_900_000 } };
+    const rowsOf = (p) => p.$$eval('.oc', (e) => e.map((x) => ({ btc: x.classList.contains('btc'), sell: x.classList.contains('sell'), key: x.dataset.key, px: Number(x.querySelector('.oc-p b').textContent.replace(/[^\d.]/g, '')), t: x.innerText.replace(/\s+/g, ' ') })));
+    const t = await openPage({ width: 1280, height: 1000 }, null, { btc }), q = t.page;
+    await until(q, () => document.querySelectorAll('.oc.btc').length === 4 && document.querySelectorAll('.oc:not(.btc)').length >= 2 && !!document.querySelector('.oc .oc-t.stay') && !!document.querySelector('.oc.btc.beats'), null, 240000);
+    const rows = await rowsOf(q), sells = rows.filter((x) => x.sell), buys = rows.filter((x) => !x.sell);
+    ok(sells[0].btc && /25% below the pool 150 TAC .*no bridge /i.test(sells[0].t) && !(await q.$(`.oc.beats[data-key="${sells[0].key}"]`)) && /does not track this TAC: it may have to stay on Bitcoin/.test(await text(q, '#cards-more')), `TAC the bridge does not track is marked, explained, and not in green however cheap it is (${sells[0].t})`);
+    ok(sells[1].btc && !!(await q.$(`.oc.beats[data-key="${sells[1].key}"]`)) && /^\$[\d.]+ 20% below the pool 1,000 TAC [\d.]+M? ?[\d,]* ?sats · \$[\d,]+ .*Whole only Buy$/.test(sells[1].t), `a Bitcoin listing is in the list at its price in dollars, with its sats (${sells[1].t})`);
+    ok(sells.every((x, i) => !i || x.px >= sells[i - 1].px) && buys.every((x, i) => !i || x.px <= buys[i - 1].px) && sells.some((x) => !x.btc), `the two chains' orders are one list, best price first (${sells.map((x) => (x.btc ? 'B' : 'E') + x.px).join(' ')} | ${buys.map((x) => (x.btc ? 'B' : 'E') + x.px).join(' ')})`);
+    ok(sells.some((x) => x.btc && /500 TAC .*2 listings Each sold whole Buy$/.test(x.t)) && buys.some((x) => x.btc && /700 TAC .*Settles when the bidder is online Sell$/.test(x.t)), 'listings at one price are one row that says how many, and a bid that waits for its bidder says so');
+    ok((await q.$$eval('#map .cv-m', (e) => e.length)) === 4 && (await q.$$eval('#map .cv-d', (e) => e.length)) >= 2 && await q.isVisible('#map-key'), 'the map draws both, Bitcoin\'s with its own mark, and has a key');
+    ok(/1 more on Bitcoin, further from the price/.test(await text(q, '#cards-more')), 'a listing at ten times the price is counted under the list, not drawn');
+    const head = (await text(q, '#px-sub')).replace(/\s+/g, ' '), eth = rows.filter((x) => !x.btc);
+    ok(/Cheapest seller ?on Bitcoin, \$[\d.]+ 20% below/.test(head) && new RegExp(`Open orders ?${eth.length + 5} worth`).test(head), `the head counts every order and names the cheapest seller the bridge can carry, on Bitcoin here (${head})`);
+    const nums = await q.$$eval('[data-filter] i.n', (e) => e.map((x) => x.textContent));
+    ok(Number(nums[0]) + Number(nums[1]) === eth.length + 5, `so do the filters (${nums.join(' ')})`);
+    await q.click('[data-filter="buy"]');
+    ok((await rowsOf(q)).every((x) => !x.sell) && (await q.$$eval('#map .cv-m', (e) => e.length)) === 1, 'and a filter holds for both');
+    await q.click('[data-filter="all"]');
+    await q.click('#ticket [data-seg="tab"] [data-v="take"]');
+    await until(q, () => /Best price/.test(document.querySelector('#plan')?.textContent || ''), null, 60000);
+    const best = (await text(q, '#plan')).replace(/\s+/g, ' '), ethBest = eth.filter((x) => x.sell)[0];
+    ok(!/2[05]% below/.test(best) && best.includes(`$${ethBest.px}`), `"Fill orders" fills orders on Ethereum: Bitcoin's better price is not its best price (${best.slice(0, 110)})`);
+    await q.fill('[data-f="tamt"]', '0.05');
+    await until(q, () => /Average price/.test(document.querySelector('#plan')?.textContent || ''), null, 60000);
+    ok(!/2[05]% below/.test(await text(q, '#plan')), 'nor does an amount typed there reach it');
+    await q.click('#ticket [data-seg="tab"] [data-v="place"]');
+    ok((await q.$$('#grips [data-grip]')).length === 1, 'the price being written is on the map');
+    await q.click(`.oc[data-key="${sells[1].key}"] [data-act="btc"]`);
+    await until(q, () => !!document.querySelector('.bsheet'), null, 60000);
+    ok((await q.getAttribute('#tk-venue [data-venue="btc"]', 'aria-pressed')) === 'true' && (await q.$$('#grips [data-grip]')).length === 0, 'a press on a Bitcoin row opens the Bitcoin market, with the Bitcoin ticket beside the list and no Ethereum price left on the map');
+    await until(q, () => [...document.querySelectorAll('.bsheet .bm input')].some((i) => i.value.replace(/,/g, '') === '1150'), null, 120000);
+    ok(true, 'set to buy up to that price (150 and 1,000 TAC)');
+    ok(t.blocked.length === 0, `nothing of it is blocked by the page's CSP${t.blocked.length ? ': ' + t.blocked[0] : ''}`);
+    await t.browser.close();
+
+    const d = await openPage({ width: 390, height: 844 }, null, { btc: null });
+    await until(d.page, () => document.querySelectorAll('.oc').length >= 2 && /Bitcoin/.test(document.querySelector('#cards-more')?.textContent || ''), null, 240000);
+    ok((await d.page.$$('.oc.btc')).length === 0 && /Could not read the orders on Bitcoin/.test(await text(d.page, '#cards-more')) && !(await d.page.isVisible('#map-key')), 'with no answer from Bitcoin\'s book, Ethereum\'s orders stand and the page says the others are missing');
+    await d.browser.close();
+  }
 
   // ── found from the places people look: the menu, and the TAC page's Limit tab ──
   {

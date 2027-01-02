@@ -205,7 +205,7 @@ const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'own-reads.js', 'pay
 const TAC_CB_FILES = ['tac/sats.js', 'tac/claim.js', 'tac/pool.js'];
 // dapp/trade/ is the TAC trade page: its modules are hashed first (the venues module and the order book it imports are the shared ones the
 // front page uses, so their tokens come out the same), then app.js, then the page that loads it.
-const TRADE_CB_FILES = ['own-reads.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/util.js', 'trade/btc.js', 'trade/btc-ticket.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
+const TRADE_CB_FILES = ['own-reads.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/util.js', 'trade/btc.js', 'trade/btc-ticket.js', 'trade/lots.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
   'trade/poolux.js', 'own-nfts.js', 'pfp.js', 'pfp-ui.js', 'trade/rewards-dot.js', 'trade/connect.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
   'cbtc/events.js', 'cbtc/history-base.js', 'cbtc/read.js', 'cbtc/app.js', 'cbtc/index.html',
   'evm-dutch-orders.js', 'trade/orders/curves.js', 'trade/orders/names.js', 'trade/orders/app.js', 'trade/tac/orders/index.html'];

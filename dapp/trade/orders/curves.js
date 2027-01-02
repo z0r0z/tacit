@@ -5,6 +5,7 @@
 // time (seconds from now) it gets there. A fixed order is the same price all the way (p0 = p1). A bid's price in ETH per TAC does not climb in a
 // straight line (the TAC it asks for falls in one), so a series may carry `fn(t)`, its price at t seconds from now, and is drawn from samples of it.
 // Prices are drawn as a percentage from the pool's price, so a sell sits above the line and a bid below it, whatever TAC costs today.
+// A series with `mark` (the id of a symbol on the page) starts with that picture instead of a dot: an order that rests somewhere else than the others do.
 // `tag` is the few words written at the end of a line (its size); a line that is off the scale is drawn on its edge and says `far` instead (its price).
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, kids = []) => {
@@ -124,7 +125,8 @@ export function drawCurves(host, opts) {
     g.append(el('path', { d, class: 'cv-p' }));
     if (!mini) {
       if (onPick) g.append(el('path', { d, class: 'cv-hit' }));
-      g.append(el('circle', { cx: x(0), cy: y(c0), r: focus === s.key ? 4.5 : 3.2, class: 'cv-d' }));
+      const r = s.mark ? (focus === s.key ? 8 : 6.5) : focus === s.key ? 4.5 : 3.2;
+      g.append(s.mark ? el('use', { href: `#${s.mark}`, x: x(0) - r, y: (y(c0) - r).toFixed(1), width: 2 * r, height: 2 * r, class: 'cv-m' }) : el('circle', { cx: x(0), cy: y(c0), r, class: 'cv-d' }));
       if (!s.fixed && s.t1 <= horizon) g.append(el('circle', { cx: x(tEnd), cy: y(c1), r: 2.6, class: 'cv-e' }));
       const txt = off(s) ? s.far || s.tag : s.tag;
       const ty = at.get(s);

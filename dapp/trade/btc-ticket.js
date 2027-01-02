@@ -40,10 +40,11 @@ export function ticketHtml({ book = null, failed = false, buy = true, mark = nul
 export const primeOf = (act) => ({ buy: { side: 'buy', type: 'market' }, sell: { side: 'sell', type: 'market' }, bid: { side: 'buy', type: 'limit' }, list: { side: 'sell', type: 'limit' } }[act] || null);
 
 const READ_MS = 60e3, WARM_MS = 1200;
-// -> { on(), show(on), lock() } `el` is the ticket's own element; `wallet()` the account connected on the page; `notify` its toast; `onEth()` the way back to Ethereum.
-export function mountBtcTicket(el, { buy = true, wallet = () => null, notify = () => {}, onEth = () => {}, onSide = () => {} } = {}) {
+// `el` is the ticket's own element; `wallet()` the account connected on the page; `notify` its toast; `onEth()` the way back to Ethereum; `onData()` is called after each
+// read and when the key that says which orders are one's own changes, for a page that draws the book itself (`watch(true)` keeps it read while the ticket is not on show).
+export function mountBtcTicket(el, { buy = true, wallet = () => null, notify = () => {}, onEth = () => {}, onSide = () => {}, onData = () => {} } = {}) {
   const D = { book: null, failed: false, mark: null, lastTs: null, btcUsd: null, raw: null, pub: null };
-  let shown = false, readAt = 0, reading = null, market = null, marketP = null, drawn = null, warmT = 0;
+  let shown = false, watching = false, readAt = 0, reading = null, market = null, marketP = null, drawn = null, warmT = 0;
   const makers = () => { try { return JSON.parse(localStorage.getItem(`tacit-btc-market-v1:${TAC_BTC_ID}`) || '{}').includeMaker !== false; } catch { return true; } };
   function rebuild() { if (D.raw) D.book = buildBook({ assetId: TAC_BTC_ID, decimals: 8, listings: makers() ? [...D.raw.sales, ...D.raw.makers] : D.raw.sales, bids: D.raw.bids, myPubHex: D.pub }); }
   function paint() {
@@ -65,13 +66,13 @@ export function mountBtcTicket(el, { buy = true, wallet = () => null, notify = (
       // (a read that fails keeps what was last read of that part)
       if (Array.isArray(sales?.sales)) D.raw = { sales: sales.sales.map((x) => ({ ...x, kind: 'preauth' })), bids: Array.isArray(bids?.intents) ? bids.intents : D.raw?.bids || [], makers: Array.isArray(feed?.listings) ? feed.listings.filter((l) => l && l.kind === 'intent' && l.asset_id === TAC_BTC_ID) : D.raw?.makers || [] };
       D.failed = !D.raw; readAt = Date.now();
-      rebuild(); paint();
+      rebuild(); paint(); onData();
     })().finally(() => { reading = null; }));
   }
   function sheet() {
     return (marketP ||= import('/trade/btc.js?cb=0cf42819').then((m) => (market = m.makeBitcoin({
       lean: true, notify, wallet, onTraded: () => { read(); },
-      onChange: () => { const k = market?.session.unlocked ? market.session.key?.pubHex || null : null; if (k !== D.pub) { D.pub = k; rebuild(); paint(); } },
+      onChange: () => { const k = market?.session.unlocked ? market.session.key?.pubHex || null : null; if (k !== D.pub) { D.pub = k; rebuild(); paint(); onData(); } },
     }))).catch((e) => { marketP = null; throw e; }));
   }
   const warm = () => { sheet().then((m) => m.warm?.()).catch(() => {}); };      // the wallet library is the slow part: fetched ahead of the press
@@ -81,10 +82,14 @@ export function mountBtcTicket(el, { buy = true, wallet = () => null, notify = (
     if (s) { buy = s.dataset.btcSide === 'buy'; paint(); onSide(buy ? 'buy' : 'sell'); } else if (g) open(primeOf(g.dataset.btcGo)); else if (e.target.closest('[data-btc-eth]')) onEth();
   });
   for (const type of ['pointerover', 'pointerdown', 'focusin']) el.addEventListener(type, (e) => { if (e.target.closest?.('[data-btc-go]')) warm(); }, { passive: true });
-  const again = () => { if (shown && !document.hidden && Date.now() - readAt > READ_MS) read(); };
+  const again = () => { if ((shown || watching) && !document.hidden && Date.now() - readAt > READ_MS) read(); };
   setInterval(again, 15e3); document.addEventListener('visibilitychange', again);
   return {
     get on() { return shown; },
+    get book() { return D.book; },
+    get failed() { return D.failed; },
+    get btcUsd() { return D.btcUsd; },
+    watch(on) { watching = !!on; if (watching && Date.now() - readAt > READ_MS) read(); },
     show(on, side = null) {
       shown = !!on; clearTimeout(warmT);
       if (!shown) return;
