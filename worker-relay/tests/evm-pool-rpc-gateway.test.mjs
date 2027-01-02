@@ -128,7 +128,8 @@ await check('what a node says about itself sends the read to the next; what it s
   } })('eth_call', [{}, 'latest']);
   for (const error of [{ code: -32000, message: 'header not found' }, { code: -32603, message: 'service temporarily unavailable' }, { code: -32000, message: 'missing trie node' }, { code: -32601, message: 'the method eth_call does not exist' }])
     assert.equal(await saying(error), '0x4', error.message);
-  for (const error of [{ code: -32000, message: 'execution reverted' }, { code: 3, message: 'x', data: '0x' }, { code: -32000, message: 'out of gas' }, { code: -32000, message: 'insufficient funds for gas * price + value' }])
+  for (const error of [{ code: -32000, message: 'execution reverted' }, { code: 3, message: 'x', data: '0x' }, { code: -32000, message: 'out of gas' }, { code: -32000, message: 'insufficient funds for gas * price + value' },
+    { code: -32003, message: 'EVM error: StackUnderflow' }, { code: -32003, message: 'EVM error: InvalidFEOpcode' }, { code: -32000, message: 'stack limit reached 1024 (1023)' }])
     await assert.rejects(saying(error), (e) => e.message === error.message && e.code === error.code, error.message);
   await assert.rejects(makeNodeRequest(['https://a.test', 'https://b.test'], { fetchImpl: async (u, i) => new Response(JSON.stringify({ id: JSON.parse(i.body).id, error: { code: -32000, message: 'header not found' } })) })('eth_call', [{}, 'latest']), (e) => e.code === -32000 && /header not found/.test(e.message), 'all of them: the last word');
 });
@@ -220,6 +221,7 @@ await check('a node that takes fewer reads at a time says so, and is given what 
     const want = Array.from({ length: 10 }, (_, k) => `0x${k}`);
     assert.deepEqual(said(await asks(req, 10)), want);
     assert.ok(sizes[0] === 10 && sizes.slice(1).every((n) => n <= most), `${most}: ${sizes}`);
+    sizes.length = 0; assert.deepEqual(said(await asks(req, 10)), want); assert.ok(sizes.every((n) => n <= most), `and it is not told twice: ${sizes}`);
   }
   const lone = []; const first = async (url, init) => { const b = JSON.parse(init.body); lone.push(Array.isArray(b) ? b.length : 1); const c = Array.isArray(b) ? b[0] : b; return new Response(JSON.stringify({ id: c.id, result: c.params[0].data })); };
   assert.deepEqual(said(await asks(makeNodeRequest(['https://one.test'], { fetchImpl: first }), 3)), ['0x0', '0x1', '0x2'], 'one answer to a list is not taken for each of them');
@@ -247,6 +249,8 @@ await check('a read that stalls a node, or fails the whole list, does not fail t
     assert.deepEqual(out.filter((x) => !x.startsWith('!')), ['0x0', '0x1', '0x2', '0x3', '0x5', '0x6', '0x7', '0x8', '0x9'], `${urls.length} nodes, one read ${way}`);
     assert.ok(out[4].startsWith('!') && Date.now() - t < 1500, out[4]);
     assert.ok(sizes[0] === 10 && sizes.slice(1).every((n) => n <= 3), `${sizes}`);
+    sizes.length = 0; assert.match(said(await asks(makeNodeRequest(urls, { fetchImpl, hedgeMs: 40, budgetMs: 300 }), 1, {}, 4))[0], /^!/);
+    assert.deepEqual(sizes, urls.map(() => 1), 'by itself it is asked of each node once');
   }
 });
 
@@ -259,6 +263,14 @@ await check('a public node is given together only what one request of a page hel
   assert.deepEqual(sizes(), [['node', 6]]);
   const one = {}; await Promise.all([asks(ours, 2, one), ours('eth_getLogs', [{ fromBlock: '0x1' }], one), ours('eth_call', [{ data: '0x' + 'ab'.repeat(2500) }, 'latest'], one)]);
   assert.deepEqual(sizes(), [['node', 1], ['node', 1], ['node', 2]]);
+});
+
+await check('our own node is waited for twice as long as a public one before the next is asked', async () => {
+  const hosts = [], slow = async (url, init) => { hosts.push(new URL(url).hostname); await new Promise((r) => setTimeout(r, url.includes('b.test') ? 0 : 150)); return new Response(JSON.stringify({ id: JSON.parse(init.body).id, result: '0x1' })); };
+  for (const [first, asked] of [['node.tacit.finance', ['node.tacit.finance']], ['a.test', ['a.test', 'b.test']]]) {
+    hosts.length = 0; await makeNodeRequest([`https://${first}`, 'https://b.test'], { fetchImpl: slow, hedgeMs: 100 })('eth_call', [{}, 'latest']);
+    assert.deepEqual(hosts, asked);
+  }
 });
 
 await check('a request nobody waits for any more is dropped, and not before', async () => {

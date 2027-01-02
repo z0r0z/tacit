@@ -75,7 +75,8 @@ const HEDGE_MS = 500, BUDGET_MS = 4000, PAUSE_MS = 500, REST_MS = 30_000, SLOW_R
 const TOGETHER = [10, 3, 1], SHARE = 20, BULKY = 4000;
 const SPENT = /usage limit|quota|current plan|units per (hour|day)|no longer available/i;
 const BUSY = /rate.?limit|too many requests|unavailable|over capacity|compute units/i;
-const CHAIN_SAYS = /revert|out of gas|invalid opcode|invalid jump|stack (under|over)flow|insufficient funds|intrinsic gas|gas required exceeds|vm execution|exceeds (the )?block gas limit/i;
+// (reth says every halt as "EVM error: StackUnderflow", geth as "stack underflow (0 <=> 2)")
+const CHAIN_SAYS = /revert|evm error|out of gas|invalid opcode|invalid jump|stack (under|over)flow|stack limit reached|insufficient funds|intrinsic gas|gas required exceeds|vm execution|exceeds (the )?block gas limit/i;
 // A node that takes fewer reads in one request than it was sent says so, for the lot or for each of them ("Batch of more than 3 requests are not allowed", "maximum allowed is 10 requests per batch"),
 // or gives a list one answer → how many it takes: the number it named, else one. 0: it said something else.
 function fewerOf(j, ok, sent) {
@@ -108,7 +109,7 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
   async function post(url, reads) {
     const stop = new AbortController(), many = reads.length > 1, calls = reads.map(({ method, params }) => ({ jsonrpc: '2.0', id: ++id, method, params }));
     let waiting = reads.length;
-    for (const r of reads) r.drop = () => { if (!--waiting) stop.abort(); };
+    for (const r of reads) { r.many = many; r.drop = () => { if (!--waiting) stop.abort(); }; }
     try {
       const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(many ? calls : calls[0]), signal: stop.signal });
       const text = await r.text();
@@ -134,10 +135,10 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
     for (let i = 0; i < reads.length; i += n) post(url, reads.slice(i, i + n));
   }
 
-  // one read of one node → its answer, as `judge` has it. It leaves when this turn of the loop is over, with the others it may go with.
+  // one read of one node (`read`: its { url, signal }) → its answer, as `judge` has it. It leaves when this turn of the loop is over, with the others it may go with (`many`: it had company).
   const lines = new Map();
-  const ask = (url, method, params, signal, party, most) => new Promise((ok, no) => {
-    const read = { method, params, signal, ok, no, drop: null }, key = `${own.includes(url) ? 0 : party.id} ${most} ${url}`;
+  const ask = (read, method, params, party, most) => new Promise((ok, no) => {
+    const { url, signal } = Object.assign(read, { method, params, ok, no, many: false, drop: null }), key = `${own.includes(url) ? 0 : party.id} ${most} ${url}`;
     signal.addEventListener('abort', () => { no(signal.reason); read.drop?.(); }, { once: true });
     if (lines.has(key)) { lines.get(key).push(read); return; }
     lines.set(key, [read]);
@@ -164,17 +165,18 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
       for (const a of out) { clearTimeout(a.timer); a.stop.abort(); }
       settle(value);
     };
+    const silence = () => next([...out].some((a) => a.many));
     const next = (smaller = false, paused = false) => {
       clearTimeout(hedge);
       const left = until - now();
-      if (smaller && i === list.length && i < TOGETHER.length) list.push(list[0]);   // no other node to ask: the first again, in smaller company
+      if (smaller && i === list.length && i < TOGETHER.length) list.push(list[0]);   // it had company, and there is no other node to ask: the first again, in smaller company
       if (i >= list.length || left <= 0) { if (!out.size) end(reject, last); return; }
       if (i >= first && !smaller && !paused) { hedge = setTimeout(next, PAUSE_MS, false, true); return; }   // a second round: a busy node gets its pause
       const url = list[i++], ours = own.includes(url), stop = new AbortController();
-      const one = { url, ours, stop, timer: setTimeout(() => stop.abort(new DOMException('no answer in time', 'TimeoutError')), left) };
+      const one = { url, ours, stop, signal: stop.signal, timer: setTimeout(() => stop.abort(new DOMException('no answer in time', 'TimeoutError')), left) };
       out.add(one);
-      if (i < Math.max(list.length, TOGETHER.length)) hedge = setTimeout(next, ours ? hedgeMs * 2 : hedgeMs, true);
-      ask(url, method, params, stop.signal, party, bulky ? 1 : TOGETHER[Math.min(i, TOGETHER.length) - 1]).then((result) => {
+      if (i < Math.max(list.length, TOGETHER.length)) hedge = setTimeout(silence, ours ? hedgeMs * 2 : hedgeMs);
+      ask(one, method, params, party, bulky ? 1 : TOGETHER[Math.min(i, TOGETHER.length) - 1]).then((result) => {
         if (done) return;
         for (const a of out) { if (a === one) break; rest(a.url, a.ours ? OWN_SLOW_REST_MS : SLOW_REST_MS); }   // asked before the one that answered, and still silent
         clearTimeout(one.timer); out.delete(one); resting.delete(url);
@@ -194,7 +196,7 @@ export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(global
   const logs = async (method, params, party) => {
     let last = new Error('no node answered');
     for (const url of [...urls.filter(up), ...urls.filter((u) => !up(u))]) {
-      try { const result = await ask(url, method, params, AbortSignal.timeout(timeoutMs), party, 1); resting.delete(url); return result; } catch (e) { last = e; }
+      try { const result = await ask({ url, signal: AbortSignal.timeout(timeoutMs) }, method, params, party, 1); resting.delete(url); return result; } catch (e) { last = e; }
     }
     throw last;
   };
