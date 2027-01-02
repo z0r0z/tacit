@@ -11,7 +11,7 @@
 // one still running waits for that one's answer instead of starting a second set of workers on the same work.
 
 import { workerCount } from './worker-count.js';
-export const CHUNK = 96;
+export const CHUNK = 256;
 export const MIN_MEMOS = 64;
 export const CHUNK_MS = 30e3;
 export const IDLE_MS = 8e3;
@@ -27,7 +27,7 @@ async function same(key, memos) {
 }
 
 export { startWorker } from './worker-start.js';
-import { startWorker } from './worker-start.js';
+import { startWorker, askWorker } from './worker-start.js';
 
 export function makeMemoWorkers({
   url = new URL('./confidential-memo-worker.js', import.meta.url),
@@ -41,12 +41,6 @@ export function makeMemoWorkers({
   let pool = [], parked = null, queue = Promise.resolve(), seq = 0;
   const endAll = () => { for (const w of pool) { try { w.terminate(); } catch { } } pool = []; };
   const park = () => { clearTimeout(parked); parked = setTimeout(endAll, idleMs); };
-  const ask = (w, msg) => new Promise((done) => {
-    const timer = setTimeout(() => { w.bad = true; done(null); }, chunkMs);
-    w.onmessage = (e) => { if (e.data && e.data.id === msg.id) { clearTimeout(timer); done(e.data); } };
-    w.onerror = () => { clearTimeout(timer); w.bad = true; done(null); };
-    try { w.postMessage(msg); } catch { clearTimeout(timer); w.bad = true; done(null); }
-  });
 
   return async function filter(key, memos) {
     if (!available() || !Array.isArray(memos) || memos.length < minMemos) return null;
@@ -69,12 +63,12 @@ export function makeMemoWorkers({
     const drive = async (w) => {
       while (!w.bad && next < parts) {
         const part = next++, from = part * chunk, to = Math.min(memos.length, from + chunk);
-        const r = await ask(w, { id: ++seq, key, memos: memos.slice(from, to) });
+        const r = await askWorker(w, { id: ++seq, key, memos: memos.slice(from, to) }, chunkMs);
         if (r && r.said && r.said.length === to - from) said.set(r.said, from);
         else w.bad = true;
       }
     };
-    try { await Promise.all(pool.slice(0, k).map(drive)); }
+    try { await Promise.all([...pool.slice(0, k), ...pool.slice(0, k)].map(drive)); }      // (each worker twice: the next chunk is with it before it is done with the one in hand)
     finally {
       for (const w of pool) if (w.bad) { try { w.terminate(); } catch { } }
       pool = pool.filter((w) => !w.bad);
