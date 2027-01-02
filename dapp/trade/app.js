@@ -8,7 +8,7 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
-import { makeRates } from '/trade/rates.js?cb=d8266b86';
+import { makeRates } from '/trade/rates.js?cb=bc896e58';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
 import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';

@@ -16,7 +16,7 @@ export function roundOf(hex) {
 
 // The whole history in one small read, which needs to know nothing first: a call with no address runs the bytes it is sent, and these ask the feed for its newest round and then
 // back, every one of the last hours and then further and further apart (up to `step` rounds, a few hours), until one is older than `days`. They only read, and each round comes back as one
-// word: its number, its time, its price. tests/trade-rates.mjs has them written out instruction by instruction, checks these are those bytes, and runs them.
+// word: its number, its time, its price. tests/trade-rates.test.mjs has them written out instruction by instruction, checks these are those bytes, and runs them.
 const wide = (v, bytes) => v.toString(16).padStart(bytes * 2, '0');
 export const historyRead = (feed, days, step = FINE) => `0x73${feed.replace(/^0x/, '').toLowerCase()}63feaf968c60e01b5f5260a05f60045f845afa50639a6fc8f560e01b60a05263${wide(days * 86400, 4)}42035f515f6101005b6060515f51608c1b8160641b1760205117825290602001908411608d5790601281048015018061${wide(step, 2)}106072576077565b5061${wide(step, 2)}5b019081830360a45260a05f602460a0885afa6041575b6101009003610100f3`;
 // The rounds of such an answer, oldest first, or null when it is not one: a node that runs no call of this kind, an empty answer, rounds out of order.
