@@ -84,8 +84,8 @@ async function check(rel) {
     ok(bare.length === 0, `no mapped module is fetched at its bare URL (${bare.slice(0, 3).join(', ') || 'none'})`);
 
     // The worker keeps the versioned files, those the first page loaded before it ran among them: the second visit asks the server for none it has had. (A page that holds keys takes no
-    // shared script, so it registers no worker.)
-    if (html.includes('/chrome.js?cb=')) {
+    // header script, so it registers the worker with dapp/sw-register.js in place of chrome.js; a page with neither has no worker.)
+    if (html.includes('/chrome.js?cb=') || html.includes('/sw-register.js?cb=')) {
       await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30000 }).catch(() => {});
       await quiet(h); const had = new Set(h.hits.keys());
       ok(h.copied.length === 0, `what the page had loaded is copied from the browser's own cache, with no request (${h.copied.slice(0, 3).join(', ') || 'none'})`);
