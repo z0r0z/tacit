@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=6b274a54';
+import { makeAtomicLane, fmt, fmtMost, PAUSED, V2 } from '/swap/atomic.js?cb=6b274a54';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=d4b2bf29';
@@ -57,6 +57,8 @@ const marketModule = () => {
   return (marketModuleP ||= import('/swap/atomic-market.js?cb=587a6d8d').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
+  // while no new swap can start there is nothing to price and nobody to list: neither the boards nor the older lane's provider are asked
+  if (PAUSED) { $('cap').textContent = 'New BTC ⇄ ETH swaps return with Tacit V2, and the providers are listed here then.'; setSum('pv-at', 'back with Tacit V2'); return Promise.resolve(null); }
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
     mkAt = Date.now();
     const p = marketModule().then((M) => M.readMarket().then((m) => { const x = { ...m, estimate: (d, a) => M.estimate(m, d, a) }; paintProviders(x); return x; }));
@@ -107,9 +109,10 @@ function paintProviders(m) {
 }
 
 // ── the house provider's fees: back into its capacity up to its target, then to TAC buybacks (a line, a bar, the figures; nothing when it does not say) ──
+// (it is the older lane's provider: asked only while that lane takes new swaps)
 let fundAt = 0;
 function fund() {
-  if (Date.now() - fundAt < FUND_MS) return;
+  if (PAUSED || V2 || Date.now() - fundAt < FUND_MS) return;
   fundAt = Date.now();
   fetch(`${HOUSE}/info`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).then(paintFund, () => paintFund(null));
 }

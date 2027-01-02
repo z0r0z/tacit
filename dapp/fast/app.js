@@ -134,6 +134,8 @@ ui = mountFast({
   face,
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
   sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=f7e76f83')).sellEstimate({ units }),
+  // whether a BTC and ETH swap can be started now (swap/atomic.js PAUSED follows the same), which the way round by sats needs
+  swapsOpen: async () => !!(await import('/pool-v2/swap-providers.js')).swapSetup(),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: listedProviders,
   open: async () => {

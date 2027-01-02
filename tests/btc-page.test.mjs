@@ -93,7 +93,7 @@ const { prims } = makeBtcWallet({ priv: new Uint8Array(32).fill(7), hrp: 'bc', f
 const B = window.__bit;
 const bitcoin = { address: prims.wallet.address(), prims, coins: async () => ({ coins: B.coins, pending: 0 }), held: async () => B.held.slice(), locks: async () => B.locks, holdings: async () => B.holdings,
   feeRates: async () => B.rates, broadcast: async (hex) => { B.posted.push(hex); if (B.refuse) throw new Error('broadcast refused: min relay fee not met'); }, status: async (txid) => { B.status.push(txid); return { confirmations: B.confirmed ? 1 : 0, height: 0 }; } };
-export async function openPair(o) { window.__atom.opened.push(o.pubHex); return { pair: window.__atom.pair, address: () => ({ btc: 'bc1qtest' }), run: () => () => {}, keep: { save: () => ({ v: 1, kind: 'tacit-btc-eth-swaps', prefix: 'p', at: 1, items: { 'p:sw1': '{}' } }), load: () => 1 }, bitcoin }; }`;
+export async function openPair(o) { window.__atom.opened.push(o.pubHex); if (window.__atom.openFail) throw new Error('offline'); return { pair: window.__atom.pair, address: () => ({ btc: 'bc1qtest' }), run: () => () => {}, keep: { save: () => ({ v: 1, kind: 'tacit-btc-eth-swaps', prefix: 'p', at: 1, items: { 'p:sw1': '{}' } }), load: () => 1 }, bitcoin }; }`;
 // stand-ins under btc/add-eth.js: the deposit and its relay (teth/wrap.js), the relay's quote (teth/read.js), the Ethereum wallet (trade/wallet.js)
 const WRAP_STUB = `
 const A = window.__add;
@@ -309,24 +309,33 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
   await page.route(/\/teth\/read\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: READ_STUB }));
   await page.route(/\/trade\/wallet\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: WALLET_STUB }));
   await page.route(/\/trade\/poolux\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: UX_STUB }));
-  let walletAsked = false; page.on('request', (r) => { if (/\/trade\/btc\.js/.test(r.url())) walletAsked = true; });
+  let walletAsked = false; const asked = []; page.on('request', (r) => { asked.push(r.url()); if (/\/trade\/btc\.js/.test(r.url())) walletAsked = true; });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#a-go').textContent !== 'Loading…', null, { timeout: 30000 });
   // the wallet's modules are read once there is a key or the lane is touched: touched here, so the steps below find the stand-in wallet
   const untouched = !walletAsked;
   await page.dispatchEvent('#atomic', 'pointerdown');
   await page.waitForFunction(() => window.__btc, null, { timeout: 15000 });
-  return { page, errs, csp, untouched };
+  return { page, errs, csp, untouched, asked };
 }
 const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 (?:BTC|ETH) =/.test(document.querySelector('#atomic').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
 
 console.log('paused for V2: no new swap, the way to your swaps open');
 {
-  const { page, errs } = await fresh({ paused: true });
+  const { page, errs, asked } = await fresh({ paused: true, init: () => { window.__atom.openFail = true; } });
   ok(/Sign in to see your swaps/.test(await text(page, '#a-go')) && !(await page.$eval('#a-go', (e) => e.disabled)), `signed out, the button opens the key for the swaps kept (${await text(page, '#a-go')})`);
   ok(await page.$eval('#a-amt', (e) => e.disabled) && await page.$eval('#a-flip', (e) => e.disabled), 'the amount and the flip are off');
   ok(/return with Tacit V2/.test(await text(page, '#a-q')), `the lane says new swaps return with V2 (${await text(page, '#a-q')})`);
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Try again', null, { timeout: 8000 });
+  ok(!(await page.$eval('#a-go', (e) => e.disabled)) && await page.$eval('#a-q', (e) => e.classList.contains('err')), `swaps that could not be opened say why, and the button tries again (${await text(page, '#a-q')})`);
+  await page.evaluate(() => { window.__atom.openFail = false; });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Back with Tacit V2', null, { timeout: 8000 });
+  ok(await page.$eval('#a-go', (e) => e.disabled) && /return with Tacit V2/.test(await text(page, '#a-q')) && !(await page.$eval('#a-q', (e) => e.classList.contains('err'))), 'opened, it says again when new swaps return');
+  ok(!asked.some((u) => u.startsWith(HOUSE)) && !asked.some((u) => /\/ads(\?|$)/.test(u)), 'neither the older lane’s provider nor the boards are asked while that lane takes no swaps');
+  ok(/providers are listed here then/.test(await text(page, '#cap')) && (await text(page, '#pv-at')) === 'back with Tacit V2', 'and the list of providers says when it is back, not that none is online');
   ok(!errs.length, `no page errors (${errs.join(' | ')})`);
   await page.close();
 }

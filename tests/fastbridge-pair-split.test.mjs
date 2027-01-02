@@ -279,6 +279,23 @@ test('a page that looks again from the key finds nothing it already holds (a loc
   assert.ok(card.at <= w.clock.now() - 2 * 86400, `found three days later, it is dated by its block, not by the finding (${w.clock.now() - card.at} s ago)`);
 });
 
+test('parts a page had put down as never sent are found again when their transaction is on Bitcoin after all, and go back to being tended', async () => {
+  const w = multiWorld();
+  await w.ready(); ample(w);
+  const q = await w.pair.quote({ dir: 'b2e', amount: 400_000n });
+  fundLegs(w, q);
+  for (const n of NAMES) w.ctl[n].stallOffers = true;
+  await w.pair.start(q);
+  w.btc.mine(1);
+  const mem = (m = new Map()) => ({ get: async (k) => m.get(k) ?? null, put: async (r) => { m.set(r.id, r); }, list: async () => [...m.values()], delete: async (k) => { m.delete(k); } });
+  const fwd = mem(), named = new Map(), nm = (n) => { if (!named.has(n)) named.set(n, mem()); return named.get(n); };
+  const open = () => w.makePair({ stores: { fwd, index: nm('index'), swaps: (id) => nm('s' + id), quotes: (id) => nm('q' + id) } });
+  assert.equal(await open().recover(), 3);
+  for (const r of await fwd.list()) await fwd.put({ ...r, phase: 'aborted' });
+  assert.equal(await open().recover(), 3, 'all three parts again');
+  assert.ok((await fwd.list()).every((r) => r.phase !== 'aborted'), 'none is left as stopped while its lock is on Bitcoin');
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
   const t0 = Date.now();

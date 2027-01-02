@@ -107,6 +107,26 @@ test('ETH for Bitcoin, all the way: the provider locks sats first, the user lock
   assert.equal((await w.pair.balances()).eth, 0n, 'the ETH left the private balance');
 });
 
+test('ETH for Bitcoin with a provider that is gone for good: the swap stops once the whole wait is over, with nothing locked, and one missed answer does not stop it', async () => {
+  const w = pairWorld();
+  await w.ready();
+  w.uEvm.fund(UNITS, 'inv0');
+  await w.pair.start(await w.pair.quote({ dir: 'e2b', amount: UNITS }));
+  w.up.lp = false;
+  for (let i = 0; i < 5; i++) await w.pair.pump();
+  assert.equal((await w.pair.records())[0].state, 'working', 'within the wait it is asked for again and again');
+  w.clock.advance(2 * 3600 + 60);
+  const later = w.makePair();                                      // a page opened again, hours later
+  await later.pump();
+  assert.equal((await later.records())[0].state, 'working', 'one answer missed is not enough');
+  await later.pump(); await later.pump();
+  const [r] = await later.records();
+  assert.deepEqual([r.state, r.title, r.unsent], ['stopped', 'Stopped', false]);
+  assert.equal(r.detail, 'the provider could not be reached. Nothing of yours was locked.');
+  assert.deepEqual(w.evm.submitted, [], 'nothing was ever sent to the pool');
+  assert.equal((await later.balances()).eth, UNITS, 'the ETH is all there');
+});
+
 test('a provider that quotes far under the market is blocked, and pressing start sends nothing', async () => {
   const w = pairWorld({ providerMarket: 33, clientMarket: 35.6 });   // the provider reads ETH at 33 per BTC while the page reads 35.6: 7.3% under
   await w.ready();

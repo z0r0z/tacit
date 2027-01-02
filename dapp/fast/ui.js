@@ -22,7 +22,7 @@ const named = (p, face) => `${face(p.id)}${esc(p.name || 'Provider')}${tagOf(p) 
 // how long it takes, before a provider has said how many confirmations it waits for: one to three, more for a larger amount
 const SPAN = `${minutesFor(1)} to ${minutesFor(3)} minutes`;
 
-export function mountFast({ root, keyS, signIn, open, discover, wants = null, sellEstimate = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
+export function mountFast({ root, keyS, signIn, open, discover, wants = null, sellEstimate = null, swapsOpen = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
   const doc = root.ownerDocument;
   const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null, fitNote: '', waits: null };
   // how many providers the last visit found (`none`: it found nobody), so the page is drawn as it will most likely be while they are read
@@ -57,7 +57,16 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     est = { key, at: Date.now(), text: estimateText(e, { fmtTac }) };
     el.textContent = est.text;
   }
+  // The steps by way of sats need the BTC and ETH swap: they are shown only once it is known to be open (asked when the card first needs it, and once)
+  let viaOpen = null;
+  function askVia() {
+    if (viaOpen !== null) return;
+    viaOpen = false;
+    Promise.resolve(swapsOpen ? swapsOpen() : true).then((v) => { viaOpen = !!v; if (lineaged()) paintVia(); }, () => { viaOpen = null; });
+  }
   function paintVia() {
+    askVia();
+    $('fx-via').hidden = !viaOpen;
     const m = /^([\d,.]+) TAC of yours/.exec(S.note || '');
     $('fx-via-dest').innerHTML = DESTS.map((d) => `<button type="button" role="radio" aria-checked="${d.id === viaDest}" data-dest="${d.id}">${esc(d.label)}<small>${esc(d.hint)}</small></button>`).join('');
     paintEstimate(m ? m[1] : '');

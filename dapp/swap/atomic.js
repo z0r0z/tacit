@@ -377,7 +377,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (C && C.phase === 'paused') return { label: C.why === 'fee' ? 'Accept the fee' : 'Accept the new price', act: 'chainGo' };
     if (C) return { label: C.phase === 'adding' && !C.mined ? 'Adding ETH…' : 'Starting the swap…', off: true };
     if (L.busy) return { label: 'Swapping…', off: true };
-    if (PAUSED) return D.unlocked ? { label: 'Back with Tacit V2', off: true, act: 'paused' } : { label: 'Sign in to see your swaps', act: 'unlock' };
+    if (PAUSED) return !D.unlocked ? { label: 'Sign in to see your swaps', act: 'unlock' } : !pair && L.openErr ? { label: 'Try again', act: 'reopen' } : { label: 'Back with Tacit V2', off: true, act: 'paused' };
     if (!L.loaded) return { label: 'Loading…', off: true };
     if (!D.unlocked) {
       const t0 = termsFor(L.dir), a0 = amountBase(), sym = COINS[SIDES[L.dir][0]].sym;
@@ -643,7 +643,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paintRcpt(); paintRecs();
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
-    if (PAUSED && !L.chain) { if (!L.line || L.cls === 'qnote') say(esc(PAUSED_NOTE), 'qnote'); }
+    if (PAUSED && !L.chain && gt.act !== 'reopen') { if (!L.line || L.cls === 'qnote') say(esc(PAUSED_NOTE), 'qnote'); }
     else if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'qnote');

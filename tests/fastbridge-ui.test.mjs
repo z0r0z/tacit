@@ -66,7 +66,7 @@ function mount(over = {}) {
   if (over.before) over.before(p);
   const state = { signIns: 0, opens: 0, says: [], discovers: 0 };
   const ui = mountFast({
-    root: p.root, keyS: key, sellEstimate: over.sellEstimate, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
+    root: p.root, keyS: key, sellEstimate: over.sellEstimate, swapsOpen: over.swapsOpen, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
     discover: over.discover || (async () => { state.discovers++; return over.providers ?? [provider('Tacit')]; }),
     signIn: over.signIn || (async () => { state.signIns++; key.open(); }),
     open: over.open || (async () => { state.opens++; return st.session; }), say: (t) => state.says.push(t),
@@ -586,6 +586,7 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
   assert.equal(m.$('fx-sell').querySelector('a').getAttribute('href'), '/trade/tac/?lane=btc');
   assert.match(m.$('fx-via-in').textContent, /Sell 5,000 TAC for sats.*Swap the sats to ETH.*Buy TAC on Ethereum/, 'and the way round, by sats, is said in order');
+  await until(() => !m.$('fx-via').hidden, 'the way round shown');
   await until(() => /Right now buyers on the Bitcoin market would take all of it for about 2,874,000 sats \(about \$1742\.10\)/.test(m.$('fx-via-est').textContent), 'the live estimate');
   assert.match(m.$('fx-via-est').textContent, /List it at a price of your own/, 'with the way to ask for more');
   assert.ok(!/%|loss|only|warning|less than|discount/i.test(m.$('fx-via-est').textContent), 'and nothing alarming in it');
@@ -603,6 +604,21 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   // and a lock that passes is offered as before
   mode = 'fine'; typeIn(m, '102'); await until(() => release, 'the third check'); release(); release = null;
   await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))), 'the fee row'); assert.doesNotMatch(m.$('fx-st').textContent, /Checking|Nothing was locked/);
+});
+
+test('while no BTC and ETH swap can be started, the way round by sats is not shown: the sale and what buyers pay stay, and it comes back once one can', async () => {
+  for (const open of [false, true]) {
+    const st = sessionStub(); let asked = 0;
+    st.session.cost = async () => { throw Object.assign(new Error('fastbridge: lineage'), { code: 'lineage', refused: [{ amount: 500n * TAC, through: 'shielded' }], left: 0n }); };
+    const m = mount({ session: st, discover: async () => [provider('Tacit')], swapsOpen: async () => { asked++; return open; }, sellEstimate: async (units) => ({ sats: 287_400, filledUnits: units, whole: true }) });
+    await signIn(m); typeIn(m, '100');
+    await until(() => !m.$('fx-sell').hidden, 'the way on');
+    await until(() => /about 287,400 sats/.test(m.$('fx-via-est').textContent), 'what buyers pay now');
+    assert.equal(m.$('fx-via-est').closest('#fx-via'), null, 'said under the sale itself, not inside the steps');
+    await tick(10);
+    assert.equal(m.$('fx-via').hidden, !open, open ? 'the steps are shown' : 'no step leads to a swap that cannot be started');
+    assert.equal(asked, 1, 'asked once');
+  }
 });
 
 test('PROTOTYPE: every provider turns the history away, but one names a price for it: that quote is asked for and offered, with a note of why it costs more', async () => {
