@@ -148,18 +148,20 @@ export async function encodeInputs(rows, sha256, maxPiece = SNAPSHOT.maxPiece) {
 }
 
 // The three trees the logs build, before their roots are asked for. Leaves must arrive at the positions their logs name, or this throws.
-function treesBuilt(logs, { decodeLogs, Tree, pool }) {
-  const t = { note: new Tree(), lock: new Tree(), cdp: new Tree() };
+// `onNotes(leaf hashes, tree)`: told the note tree, once every leaf is in it.
+function treesBuilt(logs, { decodeLogs, Tree, pool, onNotes = null }) {
+  const t = { note: new Tree(), lock: new Tree(), cdp: new Tree() }, notes = [];
   for (const ev of decodeLogs(logs.filter((l) => lc(l.address) === lc(pool)))) {
     if (!ev) continue;
     if (ev.type === 'LeavesInserted') {
       if (ev.firstLeafIndex !== t.note.leaves.length) throw new Error(`pool-snapshot: note leaves at ${ev.firstLeafIndex}, ${t.note.leaves.length} expected`);
-      for (const l of ev.leaves) t.note.insert(l);
+      for (const l of ev.leaves) { t.note.insert(l); notes.push(l); }
     } else if (ev.type === 'LockLeavesInserted') {
       if (ev.firstLockIndex !== t.lock.leaves.length) throw new Error(`pool-snapshot: lock leaves at ${ev.firstLockIndex}, ${t.lock.leaves.length} expected`);
       for (const l of ev.lockLeaves) t.lock.insert(l);
     } else if (ev.type === 'CdpPositionInserted') t.cdp.insert(ev.leaf);
   }
+  if (onNotes) onNotes(notes, t.note);
   return t;
 }
 const rootsOf = (t) => Object.fromEntries(Object.entries(t).map(([k, tree]) => [k, { count: tree.leaves.length, root: tree.root() }]));
@@ -337,7 +339,8 @@ async function pooled(items, n, fn, quickMs = 1500) {
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
 // `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold, and `onManifest(m)` of the manifest before any piece is asked for.
-export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null, onManifest = null }) {
+// `inputsLater`: the transaction inputs, a third of the whole, are asked for once the logs are in, and `txInputs` is the promise of them: a balance waits for the logs alone.
+export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null, onManifest = null, inputsLater = false }) {
   const m = JSON.parse(new TextDecoder().decode(await fetchBlock(cid, { fetchImpl, sha256, gateways })));
   if (!m || m.v !== SNAPSHOT.version || Number(m.chainId) !== Number(expect.chainId) || lc(m.pool) !== lc(expect.pool)) throw new Error('pool-snapshot: a manifest for another pool');
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
@@ -345,11 +348,12 @@ export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GAT
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
   if (onManifest) try { onManifest(m); } catch { /* a listener's failure is not the snapshot's */ }
   // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
-  // Asked for beside the logs, two at a time.
+  // Asked for beside the logs, two at a time, or after them.
   const from = { fetchImpl, sha256, gateways, busy: new Map() };
-  const inputs = m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length
-    ? pooled(m.txInputs.pieces, 2, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, from)))).then((got) => new Map(got.flat()), () => null)
-    : null;
+  const askInputs = (n) => (m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length
+    ? pooled(m.txInputs.pieces, n, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, from)))).then((got) => new Map(got.flat()), () => null)
+    : null);
+  const inputs = inputsLater ? null : askInputs(2);
   const pieces = await pooled(m.pieces, 6, async (p) => {
     const got = unpackPiece(await gunzip(await fetchBlock(p.cid, from)));
     if (onPiece) try { onPiece(got); } catch { /* a listener's failure is not the snapshot's */ }
@@ -358,7 +362,7 @@ export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GAT
   const logs = pieces.flat();
   for (let i = 1; i < logs.length; i++) if (byChainOrder(logs[i - 1], logs[i]) >= 0) throw new Error('pool-snapshot: logs out of chain order');
   if (logs.length && blockOf(logs[logs.length - 1]) > m.to) throw new Error('pool-snapshot: a log past the manifest\'s block');
-  return { manifest: m, logs, txInputs: inputs ? await inputs : null };
+  return { manifest: m, logs, txInputs: inputsLater ? askInputs(4) : inputs ? await inputs : null };
 }
 
 // The logs of `logs` an eth_getLogs with `params` ({ address, topics }) would return.

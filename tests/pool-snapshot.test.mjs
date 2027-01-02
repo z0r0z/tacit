@@ -444,7 +444,7 @@ test('with every gateway lying, or no record, the page reads from launch as befo
   for (const p of [page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), lie: true }), page({ chain, head, storage: storageFor(treesFor(chain)) })]) {
     const evs = await p.ux.fetchEvents();
     assert.equal(evs.filter((e) => e.type === 'LeavesInserted').length, 10);
-    assert.equal(p.asked[0][0], Number(cfg.deployBlock));
+    assert.ok(p.asked.some(([a]) => a === Number(cfg.deployBlock)), 'from launch, whatever it had asked for while it waited for the snapshot');
   }
 });
 
@@ -896,7 +896,7 @@ test('the quick pass over the newest notes does not wait for the rest to be trie
   const w = fakeWorkers(150);
   try {
     const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
-    const first = await ux.balance(ME, { ...READ, recent: 70 }), then = w.asked.length;
+    const first = await ux.balance(ME, { ...READ, recent: 30 }), then = w.asked.length;
     assert.equal(first.reading, true, 'the first answer says the rest is still to come');
     assert.ok(held(first).includes('318:13'), 'a note among the newest is in it');
     assert.ok(then < LEAVES, `it came when ${then} of ${LEAVES} memos had been tried`);
@@ -986,4 +986,150 @@ test('a key this browser knows, whose bridge search was cut short: the first ans
   assert.equal(whole.reading, false); assert.equal(whole.diag.bridge.unsearchedLeaves, 0); assert.deepEqual(held(whole), mine);
   const looked = [...mem.entries()].filter(([k]) => k.startsWith('tacit-bridge-tried-v2:')).flatMap(([, v]) => JSON.parse(v).leaves);
   assert.equal(new Set(looked).size, 73, 'every one of the 73 was looked through when the full read answered, by it or by the scan that goes on after a quick pass');
+});
+
+// ── the bridge mints, looked for while the history is on its way ──
+// Settles that each spent something and left a leaf with no memo, in pieces among the strangers' notes: two of the leaves are mints of the key's own, and some are receipts a farm deposit names.
+// The fakes answer for the workers that look for mints as well, with the same search the page runs.
+const { walkNullifiers, valuePoints } = await import('../dapp/confidential-bridge-walk.js');
+const { makeBridgeMintRecovery } = await import('../dapp/bridge-mint-recovery.js');
+const { bppGens, G: BPP_G } = await import('../dapp/bulletproofs-plus.js');
+const mintKeys = makeBridgeMintRecovery({ hmac: (...a) => hmac(...a), sha256: nobleSha256, curveOrder: secp.CURVE.n });
+const TAC_NOTE = cfg.assets.find((a) => a.ticker === 'cTAC' && a.bitcoinLink).assetId, priv32 = (h) => Uint8Array.from(Buffer.from(h, 'hex'));
+function mintLeaf(nullifier, value) {
+  const p = priv32(ME), blinding = mintKeys.deriveBridgeMintBlinding({ privkey: p, nullifier }), owner = notePool.nkToOwner(notePool.deriveNote(p, TAC_NOTE, 0).secret), c = notePool.commitXY(value, h32(blinding));
+  return notePool.leaf(TAC_NOTE, c.cx, c.cy, owner);
+}
+const MINTS = new Map([[4, 500_000_000n], [33, 700n]]), RECEIPTS = new Set([10, 11, 20]), SETTLES = 48;
+const bonded = (block, receipt) => ({ address: cfg.farm.manager, topics: [T.Bonded, receipt, h32(0)], data: '0x' + W(5) + W(9), blockNumber: '0x' + block.toString(16), logIndex: '0x2', transactionHash: h32(block * 1000) });
+const minted = (() => { let made = null; return async () => (made ||= (async () => {
+  const { ns } = await crowd(), chain = [];
+  for (let k = 0, n = 0; k < SETTLES; k++) {
+    const b = Number(cfg.deployBlock) + 10 + 5 * k, nu = h32(600_000 + k), own = MINTS.get(k), leaf = own ? mintLeaf(nu, own) : h32(700_000 + k);
+    chain.push(memoLeaves(b, n, [...ns.slice(k * 6, k * 6 + 6), { leaf, memo: '0x' }]), { ...spent(b, 1, [nu]), transactionHash: h32(b * 1000) });
+    if (RECEIPTS.has(k)) chain.push(bonded(b, leaf));
+    n += 7;
+  }
+  // (four pieces of 12 settles, 72 notes with a memo in each)
+  const to = Number(BigInt(chain[chain.length - 1].blockNumber)), chars = chain.reduce((n, l) => n + l.data.length + 64 * (l.topics.length + 1), 0), snap = await snapshotOf(chain, to, null, Math.floor(chars / 4.3));
+  return { chain, to, snap, last: [...snap.files.keys()].at(-2), pieces: snap.files.size - 1, want: ['8:11', '175:12', ...[...MINTS].map(([k, v]) => `${k * 7 + 6}:${v}`)].sort() };
+})()); })();
+const seekers = { asked: [], fail: false, slowMs: 0 };
+function allWorkers({ memoMs = 0, seekMs = 0, fail = false } = {}) {
+  const w = fakeWorkers(memoMs), Memo = globalThis.Worker, points = new Map();
+  Object.assign(seekers, { asked: [], fail, slowMs: seekMs });
+  globalThis.Worker = class extends Memo {
+    constructor(url, o = {}) { super(url, o); this.seeks = o.name === 'confidential-bridge'; }
+    postMessage(m) {
+      if (!this.seeks) return super.postMessage(m);
+      if (seekers.fail) { setTimeout(() => this.onerror?.(new Error('a worker that does not start')), 0); return; }
+      seekers.asked.push(...m.nulls.map((x) => x.n));
+      (async () => {
+        if (seekers.slowMs) await new Promise((r) => setTimeout(r, seekers.slowMs));
+        const { p, owners, values, roundValues, maxExp, most } = m.setup;
+        if (!points.has(m.setupKey)) points.set(m.setupKey, valuePoints({ H: bppGens().H, values: values.map(BigInt), roundValues, maxExp, most: most == null ? null : BigInt(most) }));
+        const r = await walkNullifiers({ G: BPP_G, keccak256: keccak_256, deriveBlinding: (k, n) => mintKeys.deriveBridgeMintBlinding({ privkey: k, nullifier: n }), p, owners, pts: await points.get(m.setupKey), nulls: m.nulls.map((x) => ({ n: x.n, want: new Set(x.want) })) });
+        this.onmessage?.({ data: { id: m.id, ...r } });
+      })();
+    }
+  };
+  return { ...w, seeks: seekers.asked };
+}
+const ALL = { cbtc: false, spent: true }, nuOf = (k) => h32(600_000 + k), searched = Array.from({ length: SETTLES }, (_, k) => k).filter((k) => !RECEIPTS.has(k)).map(nuOf);
+// the last piece is on its way until the memos of the others have been tried
+const lastWaits = (w, last, what = () => w.asked.length >= 216) => async (url) => { if (url.includes(last)) await until(what); };
+const until = async (what, ms = 20000) => { for (const end = Date.now() + ms; !what() && Date.now() < end;) await new Promise((r) => setTimeout(r, 10)); return what(); };
+
+test('the key\'s bridge mints are looked for while the rest of the history is on its way, each transaction once, a farm deposit\'s receipt never, and the first answer is then the whole', async () => {
+  const { chain, to, snap, last, want, pieces } = await minted();
+  assert.ok(pieces >= 4, `${pieces} pieces`);
+  await newDevice();
+  const plain = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux.balance(ME, ALL);
+  assert.deepEqual(held(plain), want, 'with no workers: the scan alone');
+  assert.equal(plain.diag.bridge.unexplainedLeaves, SETTLES - RECEIPTS.size, 'a receipt is not looked for');
+  await newDevice();
+  const w = allWorkers();
+  try {
+    let early = null;
+    const hold = lastWaits(w, last, () => { if (w.seeks.length < 24 || w.asked.length < 216) return false; early ??= w.seeks.length; return true; });
+    const r = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold }).ux.balance(ME, { ...ALL, recent: 20 });
+    assert.ok(early >= 24, `the last piece was still on its way when ${early} had been looked through`);
+    assert.deepEqual(held(r), want, 'the same notes');
+    assert.equal(r.reading, false, 'with little left to try, the first answer is the whole');
+    assert.equal(r.diag.bridge.found, MINTS.size); assert.equal(r.diag.bridge.unsearchedLeaves, 0);
+    assert.deepEqual([...w.seeks].sort(), [...searched].sort(), 'each once, and no receipt\'s');
+    const kept = [...mem.entries()].filter(([k]) => k.startsWith('tacit-bridge-tried-v2:')).flatMap(([, v]) => JSON.parse(v).leaves);
+    assert.equal(new Set(kept).size, searched.length - MINTS.size, 'and it is kept that they were');
+    const again = w.seeks.length;
+    assert.deepEqual(held(await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux.balance(ME, ALL)), want);
+    assert.ok(w.seeks.length - again <= MINTS.size, 'the next visit looks for none of them again');
+  } finally { w.end(); }
+});
+
+test('workers that fail leave the search to the scan, and a slow search does not hold the first answer', async () => {
+  const { chain, to, snap, last, want } = await minted();
+  for (const o of [{ fail: true }, { seekMs: 6000 }]) {
+    await newDevice();
+    const w = allWorkers(o);
+    try {
+      const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold: lastWaits(w, last) });
+      const first = await ux.balance(ME, { ...ALL, recent: 20 });
+      assert.ok(held(first).includes('8:11') && held(first).includes('175:12'), 'the notes with a memo are in the first answer');
+      assert.equal(first.reading, !o.fail, 'and it says whether the rest is still to come');
+      assert.deepEqual(held(first.reading ? await ux.balance(ME, ALL) : first), want, o.fail ? 'with workers that fail' : 'with slow ones');
+      assert.ok(new Set(w.seeks).size === w.seeks.length, 'nothing is looked for twice');
+    } finally { w.end(); }
+  }
+});
+
+test('a key forgotten while its history lands: nothing of its search is kept', async () => {
+  const { chain, to, snap, last, want } = await minted();
+  await newDevice();
+  const w = allWorkers();
+  try {
+    const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold: lastWaits(w, last, () => w.seeks.length >= 24) });
+    const run = ux.balance(ME, ALL).catch(() => null);
+    await until(() => w.seeks.length >= 12);
+    forgetKeys();
+    await run; mem.clear();
+    const before = w.seeks.length;
+    assert.deepEqual(held(await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux.balance(ME, ALL)), want);
+    assert.ok(w.seeks.length > before, 'the next read of it looks again');
+  } finally { w.end(); }
+});
+
+test('a first answer does not wait for the key\'s Bitcoin history, which is asked for beside the pool\'s; with it in, the answer is the whole', async () => {
+  const { chain, to, snap, last, want } = await minted();
+  for (const late of [true, false]) {
+    await newDevice();
+    const w = allWorkers();
+    try {
+      let asked = 0, landed = 0;
+      const held = lastWaits(w, last), hold = (url) => { landed++; return held(url); }, { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold });
+      const btcHistory = () => { asked = asked || landed + 1; return late ? new Promise((ok) => setTimeout(ok, 60e3, { anchors: [], lockOutputs: [] }).unref()) : { anchors: [], lockOutputs: [] }; };
+      const first = await Promise.race([ux.balance(ME, { spent: true, recent: 20, btcHistory }), new Promise((ok) => setTimeout(ok, 30e3, null).unref())]);
+      assert.ok(first, 'it did not wait for it');
+      assert.equal(asked, 1, 'asked for before a piece of the pool\'s history had been');
+      assert.equal(first.reading, late); assert.equal(first.diag.cbtc.attempted, !late);
+      assert.deepEqual(first.notes.map((n) => `${n.leafIndex}:${n.value}`).sort(), want);
+    } finally { w.end(); }
+  }
+});
+
+test('the snapshot\'s transaction inputs are asked for after its logs, and only the lock scan waits for them', async () => {
+  mem.clear();
+  const chain = history(120), head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500, snapTo = Number(BigInt(chain[chain.length - 1].blockNumber));
+  const snap = await snapshotOf(chain, snapTo, rowsOf(chain)), man = JSON.parse(new TextDecoder().decode(snap.files.get(snap.cid)));
+  const inputs = new Set(man.txInputs.pieces.map((p) => p.cid)), order = [];
+  let release; const open = new Promise((r) => { release = r; });
+  const hold = async (url) => { const cid = url.match(/(b[a-z2-7]{58})/)[1]; order.push(inputs.has(cid) ? 'input' : 'log'); if (inputs.has(cid)) await open; };
+  const { ux, txAsked } = page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), txs: inputFor, hold });
+  const evs = await Promise.race([ux.fetchEvents(), new Promise((ok) => setTimeout(ok, 15e3, null).unref())]);
+  assert.ok(evs, 'the history did not wait for them');
+  assert.ok(order.lastIndexOf('log') < order.indexOf('input') || !order.includes('input'), 'every piece of the logs was asked for first');
+  const scan = ux.scanStealthLocks({ walletPriv: new Uint8Array(32).fill(7) }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(txAsked.length <= 3, 'the lock scan reads none of them from the nodes meanwhile');
+  release(); await scan;
+  assert.ok(txAsked.length >= 1 && txAsked.length <= 3, `only the spot check did (${txAsked.length})`);
 });

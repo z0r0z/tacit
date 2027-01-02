@@ -567,68 +567,113 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   // A snapshot that could not be had because something failed at once (a pointer read that errored, a gateway that answered with an error) is asked for again, twice at most, before the
   // page gives up on it: with none, the page's first read of the pool walks the whole history block range by block range, which took minutes. No record at all is an answer, not a failure,
   // and is not asked again; an attempt that already spent 8 s or more (a gateway that hangs) is not repeated, so a slow failure never costs more than it did.
-  // `to`: the block it goes to, told as soon as its manifest is read (null when there is none), so what comes after that block can be read while the pieces are on their way; `got`: the snapshot.
+  // `to`: the block it goes to, told as soon as the pointer to it is read (null when there is none), so what comes after that block can be read while the pieces are on their way; `got`: the snapshot.
   let _snapRun = null;
   function _snapshot() {
     if (_snapRun) return _snapRun;
     let tell;
     const to = new Promise((r) => { tell = r; }), got = (async () => {
       for (let i = 0; ; i++) {
-        const t0 = Date.now(), r = await _snapOnce((m) => tell(m.to));
+        const t0 = Date.now(), r = await _snapOnce(tell);
         if (r.got || !r.retry || i === 2 || Date.now() - t0 >= 8000) return r.got;
         await new Promise((res) => setTimeout(res, snapshotOpts.retryMs ?? 1500 * (i + 1)));
       }
     })().finally(() => tell(null));
     return (_snapRun = { to, got });
   }
-  async function _snapOnce(onManifest) {
+  async function _snapOnce(tell) {
     let erred = false;
     let ptr = readPointer(await rpc('eth_call', [pointerCall(keccak256), 'latest']).catch(() => { erred = true; return null; }));
     if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => { erred = true; return null; });
     if (!ptr || !ptr.cid) return { got: null, retry: erred };
+    if (Number.isSafeInteger(ptr.to)) tell(ptr.to);
     try {
-      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() }, onPiece: _landed, onManifest }), retry: false };
+      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() }, onPiece: _landed, onManifest: (m) => tell(m.to), inputsLater: true }), retry: false };
     } catch { return { got: null, retry: true }; }
-    finally { if (!_ahead.who) _ahead.pieces = []; }
+    finally { if (!_ahead.who) _letGo(); }
   }
   // A browser's first read of the pool downloads the pool's whole history and then tries the key on every memo in it: the link busy and the processor idle, then the other way round
   // (2026-12-25, a 5 Mbps link: 33 s, then 29 s). So while a balance waits for the history, the memos of each piece are tried as it lands, one piece at a time, and it stops when the
   // history is in, so the quick pass over the newest notes never waits behind it for longer than a piece. All that comes of it is which memos are NOT the key's, which the scan then passes
   // over (scanSliced keeps that by leaf and memo, whatever list they came in). The notes, the checks against the pool's trees and what is stored are the scan's own, as before. With no
   // workers it does nothing: the page's own thread is not given this while the page is still opening. The key is let go when the balance has its history.
-  const _ahead = { who: null, pieces: [], busy: false, step: null };
-  function _landed(logs) { _ahead.pieces.push(logs); _tryAhead(); }
-  async function _tryAhead() {
-    if (_ahead.busy || !_ahead.who || typeof Worker !== 'function') return;
-    _ahead.busy = true;
+  // The search for the key's bridge mints goes over each piece in the same way, in its own workers (_seekAhead): it was the longest part of a first read, three seconds after all else was known.
+  const _ahead = { who: null, pieces: [], step: null, mints: [], trying: null, seeking: null };
+  function _landed(logs) { _ahead.pieces.push(logs); _ahead.mints.push(logs); _tryAhead(); _seekAhead(); }
+  const _letGo = () => { _ahead.who = null; _ahead.pieces = []; _ahead.mints = []; };
+  // Two balances of one key wait for the same history (the front page's and its swap card's): they are one here, and what either asks for is done.
+  function _aheadFor(id, o) {
+    const wk = lc(id.pubHex), was = _ahead.who, who = was && was.wk === wk ? was : { wk, id, key: _scanKeyHex(id.priv), bridge: false, amounts: [], done: null, line: [], lost: false };
+    if (o.bridge !== false && !who.bridge) {
+      const sig = (who.amounts = _mintAmounts(id.pubHex, o.bridgeAmounts)).join(','), hints = _loadFoundHints(wk);
+      who.bridge = true;
+      _loadTried(wk, true, sig, _bridgeFastTried);
+      who.done = (lf) => _bridgeFastTried.has(`${wk}:${sig}:${lf}`) || hints.has(lf);      // (on this device, by an earlier visit)
+    }
+    return (_ahead.who = who);
+  }
+  function _tryAhead() {
+    if (_ahead.trying || !_ahead.who || !_ahead.pieces.length || typeof Worker !== 'function') return;
+    _ahead.trying = _tryPieces().finally(() => { _ahead.trying = null; });
+  }
+  async function _tryPieces() {
     try {
       const pool = String(cfg.pool).toLowerCase(), topic = String(evmLog.TOPIC0.LeavesInserted).toLowerCase();
       while (_ahead.who && _ahead.pieces.length) {
         const logs = _ahead.pieces.shift().filter((l) => String(l.address).toLowerCase() === pool && String(l.topics[0]).toLowerCase() === topic);
         await (_ahead.step = memo.scanSliced(_ahead.who.key, indexer.index(evmLog.decodeLogs(logs)).leaves.filter(Boolean), [], () => '', { filter: _memoFilter }));
       }
-    } catch { /* the scan tries whatever this did not */ } finally { _ahead.busy = false; }
+    } catch { /* the scan tries whatever this did not */ }
+  }
+  // One turn of the key's bridge search for as long as there is work for it, three parts of it with the workers at a time so that they are never without. A scan that wants the same search waits for the
+  // parts begun here and takes what they came to (_mintSaid); the parts not begun when the history is in are its own. A block is never split between pieces, so what a transaction spent and the
+  // leaves it left are in one. A part is 12 nullifiers or more, as fewer are no work for workers, and with no workers, or ones that fail, nothing is done here.
+  function _seekAhead() {
+    const who = _ahead.who;
+    if (!who || !who.bridge || who.lost || typeof Worker !== 'function') return;
+    for (const logs of _ahead.mints.splice(0)) who.line.push(..._mintsIn(logs, who.done));
+    const forgets = _forgets, part = () => {
+      let n = 0, k = 0;
+      while (k < who.line.length && (n < 12 || n + who.line[k].spent.length <= 48)) n += who.line[k++].spent.length;
+      return _ahead.who === who && !who.lost && n >= 12 ? { n, of: k } : null;
+    };
+    if (_ahead.seeking || !part()) return;
+    const lane = async () => {
+      for (let p; (p = part()); ) {
+        const txs = who.line.splice(0, p.of);
+        const r = await _mintWalk(who.id, { nullifiersOfTx: new Map(txs.map((x) => [x.t, x.spent])) }, true, who.amounts, new Map(txs.map((x) => [x.t, x.leaves])), p.n, { here: false });
+        if (!r || forgets !== _forgets) { who.lost = true; return; }
+        const found = new Map(r.found.map((n) => [lc(n.leaf), n]));
+        for (const x of txs) for (const lf of x.leaves) _mintSaid.set(_mintAsked(who.wk, who.amounts, x.spent, lf), found.get(lf) || null);
+      }
+    };
+    _ahead.seeking = _inTurn(`bridge true ${who.wk}`, () => Promise.all([lane(), lane(), lane()])).catch(() => { who.lost = true; }).then(() => { _ahead.seeking = null; _seekAhead(); });
   }
   const _treesAt = (to) => { const tag = '0x' + to.toString(16); return poolTrees((slot) => rpc('eth_getStorageAt', [cfg.pool, slot, tag])); };
   async function _treesHold(logs, onChain) {
+    let notes = null;
     try {
       const opts = { decodeLogs: evmLog.decodeLogs, Tree: indexer._pool.Tree, pool: cfg.pool };
-      const [mine, theirs] = await Promise.all([poolSnap.treesOfAsync ? poolSnap.treesOfAsync(logs, { ...opts, workers: treeWorkers }) : treesOf(logs, opts), onChain]);
-      return sameTrees(mine, theirs);
+      const [mine, theirs] = await Promise.all([poolSnap.treesOfAsync ? poolSnap.treesOfAsync(logs, { ...opts, workers: treeWorkers, onNotes: (keys, tree) => { notes = { keys, tree }; } }) : treesOf(logs, opts), onChain]);
+      if (!sameTrees(mine, theirs)) return false;
+      if (notes) indexer.built?.(notes.keys, notes.tree);      // (the scan that waits for this history wants the same tree)
+      return true;
     } catch { return false; }
   }
   // The snapshot's transaction inputs (the settle calldata of the transactions that inserted lock leaves, which the lock scan would read one by one from the
   // nodes) are taken into the cache the scan reads first, but only after a few of them, drawn at random, are found equal to what a node says: a snapshot that
   // lied about one would be found out with the first draws, and the scan's own check (the lock tree's count and root on chain, strict) stands behind the rest.
   // A draw no node can answer proves nothing; with none proved, nothing is taken and the scan reads from the nodes as before.
+  // (they come after the logs, and nothing waits for them but the lock scan: lockReaders)
+  let _seeding = null;
   async function _seedTxInputs(snap) {
-    const held = snap && snap.txInputs;
+    const held = snap && await snap.txInputs;
     if (!(held instanceof Map) || !held.size) return 0;
     try {
       const keys = [...held.keys()], draws = new Set(), r = new Uint32Array(Math.min(3, keys.length));
       (globalThis.crypto || {}).getRandomValues ? globalThis.crypto.getRandomValues(r) : r.forEach((_, i) => { r[i] = Math.floor(Math.random() * 2 ** 32); });
       for (const x of r) draws.add(keys[x % keys.length]);
-      // (the draws are asked together, beside the page's other reads: its first read of the pool ends with them)
+      // (the draws are asked together, beside the page's other reads)
       const said = await Promise.all([...draws].map((h) => rpc('eth_getTransactionByHash', [h]).then((t) => [h, t], () => [h, null])));
       let proved = 0;
       for (const [h, t] of said) {
@@ -687,20 +732,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function _getLogsChunked(params, from, to, key, started) {
     let cached = _logsCache.get(key);
     if (!cached && _kept) {
-      const rec = await _kept.get(key).catch(() => null);
+      const rec = await (_keptReads.get(key) || _kept.get(key).catch(() => null));
+      _keptReads.delete(key);
       if (rec && rec.v === 1 && Array.isArray(rec.logs) && Number.isFinite(rec.finalTo)) _logsCache.set(key, cached = { toBlock: rec.finalTo + FINAL, logs: rec.logs, stored: true, snapTo: Number.isSafeInteger(rec.snap) ? rec.snap : null });
     }
     if (cached && !cached.stored && to <= cached.toBlock - FINAL) return cached.logs.filter((l) => _blockOf(l) <= to);
     let snapTo = cached ? cached.snapTo || null : null;
-    // A first read waits for none of its parts longer than it must: the blocks after the snapshot and the pool's own trees are asked for once its manifest says how far it goes, and the spot check
-    // of its inputs runs beside them. A part asked for ahead that failed, or does not fit what came, is asked for again where it was asked before.
+    // A first read waits for none of its parts longer than it must: the blocks after the snapshot and the pool's own trees are asked for once the pointer to it says how far it goes.
+    // A part asked for ahead that failed, or does not fit what came, is asked for again where it was asked before.
     const ahead = (p) => { p.catch(() => {}); return p; };
-    let after = null, chainTrees = null, seeded = null;
+    let after = null, chainTrees = null;
     if (!cached && from <= Number(cfg.deployBlock || 0) && _snapFits(params)) {
       const snap = _snapshot(), end = await snap.to;
       if (end != null && end < to) { const at = Math.max(from, end + 1); after = { at, logs: ahead(_logsIn(params, at, to, null, started)) }; chainTrees = ahead(_treesAt(to)); }
       const s = await snap.got;
-      if (s && s.manifest.to < to) { snapTo = s.manifest.to; cached = { toBlock: snapTo + FINAL, logs: selectLogs(s.logs, params), stored: true, snap: true }; seeded = _seedTxInputs(s); }
+      if (s && s.manifest.to < to) { snapTo = s.manifest.to; cached = { toBlock: snapTo + FINAL, logs: selectLogs(s.logs, params), stored: true, snap: true }; _seeding = _seedTxInputs(s); }
     }
     const walkFrom = cached ? Math.max(from, cached.toBlock - FINAL + 1) : from;
     const count = cached && cached.stored && !cached.snap && _hasEveryLeaf(params, from) ? ahead(_leafCountAt(to)) : null;
@@ -718,15 +764,26 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     _logsCache.set(key, { toBlock: to, logs, snapTo, at: Date.now() });
     if (_kept && sound && Date.now() - (_keptAt.get(key) || 0) > 60000) {
       _keptAt.set(key, Date.now());
-      _kept.put(key, { v: 1, finalTo: to - FINAL, logs: logs.filter((l) => _blockOf(l) <= to - FINAL), ...(snapTo ? { snap: snapTo } : {}) }).catch(() => {});
+      const keep = () => { _kept.put(key, { v: 1, finalTo: to - FINAL, logs: logs.filter((l) => _blockOf(l) <= to - FINAL), ...(snapTo ? { snap: snapTo } : {}) }).catch(() => {}); };
+      // (a first read's is fifty thousand logs, and the copy of them holds the thread: it is made once the answer that waits for this read is out)
+      if (cached && cached.snap) setTimeout(keep, snapshotOpts.keepMs ?? 2500); else keep();
     }
     if (snapTo) _auditSnapshot(params, from, snapTo, key);
-    await seeded;
     return logs;
   }
   async function headBlock() { return parseInt(await rpc('eth_blockNumber', []), 16); }
+  // While the chain is asked for its newest block: the history kept on this device is read, and with none kept the snapshot is begun.
+  const _keptReads = new Map();
+  function _firstLook(from) {
+    const params = _allParams(), key = _qkey(params, from);
+    if (_logsCache.has(key) || _logsBusy.has(key) || _keptReads.has(key)) return;
+    const kept = _kept ? _kept.get(key).catch(() => null) : Promise.resolve(null);
+    if (_kept) _keptReads.set(key, kept);
+    if (from <= Number(cfg.deployBlock || 0) && _snapFits(params)) kept.then((rec) => { if (!rec) _snapshot(); });
+  }
   async function fetchEvents({ fromBlock = cfg.deployBlock, toBlock = 'latest', include = [] } = {}) {
     const from = typeof fromBlock === 'number' ? fromBlock : parseInt(String(fromBlock), 16);
+    if (toBlock === 'latest') _firstLook(from);
     const to = toBlock === 'latest' ? await headBlock() : (typeof toBlock === 'number' ? toBlock : parseInt(String(toBlock), 16));
     const inc = new Set(include);
     const T = evmLog.TOPIC0;
@@ -805,6 +862,28 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _bridgeFound = new Map();
   const _bridgeFastTried = new Set();
   const _bridgeTried = new Set();
+  // A bridge mint is looked for among the transactions that spent something and left a leaf with no memo. The first search (`fast`) is for TAC alone, and for no amount above all there is of it
+  // (21,000,000, in units of 10^-8). A leaf the farm names as a deposit's receipt is that receipt and no note, so it is not looked for: they were a third of the whole.
+  const ALL_TAC = 2_100_000_000_000_000n;
+  const _mintAmounts = (pubHex, given) => [...new Set([...(given || []), ..._storedBridgeAmounts(pubHex)].map((v) => { try { return BigInt(v); } catch { return 0n; } }).filter((v) => v > 0n).map(String))].sort();
+  const _mintAssets = (fast) => [...new Map(_poolAssets.filter((a) => a.bitcoinLink && (!fast || a.ticker === 'TAC' || a.ticker === 'cTAC')).map((a) => [lc(a.assetId), { assetId: a.assetId }])).values()];
+  const _mintWalk = (id, tx, fast, amounts, unexplained, maxNullifiers, more = {}) => recovery().walkBridgeMints({ priv: id.priv, tx, unexplained, assets: _mintAssets(fast), values: amounts.map((v) => BigInt(v)),
+    destIndexes: fast ? 1 : 8, maxExp: fast ? 15 : 18, most: fast ? ALL_TAC : null, maxNullifiers, ...more });
+  const _receiptsIn = (events) => new Set((events || []).filter((e) => e && e.type === 'Bonded').map((e) => lc(e.receipt)));
+  // What the first search came to for a leaf while the history was still landing (_seekAhead): the note, or null, by all that was asked: the key, the amounts, what its transaction spent, the leaf.
+  // The scan takes an answer only to its own question, over the history that was checked. Dropped with the key, by forget below.
+  const _mintSaid = new Map();
+  const _mintAsked = (wk, amounts, spent, leaf) => [wk, amounts.join(','), spent.join(','), leaf].join('|');
+  // The transactions of a piece of the history that the search looks at, with the leaves of each that were not looked for before.
+  function _mintsIn(logs, done) {
+    const events = evmLog.decodeLogs(logs), { nullifiersOfTx } = recovery().txIndex(events), receipts = _receiptsIn(events), by = new Map();
+    for (const e of events) {
+      if (e.type !== 'LeavesInserted' || !e.txHash) continue;
+      const t = lc(e.txHash), spent = nullifiersOfTx.get(t);
+      if (spent) e.leaves.forEach((lf, i) => { if ((!e.memos[i] || e.memos[i] === '0x') && !receipts.has(lc(lf)) && !done(lc(lf))) (by.get(t) || by.set(t, { t, spent, leaves: [] }).get(t)).leaves.push(lc(lf)); });
+    }
+    return [...by.values()];
+  }
   const _triedStoreKey = (wk, fast) => `tacit-bridge-tried-v2:${network || activeNetwork()}:${fast ? 'fast' : 'full'}:${wk}`;
   const _foundStoreKey = (wk) => `tacit-bridge-found-v1:${network || activeNetwork()}:${wk}`;
   function _loadFoundHints(wk) {
@@ -862,7 +941,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     return promise;
   }
   let _forgets = 0;
-  const forget = () => { _forgets++; _ahead.who = null; _ahead.pieces = []; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); _notMine.clear(); };
+  const forget = () => { _forgets++; _letGo(); _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _mintSaid.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); _notMine.clear(); };
   _keyForgetters.add(forget);
   const _lockVBtcCache = new Map();
   async function _cbtcLockVBtcMany(outputs) {
@@ -1092,7 +1171,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     return { found: w.found.map((n) => ({ ...n })), scanned: w.scanned.map((sc) => ({ ...sc })) };
   }
 
-  async function _scanNotes({ walletPriv, events, deep = false, cbtc = true, btcHistory = null, bridge = true, bridgeAmounts = [], recent = 0 }) {
+  async function _scanNotes({ walletPriv, events, deep = false, cbtc = true, btcHistory = null, bridge = true, bridgeAmounts = [], recent = 0, whole = null }) {
     const R = recovery();
     const id = identity(walletPriv);
     const { leaves, spent } = indexer.index(events);
@@ -1125,18 +1204,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     };
     // (the digest of the leaves, as far as the checkpoint's check took it: the checkpoints this scan writes carry on from there, so every leaf is read once)
     const _ck = _ckKey(id.pubHex), ckState = { at: 0, h: new Uint8Array(32) };
+    const held = leaves.filter(Boolean);
     let covered = recent > 0 && !deep ? await _loadMemoCk(_ck, leaves, ckState) : null;
-    const quick = recent > 0 && !covered;
-    if (quick) { cbtc = false; bridge = false; }
+    // (the newest notes alone, unless nearly all the rest was ruled out while the history landed: the whole is then as soon done)
+    const quick = recent > 0 && !covered && memo.untried(_scanKeyHex(id.priv), held, 4 * recent) > 4 * recent;
+    if (quick) { cbtc = false; bridge = false; } else whole?.();
     const emptyLeaves = leaves.filter((l) => l && (!l.memo || l.memo === '0x'));
     diag.leaves = leaves.filter(Boolean).length; diag.emptyMemoLeaves = emptyLeaves.length;
     const btcHist = cbtc && emptyLeaves.length
       ? Promise.resolve().then(() => (typeof btcHistory === 'function' ? btcHistory(id.priv) : (btcHistory || _defaultBtcHistory(id.priv))))
       : null;
-    if (btcHist) btcHist.catch(() => {});
+    let btcIn = false;
+    if (btcHist) btcHist.catch(() => {}).then(() => { btcIn = true; });
 
     const wk = lc(id.pubHex);
-    const held = leaves.filter(Boolean), fast = !deep, forgets = _forgets;
+    const fast = !deep, forgets = _forgets;
     diag.quick = quick;
     diag.bridge = { attempted: false, found: 0, unexplainedLeaves: 0, unsearchedLeaves: 0, candidatesTried: 0 };
     const openMemos = async () => {
@@ -1158,7 +1240,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     };
     const searchBridge = async (explained) => {
       const finds = [];
-      const amounts = [...new Set([...(bridgeAmounts || []), ..._storedBridgeAmounts(id.pubHex)].map((v) => { try { return BigInt(v); } catch { return 0n; } }).filter((v) => v > 0n).map(String))].sort();
+      const amounts = _mintAmounts(id.pubHex, bridgeAmounts), receipts = _receiptsIn(events);
       diag.bridge.amountsTried = amounts.length;
       const todo = new Map();
       const triedSet = fast ? _bridgeFastTried : _bridgeTried;
@@ -1172,7 +1254,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       };
       for (const l of emptyLeaves) {
         const lf = lc(l.leaf);
-        if (explained.has(lf)) continue;
+        if (explained.has(lf) || receipts.has(lf)) continue;
         const kept = _bridgeFound.get(wk + ':' + lf);
         if (kept) { finds.push(kept); continue; }
         const t = tx.txOfLeaf.get(lf);
@@ -1193,15 +1275,30 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         } catch (e) { diag.errors.bridge = String(e && e.message || e); }
       }
       diag.bridge.unexplainedLeaves = [...todo.values()].reduce((sN, a) => sN + a.length, 0);
+      if (bridge && fast && _mintSaid.size) {
+        for (const [t, lfs] of [...todo]) {
+          const spent = tx.nullifiersOfTx.get(t), left = lfs.filter((lf) => {
+            const k = _mintAsked(wk, amounts, spent, lf);
+            if (!_mintSaid.has(k)) return true;
+            const n = _mintSaid.get(k);
+            _mintSaid.delete(k);
+            if (n) keep(n); else triedSet.add(triedKey(lf));
+            diag.bridge.attempted = true;
+            return false;
+          });
+          if (left.length) todo.set(t, left); else todo.delete(t);
+        }
+        if (diag.bridge.attempted) _saveTried(wk, fast, amounts.join(','), triedSet);
+      }
+      const looked = (lfs, found) => { const got = new Set(found.map((n) => lc(n.leaf))); for (const n of found) keep(n); for (const lf of lfs) if (!got.has(lf)) triedSet.add(triedKey(lf)); };
       if (!bridge) { diag.bridge.searchSkipped = true; todo.clear(); }
       // A first answer (`recent`) does not wait for a long search either. With `covered` the notes are known at once, but a search that was cut short (the page closed in its first minutes)
       // was finished here before anything was shown: 1,069 transactions, most of a minute. It is left to the full read the caller makes next, as on a first visit; a short one is done here.
-      else if (recent > 0 && todo.size > 64) { diag.quick = true; diag.bridge.searchSkipped = true; cbtc = false; todo.clear(); }
+      // So is one that was begun while the history landed and is still at it.
+      else if (recent > 0 && todo.size > (behind ? 0 : 64)) { diag.quick = true; diag.bridge.searchSkipped = true; cbtc = false; todo.clear(); }
       if (todo.size) {
         diag.bridge.attempted = true;
         try {
-          const assets = [...new Map(_poolAssets.filter((a) => a.bitcoinLink && (!fast || a.ticker === 'TAC' || a.ticker === 'cTAC')).map((a) => [lc(a.assetId), { assetId: a.assetId }])).values()];
-          const walk = (unexplained, maxNullifiers) => R.walkBridgeMints({ priv: id.priv, tx, unexplained, assets, values: amounts.map((v) => BigInt(v)), destIndexes: fast ? 1 : 8, maxExp: fast ? 15 : 18, maxNullifiers });
           const slices = [];
           if (fast) {
             let part = [], n = 0, total = 0;
@@ -1213,15 +1310,17 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
             }
             if (part.length) slices.push([part, n]);
           } else slices.push([[...todo].reverse(), 16]);
-          const searched = new Set();
-          for (const [part, budget] of slices) {
-            const slice = new Map([...part].reverse());
-            const r = await walk(slice, budget);
+          // (with workers the next slices are asked for before the one in hand is done, so that they are never without work; what each came to is kept in the order they were cut)
+          const searched = new Set(), begun = [], beside = typeof Worker === 'function' ? 3 : 1;
+          const begin = (k) => { const slice = new Map([...slices[k][0]].reverse()), r = _mintWalk(id, tx, fast, amounts, slice, slices[k][1]); r.catch(() => {}); return { slice, r }; };
+          for (let k = 0, savedAt = 0; k < slices.length; k++) {
+            for (let j = k; j < slices.length && j < k + beside; j++) begun[j] ||= begin(j);
+            const { slice } = begun[k], r = await begun[k].r;
             for (const t of (r.searched || slice.keys())) searched.add(t);
             diag.bridge.candidatesTried += r.tried;
-            const got = new Set(r.found.map((n) => lc(n.leaf)));
-            for (const n of r.found) keep(n);
-            for (const [t, lfs] of slice) if (!r.searched || r.searched.has(t)) for (const lf of lfs) if (!got.has(lf)) triedSet.add(triedKey(lf));
+            looked([...slice].flatMap(([t, lfs]) => (!r.searched || r.searched.has(t) ? lfs : [])), r.found);
+            if (k < slices.length - 1 && !r.found.length && Date.now() - savedAt < 300) continue;
+            savedAt = Date.now();
             _saveTried(wk, fast, amounts.join(','), triedSet);
             _saveFoundHints(wk, hints);
           }
@@ -1234,9 +1333,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     // The three searches run beside each other: the memos in one set of workers, the walk over the key's own deposits here, and the search for its bridge mints in other workers, which needs to
     // know only which leaves the walk explained (a leaf with a memo is never among the ones it looks through). What they find is put together in one order, whichever ends first.
     const memosRun = quick ? openMemos() : _inTurn(`memos ${wk}`, openMemos), walkRun = _walkWrapsOf(id, events), tx = R.txIndex(events);
-    const bridgeRun = walkRun.then((w) => w.found, () => []).then((own) => {
+    const behind = recent > 0 && bridge && !!_ahead.seeking, bridgeRun = walkRun.then((w) => w.found, () => []).then((own) => {
       const explained = new Set(own.map((n) => lc(n.leaf))), search = () => searchBridge(explained);
-      return bridge ? _inTurn(`bridge ${fast} ${wk}`, search) : search();
+      return bridge && !behind ? _inTurn(`bridge ${fast} ${wk}`, search) : search();
     });
     for (const p of [memosRun, walkRun, bridgeRun]) p.catch(() => {});
 
@@ -1260,7 +1359,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     const unexplained = () => emptyLeaves.filter((l) => !all.has(lc(l.leaf)));
 
     diag.cbtc = { attempted: false, found: 0, anchors: 0, lockOutputs: 0, locksRecorded: 0 };
-    if (cbtc && btcHist && unexplained().length) {
+    // (a first answer gives the key's Bitcoin history a moment, and is then given without it: the full read the caller makes next has it)
+    if (recent > 0 && btcHist && !btcIn) await Promise.race([btcHist.catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+    if (recent > 0 && cbtc && btcHist && !btcIn) diag.quick = true;
+    else if (cbtc && btcHist && unexplained().length) {
       diag.cbtc.attempted = true;
       try {
         const h = await btcHist;
@@ -1317,13 +1419,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     const o = opts || {};
     treeWorkers.warm?.().catch(() => {});          // the workers that make the tree's levels start while the history is read
     _fastScan();
-    const who = _ahead.who = { key: _scanKeyHex(identity(scanPriv).priv) };      // (its memos are tried as the history lands: _tryAhead)
-    _tryAhead();
+    const id = identity(scanPriv), who = _aheadFor(id, o);      // (its memos are tried, and its bridge mints looked for, as the history lands)
+    _tryAhead(); _seekAhead();
+    // the key's own Bitcoin history, the last thing the scan looks at, is asked for beside the pool's
+    const btc = o.cbtc === false ? null : Promise.resolve().then(() => (typeof o.btcHistory === 'function' ? o.btcHistory(id.priv) : (o.btcHistory || _defaultBtcHistory(id.priv))));
+    btc?.catch(() => {});
     let events;
-    try { events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] })); }
-    finally { if (_ahead.who === who) { _ahead.who = null; _ahead.pieces = []; } }
+    try {
+      events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: ['wraps', 'bonds'] }));
+      // (what landed last is nearly done: a first answer that waits a moment for it is most often the whole one)
+      if (o.recent > 0 && (_ahead.trying || _ahead.seeking)) await Promise.race([Promise.all([_ahead.trying, _ahead.seeking]), new Promise((r) => setTimeout(r, 300))]);
+    } finally { if (_ahead.who === who) _letGo(); }
     await _ahead.step?.catch(() => {});      // the piece in hand is finished first: the same workers do both, one request at a time, and the scan would only try it again
-    const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: o.btcHistory || null, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0 });
+    let tier = null;
+    const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: btc, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0,
+      whole: () => { if (o.fromBlock == null && o.toBlock == null && o.bridge !== false) { tier = _tacOutside(scanPriv); tier.catch(() => {}); } } });
     // What a quick pass left out is what its caller asks for next, once it has drawn what the pass found. It begins meanwhile, over the same history: which memos are not the key's and which mints
     // were looked for is kept with the key, so that read waits for its turn and finds them done.
     if (st.diag.quick) { const f = _forgets; _handBack().then(() => (f === _forgets ? _scanNotes({ walletPriv: scanPriv, events, cbtc: false, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [] }) : null)).catch(() => {}); }
@@ -1340,21 +1450,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false && !(st.diag && st.diag.quick)) {
       const held = byAsset[String(ctac.assetId).toLowerCase()];
       _privateTacWei = held ? held.value * BigInt(ctac.unitScale || '1') : 0n;
-      if (ctac.underlying) {
-        try {
-          let ext = [];
-          try { ext = _externalTacHolders() || []; } catch {}
-          // the key's own account and the connected wallet are asked in separate reads (one call naming both would tie the two): the account through the private route, the wallet's own balance
-          // through the reader that already knows the wallet; each one alone, never in one multicall
-          const bal = (a) => '0x70a08231' + a.slice(2).padStart(64, '0');
-          const mine = String(account(scanPriv).address || '').toLowerCase();
-          const wallets = [...new Set(ext.map((a) => String(a || '').toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== mine))];
-          let sum = 0n;
-          if (/^0x[0-9a-f]{40}$/.test(mine)) sum += BigInt((await ownCall(ctac.underlying, bal(mine))) || '0x0');
-          for (const a of wallets) sum += BigInt((await ethCall(ctac.underlying, bal(a))) || '0x0');
-          _accountTacWei = sum;
-        } catch { }
-      }
+      const outside = await tier?.catch(() => null);
+      if (outside != null) _accountTacWei = outside;
     }
     const out = { notes, byAsset, poolStats: poolStatsFromEvents(events), diag: st.diag, leafCount: st.leaves.length, reading: !!(st.diag && st.diag.quick) };
     if (o.spent) out.spentNotes = (st.owned || []).filter((n) => st.spent.has(lc(n.nullifier))).map((n) => ({ nullifier: n.nullifier, asset: n.asset, value: n.value, owner: n.owner }));
@@ -1364,6 +1461,23 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       catch (e) { out.diag.errors.farm = String((e && e.message) || e); }
     }
     return out;
+  }
+
+  // The TAC the key's holder tier counts beside its notes, or null when there is none to ask about; read while a whole scan runs.
+  async function _tacOutside(scanPriv) {
+    const tac = assetByTicker.cTAC?.underlying;
+    if (!tac) return null;
+    let ext = [];
+    try { ext = _externalTacHolders() || []; } catch {}
+    // the key's own account and the connected wallet are asked in separate reads (one call naming both would tie the two): the account through the private route, the wallet's own balance
+    // through the reader that already knows the wallet; each one alone, one after the other, never in one multicall
+    const bal = (a) => '0x70a08231' + a.slice(2).padStart(64, '0');
+    const mine = String(account(scanPriv).address || '').toLowerCase();
+    const wallets = [...new Set(ext.map((a) => String(a || '').toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== mine))];
+    let sum = 0n;
+    if (/^0x[0-9a-f]{40}$/.test(mine)) sum += BigInt((await ownCall(tac, bal(mine))) || '0x0');
+    for (const a of wallets) sum += BigInt((await ethCall(tac, bal(a))) || '0x0');
+    return sum;
   }
 
   function poolStatsFromEvents(events) {
@@ -3159,7 +3273,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   } : null);
   const _lockTxElsewhere = new Map();
   async function lockReaders(events) {
-    await _loadTxInputs();
+    await Promise.all([_loadTxInputs(), _seeding]);
     const take = async (h, tx) => {
       if (!tx || !tx.input) return null;
       let straight;

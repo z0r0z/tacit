@@ -49,6 +49,8 @@ export function makeConfidentialIndexer({ secp, keccak256, sha256 }) {
   // A balance reads the pool's history several times (the quick pass and the full one, the swap card's own), and a tree is made of its leaves alone,
   // so the tree built last is handed out again when the leaves are the same ones; every caller only reads it (root, paths), and it keeps the levels it
   // computed, so the hashing is done once.
+  // (`built` takes a tree made elsewhere for the same use, with the leaf hashes it is made of: the one a first read checks against the pool's own root is the one its scan then wants)
+  const built = (keys, tree) => { if (tree && keys.length === tree.leaves.length) lastBuilt = { keys, tree }; };
   function buildTree(leaves) {
     const keys = new Array(leaves.length);
     for (let i = 0; i < leaves.length; i++) {
@@ -75,5 +77,5 @@ export function makeConfidentialIndexer({ secp, keccak256, sha256 }) {
     return mine.map((note) => ({ ...note, path: tree.rootAndPath(note.leafIndex).path, root }));
   }
 
-  return { index, buildTree, recover, _pool: pool, _memo: memo };
+  return { index, buildTree, built, recover, _pool: pool, _memo: memo };
 }

@@ -13,7 +13,7 @@ import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { hmac } from '../node_modules/@noble/hashes/hmac.js';
 import { sha256 as nobleSha256 } from '../node_modules/@noble/hashes/sha2.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
-import { makeConfidentialRecovery } from '../dapp/confidential-recovery.js';
+import { makeConfidentialRecovery, BRIDGE_MIN } from '../dapp/confidential-recovery.js';
 import { bppGens, G as BPP_G } from '../dapp/bulletproofs-plus.js';
 import { valuePoints, walkNullifiers } from '../dapp/confidential-bridge-walk.js';
 import { makeBridgeWorkers } from '../dapp/confidential-bridge-workers.js';
@@ -90,7 +90,7 @@ test('with workers, the same notes, in the same order, with the same count and t
 
 test('a few nullifiers are searched here: workers are not started for them', async () => {
   const made = [];
-  const small = new Map([['0xaa', Array.from({ length: 8 }, (_, i) => nul(1000 + i))]]);
+  const small = new Map([['0xaa', Array.from({ length: BRIDGE_MIN - 1 }, (_, i) => nul(1003 - i))]]);
   const r = await make(fake({ made })).walkBridgeMints({ ...opts, tx: { nullifiersOfTx: small }, unexplained: new Map([['0xaa', [mine[0].leaf]]]) });
   assert.strictEqual(made.length, 0);
   assert.strictEqual(r.found.length, 1);
@@ -111,10 +111,11 @@ test('whatever the workers do, the notes are the same', async () => {
   await same('a worker whose answer is malformed', fake({ shortAt: 0 }));
 });
 
+const until = async (what) => { for (let i = 0; i < 1000 && !what(); i++) await new Promise((r) => setTimeout(r, 5)); };
 // Workers in hand: each message waits to be answered by the test, so what is with whom can be seen.
 function held({ count = 2, withIt = 3, ...o } = {}) {
   const made = [], now = () => new Promise((r) => setTimeout(r, 0));
-  const run = makeBridgeWorkers({ available: () => true, count: () => count, withIt, chunkMs: 20e3, idleMs: 30, ...o, make: () => {
+  const run = makeBridgeWorkers({ available: () => true, count: () => count, withIt, chunkMs: 20e3, idleMs: 400, ...o, make: () => {
     const w = { msgs: [], ended: false, terminate() { this.ended = true; }, postMessage(m) { this.msgs.push(m); } };
     made.push(w);
     return w;
@@ -125,8 +126,10 @@ function held({ count = 2, withIt = 3, ...o } = {}) {
 
 test('a worker has its next chunks with it, of the next walk too, and each walk gets its own answers in its own order', async () => {
   const { run, made, say, now, job, chunks } = held();
-  const a = run(job, chunks('a', 5)), b = run(job, chunks('b', 4));
-  await new Promise((r) => setTimeout(r, 30));
+  const a = run(job, chunks('a', 5));
+  await until(() => made.length === 2);
+  const b = run(job, chunks('b', 4));
+  await until(() => made.every((w) => w.msgs.length === 3));
   assert.strictEqual(made.length, 2);
   assert.deepStrictEqual(made.map((w) => w.msgs.length), [3, 3], 'three with each, and the rest in line');
   assert.deepStrictEqual(made.flatMap((w) => w.msgs.map((m) => m.nulls[0].n)).sort(), ['a0', 'a1', 'a2', 'a3', 'a4', 'b0'], 'the first walk first, and the next behind it without a wait');
@@ -141,9 +144,9 @@ test('a worker has its next chunks with it, of the next walk too, and each walk 
 test('a worker that fails owes nothing more: what was with it is the page\'s, the rest goes to the other, and it is not replaced until the line is empty', async () => {
   const { run, made, say, job, chunks } = held();
   const a = run(job, chunks('a', 9));
-  await new Promise((r) => setTimeout(r, 30));
+  await until(() => made.length === 2);
   made[0].onerror();
-  await new Promise((r) => setTimeout(r, 5));
+  await until(() => made[0].ended);
   assert.ok(made[0].ended);
   while (made[1].msgs.length) await say(made[1], 0);
   const r = await a;
@@ -152,7 +155,7 @@ test('a worker that fails owes nothing more: what was with it is the page\'s, th
   assert.strictEqual(r.filter(Boolean).length, 6);
   // an answer that is none ends its worker, once the others with it are in
   const b = run(job, chunks('b', 4));
-  await new Promise((r2) => setTimeout(r2, 20));
+  await until(() => made.length === 3);
   assert.strictEqual(made.length, 3, 'the next walk has its full number again');
   const live = made.filter((w) => !w.ended), first = live.find((w) => w.msgs.length > 1) || live[0];
   await say(first, 0, 'not a number');
@@ -160,14 +163,14 @@ test('a worker that fails owes nothing more: what was with it is the page\'s, th
   while (live.some((w) => w.msgs.length)) await say(live.find((w) => w.msgs.length), 0);
   assert.ok(first.ended);
   assert.strictEqual((await b).filter((x) => x === null).length, 1);
-  await new Promise((r2) => setTimeout(r2, 80));
+  await until(() => made.every((w) => w.ended));
   assert.ok(made.every((w) => w.ended), 'the rest are ended once it has been quiet');
 });
 
 test('with every worker failed, what waits is the page\'s at once', async () => {
   const { run, made, job, chunks } = held({ count: 1 });
   const a = run(job, chunks('a', 20));
-  await new Promise((r) => setTimeout(r, 30));
+  await until(() => made.length === 1);
   made[0].onerror();
   assert.deepStrictEqual(await a, new Array(20).fill(null));
   assert.strictEqual(made.length, 1);

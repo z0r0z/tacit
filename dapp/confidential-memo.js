@@ -157,10 +157,24 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   // only in how long it takes.
   // `onProgress({ upTo, mine })` after each batch of `batch` memos: every event below leaf index `upTo` has been opened or ruled out, and `mine` are the notes found
   // so far (all below it). A caller keeps it as a checkpoint, so a scan that is cut short (a tab closed, a page left) starts again from there, not from nothing.
+  const keyIdOf = (myPriv) => bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(myPriv).toLowerCase())));
+  const altsIn = (ev) => (ev && Array.isArray(ev.alts) && ev.alts.length ? ev.alts : null);
+  // How many of `events` a scan of this key has still to try, which no scan before it ruled out; it stops counting past `most`.
+  function untried(myPriv, events, most = Infinity) {
+    const tried = _tried.get(keyIdOf(myPriv));
+    let n = 0;
+    for (const ev of events) {
+      const text = typeof ev?.memo === 'string' ? ev.memo : '', alts = altsIn(ev), is = alts ? alts.join(',') : null;
+      if (!(text.length > 2) && !alts) continue;
+      if (tried?.get(String(ev.leaf).toLowerCase())?.some((r) => r.text === text && r.alts === is && r.mine === false)) continue;
+      if (++n > most) break;
+    }
+    return n;
+  }
   async function scanSliced(myPriv, events, spentNullifiers, nullifierOf, { sliceMs = 12, covered = null, filter = null, onProgress = null, batch = 4500 } = {}) {
     const known = covered ? new Set(covered.mine) : null;
     const spent = new Set((spentNullifiers || []).map((n) => n.toLowerCase()));
-    const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(myPriv).toLowerCase())));
+    const kid = keyIdOf(myPriv);
     let tried = _tried.get(kid);
     if (!tried || tried.size > TRIED_CAP) _tried.set(kid, tried = new Map());
     const mine = [];
@@ -170,7 +184,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
       if (Date.now() - t0 > sliceMs) { await handBack(); t0 = Date.now(); }
       try {
         // a leaf of a shifted settle (it has `alts`) is never skipped for being below a checkpoint: a scan before the alternatives were tried ruled it out on its own place's memo alone
-        const alts = ev && Array.isArray(ev.alts) && ev.alts.length ? ev.alts : null;
+        const alts = altsIn(ev);
         if (known && ev && !alts && Number(ev.leafIndex) < covered.upTo && !known.has(Number(ev.leafIndex))) continue;
         const m = ev && ev.memo, text = typeof m === 'string' ? m : null;
         // what was tried is the leaf with its own memo and, when it has them, the alternatives, so a leaf tried before it had any is tried again
@@ -213,5 +227,5 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
     return mine;
   }
 
-  return { sealMemo, openMemo, scan, scanSliced, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
+  return { sealMemo, openMemo, scan, scanSliced, untried, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
 }
