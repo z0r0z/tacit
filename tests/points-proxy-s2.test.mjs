@@ -169,5 +169,31 @@ const upstreamCalls = () => calls.filter(([u]) => u.startsWith(S1) || u.startsWi
   } finally { Date.now = real; }
 }
 
+// 9. what a person hands the first season's service (a sign-up, a box link, a task's transactions) is passed on as it was, and each person is limited here: the service counts everyone who comes
+// this way as one caller
+{
+  calls.length = 0;
+  const send = async (path, body, ip = '198.51.100.9') => {
+    const r = await worker.fetch(new Request(`https://api.test${path}`, { method: 'POST', headers: { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' }, body }), env, ctx);
+    return { status: r.status, headers: r.headers, text: await r.text() };
+  };
+  const paths = ['/tethbtc/register', '/tethbtc/pool/register', '/starfish/box-bind', '/starfish/box-claim', '/tasks/claim'];
+  for (const p of paths) {
+    const r = await send(`/s1${p}`, '{"a":1}'), [u, init] = calls.at(-1);
+    ok(r.status === 200 && u === `${S1}${p}` && init.method === 'POST' && init.body === '{"a":1}', `/s1${p} is passed to the first service as it was`);
+    ok(r.headers.get('Cache-Control') === 'no-store', `and its answer is not cached`);
+  }
+  calls.length = 0;
+  for (const p of ['/s1/tasks/approve', '/s2/tasks/claim', '/s1/holding/claim']) await send(p, '{}');
+  ok(upstreamCalls().length === 0, 'no other send, and no other season, is passed on');
+  ok((await send('/s1/tethbtc/register', 'x'.repeat(70_000), '198.51.100.10')).status === 413 && upstreamCalls().length === 0, 'an outsize body is not passed on');
+  let refused = 0;
+  for (let i = 0; i < 12; i++) refused += (await send('/s1/starfish/box-claim', '{}', '198.51.100.11')).status === 429 ? 1 : 0;
+  ok(refused === 4 && upstreamCalls().length === 8, `one person is let 8 at once and no more (${refused} refused)`);
+  ok((await send('/s1/starfish/box-claim', '{}', '198.51.100.12')).status === 200, 'and it is theirs alone: another person is let through');
+  fail = S1; const down = await send('/s1/tasks/claim', '{}', '198.51.100.13'); fail = null;
+  ok(down.status === 502 && /did not answer/.test(down.text), 'a service that cannot be reached is said to be that');
+}
+
 console.log(`${n} ok`);
 process.exit(0);

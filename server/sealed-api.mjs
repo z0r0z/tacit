@@ -7,7 +7,7 @@
 // senderToken), and the API counts the envelope under an address made from that token: the same network is one sender for a day, nothing in it is an address, and a caller cannot
 // be followed from one day to the next. A token is believed only from a listed forwarder; anyone else is counted under the address they came from.
 //
-// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal, a wallet's NFTs and the picture it has chosen, its points, rewards, vote delegation and chat access, and a read of a Bitcoin script's, address's or transaction's history. What the relay's own services call
+// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote, proposal or delegation, a wallet's NFTs and the picture it has chosen, its points, rewards, vote delegation and chat access, what it posts in the chat and hands the points service, and a read of a Bitcoin script's, address's or transaction's history. What the relay's own services call
 // (the job queue, acknowledgements, refresh) is not reachable this way.
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -43,6 +43,13 @@ const OWN_ENTRIES = [
   ['GET', /^\/(?:s2\/)?(?:points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/], ['GET', /^\/s[12]\/(?:lp|mine|tethbtc(?:\/pool)?)$/],
   ['GET', /^\/governance\/delegation$/], ['GET', /^\/chat\/eligible$/], ['POST', /^\/chat\/eligible$/],
 ];
+// what a person signs or sends that says who they are (dapp/private-route.js ownFetch): a delegation, a count asked for a proposal, a chat post and the rest of what the chat takes, and what the
+// points service is handed (worker/src/index.js handlePointsSend). Each is a write, counted with the others; a vote and a proposal are listed below.
+const OWN_SENDS = [
+  ['POST', /^\/governance\/delegate$/], ['POST', /^\/governance\/proposal\/[0-9a-f]{64}\/finalize$/],
+  ['POST', /^\/chat(?:\/(?:mod|here|revoke|link))?$/],
+  ['POST', /^\/s1\/(?:tethbtc(?:\/pool)?\/register|starfish\/box-(?:bind|claim)|tasks\/claim)$/],
+];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -68,6 +75,7 @@ export const API_CARRIED = [
   ...CHAIN_TAC_ENTRIES,
   ...NFT_ENTRIES, ['POST', /^\/profile\/pfp$/],
   ...OWN_ENTRIES,
+  ...OWN_SENDS,
   ...V2_CARRIED, ...V2_BETA_CARRIED, ...TIDE_NODE_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
   ...MOVE_CARRIED,                     // a deposit box completion and the reads that follow it (server/starfish-move.mjs)
   ...SWAP_CARRIED,                     // a private swap handed to the relay to run, its quote and where it stands (server/starfish-swap.mjs)

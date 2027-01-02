@@ -756,6 +756,28 @@ const POINTS_PART_PATH = /^\/s([12])(\/(?:lp|mine|tethbtc(?:\/pool)?))$/;
 // (the service lets such an answer stand for half a minute, and counts everyone who asks through this one as a single caller: so it is kept here for as long; &fresh=1 asks past it, for a page that has
 // just registered something and reads what it came to)
 const POINTS_PART_KEEP_MS = 30_000, POINTS_PART_MAX = 2000, pointsParts = new Map();   // season, path and address -> { at, upstream }
+// What a person hands the first season's service that says who they are: tETH kept on Bitcoin or put in the Bitcoin pool signed up for points, a Starfish box linked to a wallet or its send claimed,
+// and the transactions of a task. A page hands them to this API by the private route, so the service sees this one and not the person.
+const POINTS_SEND_PATH = /^\/s1(\/(?:tethbtc(?:\/pool)?\/register|starfish\/box-(?:bind|claim)|tasks\/claim))$/;
+// The service limits what one caller sends it, and everyone who comes this way is one caller there. So each person is limited here, to less than the service allows, and one of them cannot use up
+// what the others need.
+const POINTS_SEND_MAX = 64 * 1024;
+async function handlePointsSend(req, env, url, cors) {
+  const said = { ...cors, 'Cache-Control': 'no-store' }, path = POINTS_SEND_PATH.exec(url.pathname)[1];
+  const [bucket, burst, refillMs] = path === '/tasks/claim' ? ['points-task', 6, 10_000] : ['points-send', 8, 60_000];
+  const rl = pollRateLimit(env, req.headers.get('CF-Connecting-IP'), bucket, burst, refillMs);
+  if (!rl.ok) return jsonResponse({ error: 'Too many requests. Try again shortly.' }, 429, { ...said, 'Retry-After': String(rl.retryAfter) });
+  const body = await _readCapped(req, POINTS_SEND_MAX);
+  if (body === null) return jsonResponse({ error: 'too large' }, 413, said);
+  try {
+    const r = await fetch(`${POINTS_API_BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(60_000) });
+    const retry = r.headers.get('retry-after');
+    return new Response(await r.text(), { status: r.status, headers: { ...said, 'Content-Type': 'application/json', ...(retry ? { 'Retry-After': retry } : {}) } });
+  } catch {
+    return jsonResponse({ error: 'The points service did not answer. Try again in a moment.' }, 502, said);
+  }
+}
+
 // { path, prefix, base, part } for a path the points proxy forwards (path: what the service is asked for), or null for any other.
 function pointsProxyRoute(pathname, env) {
   const s2Base = () => String(env?.POINTS_S2_API_BASE || POINTS_S2_API_BASE).replace(/\/+$/, '');
@@ -31253,6 +31275,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover-heartbeat' && req.method === 'POST') return handleProverHeartbeat(req, env, cors);
     if (url.pathname === '/prover-health' && req.method === 'GET') return handleProverHealth(env, cors, url, checkConfidentialAuth(req, env));
 
+    if (req.method === 'POST' && POINTS_SEND_PATH.test(url.pathname)) return handlePointsSend(req, env, url, cors);
     if (req.method === 'GET') {
       const pointsRoute = pointsProxyRoute(url.pathname, env);
       if (pointsRoute) return handlePointsProxy(pointsRoute.path, url.search, cors, pointsRoute);
