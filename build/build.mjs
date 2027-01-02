@@ -376,7 +376,11 @@ const SWAP_TITLE = 'Swap on Tacit, in public or in private';
 const SWAP_DESC = 'The best onchain price across DEX aggregators. Turn on Swap privately and it goes through Starfish first, then out to the address you choose.';
 // It opens on the swap card, so the card's modules, which wait in the front page's #warm template until something reaches for them, are preloaded in its head.
 const WARM_LINKS = /<!-- warm:begin -->\n<template id="warm">\n((?:<link rel="modulepreload" href="[^"]+">\n)+)<\/template>\n<!-- warm:end -->\n/;
+// (its card as a visitor with nothing remembered finds it, recorded by tools/swap-first.mjs: in the first paint, where the front page has its Deposit card. Who is shown it: front-route.js)
+const SWAP_FIRST = new URL('./swap-first.html', import.meta.url), STAND_IN = /<div class="hx-sk" aria-hidden="true">(?:<i class="[a-z]"><\/i>)+<\/div>/;
 function swapPageOf(text) {
+  if (text.split(STAND_IN).length !== 2) throw new Error('index.html should have one stand-in for its card (.hx-sk): update swapPageOf in build/build.mjs');
+  text = text.replace(STAND_IN, (m) => `${m}${readFileSync(SWAP_FIRST, 'utf8').trim()}`);
   const card = WARM_LINKS.exec(text)?.[1];
   if (!card?.includes('"/swap/card.js?') || text.split('<!-- preload:end -->').length !== 2) throw new Error('index.html should have the swap card\'s modules in its #warm template and one <!-- preload:end -->: update swapPageOf in build/build.mjs');
   text = text.replace(WARM_LINKS, '').replace('<!-- preload:end -->', () => `${card}<!-- preload:end -->`);

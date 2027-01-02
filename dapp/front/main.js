@@ -42,7 +42,7 @@ import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeld
 import { rewardPop } from '/reward-pop.js?cb=6b58b3f5';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
-import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, chipText, spanText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=77c836aa';
+import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, chipText, spanText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=c474eebf';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
@@ -16295,9 +16295,22 @@ function hxEthSwap() {
   const kept = new URLSearchParams(HX.swq), btc = ['from', 'to'].some((k) => kept.get(k) === 'BTC' || kept.get(`${k}-at`) === 'btc');
   SWC.card.load(btc ? new URLSearchParams(HX_SWQ0) : kept);
 }
+/** What was typed and pressed in /swap/'s recorded card before the card itself was there (front/tile.js, TILE.swap) is the card's now. `at`: where the caret stood in the amount, if it did. */
+function hxEarly(at) {
+  const was = TILE.swap, a = $('#amt', SWC.el);
+  if (!was || !SWC.card) return;
+  TILE.swap = null; TILE.stop();
+  if (was.amt && !a.value) { SWC.touched = true; a.value = was.amt; a.dispatchEvent(new Event('input', { bubbles: true })); }
+  if (at != null) { a.focus({ preventScroll: true }); a.setSelectionRange(at, at); }
+  if (was.press && Date.now() - was.at < 15e3) { SWC.touched = true; $(was.press, SWC.el)?.click(); }
+}
 function swcAsk() { if (SWC.ask && SWC.card?.busy) SWC.ask = null; else if (SWC.ask && SWC.card?.load(SWC.ask)) SWC.ask = null; }
 function hxSwap() {
-  const put = () => { const s = $('#hx-swap'); if (s && s !== SWC.el) { s.replaceWith(SWC.el); SWC.card?.requote?.(); } swcFlow(); swcAsk(); hxLeadPaint(); };
+  const put = () => {
+    const s = $('#hx-swap'), at = s?.contains(document.activeElement) && document.activeElement.id === 'amt' ? document.activeElement.selectionStart : null;
+    if (s && s !== SWC.el) { s.replaceWith(SWC.el); SWC.card?.requote?.(); }
+    swcFlow(); swcAsk(); hxLeadPaint(); hxEarly(at);
+  };
   if (SWC.el) return put();
   if (TACP.on && TACP.act !== 'tile') return;
   swcLoad().then((m) => {
@@ -16838,8 +16851,10 @@ function paintHx() {
       <p class="q" id="hx-ss-at" hidden></p>
       `;
   }
+  const first = m === 'swap' && !SWC.el ? $('#hx-swap[data-first]', el) : null;      // (/swap/'s recorded card, build/swap-first.html: it stays until the card itself is mounted)
   if (!plain) mount(el, html`${head}<div class="hx-b swc" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}</div>`);
-  if (document.documentElement.dataset.hxFirst === 'starfish') delete document.documentElement.dataset.hxFirst;   // the card is drawn: its own height from here
+  if (first) $('#hx-swap', el)?.replaceWith(first);
+  if (['starfish', 'swap'].includes(document.documentElement.dataset.hxFirst)) delete document.documentElement.dataset.hxFirst;   // the card is drawn: its own height from here
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
@@ -17289,6 +17304,7 @@ function hxSync() {
 }
 hxRecall();
 hxAskFromUrl();
+if (location.hash === '#card=swap' && !SPXP) hxSetTab('swap');      // /swap/ (front-route.js writes its address so, and route() below opens it): drawn on its side at once, not on the one remembered first
 hxPromoStart();
 hxHomeInit();
 // front/tile.js has worked the card until now: its pool, its amount and what was asked of it carry on here
@@ -17692,4 +17708,5 @@ if (document.documentElement.dataset.page === 'spx') {
   if (S.key) TIDE_P.v1();
 }
 route();
+if (TILE.swap?.press.startsWith('#hx-tab-')) { const k = TILE.swap.press.slice(8); TILE.swap.press = ''; hxPickTab(k); }      // (a tab pressed while /swap/'s recorded card stood here)
 TACP.boot = false;

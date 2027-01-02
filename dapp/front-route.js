@@ -99,6 +99,14 @@
         }
       }
     } catch (e) { }
+    // /swap/ on its plain address has its card in the page, as a visitor with nothing remembered finds it (build/swap-first.html): shown from the first paint to whoever the card
+    // will open on that pair for, with no amount kept from before a reload. Anyone else sees the stand-in until their own card is drawn.
+    try {
+      if (swapEntry && !q) {
+        var was = JSON.parse(window.localStorage.getItem('tacit-hx-card-v1') || 'null'), typed = JSON.parse(window.sessionStorage.getItem('tacit-hx-amt-v1') || 'null');
+        if ((!was || !was.swq || was.swq === 'to=USDC') && !(typed && typed.amt)) document.documentElement.setAttribute('data-hx-first', 'swap');
+      }
+    } catch (e) { }
     // A link into the Earn card: its farms and figures arrive after the first paint, so on a phone the card is held tall enough that nothing under it is on screen
     // to be pushed down. The first touch or key lets it go.
     if (loc.pathname === '/' && /^#card=earn(:|&|$)/.test(loc.hash)) {

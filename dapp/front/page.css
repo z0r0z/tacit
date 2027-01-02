@@ -335,8 +335,8 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 /* The card's Deposit side is in the page (front/tile.js, by the build) and shows from the first paint where the card opens on it (data-hx-first, front-route.js); where it opens
    on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
    (swap/card.css, last line), and so do three seconds without it. */
-html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
-html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > .hx-b { display: none; }      /* (by name: said as "all but the stand-in", taking the mark away styled the whole page again) */
+html:is([data-hx-first="starfish"], [data-hx-first="swap"]) #hx-body > .hx-sk { display: none; }
+html:not([data-hx-first="starfish"], [data-hx-first="swap"]) #hx-body:has(> .hx-sk) > :is(.hx-h, .hx-b) { display: none; }      /* (by name: said as "all but the stand-in", taking the mark away styled the whole page again) */
 @keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
 #hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }

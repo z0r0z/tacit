@@ -178,10 +178,25 @@ const FIGS = 'tacit-tile-v2', KEEP = 6 * 3600e3, MEM = 'tacit-hx-card-v1';
 export const keepFigs = (v) => { try { localStorage.setItem(FIGS, JSON.stringify({ ...v, at: Date.now() })); } catch { } };
 function keptFigs() { try { const v = JSON.parse(localStorage.getItem(FIGS) || 'null'); return v?.by && Date.now() - v.at < KEEP ? v : null; } catch { return null; } }
 /** The card as this module holds it. `live`: it was drawn by the build and is worked from here; `asked`: what opened it (a data-hx); `then`: what was pressed that only main.js can do. */
-export const TILE = { ...START, figs: null, live: false, touched: false, asked: '', then: '', stop() { } };
+export const TILE = { ...START, figs: null, live: false, touched: false, asked: '', then: '', swap: null, stop() { } };
+/** The swap card as /swap/ ships it (build/swap-first.html), until the card itself is there: the amount typed and the last thing pressed are kept in TILE.swap, { amt, press, at }, for
+ *  front/main.js to hand to it. A round amount goes into the field at once, as it does in the card. */
+function earlySwap(box) {
+  const off = new AbortController(), on = { signal: off.signal }, it = TILE.swap = { amt: '', press: '', at: 0 };
+  TILE.stop = () => off.abort();
+  box.addEventListener('input', (e) => { if (e.target.id === 'amt') it.amt = e.target.value; }, on);
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('#hx-swap[data-first] :is(button, [role="button"]), [data-hxm]');
+    if (!b || (b.dataset.hxm && !document.documentElement.dataset.hxFirst)) return;      // (the tabs are main.js's from its first drawing on)
+    if (b.dataset.quick) { box.querySelector('#amt').value = it.amt = b.dataset.quick; return; }
+    it.press = b.id ? `#${b.id}` : ['mode', 'slip'].filter((k) => b.dataset[k]).map((k) => `[data-${k}="${b.dataset[k]}"]`).join('');
+    it.at = Date.now();
+  }, on);
+}
 function early() {
   const root = document.documentElement, box = document.getElementById('hx-body');
   TILE.figs = keptFigs();
+  if (root.dataset.hxFirst === 'swap' && box?.querySelector('#hx-swap[data-first] #amt')) return earlySwap(box);
   if (root.dataset.hxFirst !== 'starfish' || !box?.querySelector('#hxd')) return;
   TILE.live = true;
   const off = new AbortController(), on = { signal: off.signal };
