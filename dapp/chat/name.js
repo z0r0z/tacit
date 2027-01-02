@@ -2,7 +2,7 @@
 // name, wait a minute, register it; then it is made the name the wallet goes by. What is reserved is kept in this
 // browser, so closing the page in that minute costs nothing.
 import { rpc } from '/trade/util.js?cb=d4b2bf29';
-import { UserStopped } from '/trade/connect.js?cb=3323dfee';
+import { UserStopped } from '/trade/connect.js?cb=d1a9b785';
 import { learnWeiName, weiName } from '/wei-names.js?cb=d0bff2f7';
 import { MAX_AGE, MIN_AGE, WNS, YEAR_NOTE, available, canUse, cleanLabel, commitData, commitmentOf, committedAt, ether, price, primaryData, revealData, tokenId, validLabel } from '/chat/wns.js?cb=fc283797';
 

@@ -20,7 +20,7 @@ const hours = (min) => { const h = min / 60; return h < 10 ? `${Math.round(h * 2
 
 let rpc = null;
 async function reader() {
-  if (!rpc) { const { walletRpcFetch } = await import('/private-route.js?cb=5190c3fe'); rpc = jsonRpc(NODES, walletRpcFetch(CFG.chainId)); }
+  if (!rpc) { const { walletRpcFetch } = await import('/private-route.js?cb=53826a94'); rpc = jsonRpc(NODES, walletRpcFetch(CFG.chainId)); }
   return rpc;
 }
 async function readChain() {

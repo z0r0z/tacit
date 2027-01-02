@@ -1,12 +1,12 @@
 import { declinedWords } from '../wallet-prompts.js';
-import { makeBtcSession } from '/trade/btc-session.js?cb=aa4b8e9b';
+import { makeBtcSession } from '/trade/btc-session.js?cb=138519cc';
 import { signInSheet, connectEvmSheet, pickWalletSheet } from '/trade/sign-in.js?cb=569081b4';
 import { btcWallets, payWithBtc } from '/btc-login.js?cb=42f90f98';
 import { savedKey } from '/saved-key.js?cb=7e76c30c';
 import { copySecret, COPIED } from '/sign-in.js?cb=b63dbf7e';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
-const SECRET_URL = '/sats/secret.js?cb=eb7b95f6';
+const SECRET_URL = '/sats/secret.js?cb=b8b72151';
 const ETH_URL = '/sats/eth.js?cb=194dd7bf';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 

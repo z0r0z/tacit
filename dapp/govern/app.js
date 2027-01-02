@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=3323dfee';
+import { makeConnect } from '/trade/connect.js?cb=d1a9b785';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=222af970';
@@ -10,11 +10,11 @@ import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { CHOICE_RULE, SIDES, big, day, left, listHtml, mark, outcomeWord, passedOf, pctOf, sideHtml, sideOf, sidesOf, tac, totals } from '/govern/parts.js?cb=0036151f';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { ownFetch } from '/own-reads.js?cb=49511341';
-import { watchPfps } from '/pfp.js?cb=82edf8f3';
+import { ownFetch } from '/own-reads.js?cb=6798f66a';
+import { watchPfps } from '/pfp.js?cb=3e26f779';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import '/relay-route.js?cb=1c6d54c4';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=5e81c518';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -26,7 +26,7 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=746d06ca';
+const TACIT_URL = '/tacit.js?cb=7e905160';
 const CHAIN_URL = '/govern/chain.js?cb=81f2f5a3';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
@@ -778,7 +778,7 @@ async function setDelegate(to, rights, name = '') {
   try {
     const c = { network: GOV_NETWORK, delegate: to.toLowerCase(), rights, issued: Math.floor(Date.now() / 1000) };
     const sig = await conn.wallet.signMessage(delegateMessage(c), W.account);   // the wallet layer sends nothing if the account changes while it asks
-    await getJson('/delegate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delegate: c.delegate, rights: c.rights, issued: c.issued, eth_sig: sig }) });
+    await getJson('/delegate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delegate: c.delegate, rights: c.rights, issued: c.issued, eth_sig: sig }) }, ownFetch);
     S.busy = false; S.dg.to = ''; S.dg.res = null; S.dg.on = null;
     if (to && name) rememberName(to, name);
     await readDelegation(); render();
@@ -894,7 +894,7 @@ async function castVotes() {
         step('eth', 'Waiting for your wallet…');
         const sig = await conn.wallet.signMessage(voteMessage(p.id, c, p.choices[c]), W.account);
         step('eth', 'Counting your TAC…');
-        const j = await whileCounting(() => getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'public', choice: c, eth_sig: sig }) }),
+        const j = await whileCounting(() => getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'public', choice: c, eth_sig: sig }) }, ownFetch),
           (n) => step('eth', `Counting the TAC delegated to you… ${n} holders checked so far.`));
         step('eth', `Voted with ${fmtTac(j.weight)} TAC${big(j.delegated_weight) > 0n ? `, ${fmtTac(j.delegated_weight)} TAC of it delegated to you` : ''}${j.revote ? ' (changed)' : ''}.`, { ok: true });
       } else if (k === 'chain') {
@@ -1006,7 +1006,7 @@ async function openWithChain(c) {
 async function finalize() {
   const id = S.p.id;
   S.busy = true; render();
-  try { await getJson(`/proposal/${id}/finalize`, { method: 'POST' }); S.busy = false; if (S.p?.id === id) await loadProposal(id, { quiet: true }); else render(); }
+  try { await getJson(`/proposal/${id}/finalize`, { method: 'POST' }, ownFetch); S.busy = false; if (S.p?.id === id) await loadProposal(id, { quiet: true }); else render(); }
   catch (e) { S.busy = false; render(); say(plain(e), true); }
 }
 // the API's words, said plainly

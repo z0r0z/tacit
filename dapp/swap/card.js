@@ -358,7 +358,7 @@ const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
 // Each of the three readers is answered from nodes of its own (`voice`), and two have to agree. A route that is down fails the lookup, which is made afresh when asked again:
 // the name is never given to a node in the open (`sensitive`).
 let namesP = null;
-const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=5190c3fe')]).then(([n, d, p]) => {
+const names = () => (namesP ||= Promise.all([import('/confidential-names.js?cb=5a3ba07b'), import('/vendor/tacit-deps.min.js'), import('/private-route.js?cb=53826a94')]).then(([n, d, p]) => {
   const rpcs = n.MAINNET_RPCS.slice(0, 3), by = rpcs.map((_, i) => p.walletRpcFetch(1, { voice: i + 1, sensitive: () => true }));
   return n.makeConfidentialNames({ call: n.makeMainnetCall({ rpcs, fetchImpl: (u, i) => by[rpcs.indexOf(u)](u, i) }), secp: d.secp, keccak256: d.keccak_256 });
 }).catch((e) => { namesP = null; throw e; }));
@@ -1942,7 +1942,7 @@ function hopTo(on = HOP.on) {
   if (typed && typed === HOP.to) { clearTo(); if (on) HOP.to = typed; }
 }
 const HOP_COINS = { '0x0000000000000000000000000000000000000000': 1, '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': 2, '0x6b175474e89094c44da98b954eedeac495271d0f': 3, '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0': 4 };
-const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=dcd7e34a').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
+const hopLoad = () => (HOP.lib ||= import('/swap/hop.js?cb=980170f9').then((m) => { HOP.mod = m; return (HOP.all = m.makeHops({ wallet, provider: () => W.prov, account: () => W.account || '', askYes, onChange: paintHopRows })); }).catch((e) => { HOP.lib = null; throw e; }));
 const hopOut = () => { const g = tokenOf(S.get); return { symbol: g.sym, token: lc(S.get), decimals: g.dec }; };
 const hopUnits = () => { const w = parseUnits(S.amt || '0', tokenOf(S.pay).dec); return w ? BigInt(w) / 10n ** 10n : 0n; };
 const hopKey = () => `${S.pay}:${S.get}:${hopUnits()}`;
@@ -3656,7 +3656,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (!W.account || !W.prov ? null : W.prov.isWalletConnect ? { wc: true, address: W.account } : { uuid: W.uuid, address: W.account });
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=8503bad3').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=8985e4c9').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3690,7 +3690,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=6fa06116'), import('/btc/add-eth.js?cb=7b295250'), import('/btc/payout.js?cb=7e57c29a')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=6e591abe'), import('/btc/add-eth.js?cb=7b295250'), import('/btc/payout.js?cb=7e57c29a')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;

@@ -147,7 +147,6 @@ const WORKER_BASE = (typeof globalThis !== 'undefined' && typeof globalThis.__TA
   || 'https://api.tacit.finance';
 const WORKER_BASES = [WORKER_BASE].filter(Boolean);
 
-const POINTS_BASE = 'https://tacit-points.onrender.com';
 
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !globalThis.__TACIT_NO_INIT__) {
   const _registerSW = () => {
@@ -35472,6 +35471,9 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
 // may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
 const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3, GOV_SNAPSHOT_REMAKES = 6;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
 // A vote or a proposal that carries a weight proof (and the Tacit key) goes through the relay API's private route (dapp/private-route.js apiFetch), so the API sees a forwarder, not the voter.
+// What else names the person (a public vote, a count asked for a proposal, the chat's proof, an address's points) goes to our API by the private route alone (own-reads.js). Another API
+// (a local one) is asked as it is.
+const _ownSend = (u, i) => (String(u).startsWith('https://api.tacit.finance/') ? import('./own-reads.js').then((m) => m.ownFetch(u, i)) : fetch(u, i));
 const _govRoutedFetch = async (u, i) => {
   if (!globalThis.__tacitRelayFetch) await import('./private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
   // a weight proof is never posted in the open: with the route's module not loaded the vote is not sent, and the voter is told so (not "it may still have gone through")
@@ -35637,7 +35639,7 @@ function governanceApi() {
       // until it has them all. The same signed vote is sent again after the wait, for up to two minutes.
       const t0 = Date.now();
       for (;;) {
-        const r = await fetch(q(`/governance/proposal/${id}/vote`), {
+        const r = await _ownSend(q(`/governance/proposal/${id}/vote`), {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ kind: 'public', choice, eth_sig: sig }),
         });
@@ -35650,7 +35652,7 @@ function governanceApi() {
     },
 
     async finalize(id) {
-      const r = await fetch(q(`/governance/proposal/${id}/finalize`), { method: 'POST' });
+      const r = await _ownSend(q(`/governance/proposal/${id}/finalize`), { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `finalize failed (${r.status})`);
       return j;
@@ -48932,7 +48934,7 @@ async function _showChatGateModal(account) {
         scopeId: sha256(domain), sigDomain: concatBytes(domain, new TextEncoder().encode(account)),
       });
       statusEl.textContent = 'Checking the proof… this can take a little while.';
-      const resp = await fetch(`${WORKER_BASE}/chat/link`, {
+      const resp = await _ownSend(`${WORKER_BASE}/chat/link`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ account, envelope_hex: bytesToHex(envelopeBytes) }),
       });
@@ -62164,7 +62166,7 @@ function setupExtWalletButtons() {
 
 async function fetchEthWrapPoints(address) {
   try {
-    const r = await fetch(`${POINTS_BASE}/points/${address}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined });
+    const r = await _ownSend(`https://api.tacit.finance/points/${address}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
     if (!r.ok) return null;
     const j = await r.json();
     return Number.isFinite(j?.points) ? j.points : null;

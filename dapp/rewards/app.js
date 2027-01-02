@@ -1,15 +1,15 @@
 import { ETH_NODES } from '/eth-nodes.js';
 import { bodyType } from '/rpc-body.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=3323dfee';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=d1a9b785';
 import { rpc as readRpc, fmtUnits, parseUnits, usd } from '/trade/util.js?cb=d4b2bf29';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads, decodeBatch, encodeBatch, MULTICALL3 } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=e6c499d7';
-import { rememberOwed } from '/trade/rewards-dot.js?cb=74e5ef58';
+import { rememberOwed } from '/trade/rewards-dot.js?cb=da4f8397';
 import { readTasks, starfishView } from '/rewards/earn.js?cb=ef700683';
 import { POINTS_S2, readSfBucket, readSfPoints, sfWalletPerDay, sfPointsRate, readLpS2, lpPerUsd, lpAprOf } from '/trade/lp-campaign.js?cb=82465903';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
-import { ownFetch, ownJson } from '/own-reads.js?cb=49511341';
+import { ownFetch, ownJson } from '/own-reads.js?cb=6798f66a';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1', SEEN = 'tacit-rewards-seen-v1';
@@ -733,7 +733,7 @@ const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 const styles = (href) => new Promise((done) => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href }); l.onload = l.onerror = done; document.head.append(l); });
 const ethCall = (to, data, block = 'latest', o = {}) => readRpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=e8f7a865'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=ceae84a8'), styles('/trade/farm-form.css?cb=7e0727f3'), spotNow().then((px) => { ethUsd = px?.ethUsd || ethUsd; }, () => {})])
     .then(([{ mountFarm }]) => {
       const done = () => { react('up', 3000); said('Farm updated'); showFarm(); farmChanged(); };
       return mountFarm($('#farm-host'), { ethCall, batch: async (calls) => decodeBatch(await ethCall(MULTICALL3, encodeBatch(calls)), calls.length), rpc: readRpc, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => ethUsd, txLink, onDone: done });

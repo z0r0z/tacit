@@ -10,14 +10,14 @@ import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=f6d20
 import { makeWants } from '/fast/want.js?cb=2b6bef5c';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=82edf8f3';
+import { watchPfps } from '/pfp.js?cb=3e26f779';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // The fast bridge page: TAC held on Bitcoin goes to the key's private balance through a provider, and any key can be a provider
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
 // their ads on the boards it names. A provider run on this machine can be named in the address
 // (?lp=<url>&claimPub=<hex>&board=<url>) when the page is open from localhost.
-const TACIT_URL = '/tacit.js?cb=746d06ca';
+const TACIT_URL = '/tacit.js?cb=7e905160';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };

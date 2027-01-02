@@ -401,5 +401,8 @@ export const nftFetch = (opts = {}) => strictFetch(NFT_PATHS, opts);
 // chat. Each names the wallet, so none ever goes straight, as with its NFTs. The same list is in server/sealed-api.mjs.
 const OWN_PATHS = [
   ['GET', /^\/(?:s2\/)?(?:points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/], ['GET', /^\/s[12]\/(?:lp|mine|tethbtc(?:\/pool)?)$/],
-  ['GET', /^\/governance\/delegation$/], ['GET', /^\/chat\/eligible$/], ['POST', /^\/chat\/eligible$/, 'read']];
+  ['GET', /^\/governance\/delegation$/], ['GET', /^\/chat\/eligible$/], ['POST', /^\/chat\/eligible$/, 'read'],
+  // and what it signs or sends: a vote, a delegation, a count asked for a proposal, a chat post and the rest of what the chat takes, and what the points service is handed
+  ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/], ['POST', /^\/governance\/delegate$/], ['POST', /^\/governance\/proposal\/[0-9a-f]{64}\/finalize$/], ['POST', /^\/chat(?:\/(?:mod|here|revoke|link))?$/],
+  ['POST', /^\/s1\/(?:tethbtc(?:\/pool)?\/register|starfish\/box-(?:bind|claim)|tasks\/claim)$/]];
 export const ownFetch = (opts = {}) => strictFetch(OWN_PATHS, opts);

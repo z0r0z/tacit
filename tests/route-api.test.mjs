@@ -366,8 +366,15 @@ await check('what our services say of a wallet (points, claims, its part in a ca
   assert.equal((await g()(`${api}/chat/eligible`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 200);
   assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), [['POST', '/chat/eligible', body]]);
   assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0, 'the API sees no address of the person\'s, and is not asked straight');
-  // what names nobody, what writes, and any other host, is not this road's
-  for (const [p, i] of [['/leaderboard'], ['/s2/recent'], ['/claim/0xabc'], ['/s3/lp'], ['/s2/lp/farms'], ['/chat/posts'], ['/chat/post', { method: 'POST', body }], ['/governance/delegate', { method: 'POST', body }], ['/governance/proposals'], [own[0], { method: 'POST', body }]])
+  // what a person signs or sends goes by it too, body and all
+  const id = '2'.repeat(64), sends = ['/governance/delegate', `/governance/proposal/${id}/vote`, `/governance/proposal/${id}/finalize`, '/chat', '/chat/mod', '/chat/here', '/chat/revoke', '/chat/link',
+    '/s1/tethbtc/register', '/s1/tethbtc/pool/register', '/s1/starfish/box-bind', '/s1/starfish/box-claim', '/s1/tasks/claim'];
+  worker.length = 0; const was = callerIp; callerIp = '203.0.113.44';      // (another caller: the reads above have used up one's burst at the forwarder)
+  for (const p of sends) assert.equal((await g()(api + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch((e) => { throw new Error(p + ': ' + e.message); })).status, 200, p);
+  assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), sends.map((p) => ['POST', p, body]));
+  assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0); callerIp = was;
+  // what names nobody and any other host is not this road's, and neither is a send it was not given
+  for (const [p, i] of [['/leaderboard'], ['/s2/recent'], ['/claim/0xabc'], ['/s3/lp'], ['/s2/lp/farms'], ['/chat/posts'], ['/chat/post', { method: 'POST', body }], ['/chat/nonce', { method: 'POST', body }], ['/governance/proposals'], [own[0], { method: 'POST', body }]])
     await assert.rejects(g()(api + p, i), (e) => e.message === NFT_DOWN && e.routeDown, p);
   await assert.rejects(g()('https://tacit-points-s2.onrender.com/lp?address=' + me), (e) => e.routeDown);
   reset(); forwarderUp = false;
@@ -389,10 +396,10 @@ await check('a wallet\'s own reads are counted with the explorer reads, so a pag
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
-  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS'), ...list('OWN_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS'), ...list('OWN_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();      // (a vote is on two of the page's lists: asked of the relay, or by own-reads.js)
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
-  assert.deepEqual(page, gate);
+  assert.deepEqual([...new Set(page)], gate);
 });
 
 await check('a gateway that does not carry a path yet is a road that failed: a write asks, it is not sent straight', async () => {

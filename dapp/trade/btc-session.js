@@ -6,7 +6,7 @@ import { mountExportDialog } from '/trade/export-dialog.js?cb=57b15bc1';
 import { makeEvmAccount } from '/evm-account.js';
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
-const TACIT_URL = '/tacit.js?cb=746d06ca';
+const TACIT_URL = '/tacit.js?cb=7e905160';
 const KEPT_MS = 1500;                                                         // how long a key this tab already held may take to open again before a sign-in is offered
 
 export const short = (a, n = 4) => (!a ? '' : a.length > 2 * n + 4 ? `${a.slice(0, n + 2)}…${a.slice(-n)}` : a);

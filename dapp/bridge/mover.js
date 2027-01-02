@@ -12,7 +12,7 @@ import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 
 import { esploraGet } from '/esplora-route.js';
-const TACIT_URL = '/tacit.js?cb=746d06ca';
+const TACIT_URL = '/tacit.js?cb=7e905160';
 const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

@@ -1,4 +1,5 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=3323dfee';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=d1a9b785';
+import { ownFetch } from '/own-reads.js?cb=6798f66a';
 import { declinedWords } from '/wallet-prompts.js';
 import { esploraGet } from '/esplora-route.js';
 import { esc } from '/trade/sheet.js?cb=222af970';
@@ -23,6 +24,8 @@ const ENDS = 'tacit.tasks.endpoints.v1';
 let ends = (() => { try { return JSON.parse(localStorage.getItem(ENDS)) || {}; } catch { return {}; } })();
 const hostsOf = (id) => (ends.rpc?.[id]?.length ? ends.rpc[id] : CHAINS[id].hosts);
 const pointsUrl = () => ends.points || POINTS;
+// A claim says which transactions are this person's, so it goes to our API by the private route alone (own-reads.js), which hands it to the points service. A service the person set is theirs to reach.
+const sendClaim = (url, init) => (pointsUrl() === POINTS ? ownFetch(url, init) : fetch(url, init));
 const keepersUrl = () => ends.keepers || KEEPERS;
 const chainOf = (job, s) => s.chainId ?? job.chainId;
 const readOn = (id, method, params) => rpc(method, params, hostsOf(id));
@@ -621,7 +624,7 @@ async function settle() {
     const chains = [...new Set(waiting.map((h) => S.hashes[h].chainId ?? 1))];
     for (const chainId of chains) for (let i = 0, mine = waiting.filter((h) => (S.hashes[h].chainId ?? 1) === chainId); i < mine.length; i += 25) {
       const batch = mine.slice(i, i + 25);
-      const r = await fetch(`${pointsUrl()}/tasks/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chainId === 1 ? { txHashes: batch } : { txHashes: batch, chainId }), signal: AbortSignal.timeout(60e3) }).catch(() => null);
+      const r = await sendClaim(pointsUrl() === POINTS ? 'https://api.tacit.finance/s1/tasks/claim' : `${pointsUrl()}/tasks/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chainId === 1 ? { txHashes: batch } : { txHashes: batch, chainId }), signal: AbortSignal.timeout(60e3) }).catch(() => null);
       if (!r || !r.ok) { for (const h of batch) S.hashes[h].note = r?.status === 429 ? 'the service asked to slow down' : 'the rewards service did not answer'; continue; }
       for (const res of (await r.json()).results) {
         const h = res.txHash.toLowerCase(), steps = res.steps.filter((x) => x.state);

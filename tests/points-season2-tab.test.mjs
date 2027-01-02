@@ -3,9 +3,12 @@
 // services and the chain, and a fake wallet that records what it is asked to send.
 //   node --test tests/points-season2-tab.test.mjs
 import { test, beforeEach, afterEach } from 'node:test';
+import { register } from 'node:module';
 import assert from 'node:assert/strict';
 import { world, mount, claimBody, claimData, norm, sleep, defer, USER, D1, D2, S1_HOST, S2_BASE, E18, h32 } from './lib/points-world.mjs';
 
+// The tab reads an address's own through dapp/own-reads.js, which asks the site's private-route.js for its road: here that is the world's own (what came by it is marked in w.log).
+register(`data:text/javascript,export async function resolve(s, c, next) { return s.startsWith('/private-route.js') ? { url: 'data:text/javascript,export const ownFetch = () => (u, i) => globalThis.fetch(u, { ...i, road: "all" });', shortCircuit: true } : next(s, c); }`);
 const tab = await import('../dapp/points-tab.js');
 const A = h32('aa'), B = h32('bb'), ONE = h32('11');
 
@@ -178,15 +181,16 @@ test('a claim the chain would refuse is stopped by the simulation: nothing is se
   assert.ok(w.events.every((e) => e[0] === 'eth_call'), 'and no send followed');
 });
 
-test('season 2 is read with a plain GET: no cookies, no custom headers, no query', async () => {
+test('both seasons are read by the private route alone: a GET, no custom headers, no query', async () => {
   w.s2.claim = live2();
   await drawn();
-  const reads = w.log.filter((r) => r.url.startsWith(S2_BASE));
-  assert.ok(reads.length >= 1);
+  const reads = w.log.filter((r) => r.url.includes('/claim/') || r.url.includes('/points/'));
+  assert.ok(reads.length >= 3);
   for (const r of reads) {
+    assert.equal(r.init.road, 'all', `${r.url} came by the route`);
+    assert.ok(r.url.startsWith('https://api.tacit.finance/'), r.url);
     assert.equal(r.init.method, undefined, 'GET');
     assert.equal(r.init.headers, undefined, 'no custom headers');
-    assert.equal(r.init.credentials, 'omit', 'no cookies');
     assert.equal(new URL(r.url).search, '');
     assert.ok(r.init.signal, 'with a timeout');
   }

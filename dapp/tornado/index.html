@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-MRpEPfN11+AKmXeiK8LZkxJIFqPMM2aXtCIgmqGU+2o='; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-IX2tNc76j+BUNqSZJ89UPNJiTw0LYyPOkMl9rtQrgh8='; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-points-s2.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
 <!-- importmap:begin -->
-<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/deposit-pause.js":"/deposit-pause.js?cb=b97aff72","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/identity-message.js":"/identity-message.js?cb=cbb249c4","/nostr-board.js":"/nostr-board.js?cb=da974721","/prf-wallet.js":"/prf-wallet.js?cb=5e0f0414","/private-route.js":"/private-route.js?cb=5190c3fe","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/starfish/wallet/tacit_wallet_v2.js":"/starfish/wallet/tacit_wallet_v2.js?cb=dcb523a2","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0"}}</script>
+<script type="importmap">{"imports":{"/activity.js":"/activity.js?cb=ae939f76","/bulletproofs-plus.js":"/bulletproofs-plus.js?cb=ad6af29c","/bulletproofs.js":"/bulletproofs.js?cb=6164a4bb","/deposit-pause.js":"/deposit-pause.js?cb=b97aff72","/esplora-batch.js":"/esplora-batch.js?cb=f09dc049","/esplora-route.js":"/esplora-route.js?cb=1f025786","/eth-nodes.js":"/eth-nodes.js?cb=42749e42","/evm-pool-relays.js":"/evm-pool-relays.js?cb=8f2af592","/identity-message.js":"/identity-message.js?cb=cbb249c4","/nostr-board.js":"/nostr-board.js?cb=da974721","/prf-wallet.js":"/prf-wallet.js?cb=5e0f0414","/private-route.js":"/private-route.js?cb=53826a94","/relay-gateway-doc.js":"/relay-gateway-doc.js?cb=96ee3450","/rpc-pace.js":"/rpc-pace.js?cb=6394c88d","/starfish/wallet/tacit_wallet_v2.js":"/starfish/wallet/tacit_wallet_v2.js?cb=dcb523a2","/tacit-chain-root.js":"/tacit-chain-root.js?cb=0a891bbb","/vendor/tacit-deps.min.js":"/vendor/tacit-deps.min.js?cb=97254d69","/wallet-prompts.js":"/wallet-prompts.js?cb=8e3022e0"}}</script>
 <!-- importmap:end -->
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f7f7f3">
@@ -137,21 +137,22 @@ footer.wrap { flex-wrap: wrap; gap: 4px 24px; padding: 16px 0; border-top: 1px s
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /tornado/page.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/tornado/page.js?cb=7a3b7990">
-<link rel="modulepreload" href="/private-route.js?cb=5190c3fe">
+<link rel="modulepreload" href="/tornado/page.js?cb=4781cc0d">
+<link rel="modulepreload" href="/private-route.js?cb=53826a94">
 <link rel="modulepreload" href="/evm-pool-relays.js?cb=8f2af592">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=e111c505">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=edd504be">
-<link rel="modulepreload" href="/starfish/wallet/tornado.js?cb=bbd30a7a">
+<link rel="modulepreload" href="/starfish/wallet/tornado.js?cb=dc3c083e">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js?cb=97254d69" fetchpriority="high">
 <link rel="modulepreload" href="/json-rpc.js?cb=56a2ec58">
 <link rel="modulepreload" href="/eth-nodes.js?cb=42749e42">
 <link rel="modulepreload" href="/wallet-prompts.js?cb=8e3022e0">
 <link rel="modulepreload" href="/deposit-pause.js?cb=b97aff72">
 <link rel="modulepreload" href="/rpc-pace.js?cb=6394c88d">
-<link rel="modulepreload" href="/starfish/wallet/move.js?cb=71b69616">
+<link rel="modulepreload" href="/starfish/wallet/move.js?cb=760cc2a1">
 <link rel="modulepreload" href="/starfish/wallet/move-guard.js?cb=933eedef">
-<link rel="modulepreload" href="/starfish/wallet/points-link.js?cb=65fe3a01">
+<link rel="modulepreload" href="/starfish/wallet/points-link.js?cb=ce2e8bf3">
+<link rel="modulepreload" href="/own-reads.js?cb=6798f66a">
 <link rel="modulepreload" href="/fixed-pool-notes.js?cb=82058dec">
 <link rel="modulepreload" href="/amm-bjj.js?cb=c614361e">
 <link rel="modulepreload" href="/fixed-pool-flow.js?cb=9a63931b">
@@ -269,6 +270,6 @@ footer.wrap { flex-wrap: wrap; gap: 4px 24px; padding: 16px 0; border-top: 1px s
   <a href="#top">Back to top</a>
   <span class="by">Design and art by <a href="https://github.com/threepanelcrimes/tornado-to-tacit" target="_blank" rel="noopener noreferrer">threepanelcrimes</a></span>
 </footer>
-<script type="module" src="/tornado/page.js?cb=7a3b7990"></script>
+<script type="module" src="/tornado/page.js?cb=4781cc0d"></script>
 </body>
 </html>

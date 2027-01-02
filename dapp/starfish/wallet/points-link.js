@@ -1,14 +1,17 @@
 // Points for a deposit a box makes. A box has no signer, so its deposit earns for the wallet that linked the box before it was funded, or that sent it
 // the funds (claimed by transaction, or found by the points service for a plain ETH send). Linking is the person's own choice: it ties the move to
 // that wallet address on the points board, so it is off until they ask and says so.
-const POINTS_BASE = 'https://tacit-points.onrender.com';
+// What is sent names the box and the wallet, so it goes to our API by the private route alone (own-reads.js), which hands it to the points service.
+const POINTS_BASE = 'https://api.tacit.finance/s1';
+import { ownFetch } from '/own-reads.js?cb=6798f66a';
+
 const lc = (x) => String(x).toLowerCase();
 export const bindMessage = (box, address) => `Tacit Starfish points\nDeposits from box ${lc(box)} count for ${lc(address)}`;
 const keyOf = (box) => `tacit-starfish-points-link:${lc(box)}`;
 export const isLinked = (box) => { try { return !!localStorage.getItem(keyOf(box)); } catch { return false; } };
 
 async function post(path, body) {
-  const r = await fetch(`${POINTS_BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await ownFetch(`${POINTS_BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'The points service did not answer. Try again in a moment.');
   return j;

@@ -5,15 +5,15 @@
 // Box n of this flow is the wallet's ETH box at index TORNADO_BASE + n, and a new note takes the first n never used, so the keys alone find every
 // box again. A box is its own deposit's refund address.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=5190c3fe';
+import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=53826a94';
 import { jsonRpc } from '/json-rpc.js?cb=56a2ec58';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
-import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=71b69616';
+import { relayQuote, relaySubmit, injectCss, askYes } from '/starfish/wallet/move.js?cb=760cc2a1';
 import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js?cb=82058dec';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js?cb=9a63931b';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
 import { MAX_FEE_PERCENT, readFallbackGasPrice, worstCaseFee } from '/fixed-pool-paymaster.js?cb=a4e2db72';
-import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=65fe3a01';
+import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=ce2e8bf3';
 import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=58f2353e';
 
 export const TORNADO_BASE = 0x54430000;

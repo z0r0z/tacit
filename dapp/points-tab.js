@@ -14,9 +14,7 @@
 import { esc, getConfidentialDeployment, formatErr } from './confidential-deployments.js';
 
 const POINTS_DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
-const POINTS_BASE = 'https://tacit-points.onrender.com';
 const SEASON2_DISTRIBUTOR = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
-const SEASON2_BASE = 'https://api.tacit.finance/s2';
 const SEASON2_START = Date.UTC(2026, 11, 22);   // season 2's first day, 2026-12-22 00:00 UTC (UTC day 20809)
 const SEASON2_SOON = 'Season 2 starts December 22.', SEASON2_COUNTING = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const TAB_BODY_ID = 'points-body';
@@ -57,25 +55,11 @@ function fmtDate(unixSec) {
   if (!Number.isFinite(n) || n <= 0) return '';
   try { return new Date(n * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return ''; }
 }
-async function fetchJson(url) {
-  try {
-    const r = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; }
-}
-// Season 2's reads: a plain GET (no cookies, no custom headers) that gives an object or null, whatever goes wrong with it.
-async function fetchPlain(url) {
-  try {
-    const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
-    if (!r.ok) return null;
-    const j = await r.json();
-    return j && typeof j === 'object' && !Array.isArray(j) ? j : null;
-  } catch { return null; }
-}
-// Each season: where its claim is paid from (fixed here) and where its points service is read.
-const SEASON1 = { n: 1, distributor: POINTS_DISTRIBUTOR, base: POINTS_BASE, read: fetchJson };
-const SEASON2 = { n: 2, distributor: SEASON2_DISTRIBUTOR, base: SEASON2_BASE, read: fetchPlain };
+// Each season: where its claim is paid from (fixed here) and where its points are read on our API.
+// What is read of an address names it, so it is asked of our API by the private route alone (own-reads.js): null when it does not answer.
+const ownRead = (path) => import('./own-reads.js').then((m) => m.ownJson(path)).then((j) => (j && typeof j === 'object' && !Array.isArray(j) ? j : null)).catch(() => null);
+const SEASON1 = { n: 1, distributor: POINTS_DISTRIBUTOR, base: '', read: ownRead };
+const SEASON2 = { n: 2, distributor: SEASON2_DISTRIBUTOR, base: '/s2', read: ownRead };
 const sameAddr = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
 // ── PointsDistributor calldata — a plain cumulative-Merkle claim, the same shape as
@@ -323,11 +307,11 @@ export async function renderPointsTab(wallet, helpers = {}) {
   const seq = ++renderSeq;
   // Season 2 is asked for beside season 1's reads and waited for by nobody: season 1 is drawn the moment its own
   // answers are in, and a season 2 that fails shows its one quiet line (it never throws, and never reaches season 1).
-  const season2 = fetchPlain(`${SEASON2_BASE}/claim/${addr}`).then(readSeason2Claim, () => ({ state: 'off' }));
+  const season2 = ownRead(`/s2/claim/${addr}`).then(readSeason2Claim, () => ({ state: 'off' }));
   const again = () => renderPointsTab(wallet, helpers);
   const [points, claim] = await Promise.all([
-    fetchJson(`${POINTS_BASE}/points/${addr}`),
-    fetchJson(`${POINTS_BASE}/claim/${addr}`),
+    ownRead(`/points/${addr}`),
+    ownRead(`/claim/${addr}`),
   ]);
   if (seq !== renderSeq) return; // another address was asked for meanwhile
   if (!points) {

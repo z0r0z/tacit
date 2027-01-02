@@ -41,11 +41,11 @@ test('a read is waited on for as long as it is given, and no longer than the pag
   clearTimeout(alive);
 });
 
-test('the pages ask for what names a wallet by these reads and by nothing else (the classic page, tacit.js and points-tab.js, is as it was)', () => {
+test('the pages ask for what names a wallet by these reads and by nothing else (the classic tacit.js apart, which has its own line for it)', () => {
   // each of these is one of own-reads.js's, or a page's own line over one; a read of a wallet that goes by another name has to be looked at, and then named here
-  const ROADS = new Set(['ownJson', 'ownFetch', 'ownRead', 'own', 'own2', 'ptsOwn', 'season2Get', 'readJson', 'askGate']), CLASSIC = new Set(['tacit.js', 'points-tab.js', 'private-route.js']);      // (and the road itself, whose list of them is checked in route-api.test.mjs)
+  const ROADS = new Set(['ownJson', 'ownFetch', 'ownRead', 'own', 'own2', 'ptsOwn', 'season2Get', 'readJson', 'mine', 'read']), CLASSIC = new Set(['tacit.js', 'private-route.js']);      // (and the road itself, whose list of them is checked in route-api.test.mjs)
   const OVER = { own: /const own = \(path, signal, ms\) => ownJson\(|own = ownJson/, own2: /const own2 = \(path, signal\) => own\(/, ptsOwn: /const ptsOwn = \(path\) => ownJson\(/, season2Get: /const season2Get = \(path\) => ownJson\(/,
-    readJson: /const r = await ownFetch\(/, askGate: /const askGate = API === '\/chat' \? [^:]+: ownFetch;/, ownRead: /const ownRead = [^\n]*m\.ownJson\(/ };
+    readJson: /const r = await ownFetch\(/, mine: /const mine = API === '\/chat' \? [^:]+: ownFetch;/, ownRead: /const ownRead = [^\n]*m\.ownJson\(/, read: /read: ownRead \}/ };
   const ONE = /[`'"][^`'"\n]*?(?:\b(?:points|claim)\/\$\{|\?address=\$\{|\/eligible\b)[^`'"\n]*[`'"]/g, root = fileURLToPath(DAPP), found = [], bad = [];
   const walk = (dir, at = '') => { for (const e of readdirSync(dir)) {
     const f = join(dir, e), rel = at + e, s = statSync(f);

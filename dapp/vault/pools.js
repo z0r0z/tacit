@@ -3,7 +3,7 @@ import * as M from '/vault/math.js?cb=57814eee';
 import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=1ce94d61';
 import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
 import { quoteBuy, GAS_KEEP as BUY_GAS } from '/vault/close.js?cb=2d1aac17';
-import { ownJson } from '/own-reads.js?cb=49511341';
+import { ownJson } from '/own-reads.js?cb=6798f66a';
 
 const WAD = 10n ** 18n, ZERO = '0x0000000000000000000000000000000000000000';
 const MIN_LIQUIDITY = 1000n, EMPTY_LP = 1000000n;

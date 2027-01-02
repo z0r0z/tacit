@@ -1,7 +1,7 @@
 // TAC for tETH put in the Bitcoin tETH pool (the points service's /tethbtc/pool; btchold-claim.js says what is signed). It is one join with tETH held on Bitcoin
 // (the same record in this browser, so either place's Join covers both). Once joined, each add this page knows of is sent once; one the pool has not taken yet
 // waits at the service and starts once it has.
-import { ownJson } from '/own-reads.js?cb=49511341';
+import { ownJson, ownFetch } from '/own-reads.js?cb=6798f66a';
 const POINTS = 'https://tacit-points.onrender.com';
 const JOINED = 'tacit-btchold-v1', SENT = 'tacit-btcpool-pts-v1';
 // answers that will not change, so the add is not sent again
@@ -44,14 +44,14 @@ export async function readPoolPoints(address, { force = false, fetchImpl = fetch
 }
 
 // Sends the adds in `txids` that the service has not settled: its answer, or null when there is nothing to send. `sign(claim)` is tacit.js signBtcPoolClaim.
-export async function registerAdds({ pub, txids, sign, fetchImpl = fetch }) {
+export async function registerAdds({ pub, txids, sign, own = ownFetch }) {
   const address = joined(pub);
   if (!address) return null;
   const done = new Set(read(SENT)[pub] || []);
   const todo = [...new Set(txids.map((t) => String(t).toLowerCase()))].filter((t) => /^[0-9a-f]{64}$/.test(t) && !done.has(t)).slice(0, 20);
   if (!todo.length) return null;
   const claim = await sign({ address, deposits: todo });
-  const r = await fetchImpl(`${POINTS}/tethbtc/pool/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim), signal: AbortSignal.timeout(30e3) });
+  const r = await own(`https://api.tacit.finance/s1/tethbtc/pool/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim), signal: AbortSignal.timeout(30e3) });
   const j = await r.json().catch(() => null);
   if (!r.ok || !j?.ok) throw new Error(j?.error || `The points service answered ${r.status}.`);
   const settled = [...j.accepted.filter((x) => !x.pending).map((x) => x.txid), ...j.rejected.filter((x) => FINAL.includes(x.why)).map((x) => x.txid)];

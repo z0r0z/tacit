@@ -1,12 +1,12 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=3323dfee';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=d1a9b785';
 import { CHAT_GIF_MAX, CHAT_IMAGE_MAX, CHAT_LIMIT, CHAT_MODERATOR, CHAT_SESSION_MS, actionMessage, modMessage, revokeMessage, sessionMessage, validPost } from '/chat/message.js?cb=b7ac00b8';
 import { richText, SECTIONS, NAMES, VAULT_NAMES, embedsOf, sectionHref } from '/chat/text.js?cb=c1bd9980';
 import { QUICK, TAC_EMOJI, glyphNode, findEmoji, openPicker as openEmoji } from '/chat/emoji.js?cb=16e6b41f';
 import { t, zh, foreign, languageOf, myLanguage, other, onDevice, translate, onProgress, site } from '/chat/lang.js?cb=483db3c4';
 import { fillTip } from '/chat/tip.js?cb=417a924f';
 import { alsoGwei, watchWeiNames, weiName, ensureWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import { ownFetch } from '/own-reads.js?cb=49511341';
-import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=82edf8f3';
+import { ownFetch } from '/own-reads.js?cb=6798f66a';
+import { watchPfps, onPfp, ensurePfps, pfpChoice } from '/pfp.js?cb=3e26f779';
 import { secp, keccak_256, bytesToHex, hexToBytes, concatBytes, sha256 } from '/vendor/tacit-deps.min.js';
 alsoGwei();   // a wallet with no .wei name shows its .gwei one
 
@@ -36,8 +36,17 @@ const button = (className, label, onclick, title) => {
   return b;
 };
 
-// posting takes a holding: say so before anything is typed or signed. The question names the wallet, so it goes by the private route alone (own-reads.js); a chat on this computer is asked as it is.
-const askGate = API === '/chat' ? (u, i) => fetch(u, i) : ownFetch;
+// Whatever is asked or sent that names the wallet goes by the private route alone (own-reads.js); a chat on this computer is asked as it is.
+const mine = API === '/chat' ? (u, i) => fetch(u, i) : ownFetch;
+// The route takes a request of about 2 MB, and a GIF, which cannot be made smaller, may be twice that: its poster is asked before it goes straight, and a "no" sends nothing.
+const SEALED_MOST = 1_900_000;
+function post(url, init) {
+  if (API === '/chat' || init.body.length <= SEALED_MOST) return mine(url, init);
+  if (!confirm(t('This picture is too big for the private route. Send it directly? The chat server will see your IP address.'))) throw new Error(t('Nothing was sent.'));
+  return fetch(url, init);
+}
+
+// posting takes a holding: say so before anything is typed or signed
 let gated = null, gateAt = 0;
 async function gate(again = false) {
   const account = me();
@@ -48,7 +57,7 @@ async function gate(again = false) {
   gateAt = Date.now();
   try {
     const s = savedSession(account);
-    const data = await (await askGate(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
+    const data = await (await mine(API + '/eligible' + (s ? '' : '?account=' + account), { signal: AbortSignal.timeout(20000),
       ...(s && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth }) }) })).json();
     if (me() !== account) return;
     $('gate').hidden = data.eligible !== false;
@@ -77,7 +86,7 @@ async function setup() {
     button('x', '×', () => { store.set('tacit-chat-setup:' + account, '1'); if (ask) store.set(onlineKey(), '0'); box.hidden = true; }, 'Not now'));
   box.hidden = false;
 }
-const changeName = () => import('/chat/name.js?cb=a3dacea7').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
+const changeName = () => import('/chat/name.js?cb=f5244f34').then((m) => m.openName({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('That could not open. Try again.', true));
 // back from buying, or from proving in the other tab
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gate').hidden) gate(true); });
 
@@ -166,8 +175,8 @@ async function act(type, fields = {}, imageBytes = null, who = me(), again = tru
   const signed = { type, account: s.account, signedAt, ...fields };
   const image = imageBytes ? bytesToHex(sha256(imageBytes)) : '';
   const sig = await secp.signAsync(prefixed(actionMessage({ ...signed, image })), hexToBytes(s.priv));
-  const res = await fetch(API, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
+  const res = await post(API, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(image ? 90000 : 30000),
     body: JSON.stringify({ ...signed, ...(imageBytes && { image: base64(imageBytes) }), key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth,
       sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }),
   });
@@ -204,7 +213,7 @@ const moderate = (action, target) => run(async () => {
   const request = { action, target, signedAt: Date.now() };
   say(t('Confirm in your wallet.'));
   const signature = await wallet.signMessage(modMessage(request), W.account);
-  const res = await fetch(API + '/mod', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
+  const res = await mine(API + '/mod', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
 });
 
@@ -223,7 +232,7 @@ async function here(leaving = false) {
   const signedAt = Date.now(), on = showMe();
   try {
     const sig = await secp.signAsync(prefixed(actionMessage({ type: 'here', account: s.account, signedAt, on })), hexToBytes(s.priv));
-    const res = await fetch(API + '/here', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
+    const res = await mine(API + '/here', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
       body: JSON.stringify({ account: s.account, signedAt, on, key: s.key, nonce: s.nonce, expires: s.expires, auth: s.auth, sig: '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16) }) });
     if (res.status === 401) { store.set(sessionKey(s.account), null); setup(); }   // the sign-in ran out or was ended: offered again
     return res.ok ? await res.json() : null;
@@ -489,11 +498,11 @@ const endSessions = () => run(async () => {
   const request = { account: me(), signedAt: Date.now() };
   say('Confirm in your wallet.');
   const signature = await wallet.signMessage(revokeMessage(request), W.account);
-  const res = await fetch(API + '/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
+  const res = await mine(API + '/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, signature }), signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'That did not work. Try again.');
   store.set(sessionKey(request.account), null);
 });
-const changePicture = () => import('/pfp-ui.js?cb=3cdba7cc').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
+const changePicture = () => import('/pfp-ui.js?cb=ce1d9dd8').then((m) => m.openPicker({ W, wallet, onDone: () => { draw(true); setup(); } })).catch(() => say('The picture picker could not open. Try again.', true));
 function mention(word) {
   const bare = word.replace(/^@/, '');
   if (bare.startsWith('0x')) {
