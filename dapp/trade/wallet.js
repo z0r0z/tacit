@@ -140,10 +140,11 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
   }
   async function sendTx({ to, data, value = 0n, from = null, chain = null, gas = null }) {
     same(from);
-    if (chain && hexChain(chain.id) !== MAINNET) await ensureChain(chain); else await ensureMainnet();
+    const on = chain ? hexChain(chain.id) : MAINNET;
+    if (on !== MAINNET) await ensureChain(chain); else await ensureMainnet();
     same(from);
     const sender = from || W.account, n0 = Promise.resolve(read0('eth_getTransactionCount', [sender, 'pending'])).then(BigInt, () => null);   // (read while the wallet is being asked)
-    const h = await req('eth_sendTransaction', [{ from: sender, ...(to ? { to } : {}), data, ...(value ? { value: '0x' + BigInt(value).toString(16) } : {}), ...(gas ? { gas: '0x' + BigInt(gas).toString(16) } : {}), chainId: W.chain }]);   // (named, so a wallet that has moved to another chain since refuses it)
+    const h = await req('eth_sendTransaction', [{ from: sender, ...(to ? { to } : {}), data, ...(value ? { value: '0x' + BigInt(value).toString(16) } : {}), ...(gas ? { gas: '0x' + BigInt(gas).toString(16) } : {}), chainId: on }]);   // (named, so a wallet that has moved to another chain since refuses it)
     Promise.all([n0, actOf()]).then(([n, m]) => { if (n != null && m?.guessSeen) GUESS.set(lcs(h), m.guessSeen({ from: sender, to, value, data, nonce: n })); }).catch(() => {});
     return h;
   }

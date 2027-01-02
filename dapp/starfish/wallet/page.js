@@ -65,7 +65,11 @@ const provider = () => S.provider || evm.provider();
 async function onEthereum() {
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
-  if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  const there = async () => BigInt(await p.request({ method: 'eth_chainId' })) === 1n;
+  if (!(await there())) {
+    await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+    if (!(await there())) throw new Error('Switch your wallet to Ethereum, then try again. Nothing was sent.');      // (a wallet can answer the switch without making it)
+  }
   return p;
 }
 async function sendTx({ to, data, value = 0n }) {
