@@ -98,6 +98,7 @@ export const ANNOUNCE_GAS = 60_000n;        // what publishing a swap's sealed c
 export const SEAL_MAX = 640;                // bytes of a sealed copy this relay publishes (the wallet's is one size, under 500; at this size publishing still fits ANNOUNCE_GAS)
 const LATE_MARGIN_SECS = 120n;       // a swap is taken as past running only this long after its deadline: a block stamped at or before the deadline can still run it
 const MAX_ANNOUNCES = 120;           // intents published in a UTC day before their escrow holds anything (one that is funded is always published)
+const ANNOUNCE_PER_CLIENT = { max: 6, ms: 24 * 3600e3 };   // and of those, one caller's: its later ones are published once their escrow holds the coin
 const PATIENT_MS = 15 * 60e3;        // an exit that has waited this long for cheaper gas is run when its bounty covers half of it: a return would cost as much
 const MAX_HELD = 500;
 const MAX_SENDS = 5;                 // runs tried for one swap
@@ -110,7 +111,7 @@ const QUOTE_MS = 12_000;
 const BODY_MAX = 8192;
 const DATA_MAX = 2048;               // bytes of the one call's data
 const NEW_PER_CLIENT = { max: 30, ms: 10 * 60e3 };
-const NEW_ALL = { max: 200, ms: 10 * 60e3 };
+const NEW_ALL = { max: 1500, ms: 10 * 60e3 };   // from everyone: fifty callers at their own bound, so a few cannot shut the others out (what is held is bounded by MAX_HELD)
 const FINAL = new Set(['ran', 'returned']);
 // prepared deposits (see "bringing the coin in")
 const ARRIVE_BODY_MAX = 320 * 1024;  // one prepared deposit: a proven spend (the pool's most is 126,976 bytes) as hex, and its call
@@ -371,7 +372,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
   const buys = String(env.STARFISH_MOVE_BUYS ?? '').trim() !== '0';
   const parse = (x) => parseIntent(x, { ...(helper ? { helper, relay } : {}), buys });
   const secs = () => BigInt(Math.floor(now() / 1000));
-  const clients = bucket(NEW_PER_CLIENT, now), all = bucket(NEW_ALL, now);
+  const clients = bucket(NEW_PER_CLIENT, now), all = bucket(NEW_ALL, now), unpaid = bucket(ANNOUNCE_PER_CLIENT, now);
   const arrives = bucket(ARRIVE_PER_CLIENT, now), arrivesAll = bucket(ARRIVE_ALL, now);
   const brings = !!node && typeof own.complete === 'function' && typeof store.putRung === 'function';
   const jobs = new Map();
@@ -470,7 +471,8 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
     }
     clients.add(client); all.add('all');
     const job = { escrow, intent: intentOut(i), deadline: String(i.deadline), at: now(), state: 'waiting', why: 'waiting for its block', sends: 0, returns: 0, funded: false,
-      ...(seal ? { seal } : {}), ...(i.deadline < secs() + LATE_SECS ? { late: true } : {}) };
+      ...(seal ? { seal } : {}), ...(i.deadline < secs() + LATE_SECS ? { late: true } : {}), ...(unpaid.full(client) ? { whenFunded: true } : {}) };
+    if (!job.whenFunded) unpaid.add(client);
     jobs.set(escrow, job);
     try { await save(job); } catch (e) { jobs.delete(escrow); throw e; }
     publish(job).catch((e) => log(`${escrow}: ${String(e?.message || e).slice(0, 160)}`));   // (not waited for: the page sends its exit on this answer)
@@ -492,7 +494,7 @@ export function makeStarfishSwaps({ own, relay, store = memSwapStore(), env = {}
       if (s?.state === 'mined') { job.announced = true; await save(job); return false; }
     }
     today();
-    if (!job.funded && announces >= MAX_ANNOUNCES) return false;
+    if (!job.funded && (job.whenFunded || announces >= MAX_ANNOUNCES)) return false;
     const data = `0x${SEL.announce}${word(32)}${encodeIntent(job.seal ? carrierOf(job.seal) : parse(job.intent))}`;
     try {
       const sent = await own.send({ to: CALLS, data, until: secs() + 600n, label: 'swap-announce', aside: true, beside: true });

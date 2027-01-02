@@ -561,7 +561,7 @@ await check('no ordinary node is shown a swap that can still run: its escrow is 
 await check('a day publishes 120 swaps before their exit lands; one whose escrow holds its coin is published whatever the count', async () => {
   const w = world(), d = w.desk();
   const list = Array.from({ length: 122 }, (_, k) => intent(w, { k }));
-  for (const [k, x] of list.entries()) { await d.submit({ intent: x, seal: sealOf(k) }, `c${k % 10}`); await settle(); }
+  for (const [k, x] of list.entries()) { await d.submit({ intent: x, seal: sealOf(k) }, `c${k % 30}`); await settle(); }
   assert.equal(w.announces.length, 120);
   await d.pass();
   assert.equal(w.announces.length, 120);
@@ -569,6 +569,18 @@ await check('a day publishes 120 swaps before their exit lands; one whose escrow
   for (let k = 0; k < 5; k++) await d.pass();   // (forty swaps are looked at in a pass)
   assert.equal(w.announces.length, 121);
   assert.equal(w.announces[120].data, published(sealOf(121)));
+});
+
+await check('one caller has six swaps a day published before their coin is there; its later ones are published once it is', async () => {
+  const w = world(), d = w.desk(), list = Array.from({ length: 9 }, (_, k) => intent(w, { k }));
+  for (const [k, x] of list.entries()) { await d.submit({ intent: x, seal: sealOf(k) }, 'c'); await settle(); }
+  assert.equal(w.announces.length, 6);
+  await d.pass(); assert.equal(w.announces.length, 6);
+  await d.submit({ intent: intent(w, { k: 20 }), seal: sealOf(20) }, 'another'); await settle();
+  assert.equal(w.announces.length, 7, 'another caller\'s is published at once');
+  fund(w, list[8]); w.reverts = 'execution reverted: Too little received';
+  await d.pass();
+  assert.equal(w.announces.length, 8); assert.equal(w.announces[7].data, published(sealOf(8)));
 });
 
 await check('a relay that is not sending says so, so the page offers its owner the way to finish; one that is only busy says nothing', async () => {

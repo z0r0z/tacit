@@ -21,12 +21,12 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
   const s = { revert: false };
   const rpc = async (method, params) => {
     asked.push(method);
-    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); if (!ownSends) assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
-    if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
+    if (method === 'eth_estimateGas') { if (revert || s.revert || s.bad?.(params[0].data)) throw Object.assign(new Error('execution reverted'), { revert: true }); if (!ownSends) assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
+    if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + (s.base ?? base).toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
-    if (method === 'eth_getTransactionCount') return (s.receipt || s.receiptFor) && params[1] === 'latest' ? '0xffff' : '0x0';   // (a chain that has a receipt has counted its transaction)
+    if (method === 'eth_getTransactionCount') return params[1] !== 'latest' ? '0x0' : s.used != null ? '0x' + s.used.toString(16) : s.receipt || s.receiptFor ? '0xffff' : '0x0';   // (a chain that has a receipt has counted its transaction)
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
-    if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
+    if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); if (s.refuse) throw new Error('timeout'); return '0x'; }
     if (method === 'eth_getTransactionReceipt') return s.receiptFor ? s.receiptFor(params[0]) : s.receipt || null;
     if (method === 'eth_call') { const r = s.reads?.[params[0].to.toLowerCase()]; if (r) return r; throw new Error('no read'); }
     throw new Error(method);
@@ -408,6 +408,88 @@ await check('a send one endpoint missed is handed to both again while it is unmi
     assert.ok(sends.slice(6).every(([, r]) => r !== raw), 'the run is not offered again');
     assert.equal(said.filter((m) => /^send via/.test(m)).length, 1, 'a refusal is said once, when the send is made');
   } finally { globalThis.fetch = real; }
+});
+await check('made-up completions cost their caller and nobody else: they take none of the places or checks everyone shares', async () => {
+  const s = setup(); s.bad = (data) => data.includes('de'.repeat(20));
+  const made = (k) => call({ owner: '0x' + 'de'.repeat(20), body: 1000 + k });
+  for (let ip = 1; ip <= 8; ip++) {
+    const rs = await Promise.all(Array.from({ length: 40 }, (_, k) => s.post(made(ip * 100 + k), `10.1.0.${ip}`)));
+    assert.deepEqual([rs.filter((r) => r.status === 400).length, rs.filter((r) => r.status === 429).length], [8, 32], 'eight are looked at, the rest refused unseen');
+  }
+  assert.equal(s.asked.filter((m) => m === 'eth_estimateGas').length, 64);
+  const flood = Promise.all(Array.from({ length: 40 }, (_, k) => s.post(made(5000 + k), '10.1.0.99')));
+  assert.equal((await s.post(call(), '10.2.0.1')).body.state, 'sent', 'while more of them are being looked at, another caller\'s goes');
+  await flood;
+  assert.equal((await s.post(call({ owner: '0x' + '53'.repeat(20) }), '10.1.0.1')).status, 429, 'the caller that made them up waits');
+});
+await check('ready is said only when a completion that pays the quoted tip would go out now', async () => {
+  const ready = async (s) => (await s.ask('GET', '/starfish-move/quote-eth')).body.ready;
+  assert.equal(await ready(setup()), true);
+  const poor = setup({ balance: 10n ** 13n });
+  assert.equal(await ready(poor), false, 'no ETH for its gas');
+  assert.equal((await poor.post(call())).status, 503);
+  const full = setup({ env: { STARFISH_MOVE_DAILY_WEI: String(6n * 10n ** 14n) } });
+  assert.equal(await ready(full), true);
+  assert.equal((await full.post(call())).status, 200);
+  assert.equal(await ready(full), false, 'no room left in the day for one more');
+  assert.equal((await full.post(call({ owner: '0x' + '54'.repeat(20) }))).status, 503);
+  const waits = setup();
+  assert.equal((await waits.post(call())).status, 200);
+  waits.tick(170e3); assert.equal(await ready(waits), true);
+  waits.tick(20e3); assert.equal(await ready(waits), false, 'one sent three minutes ago is not mined: the next would wait behind it');
+  assert.equal(waits.own.ready(), false, 'nor is the swap desk told it can send');
+});
+await check('what was mined counts against the day for what it cost, not for the most it could have', async () => {
+  const s = setup({ pollMs: 5, env: { STARFISH_MOVE_DAILY_WEI: String(2n * 10n ** 15n) } }), owner = (k) => '0x' + (0x60 + k).toString(16).repeat(20);
+  for (const k of [0, 1, 2]) assert.equal((await s.post(call({ owner: owner(k) }))).status, 200);
+  assert.equal((await s.post(call({ owner: owner(3) }))).status, 503, 'three in flight, each at the most it can cost');
+  s.receipt = { status: '0x1', gasUsed: '0x' + (400_000).toString(16), effectiveGasPrice: '0x' + (6n * GWEI / 10n).toString(16) };
+  await new Promise((ok) => setTimeout(ok, 120));
+  s.receipt = null;
+  for (const k of [4, 5]) assert.equal((await s.post(call({ owner: owner(k) }))).status, 200, 'mined, they cost under half of that');
+});
+await check('a completion that waits its turn is not given up while the sends before it go in one by one, and is once the line stands still', async () => {
+  const { keccak_256, bytesToHex } = await import('../dapp/vendor/tacit-deps.min.js');
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 60));
+  for (let k = 0; k < 6; k++) assert.equal((await s.post(call({ owner: '0x' + (0x70 + k).toString(16).repeat(20) }), `10.3.0.${k}`)).body.state, 'sent');
+  const raws = s.sent.slice(0, 6), hashes = raws.map((r) => '0x' + bytesToHex(keccak_256(Uint8Array.from(Buffer.from(r.slice(2), 'hex'))))), backs = () => new Set(s.open.filter((r) => !raws.includes(r))).size;
+  s.used = 0;
+  s.receiptFor = (h) => (hashes.indexOf(h) >= 0 && hashes.indexOf(h) < s.used ? { status: '0x1', gasUsed: '0x61a80', effectiveGasPrice: '0x' + GWEI.toString(16) } : null);
+  for (let k = 1; k <= 4; k++) { s.tick(100e3); s.used = k; await wait(); }
+  assert.equal(backs(), 0, 'one goes in every 100 seconds: the last two wait on, close to seven minutes after they were sent');
+  s.tick(110e3); await wait();
+  assert.equal(backs(), 0);
+  s.tick(20e3); await wait();
+  assert.equal(backs(), 2, 'none has gone in for two minutes: both are taken back');
+});
+await check('a completion no block takes is taken back after five minutes, at the price of gas then, by a transfer that is offered until it is mined', async () => {
+  const { keccak_256, bytesToHex } = await import('../dapp/vendor/tacit-deps.min.js');
+  const feeOf = (raw) => {       // [chainId, nonce, prio, maxFee, ...]
+    const b = Buffer.from(raw.slice(4), 'hex'); let at = 1 + (b[0] > 0xf7 ? b[0] - 0xf7 : 0);
+    const next = () => { const c = b[at++]; if (c < 0x80) return BigInt(c); const len = c - 0x80, v = len ? BigInt('0x' + b.subarray(at, at + len).toString('hex')) : 0n; at += len; return v; };
+    next(); next(); next(); return next();
+  };
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 60)), backs = () => s.open.filter((r) => r !== s.sent[0]);
+  const { body: { id } } = await s.post(call());
+  s.base = 8n * GWEI;                                   // gas goes up sixteen-fold before it is mined
+  s.tick(295e3); await wait();
+  assert.equal(backs().length, 0);
+  s.refuse = true;                                      // and no node takes a send for a while
+  s.tick(10e3); await wait();
+  assert.deepEqual(backs().map(feeOf), [161n * GWEI / 10n], 'priced from gas now, not from what the completion paid');
+  for (let k = 0; k < 9; k++) { s.tick(61e3); await wait(); }
+  assert.ok(backs().length >= 9 && new Set(backs()).size === 1, `the same transfer, offered again each minute (${backs().length})`);
+  s.refuse = false; s.base = 40n * GWEI;
+  s.tick(61e3); await wait();
+  const last = backs().at(-1);
+  assert.equal(feeOf(last), 801n * GWEI / 10n, 'a dearer one once gas has gone past the last');
+  const hash = '0x' + bytesToHex(keccak_256(Uint8Array.from(Buffer.from(last.slice(2), 'hex'))));
+  s.receiptFor = (h) => (h === hash ? { status: '0x1', gasUsed: '0x5208', effectiveGasPrice: '0x' + (40n * GWEI).toString(16) } : null);
+  await wait();
+  assert.equal((await s.ask('GET', `/starfish-move/status/${id}`)).body.state, 'dropped');
+  s.base = undefined; s.receiptFor = null;
+  s.tick(20e3);
+  assert.equal((await s.ask('GET', '/starfish-move/quote')).body.ready, true, 'and the relay is ready again');
 });
 await check('nothing else is served', async () => {
   const s = setup();
