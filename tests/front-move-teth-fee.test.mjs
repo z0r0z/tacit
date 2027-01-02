@@ -35,12 +35,12 @@ const src = between('const V1_MOVE_GAS', 'async function hxSendPoolOutGo') + '\n
 const PER_GAS = 271_000_000n, PLAIN_GAS = 450_000n;
 const feeFor = (gas) => PER_GAS * BigInt(gas ?? PLAIN_GAS);
 
-function make({ bal = 10n ** 18n, onSend = null, h = '0xhash', shown = feeFor(700_000) } = {}) {
-  const log = { quotes: [], sends: [], said: [], redraw: 0, links: 0 };
+function make({ bal = 10n ** 18n, onSend = null, h = '0xhash', shown = feeFor(700_000), covers = true, open = '' } = {}) {
+  const log = { quotes: [], sends: [], said: [], redraw: 0, links: 0, asked: [], cleared: 0 };
   const DEV = { chain: { chainId: 1, keeper: 'k' }, quote: null, gq: {}, bal, self: false, W: null };
   const W = {
     quote: async (gas) => { log.quotes.push(gas ?? null); return { fee: String(feeFor(gas)), gas: String(gas ?? PLAIN_GAS) }; },
-    notes: () => [{ v: String(bal) }],
+    notes: () => [{ v: String(bal) }], unanswered: (...a) => { log.asked.push(a.map(String).join()); return open; },
   };
   DEV.W = W;
   const html = (s, ...v) => s.reduce((a, x, i) => a + x + (v[i] ?? ''), '');
@@ -49,7 +49,7 @@ function make({ bal = 10n ** 18n, onSend = null, h = '0xhash', shown = feeFor(70
     hxQuoteSoon: () => { log.redraw++; }, PROVE_AT: {}, E10: 10n ** 10n,
     parseUnits: (s) => BigInt(Math.round(Number(s) * 1e8)) * 10n ** 10n,
     setDeviceChain: () => {}, deviceSync: async () => {}, keeperRead: async () => {}, keeperDown: () => false,
-    deviceWallet: async () => W, getDeviceMods: async () => ({ mergePlan: () => [0] }), payingAccount: async () => '0xabc',
+    deviceWallet: async () => W, getDeviceMods: async () => ({ mergePlan: () => (covers ? [0] : null) }), payingAccount: async () => '0xabc', S: { address: '0xabc' }, hxPressAt: () => 'the card as pressed',
     // toV1 / withdraw as the wallet does them: the quote is asked at the call's gas, and refused above the cap
     devOutSend: async ({ dest, maxFee }) => {
       const gas = dest === 'v1' ? 700_000 : null, q = await W.quote(gas);
@@ -64,8 +64,8 @@ function make({ bal = 10n ** 18n, onSend = null, h = '0xhash', shown = feeFor(70
   };
   const scope = new Proxy(stubs, { has: (t, k) => typeof k === 'string' && k in t });
   const fns = new Function('scope', `with (scope) { ${src}\nreturn { poolOutNow, hxMoveRows, V1_MOVE_GAS }; }`)(scope);
-  const press = (dest, amt = '0.001') => fns.poolOutNow({ run: {}, c: DEV.chain, dest, amt, st: {}, clear: () => {}, after: () => {} });
-  return { ...fns, press, log, DEV };
+  const press = (dest, amt = '0.001', to = null) => fns.poolOutNow({ run: {}, c: DEV.chain, dest, amt, to, st: {}, clear: () => { log.cleared++; }, after: () => {} });
+  return { ...fns, press, log, DEV, HX: stubs.HX };
 }
 
 console.log('front page: Move ETH into tETH fee\n');
@@ -125,6 +125,27 @@ await test('a withdrawal to an address is still capped by the plain quote', asyn
   await t.press('addr');
   ok(t.log.quotes.length > 0 && t.log.quotes.every((g) => g === null), `quotes asked: ${t.log.quotes}`);
   ok(t.log.sends[0].maxFee === (feeFor(null) * 5n) / 4n, `cap ${t.log.sends[0].maxFee}`);
+});
+
+// A withdrawal whose answer was lost: the wallet keeps it, and the same press again is that withdrawal and not another.
+await test('an answer that was lost leaves the card as it was pressed; any other refusal clears it', async () => {
+  const lost = make({ onSend: () => { throw Object.assign(new Error('No answer came back. Press again to finish it.'), { said: true, maybeSent: true, again: true }); } });
+  await lost.press('addr');
+  ok(lost.log.cleared === 0 && lost.HX.again === 'the card as pressed' && /Press again to finish it/.test(lost.log.said.at(-1)), `cleared ${lost.log.cleared}, again ${lost.HX.again}, said ${lost.log.said.at(-1)}`);
+  const other = make({ onSend: () => { throw Object.assign(new Error('It may have gone. Check Activity.'), { said: true, maybeSent: true }); } });
+  await other.press('addr');
+  ok(other.log.cleared === 1 && other.HX.again === undefined, `cleared ${other.log.cleared}, again ${other.HX.again}`);
+});
+await test('a withdrawal nobody answered for is pressed again although the balance no longer covers it; any other is refused', async () => {
+  const to = '0x' + '22'.repeat(20), again = make({ covers: false, open: 'You pressed this before.' });
+  await again.press('addr', '0.001', to);
+  ok(again.log.sends.length === 1 && again.log.asked.join(';') === `withdraw,${to},${10n ** 15n}`, `sends ${again.log.sends.length}, asked ${again.log.asked}`);
+  const other = make({ covers: false });
+  await other.press('addr', '0.001', to);
+  ok(!other.log.sends.length && /spread over too many notes/.test(other.log.said.at(-1)), `sends ${other.log.sends.length}, said ${other.log.said.at(-1)}`);
+  const move = make({ covers: false, open: 'You pressed this before.' });
+  await move.press('v1');
+  ok(!move.log.sends.length && !move.log.asked.length, 'a move to the Tacit pool keeps a plan of its own and is not asked for here');
 });
 
 await test('sent from the wallet: no quote is read and no fee is capped', async () => {

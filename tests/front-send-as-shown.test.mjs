@@ -4,6 +4,7 @@
 //   - an amount, a recipient or a link that changes while the press is still looking something up stops it
 //   - a fee that is not the one shown (a relay's, or Bitcoin's) is shown first; a relay that is down is said, and never turned into a payment from the wallet by the same press
 //   - a name that could not be looked up is not a name that has no private address, and a name looked up for one coin is looked up again for another
+//   - a private payment whose answer was lost stays on the card, and pressing it again finishes that one, also when it took the whole balance
 //
 // The card's own functions, cut out of the page, with stand-ins for what they ask of the rest of it.
 //
@@ -118,6 +119,27 @@ const linked = async (fill, open = false) => {
   ok(/your wallet, the address and the amount/.test(JSON.stringify(t.go('hxSendSees()'))), 'and the card says what the chain would see then', t.go('hxSendSees()'));
   await press();
   ok(t.did.join() === `from the wallet 0.5 to ${OUT}`, 'which is what the next press does', t.did);
+}
+
+{ // a private payment that went out while its answer was lost, and took the whole balance with it
+  const C = { chainId: 1, keeper: '', explorer: '', slug: 'eth' }, LAST = ' This is the payment from your last press: it went out once.';
+  let bal = 5n * 10n ** 17n, lost = true;
+  const t = page(['hxSendPin', 'keeperKey', 'keeperRead', 'keeperDown', 'devOutSend', 'feeAgreed', 'poolOutNow', 'hxSendPoolOutGo', 'hxSendGo', 'hxAgain', 'hxHaveSend'], { DEV: { chain: C, self: true, quote: null, gq: {} }, hxChain: () => C, hxPayP: () => ({ chain: C, slug: 'eth', sym: 'ETH', dec: 18, dp: 7 }), devBal: () => bal, devBehind: () => false,
+    payBals: async () => {}, deviceSync: async () => {}, setDeviceChain() {}, payingAccount: async () => '0xME', keeperTrouble: () => false, waitRanOut: () => false, txFail: (r, s, e) => t.log.push('FAIL ' + e.message), keeperTx: (h) => h, payFrom: () => '', hxHeldOf: () => [bal, 18, 'ETH'], hxSendLabel: () => 'Send', hxSendNone: () => 'nothing to send', hxSendPriv: () => '', hxInUse: () => 0n, hxBtcPending: () => 0n, xtCrossedRead() {},
+    getDeviceMods: async () => ({ mergePlan: (n, want) => (n.reduce((a, v) => a + v, 0n) >= want ? [] : null), lastPress: (h) => (h === '0xfirst' ? LAST : '') }),
+    deviceWallet: async () => ({ notes: () => (bal ? [{ v: bal }] : []), connect() {}, unanswered: (kind, to, amount) => (!lost && kind === 'withdraw' && to === OUT && amount === 5n * 10n ** 17n ? 'You pressed this before.' : ''),
+      withdraw: async ({ to, amount, once }) => { t.did.push(`${Number(amount) / 1e18} to ${to}${once === true ? ', kept' : ''}`); if (!lost) return '0xfirst'; lost = false; bal = 0n; throw Object.assign(new Error('No answer came back. Press again to finish it.'), { said: true, maybeSent: true, again: true }); } }) });
+  const go = t.els['#hx-go'], have = () => t.go("hxHaveSend({ hidden: false }, 'aa')"), press = async () => { t.go('hxSendGo()'); await wait(20); await until(() => !t.ctx.HX.sending); have(); };
+  Object.assign(t.ctx.HX, { send: 'pp', rcpt: OUT, amt: '0.5' });
+  await press();
+  ok(t.did.join() === `0.5 to ${OUT}, kept` && /Press again to finish it/.test(t.log.at(-1)), 'a lost answer: the wallet was asked to keep the payment, and the card says to press again', [t.did, t.log.at(-1)]);
+  ok(t.ctx.HX.amt === '0.5' && !go.disabled, 'the amount stays, and the button is open with an empty balance', [t.ctx.HX.amt, go.disabled]);
+  t.ctx.HX.amt = '0.4'; have(); await press();
+  ok(t.did.length === 1 && go.disabled, 'another amount is another payment, which an empty balance holds', t.did);
+  t.ctx.HX.amt = '0.5'; have(); await press();
+  ok(t.did.length === 2 && t.did[1] === t.did[0] && t.log.some((x) => x.includes(`Withdrawn.${LAST}`)), 'the same press again asks for the same payment, and says it is the one from before', [t.did, t.log.at(-1)]);
+  t.ctx.HX.amt = '0.5'; have(); await press();
+  ok(t.did.length === 2 && go.disabled, 'once it is known to be out, an empty balance holds the card again', t.did);
 }
 
 { // who a name is: read, unread, and read for another coin

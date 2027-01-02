@@ -1,5 +1,5 @@
 // The standalone private-ETH wallet (dapp/evm-pool/tacit-evm-pool-wallet.js, built from build/entry-evm-pool-wallet.mjs) hands
-// what a caller gives it on to the wallet core: an action's maxFee, quote(gas), prove, and partial. The core's own behaviour is tested in
+// what a caller gives it on to the wallet core: an action's maxFee and once, quote(gas), prove, and partial. The core's own behaviour is tested in
 // tests/evm-pool-wallet-rpc.test.mjs and tests/evm-pool-wallet-points.test.mjs; this holds the built file to the wrapper's contract, so a bundle built before a change
 // to either one fails here.
 //   node tests/evm-pool-bundle-wrapper.test.mjs
@@ -13,6 +13,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', RELAYER = '0x7c9f8aE4e48Cbb2727F95b6477a1cf92bCFc43D0';
 const FEE = 5_000_000_000_000n, TOO_LOW = FEE - 1n;
 const asked = [];
+let relay = null;      // a check's own relay: what it answers, or null for the one below
 
 // A chain with nothing in it and a relayer that quotes FEE for anything.
 globalThis.fetch = async (url, init) => {
@@ -22,6 +23,7 @@ globalThis.fetch = async (url, init) => {
     const one = (x) => ({ jsonrpc: '2.0', id: x.id, result: { eth_chainId: '0x1', eth_blockNumber: '0x64', eth_getLogs: [], eth_getCode: '0x' }[x.method] ?? '0x0' });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { 'content-type': 'application/json' } });
   }
+  if (relay) return relay(url.replace('https://k.test', '').split('?')[0], init);
   asked.push(url.replace('https://k.test', ''));
   return new Response(JSON.stringify({ chainId: 1, pool: POOL, relayer: RELAYER, fee: FEE.toString() }), { headers: { 'content-type': 'application/json' } });
 };
@@ -270,6 +272,34 @@ await check('send() and withdraw() spend with `prove` too, and refuse its answer
       if (honest) for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
     }
   }
+});
+
+await check('with `once`, a payment whose answer was lost is kept in `store`: the error says to press again, unanswered() and lastPress() say the rest', async () => {
+  const set = globalThis.setTimeout, now = Date.now, json = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
+  const TRANSACT = '0x' + Buffer.from(keccak_256(new TextEncoder().encode('Transact(bytes32,bytes32,bytes32,bytes32,uint256,bytes32,address,int256,address,uint256,bytes,bytes)'))).toString('hex');
+  let skew = 0, lost = true, spends = [];
+  globalThis.setTimeout = (f, ms = 0, ...a) => { skew += Number(ms) || 0; return set(f, 0, ...a); };      // (a wait costs nothing here: the clock moves on by it)
+  Date.now = () => now() + skew;
+  relay = async (path, init) => { if (path === '/quote') return json({ chainId: 8453, pool: POOL, relayer: RELAYER, fee: '0' }); if (path !== '/relay') return json({ error: 'no queue here' }, 500); spends = JSON.parse(init.body).tx.publicInputs.slice(7, 9);
+    if (lost) throw new TypeError('Failed to fetch'); return json({ txHash: '0x' + 'ab'.repeat(32) }); };
+  try {
+    for (const [kind, to, act] of [['withdraw', '0x' + '22'.repeat(20), (v, to, o) => v.withdraw(to, 50n, o)], ['send', null, (v, to, o) => v.send(to, 50n, o)]]) {
+      const mem = new Map(), store = { get: (k) => mem.get(k) ?? null, set: (k, x) => { mem.set(k, x); } }, node = pointedPool(viewKey);
+      const request = async (c) => (c.method === 'eth_getTransactionReceipt' ? { status: '0x1', logs: [{ address: POOL, topics: [TRANSACT, ...spends.map((x) => '0x' + hex32(x))] }], transactionHash: c.params[0], blockNumber: '0x6' } : node.request(c)), open = () => openPointed({ request }, { prove: async (input) => ({ proof: PROOF, publicSignals: publicSignals(input) }), relay: 'https://k.test', store });
+      const v = await open(), payee = to ?? v.address;
+      lost = true;
+      await assert.rejects(() => act(v, payee, { via: 'relay' }), (e) => e.maybeSent === true && !e.again, `${kind}: without it nothing is kept for a second press`);
+      assert.equal(v.unanswered(kind, payee, 50n), '');
+      await assert.rejects(() => act(v, payee, { via: 'relay', once: true }), (e) => e.again === true && e.said === true, kind);
+      const later = await open();      // the page was closed and opened again
+      assert.match(later.unanswered(kind, payee, 50n), /pressed this same payment before/i, kind);
+      assert.equal(later.unanswered(kind, payee, 51n), '', 'another amount is another payment');
+      lost = false;
+      const h = await act(later, payee, { via: 'relay', once: true });
+      assert.match(h, /^0x[0-9a-f]{64}$/);
+      assert.equal(later.lastPress(h), '', 'this press sent it, not the one before');
+    }
+  } finally { relay = null; globalThis.setTimeout = set; Date.now = now; }
 });
 
 console.log(`\n${n} checks passed`);

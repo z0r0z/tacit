@@ -170,20 +170,21 @@ await test('a wallet already holding TAC before the press does not matter', asyn
 });
 
 // ── tokOutNow says whether it went
-function outer({ error = null, waitTx = async () => {}, bal = 100n * TAC, mergeOk = true } = {}) {
-  const log = { says: [], fails: [], withdraws: [], cleared: 0, after: 0 };
+function outer({ error = null, waitTx = async () => {}, bal = 100n * TAC, mergeOk = true, open = '', last = '', op = 'withdraw' } = {}) {
+  const log = { says: [], fails: [], withdraws: [], asked: [], cleared: 0, after: 0 }, HX = { tab: 'swap' };
   const html = (s, ...v) => s.reduce((a, x, i) => a + x + (v[i] ?? ''), '');
-  const W = { quote: async () => ({ fee: '0' }), notes: () => [{ v: bal }], connect() {}, withdraw: async (o) => { log.withdraws.push(o); if (error) throw error; return '0xhash'; } };
+  const W = { quote: async () => ({ fee: '0' }), notes: () => [{ v: bal }], connect() {}, withdraw: async (o) => { log.withdraws.push(o); if (error) throw error; return '0xhash'; }, unanswered: (...a) => { log.asked.push(a); return open; } };
+  W.send = W.withdraw;
   const scope = {
     html, say: (el, v) => log.says.push(String(v)), errText: (e) => e.message, parseUnits: (s, d) => parseWei(s),
-    recipientOf: (x) => String(x).toLowerCase(), tokRecipient: async () => ({}), tokenWallet: async () => W, getDeviceMods: async () => ({ mergePlan: () => (mergeOk ? [] : null) }),
+    recipientOf: (x) => String(x).toLowerCase(), tokRecipient: async () => ({ bp: 'bp1her' }), tokenWallet: async () => W, getDeviceMods: async () => ({ mergePlan: () => (mergeOk ? [] : null), lastPress: (h, what) => last && ` ${what} ${h}: ${last}` }), hxPressAt: () => 'the card as pressed',
     tokenSync: async () => {}, TK: { self: false, bal, quote: null, qAt: 0 }, keeperRead: async () => {}, keeperDown: () => false, payingAccount: async () => '0xa', payFromTok: () => ({}),
     waitTx, hxWalletBals: () => {}, payBals: () => Promise.resolve(), PB: { pub: null, at: {} }, txLink: () => 'tx', fmt: (v) => String(v), txFail: (r, st, e) => log.fails.push(e.message),
-    waitRanOut: () => false, keeperTrouble: () => false, PROVE_AT: { el: null }, HX: { tab: 'swap' }, hxQuoteSoon() {}, your: () => 'your wallet',
+    waitRanOut: () => false, keeperTrouble: () => false, PROVE_AT: { el: null }, HX, hxQuoteSoon() {}, your: () => 'your wallet',
   };
   const { tokOutNow } = run(outSrc, scope, 'tokOutNow');
-  const go = () => tokOutNow({ run: {}, t: { dec: 18, sym: 'TAC', keeper: null, explorer: '' }, op: 'withdraw', amt: '10', raw: '0xB', st: 'st', clear: () => { log.cleared++; }, after: () => { log.after++; } });
-  return { go, log };
+  const go = () => tokOutNow({ run: {}, t: { dec: 18, sym: 'TAC', keeper: null, explorer: '' }, op, amt: '10', raw: '0xB', st: 'st', clear: () => { log.cleared++; }, after: () => { log.after++; } });
+  return { go, log, HX };
 }
 await test('tokOutNow: a withdrawal that went says true', async () => {
   const o = outer();
@@ -200,6 +201,33 @@ await test('tokOutNow: a withdrawal still waiting for its block says false', asy
 await test('tokOutNow: a balance spread over too many notes says false before sending', async () => {
   const o = outer({ mergeOk: false });
   eq(await o.go(), false, 'result'); eq(o.log.withdraws.length, 0, 'nothing was sent');
+});
+// A payment whose answer was lost: the wallet keeps it (`once`), and the same press again is that payment and not another.
+const lost = () => Object.assign(new Error('No answer came back. Press again to finish it.'), { said: true, maybeSent: true, again: true });
+await test('tokOutNow: every press asks the wallet to keep the payment until it is answered for', async () => {
+  for (const op of ['withdraw', 'send']) { const o = outer({ op }); await o.go(); eq(o.log.withdraws[0].once, true, op); }
+});
+await test('tokOutNow: an answer that was lost leaves the card as it was pressed', async () => {
+  const o = outer({ error: lost() });
+  eq(await o.go(), false, 'result'); eq(o.log.cleared, 0, 'the amount stays'); eq(o.HX.again, 'the card as pressed', 'and the card knows which press that was');
+  ok(o.log.says.some((t) => /Press again to finish it/.test(t)), 'it says to press again');
+});
+await test('tokOutNow: any other refusal clears the amount, and the card is not held open', async () => {
+  const o = outer({ error: Object.assign(new Error('It may have gone. Check Activity.'), { said: true, maybeSent: true }) });
+  await o.go(); eq(o.log.cleared, 1, 'cleared'); eq(o.HX.again, undefined, 'nothing to press again');
+});
+await test('tokOutNow: a payment nobody answered for is pressed again although the balance no longer covers it', async () => {
+  for (const [op, to] of [['withdraw', '0xb'], ['send', 'bp1her']]) {
+    const o = outer({ op, mergeOk: false, open: 'You pressed this before.' });
+    eq(await o.go(), true, op); eq(o.log.withdraws.length, 1, 'it reached the wallet');
+    eq(JSON.stringify(o.log.asked[0].map(String)), JSON.stringify([op, to, String(10n * TAC)]), 'asked for this payment, to whom it goes and for how much');
+  }
+});
+await test('tokOutNow: a payment that turns out to be the one from the last press says so', async () => {
+  const o = outer({ last: 'it went out once' });
+  await o.go(); ok(o.log.says.some((t) => /Withdrawn\. withdrawal 0xhash: it went out once/.test(t)), 'said with the result: ' + o.log.says.at(-1));
+  const p = outer({ op: 'send', last: 'it went out once' });
+  await p.go(); ok(p.log.says.some((t) => /Sent\. payment 0xhash: it went out once/.test(t)), 'and for a send: ' + p.log.says.at(-1));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
