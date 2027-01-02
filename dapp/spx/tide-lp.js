@@ -635,7 +635,7 @@ export async function swapFeeApr({ c, slot, sel, windows = WINDOWS }) {
       return apr == null ? null : { apr, days: got.days };
     } catch { return null; }
   }
-  if (slot?.kindOfPair !== 'v2') return null;
+  if (slot?.kindOfPair !== 'v2' || !slot.pair) return null;      // (a slot with no pair earns no swap fees: every window was asked of no address)
   const at = async (tag) => {
     const [r, s] = await Promise.all([c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.getReserves}` }, tag]), c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.totalSupply}` }, tag])]);
     const v = lpValue(asWord(r, 0), asWord(r, 1), asWord(s));
