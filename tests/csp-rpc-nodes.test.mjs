@@ -48,4 +48,15 @@ for (const page of ['btc/index.html', 'classic.html']) {
   assert.ok(csp(readFileSync(new URL('govern/index.html', root), 'utf8')).includes(new URL(TACIT_CHAIN.leader).origin), 'govern/index.html allows the chain leader');
   console.log(`  ok - ${carry} pages: every host of the private route; the vote page: the chain leader`); n++;
 }
+// The public stats page reads through its own list (dapp/stats/read.js CHAINS: the nodes and the block explorers of each chain, and the API): every one of them is in its connect-src,
+// or the browser blocks that node and the read goes on to the next with an error in the console (a Base node the page names was missing).
+{
+  const { CHAINS, API } = await import('../dapp/stats/read.js');
+  const html = readFileSync(new URL('../dapp/stats/index.html', import.meta.url), 'utf8');
+  const connect = (html.match(/Content-Security-Policy"[^>]*?connect-src([^;]*)/)?.[1] || '').split(/\s+/).filter(Boolean);
+  const named = [...new Set([...Object.values(CHAINS).flatMap((c) => [...c.rpc, c.bs]), API].filter(Boolean).map(origin))];
+  const missing = named.filter((o) => !connect.includes(o));
+  assert.deepEqual(missing, [], `stats/index.html leaves out ${missing.join(', ')}`);
+  console.log(`  ok - stats/index.html: the ${named.length} hosts its reader names`); n++;
+}
 console.log(`csp-rpc-nodes: ${n} pages ok`);
