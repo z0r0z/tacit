@@ -825,7 +825,7 @@ test('reads go the site\u2019s way: the one fetch is the data file; Ethereum thr
   const statics = [], dynamics = [];
   for (const [f, s] of Object.entries(code)) { for (const m of s.matchAll(/\bfrom\s+'([^']+)'/g)) statics.push([f, m[1]]); for (const m of s.matchAll(/\bimport\(\s*'([^']+)'\s*\)/g)) dynamics.push(m[1]); }
   for (const [f, spec] of statics) assert.match(spec, /^\/taxis\/[a-z-]+\.js\?cb=[0-9a-f]{8}$/, `${f} imports only the page's own modules`);
-  assert.deepEqual(dynamics.map((x) => x.replace(/\?cb=[0-9a-f]{8}$/, '')).sort(), ['/json-rpc.js', '/private-route.js']);
+  assert.deepEqual(dynamics.map((x) => x.replace(/\?cb=[0-9a-f]{8}$/, '')).sort(), ['/json-rpc.js', '/private-route.js', '/vendor/tacit-deps.min.js'], 'the curve library is the site\u2019s own, loaded only to check a redeemed lock');
   assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.ok(!/esplora/i.test(code['app.js']), 'app.js reads no Bitcoin chain data itself');
   assert.match(code['tracker.js'], /esploraFetch\(\)/); assert.ok(!/allowDirect|mempool\.space|blockstream/.test(code['tracker.js'] + code['txbtc.js']), 'never straight to an explorer');
   assert.deepEqual(trk.RPC_URLS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth']);
@@ -933,15 +933,17 @@ test('llms.txt: none of the words the page never uses; the addresses, hex string
 // ---- txBTC ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 const LOCK = { txid: 'a'.repeat(4), sats: 100000n, mintBlock: 10, mintTx: 't', escrowed: false, burned: false, supply: 0n, complete: true, out: { spent: false, read: true }, paid: 5 };
+const A = `0x${'a1'.repeat(20)}`, B = `0x${'b2'.repeat(20)}`;
 const states = (x) => tx.lockView({ ...LOCK, ...x }).steps.map((s) => s.state).join(' ');
 
 test('txbtc: a step is done only when the chain says so; a read that is missing is never "not yet" done', () => {
   assert.equal(states({}), 'done done pending pending pending pending');
   assert.equal(states({ escrowed: true }), 'done done done pending pending pending');
   assert.equal(states({ escrowed: true, supply: 100000n }), 'done done done done pending pending');
-  assert.equal(states({ burned: true }), 'done done pending pending done pending', 'burned is not claimed');
-  assert.equal(states({ burned: true, out: { spent: true, confirmed: false, read: true } }), 'done done pending pending done active');
-  assert.equal(states({ burned: true, out: { spent: true, confirmed: true, read: true } }), 'done done pending pending done done');
+  assert.equal(states({ burned: true }), 'done done done pending', 'burned is not claimed, and a burned token that was never in the vault has no vault steps');
+  assert.equal(states({ moves: [{ from: A, to: B, tx: 'x', block: 11 }] }), 'done done done pending pending pending pending', 'a sale or a gift is a step of its own');
+  assert.equal(states({ burned: true, out: { spent: true, confirmed: false, read: true } }), 'done done done active');
+  assert.equal(states({ burned: true, out: { spent: true, confirmed: true, read: true } }), 'done done done done');
   assert.equal(states({ out: { spent: true, confirmed: true, read: true } }), 'done done pending pending pending active', 'a spend with no burn is not a redemption');
   assert.equal(states({ out: null }), 'done done pending pending pending unread');
   assert.equal(states({ burned: true, complete: false }), 'done done unread unread done pending');
@@ -956,4 +958,72 @@ test('txbtc: the data file lists locks of the right shape; amounts read in BTC; 
   assert.equal(tx.pictureOf(abi(uri('data:image/svg+xml;base64,PHN2Zz4='))), 'data:image/svg+xml;base64,PHN2Zz4=');
   for (const bad of ['https://example.com/x.svg', 'data:text/html;base64,PHA+', 'data:image/svg+xml;base64,"><script>']) assert.equal(tx.pictureOf(abi(uri(bad))), null, bad);
   assert.equal(tx.pictureOf('0x'), null);
+});
+
+// lock 2 on mainnet, replayed: issued to one wallet, sent to a second, burned by the second
+const L2 = JSON.parse(readFileSync(new URL('./fixtures/taxis-lock2-mainnet.json', import.meta.url), 'utf8'));
+const ISSUED_TO = '0x3eccb6c3a1a61a6e69f254c703eb09fbbac98b09', HOLDER = '0x2299d59e1b154d209f417c4dc7108285f38f0a74', HOLDER_BTC = 'bc1qnfzktavt635q6ggy4aackxa2rtke0mnvxukuzf';
+const keys = () => import('../dapp/vendor/tacit-deps.min.js');
+const BURN = L2.calls.find((c) => c.method === 'eth_getTransactionByHash').result;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function replay({ paidTo, confirmed = true, txFails = false, note = `txBTC burn ${BURN.hash}` } = {}) {
+  const asked = [], claim = 'c1'.repeat(32);
+  const rpc = async (method, params) => {
+    asked.push(method);
+    if (method === 'eth_getLogs') {
+      const q = params[0], at = q.address.map((a) => a.toLowerCase());
+      return L2.logs.filter((l) => at.includes(l.address.toLowerCase()) && BigInt(l.blockNumber) >= BigInt(q.fromBlock) && BigInt(l.blockNumber) <= BigInt(q.toBlock));
+    }
+    const hit = L2.calls.find((c) => c.method === method && same(c.params, method === 'eth_call' ? [params[0]] : params));
+    if (!hit) throw new Error(`not recorded: ${method}`);
+    return hit.result;
+  };
+  const btc = async (path) => {
+    asked.push(path);
+    if (path.endsWith('/status')) return { confirmed: true, block_height: 982653 };
+    if (path.includes('/outspend/')) return paidTo ? { spent: true, txid: claim, status: { confirmed, block_height: confirmed ? 982700 : undefined } } : { spent: false };
+    if (path === `/tx/${claim}` && !txFails) return { vout: [{ scriptpubkey_address: paidTo, value: 99624 }, { scriptpubkey: `6a4c4d${Buffer.from(note).toString('hex')}`, value: 0 }] };
+    throw new Error(`no answer: ${path}`);
+  };
+  return { asked, read: async () => tx.readLock({ rpc, btc, cfg: L2.cfg, memo: {}, keys }) };
+}
+
+test('txbtc: the key that signed the burn has one bc1q address, worked out from the signature; anything else gives none', async () => {
+  const k = await keys();
+  assert.equal(tx.btcAddressOf(BURN, HOLDER, k), HOLDER_BTC);
+  assert.equal(tx.btcAddressOf(BURN, ISSUED_TO, k), null, 'not the wallet that sent it');
+  assert.equal(tx.btcAddressOf({ ...BURN, nonce: '0x7f' }, HOLDER, k), null, 'a changed field changes the key');
+  assert.equal(tx.btcAddressOf({ ...BURN, yParity: BURN.yParity === '0x0' ? '0x1' : '0x0' }, HOLDER, k), null);
+  for (const t of [{ ...BURN, type: '0x0' }, { ...BURN, accessList: [{}] }, null, {}]) assert.equal(tx.btcAddressOf(t, HOLDER, k), null);
+});
+
+test('txbtc: lock 2, issued to one wallet and redeemed by another: each step names the wallet, and the card says so only once the sats are at the burner\u2019s own address', async () => {
+  const before = replay(), s0 = await before.read(), v0 = tx.lockView(s0);
+  assert.equal(s0.mintedTo, ISSUED_TO); assert.equal(s0.burner, HOLDER); assert.deepEqual(s0.moves.map((m) => [m.from, m.to]), [[ISSUED_TO, HOLDER]]);
+  assert.deepEqual(v0.steps.map((x) => `${x.key} ${x.state}`), ['paid done', 'minted done', 'moved done', 'burned done', 'claimed pending']);
+  assert.equal(v0.status, 'Burned, claim pending'); assert.equal(v0.sum, null);
+  assert.ok(!before.asked.includes('eth_getTransactionByHash'), 'the burn is not read before there is a claim to check');
+
+  const v1 = tx.lockView(await replay({ paidTo: HOLDER_BTC }).read()), last = v1.steps.at(-1);
+  assert.equal(v1.status, 'Redeemed'); assert.match(v1.sum, /^Minted to one wallet, redeemed by another\./);
+  const went = '99,624 sats went to the Bitcoin address of the wallet that burned the token.';
+  assert.equal(last.note, `${went} The payment names the burn.`);
+  const silent = tx.lockView(await replay({ paidTo: HOLDER_BTC, note: `txBTC burn 0x${'0'.repeat(64)}` }).read());
+  assert.equal(silent.steps.at(-1).note, went, 'another burn\u2019s hash is not this one\u2019s');
+
+  const d = doc(), card = tx.drawLock(d, await replay({ paidTo: HOLDER_BTC }).read(), { links: DATA.links, n: 2 });
+  assert.equal(txt(card.querySelector('.sum')), v1.sum); assert.equal(card.querySelector('.chip').className, 'chip');
+  const href = (k) => [...card.querySelectorAll(`[data-step="${k}"] .refs a`)].map((a) => a.getAttribute('href'));
+  assert.ok(href('minted').includes(`https://etherscan.io/address/${ISSUED_TO}`)); assert.ok(href('moved').includes(`https://etherscan.io/address/${HOLDER}`));
+  assert.ok(href('burned').includes(`https://etherscan.io/address/${HOLDER}`)); assert.ok(href('claimed').includes(`https://mempool.space/address/${HOLDER_BTC}`));
+  for (const a of card.querySelectorAll('a[target]')) assert.equal(a.rel, 'noopener noreferrer');
+});
+
+test('txbtc: a claim is never said to be the burner\u2019s without the check: another address, no block yet, or a payment that could not be read', async () => {
+  const other = tx.lockView(await replay({ paidTo: BOUND_ADDRESS }).read());
+  assert.equal(other.status, 'Redeemed'); assert.equal(other.sum, null); assert.equal(other.steps.at(-1).note, '99,624 sats left the lock.');
+  const waiting = tx.lockView(await replay({ paidTo: HOLDER_BTC, confirmed: false }).read());
+  assert.equal(waiting.sum, null); assert.equal(waiting.steps.at(-1).state, 'active');
+  const unread = tx.lockView(await replay({ paidTo: HOLDER_BTC, txFails: true }).read());
+  assert.equal(unread.sum, null); assert.equal(unread.steps.at(-1).note, 'The lock\u2019s coin is spent.');
 });

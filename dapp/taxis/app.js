@@ -1,5 +1,5 @@
 import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=d236ae6e';
-import { mountTxbtc } from '/taxis/txbtc.js?cb=daa5c830';
+import { mountTxbtc } from '/taxis/txbtc.js?cb=d5c8b13c';
 import { makeRpc, makeBtc, readPool } from '/taxis/tracker.js?cb=29bdf8af';
 
 // The page wires real dependencies only: the data file and the Ethereum reader (the site's wallet route). What each part draws and how it behaves is in ui.js and
@@ -20,6 +20,8 @@ async function loadData() {
 let rpc = null, btc = null;
 const eth = async () => (rpc ||= await makeRpc());
 const bitcoin = async () => (btc ||= await makeBtc());
+// the site's curve and hash library, loaded only when a redeemed lock is there to check
+const keys = () => import('/vendor/tacit-deps.min.js');
 const readEth = (address) => async () => readPool(await eth(), address);
 
 function main() {
@@ -52,7 +54,7 @@ function main() {
     const every = Math.max(20, Math.min(300, Number(rule.refreshSeconds) || RULE.refreshSeconds));
     for (const h of Object.values(handles)) if (h.pool) mountPool({ box: h.pool, read: readEth(address), every }).start();
     mountLife({ root: $('life'), runs: data.life?.runs });
-    mountTxbtc({ root: $('txbtc-list'), locks: data.txbtc, links: data.links, rpc: eth, btc: bitcoin, every, drawn: () => land({ moved: () => moved }) }).start();
+    mountTxbtc({ root: $('txbtc-list'), locks: data.txbtc, links: data.links, rpc: eth, btc: bitcoin, keys, every, drawn: () => land({ moved: () => moved }) }).start();
   });
 }
 main();
