@@ -40,6 +40,11 @@ test('what is found for an amount that is no longer on the card is not shown', a
   free(); await sleep(60); assert.match(line(), /^About /); assert.match(go().textContent, /^Swap privately/);
   type('#amt', '7'); assert.ok(await says(/Up to 0\.42 ETH goes through/), line());
 });
+test('a coin whose pools carry no amount worth its fees: that is said, with what to do instead, and no amount is offered', async () => {
+  const most = way.most; way.most = 0n; type('#amt', '8');
+  assert.ok(await says(/fair price\. No amount worth its fees goes through: swap to it publicly, or receive another coin\.$/), line()); assert.equal(go().textContent.trim(), 'Try another coin'); assert.equal(go().disabled, true);
+  way.most = most; type('#amt', '7'); assert.ok(await says(/Up to 0\.42 ETH goes through/), line());
+});
 test('read again a minute on, the amount named stays while it is looked at again, and follows the pools', async () => {
   const now = Date.now; try {
     Date.now = () => now() + 61_000; way.looked.length = 0; const free = held(); way.most = 30_000_000n; type('#amt', '7.0'); type('#amt', '7');

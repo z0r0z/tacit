@@ -3762,18 +3762,25 @@ export async function anyOutCheck(asset, token, wei) {
   return last.thin ? { ...last, ways } : last;
 }
 const thinAt = (dx, pays, tenth) => tenth > 0n && pays * (dx / 10n) * 100n < tenth * dx * 98n;
-// Sizes each a cube root of ten under the last, in millionths: the third one down from any of them is its tenth, so eight quotes of a route say of six sizes whether it carries them.
-const ANY_STEPS = Object.freeze([1_000_000n, 464_159n, 215_443n, 100_000n, 46_416n, 21_544n, 10_000n, 4_642n, 2_154n, 1_000n]);
+// Sizes each a cube root of ten under the last: the third one down from any of them is its tenth, so eight quotes of a route say of six sizes whether it carries them.
+const ANY_STEPS = Object.freeze([1_000_000n, 464_159n, 215_443n]);
+const anySize = (dx, i) => dx * ANY_STEPS[i % 3] / (ANY_STEPS[0] * 10n ** BigInt(Math.floor(i / 3)));
 /// For `wei` that `anyOutCheck` found too thin, as `was` says: about the most of it that the same routes carry, held a little inside the 2%, as the pools are looked at once more when the swap is sent.
-/// → bigint, 0n where they do not carry a hundredth of it. (A look at every route may still know better, so the amount is put to `anyOutCheck` before it is used.)
+/// → bigint, 0n where they do not carry a ten-thousandth of it, null where the nodes did not say. (A look at every route may still know better, so the amount is put to `anyOutCheck` before it is used.)
 export async function anyOutMost(asset, token, wei, was) {
-  const dx = BigInt(wei), pays = new Map([[dx, was.quoted], [dx / 10n, was.tenth]]), size = ANY_STEPS.map((s) => dx * s / ANY_STEPS[0]), most = 0.017;
+  const dx = BigInt(wei), pays = new Map([[dx, was.quoted], [dx / 10n, was.tenth]]), size = [dx], most = 0.017;
   const ask = (xs) => Promise.all([...new Set(xs)].filter((x) => x > 0n && !pays.has(x)).map(async (x) => { pays.set(x, await anyOutQuote(asset, token, x, true, { among: was.ways })); }));
   // what the size costs: how far the rate of `x` is under the rate of its tenth, as a part of one
   const costs = (x, tenth) => { const a = pays.get(x) ?? 0n, b = pays.get(tenth) ?? 0n; return a > 0n && b > 0n && x > 0n ? 1 - Number(a * tenth * 1_000_000n / (b * x)) / 1e6 : 1; };
-  await ask(size.slice(1));
-  const k = size.findIndex((x, i) => i > 0 && i + 3 < size.length && costs(x, size[i + 3]) <= most);
-  if (k < 0) return 0n;
+  // (down to a hundredth of it; where they carry none of those either, to a ten-thousandth)
+  let k = -1;
+  for (const last of [9, 15]) {
+    while (size.length <= last) size.push(anySize(dx, size.length));
+    await ask(size);
+    k = size.findIndex((x, i) => i > 0 && i + 3 < size.length && costs(x, size[i + 3]) <= most);
+    if (k > 0) break;
+  }
+  if (k < 0) return size.slice(-3).some((x) => pays.get(x) > 0n) ? 0n : null;
   // the limit is between this size and the one above it: where the cost would reach it, if it grew evenly between them, and half way there
   const low = Math.max(costs(size[k], size[k + 3]), 1e-4), high = costs(size[k - 1], size[k + 2]), step = Number(size[k - 1]) / Number(size[k]);
   const part = high > low ? Math.min(Math.max(Math.log(most / low) / Math.log(high / low), 0), 1) : 0;

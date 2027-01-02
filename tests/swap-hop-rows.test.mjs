@@ -153,9 +153,16 @@ await check('an amount too little for its fees is refused, and the least at whic
   const d = await why(dear, eth(0.3)); assert.match(d.message, /running the swap costs 0\.02 ETH right now, more than the wallet pays/);
   const v = await dear.fits(1, eth(0.3), base.out, d); assert.equal(v, eth(0.47)); assert.equal(await why(dear, v), null);
 });
+await check('where the pools carry no amount that is worth its fees, that is the answer, whichever way the amount was refused', async () => {
+  // (carries R / 44 = 0.227 of ETH 10; worth its fees of 0.021 from 0.21 on)
+  const at = (R, most) => priced({ price: pool((wei) => 3000n * R * wei / (R + wei)), most: async () => most });
+  const small = at(4n * E18, 9n * E18 / 100n), e = await why(small, eth(40)); assert.ok(e.pools); assert.equal(await small.fits(1, eth(40), base.out, e), 0n, '0.11 would go through, and a fifth of it in fees');
+  const some = at(20n * E18, 45n * E18 / 100n); assert.equal(await some.fits(1, eth(40), base.out, await why(some, eth(40))), eth(0.47), 'a small part of a large amount is still named');
+  const low = await why(small, eth(0.015)); assert.ok(low.worth && !low.pools); assert.equal(await small.fits(1, eth(0.015), base.out, low), 0n, 'nor does the least that would be worth them');
+});
 await check('no amount is named where none was seen to go through', async () => {
-  const thin = pool((wei) => 3000n * (wei > 10n ** 12n ? 10n ** 12n : wei)), shut = priced({ price: thin, most: async () => 0n }), e = await why(shut, eth(1)); assert.ok(e.pools); assert.equal(await shut.fits(1, eth(1), base.out, e), null);
-  let n = 0; const flaky = priced({ price: async (...a) => { if (n++) throw new Error('Failed to fetch'); return thin(...a); }, most: async () => E18 / 10n }), f = await why(flaky, eth(1)); assert.equal(await flaky.fits(1, eth(1), base.out, f), null);
+  const thin = pool((wei) => 3000n * (wei > 10n ** 12n ? 10n ** 12n : wei)), shut = priced({ price: thin, most: async () => null }), e = await why(shut, eth(1)); assert.ok(e.pools); assert.equal(await shut.fits(1, eth(1), base.out, e), null, 'the nodes did not say');
+  let n = 0; const flaky = priced({ price: async (...a) => { if (n++) throw new Error('Failed to fetch'); return thin(...a); }, most: async () => 9n * E18 / 10n }), f = await why(flaky, eth(1)); assert.equal(await flaky.fits(1, eth(1), base.out, f), null, 'nor when the one found could not be priced'); assert.equal(n, 2);
 });
 // a deposit and a send over a stand-in wallet: `deposit(n, options)` and `exit(n, options)` are told which try they are, `view(n)` which read
 function moving({ deposit = async () => {}, exit = async () => {}, view = async (n) => ({ rows: [], balances: { 1: n === 1 && !row ? '0' : '99000000' } }), swap = {}, code = '0x', account = () => '0xabc', asks = [] }, row = null) {

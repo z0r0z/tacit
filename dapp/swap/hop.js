@@ -162,7 +162,7 @@ export function makeHops(env) {
     // (the wallet pays a swap's fee only up to a share of what it sends: found here, not after the deposit)
     const capped = (u) => !!h.wm.feeCap && run > h.wm.feeCap(from, u - flat);
     // (`worth(u)`: `u` would be taken, and not a tenth of it or more would go in fees: the point from which the card stops warning of them)
-    const tooLittle = (why) => Object.assign(new Error(why), { worth: (u) => !capped(u) && (flat + run) * 10n < u });
+    const worth = (u) => !capped(u) && (flat + run) * 10n < u, tooLittle = (why) => Object.assign(new Error(why), { worth });
     if (capped(units)) throw tooLittle(`That is too little: running the swap costs ${fig(run)} ${SYM[from]} right now, more than the wallet pays on this amount.`);
     const spend = spendOf(units);
     if (spend <= 0n) throw tooLittle(`That is too little: the fees come to ${fig(flat + run)} ${SYM[from]} right now.`);
@@ -174,14 +174,15 @@ export function makeHops(env) {
       if (got.floor <= 0n && h.rpc && !(await h.rpc('eth_blockNumber', []).then(() => true, () => false))) throw passing(new Error('The price could not be read just now. Try again in a minute.'));
     }
     if (got.floor <= 0n) throw new Error(desk ? `There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.` : `Uniswap has no price for ${out.symbol} to hold a private swap to. Swap to it publicly, or receive another coin.`);
-    if (got.thin) throw Object.assign(new Error(desk ? `The ${out.symbol} pools are too thin for this much. Try less.` : `Uniswap’s ${out.symbol} pools are too thin to hold a private swap of this much to a fair price.`), { pools: { spend, ...got } });
+    if (got.thin) throw Object.assign(new Error(desk ? `The ${out.symbol} pools are too thin for this much. Try less.` : `Uniswap’s ${out.symbol} pools are too thin to hold a private swap of this much to a fair price.`), { pools: { spend, worth, ...got } });
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
     // `about`: what it should bring at the price of now, with the same room kept; `floor`: the least the swap is held to
     return { lands, sendFee, depositFee: units - lands, bounty: run, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
   }
 
   // For an amount `quote` refused for its size (`e`: what it threw), a round one near it that does go through: the least that is worth its fees, or about the most the pools carry. It is priced in full
-  // before it is named, so a press of it is not refused again. Null when there is none to name. `was`: the one named when the same amount was refused before, which is looked at first.
+  // before it is named, so a press of it is not refused again. 0n when the pools carry none that is worth its fees, null when none was found or the nodes did not say. `was`: the one named when the
+  // same amount was refused before, which is looked at first.
   const two = (u, up = false) => { const p = 10n ** BigInt(Math.max(0, String(u).length - 2)); return ((up ? u + p - 1n : u) / p) * p; };   // (two figures of it)
   async function fits(from, units, out, e, was = null) {
     const refused = (u) => quote(from, u, out, { recent: true }).then(() => null, (x) => x);
@@ -190,13 +191,16 @@ export function makeHops(env) {
       let low = units, high = units * 2n;
       while (!e.worth(high)) { low = high; high *= 2n; if (high > 10n ** 18n) return null; }
       while (high - low > high / 1000n + 1n) { const mid = (low + high) / 2n; if (e.worth(mid)) high = mid; else low = mid; }
-      const u = two(high + high / 10n, true);   // (a tenth over: what the run costs moves with gas)
-      return (await refused(u)) ? null : u;
+      const u = two(high + high / 10n, true), no = await refused(u);   // (a tenth over: what the run costs moves with gas)
+      return !no ? u : no.pools ? 0n : null;
     }
     const { wm } = await load(), cost = units * UNIT - e.pools.spend;   // (what the fees take of any amount)
     for (let i = 0, at = units, pools = e.pools; i < 3 && pools; i++) {
-      const u = two((await wm.anyOutMost(from, out.token, pools.spend, pools) + cost) / UNIT);
-      if (u * UNIT <= cost || u >= at) return null;
+      const most = await wm.anyOutMost(from, out.token, pools.spend, pools);
+      if (most == null) return null;
+      const u = two((most + cost) / UNIT);
+      if (!pools.worth(u)) return 0n;
+      if (u >= at) return null;
       const no = await refused(u);
       if (!no) return u;
       at = u; pools = no.pools;   // (every route was looked at for it, and it says which ones count here)

@@ -1300,7 +1300,7 @@ function button(q, r, kind, gate) {
     if (bal != null && need > bal) return [`Not enough ${pay.sym}`, false];
     const hq = hopNow();
     if (!hq) return ['Reading the terms…', false];
-    if (hq.err) return hq.again ? ['Try again', true] : hq.fits ? [`Use ${hopFits(hq)}`, true, 'priv'] : ['Try another amount or coin', false];
+    if (hq.err) return hq.again ? ['Try again', true] : hq.fits ? [`Use ${hopFits(hq)}`, true, 'priv'] : [hq.fits === 0n ? 'Try another coin' : 'Try another amount or coin', false];
     return [S.to ? `Swap privately → ${who(S.to)}` : 'Swap privately to your wallet', true, 'priv'];
   }
   if (S.toBad && !S.outP) return ['Check the address', false];
@@ -1964,7 +1964,7 @@ function hopPrice(now_ = false) {
         if (q.again && HOP.q?.t && Date.now() - HOP.q.t < 300_000) return;
         if (q.err && HOP.q?.err === q.err) q.fits = HOP.q.fits;   // (refused again a minute on, in the same words: what was offered stays while it is looked at again)
         HOP.q = q; paintQuote();
-        // refused for its size: an amount that does go through is looked for, and offered
+        // refused for its size: an amount that does go through is looked for, and offered (0n: there is none worth its fees)
         if (q.why?.worth || q.why?.pools) hopLoad().then((h) => h.fits(from, units, out, q.why, q.fits)).then((u) => { if (HOP.q === q && q.fits !== u) { q.fits = u; paintQuote(); } }, () => {});
       });
   };
@@ -2008,7 +2008,7 @@ function paintHop() {
     fitSize(out);
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
-    : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err) + (!q.fits ? '' : q.why.pools ? ` Up to <b>${esc(hopFits(q))}</b> goes through.` : ` From <b>${esc(hopFits(q))}</b> up, the fees are under a tenth.`)
+    : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err) + (q.fits === 0n ? ' No amount worth its fees goes through: swap to it publicly, or receive another coin.' : !q.fits ? '' : q.why.pools ? ` Up to <b>${esc(hopFits(q))}</b> goes through.` : ` From <b>${esc(hopFits(q))}</b> up, the fees are under a tenth.`)
       // (the send pays the fee of that day, so the figure is not a promise: by itself it goes down to 2% under it, by a press it is asked again)
       : `About <b>${fig(q.about)} ${esc(get)}</b> at current fees. ${HOP.auto ? `At least <b>${fig(q.floor * 98n / 100n)} ${esc(get)}</b>, or it waits for you to confirm.`
         : `At least <b>${fig(q.floor)}</b> as things stand: both can change while you wait, and you confirm the final minimum before it’s sent.`} ${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;

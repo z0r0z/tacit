@@ -102,15 +102,15 @@ test('the most of an amount that the pools carry is found near its limit and ins
   // (a pool of two coins holding R of the one paid in carries R / 44 within the 2%; one whose depth ends at a price carries a fiftieth more than that depth)
   const R = (n) => ({ [`${WETH}>${TOK}:3000`]: [n * E18, 3000n * n * E18] }), usd = { [`${WETH}>${USDC}:500`]: [50_000n * E18, 150_000_000_000_000n], [`${USDC}>${TOK}:3000`]: [120_000_000_000n, 120_000n * E18] };
   for (const [what, o, wei, limit] of [['a little too much', { v3: R(40n) }, E18, 40 / 44], ['far too much', { v3: R(40n) }, 30n * E18, 40 / 44], ['on v2', { v2: [40n * E18, 120_000n * E18] }, 5n * E18, 40 / 44], ['through USDC', { v3: usd }, 7n * E18, 40 / 44],
-    ['two pools, one cheaper and small', { v3: { ...R(400n), [`${WETH}>${TOK}:100`]: [4n * E18, 12_200n * E18] } }, 20n * E18, 400 / 44]]) {
+    ['two hundred times too much', { v3: R(10n) }, 40n * E18, 10 / 44], ['two pools, one cheaper and small', { v3: { ...R(400n), [`${WETH}>${TOK}:100`]: [4n * E18, 12_200n * E18] } }, 20n * E18, 400 / 44]]) {
     const r = await check(o, wei); assert.equal(r.thin, true, what); assert.ok(r.ways.length >= 1 && r.ways.length <= 3, what);
     const m = market(o), most = await anyOutMost(ETH, '0x' + TOK, wei, r), got = Number(most) / 1e18;
     assert.ok(got > limit * 0.6 && got < limit, `${what}: ${got} of ${limit}`); assert.ok(m.asked.length <= 40, `${what}: ${m.asked.length} quotes`);
     assert.equal((await anyOutCheck(ETH, '0x' + TOK, most)).thin, false, `${what}: and it is taken`);
   }
 });
-test('where not a hundredth of it is carried, or the nodes stop answering, no amount is named', async () => {
+test('where not a ten-thousandth of it is carried, or the nodes stop answering, no amount is named', async () => {
   const o = { v3: { [`${WETH}>${TOK}:3000`]: [E18 / 10n, 300n * E18] } }, r = await check(o, 30n * E18); assert.equal(r.thin, true);
   market(o); assert.equal(await anyOutMost(ETH, '0x' + TOK, 30n * E18, r), 0n);
-  const p = { v3: { [`${WETH}>${TOK}:3000`]: [40n * E18, 120_000n * E18] } }, q = await check(p, 5n * E18); market({ ...p, fails: () => true }); assert.equal(await anyOutMost(ETH, '0x' + TOK, 5n * E18, q), 0n);
+  const p = { v3: { [`${WETH}>${TOK}:3000`]: [40n * E18, 120_000n * E18] } }, q = await check(p, 5n * E18); market({ ...p, fails: () => true }); assert.equal(await anyOutMost(ETH, '0x' + TOK, 5n * E18, q), null, 'and it is not said that there is none');
 });
