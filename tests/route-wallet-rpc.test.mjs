@@ -18,6 +18,9 @@ const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`)
 const sealedUrl = pathToFileURL(new URL('../dapp/sealed-request.js', import.meta.url).pathname).href;
 const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8').replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
+// (the page's own connection, which comes and goes: what private-route.js hears of it)
+const ups = []; globalThis.addEventListener ??= (type, f) => { if (type === 'online') ups.push(f); };
+const line = (up) => { Object.defineProperty(globalThis, 'navigator', { value: { onLine: up }, configurable: true, writable: true }); if (up) for (const f of ups) f(); };
 const dir = mkdtempSync(join(tmpdir(), 'route-wallet-rpc-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
 const { ROUTE, rpcFetch, walletRpcFetch, bundlerFetch } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
@@ -188,6 +191,21 @@ await check('a voice the gateway has no node for is no answer, and nothing is as
   reset();
   await assert.rejects(jsonRpc([NODE], walletRpcFetch(1, { voice: 2 }))('eth_getBalance', ['0xaa', 'latest']), /no node answered/);
   assert.equal(seen.node, 0);
+});
+
+// (the last check: for ten seconds after the connection is back, no road is left alone)
+await check('a connection that was down is not held against the road, and one that comes back ends the rest of a road that had failed', async () => {
+  reset(); const w = wallet(), read = () => w('eth_getBalance', ['0xaa', 'latest']);
+  line(false); walletUp = false; await read(); assert.equal(seen.node, 1, 'no road with the connection down');
+  walletUp = true; line(true); assert.equal(await read(), '0x10'); assert.equal(seen.node, 1, 'the next read goes by the road, not in the open');
+  walletUp = false; await read(); assert.equal(seen.node, 2); walletUp = true; assert.equal(await read(), '0x10', 'nor is a road that fails in the first seconds of a connection left alone'); assert.equal(seen.node, 2);
+  // a road that answers that it cannot is left alone, whatever the connection
+  let sends = 0; const full = jsonRpc([NODE], rpcFetch(BASE, { now: () => clock, send: async () => { sends++; return new Response('{}', { status: 503 }); } }));
+  assert.equal(await full('eth_blockNumber'), '0xd1'); assert.equal(await full('eth_blockNumber'), '0xd1'); assert.equal(sends, 1);
+  const real = Date.now; try {
+    Date.now = () => real() + 11_000; walletUp = false; await read(); walletUp = true; const tried = seen.envelopes.r; assert.equal(await read(), '0xd1'); assert.equal(seen.envelopes.r, tried, 'and later on a road that fails rests as before');
+    line(false); line(true); assert.equal(await read(), '0x10', 'until the connection has been away and back');
+  } finally { Date.now = real; walletUp = true; }
 });
 
 globalThis.fetch = realFetch;
