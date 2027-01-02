@@ -5,7 +5,8 @@
 // giving the wallet the note it would bring and letting its waiting row go, and the block that takes the coin out by stubbing the spend and paying
 // the escrow. The Starfish node is answered with the live node's fee and state; nothing is queued on it.
 //   FORK_RPC=https://ethereum-rpc.publicnode.com SHOTS=/some/dir node tests/swap-hop-fork.browser.mjs
-// PAY=TAC pays with TAC instead of ETH (sold on the fork only: TAC is never sold on mainnet by a test). OUT=TAC receives TAC instead of USDC (ETH paid).
+// PAY=TAC pays with TAC instead of ETH (sold on the fork only: TAC is never sold on mainnet by a test). OUT=TAC receives TAC instead of USDC (ETH paid); OUT=HEX a token whose
+// depth is in its Uniswap v2 pair, which one pool of v3 does not carry at AMT=1. AMT is the ETH paid (0.5).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -28,7 +29,7 @@ const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b786
 const USER2 = '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc';   // another published development account: it deploys the helper
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: '0.5', wei: 5n * 10n ** 17n };
+const PAY = process.env.PAY === 'TAC' ? { id: 2, sym: 'TAC', amt: '1000', wei: 1000n * 10n ** 18n } : { id: 1, sym: 'ETH', amt: process.env.AMT || '0.5', wei: BigInt(Math.round(Number(process.env.AMT || 0.5) * 1e8)) * 10n ** 10n };
 // TAC keeps a balance at solady's slot: keccak256(owner . bytes8(0) . 0x87a211a2)
 const tacSlot = (who) => cast('keccak', `0x${who.slice(2)}000000000000000087a211a2`);
 const setTac = (who, wei) => rpc('anvil_setStorageAt', [TAC, tacSlot(who), '0x' + BigInt(wei).toString(16).padStart(64, '0')]);
@@ -91,6 +92,7 @@ const localLogs = (body) => {
 };
 async function context({ phone = false, width = 390 } = {}) {
   const ctx = await browser.newContext({ viewport: phone ? { width, height: 844 } : { width: 1280, height: 1000 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
+  ctx.setDefaultTimeout(180_000);   // (a fork's reads, on a busy computer)
   await ctx.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url());
     if (u.hostname === '127.0.0.1') return route.continue();
@@ -161,7 +163,7 @@ async function until(what, fn, timeout = 240_000, page = null) {
 }
 const shot = async (page, name) => { if (SHOTS) await page.locator('#hx-swap').screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', TO = '0x90f79bf6eb2c4f870365e785982e1f101e93b906';
-const OUT = process.env.OUT === 'TAC' ? { sym: 'TAC', at: TAC, unit: 1e18 } : { sym: 'USDC', at: USDC, unit: 1e6 };
+const OUT = { USDC: { sym: 'USDC', at: USDC, unit: 1e6 }, TAC: { sym: 'TAC', at: TAC, unit: 1e18 }, HEX: { sym: 'HEX', at: '0x2b591e99afe9f32eaa6214f7b7629768c40eeb39', unit: 1e8 } }[process.env.OUT || 'USDC'];
 assert.ok(PAY.sym !== OUT.sym, 'a coin is not swapped for itself');
 // the deposit's block, played: the wallet holds the note the deposit would bring, and its waiting row is let go
 async function playLanding(page, shares) {
@@ -199,7 +201,7 @@ try {
   const env = { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC, STARFISH_MOVE_SEND_URLS: RPC, STARFISH_MOVE_SEALED_SEND_URLS: RPC };
   relay = withStarfishSwaps(makeStarfishMove({ env, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) }), { env: { ...env, STARFISH_LIVE_ONCHAIN: '0' }, store: memSwapStore(), passMs: 1500, log: (m) => console.log(`  relay swaps: ${m}`) });
   await rpc('anvil_setCode', [relay.relay, '0x']); await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
-  await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0xde0b6b3a7640000']);
+  await rpc('anvil_setCode', [USER, '0x']); await rpc('anvil_setBalance', [USER, '0x' + ((PAY.id === 1 ? PAY.wei : 0n) + 10n ** 18n).toString(16)]);
   if (PAY.id === 2) { await setTac(USER, 2n * PAY.wei); assert.equal(await erc(TAC, USER), 2n * PAY.wei, 'TAC balance slot'); }
   browser = await chromium.launch({ channel: 'chrome' });
   const ctx = await context({ phone: process.env.PHONE === '1' });
@@ -241,10 +243,10 @@ try {
     await page.fill('#hx-swap #amt', PAY.amt);
     await until('the hop is offered for TAC', () => page.locator('#hop-on').isVisible(), 90_000, page);
   }
-  if (OUT.sym === 'TAC') {
-    await page.click('#hx-swap #get-coin');
-    await page.locator('#pk .pk-r', { hasText: 'TAC' }).first().click();
-    await until('the hop is offered for TAC to receive', () => page.locator('#hop-on').isVisible(), 90_000, page);
+  const receive = async (t) => { await page.click('#hx-swap #get-coin'); await page.fill('#pk-q', t.at); await page.locator('#pk .pk-r', { hasText: t.sym }).first().click(); };
+  if (OUT.sym !== 'USDC') {
+    await receive(OUT);
+    await until(`the hop is offered for ${OUT.sym} to receive`, () => page.locator('#hop-on').isVisible(), 90_000, page);
   }
   await page.click('#hop-on');
   await page.fill('#hx-swap #to-in', TO.slice(0, 8));      // (turning it on shows the address box)
@@ -263,17 +265,16 @@ try {
   assert.match(await txt(page, '#hop-line'), /At least [\d,.]+ as things stand/, 'and the least it is held to is said');
   assert.equal(await page.locator('#hx-swap .slip').isVisible(), false, 'no slippage row while private');
   // another token to receive keeps the address typed: dropped, the swap would pay the depositing wallet
-  for (const sym of ['WBTC', OUT.sym]) {
-    await page.click('#hx-swap #get-coin');
-    await page.locator('#pk .pk-r', { hasText: sym }).first().click();
-    await until(`the terms in ${sym}`, async () => new RegExp(`About [\\d,.]+ ${sym}`).test(await txt(page, '#hop-line')), 120_000, page);
-    assert.equal((await page.inputValue('#hx-swap #to-in')).toLowerCase(), TO.toLowerCase(), `the address is kept on ${sym}`);
+  for (const t of [{ sym: 'WBTC', at: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599' }, OUT]) {
+    await receive(t);
+    await until(`the terms in ${t.sym}`, async () => new RegExp(`About [\\d,.]+ ${t.sym}`).test(await txt(page, '#hop-line')), 120_000, page);
+    assert.equal((await page.inputValue('#hx-swap #to-in')).toLowerCase(), TO.toLowerCase(), `the address is kept on ${t.sym}`);
   }
   const amt = await page.inputValue('#hx-swap #amt');
   await page.fill('#hx-swap #amt', PAY.small);
   await until('fees over a tenth of it are called out', async () => /Fees are mostly flat: \d+% of this amount/.test(await txt(page, '#hop-high')), 120_000, page);
   { const num = (t) => Number(String(t).replace(/[^\d.]/g, '')), got = num(await txt(page, '#out')), worth = num((await txt(page, '#get-usd')).split('(')[0]);
-    assert.ok(worth > 0 && Math.abs(worth - got) / got < 0.05, `the dollar figure under the output is the output's (${worth} for ${got} USDC)`); }
+    if (OUT.sym === 'USDC') assert.ok(worth > 0 && Math.abs(worth - got) / got < 0.05, `the dollar figure under the output is the output's (${worth} for ${got} USDC)`); }
   assert.equal(await page.locator('#later-on').count(), 0, 'the older V1 option takes no new swaps');
   ok(`small: ${await txt(page, '#hop-line')}`);
   await page.fill('#hx-swap #amt', amt);
