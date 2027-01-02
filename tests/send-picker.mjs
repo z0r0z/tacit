@@ -134,6 +134,12 @@ const run = async (w, h, phone) => {
   await page.fill('#hx-amt', '0.3');
   const kept = await page.evaluate(() => { location.hash = '#card=send:eth'; document.querySelector('#hx-amt').dispatchEvent(new Event('input', { bubbles: true })); return location.hash; });
   ok(kept === '#card=send:eth' && await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'eth', null, { timeout: 10000 }).then(() => true, () => false), `${tag}: a link opened while the card is painted again is read all the same (${kept})`);
+  // a sheet that closes writes the address too: a link opened in the same moment is read all the same
+  await take(page, 'btc');
+  await page.evaluate(() => { location.hash = '#wallet'; });
+  await page.waitForSelector('#sheet-wallet[open]', { timeout: 30000 });
+  await page.evaluate(() => { document.querySelector('#sheet-wallet').close(); location.hash = '#card=send:eth'; });
+  ok(await page.waitForFunction(() => document.querySelector('#hx-sa')?.value === 'eth', null, { timeout: 10000 }).then(() => true, () => false), `${tag}: and so is a link opened as a sheet closes`);
   await open(page);
   ok(await visible(page) === `${PRIVATE},eth` && await homes(page) === 'Starfish,V1 pool', `${tag}: and it is listed, under the V1 pool's name (${await homes(page)})`);
   await page.keyboard.press('Escape');
