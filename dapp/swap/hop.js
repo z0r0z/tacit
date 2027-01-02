@@ -70,14 +70,7 @@ export function makeHops(env) {
         readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
         getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
         logSpans: true,
-        getLogs: async (filter) => {
-          const born = lc(filter.address) === v2.V2_CONTRACTS.chain ? 26645808n : 26599069n;
-          const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-          const node = jr.jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 });
-          const last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await node('eth_blockNumber', [])), asks = [];
-          for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
-          return (await Promise.all(asks)).flat();
-        },
+        getLogs: logsBySpans(jr.jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), (address) => (address === v2.V2_CONTRACTS.chain ? 26645808n : 26599069n)),
         // main's own reading of a receipt across the endpoints, as the Starfish page asks it
         txStatus: (hash) => wm.receiptStatus(each, hash),
         sendTx: ({ to, data, value = 0n }) => { asks++; return env.wallet.sendTx({ to, data, value: BigInt(value), from: env.account(), label: 'Deposit into Starfish' }); },
@@ -151,6 +144,19 @@ export function makeHops(env) {
       const h = await load();
       if (from) await Promise.all([soon('fee', feeRead(h)), soon(`terms:${from}`, termsRead(h, from))]);
     } catch { /* read again when it is needed */ }
+  }
+
+  // What a press waits for besides its price, read while the figures are looked at: the private balance, where this device keeps its key; else what of a first visit is small. Nothing is signed, and nothing
+  // asked of the wallet. Once in five minutes for an account: a press reads on from there.
+  const readied = new Map();
+  async function ready() {
+    const who = lc(env.account());
+    if (!who || busy || ticking || Date.now() - (readied.get(who) ?? -Infinity) < 300_000) return;
+    readied.set(who, Date.now());
+    try {
+      const s = await open(false);
+      if (s) await s.w.view(); else (await load()).wm.readAhead?.({ blocks: false });
+    } catch { readied.delete(who); /* (the press reads it) */ }
   }
 
   // What a hop of `units` of the coin `from` would pay out as `out`, and what it costs on the way. Asked before anything is sent: a coin that cannot
@@ -440,7 +446,20 @@ export function makeHops(env) {
     }).join('');
   }
 
-  return { quote, fits, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
+  return { quote, fits, warm, ready, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
+}
+
+/// A `getLogs` for a contract whose history is longer than a node reads at once: 9,500 blocks a read, from its first block (`bornOf(address)`) on, all asked for together.
+/// How high the chain is only says how many reads that takes, the last of them being open-ended: one look at it does for five minutes, for a range that starts below it.
+export function logsBySpans(node, bornOf) {
+  let top = { at: 0, n: 0n };
+  return async (filter) => {
+    const born = bornOf(lc(filter.address)), given = BigInt(/^0x/.test(filter.fromBlock || '') ? filter.fromBlock : 0), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, from = given > born ? given : born;
+    if (last == null && (from > top.n || Date.now() - top.at > 300_000)) top = { at: Date.now(), n: BigInt(await node('eth_blockNumber', [])) };
+    const head = last ?? top.n, asks = [];
+    for (let a = from; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
+    return (await Promise.all(asks)).flat();
+  };
 }
 
 /// A raw token figure in its own decimals, written as the swap card writes one: its thousands apart, and cut, never rounded up, as it also says the least a swap may bring.

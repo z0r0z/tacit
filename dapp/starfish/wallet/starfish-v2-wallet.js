@@ -211,9 +211,13 @@ async function chainInfo() {
   ]);
   return { ...fallback, tac, switchedTac, dai, wsteth, boxHash };
 }
-async function initWallet() {
+function startWasm() {
   if (!wasmReady) wasmReady = initWasm().then((x) => { wasmOutput = x; return x; }, (e) => { wasmReady = null; throw e; });      // a failed load (a dropped connection) is tried again by the next ask, not kept
-  const [, info] = await Promise.all([wasmReady, chainInfo()]);
+  return wasmReady;
+}
+// `known`: the chain's answers, where they are being read already (`readAhead`); null there is a read that failed, made again here.
+async function initWallet(known = null) {
+  const [, info] = await Promise.all([startWasm(), known ? known.then((x) => x || chainInfo()) : chainInfo()]);
   return info;
 }
 // A second deployment on this site (the SPX page's TidePool) keeps its records apart: `cfg.storeTag` prefixes every key this wallet writes,
@@ -1973,7 +1977,7 @@ async function keptBlocks(wallet, mine, to) {
   mine.resumed = true;
   if (Number(wallet.height()) !== 0) return [];
   let kept = mine.cache ? await mine.cache.load() : [];
-  if (!kept.length && ahead?.of === chainNamed()) kept = await ahead.run;
+  if (!kept.length) kept = (await aheadHere()?.blocks) || [];
   if (kept.length > to) { mine.resumed = false; return []; }   // the node names a lower height than was verified here: not this scan's to judge
   return kept;
 }
@@ -1990,20 +1994,21 @@ async function nodeBlocks(from, to) {
   }
   return got;
 }
-// The chain's blocks are the same for every wallet, and a first visit reads all of them, seconds of it, once the reader has signed. A page that knows a signature is coming has them read from here
-// while it is asked for. They are checked as any blocks are, and held to the chain once more, as kept ones are, before a wallet takes them: nothing in them is the reader's, and nothing of the reader is asked with them.
-const AHEAD_MS = 120_000;
-const chainNamed = () => `${Number(cfg.chainId || 1)}:${String(configuredContracts().chain || '').toLowerCase()}`;
+// What is the same for every wallet, and a first visit reads once its reader has signed, seconds of it: the contract's fixed addresses, where the record of each block is, and the blocks. A page that knows
+// a signature is coming has them read from here while it is asked for; with `blocks: false` the blocks, megabytes of them, are left for when it is. They are checked as any blocks are, and held to the chain
+// once more, as kept ones are, before a wallet takes them: nothing in them is the reader's, and nothing of the reader is asked with them. Each is read once; one that failed (null), again by the next ask.
+const chainNamed = () => JSON.stringify([Number(cfg.chainId || 1), configuredContracts()]);
 let ahead = null;
-export function readAhead() {
-  const of = chainNamed();
-  if (cfg.logSpans !== true || typeof cfg.getLogs !== 'function' || (ahead?.of === of && Date.now() - ahead.at < AHEAD_MS)) return;
-  const read = async () => {
-    const to = Number((await stateWhenRead())?.height || 0), landed = to ? landings(1, to) : null;
-    landed?.catch(() => {});
-    return to ? (await blocksAndRecords(1, to, null, landed)).blocks : [];
-  };
-  ahead = { of, at: Date.now(), run: read().catch(() => []) };
+const aheadHere = () => (ahead?.of === chainNamed() ? ahead : null);
+export function readAhead({ blocks = true } = {}) {
+  if (cfg.logSpans !== true || typeof cfg.getLogs !== 'function') return;
+  const a = aheadHere() || (ahead = { of: chainNamed() }), once = (k, job) => { a[k] ||= job().catch(() => (a[k] = null)); };
+  const had = async (k) => (await a[k]) ?? Promise.reject(new Error('Not read ahead.'));   // (what one of them goes by: where that failed, it fails too, and is asked again with it)
+  startWasm().catch(() => {});
+  once('info', chainInfo);
+  once('to', async () => Number((await stateWhenRead()).height));
+  once('landed', async () => landings(1, await had('to')));
+  if (blocks) once('blocks', async () => { const landed = had('landed'); landed.catch(() => {}); return (await blocksAndRecords(1, await had('to'), null, landed)).blocks; });
 }
 const recordLog = (height, pv, l1) => ({ topics: [PUBLISHED_TOPIC, `0x${word(height)}`], data: `0x${word(32)}${word(strip(pv).length / 2)}${strip(pv)}`, blockNumber: l1 });
 // Runs `job` over `items`, `lanes` at a time. -> the answers in order.
@@ -4409,7 +4414,7 @@ function adapter(root) {
   const sealOut = (intent) => swapSeal(rootBytes(root), sealChain(), lander, OUT_SEAL_SLOT, intent, owner());
   let lander = null;
   let wallet = null;
-  const ready = initWallet().then(async (info) => {
+  const ready = initWallet(aheadHere()?.info).then(async (info) => {
     lander = info.chain;
     wallet = markingBoxes(new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash));
     const short = wallet.shortAddress();

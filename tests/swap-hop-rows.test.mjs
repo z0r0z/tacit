@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 globalThis.namesBox = () => false; globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
 const source = readFileSync(new URL('../dapp/swap/hop.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
-const { makeHops, amount } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { makeHops, amount, logsBySpans } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../dapp/starfish/wallet/code-note.js', import.meta.url))).toString('base64'));
 
 const base = { owner: '0xabc', from: 1, units: '100000000', lands: '99000000', had: '0', floor: '1', bounty: '1', out: { token: '0x' + '22'.repeat(20), symbol: 'WBTC', decimals: 8 }, to: '0x' + 'dd'.repeat(20), at: Date.now() };
@@ -301,6 +301,29 @@ await check('the card is told while a hop is set to go by itself, so that it is 
   const s = moving({ deposit: async (n, options) => out(options), exit: handed });
   assert.equal(s.hops.goes(), false); await s.press(true); assert.equal(s.hops.goes(), true);
   await s.hops.tick(); assert.equal(s.row().stage, 'sending'); assert.equal(s.hops.goes(), false);
+});
+await check('what a press waits for is read while the figure is looked at: the private balance where the key is kept, else what is small of a first visit. Once, and with nothing asked of the wallet', async () => {
+  let views = 0, signed = 0, who = '0xabc', down = false; const ahead = [];
+  const wallet = { ready: Promise.resolve(), view: async () => { views++; if (down) throw new Error('the route is down'); return { rows: [], balances: {} }; } };
+  const hops = makeHops({ storage: { getItem: () => null, setItem: () => {} }, account: () => who, onChange: () => {}, provider: () => null, askYes: async () => true,
+    load: async () => ({ evm: { deriveV2Root: async () => { signed++; return 'r'; } }, factory: { forRoot: () => wallet }, wm: { readAhead: (o) => ahead.push(o) } }) });
+  await hops.ready(); await hops.ready(); assert.deepEqual([views, ahead, signed], [1, [], 0], 'the balance, once');
+  who = '0xdef'; await hops.ready(); await hops.ready(); assert.deepEqual([views, ahead, signed], [1, [{ blocks: false }], 0], 'an account whose key is not kept here: no signature is asked for');
+  who = ''; await hops.ready(); assert.deepEqual([views, ahead.length], [1, 1], 'nobody is connected');
+  who = '0xABC'; down = true; await hops.ready(); assert.equal(views, 1, 'the same account, however it is written');
+  const again = makeHops({ storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, provider: () => null, askYes: async () => true, load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, wm: {} }) });
+  await again.ready(); await again.ready(); assert.equal(views, 3, 'a read that failed is made again, and says nothing');
+});
+await check('the logs of a long history are read 9,500 blocks at a time up to the chain\'s end; how high it is is looked at once in five minutes, and never for a range that names its end', async () => {
+  const asked = []; let head = 26_670_000;
+  const node = async (m, [f] = []) => { if (m === 'eth_blockNumber') { asked.push('head'); return '0x' + head.toString(16); } const r = [f.fromBlock, f.toBlock].map((x) => (x === 'latest' ? x : Number(x))); asked.push(r); return [r[0]]; };
+  const logs = logsBySpans(node, (a) => (a === '0xaa' ? 26_645_808n : 26_599_069n)), from = (n, toBlock = 'latest') => ({ address: '0xAA', topics: [], fromBlock: '0x' + n.toString(16), toBlock }), said = () => asked.splice(0);
+  assert.deepEqual(await logs({ address: '0xAA', topics: [], fromBlock: '0x0', toBlock: 'latest' }), [26645808, 26655308, 26664808]);
+  assert.deepEqual(said(), ['head', [26645808, 26655307], [26655308, 26664807], [26664808, 'latest']]);
+  head += 20; await logs(from(26_669_990)); assert.deepEqual(said(), [[26669990, 'latest']], 'near the end: one read');
+  await logs(from(26_670_010)); assert.deepEqual(said(), ['head', [26670010, 'latest']], 'past the height it knew, it looks again');
+  await logs(from(26_650_000, '0x' + (26_650_005).toString(16))); assert.deepEqual(said(), [[26650000, 26650005]]);
+  const clock = Date.now; Date.now = () => clock() + 301_000; try { await logs(from(26_669_990)); } finally { Date.now = clock; } assert.deepEqual(said(), ['head', [26669990, 'latest']]);
 });
 await check('a figure is written as the public card writes one, and is never more than what it stands for: it also says the least a swap may bring', async () => {
   const E18 = 10n ** 18n;

@@ -668,7 +668,7 @@ const say = (h, cls = '', stick = false) => {
   const q = $('#q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h;
   if (stick || S.busy) try { const r = q.getBoundingClientRect(); if (r.height && r.bottom + 56 > innerHeight && r.top < innerHeight + 300) q.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } catch { }
 };
-function walletChanged() { S.bal = {}; LATER.p2 = {}; LATER.dgas = null; LATER.dgasTok = null; if (hopKept()) { paintHopRows(); hopTick(); } paint(); readBalances().then(paint); if (S.q) requote(true); }
+function walletChanged() { S.bal = {}; LATER.p2 = {}; LATER.dgas = null; LATER.dgasTok = null; if (hopKept()) { paintHopRows(); hopTick(); } hopReady(); paint(); readBalances().then(paint); if (S.q) requote(true); }
 let prompts = 0;   // (what a press asked the wallet for before its swap, signatures and approvals: counted)
 async function signTyped(typed, from) {
   if (lc(W.account || '') !== lc(from)) throw new Error('The wallet’s account changed. Nothing was signed; review it again.');
@@ -1970,13 +1970,16 @@ function hopPrice(now_ = false) {
         // (a figure read minutes ago is better than a word about a node: the press reads it all again before anything is sent)
         if (q.again && HOP.q?.t && Date.now() - HOP.q.t < 300_000) return;
         if (q.err && HOP.q?.err === q.err) q.fits = HOP.q.fits;   // (refused again a minute on, in the same words: what was offered stays while it is looked at again)
-        HOP.q = q; paintQuote();
+        HOP.q = q; paintQuote(); setTimeout(hopReady, 800);
         // refused for its size: an amount that does go through is looked for, and offered (0n: there is none worth its fees)
         if (q.why?.worth || q.why?.pools) hopLoad().then((h) => h.fits(from, units, out, q.why, q.fits)).then((u) => { if (HOP.q === q && q.fits !== u) { q.fits = u; paintQuote(); } }, () => {});
       });
   };
   if (now_) due(); else HOP.timer = setTimeout(due, 250);
 }
+// What a press would wait for besides the price is read once there is one to press for (hop.js `ready`): a moment after it shows, and not while another amount is being typed, as opening the balance can
+// hold the page for a part of a second. Nothing is asked of the wallet by it.
+const hopReady = () => { if (hopActive() && W.account && HOP.q?.k === hopKey() && !HOP.q.err) HOP.all?.ready(); };
 // The amount offered in place of one refused for its size, as the button names it.
 const hopFits = (q) => (q?.err && q.fits ? `${plain(q.fits, 8)} ${tokenOf(S.pay).sym}` : '');
 // What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; as the switch is

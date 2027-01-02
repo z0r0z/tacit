@@ -10,9 +10,9 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   return s.startsWith('/swap/hop.js') ? { url: 'data:text/javascript,' + encodeURIComponent('export const makeHops = () => globalThis.__hops;'), format: 'module', shortCircuit: true } : next(s, c);
 }`));
 // the private way: ENS takes up to `most` and is worth its fees from `least` on; `offer` holds back what `fits` answers
-const way = { most: 42_000_000n, least: 5_000_000n, asked: [], looked: [], offer: null };
+const way = { most: 42_000_000n, least: 5_000_000n, asked: [], looked: [], offer: null, readied: 0 };
 const fees = { depositFee: 40_000n, sendFee: 40_000n, bounty: 90_000n };
-globalThis.__hops = { rows: () => [], html: () => '', tick: async () => {}, warm: async () => {}, busy: () => false, goes: () => false,
+globalThis.__hops = { rows: () => [], html: () => '', tick: async () => {}, warm: async () => {}, busy: () => false, goes: () => false, ready: async () => { way.readied++; },
   quote: async (_from, units) => { way.asked.push(units); if (units > way.most) throw Object.assign(new Error('Uniswap’s ENS pools are too thin to hold a private swap of this much to a fair price.'), { pools: {} });
     if (units < way.least) throw Object.assign(new Error('That is too little: the fees come to 0.0017 ETH right now.'), { worth: () => true });
     return { ...fees, floor: units * 300n * 10n ** 10n, about: units * 310n * 10n ** 10n }; },
@@ -32,6 +32,7 @@ test('an amount the pools do not carry: the most that goes through is named, and
   assert.equal(go().textContent.trim(), 'Use 0.42 ETH'); assert.equal(go().disabled, false); assert.equal($('#amt').value, '5', 'nothing is changed until it is pressed');
   go().click(); assert.equal($('#amt').value, '0.42'); assert.ok(await says(/^About /), line()); assert.match(go().textContent, /^Swap privately/); assert.equal(way.asked.at(-1), 42_000_000n);
   assert.equal(p.sent.length, 0, 'and it is the amount alone that the press changes');
+  assert.ok(await until(() => way.readied === 1, 5000), 'a figure that has stood a moment: what the press needs is read ahead of it'); assert.equal(p.sent.length, 0);
 });
 test('an amount too little for its fees: the least that is worth them is named', async () => {
   type('#amt', '0.001'); assert.ok(await says(/^That is too little: .* right now\. From 0\.05 ETH up, the fees are under a tenth\.$/), line());

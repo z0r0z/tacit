@@ -12,7 +12,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const ROUTE = '0x00000065e3e51af95d330fb6932ca3e87912c554', AMM = '0x00000000e36c7ec997cc59dcda9e03673b448119', ZROUTER = '0x000000000000fb114709235f1ccbffb925f600e4', ONE = 10n ** 18n;
 let online = true, drops = 0, asked = 0;
 const cut = () => { if (!online || drops > 0) { drops--; return true; } return false; };
-globalThis.__hops = { rows: () => [], html: () => '', tick: async () => {}, warm: async () => {}, busy: () => false, goes: () => false, fits: async () => null,
+globalThis.__hops = { rows: () => [], html: () => '', tick: async () => {}, warm: async () => {}, busy: () => false, goes: () => false, ready: async () => {}, fits: async () => null,
   quote: async (_from, units) => { asked++; if (cut()) throw Object.assign(new Error('The price could not be read just now. Try again in a minute.'), { again: true });
     return { depositFee: 40_000n, sendFee: 40_000n, bounty: 90_000n, floor: units * 2900n * 10n ** 10n, about: units * 2990n * 10n ** 10n }; } };
 const p = await openCard({ url: 'https://tacit.finance/swap?from=ETH&to=cUSD', call: async (to, data) => {

@@ -349,14 +349,14 @@ test('a private deposit clears the address box, a name typed stays on the privat
 
 // ── the private swap's figure: asked once, again when a read fails in passing, and never dropped ──
 function pricing(answers, offline = () => false) {
-  const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [];
+  const clock = { at: 1_000_000, timers: [] }, asked = [], painted = [], readied = [], W = { account: '0xabc' };
   const src = card.slice(card.indexOf('const HOP = {'), card.indexOf('const hopAble')) + card.slice(card.indexOf('const hopKey ='), card.indexOf('// Starfish\'s own mark'));
-  const names = { wordsOf: (e) => e.message, offline, OFFLINE: 'You are offline.', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
+  const names = { W, wordsOf: (e) => e.message, offline, OFFLINE: 'You are offline.', S: { pay: 'eth', get: 'usdc' }, lc: (x) => x, HOP_COINS: { eth: 1 }, hopOut: () => ({}), hopUnits: () => clock.units ?? 5n, hopActive: () => true, paintQuote: () => painted.push(1),
     hopLoad: async () => ({ quote: (_f, units) => { asked.push(units); return answers.shift()(); } }), Date: { now: () => clock.at }, clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); },
     setTimeout: (f, ms) => { const t = { f, at: clock.at + ms, ms }; if (ms < 20_000) clock.timers.push(t); return t; } };
-  const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow };`)(...Object.values(names));
+  const it = new Function(...Object.keys(names), `${src}; return { HOP, hopPrice, hopNow, hopReady };`)(...Object.values(names)); it.HOP.all = { ready: () => { readied.push(W.account); } };
   const settle = async () => { for (let i = 0; i < 12; i++) await null; };
-  return { ...it, asked, painted, clock, settle, run: async (ms) => { clock.at += ms; const due = clock.timers.filter((t) => t.at <= clock.at); clock.timers = clock.timers.filter((t) => t.at > clock.at); for (const t of due) t.f(); await settle(); } };
+  return { ...it, W, asked, painted, readied, clock, settle, run: async (ms) => { clock.at += ms; const due = clock.timers.filter((t) => t.at <= clock.at); clock.timers = clock.timers.filter((t) => t.at > clock.at); for (const t of due) t.f(); await settle(); } };
 }
 const figure = (about) => async () => ({ about, floor: about - 1n }), broke = async () => { throw Object.assign(new Error('The Starfish fees could not be read just now.'), { again: true }); };
 test('a private figure is asked a moment after typing, at once otherwise, and painted again and again costs nothing more', async () => {
@@ -379,6 +379,15 @@ test('with no connection that is said at once: asking twice more would only find
   t.hopPrice(true); await t.settle(); assert.deepStrictEqual([t.asked.length, t.hopNow()?.err, t.hopNow()?.again], [1, 'You are offline.', true]);
   await t.run(10_000); assert.strictEqual(t.asked.length, 1);
   off = false; Object.assign(t.HOP, { at: 0, tries: 0 }); t.hopPrice(true); await t.settle(); assert.strictEqual(t.hopNow()?.about, 7n, 'and priced as the connection is back');
+});
+test('once there is a private figure to press for, what the press waits for is read: not for a refusal, nor for nobody, and again as a wallet connects', async () => {
+  const no = async () => { throw new Error('That is too little: the fees come to 0.02 ETH right now.'); }, t = pricing([no, figure(7n)]);
+  t.hopPrice(true); await t.settle(); await t.run(800); assert.deepStrictEqual([!!t.hopNow().err, t.readied], [true, []]);
+  t.W.account = ''; t.clock.units = 6n; t.hopPrice(true); await t.settle(); await t.run(800); assert.deepStrictEqual([t.hopNow()?.about, t.readied], [7n, []]);
+  t.W.account = '0xabc'; t.hopReady(); assert.deepStrictEqual(t.readied, ['0xabc']);
+  const s = pricing([figure(7n), figure(8n)]); s.hopPrice(true); await s.settle(); s.clock.units = 7n; s.hopPrice(); await s.run(250); assert.deepStrictEqual([s.hopNow()?.about, s.readied.length], [8n, 0]);
+  await s.run(550); assert.strictEqual(s.readied.length, 1, 'a moment after the figure it is for'); s.clock.units = 8n; await s.run(250); assert.strictEqual(s.readied.length, 1, 'another amount was typed since');
+  assert.match(card, /^function walletChanged\(\) \{.* hopReady\(\);/m);
 });
 test('a figure on screen outlives a refresh that fails, and an answer of no replaces it', async () => {
   const no = async () => { throw new Error('The USDC pools are too thin for this much. Try less.'); };

@@ -119,6 +119,13 @@ test('blocks read ahead that the chain no longer bears out are thrown away and r
   W.forgetAhead(); const was = globalThis.__tacitV2.routeFetch; globalThis.__tacitV2.routeFetch = async () => { throw new Error('Failed to fetch'); };
   readAhead(); await new Promise((r) => setTimeout(r, 20)); globalThis.__tacitV2.routeFetch = was;
   const plain = await visit(null); assert.deepEqual(plain.roots, rootsTo(230, 'x'));
+  await aheadRead(); const next = await visit(null); assert.deepEqual([next.roots, asked], [rootsTo(230, 'x'), []], 'the next ask reads what that one did not');
+});
+test('without the blocks, which are megabytes, only where their records are is read; the blocks asked for later go by that', async () => {
+  readAhead({ blocks: false }); for (let i = 0; i < 200 && !landed().length; i++) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual([asked, landed().length, published()], [[], 1, []]);
+  await aheadRead(); assert.ok(asked.length > 2); assert.equal(landed().length, 1, 'where they are is not read again');
+  const w = await visit(memStore()); assert.deepEqual([w.roots, asked, landed().map((l) => l.got)], [rootsTo(230), [], [[229, 230]]]);
 });
 // A long run of blocks is a second or more of the wallet's own work on the page's thread (about a millisecond a note): it is taken a stretch at a time, so the
 // page draws and answers meanwhile, and is told how far the scan is.
