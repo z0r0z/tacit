@@ -8674,9 +8674,23 @@ async function tideYieldLoad() {
     if (tot) eth[id] = String(tot.worth.eth);
     if (raw) units[id] = String(BigInt('0x' + (String(raw).replace(/^0x/, '').slice(0, 64) || '0')));
   }), t.nodeGet('/state').then((st) => { const n = Number(st?.json?.nullifiers); if (Number.isSafeInteger(n) && n > 0) spends = n; }, () => {})]);
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); } catch { }
+  const v = tideFill({ apr, days, fee, eth, units, spends, at: Date.now(), short: ids.some((id) => slots[id] && eth[id] == null && units[id] == null) }, old, ids);
   if (!Object.keys(apr).length) return null;
-  const v = { apr, days, fee, eth, units, spends, at: Date.now() };
   try { localStorage.setItem(TIDEY.key, JSON.stringify(v)); } catch { }
+  return v;
+}
+// What one look did not bring (a node that answers part of the calls) is what the look before it had, for up to six hours after that was read: `read` says when, by figure and slot.
+function tideFill(v, old, ids) {
+  v.read = { apr: {}, eth: {}, units: {} };
+  for (const [f, ...rest] of [['apr', 'days', 'fee'], ['eth'], ['units']]) for (const id of ids) {
+    if (v[f][id] != null) { v.read[f][id] = v.at; continue; }
+    const at = old?.read?.[f]?.[id];
+    if (old?.[f]?.[id] == null || !(v.at - at < 6 * 3600e3)) continue;
+    for (const g of [f, ...rest]) if (old[g]?.[id] != null) v[g][id] = old[g][id];
+    v.read[f][id] = at;
+  }
   return v;
 }
 function tideYieldShow(v) {
@@ -8687,7 +8701,7 @@ function tideYieldShow(v) {
 }
 function tideYieldKick() {
   if (TIDEY.p || TIDEY.v || !document.querySelector('#fms, #hero-pl-n, #hx')) return;
-  try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < TIDEY.ttl) { tideYieldShow(hit); return; } } catch { }
+  try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < (hit.short ? 600e3 : TIDEY.ttl)) { tideYieldShow(hit); return; } } catch { }      // (a look that missed a pool is taken again after ten minutes)
   if (navigator.connection?.saveData) return;
   // (held from here on: the page and its card both ask before it is idle, and it is one reading)
   TIDEY.p = new Promise((go) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500); }).then(tideYieldLoad).then(tideYieldShow, () => {});
@@ -11296,7 +11310,7 @@ function sfV1Held() {
 // opened (sfGain: its fees stay in it). The Tide Pool: Ethereum (tideYieldLoad). Dollars at the page's own prices. A figure not read yet is left out, never guessed.
 const plUsd = (px = pxUsd(TPX.v)) => ({ eth: px.eth, tac: px.tac, wsteth: px.eth && TPX.v?.wst ? px.eth * TPX.v.wst : null, dai: 1, usdc: 1, usdt: 1, bold: 1 });      // a coin's price in dollars, for those the page has one for
 function plStats() {
-  const px = pxUsd(TPX.v), usdOf = plUsd(px), by = {}, sums = { sf: 0, tide: 0 };
+  const px = pxUsd(TPX.v), usdOf = plUsd(px), by = {}, sums = { sf: 0, tide: 0 }, whole = { sf: true, tide: true };      // `whole`: every pool of that venue has its dollars, so its sum is not short of one
   for (const p of PL) {
     if (p.at === 'sf') {
       const pool = SF.state?.pools?.find((x) => Number(x.asset) === p.id), held = pool ? Number(BigInt(pool.pool)) / 1e8 : null, g = sfGain(p.id, p.virt);
@@ -11306,29 +11320,34 @@ function plStats() {
       by[p.k] = { apr: apr > 0 ? apr * 100 : null, days: t?.days?.[p.id] || 0, held: p.solo ? units : null, usd: eth != null && px.eth ? eth * 2 * px.eth : p.k === 'bold' && units != null ? units : null };      // half of a pair's liquidity is ETH; a BOLD is a dollar
     }
     sums[p.at] += by[p.k].usd || 0;
+    if (by[p.k].usd == null) whole[p.at] = false;
   }
   // `all` adds what the V1 pools hold (their ETH, as the stats read keeps it): the first screen's figure is the whole of Tacit, the card's is the pools it deposits into
   const kept = store.get(NUMS_KEY)?.v?.held;
   let old = 0;
   try { if (kept && px.eth) old = (Number(BigInt(kept.v1 || 0)) + Number(BigInt(kept.evm || 0))) / 1e18 * px.eth; } catch { }
-  return { by, sums, all: sums.sf + sums.tide + old, spends: txAll() };
+  return { by, sums, whole, full: whole.sf && whole.tide && !!kept, all: px.eth ? sums.sf + sums.tide + old : 0, spends: txAll() };      // (without the price of ETH the sum is only its dollar coins, which is no total)
 }
+// The worth of all the pools for the first screen: what has been read of it so far, but not less than the last full total (this visit's, or this browser's for six hours: tile.js keepFigs),
+// which a read that misses a pool falls short of.
+let PL_ALL = 0;
+const plAll = (st) => (st.full ? (PL_ALL = st.all) : Math.max(st.all, PL_ALL || TILE.figs?.all || 0));
 const plGain = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
 const plApr = (a) => (a < 0.1 ? '<0.1%' : a < 10 ? `${a.toFixed(1)}%` : `${grp(a)}%`);
 const plChip = (p, s) => (p.at === 'sf' ? (s?.gain ? `+${plGain(s.gain)}` : '') : s?.apr ? `${plApr(s.apr)} a year` : '');      // Starfish: gained since it opened; the Tide Pool: yield a year
-const plSum = (st) => [st.all >= 1000 ? `${usdK(st.all)} in the pools` : '', st.spends > 0 ? `${grp(st.spends)} private transactions` : ''].filter(Boolean);
+const plSum = (st, all = plAll(st)) => [all >= 1000 ? `${usdK(all)} in the pools` : '', st.spends > 0 ? `${grp(st.spends)} private transactions` : ''].filter(Boolean);
 // What is known of each pool, in the card's words. A figure not read yet is the one this browser last read (tile.js keeps it six hours), or it is left out, never guessed;
 // and a venue's total waits for all of its pools, so it is not first shown short of one.
 let FIGS_KEPT = '';
 function sfFigs(st) {
-  const was = TILE.figs, by = {}, pts = sfpApr(), read = { sf: !!(SF.state?.pools && TPX.v), tide: !!(TIDEY.v && TPX.v) }, sums = {};
+  const was = TILE.figs, by = {}, pts = sfpApr(), sums = {};
   for (const p of PL) {
     const s = st.by[p.k], old = was?.by[p.k] || {};
     by[p.k] = { chip: plChip(p, s) || old.chip || '', gain: s.gain ? `+${plGain(s.gain)}` : old.gain || '', apr: s.apr ? plApr(s.apr) : old.apr || '', span: s.apr ? (s.days ? spanText(s.days) : '') : old.span || '' };
   }
-  for (const at of ['sf', 'tide']) sums[at] = !read[at] ? was?.sums?.[at] || '' : st.sums[at] >= 1000 ? `${usdK(st.sums[at])} in the pool` : '';
-  const figs = { sums, pts: pts ? { days: pts.days, total: pts.total } : was?.pts || null, by };
-  if (read.sf && read.tide) { const k = JSON.stringify(figs); if (k !== FIGS_KEPT) { FIGS_KEPT = k; keepFigs(figs); } }
+  for (const at of ['sf', 'tide']) sums[at] = !st.whole[at] ? was?.sums?.[at] || '' : st.sums[at] >= 1000 ? `${usdK(st.sums[at])} in the pool` : '';
+  const figs = { sums, all: st.full ? st.all : was?.all || 0, pts: pts ? { days: pts.days, total: pts.total } : was?.pts || null, by };
+  if (st.whole.sf && st.whole.tide) { const k = JSON.stringify(figs); if (k !== FIGS_KEPT) { FIGS_KEPT = k; keepFigs(figs); } }
   return figs;
 }
 const sfPut = (n, t) => { if (n && n.textContent !== t) n.textContent = t; };
@@ -11356,9 +11375,9 @@ function plHero() {
   const n = $('#hero-pl-n');
   if (!n) return;
   try {      // HX, SF and the icons are declared further down the module: a read that answers before they are waits for the next
-    const st = plStats(), t = plSum(st).join(' · '), usd = $('#lv-usd'), priced = !!pxUsd(TPX.v).eth;      // without the price of ETH the sum is only its dollar coins: what stands is left
-    if (t && priced && n.textContent !== t) n.textContent = t;
-    if (usd && priced && st.all >= 1000) { usd.textContent = usdK(st.all); usd.parentElement.hidden = false; }
+    const st = plStats(), all = plAll(st), t = plSum(st, all).join(' · '), usd = $('#lv-usd');
+    if (t && all && n.textContent !== t) n.textContent = t;
+    if (usd && all >= 1000) { usd.textContent = usdK(all); usd.parentElement.hidden = false; }
     // a source that answered after the "right now" count was written (the Tide Pool's) is added there too: one figure in both places
     const tx = st.spends > 0 ? grp(st.spends) : '';
     if (tx && TX_SHOWN && tx !== TX_SHOWN) { TX_SHOWN = tx; for (const b of $$('[data-num="tx"]')) b.textContent = tx; }

@@ -14,6 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { lift } from './lib/front-lift.mjs';
+import { PL, spanText } from '../dapp/front/tile.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const show = (v, d = 18, max = 4) => { const s = (Number(v) / 10 ** d).toFixed(max); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
@@ -206,9 +207,39 @@ test('a price one read did not bring stays for an hour, and with no price of ETH
   assert.equal(kept(null), null, 'never read'); assert.equal(kept(0.03), 0.03); assert.equal(kept(null), 0.03); assert.equal(kept(0), 0.03, 'an empty answer is no price');
   p.clock.add = 3601e3; assert.equal(kept(null), null, 'an hour on it is not known');
   const n = { textContent: '$1.20M in the pools · 900 private transactions' }, usd = { textContent: '$1.20M', parentElement: { hidden: false } };
-  const hero = page(['plHero'], { $: (s) => ({ '#hero-pl-n': n, '#lv-usd': usd })[s] || null, $$: () => [], plStats: () => ({ all: 12000, spends: 0 }), plSum: (s) => [`$${s.all} in the pools`], usdK: (x) => `$${x}`, grp: String, pxUsd: (v) => ({ eth: v?.eth || null }), TX_SHOWN: '', heroFarm: () => null, LPS2: {}, lpPerUsd: () => 1 });
-  hero.go('plHero()'); assert.match(n.textContent, /1\.20M/, 'the dollar coins alone are not the pools’ total'); assert.equal(usd.textContent, '$1.20M');
-  hero.ctx.TPX.v = { eth: 3000 }; hero.go('plHero()'); assert.equal(n.textContent, '$12000 in the pools'); assert.equal(usd.textContent, '$12000');
+  const hero = page(['plAll', 'usdK', 'plSum', 'plHero'], { PL_ALL: 0, $: (s) => ({ '#hero-pl-n': n, '#lv-usd': usd })[s] || null, $$: () => [], plStats: () => hero.ctx.now, now: { all: 0, full: false, spends: 0 }, TILE: { figs: null }, grp: String, TX_SHOWN: '', heroFarm: () => null, LPS2: {}, lpPerUsd: () => 1 });
+  hero.go('plHero()'); assert.match(n.textContent, /1\.20M/, 'with no price of ETH there is no total: what stands is left'); assert.equal(usd.textContent, '$1.20M');
+  hero.ctx.now = { all: 12000, full: true, spends: 950 }; hero.go('plHero()'); assert.equal(n.textContent, '$12k in the pools · 950 private transactions'); assert.equal(usd.textContent, '$12k');
+  hero.ctx.now = { all: 9000, full: false, spends: 951 }; hero.go('plHero()'); assert.equal(n.textContent, '$12k in the pools · 951 private transactions', 'a later read that misses a pool does not lower the total'); assert.equal(usd.textContent, '$12k');
+  hero.ctx.now = { all: 11000, full: true, spends: 951 }; hero.go('plHero()'); assert.equal(usd.textContent, '$11k', 'one that has them all does');
+  hero.ctx.PL_ALL = 0; hero.ctx.now = { all: 9000, full: false, spends: 1 }; hero.go('plHero()'); assert.equal(usd.textContent, '$9.0k', 'on a first visit the total counts up as the pools are read');
+  hero.ctx.TILE.figs = { all: 10500 }; hero.go('plHero()'); assert.equal(usd.textContent, '$11k', 'and on a later one it starts at what it last was');
+});
+// The pools' figures as plStats and sfFigs make them: Starfish's four coins from its node, the Tide Pool's four from Ethereum, what the V1 pools hold from the stats read.
+function pools(over = {}) {
+  const kept = [], e8 = (x) => String(BigInt(Math.round(x * 1e8))), wei = (x) => String(BigInt(Math.round(x * 1e6)) * 10n ** 12n);
+  const sf = { pools: [1, 2, 3, 4].map((asset) => ({ asset, pool: e8(asset === 4 ? 1 : 1000) })) }, tide = { apr: {}, days: {}, eth: { 1: wei(1), 2: wei(2), 4: wei(3) }, units: { 3: e8(500) } };
+  const p = page(['plUsd', 'plStats', 'plAll', 'usdK', 'plGain', 'plApr', 'plChip', 'sfFigs'], {
+    PL_ALL: 0, FIGS_KEPT: '', PL, spanText, grp: String, TILE: { figs: null }, keepFigs: (v) => kept.push(JSON.parse(JSON.stringify(v))), pxUsd: (v) => ({ eth: v?.eth || null, tac: v?.tac || null }), sfGain: () => null, sfpApr: () => null, txAll: () => 7,
+    SF: { state: sf }, TIDEY: { v: tide }, NUMS_KEY: 'n', store: { get: () => ({ v: { held: { v1: wei(1), evm: wei(1) } } }) }, TPX: { v: { eth: 1000, tac: 1, wst: 1.2 } }, ...over });
+  return { ...p, kept, sf, tide, paint: () => p.go('TILE.figs = sfFigs(plStats())') };
+}
+test('a total is of every pool or it is not shown: one that was not read is never counted as empty', () => {
+  const p = pools(), st = p.go('plStats()');
+  // Starfish: 1000 ETH, 1000 TAC, 1000 DAI, 1 wstETH; the Tide Pool: twice the ETH side of three pairs, and 500 BOLD; V1: 2 ETH
+  assert.equal(st.sums.sf, 1e6 + 1000 + 1000 + 1200); assert.equal(st.sums.tide, 12000 + 500); assert.equal(st.all, 1003200 + 12500 + 2000); assert.equal(st.full, true);
+  assert.deepEqual({ ...p.paint().sums }, { sf: '$1.00M in the pool', tide: '$13k in the pool' }); assert.equal(p.kept.length, 1); assert.equal(p.kept[0].all, st.all);
+  // a node that answers for two of the Tide Pool's pools
+  p.ctx.TIDEY.v = { apr: {}, days: {}, eth: { 1: p.tide.eth[1] }, units: p.tide.units };
+  assert.equal(p.go('plStats()').full, false); assert.deepEqual({ ...p.paint().sums }, { sf: '$1.00M in the pool', tide: '$13k in the pool' }, 'the total stands'); assert.equal(p.kept.length, 1, 'and a short one is never kept');
+  assert.equal(p.go('plAll(plStats())'), st.all);
+});
+test('on a first visit a venue’s total waits for its last pool; an empty pool is a figure, not a gap', () => {
+  const p = pools(); p.ctx.TIDEY.v = { apr: {}, days: {}, eth: { 1: p.tide.eth[1] }, units: {} };
+  assert.deepEqual({ ...p.paint().sums }, { sf: '$1.00M in the pool', tide: '' }); assert.equal(p.go('plAll(plStats())'), 1003200 + 2000 + 2000, 'the first screen’s counts what is read'); assert.equal(p.kept.length, 0);
+  p.ctx.TIDEY.v = { ...p.tide, units: { 3: '0' } }; assert.equal(p.paint().sums.tide, '$12k in the pool'); assert.equal(p.kept.length, 1);
+  p.ctx.TPX.v = { eth: 1000, tac: 1, wst: null }; assert.equal(p.go('plStats()').whole.sf, false, 'a coin with no price yet is a gap');
+  const none = pools({ store: { get: () => null } }); assert.equal(none.go('plStats()').full, false, 'what the V1 pools hold is a part of the whole'); none.paint(); assert.equal(none.kept[0].all, 0, 'so that total is not kept');
 });
 test('the tape shows who took coins out of Starfish, not the fee its leader pays itself in every block', async () => {
   const w = (v) => BigInt(v).toString(16).padStart(64, '0'), exit = (a, n, to) => '0x' + w(a) + w(n) + to.slice(2).padStart(64, '0'), LEADER = '0x841d93ae315e3d9af5fd98c09299ca62148ff65d';
