@@ -98,7 +98,7 @@ const paidMark = (v) => `${v?.lastPaidDay}:${v?.pocket?.creditedWei}`;
 const withPaid = (v) => (v && paidPart && paidPart.a === me() ? { ...v, account: paidPart.account } : v);
 async function readPaid() {
   const a = me();
-  if (!a || !points || paidAsking || (paidPart?.a === a && paidPart.mark === paidMark(points))) return;
+  if (!a || paidAsking || (paidPart?.a === a && (!points || paidPart.mark === paidMark(points)))) return;
   paidAsking = true;
   const v = await ownJson(`/s2/mine?address=${a}`, { ms: 15e3 });
   paidAsking = false;
@@ -108,6 +108,7 @@ async function readPaid() {
 async function readRemote() {
   const a = addr();
   const d = utcDay();
+  readPaid();                                 // (an address not asked about yet, beside these; once it is, only when the pot says more was paid)
   const [m, t, b] = await Promise.all([get(`${POINTS}/mine`), get(`${API}/prover/pool/credits?day=${d}`), get(`${API}/prover/board/credits?day=${d}`)]);
   if (b && Array.isArray(b.miners)) { const ms = b.miners.map(cleanMiner).filter(Boolean); boardDay = { day: d, points: sumPoints(ms), miners: ms }; }
   if (a !== addr()) return;
