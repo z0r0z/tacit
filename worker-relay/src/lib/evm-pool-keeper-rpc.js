@@ -35,7 +35,7 @@ const HEX = /^0x[0-9a-fA-F]+$/;
 
 const refuse = (status, error) => ({ status, body: { error } });
 
-// request(method, params) → the node's result, or throws; `now` for tests.
+// request(method, params, list) → the node's result, or throws; `list` is the batch the call came in, for a `request` that sends on together what came together. `now` for tests.
 // poolV2: { pools: [address, …], maxRange }: the pool v2 deployments on this chain whose scan reads may be wider (above).
 export function makeRpcPassthrough({ request, chainId, callsPerMin = 6000, burst = 600, maxLogRange = MAX_LOG_RANGE, poolV2 = null, now = () => Date.now() }) {
   const v2Pools = new Set((poolV2?.pools || []).map((a) => String(a).toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)));
@@ -62,12 +62,12 @@ export function makeRpcPassthrough({ request, chainId, callsPerMin = 6000, burst
     return true;
   };
 
-  const cached = async (method, params) => {
+  const cached = async (method, params, list) => {
     const fresh = method === 'eth_chainId' || HEAD_METHODS.has(method) || (method === 'eth_getBlockByNumber' && params[0] === 'latest');
-    if (!fresh) return request(method, params);
+    if (!fresh) return request(method, params, list);
     const k = `${method}|${JSON.stringify(params)}`, hit = cache.get(k), t = now();
     if (hit && (method === 'eth_chainId' || t - hit.at < CACHE_MS)) return hit.value;
-    const value = await request(method, params);
+    const value = await request(method, params, list);
     if (cache.size > 500) cache.clear();
     cache.set(k, { at: t, value });
     return value;
@@ -112,7 +112,7 @@ export function makeRpcPassthrough({ request, chainId, callsPerMin = 6000, burst
     const out = await Promise.all(list.map(async (c) => {
       try {
         if (c.method === 'eth_chainId' && chainId != null) return { jsonrpc: '2.0', id: c.id ?? null, result: '0x' + BigInt(chainId).toString(16) };
-        return { jsonrpc: '2.0', id: c.id ?? null, result: await cached(c.method, c.params ?? []) };
+        return { jsonrpc: '2.0', id: c.id ?? null, result: await cached(c.method, c.params ?? [], list) };
       } catch (e) { return fail(c.id ?? null, e); }
     }));
     return { status: 200, body: Array.isArray(body) ? out : out[0] };
