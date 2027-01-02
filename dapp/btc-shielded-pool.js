@@ -361,16 +361,24 @@ export function makeBtcShieldedPool({ secp, keccak256, sha256, randomBytes, ripe
   // npk and rho derived from (A, N, s). v alone yields the value; n adds nk_note and, with the leafIndex, the
   // nullifier; a adds the note's spend key. v_int also receives notes paid to the internal address
   // (internal: true).
-  function tryReceive(wallet, f) {
-    const got = receiveUnder(wallet, wallet.v, f);
+  // `points`: the leaf's shared point with each view key, { v, vInt }, 33 bytes each, where sharedPoints has worked them out; one that is not there is worked out here.
+  function tryReceive(wallet, f, points = null) {
+    const got = receiveUnder(wallet, wallet.v, f, points?.v);
     if (got || wallet.vInt == null) return got;
-    const own = receiveUnder(wallet, wallet.vInt, f);
+    const own = receiveUnder(wallet, wallet.vInt, f, points?.vInt);
     if (own) own.internal = true;
     return own;
   }
-  function receiveUnder(wallet, viewKey, f) {
+  // The shared points of many leaves with the wallet's view keys, worked out together (`fast`, scan-fast.js): one entry for each leaf, for tryReceive.
+  function sharedPoints(wallet, notes, fast) {
+    const eph = notes.map((f) => { try { return toBytes(f.pkEph, 33); } catch { return null; } });
+    const under = (key) => { try { return (key != null && fast.shared(bToBig(toBytes(key, 32)), eph)) || []; } catch { return []; } };
+    const v = under(wallet.v), vInt = under(wallet.vInt);
+    return notes.map((_, i) => ({ v: v[i], vInt: vInt[i] }));
+  }
+  function receiveUnder(wallet, viewKey, f, point) {
     try {
-      const s = compress(pointFromCompressed(f.pkEph).multiply(bToBig(toBytes(viewKey, 32))));
+      const s = point || compress(pointFromCompressed(f.pkEph).multiply(bToBig(toBytes(viewKey, 32))));
       const pt = aeadOpen(aeadKey(s), toBytes(f.ctNote));
       if (!pt) return null;
       const value = bToBig(pt);
@@ -870,7 +878,7 @@ export function makeBtcShieldedPool({ secp, keccak256, sha256, randomBytes, ripe
     H, G, commitXY, Hs, defaultAnchor, zk,
     walletFromSeed, walletFromScalars, viewWallet, fullViewWallet, encodeAddress, decodeAddress,
     selectInputs, deriveExitKey, freshExitKey, recoverExit,
-    createNote, nullifier, tryReceive, scan,
+    createNote, nullifier, tryReceive, sharedPoints, scan,
     shieldKernelMsg, buildShieldEnvelope, assembleShield, parseShield, verifyShieldKernel,
     encodeSpendBody, parseSpend, buildSpendBody, assembleSpendEnvelope, exitDestHash, merkleRootFrom,
     payloadPublics, verifyPayload, prove,

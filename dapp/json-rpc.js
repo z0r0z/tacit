@@ -87,3 +87,45 @@ export function jsonRpc(urls, fetchImpl = globalThis.fetch.bind(globalThis), { t
   };
   return single;
 }
+
+// One `eth_call` put to each of several nodes (`nodes`: a reader of each, made above), for a caller that compares what they say: → their answers in order, null where one gave none. A wallet that prices a
+// coin asks twenty of these in one breath. What is asked in one breath goes to a node as one request: the nodes take twenty together in half a second, and one by one in four, or refuse the last of them.
+// What is asked twice in it goes once.
+// The block number goes along: a node that answers that has answered, and a refusal beside it is its word. A node that takes no such request is asked one by one; one that is busy or away is not.
+// Once two nodes have answered, the others are waited for `slow` ms more and no longer, and one that was not in by then is not waited for the next time, until it is quick again: a price is several breaths,
+// and a node that hangs would cost each of them the wait. A call `alone(data)` is true for goes by itself (one the private route holds back, say, must not hold the rest back).
+const HEIGHT = Object.freeze({ method: 'eth_blockNumber', params: [] });
+// (no timer: a page in the background gets one a minute, and a wallet's reads follow one another)
+const aside = (f, turns = 8) => queueMicrotask(turns ? () => aside(f, turns - 1) : f);
+export function readEach(nodes, { slow = 4000, most = 24, alone = () => false } = {}) {
+  let line = new Map();
+  const late = new Set();
+  const one = (node, c) => node(c.method, c.params).then((x) => ({ x, heard: true }), (e) => ({ x: null, heard: !!e?.rpc }));
+  async function ask(node, calls) {
+    if (calls.length > 1 && node.batch) {
+      try {
+        const got = await node.batch([...calls, HEIGHT]);
+        return { heard: !(got[calls.length] instanceof Error), all: calls.map((_, i) => (got[i] instanceof Error ? null : got[i] ?? null)) };
+      } catch (e) { if (!/batch/i.test(e?.message || '') && ![-32600, -32601].includes(e?.rpc?.code)) return { heard: false, all: calls.map(() => null) }; }
+    }
+    const got = await Promise.all(calls.map((c) => one(node, c)));
+    return { heard: got.some((r) => r.heard), all: got.map((r) => r.x) };
+  }
+  function put(part) {
+    const said = nodes.map(() => null), calls = part.map((r) => r.call), out = new Set(nodes), t = Date.now();
+    let heard = 0, timer = null, over = false;
+    const end = () => { if (over) return; over = true; clearTimeout(timer); for (const node of out) late.add(node); part.forEach((r, k) => { for (const ok of r.to) ok(said.map((a) => a?.[k] ?? null)); }); };
+    nodes.forEach((node, n) => ask(node, calls).then((r) => {
+      out.delete(node); if (Date.now() - t <= slow) late.delete(node);
+      said[n] = r.all; if (r.heard) heard++;
+      if (!out.size || (heard > 1 && [...out].every((x) => late.has(x)))) end(); else if (heard > 1) timer ||= setTimeout(end, slow);
+    }));
+  }
+  const send = () => { const all = [...line.values()]; line = new Map(); for (let i = 0; i < all.length; i += most) put(all.slice(i, i + most)); };
+  return (to, data) => new Promise((ok) => {
+    const key = `${to}${data}`, same = line.get(key), r = { call: { method: 'eth_call', params: [{ to, data }, 'latest'] }, to: [ok] };
+    if (alone(data)) put([r]);
+    else if (same) same.to.push(ok);
+    else if (line.set(key, r).size === 1) aside(send);
+  });
+}

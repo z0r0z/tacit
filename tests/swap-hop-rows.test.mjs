@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
-globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
+globalThis.namesBox = () => false; globalThis.walletRpcFetch = () => {}; globalThis.apiFetch = () => {}; globalThis.keep = () => {}; globalThis.recall = async () => ({ address: '0xabc', root: 'r' });
 const source = readFileSync(new URL('../dapp/swap/hop.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
-const { makeHops } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { makeHops, amount, logsBySpans } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const codeNote = await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../dapp/starfish/wallet/code-note.js', import.meta.url))).toString('base64'));
 
 const base = { owner: '0xabc', from: 1, units: '100000000', lands: '99000000', had: '0', floor: '1', bounty: '1', out: { token: '0x' + '22'.repeat(20), symbol: 'WBTC', decimals: 8 }, to: '0x' + 'dd'.repeat(20), at: Date.now() };
@@ -99,14 +99,41 @@ await check('figures shown while typing reuse the terms for half a minute; a sen
   assert.deepEqual(reads, { fee: 2, terms: 2 });
 });
 // a stand-in for the figures: `fees`, `terms`, `price` and `node` each answer or throw
-const priced = ({ fees = async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), terms = async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }), price, node, load }) => makeHops({
+const priced = ({ cap = null, most = null, fees = async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), terms = async () => ({ helper: '0xhelper', relay: '0xr', bounty: 10n ** 15n }), price, node, load }) => makeHops({
   storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, askYes: async () => true,
-  load: load || (async () => ({ v2: { readV2Fee: fees, V2_CONTRACTS: { liveRoute: '0xhelper' } }, swap: { swapQuoteAny: terms }, wm: { anyOutCheck: price }, ...(node ? { rpc: node } : {}) })),
+  load: load || (async () => ({ v2: { readV2Fee: fees, V2_CONTRACTS: { liveRoute: '0xhelper' } }, swap: { swapQuoteAny: terms }, wm: { anyOutCheck: price, ...(most ? { anyOutMost: most } : {}), ...(cap ? { feeCap: cap } : {}) }, ...(node ? { rpc: node } : {}) })),
 });
 const down = async () => { throw new Error('Failed to fetch'); };
 await check('a figure says what the swap should bring, and apart from it the least it is held to', async () => {
-  const q = await priced({ price: async () => ({ floor: 970_000n, quoted: 1_000_000n, thin: false }) }).quote(1, 10n ** 8n, base.out);
-  assert.equal(q.about, 994_000n); assert.equal(q.floor, 964_180n);
+  const hops = priced({ price: async (_f, _t, wei) => ({ floor: wei * 97n / 10n ** 14n, quoted: wei / 10n ** 12n, thin: false }) });
+  for (const recent of [false, true]) { const q = await hops.quote(1, 10n ** 8n, base.out, { recent }); assert.equal(q.about, 973_126n, 'of the 0.979 that the fees leave'); assert.equal(q.floor, 943_932n); }
+});
+await check('the price is asked with the fees and not after them, for the whole amount, and what they leave of it is its part of that', async () => {
+  const asked = [], opts = []; let let_ = null; const gate = new Promise((ok) => { let_ = ok; });
+  const hops = priced({ fees: async () => { await gate; return { assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }; }, price: async (_f, _t, wei, o) => { asked.push(wei); opts.push(o); return { floor: wei * 97n / 10n ** 14n, quoted: wei / 10n ** 12n, thin: false }; } });
+  const got = hops.quote(1, 10n ** 8n, base.out, { recent: true }); for (let i = 0; i < 6; i++) await null;
+  assert.deepEqual([asked, opts], [[10n ** 18n], [{ once: true }]], 'before the fees are in, in one look');
+  let_(); assert.equal((await got).about, 973_126n); assert.equal(asked.length, 1, 'and nothing more');
+  await hops.quote(1, 2n * 10n ** 8n, base.out, { recent: true }); assert.deepEqual(asked.slice(1), [1979n * 10n ** 15n], 'with the fees known, the very amount');
+  await hops.quote(1, 10n ** 8n, base.out); assert.equal(asked[2], 10n ** 18n, 'a press reads the fees itself, and the price with them');
+});
+await check('the very amount is priced where the whole is refused or has no price, or the fees take a fifth of it', async () => {
+  for (const [what, units, first] of [['too thin', 10n ** 8n, { floor: 970n, quoted: 1000n, thin: true }], ['no price', 10n ** 8n, { floor: 0n, quoted: 0n, thin: false }], ['a read that failed', 10n ** 8n, null], ['small', 10n ** 7n, { floor: 970n, quoted: 1000n, thin: false }]]) {
+    const asked = [], hops = priced({ price: async (_f, _t, wei) => { asked.push(wei); if (asked.length > 1) return { floor: 9700n, quoted: 10_000n, thin: false }; if (!first) throw new Error('Failed to fetch'); return first; } });
+    const q = await hops.quote(1, units, base.out); assert.deepEqual(asked, [units * 10n ** 10n, units * 10n ** 10n - 21n * 10n ** 15n], what); assert.equal(q.about, 9940n, what);
+  }
+});
+await check('terms a minute old are shown by while they are read again behind the figure; older ones are waited for', async () => {
+  const now = Date.now; let at = 1_000_000, n = 0, hold = null; Date.now = () => at;
+  try {
+    const fees = async () => { const fee = String(1_000_000 * ++n); if (hold) await hold; return { assets: [{ asset: 1, depositFee: fee, fee: '1000000' }] }; };
+    const hops = priced({ fees, price: async (_f, _t, wei) => ({ floor: wei, quoted: wei, thin: false }) }), fee = async () => (await hops.quote(1, 10n ** 8n, base.out, { recent: true })).depositFee;
+    assert.equal(await fee(), 1_000_000n); at += 29_000; assert.equal(await fee(), 1_000_000n); assert.equal(n, 1);
+    let go = null; hold = new Promise((ok) => { go = ok; }); at += 31_000;
+    assert.equal(await fee(), 1_000_000n, 'not waited for'); assert.equal(await fee(), 1_000_000n); assert.equal(n, 2, 'and asked once');
+    go(); hold = null; await new Promise((r) => setTimeout(r)); assert.equal(await fee(), 2_000_000n, 'taken once it is in');
+    at += 121_000; assert.equal(await fee(), 3_000_000n, 'two minutes on, the figure waits for it');
+  } finally { Date.now = now; }
 });
 await check('a read that failed in passing says it can be asked again; an answer of no does not', async () => {
   const good = async () => ({ floor: 1000n, quoted: 1100n, thin: false });
@@ -119,20 +146,63 @@ await check('an empty price is read twice, and is an answer of no only while a n
   let reads = 0;
   assert.equal((await priced({ price: async () => (++reads === 1 ? none : some), node: async () => '0x1' }).quote(1, 10n ** 8n, base.out)).floor, 994n);
   assert.equal(reads, 2);
-  await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /There is no price for WBTC/.test(e.message));
+  await assert.rejects(priced({ price: async () => none, node: async () => '0x1' }).quote(1, 10n ** 8n, base.out), (e) => !e.again && /^Uniswap has no price for WBTC to hold a private swap to\./.test(e.message));
   await assert.rejects(priced({ price: async () => none, node: down }).quote(1, 10n ** 8n, base.out), (e) => e.again === true && /could not be read/.test(e.message));
 });
+// Amounts refused for their size. `pool(quote)`: a market that pays `quote(wei)` for so much, held to the wallet's own rule (the rate within 2% of a tenth's).
+const pool = (pays, asked = []) => async (_from, _token, wei) => { asked.push(wei); const quoted = pays(wei), tenth = pays(wei / 10n); return { quoted, tenth, floor: quoted * 97n / 100n, thin: quoted * 100n < tenth * 10n * 98n }; };
+const why = (hops, units) => hops.quote(1, units, base.out).then(() => null, (e) => e), E18 = 10n ** 18n, eth = (n) => BigInt(Math.round(n * 1e8));
+await check('an amount the pools do not carry is refused, and the most that they do is named in two figures, once it was priced in full', async () => {
+  const R = 40n * E18, asked = [], looks = [], price = pool((wei) => 3000n * R * wei / (R + wei), asked);   // (carries R / 44, so 0.909 ETH after the fees of 0.021)
+  const hops = priced({ price, most: async (from, token, wei, was) => { looks.push([from, token, wei, was]); return 903n * E18 / 1000n; } }), e = await why(hops, eth(5));
+  assert.match(e.message, /^Uniswap’s WBTC pools are too thin to hold a private swap of this much to a fair price\.$/); assert.ok(!e.again);
+  await hops.warm(1);   // (the card has the fees by then)
+  asked.length = 0; assert.equal(await hops.fits(1, eth(5), base.out, e), eth(0.92), '0.903 and the fees, cut to two figures');
+  assert.equal(looks.length, 1); assert.deepEqual(looks[0].slice(0, 3), [1, base.out.token, 4_979n * E18 / 1000n]); assert.equal(looks[0][3].thin, true); assert.ok(looks[0][3].tenth > 0n);
+  assert.deepEqual(asked, [899n * E18 / 1000n], 'one look at the amount it names'); assert.equal(await why(hops, eth(0.92)), null, 'and a press of it is taken');
+});
+await check('an amount found along a few routes that a look along all of them refuses is looked for again from there', async () => {
+  const R = 40n * E18, hops = (answers, looks = []) => Object.assign(priced({ price: pool((wei) => 3000n * R * wei / (R + wei)), most: async (_f, _t, wei) => { looks.push(wei); return answers.shift() ?? 0n; } }), { looks });
+  const h = hops([2n * E18, 8n * E18 / 10n]), e = await why(h, eth(5));
+  assert.equal(await h.fits(1, eth(5), base.out, e), eth(0.82)); assert.deepEqual(h.looks, [4_979n * E18 / 1000n, 1_979n * E18 / 1000n]);   // (2.021 is cut to 2)
+  const never = hops([4n * E18, 3n * E18, 2n * E18, E18 / 10n]); assert.equal(await never.fits(1, eth(5), base.out, e), null, 'three looks and no more'); assert.equal(never.looks.length, 3);
+});
+await check('an amount named a minute ago is looked at first, and named again while it still goes through', async () => {
+  let R = 40n * E18; const looks = [], hops = priced({ price: (...a) => pool((wei) => 3000n * R * wei / (R + wei))(...a), most: async (_f, _t, wei) => { looks.push(wei); return R / 50n; } }), e = await why(hops, eth(5));
+  assert.equal(await hops.fits(1, eth(5), base.out, e, eth(0.92)), eth(0.92)); assert.equal(looks.length, 0);
+  R = 20n * E18; assert.equal(await hops.fits(1, eth(5), base.out, await why(hops, eth(5)), eth(0.92)), eth(0.42)); assert.equal(looks.length, 1);
+});
+await check('an amount too little for its fees is refused, and the least at which they are under a tenth is named', async () => {
+  const hops = priced({ price: pool((wei) => 3000n * wei) });   // (fees here: 0.01 to deposit, 0.01 to send, 0.001 to run)
+  const e = await why(hops, eth(0.015)); assert.match(e.message, /^That is too little: the fees come to 0\.021 ETH right now\.$/);
+  const u = await hops.fits(1, eth(0.015), base.out, e); assert.equal(u, eth(0.24)); assert.equal(await why(hops, u), null);
+  // (a run dearer than the wallet pays on the amount: a twentieth of it, here)
+  const dear = priced({ price: pool((wei) => 3000n * wei), cap: (_a, u2) => u2 / 20n, terms: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 2n * 10n ** 16n }) });
+  const d = await why(dear, eth(0.3)); assert.match(d.message, /running the swap costs 0\.02 ETH right now, more than the wallet pays/);
+  const v = await dear.fits(1, eth(0.3), base.out, d); assert.equal(v, eth(0.47)); assert.equal(await why(dear, v), null);
+});
+await check('where the pools carry no amount that is worth its fees, that is the answer, whichever way the amount was refused', async () => {
+  // (carries R / 44 = 0.227 of ETH 10; worth its fees of 0.021 from 0.21 on)
+  const at = (R, most) => priced({ price: pool((wei) => 3000n * R * wei / (R + wei)), most: async () => most });
+  const small = at(4n * E18, 9n * E18 / 100n), e = await why(small, eth(40)); assert.ok(e.pools); assert.equal(await small.fits(1, eth(40), base.out, e), 0n, '0.11 would go through, and a fifth of it in fees');
+  const some = at(20n * E18, 45n * E18 / 100n); assert.equal(await some.fits(1, eth(40), base.out, await why(some, eth(40))), eth(0.47), 'a small part of a large amount is still named');
+  const low = await why(small, eth(0.015)); assert.ok(low.worth && !low.pools); assert.equal(await small.fits(1, eth(0.015), base.out, low), 0n, 'nor does the least that would be worth them');
+});
+await check('no amount is named where none was seen to go through', async () => {
+  const thin = pool((wei) => 3000n * (wei > 10n ** 12n ? 10n ** 12n : wei)), shut = priced({ price: thin, most: async () => null }), e = await why(shut, eth(1)); assert.ok(e.pools); assert.equal(await shut.fits(1, eth(1), base.out, e), null, 'the nodes did not say');
+  let n = 0; const flaky = priced({ price: async (...a) => { if (n++ > 1) throw new Error('Failed to fetch'); return thin(...a); }, most: async () => 9n * E18 / 10n }), f = await why(flaky, eth(1)); await flaky.warm(1); assert.equal(await flaky.fits(1, eth(1), base.out, f), null, 'nor when the one found could not be priced'); assert.equal(n, 3);
+});
 // a deposit and a send over a stand-in wallet: `deposit(n, options)` and `exit(n, options)` are told which try they are, `view(n)` which read
-function moving({ deposit = async () => {}, exit = async () => {}, view = async (n) => ({ rows: [], balances: { 1: n === 1 && !row ? '0' : '99000000' } }), swap = {}, code = '0x', account = () => '0xabc', asks = [] }, row = null) {
+function moving({ deposit = async () => {}, exit = async () => {}, view = async (n) => ({ rows: [], balances: { 1: n === 1 && !row ? '0' : '99000000' } }), swap = {}, code = '0x', account = () => '0xabc', asks = [], evm = {}, readAhead, priced: waits = async () => {} }, row = null) {
   const kept = new Map(row ? [['tacit-swap-hops', JSON.stringify([{ ...base, id: 'a', ...row }])]] : []), made = { deposit: 0, exit: 0, view: 0, stages: [] };
   const wallet = { ready: Promise.resolve(), view: async () => view(++made.view), depositSeen: async () => true, sendable: async () => ({ send: 99_000_000n }),
     deposit: async (from, units, options) => deposit(++made.deposit, options), exitToAny: async (from, value, out, to, options) => exit(++made.exit, options) };
   const hops = makeHops({
     pause: 0, storage: { getItem: (k) => kept.get(k), setItem: (k, v) => kept.set(k, v) }, account, onChange: () => { const r = JSON.parse(kept.get('tacit-swap-hops') || '[]')[0]; if (r && made.stages.at(-1) !== r.stage) made.stages.push(r.stage); }, provider: () => null, askYes: async (text) => { asks.push(text); return true; },
-    load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, v2: { readV2Fee: async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), V2_CONTRACTS: { liveRoute: '0xhelper' } },
-      codeNote, rpc: async (method) => (method === 'eth_getCode' ? code : '0x1'), swap: { swapQuoteAny: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 1n }), swapHand: async () => {}, swapAsk: async () => undefined, ...swap }, wm: { anyOutCheck: async () => ({ floor: 1000n, quoted: 1100n, thin: false }) } }),
+    load: async () => ({ evm, factory: { forRoot: () => wallet }, v2: { readV2Fee: async () => ({ assets: [{ asset: 1, depositFee: '1000000', fee: '1000000' }] }), V2_CONTRACTS: { liveRoute: '0xhelper' } },
+      codeNote, rpc: async (method) => (method === 'eth_getCode' ? code : '0x1'), swap: { swapQuoteAny: async () => ({ helper: '0xhelper', relay: '0xr', bounty: 1n }), swapHand: async () => {}, swapAsk: async () => undefined, ...swap }, wm: { readAhead, anyOutCheck: async () => { await waits(); return { floor: 1000n, quoted: 1100n, thin: false }; } } }),
   });
-  const press = (auto = false) => hops.start({ pay: '0x' + '00'.repeat(20), units: 10n ** 8n, out: base.out, to: base.to, auto });
+  const press = (auto = false, onStep) => hops.start({ pay: '0x' + '00'.repeat(20), units: 10n ** 8n, out: base.out, to: base.to, auto, onStep });
   return { hops, made, press, row: () => hops.rows()[0] };
 }
 const TOO_FEW = 'Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.';
@@ -160,6 +230,28 @@ await check('an account changed between the two tries stops the second', async (
   let who = '0xabc';
   const s = moving({ account: () => who, deposit: async () => { who = '0xdef'; throw new Error(TOO_FEW); } });
   await assert.rejects(s.press(), /switched account/); assert.equal(s.made.deposit, 1);
+});
+await check('a press reads the private balance with the price, once, and says what it waits for', async () => {
+  const steps = [], seen = []; let price = null;
+  const s = moving({ view: async (n) => { seen.push([n, price]); return { rows: [], balances: { 1: '5' } }; }, deposit: async (n, options) => { options.onStage('sign', {}); out(options); }, priced: async () => { await new Promise((r) => setTimeout(r, 20)); price = 'in'; } });
+  await s.press(false, (x) => steps.push(x));
+  assert.deepEqual(seen, [[1, null]], 'begun before the price was in, and not read again'); assert.equal(s.row().had, '5');
+  assert.deepEqual(steps, ['read', 'prove', 'permit', 'wallet'], 'its key is kept here: no message to sign');
+});
+await check('with no key kept for the account, a press has the chain\'s blocks read while the signature is asked for', async () => {
+  const order = [], steps = [], s = moving({ account: () => '0xnew', evm: { deriveV2Root: async ({ onStep }) => { onStep('account'); onStep('sign-v2', { of: 1 }); order.push('sign'); return new Uint8Array(32); } }, readAhead: () => order.push('blocks'), view: async () => { order.push('balance'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });
+  await s.press(false, (x) => steps.push(x)); assert.deepEqual(order, ['blocks', 'sign', 'balance']); assert.deepEqual(steps, ['sign', 'read', 'prove', 'wallet']); assert.equal(s.row().stage, 'waiting');
+});
+await check('an account that opens its private balance here for the first time is asked twice, and each time it is said which of the two it is', async () => {
+  const steps = [], s = moving({ account: () => '0xfirst', evm: { deriveV2Root: async ({ onStep }) => { onStep('account'); onStep('sign-v2', { of: 2 }); onStep('confirm', { of: 2 }); return new Uint8Array(32); } }, readAhead: () => {}, deposit: async (n, options) => out(options) });
+  await s.press(false, (x) => steps.push(x)); assert.deepEqual(steps, ['sign1', 'sign2', 'read', 'prove', 'wallet']);
+});
+await check('"Sign in to carry on": why the private balance was not opened is thrown for the page to say, and the row still offers it; a look nobody asked for says nothing', async () => {
+  const steps = []; let no = 'Cancelled in your wallet.', asked = 0;
+  const s = moving({ account: () => '0xabc9', evm: { deriveV2Root: async ({ onStep }) => { asked++; onStep('sign-v2', { of: 1 }); if (no) throw new Error(no); return new Uint8Array(32); } } }, { owner: '0xabc9', stage: 'waiting', body: '0xb0', depositId: 7 });
+  await s.hops.tick(); assert.equal(asked, 0, 'by itself it never asks the wallet'); assert.match(s.hops.html(), /data-hop-sign/);
+  await assert.rejects(s.hops.tick(true, (x) => steps.push(x)), /^Error: Cancelled in your wallet\.$/); assert.deepEqual(steps, ['sign']); assert.match(s.hops.html(), /data-hop-sign/); assert.equal(s.row().stage, 'waiting');
+  no = ''; await s.hops.tick(true); assert.equal(asked, 2); assert.equal(s.row().stage, 'ready'); assert.doesNotMatch(s.hops.html(), /data-hop-sign/);
 });
 await check('the private balance is read twice before a press is turned away for it', async () => {
   const s = moving({ view: async (n) => { if (n === 1) throw new Error('Failed to fetch'); return { rows: [], balances: {} }; }, deposit: async (n, options) => out(options) });
@@ -220,5 +312,37 @@ await check('the card is told while a hop is set to go by itself, so that it is 
   const s = moving({ deposit: async (n, options) => out(options), exit: handed });
   assert.equal(s.hops.goes(), false); await s.press(true); assert.equal(s.hops.goes(), true);
   await s.hops.tick(); assert.equal(s.row().stage, 'sending'); assert.equal(s.hops.goes(), false);
+});
+await check('what a press waits for is read while the figure is looked at: the private balance where the key is kept, else what is small of a first visit. Once, and with nothing asked of the wallet', async () => {
+  let views = 0, signed = 0, who = '0xabc', down = false; const ahead = [];
+  const wallet = { ready: Promise.resolve(), view: async () => { views++; if (down) throw new Error('the route is down'); return { rows: [], balances: {} }; } };
+  const hops = makeHops({ storage: { getItem: () => null, setItem: () => {} }, account: () => who, onChange: () => {}, provider: () => null, askYes: async () => true,
+    load: async () => ({ evm: { deriveV2Root: async () => { signed++; return 'r'; } }, factory: { forRoot: () => wallet }, wm: { readAhead: (o) => ahead.push(o) } }) });
+  await hops.ready(); await hops.ready(); assert.deepEqual([views, ahead, signed], [1, [], 0], 'the balance, once');
+  who = '0xdef'; await hops.ready(); await hops.ready(); assert.deepEqual([views, ahead, signed], [1, [{ blocks: false }], 0], 'an account whose key is not kept here: no signature is asked for');
+  who = ''; await hops.ready(); assert.deepEqual([views, ahead.length], [1, 1], 'nobody is connected');
+  who = '0xABC'; down = true; await hops.ready(); assert.equal(views, 1, 'the same account, however it is written');
+  const again = makeHops({ storage: { getItem: () => null, setItem: () => {} }, account: () => '0xabc', onChange: () => {}, provider: () => null, askYes: async () => true, load: async () => ({ evm: {}, factory: { forRoot: () => wallet }, wm: {} }) });
+  await again.ready(); await again.ready(); assert.equal(views, 3, 'a read that failed is made again, and says nothing');
+});
+await check('the logs of a long history are read 9,500 blocks at a time up to the chain\'s end; how high it is is looked at once in five minutes, and never for a range that names its end', async () => {
+  const asked = []; let head = 26_670_000;
+  const node = async (m, [f] = []) => { if (m === 'eth_blockNumber') { asked.push('head'); return '0x' + head.toString(16); } const r = [f.fromBlock, f.toBlock].map((x) => (x === 'latest' ? x : Number(x))); asked.push(r); return [r[0]]; };
+  const logs = logsBySpans(node, (a) => (a === '0xaa' ? 26_645_808n : 26_599_069n)), from = (n, toBlock = 'latest') => ({ address: '0xAA', topics: [], fromBlock: '0x' + n.toString(16), toBlock }), said = () => asked.splice(0);
+  assert.deepEqual(await logs({ address: '0xAA', topics: [], fromBlock: '0x0', toBlock: 'latest' }), [26645808, 26655308, 26664808]);
+  assert.deepEqual(said(), ['head', [26645808, 26655307], [26655308, 26664807], [26664808, 'latest']]);
+  head += 20; await logs(from(26_669_990)); assert.deepEqual(said(), [[26669990, 'latest']], 'near the end: one read');
+  await logs(from(26_670_010)); assert.deepEqual(said(), ['head', [26670010, 'latest']], 'past the height it knew, it looks again');
+  await logs(from(26_650_000, '0x' + (26_650_005).toString(16))); assert.deepEqual(said(), [[26650000, 26650005]]);
+  const clock = Date.now; Date.now = () => clock() + 301_000; try { await logs(from(26_669_990)); } finally { Date.now = clock; } assert.deepEqual(said(), ['head', [26669990, 'latest']]);
+});
+await check('a figure is written as the public card writes one, and is never more than what it stands for: it also says the least a swap may bring', async () => {
+  const E18 = 10n ** 18n;
+  for (const [raw, dec, text] of [[1588503271n * 10n ** 12n, 18, '1,588.5'], [1540849999n, 6, '1,540.84'], [999996n, 6, '0.999996'], [1999999999n * 10n ** 9n, 18, '1.9999'], [84512345n, 8, '0.845123'], [12345n * E18, 18, '12,345'], [131457932021234n * 10n ** 12n, 18, '131,457,932.02'],
+    [5123456789n, 18, '0.000000005123'], [1n, 18, '0.000000000000000001'], [0n, 18, '0'], ['1000000', '6', '1'], [7n, 0, '7'], [1234567n, 0, '1,234,567']]) {
+    assert.equal(amount(raw, dec), text); assert.ok(Number(text.replace(/,/g, '')) <= Number(raw) / 10 ** Number(dec) * (1 + 1e-12), `${text} is over what it stands for`);
+  }
+  const card = readFileSync(new URL('../dapp/swap/card.js', import.meta.url), 'utf8');
+  assert.match(card, /sum = \(u\) => tidy\(amtFmt\(u, tokenOf\(S\.get\)\.dec\)\), fig = /, 'the private card writes its figures with the public card\'s own formatter, before and after its code is in');
 });
 console.log(`${n} checks passed`);

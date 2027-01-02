@@ -216,7 +216,7 @@ export function vaultSaid(r, kind, amount, nameOf = (id) => `#${id}`) {
   const whole = (ids, x) => ids && x && !pool && 4n * BigInt(x[0]) >= BigInt(ids.length) * 10n ** 18n && BigInt(x[0]) <= 2n * BigInt(ids.length) * 10n ** 18n;
   if (!r.out && !r.buy && whole(r.in, r.sell)) return [{ text: `${of(r.in)} sold`, tac: r.sell[1] }];
   if (!r.in && !r.sell && whole(r.out, r.buy)) return [{ text: `${of(r.out)} bought`, tac: r.buy[1] }];
-  if (r.in) out.push({ text: `${of(r.in)} put in` });
+  if (r.in) out.push({ text: `${of(r.in)} deposited` });
   if (r.out) out.push({ text: `${of(r.out)} taken out` });
   if (r.buy && !pool) out.push({ text: `${amount(r.buy[0])} ${symbol} bought`, tac: r.buy[1] });
   if (r.sell && !pool) out.push({ text: `${amount(r.sell[0])} ${symbol} sold`, tac: r.sell[1] });
@@ -247,7 +247,7 @@ export const VAULT_KINDS = ['habit', 'zombi', 'milady', 'aeon', 'zorgz'];       
 // `#habit/vault/add/nuns/10`: the vault on its way into the pool, with what goes in and how much of it filled in. Only a form is filled: nothing in an address can send anything.
 const ADDED = { eth: 'eth', tac: 'tac', vhabit: 'token', token: 'token', nuns: 'nft', nfts: 'nft' };
 function askOf([what, add, n]) {
-  if (what === 'buy' || what === 'sell') return { mode: what, n: what === 'sell' && /^\d{1,78}$/.test(add || '') ? add : '' };
+  if (what === 'buy' || what === 'sell' || what === 'deposit') return { mode: what, n: what !== 'buy' && /^\d{1,78}$/.test(add || '') ? add : '' };
   if (what === 'take') return /^\d{1,78}$/.test(add || '') ? { mode: what, n: add } : null;
   if (what !== 'add') return null;
   const key = Object.hasOwn(ADDED, add || '') ? ADDED[add] : null, ok = key && (key === 'nft' ? /^[1-9]\d{0,3}$/ : /^(?=.*[1-9])\d{1,9}(\.\d{1,18})?$/).test(n || '');

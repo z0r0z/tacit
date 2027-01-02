@@ -17,7 +17,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
 glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
-const { __test: W } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const { __test: W, readAhead } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
 const PUBLISHED = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4', LANDED = '0x6b81a6ace4698ebd504b19c51c29db008487debb3ffbbd02be075388d6289742', CAPS = '0x671ccc26759fa8657325ee311832bf149522d2584958b96aca587e0a313db5d2';
 const BORN = 1000, GAP = 40;   // the deployment, and the Ethereum blocks between two landings
@@ -49,7 +49,7 @@ const l1Of = (h) => BORN + GAP * h;
 beforeEach(() => {
   chain = new Map(); node = new Map(); height = 230; logs = []; asked = []; calls = []; capsSet = [[1, 'a'], [70, 'b'], [150, 'c']];
   for (let h = 1; h <= height; h++) { const b = blockOf(h); node.set(h, b); chain.set(h, { l1: l1Of(h), pv: valuesOf(b) }); }
-  W.configure({ logSpans: true, getLogs, read, v2FromBlock: '0x' + BORN.toString(16) });
+  W.configure({ logSpans: true, getLogs, read, v2FromBlock: '0x' + BORN.toString(16) }); W.forgetAhead();
 });
 globalThis.__tacitV2 = { routeFetch: async (url) => {
   const p = url.replace(/^.*\/v2-beta/, ''), ok = (v) => ({ ok: true, json: async () => structuredClone(v) });
@@ -94,6 +94,38 @@ test('a first scan takes every block in order, with one read of where they are, 
   assert.deepEqual(published(), [{ what: 'published', from: l1Of(1), to: l1Of(1), got: [1] }]);
   assert.equal(calls.length, 3, 'the queue hash at each count the blocks name, once');
   assert.ok(asked.every(([from, limit]) => from + limit - 1 <= 230), 'the node is asked for no block past its height');
+});
+// A first visit reads every block after the reader has signed. A page that knows a signature is coming has them read before there is a wallet: they are everyone's blocks.
+const aheadRead = async () => { readAhead(); const at = logs.length; for (let i = 0; i < 200 && !(asked.length >= 3 && logs.length > at && published().length); i++) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 30)); };
+test('blocks read ahead are taken by the first wallet that opens, held to the chain again, and none is asked for twice', async () => {
+  await aheadRead(); const before = asked.length; assert.ok(before > 2); readAhead(); await new Promise((r) => setTimeout(r, 20)); assert.equal(asked.length, before, 'read once, however often it is asked for');
+  const store = memStore(), w = await visit(store);
+  assert.deepEqual(w.roots, rootsTo(230)); assert.deepEqual(asked, [], 'the node is asked for no block'); assert.deepEqual(published(), []);
+  assert.deepEqual(landed().map((l) => l.got), [[229, 230]], 'the last one is held to the chain as it stands now');
+  assert.equal(store.m.size, 1, 'and they are kept for the next visit'); W.forgetAhead();
+  const again = await visit(store); assert.deepEqual(again.roots, rootsTo(230)); assert.deepEqual(asked, []);
+});
+test('blocks that landed after them are read as usual, and a wallet that has its own kept blocks goes by those', async () => {
+  const store = memStore(); await visit(store); await aheadRead();
+  for (const h of [231, 232]) { const b = blockOf(h); node.set(h, b); chain.set(h, { l1: l1Of(h), pv: valuesOf(b) }); } height = 232;
+  const w = await visit(null); assert.deepEqual(w.roots, rootsTo(232)); assert.deepEqual(asked, [[231, 2]]);
+  W.forgetAhead(); const mine = await visit(store); assert.deepEqual(mine.roots, rootsTo(232)); assert.deepEqual(asked, [[231, 2]]);
+});
+test('blocks read ahead that the chain no longer bears out are thrown away and read again, and a read that failed costs nothing', async () => {
+  await aheadRead();
+  for (const h of [229, 230]) { const b = blockOf(h, 'x'); node.set(h, b); chain.set(h, { l1: l1Of(h) + 3, pv: valuesOf(b, 'x', h === 229 ? '' : 'x') }); }
+  const bare = await visit(null); assert.deepEqual(bare.roots, rootsTo(230, 'x'), 'in a browser that keeps nothing, too'); assert.ok(asked.length > 2, 'all of them again');
+  const w = await visit(memStore()); assert.deepEqual(w.roots, rootsTo(230, 'x'));
+  W.forgetAhead(); const was = globalThis.__tacitV2.routeFetch; globalThis.__tacitV2.routeFetch = async () => { throw new Error('Failed to fetch'); };
+  readAhead(); await new Promise((r) => setTimeout(r, 20)); globalThis.__tacitV2.routeFetch = was;
+  const plain = await visit(null); assert.deepEqual(plain.roots, rootsTo(230, 'x'));
+  await aheadRead(); const next = await visit(null); assert.deepEqual([next.roots, asked], [rootsTo(230, 'x'), []], 'the next ask reads what that one did not');
+});
+test('without the blocks, which are megabytes, only where their records are is read; the blocks asked for later go by that', async () => {
+  readAhead({ blocks: false }); for (let i = 0; i < 200 && !landed().length; i++) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual([asked, landed().length, published()], [[], 1, []]);
+  await aheadRead(); assert.ok(asked.length > 2); assert.equal(landed().length, 1, 'where they are is not read again');
+  const w = await visit(memStore()); assert.deepEqual([w.roots, asked, landed().map((l) => l.got)], [rootsTo(230), [], [[229, 230]]]);
 });
 // A long run of blocks is a second or more of the wallet's own work on the page's thread (about a millisecond a note): it is taken a stretch at a time, so the
 // page draws and answers meanwhile, and is told how far the scan is.

@@ -4,6 +4,7 @@
 // Played here: the public bundler (it cannot see a fork: the operation is given to the live EntryPoint by a plain account, its EIP-7702 delegation set by the node), the private route
 // (the pool's history is read through the real one by this process), and the Starfish node.
 //   FORK_RPC=https://eth.drpc.org SHOTS=/some/dir node tests/starfish-tornado-fork.browser.mjs
+//   PAGE=/tornado/ : the same move through the page that lays it out in four steps, in place of the /starfish/ card
 // Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -27,6 +28,10 @@ const CHAIN = '0x000000000000001a8f86d612db457d7c0252a282', BOXES = '0x000000000
 // anvil's published development keys
 const USER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', USER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+// where the move is drawn: in one panel of the card, or each part in a step of its own, which is opened first (`to`)
+const PAGE = process.env.PAGE || '/starfish/?move=tornado', STEPS4 = PAGE.startsWith('/tornado');
+const [ALL, NOTES, PRESS, CARD] = STEPS4 ? ['#steps', '#place-notes', '#place-move', '.guide'] : ['#sfc-tornado', '#sfc-tornado', '#sfc-tornado', '#sf-card'];
+const to = async (page, n) => { if (STEPS4) await page.evaluate((n) => { const h = document.querySelector(`#head${n}`); if (h.getAttribute('aria-expanded') !== 'true') h.click(); }, n); };
 const E18 = 10n ** 18n, pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const ok = (m) => console.log(`ok - ${m}`);
 
@@ -77,6 +82,7 @@ const localLogs = (body) => {
   }
   return JSON.stringify(j);
 };
+const refused = new Set();   // what the fork's own node could not answer the page, each once: most often the public node behind it
 async function context({ phone = false, flag = true } = {}) {
   const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 1000 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
   await ctx.route('**/*', async (route) => {
@@ -89,7 +95,7 @@ async function context({ phone = false, flag = true } = {}) {
     return route.abort();
   });
   await ctx.exposeFunction('__ethSign', (hex) => cast('wallet', 'sign', '--private-key', USER_KEY, hex));
-  await ctx.exposeFunction('__ethRpc', async (method, params) => { const q = JSON.parse(localLogs(JSON.stringify({ method, params }))); return rpc(q.method, q.params); });
+  await ctx.exposeFunction('__ethRpc', async (method, params) => { const q = JSON.parse(localLogs(JSON.stringify({ method, params }))); return rpc(q.method, q.params).catch((e) => { const m = `${method}: ${e.message}`.slice(0, 220); if (!refused.has(m)) { refused.add(m); console.log(`  the fork refused ${m}`); } throw e; }); });
   await ctx.exposeFunction('__node', (path, method, body) => {
     if (method === 'POST') { nodePosts.push(path); return { id: `0x${String(nodePosts.length).padStart(64, '0')}`, status: 'queued' }; }
     if (path.startsWith('/fee')) return { assets: [1, 2, 3, 4].map((asset) => ({ asset, tip: asset === 1 ? '87209' : '10000000' })) };
@@ -123,7 +129,7 @@ async function context({ phone = false, flag = true } = {}) {
 async function open(ctx, path) {
   const page = await ctx.newPage();
   page.errors = [];
-  if (process.env.STEPS) { let was = ''; const t = Date.now(); const timer = setInterval(async () => { const x = await page.locator('.sft-runs, #sfc-tornado .sfm-say').allInnerTexts().catch(() => null); if (!x) return clearInterval(timer); const now = x.join(' ').replace(/\s+/g, ' ').trim(); if (now !== was) { was = now; console.log(`    ${((Date.now() - t) / 1000).toFixed(1)} s  ${now}`); } }, 200); }
+  if (process.env.STEPS) { let was = ''; const t = Date.now(); const timer = setInterval(async () => { const x = await page.locator(`.sft-runs, ${PRESS} .sfm-say`).allInnerTexts().catch(() => null); if (!x) return clearInterval(timer); const now = x.join(' ').replace(/\s+/g, ' ').trim(); if (now !== was) { was = now; console.log(`    ${((Date.now() - t) / 1000).toFixed(1)} s  ${now}`); } }, 200); }
   page.on('pageerror', (e) => page.errors.push(String(e)));
   page.on('dialog', (d) => { page.lastDialog = d.message(); d.accept(); });
   await answerAsks(page, { accept: true, onText: (t) => { page.lastDialog = t; } });   // the page asks in its own sheet (ask.js): answered yes, its words kept like a dialog's
@@ -178,46 +184,48 @@ try {
   const notes = [await deposit(), await deposit(), await deposit(E18 / 100n)];
   const nonce = await rpc('eth_getTransactionCount', [USER, 'latest']), from = BigInt(await rpc('eth_blockNumber')) + 1n;
   browser = await chromium.launch({ channel: 'chrome' });
-  const ctx = await context({ phone: true }), page = await open(ctx, '/starfish/?move=tornado');
+  const ctx = await context({ phone: true }), page = await open(ctx, PAGE);
 
   if (!process.env.SMALL) {   // SMALL=1: only the last section
   // the notes go in before any wallet is connected, and the pool is made ready meanwhile
-  await page.waitForSelector('#sfc-tornado input[name="note"]', { timeout: 60_000 });
-  await shot(page, '#sf-card', 'phone-1-open');
+  await to(page, 2);
+  await page.waitForSelector(`${NOTES} input[name="note"]`, { timeout: 60_000 });
+  await shot(page, CARD, 'phone-1-open');
   const t0 = Date.now();
-  await page.fill('#sfc-tornado input[name="note"]', `${notes[0].text} ${notes[1].text}`);
+  await page.fill(`${NOTES} input[name="note"]`, `${notes[0].text} ${notes[1].text}`);
   assert.equal(await page.locator('.sft-note').count(), 2);
-  assert.equal(await page.inputValue('#sfc-tornado input[name="note"]'), '');
+  assert.equal(await page.inputValue(`${NOTES} input[name="note"]`), '');
+  await to(page, 3);
   await page.waitForSelector('.sft-sum', { timeout: 30_000 });
-  await shot(page, '#sf-card', 'phone-2-notes');
+  await shot(page, CARD, 'phone-2-notes');
   await noOverflow(page, 'notes');
-  await page.click('#sfc-tornado .sfm-go');
-  await page.waitForFunction(() => /^Move 2 ETH/.test([...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1)?.textContent || ''), null, { timeout: 90_000 });
+  await page.click(`${PRESS} .sfm-go`);
+  await page.waitForFunction((s) => /^Move 2 ETH/.test([...document.querySelectorAll(`${s} .sfm-go`)].at(-1)?.textContent || ''), PRESS, { timeout: 90_000 });
   ok('two notes pasted at once are listed before signing in, and are still there after');
   await pause(Number(process.env.READ_MS || 25_000));   // a person reads the figures; the tree is made meanwhile
-  await shot(page, '#sf-card', 'phone-3-ready');
+  await shot(page, CARD, 'phone-3-ready');
   if (process.env.SPREAD) {   // SPREAD=1: spaced out, with a short wait in place of the 10 to 40 minutes
     await page.evaluate(() => { (globalThis.__tacitV2 ||= {}).tornadoGap = [45_000, 45_000]; });
-    await page.check('#sfc-tornado input[name=spread]');
+    await page.check(`${PRESS} input[name=spread]`);
   }
   const t1 = Date.now();
-  await page.click('#sfc-tornado .sfm-go >> nth=-1');
+  await page.click(`${PRESS} .sfm-go >> nth=-1`);
   await page.waitForSelector('.sft-run');
   await pause(1500);
-  await shot(page, '#sf-card', 'phone-4-moving');
+  await shot(page, CARD, 'phone-4-moving');
   await noOverflow(page, 'moving');
-  while (sends < 1) { await pause(100); if (Date.now() - t1 > 240_000) throw new Error('no withdrawal: ' + await page.locator('#sfc-tornado').innerText()); }
+  while (sends < 1) { await pause(100); if (Date.now() - t1 > 240_000) throw new Error('no withdrawal: ' + await page.locator(ALL).innerText()); }
   if (process.env.SPREAD) {
     await page.waitForSelector('.sft-gap', { timeout: 60_000 });
     while ((await depositsOf(from)).length < 1) await pause(300);
     assert.equal(await notes[1].spent(), false);
     await pause(1000);
-    await shot(page, '#sf-card', 'phone-4b-spaced');
+    await shot(page, CARD, 'phone-4b-spaced');
     await noOverflow(page, 'spaced out');
     ok('spaced out: the first note is in Starfish while the second, untouched, waits its turn');
   }
   console.log(`  from Move to the first withdrawal sent: ${((Date.now() - t1) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(0)} s after the note went in)`);
-  for (;;) { if ((await depositsOf(from)).length >= 2) break; if (Date.now() - t1 > 300_000) throw new Error('not completed: ' + await page.locator('#sfc-tornado').innerText()); await pause(500); }
+  for (;;) { if ((await depositsOf(from)).length >= 2) break; if (Date.now() - t1 > 300_000) throw new Error('not completed: ' + await page.locator(ALL).innerText()); await pause(500); }
   console.log(`  from Move to both notes in Starfish: ${((Date.now() - t1) / 1000).toFixed(1)} s`);
   const done = await depositsOf(from);
   assert.equal(new Set(done.map((d) => d.refund)).size, 2);
@@ -225,30 +233,35 @@ try {
   assert.ok(await notes[0].spent() && await notes[1].spent() && !(await notes[2].spent()));
   assert.equal(await rpc('eth_getTransactionCount', [USER, 'latest']), nonce);
   ok(`both notes are deposits of ${done.map((d) => Number(d.amount) / 1e18).join(' and ')} ETH, each from a box of its own, sent by the relay; the connected wallet sent nothing`);
-  await page.waitForFunction(() => /on its way in/.test(document.querySelector('#sfc-tornado').textContent), null, { timeout: 60_000 });
-  await shot(page, '#sf-card', 'phone-5-done');
+  const t2 = Date.now();
+  await page.waitForFunction((s) => /on its way in/.test(document.querySelector(s).textContent), ALL, { timeout: 180_000 }).catch(async (e) => { throw new Error(`${e.message}\n${await page.locator(ALL).evaluate((x) => x.textContent)}\n${page.errors.join('\n')}`); });
+  console.log(`  said to be on its way in ${((Date.now() - t2) / 1000).toFixed(1)} s after that`);
+  await shot(page, CARD, 'phone-5-done');
 
   }
   if (!process.env.TIMED) {
   // a refused operation sends nothing and keeps the note; pressing again moves it
   refuse = 1;
-  if (process.env.SMALL) { await page.waitForSelector('#sfc-tornado .sfm-go', { timeout: 60_000 }); await page.click('#sfc-tornado .sfm-go'); await page.waitForFunction(() => /^Move/.test([...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1)?.textContent || ''), null, { timeout: 90_000 }); }
-  await page.fill('#sfc-tornado input[name="note"]', notes[2].text);
-  await page.click('#sfc-tornado .sfm-go >> nth=-1');
-  await page.waitForFunction(() => /Nothing was sent/.test(document.querySelector('#sfc-tornado').textContent), null, { timeout: 120_000 }).catch(async (e) => { throw new Error(`${e.message}\n${await page.locator('#sfc-tornado').innerText()}`); });
+  if (process.env.SMALL) { await to(page, 3); await page.waitForSelector(`${PRESS} .sfm-go`, { timeout: 60_000 }); await page.click(`${PRESS} .sfm-go`); await page.waitForFunction((s) => /^Move/.test([...document.querySelectorAll(`${s} .sfm-go`)].at(-1)?.textContent || ''), PRESS, { timeout: 90_000 }); }
+  await to(page, 2);
+  await page.fill(`${NOTES} input[name="note"]`, notes[2].text);
+  await to(page, 3);
+  await page.click(`${PRESS} .sfm-go >> nth=-1`);
+  await page.waitForFunction((s) => /Nothing was sent/.test(document.querySelector(s).textContent), ALL, { timeout: 120_000 }).catch(async (e) => { throw new Error(`${e.message}\n${await page.locator(ALL).innerText()}`); });
   assert.equal(await notes[2].spent(), false);
-  await shot(page, '#sf-card', 'phone-6-refused');
-  await page.waitForFunction(() => { const b = [...document.querySelectorAll('#sfc-tornado .sfm-go')].at(-1); return b && !b.disabled && /^Move 0.01 ETH/.test(b.textContent); }, null, { timeout: 60_000 });
+  await shot(page, CARD, 'phone-6-refused');
+  await page.waitForFunction((s) => { const b = [...document.querySelectorAll(`${s} .sfm-go`)].at(-1); return b && !b.disabled && /^Move 0.01 ETH/.test(b.textContent); }, PRESS, { timeout: 60_000 });
   // and the page closed right after a withdrawal: the box is found and completed when it is opened again
-  await page.click('#sfc-tornado .sfm-go >> nth=-1');
+  await page.click(`${PRESS} .sfm-go >> nth=-1`);
   while (sends < 3) await pause(20);
   await page.close({ runBeforeUnload: false });
   assert.ok(await notes[2].spent());
-  const again = await open(ctx, '/starfish/?move=tornado');
-  await again.waitForSelector('#sfc-tornado .sfm-go', { timeout: 60_000 });
+  const again = await open(ctx, PAGE);
+  await to(again, 3);
+  await again.waitForSelector(`${PRESS} .sfm-go`, { timeout: 60_000 });
   await pause(3000);   // the wallet signs back in by itself when the browser remembers it
-  if (/^(Connect|Sign)/.test(await again.locator('#sfc-tornado .sfm-go').last().innerText())) await again.locator('#sfc-tornado .sfm-go').last().click({ timeout: 5000 }).catch(() => {});
-  for (const until = Date.now() + 180_000; (await depositsOf(from)).length < (process.env.SMALL ? 1 : 3); await pause(700)) if (Date.now() > until) throw new Error('not picked up: ' + await again.locator('#sfc-tornado').innerText());
+  if (/^(Connect|Sign)/.test(await again.locator(`${PRESS} .sfm-go`).last().innerText())) await again.locator(`${PRESS} .sfm-go`).last().click({ timeout: 5000 }).catch(() => {});
+  for (const until = Date.now() + 180_000; (await depositsOf(from)).length < (process.env.SMALL ? 1 : 3); await pause(700)) if (Date.now() > until) throw new Error('not picked up: ' + await again.locator(ALL).innerText());
   ok('a 0.01 ETH note, whose fee is asked about first, is kept when its operation is refused, and a page closed after the withdrawal finishes the move when it is opened again');
   assert.deepEqual([...page.errors, ...again.errors], []);
   }

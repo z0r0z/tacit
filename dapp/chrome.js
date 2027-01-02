@@ -79,7 +79,7 @@
 // Nothing is asked for here. The pages that read proposals anyway keep what is open in the browser (GOV_OPEN: the Govern page, and the front
 // page once in a while), and the Govern page keeps the ones it has listed (GOV_SEEN), so the dot is for a vote the holder has not looked at.
 (() => {
-  const OPEN = 'tacit-gov-open-v1', SEEN = 'tacit-gov-seen-v1', TAC_HREF = '/trade/tac/?src=menu';
+  const OPEN = 'tacit-gov-open-v1', SEEN = 'tacit-gov-seen-v1', TAC_HREF = '/trade/tac/';
   const entries = [...document.querySelectorAll(`.sn > a[href="${TAC_HREF}"], .bn a[href="${TAC_HREF}"]`)];
   if (!entries.length) return;
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -172,7 +172,8 @@
   if (navigator.webdriver && !window.__tacitUpd) return;
   const EVERY = 10 * 60e3;
   let mine = null, at = 0, said = false;
-  const tag = () => fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then((r) => (r.ok ? (r.headers.get('etag') || '').replace(/^W\//, '') || null : null), () => null);
+  const opened = location.pathname;      // the page this tab loaded: the address can change under it (the front page's /swap), and another page's tag would read as an update
+  const tag = () => fetch(opened, { method: 'HEAD', cache: 'no-store' }).then((r) => (r.ok ? (r.headers.get('etag') || '').replace(/^W\//, '') || null : null), () => null);
   const say = () => {
     said = true;
     const bar = document.createElement('div'), go = document.createElement('button');
@@ -275,18 +276,18 @@ export function Sidebar({ brand, source, sections, hrefs }) {
 // change by a `tacit:sec` event on the document), so the two cannot disagree. Each view lives at one address (its href in SEC): an address on the
 // front page that names a view another page shows goes there, and one that names a view the section does not have is put right, to its first view.
 (() => {
-  // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path)
+  // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path. In a tab's name, what follows | is left out on a phone)
   const SEC = {
     "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.", [
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
-      ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
+      ["orders", "Orders", "/trade/tac/orders/", "Name your price for TAC and let it come to you, or fill the best order on offer."],
       ["shield", "Shield", "/starfish/?asset=tac", "Shield TAC in Starfish: private, and earning from every spend on the chain."],
-      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
-      ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
+      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with no provider fee."],
+      ["fast", "Fast| bridge", "/fast/", "TAC between Bitcoin and Ethereum in minutes, either way, for a provider's fee."],
+      ["vote", "Vote", "/govern/", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Swap and farm, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "", "farm"],
-      ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
+      ["farm", "Farm", "/farm/", "Put ETH and TAC to work. Earn TAC every day."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
       ["request", "Request", "/#/payments/request", ""],
@@ -296,7 +297,6 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT, either way, with no provider fee."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Back with Tacit V2."],
       ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Bring over, merge or split your TAC on Bitcoin, and follow notes still moving."],
-      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
       ["providers", "Providers", "/providers/", "Who swaps across the chains for a fee, how much each can take, and how to run one."]]],
     "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
@@ -305,18 +305,14 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   };
   // the More page's line for each page of the menu: short, for a tile
   const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
-    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
+    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works',
     '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
     '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/chat/': 'One public room', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
   const TAC_VIEW = { links: 'payments', notes: 'chains' };
-  // The fast bridge and the notes are each one page in two sections: Chains' as it always was, and TAC's when its address says so
-  // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through. Govern is the menu's page as it
-  // always was, and TAC's Vote tab by the same mark: opened from the menu it has no section over it.
-  const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
-  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
+  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
   const front = () => /^\/(?:index\.html|swap\/?)?$/.test(location.pathname);      // (/swap is the front page on its swap)
@@ -324,20 +320,28 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   const at = () => {
     const p = location.pathname, h = location.hash;
     if (front()) { const m = /^#\/(payments|defi|tac|chains)(?:\/([a-z]*))?$/.exec(h); return m ? [m[1], SEC[m[1]][2].some((v) => v[0] === m[2]) ? m[2] : SEC[m[1]][2][0][0]] : h === '#/menu' ? ['menu', ''] : null; }
-    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [inTac(v) ? 'tac' : TAC_VIEW[v], v] : null; }
+    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [TAC_VIEW[v], v] : null; }
     if (p.startsWith('/farm/')) return ['defi', 'farm'];
-    if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
+    if (p.startsWith('/fast/')) return ['tac', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
     if (/^\/trade\/tac\/orders\/?(?:index\.html)?$/.test(p)) return ['tac', 'orders'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
     if (p.startsWith('/providers/')) return ['chains', 'providers'];
-    if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
+    if (p.startsWith('/govern/')) return ['tac', 'vote'];
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out
     if (p.startsWith('/rewards/')) return ['rewards', ''];
     return null;
   };
+  // Each page has one address. Links here once carried a mark of the way in (?in=tac, ?src=menu): an old one still opens its page, and the mark is taken off.
+  const q = new URLSearchParams(location.search);
+  if (q.get('in') === 'tac' || /^(?:menu|chip|lander|assets|share|limit)$/.test(q.get('src') || '')) {
+    if (q.get('in') === 'tac') q.delete('in');
+    q.delete('src');
+    history.replaceState(history.state, '', location.pathname + (String(q) ? `?${q}` : '') + location.hash);
+  }
   const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const named = (label) => esc(label).replace(/\|(.+)$/, '<span class="sh-w">$1</span>');
   // the view's own address: false when it is another page's (that page is loading in this one's place), and the address made the view's own when
   // it named a view the section lacks or none (/#/defi is /#/defi/swap), without a step in the history
   const home = (a, nav) => {
@@ -370,7 +374,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
-    // (the tabs may sit in more than one row, as $TAC's seven do on a phone: the pill is the current tab's own box, in its row)
+    // (the pill is the current tab's own box, wherever its row puts it)
     ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
     ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
     nav.classList.add('pill');
@@ -432,7 +436,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       head.innerHTML = `<h1 tabindex="-1">More</h1>${groups.map((g) => `<section class="sh-g${g.phone ? ' sh-ph' : ''}"><h2>${esc(g.name)}</h2><ul>${g.rows.join('')}</ul></section>`).join('')}`;
       head.dataset.of = 'menu';
     } else {
-      // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
+      // a view with a fifth entry has no tab of its own (DeFi's Swap): it lights the tab it names
       const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '', lit = views.find((v) => v[0] === a[1])?.[4] || a[1], tabs = views.filter((v) => !v[4]);
       if (head.dataset.of === a[0] && head.isConnected) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
@@ -445,7 +449,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
-        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
+        // (a section with no tabs to choose between: the page is headed by its own name and line)
+        head.innerHTML = tabs.length === 1 && note ? `<h1 tabindex="-1">${esc(tabs[0][1])}</h1><p>${esc(note)}</p>` : `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${named(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
         head.dataset.of = a[0];
       }
     }
@@ -453,6 +458,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (!slid) settle();
   };
   sync(true); first = false;
+  document.documentElement.removeAttribute('data-sec-wait');      // (front-route.js: the page under the head may show)
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }

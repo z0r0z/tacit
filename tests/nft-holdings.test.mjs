@@ -205,3 +205,69 @@ test('Bad Habits is in the set list: read from its deploy block, ids 1 to 1000, 
   assert.equal(h?.address, '0xcbd7eee922ae52f536ac0589e0f8d768975e5649');
   assert.equal(h.deployBlock, 26699807); assert.equal(h.noRarity, true); assert.deepEqual(h.ranges, [[1, 1000]]);
 });
+
+// ── a collection older than our node's logs (the name registries, the vanity market) ──
+test('blocks our node does not keep are read once from one that does, in its own steps, and the rest from ours', async () => {
+  const set = { key: 'n', address: '0x' + '4'.repeat(40), deployBlock: 100 }, asked = [], big = (2n ** 255n + 9n).toString();
+  const all = [log(ZERO, A, 7, 150), log(ZERO, B, big, 999), log(A, C, 7, 1000), log(ZERO, A, 8, 1400)].map((l) => ({ ...l, address: set.address }));
+  let down = false;
+  const from = (name) => async (m, p) => {
+    if (m === 'eth_blockNumber') return '0x' + (1503).toString(16);
+    const a = Number(BigInt(p[0].fromBlock)), b = Number(BigInt(p[0].toBlock));
+    if (name === 'past' && down) throw new Error('busy');
+    if (name === 'ours' && a < 1000) throw new Error('eth_getLogs history on this node starts at block 1000');
+    asked.push([name, a, b]);
+    return all.filter((l) => Number(BigInt(l.blockNumber)) >= a && Number(BigInt(l.blockNumber)) <= b);
+  };
+  const kv = memKv(), h = makeNftHoldings({ kv, rpc: from('ours'), sets: [set], past: { below: 1000, span: 400, rpc: from('past') } });
+  down = true; await h.tick();
+  assert.deepEqual(asked, []); assert.equal(JSON.parse(kv.m.get('nft:n')).block, 99, 'nothing given: it waits for the next tick where it was');
+  down = false; await h.tick();
+  assert.deepEqual(asked, [['past', 100, 499], ['past', 500, 899], ['past', 900, 999], ['ours', 1000, 1500]], 'never a range across the line, and never ours below it');
+  assert.deepEqual((await h.holdings(C)).cards.map((c) => c.tokenId), ['7']); assert.deepEqual((await h.holdings(B)).cards.map((c) => c.tokenId), [big]); assert.deepEqual((await h.holdings(A)).cards.map((c) => c.tokenId), ['8']);
+  asked.length = 0; await makeNftHoldings({ kv, rpc: from('ours'), sets: [set], past: { below: 1000, span: 400, rpc: from('past') } }).tick();
+  assert.deepEqual(asked, [], 'a restart carries on from what was kept');
+});
+
+test('old blocks a node will not give so many of at once are asked for in halves, and no range is skipped', async () => {
+  const set = { key: 'n', address: '0x' + '4'.repeat(40), deployBlock: 100 }, asked = [];
+  const all = [log(ZERO, A, 1, 101), log(ZERO, B, 2, 433), log(ZERO, A, 3, 999)].map((l) => ({ ...l, address: set.address }));
+  let most = 120;
+  const past = async (m, p) => { const a = Number(BigInt(p[0].fromBlock)), b = Number(BigInt(p[0].toBlock)); asked.push([a, b]); if (b - a + 1 > most) throw new Error('timeout'); return all.filter((l) => Number(BigInt(l.blockNumber)) >= a && Number(BigInt(l.blockNumber)) <= b); };
+  const ours = async (m) => (m === 'eth_blockNumber' ? '0x' + (1003).toString(16) : []);
+  const kv = memKv(), h = makeNftHoldings({ kv, rpc: ours, sets: [set], past: { below: 1000, span: 400, least: 50, rpc: past } });
+  await h.tick();
+  assert.deepEqual(asked.slice(0, 4), [[100, 499], [100, 299], [100, 199], [200, 299]], 'halved until it is given, then on at that width');
+  const given = asked.slice(2); assert.ok(given.every(([a], i) => a === (i ? given[i - 1][1] + 1 : 100)) && given.at(-1)[1] === 999, 'every block once');
+  assert.deepEqual((await h.holdings(A)).cards.map((c) => c.tokenId), ['1', '3']); assert.deepEqual((await h.holdings(B)).cards.map((c) => c.tokenId), ['2']);
+  most = 10; asked.length = 0; await makeNftHoldings({ kv: memKv(), rpc: ours, sets: [set], past: { below: 1000, span: 400, least: 50, rpc: past } }).tick();
+  assert.deepEqual(asked, [[100, 499], [100, 299], [100, 199], [100, 149]], 'not even the least given: it stops there until the next tick');
+});
+
+test('a long catch-up is kept now and then, not after every range, and always where it stops', async () => {
+  const set = { key: 'n', address: '0x' + '4'.repeat(40), deployBlock: 100 }, all = [log(ZERO, A, 1, 101), log(ZERO, B, 2, 950)].map((l) => ({ ...l, address: set.address }));
+  let puts = 0, stop = Infinity;
+  const rpc = async (m, p) => { if (m === 'eth_blockNumber') return '0x' + (1003).toString(16); const a = Number(BigInt(p[0].fromBlock)), b = Number(BigInt(p[0].toBlock)); if (a >= stop) throw new Error('busy'); return all.filter((l) => Number(BigInt(l.blockNumber)) >= a && Number(BigInt(l.blockNumber)) <= b); };
+  const run = async (o) => { const kv = memKv(), put = kv.put; puts = 0; kv.put = (k, v) => { puts++; return put(k, v); }; await makeNftHoldings({ kv, rpc, sets: [set], logSpan: 10, ...o }).tick(); return JSON.parse(kv.m.get('nft:n')); };
+  assert.equal((await run({})).block, 1000); assert.equal(puts, 2, 'ninety ranges: the start, and the end');
+  assert.equal((await run({ keepMs: 0 })).block, 1000); assert.equal(puts, 92, 'or after each when asked to');
+  stop = 500; const st = await run({}); assert.equal(st.block, 499, 'stopped part of the way, it is kept there'); assert.deepEqual(Object.keys(st.owners), ['1']);
+});
+
+test('tokens known from before our logs are asked who holds them, then followed', async () => {
+  const cfg = { head: 500, owners: { 5: A, 6: B }, logs: [{ ...log(A, C, 5, 300), address: '0x' + '5'.repeat(40) }, { ...log(ZERO, B, 9, 301), address: '0x' + '5'.repeat(40) }] };
+  const h = makeNftHoldings({ kv: memKv(), rpc: (m, p) => node(cfg).rpc(m, p), sets: [{ key: 'v', address: '0x' + '5'.repeat(40), deployBlock: 200, older: ['0x' + w(5), '0x' + w(6), '0x' + w(7)] }] });
+  await h.tick();
+  assert.deepEqual((await h.holdings(B)).cards.map((c) => c.tokenId), ['6', '9'], 'one from before, one minted since'); assert.deepEqual((await h.holdings(C)).cards.map((c) => c.tokenId), ['5'], 'moved since');
+  assert.deepEqual((await h.holdings(A)).cards, []); assert.equal(JSON.stringify(await h.holdings(A)).includes('"7"'), false, 'one nobody holds any more is left out');
+});
+
+import { NFT_SETS, NFT_WIDE } from '../worker/src/nft-holdings.js';
+import { COLLECTIONS, WIDE } from '../dapp/shop/cards.js';
+test('the two indexes together are every collection the shop sells, once each', () => {
+  const at = (xs) => xs.map((x) => x.address.toLowerCase()).sort();
+  assert.deepEqual(at([...NFT_SETS, ...NFT_WIDE]), at([...COLLECTIONS, ...WIDE]));
+  assert.deepEqual(NFT_WIDE.map((s) => s.key).sort(), WIDE.map((c) => c.key).sort(), 'under the shop\'s own names for them');
+  const older = NFT_WIDE.find((s) => s.key === 'vanity').older;
+  assert.equal(new Set(older).size, older.length); assert.ok(older.every((x) => /^0x[0-9a-f]{64}$/.test(x)));
+});

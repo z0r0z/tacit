@@ -115,7 +115,7 @@ function portfolio(env) {
   const refresh = src.slice(src.indexOf('function pfRefresh('), src.indexOf('const pfMark ='));
   const noop = () => {};
   const deps = {
-    PFL: {}, FARM: {}, XA: {}, dashId: () => 'wallet', pvWho: () => env.S.key.pubHex,
+    PFL: {}, FARM: {}, XA: {}, PFP: { on: false }, NFTG: {}, dashId: () => 'wallet', pvWho: () => env.S.key.pubHex,
     loadFarms: noop, loadTacPrice: noop, pvLoad: noop, vaultPeek: noop, scanPrivate: noop,
     refreshScan: noop, loadLocks: noop, loadHeld: async () => {}, chainOn: () => false,
     xbDiscover: noop, dashSoon: noop, paintWalletBal: noop, paintPortfolio: noop,

@@ -78,17 +78,18 @@ try {
   await page.click('#ws-in [data-in="key"]');
   await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
+  await page.click('#w-set > summary', { timeout: 20000 });
   await page.waitForSelector('#w-own', { timeout: 20000 });
 
   const text = (sel) => page.$eval(sel, (e) => e.textContent.trim());
   const shot = (name) => SHOTS && page.locator('#sheet-wallet').screenshot({ path: `${SHOTS}/${name}.png` });
-  const rowText = () => page.$eval('#w-own', (b) => b.parentElement.querySelector('b').textContent.trim());
+  const rowText = () => page.$eval('#w-own', (b) => b.parentElement.querySelector('small').textContent.trim());
   const stored = () => page.evaluate(() => { try { return localStorage.getItem('tacit-own-node-v1'); } catch { return 'blocked'; } });
   const modUrl = await page.evaluate(() => (document.documentElement.innerHTML.match(/\/own-node\.js\?cb=[0-9a-f]{8}/) || [])[0]);
   const state = () => page.evaluate(async (u) => { const m = await import(u), n = await import('/eth-nodes.js'); return { on: m.ownNodeOn(), used: m.ownNodeUsed(), first: n.ETH_NODES[0] }; }, modUrl);
 
   ok(!!modUrl, 'the page imports own-node.js');
-  ok((await text('#w-own')) === 'use my own node' && (await rowText()) === 'Public nodes', 'the Wallet sheet has an Ethereum node row, on the public nodes, with "use my own node"');
+  ok((await text('#w-own')) === 'Use my own node' && (await rowText()) === 'Public nodes', 'the Wallet sheet has an Ethereum node row, on the public nodes, with "Use my own node"');
   ok(!(await page.isVisible('#w-own-say')), 'and says nothing yet');
   await shot('1-off');
   ok(hits.tries === 0, 'nothing reached for 127.0.0.1:8545 before it was turned on');
@@ -99,7 +100,7 @@ try {
   ok(/^Nothing answered at 127\.0\.0\.1:8545\./.test(await text('#w-own-say')) && /CORS/.test(await text('#w-own-say')), `not running: "${(await text('#w-own-say')).slice(0, 90)}…"`);
   ok(await page.$eval('#w-own-say', (e) => e.classList.contains('err')), 'said as an error');
   await shot('2-not-running');
-  ok((await rowText()) === 'Public nodes' && (await text('#w-own')) === 'use my own node' && (await stored()) === null, 'not turned on, and nothing remembered');
+  ok((await rowText()) === 'Public nodes' && (await text('#w-own')) === 'Use my own node' && (await stored()) === null, 'not turned on, and nothing remembered');
 
   // behind
   own.mode = 'behind';
@@ -114,8 +115,8 @@ try {
   for (let quiet = 0, seen = -1; quiet < 3;) { await page.waitForTimeout(1000); const c = hits.pub.length; quiet = c === seen ? quiet + 1 : 0; seen = c; }
   const pubBalBefore = hits.pub.filter((m) => m === 'eth_getBalance').length;
   await page.click('#w-own');
-  await page.waitForFunction(() => document.querySelector('#w-own')?.textContent.trim() === 'stop using it', null, { timeout: 20000 });
-  ok((await rowText()) === 'Yours, then public ones', 'turned on: the row says "Yours, then public ones" and the button "stop using it"');
+  await page.waitForFunction(() => document.querySelector('#w-own')?.textContent.trim() === 'Stop using it', null, { timeout: 20000 });
+  ok((await rowText()) === 'Yours, then public ones', 'turned on: the row says "Yours, then public ones" and the button "Stop using it"');
   await page.waitForFunction((t) => (document.querySelector('#w-own-say')?.textContent || '').includes(t), HEAD_TEXT, { timeout: 20000 });
   ok(/^Answering at block 16,777,472\.$/.test(await text('#w-own-say')), `the sheet says where it is: "${await text('#w-own-say')}"`);
   await shot('3-on');
@@ -153,7 +154,7 @@ try {
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
   await page.waitForSelector('#w-own', { timeout: 20000 });
   await page.click('#w-own');
-  await page.waitForFunction(() => document.querySelector('#w-own')?.textContent.trim() === 'use my own node', null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('#w-own')?.textContent.trim() === 'Use my own node', null, { timeout: 20000 });
   ok((await rowText()) === 'Public nodes' && (await stored()) === '0', 'turned off: back to the public nodes, and remembered');
   const s3 = await state();
   ok(!s3.on && !s3.used && s3.first !== 'http://127.0.0.1:8545', 'it is out of the list');

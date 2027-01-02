@@ -100,7 +100,7 @@ export function kindOf(b) {
 }
 export const KINDS = Object.freeze({
   deposit: { name: 'Deposit', act: 'Make a private deposit', href: '/' },
-  transfer: { name: 'Private transfer', act: 'Send privately', href: '/pay/' },
+  transfer: { name: 'Private transfer', act: 'Send privately', href: '/#/payments/send' },
   withdrawal: { name: 'Withdrawal', act: null, href: null },
   batch: { name: 'Batch', act: null, href: null },
   other: { name: 'Settle', act: null, href: null },

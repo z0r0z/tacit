@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // A page shows one slot, SPX/ETH unless it names another (`slot`): the others are built the same way and have pages of their own.
-import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, exitQuote, exitSubmit, exitStatus, txUrl } from '/spx/tide.js?cb=3123023f';
+import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, exitQuote, exitSubmit, exitStatus, txUrl } from '/spx/tide.js?cb=5f3132ac';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, exitRecord, REF_MOD, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2, EXIT_RELAYS, creditOf } from '/spx/tide-lp.js?cb=699770c1';
 
 const EXTRA = `
@@ -1009,26 +1009,28 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     ].filter(Boolean));
     sayP.textContent = S.msg;
   }
-  // an amount handed over by the front page's Deposit card (`?enter=<amount>&with=eth|token`): the Enter form opens with it typed and quoted. Nothing is
-  // signed or sent by it; it is read once, then taken off the address so a reload starts empty.
+  // an amount handed over by the front page's Deposit card (`#enter=<amount>&with=eth|token`, after the #, which a browser keeps to itself; an older link has
+  // them in the query): the Enter form opens with it typed and quoted. Nothing is signed or sent by it; it is read once, then taken off the address so a reload
+  // starts empty.
   // `?exit=token` (the link a sender passes on) opens EXIT with the slot's token chosen, the same way.
   try {
-    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), a = q.get('enter') || '';
+    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), own = /^#enter=/.test(loc?.hash || ''), ask = own ? new URLSearchParams(loc.hash.slice(1)) : q, a = ask.get('enter') || '';
+    const takeOff = (...names) => {
+      for (const n of names) q.delete(n);
+      const rest = q.toString();
+      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${own ? '' : loc.hash || ''}`);
+    };
     if (q.has('exit')) {
       if (q.get('exit') === 'token' && canSize && main.exitBoxes) { S.tab = 'leave'; S.kind = 'token'; for (const i of kindFs.querySelectorAll('input')) i.checked = i.value === 'token'; }
-      q.delete('exit');
-      const rest = q.toString();
-      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
+      takeOff('exit');
     }
-    if (q.has('enter')) {
+    if (ask.has('enter')) {
       if (main?.zap && /^\d{1,12}(\.\d{1,18})?$/.test(a) && Number(a) > 0) {
-        S.pay = q.get('with') === 'token' && main.token ? 'token' : 'eth';
+        S.pay = ask.get('with') === 'token' && main.token ? 'token' : 'eth';
         for (const l of [ethRadio, tokRadio, lpRadio]) { const i = l.querySelector('input'); i.checked = i.value === S.pay; }
         S.amount = a; amtIn.value = a; requote();
       }
-      q.delete('enter'); q.delete('with');
-      const rest = q.toString();
-      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
+      takeOff('enter', 'with');
     }
   } catch { /* an address that cannot be read: the form opens empty */ }
   if (main) keptYield();

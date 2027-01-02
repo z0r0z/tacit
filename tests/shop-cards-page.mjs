@@ -52,8 +52,10 @@ export async function getUx() { return {
   quoteUnwrapFee: (u, t, o) => { const f = BigInt(u) * 30n / 10000n; return { fee: f > o.minFee ? f : o.minFee }; },
   sendUnwrap: async (a) => { const out = (BigInt(a.amount) - BigInt(a.feeOpts.minFee)) * 10n ** 10n; await window.__payBox(a.recipient, out.toString()); window.__unwraps = [...(window.__unwraps || []), { to: a.recipient, amount: String(a.amount), fee: String(a.feeOpts.minFee), bps: a.feeOpts.feeBps, note: a.note.value }]; return { txHash: '0x' + '11'.repeat(32) }; },
 }; }`;
-// the private route, stood in for by plain fetches (the route's own sealing is tested with private-route.js); the test still sees every request
-const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i);`;
+// the private route, stood in for by plain fetches (the route's own sealing is tested with private-route.js); the test still sees every request. What a wallet's own NFTs and its picture are
+// asked for by is marked, and stood in for from the start: the same asked without the mark is asked in the open.
+const NFT_STUB = `export const nftFetch = () => (u, i) => fetch(u + (u.includes('?') ? '&' : '?') + 'by=route', i);`;
+const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i); ${NFT_STUB}`;
 const posted = [];
 const holdings = { on: false, cards: [] };
 // the sales service, stood in for: zOrg #3 sold for 0.025 ETH two hours ago, a Zombi and another zOrg before that
@@ -76,6 +78,7 @@ server = http.createServer((req, res) => {
   let body = readFileSync(f);
   if (stubs.on && p === '/trade/key.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(KEY_STUB); }
   if (stubs.on && p === '/private-route.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(ROUTE_STUB); }
+  if (p === '/private-route.js' && !req.url.endsWith('?real')) { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(`export * from '/private-route.js?real'; ${NFT_STUB}`); }
   if (stubs.on && p === '/trade/poolux.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(POOL_STUB); }
   if (p === '/shop/cards.js') {
     // the board under test is the one the page is given; the other is served as none, so the page runs on one shop against this anvil
@@ -166,7 +169,7 @@ async function stubWallet(ctx, w) {
   return log;
 }
 
-const stray = [], people = [];     // what was asked of anyone else; and every wallet of this run, by address
+const stray = [], people = [], named = [];     // what was asked of anyone else; every wallet of this run, by address; and what named one of them to our API in the open
 async function openPage(viewport, wallet = null, hash = '#zombis') {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});   // CHROME: a Chrome on this machine, when playwright's own is not installed
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
@@ -174,7 +177,8 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
   await ctx.route(/^https:\/\//, async (route) => {
     const req = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const body = req.postData() || '';
+    const body = req.postData() || '', marked = /[?&]by=route$/.test(req.url());
+    if (/^https:\/\/api\.tacit\.finance\/(nft\/(holdings|art)|profile\/pfps?)\b/.test(req.url()) && !marked && people.some((a) => (req.url() + body).toLowerCase().includes(a))) named.push(req.url());
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/nft/rarity')) {
       const g = new URL(req.url()).searchParams.get('group');
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, group: g, ...(RANKS[g] || { n: 0, ranks: {} }) }) });
@@ -192,13 +196,13 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
       const owners = (new URL(req.url()).searchParams.get('owners') || '').split(',');
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, pfps: Object.fromEntries(owners.filter((o) => pfpDb[o.toLowerCase()]).map((o) => [o.toLowerCase(), pfpDb[o.toLowerCase()]])) }) });
     }
-    if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/profile/pfp') { const b = JSON.parse(body); pfpPosts.push(b); pfpDb[b.owner] = b.collection ? { c: b.collection, id: b.tokenId } : undefined; return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, ...(b.sig ? { token: 'a'.repeat(64) } : {}) }) }); }
+    if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/profile/pfp?by=route') { const b = JSON.parse(body); pfpPosts.push(b); pfpDb[b.owner] = b.collection ? { c: b.collection, id: b.tokenId } : undefined; return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, ...(b.sig ? { token: 'a'.repeat(64) } : {}) }) }); }
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/nft/art')) return route.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: '{"ok":false}' });   // the card's own contract is asked, as when the server is down
     if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/shop/order') { posted.push(JSON.parse(body)); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, id: '0x' + '22'.repeat(32) }) }); }
     // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page): its own host, nothing of the order in it
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '' });
     // the site's own API for what is the same for everyone (the shelf, its prices, a card's history): down here, so the page reads the chain. One that names a wallet is not let through
-    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/(shop\/(shelf|cards-scan|listings|market)|nft\/history)(\?|$)/.test(req.url()) && !people.some((a) => req.url().toLowerCase().includes(a))) return route.fulfill({ status: 404, headers: cors, body: '' });
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/(shop\/(shelf|cards-scan|listings|market|vaults|vault\/activity)|nft\/history)(\?|$)/.test(req.url()) && !people.some((a) => req.url().toLowerCase().includes(a))) return route.fulfill({ status: 404, headers: cors, body: '' });
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
       const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -318,6 +322,7 @@ try {
   ok(await s.$eval('#sellform input[name=cur][value=tac]', (i) => i.checked) && !(await s.$('#sellform [name=eth]')), 'the form starts with one price, in TAC, and a toggle for ETH');
   await s.fill('#sellform [name=tac]', '50');
   ok(/^You receive\s*49\.5 TAC/.test(await text(s, '#sellrecv')) && /the shop keeps 1%/.test(await text(s, '#sellsum')), 'one price: the form shows what the seller receives after the 1% fee, and where it is paid');
+  await until(s, () => /≈/.test(document.querySelector('#conv-tac')?.textContent || ''), null, 60000).catch(() => {});      // (the market's price, which a slow fork brings late)
   await s.check('#sellform input[name=cur][value=eth]');
   ok(!!(await s.$('#sellform [name=eth]')) && !(await s.$('#sellform [name=tac]')) && /^\d/.test(await s.$eval('#sellform [name=eth]', (i) => i.value)), 'switching to ETH carries the price over as what it is worth');
   await s.check('#sellform input[name=cur][value=tac]');
@@ -703,14 +708,14 @@ try {
 
   // ---- a phone: the seller's cards and the form fit the width
   const sold = await fundedWallet(1n * E18);
-  // the holdings index answers (one read, checked against the collection): an index entry the wallet no longer holds is dropped
+  // the holdings index answers (one read, checked against the collections): an entry the wallet no longer holds is dropped, and one it has missed is found, as that collection holds more for the wallet
   holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }, { collection: ZORGZ, tokenId: '1' }];
   r1 = await openPage({ width: 390, height: 844 }, { account: seller.account, key: seller.key });
   const ph = r1.page;
   await pane(ph, 'yours');
   await ph.click('#mconnect');
-  await until(ph, () => document.querySelectorAll('#mine .card').length === 1, null, 120000);
-  ok((await tiles(ph, '#mine'))[0].name === 'Zorgified #1410', 'Your cards from the holdings index: the card still held, and zOrg #1 (sold since) dropped by the check against the collection');
+  await until(ph, () => document.querySelectorAll('#mine .card').length === 2, null, 120000);
+  ok((await tiles(ph, '#mine')).map((x) => x.name).join() === 'Zorgified #1410,zOrg #5', 'Your cards from the holdings index: the one still held, zOrg #1 (sold since) dropped by the check against the collection, and zOrg #5, which the index has not got, found in it');
   // (what scrolls sideways on its own, the row of collections and the row of figures, runs past the edge on purpose)
   const wideEls = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => !e.closest('.kcs.kinds, .mk-stats, .panes') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => `${e.tagName.toLowerCase()}.${e.className && e.className.baseVal === undefined ? e.className : ''}@${Math.round(e.getBoundingClientRect().right)}`).slice(0, 8));
   const wide = wideEls.length;
@@ -748,6 +753,7 @@ try {
   await r3.browser.close(); r3 = null;
 
   ok(stray.length === 0, `the page asked no host but its own and the node (${[...new Set(stray)].slice(0, 12).join(', ')})`);
+  ok(named.length === 0, `what a wallet holds and the picture it chose were asked for by the private route alone (${[...new Set(named)].slice(0, 6).join(', ')})`);
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
   if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));

@@ -4,10 +4,10 @@
 //
 // Two things a visitor can do with a wallet: send a settle the relay has proved and holds for a sender (#open, open.js), and pay for proofs by
 // sending PROVE, or ETH swapped to PROVE, to the prover account (#prove, prove.js). Only the visitor's own balances are read for those.
-import '/relay-route.js?cb=e224f2d6';
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
-import { mountOpen } from '/relay/open.js?cb=11076ee8';
-import { mountProve } from '/relay/prove.js?cb=facd8c4a';
+import '/relay-route.js?cb=1c6d54c4';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
+import { mountOpen } from '/relay/open.js?cb=2a947eb9';
+import { mountProve } from '/relay/prove.js?cb=34912c2e';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const API = 'https://api.tacit.finance';

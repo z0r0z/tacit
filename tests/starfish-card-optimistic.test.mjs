@@ -499,6 +499,42 @@ test('a Deposit press asks for the chime\'s sound ahead of the coins: the silenc
   }
 });
 
+test('a withdrawal no leader answered for: the form is emptied, and its row says what is known, then offers to send it again once the leader does not have it', async () => {
+  const to = '0x' + 'ab'.repeat(20), fill = () => { type('0.1'); $('sfc-to').value = to; $('sfc-to').dispatchEvent(new window.Event('input', { bubbles: true })); };
+  held.rows = []; held.totals = {}; held.balances = { 1: '79870000', 2: '0', 3: '0', 4: '0' };
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  click(document.querySelector('#sf-card [data-tab="withdraw"]'));
+  let sends = 0;
+  stub.send = async () => {
+    sends++;
+    held.rows = [{ id: 's9', kind: 'withdraw', asset: 1, units: '10010000', state: 'unanswered', at: Date.now() }];
+    throw Object.assign(new Error('The leader did not answer, so this may or may not have gone out.'), { said: true, unanswered: true, id: 's9' });
+  };
+  await eventually(() => assert.ok(!$('sfc-go').disabled));
+  fill(); press();
+  await eventually(() => assert.match($('sfc-say').textContent, /may or may not have gone out/));
+  assert.equal($('sfc-amt').value, '', 'a second press would need the amount again');
+  await eventually(() => assert.equal(rows().length, 1));
+  const li = rows()[0];
+  assert.equal(li.dataset.state, 'unanswered');
+  assert.match(li.textContent, /may already be on its way.*can go out only once/);
+  assert.ok(li.querySelector('.sfc-prog[data-busy]') && !li.querySelector('[data-t0]'), 'a busy bar that promises no time');
+  assert.equal(li.querySelector('[data-dismiss]'), null, 'not over, so it stays');
+  assert.equal(li.querySelector('[data-resend]'), null);
+  // the leader does not have it: nothing left, and its owner says what next
+  held.rows = [{ ...held.rows[0], state: 'unsent' }];
+  const clock = Date.now;
+  await sleep(50);
+  try { Date.now = () => clock() + 20_000; document.dispatchEvent(new window.Event('visibilitychange')); } finally { Date.now = clock; }   // (the reader is back on the tab: it reads again)
+  await eventually(() => assert.equal(rows()[0]?.dataset.state, 'unsent'));
+  assert.match(rows()[0].textContent, /did not go out.*Nothing has left your balance/);
+  assert.equal(rows()[0].querySelector('.sfc-prog'), null);
+  assert.ok(rows()[0].querySelector('[data-resend="s9"]') && rows()[0].querySelector('[data-dismiss]'));
+  assert.equal(sends, 1);
+  held.rows = []; delete stub.send;
+  $('sfc-to').value = ''; click(document.querySelector('#sf-card [data-tab="deposit"]')); type('');
+});
+
 test('the account changes while the wallet is asking: the card is free at once, and the run left behind draws nothing', async () => {
   asked.length = 0; held.rows = []; held.totals = {};
   click(document.querySelector('#sf-card [data-asset="eth"]'));
@@ -516,4 +552,3 @@ test('the account changes while the wallet is asking: the card is free at once, 
   assert.equal($('sfc-say').textContent, '');
   assert.equal(rows().length, 0);
 });
-

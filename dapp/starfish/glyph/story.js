@@ -273,7 +273,7 @@ export function story(G, accent, { n = "" } = {}) {
         logoSprite(F, 552, 222, 31, come(REVEAL.logo, 0.4), 40);
         F.hits.push([551, 222, REVEAL.logo, 420, 0.8], [640, 306, REVEAL.quantum, 300, 0.45]);
         F.text("Tacit V2", 598, 224, 42, come(REVEAL.logo + 0.12), PAPER, "left", 600);
-        F.text("alpha", 808, 210, 12, 0.5 * come(REVEAL.logo + 0.4), PAPER, "left");
+        F.text("beta", 808, 210, 12, 0.5 * come(REVEAL.logo + 0.4), PAPER, "left");
         F.text("Starfish", 522, 276, 20, 0.62 * come(REVEAL.name), PAPER, "left");
         F.text("Quantum-resistant", 522, 308, 20, come(REVEAL.quantum), accent, "left", 600);
       }

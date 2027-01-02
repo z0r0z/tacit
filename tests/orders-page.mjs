@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // dapp/trade/tac/orders/ in a real browser under the page's own CSP, against an anvil fork of mainnet and a wallet that signs for a funded key.
 // The book is seeded by other makers (a fixed sell, a descending sell, a climbing bid, a private offer for this wallet and one for someone else);
-// the page is then driven as a person would: its cards and curves, a fixed order, a descending order, a climbing bid, a private order, the best
-// price across both boards, and a cancel, each checked on the chain, not on the page.
+// the page is then driven as a person would: its rows and curves, a fixed order priced in dollars, on the map and in ETH, a descending order, a climbing bid,
+// a private order, the best price across both boards, and a cancel, each checked on the chain, not on the page.
 //
 //   FORK=<mainnet rpc> PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node --import ./tests/register-site-loader.mjs tests/orders-page.mjs
 //   ANVIL=http://127.0.0.1:8561 …   reuses a running fork instead of starting one      SHOTS=<dir> saves screenshots
@@ -114,6 +114,8 @@ const t0 = await chainNow();
 // one price to hang them on: the pool's, read the way the page reads it
 const root = Number(BigInt(await ethCall('0x0155358241411dB868BA714aE7c83A27087e3D6E', '0x2af1f249'))) / 1e18, pool = 1 / (root * root);
 const px = (pc) => BigInt(Math.round(pool * (1 + pc / 100) * 1e18));
+// the dollar price of ETH the page turns prices over at (Chainlink's feed, on the fork)
+const ethUsd = Number(BigInt('0x' + (await ethCall('0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', '0xfeaf968c')).slice(66, 130))) / 1e8;
 await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 1000n * E18, want: 1000n * px(8), partial: true, expirySecs: 5 * 86400, now: t0 }));
 { const c = curveLegs({ side: 'sell', amount: 800n * E18, fromE18: px(12), toE18: px(-3) }); await sendFrom(maker.account, buildPlaceCurve({ account: maker.account, side: 'sell', sell: c.sell, startPrice: c.startPrice, endPrice: c.endPrice, durationSecs: 86400, now: t0 })); }
 { const c = curveLegs({ side: 'buy', amount: 3n * E18, fromE18: px(-14), toE18: px(-1) }); await sendFrom(maker.account, buildPlaceCurve({ account: maker.account, side: 'buy', sell: c.sell, startPrice: c.startPrice, endPrice: c.endPrice, durationSecs: 2 * 86400, now: t0 })); }
@@ -121,7 +123,9 @@ await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 's
 await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 400n * E18, want: 400n * px(1), partial: false, expirySecs: 86400, now: t0, counterparty: other.account }));
 // the dust a run of fills leaves behind: 0.004 TAC priced 30% under the pool, which would be the best ask (and the first leg of a best-price buy) if it counted
 await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 4n * 10n ** 15n, want: (4n * 10n ** 15n * px(-30)) / E18, partial: true, expirySecs: 5 * 86400, now: t0 }));
-console.log(`seeded: pool ${pool.toExponential(4)} ETH per TAC; maker ${maker.account}`);
+// and a crumb on the other side: 0.4 TAC wanted at 20% over the pool, the best buyer by far if it counted
+await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'buy', sell: (4n * 10n ** 17n * px(20)) / E18, want: 4n * 10n ** 17n, partial: true, expirySecs: 5 * 86400, now: t0 }));
+console.log(`seeded: pool ${pool.toExponential(4)} ETH per TAC, $${(pool * ethUsd).toFixed(4)}; maker ${maker.account}`);
 
 let r;
 try {
@@ -133,38 +137,63 @@ try {
   await p.click('#wallet-chip');
   await until(p, () => !/^Connect/.test(document.querySelector('#wallet-label')?.textContent || 'Connect'), null, 60000);
   await until(p, () => [...document.querySelectorAll('.oc-t.pv')].length >= 1, null, 60000);
-  const cards = await p.$$eval('.oc', (els) => els.map((e) => ({ k: e.dataset.key, sell: e.classList.contains('sell'), t: e.querySelector('.oc-ts')?.textContent || '' })));
+  const cards = await p.$$eval('.oc', (els) => els.map((e) => ({ k: e.dataset.key, sell: e.classList.contains('sell'), t: e.querySelector('.oc-l')?.textContent || '' })));
   ok(/Orders/.test(await text(p, '#sec-head .sh-t a[aria-current="page"]')) && !!(await p.$('#sec-head .sh-t a[href="/trade/tac/"]')), 'the TAC head is over the page with its Orders tab lit and a way back to Price');
   ok((await p.$$eval('.oc .oc-kv', (els) => els.map((e) => e.textContent))).every((t) => !/^\s*(<0\.01|0) TAC/.test(t)), 'no card reads 0 TAC: the dust order is not on the book');
-  ok(!/30% below/.test(await text(p, '#px-sub')), 'and it is not the best ask in the line under the price');
-  ok(cards.some((c) => c.sell && /Fixed/.test(c.t)), 'a fixed sell is a card');
-  ok(cards.some((c) => c.sell && /Descending/.test(c.t)), 'a descending sell is a card');
-  ok(cards.some((c) => !c.sell && /Climbing/.test(c.t)), 'a climbing bid is a card');
+  ok(!/30% below/.test(await text(p, '#px-sub')) && !/20% above/.test(await text(p, '#px-sub')), `and neither crumb is the best price in the line under the price (${(await text(p, '#px-sub')).replace(/\s+/g, ' ')})`);
+  ok(cards.some((c) => c.sell && /left|Until filled/.test(c.t)), 'a fixed sell is a row that says how long it is open');
+  ok(cards.some((c) => c.sell && /Falls to \$[\d.]+ in/.test(c.t)), 'a descending sell is a row that says what it falls to and when');
+  ok(cards.some((c) => !c.sell && /Climbs to \$[\d.]+ in/.test(c.t)), 'a climbing bid is a row that says what it climbs to and when');
+  const heads = (await p.$$eval('#cards .oh', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim())));
+  ok(heads.length === 2 && /^Selling TAC\s*[\d,.]+ TAC for sale$/.test(heads[0]) && /^Buying TAC\s*[\d.]+ ETH waiting to buy( · \$[\d,.]+)?$/.test(heads[1]), `the sellers and the buyers each have a heading with what there is in all (${heads.join(' / ')})`);
   if (cards.filter((c) => /Private/.test(c.t)).length !== 1) console.log('cards:', JSON.stringify(cards));
   ok(cards.filter((c) => /Private/.test(c.t)).length === 1, 'one private offer shows: the one for this wallet, not the one for someone else');
   ok(/for you/.test(cards.find((c) => /Private/.test(c.t)).t), 'and it says it is for you');
-  // prices lead in dollars, distance from the pool is words, and colour says who it favours (a sell below the pool is cheap for its taker)
-  const states = await p.$$eval('.oc.sell:not(.mine) .oc-e', (els) => els.map((e) => ({ t: e.textContent, c: e.className })));
+  // prices lead in dollars, distance from the pool is words, and only an order that beats the pool for its taker is green, with the full button
+  const states = await p.$$eval('.oc.sell:not(.mine) .oc-e', (els) => els.map((e) => ({ t: e.textContent, c: e.className, full: !e.closest('.oc').querySelector('.oc-b')?.classList.contains('alt') })));
   ok(states.length > 0 && states.every((x) => /(above|below) the pool|at the pool|× the pool/.test(x.t) && !/worse|better|−|\+/.test(x.t)), `distance from the pool is said in words (${states.slice(0, 3).map((x) => x.t).join(' / ')})`);
-  ok(states.filter((x) => /below/.test(x.t)).every((x) => /good/.test(x.c)) && states.filter((x) => /above/.test(x.t)).every((x) => /bad/.test(x.c)), 'a sell below the pool is green for its taker, above it red');
-  ok((await p.$$eval('.oc .oc-p b', (els) => els.every((e) => /^\$/.test(e.textContent)))), 'every card leads with its dollar price');
+  ok(states.filter((x) => /below/.test(x.t)).every((x) => /good/.test(x.c) && x.full) && states.filter((x) => /above|×/.test(x.t)).every((x) => !/good/.test(x.c) && !x.full), 'a sell below the pool is green with the full button, one above it is plain');
+  ok((await p.$$eval('.oc .oc-p b', (els) => els.every((e) => /^\$/.test(e.textContent)))), 'every row leads with its dollar price');
   ok(/\$/.test(await text(p, '#map')), 'the map axis is in dollars');
   const lines = await p.$$eval('#map .cv-s', (els) => els.length);
   ok(lines >= cards.length, `every order is a line on the map (${lines})`);
   ok(await p.$$eval('#map .cv-s.slide', (e) => e.length) >= 2 && await p.$$eval('#map .cv-s.fixed', (e) => e.length) >= 2, 'moving orders and fixed ones are drawn differently');
-  ok(await p.$$eval('.oc-s svg', (e) => e.length) === cards.length, 'each card has its own curve');
+  ok(await p.$$eval('.oc-s svg', (e) => e.length) === cards.filter((c) => /Falls|Climbs/.test(c.t)).length, 'each order whose price moves has its own curve, and the fixed ones none');
+  ok((await p.$$eval('#map .cv-n', (els) => els.map((e) => e.textContent))).some((t) => /^1,000 TAC$/.test(t)), 'the lines on the map say how much each order is for');
   const order = await p.$$eval('.oc.sell .oc-p b', (els) => els.map((e) => Number(e.textContent.replace(/[$,]/g, ''))));
   ok(order.length > 1 && order.every((v, i) => i === 0 || v >= order[i - 1]), `asks run cheapest first (${order.join(', ')})`);
   if (SHOTS) await p.screenshot({ path: SHOTS + '/orders-desktop-light.png', fullPage: true });
 
-  // ── a fixed sell, nudged from the pool ──────────────────────────────────────
+  // ── a fixed sell: priced in dollars, by a nudge, by hand on the map, and in ETH ──
+  await p.click('[data-seg="side"] [data-v="sell"]');
   await p.fill('[data-f="amt"]', '1000');
-  ok(Math.abs(Number(await p.inputValue('[data-f="price"]')) / pool - 1) < 0.01, 'the fixed price starts at the pool price');
-  ok(/\$[0-9.]+/.test(await text(p, '#price-h')) && /the pool/.test(await text(p, '#price-h')), `the price reads back in dollars and against the pool (${(await text(p, '#price-h')).trim()})`);
-  ok((await p.inputValue('[data-f="price"]')).length <= 12, 'the typed price is short enough to read');
+  const priceIn = async (f) => Number(await p.inputValue(`[data-f="${f}"]`)), dollars = pool * ethUsd;
+  ok((await text(p, '#unit-price')).trim() === 'USD' && Math.abs((await priceIn('price')) / dollars - 1) < 0.01, `the fixed price is asked in dollars and starts at the pool price (${await priceIn('price')})`);
+  ok(/[0-9.]+ ETH/.test(await text(p, '#price-h')) && /the pool/.test(await text(p, '#price-h')), `it reads back in ETH and against the pool (${(await text(p, '#price-h')).trim()})`);
+  ok((await p.inputValue('[data-f="price"]')).length <= 8, 'and it is short enough to read');
+  ok(!(await p.$('[data-chips="price"] [data-band="-5"]')), 'a sell is offered no nudge under the pool');
   await p.click('[data-chips="price"] [data-band="5"]');
-  const typed = Number(await p.inputValue('[data-f="price"]'));
-  ok(Math.abs(typed / pool - 1.05) < 0.002, `+5% moves it to the pool's price plus five percent (${typed})`);
+  ok(Math.abs((await priceIn('price')) / dollars - 1.05) < 0.002 && (await p.getAttribute('[data-chips="price"] [data-band="5"]', 'aria-pressed')) === 'true', `+5% moves it to the pool's price plus five percent (${await priceIn('price')})`);
+  // the grip on the map is the same price: dragged up it rises, and the arrow keys move it a percent
+  {
+    const grip = '#grips [data-grip="price"]', g0 = await priceIn('price');
+    await p.evaluate(() => document.querySelector('#map').scrollIntoView({ block: 'center' }));
+    const bx = await (await p.$(grip)).boundingBox(), cx = bx.x + bx.width / 2, cy = bx.y + bx.height / 2;
+    await p.mouse.move(cx, cy); await p.mouse.down(); await p.mouse.move(cx, cy - 20, { steps: 5 }); await sleep(120); await p.mouse.up(); await sleep(150);
+    const g1 = await priceIn('price'), after = await (await p.$(grip)).boundingBox();
+    ok(g1 > g0 * 1.02 && Math.abs(after.y + after.height / 2 - (cy - 20)) < 14, `dragging the grip on the map up raises the price (${g0} → ${g1}) and it stays where it was let go`);
+    ok((await text(p, grip)).includes(`$${g1.toFixed(2)}`) || (await text(p, grip)).includes(`$${g1.toPrecision(3)}`), `and says the price (${(await text(p, grip)).trim()})`);
+    await p.focus(grip); await p.keyboard.press('ArrowDown');
+    ok((await priceIn('price')) < g1 && /the pool$/.test(await p.getAttribute(grip, 'aria-valuetext')), `an arrow key moves it too, and it says where it is (${await p.getAttribute(grip, 'aria-valuetext')})`);
+    await p.keyboard.press('Home');
+    ok(Math.abs((await priceIn('price')) / dollars - 1) < 0.01, 'and Home puts it back on the pool');
+    await p.click('[data-chips="price"] [data-band="5"]');
+  }
+  await p.fill('[data-f="price"]', '$2,000.50'); ok(/× the pool/.test(await text(p, '#price-h')), 'a dollar price can be typed with its sign and commas');
+  await p.click('[data-chips="price"] [data-band="5"]');
+  await p.click('#unit-price');
+  const typed = await priceIn('price');
+  ok((await text(p, '#unit-price')).trim() === 'ETH' && Math.abs(typed / pool - 1.05) < 0.002 && /\$[0-9.]+/.test(await text(p, '#price-h')), `the switch in the field reads the same price in ETH, with the dollars beside it (${typed}, ${(await text(p, '#price-h')).trim()})`);
   await until(p, () => /Place limit sell/.test(document.querySelector('#go')?.textContent || ''), null, 30000);
   if (SHOTS) await p.screenshot({ path: SHOTS + '/orders-ticket-fixed.png' });
   await p.click('#go');
@@ -173,11 +202,15 @@ try {
   ok(mine.swap.length === 1 && mine.swap[0].tac === 1000n * E18 && mine.swap[0].partial, 'the fixed order is on the Swapboard with the typed amount');
   ok(Math.abs(Number(mine.swap[0].priceE18) / 1e18 / typed - 1) < 1e-6, 'at the typed price');
   ok(await tacBal(me.account) === 49_000n * E18, 'its TAC is held by the board');
+  await until(p, () => !!document.querySelector('.oc.mine'), null, 60000);
+  const yours = await p.evaluate(() => { const kids = [...document.querySelector('#cards').children]; return { head: kids[0].textContent.trim(), first: kids[1].className, link: kids[1].querySelector('[data-copy]')?.dataset.copy || '', key: kids[1].dataset.key }; });
+  ok(/^Yours/.test(yours.head) && /\bmine\b/.test(yours.first) && yours.link.endsWith(`/trade/tac/orders/?o=${yours.key}`), `your own order is listed first, under Yours, with a link to give away (${yours.link.replace(/^https?:\/\/[^/]+/, '')})`);
+  await p.click('#unit-price'); ok((await text(p, '#unit-price')).trim() === 'USD', 'and back to dollars');
 
   // ── a descending sell ────────────────────────────────────────────────────────
   await p.click('[data-seg="type"] [data-v="curve"]');
   ok(/Descending/.test(await text(p, '[data-seg="type"]')), 'the second kind is called Descending on a sell');
-  const from0 = Number(await p.inputValue('[data-f="from"]')), to0 = Number(await p.inputValue('[data-f="to"]'));
+  const from0 = (await priceIn('from')) / ethUsd, to0 = (await priceIn('to')) / ethUsd;
   ok(Math.abs(from0 / pool - 1.1) < 0.005 && Math.abs(to0 / pool - 1) < 0.005, `it starts at the pool plus ten percent and falls to the pool (${from0} → ${to0})`);
   await p.fill('[data-f="amt"]', '600');
   await p.click('[data-chips="to"] [data-band="-5"]');
@@ -203,7 +236,7 @@ try {
   await p.click('[data-seg="side"] [data-v="buy"]');
   ok(/Climbing/.test(await text(p, '[data-seg="type"]')), 'on a buy the moving kind is called Climbing');
   await p.fill('[data-f="amt"]', '1');
-  const bf = Number(await p.inputValue('[data-f="from"]'));
+  const bf = (await priceIn('from')) / ethUsd;
   ok(Math.abs(bf / pool - 0.9) < 0.005, `a bid starts ten percent under the pool (${bf})`);
   await ackIfAsked(p);
   await until(p, () => /Place climbing buy/.test(document.querySelector('#go')?.textContent || ''), null, 30000);
@@ -258,6 +291,10 @@ try {
   console.log('poolcmp:', (await text(p, '#poolcmp')).replace(/\s+/g, ' ').trim());
   ok(!/did not answer/.test(await text(p, '#poolcmp')), 'the pool answers a quote for the same amount');
   ok(true, 'with the pool beside it');
+  // every ask here is over the pool: the button waits for a tick before anyone pays that
+  ok(await p.$eval('#go', (b) => b.disabled) && /Confirm the price above/.test(await text(p, '#go')) && /The pool has the better price/.test(await text(p, '#ack')), 'orders that give less than the pool are filled only once that is confirmed');
+  await p.click('label.ack:has([data-f="ack"]) span');
+  await until(p, () => /^Buy at the best price/.test(document.querySelector('#go')?.textContent || '') && !document.querySelector('#go').disabled, null, 30000);
   if (SHOTS) await p.screenshot({ path: SHOTS + '/orders-ticket-take.png', fullPage: true });
   const tac1 = await tacBal(me.account), n1 = r.walletLog.sends.length;
   await clearStatus(p);

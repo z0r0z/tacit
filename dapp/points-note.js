@@ -2,6 +2,7 @@ const KINDS = ['zswapeth', 'wrap', 'evmpooldeposit'];
 export function makePointsNote({ read, now = () => Date.now() }) {
   let at = 0, rate = 0, per = {};
   const take = (p, day, a = 'zswapeth') => {
+    if (Number.isFinite(p?.lastDay) && day > p.lastDay) return 0;
     const w = Number([...(p?.weights || [])].reverse().find((e) => e.fromDay <= day)?.weights?.[a] ?? 1), r = Number(p?.rates?.[a]);
     return Number.isFinite(r) && r > 0 && Number.isFinite(w) && w > 0 ? r * w : 0;
   };

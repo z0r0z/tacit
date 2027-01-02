@@ -384,6 +384,18 @@ test('a token pool\'s deposit box kept by the card is sent back through that poo
   assert.strictEqual(ctx.sent.length, 1, 'never twice');
 });
 
+test('a send-back that failed on chain, or that the wallet put another transaction in place of, is no longer counted as on its way', async () => {
+  const rec = { router: '0x' + '7e'.repeat(20), box: BOX, token: USDC, intent: intentOf({ amount: 1000n, refund: PAYER, deadline: Math.floor(Date.now() / 1000) - 60 }) };
+  const told = async (ctx, why) => { const at = []; await assert.rejects(ctx.L.reclaimIntoBox(rec, { onSent: (h, held) => at.push([h, held]) }), why); return at; };
+  const failed = boxedSetup({ C: await chain({ tokenBal: 77n }), signer: { receipt: async () => ({ status: '0x0' }) } });
+  assert.deepStrictEqual(await told(failed, /failed on chain, so the box still holds it/), [[SEND, 77n], [null, 77n]]);
+  const gone = boxedSetup({ C: await chain({ tokenBal: 77n }), signer: { receipt: async () => { throw Object.assign(new Error('You cancelled it in your wallet.'), { replaced: true }); } } });
+  assert.deepStrictEqual(await told(gone, /cancelled/), [[SEND, 77n], [null, 77n]]);
+  // one that only has not been mined yet stays on its way: it is not offered again
+  const slow = boxedSetup({ C: await chain({ tokenBal: 77n }), signer: { receipt: async () => null } });
+  assert.deepStrictEqual(await told(slow, /not confirmed yet/), [[SEND, 77n]]);
+});
+
 test('a kept deposit box is not sent back before its deadline, when it is empty, or when its record does not make it', async () => {
   const C = await chain({ tokenBal: 5n }), ctx = boxedSetup({ C });
   const rec = { router: '0x' + '7e'.repeat(20), box: BOX, token: USDC, intent: intentOf({ amount: 1000n, refund: PAYER, deadline: Math.floor(Date.now() / 1000) + 600 }) };

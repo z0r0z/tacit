@@ -48,7 +48,7 @@ test('a page passes its own words for where a held amount is sent on, and is tol
   const out = await withCodeNote(exit(), async () => '0x6080', { note: CARD_CODE_NOTE, ran: (a) => ran.push(a) });
   assert.equal(out.note, CARD_CODE_NOTE);
   assert.deepEqual(ran, [TO]);
-  assert.match(CARD_CODE_NOTE, /with that address typed as the recipient, the Withdraw tab lists it with a button that sends it on\./);
+  assert.match(CARD_CODE_NOTE, /with that address typed as the recipient, “Find a withdrawal that did not arrive” on the Withdraw tab finds it and sends it on\./);
   assert.notEqual(CARD_CODE_NOTE, CODE_NOTE);
   // a withdrawal as another coin is not a held payout: `ran` is not told, and the note is the swap's own
   const swap = await withCodeNote({ kind: 'exit-and-call', to: TO }, async () => '0x6080', { note: CARD_CODE_NOTE, ran: (a) => ran.push(a) });

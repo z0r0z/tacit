@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Swap card's Private list on the front page holds two pools' coins (the DeFi pool's, to swap, farm and borrow with, and the Pay pool's, to pay anyone), and
-// says so: each pool's coins sit under a line of their own, a coin held in both (ETH, TAC) is not read as one, a search (which has no lines) still tells them apart,
+// says so: each pool's coins sit under a line of their own. The Pay pool takes nothing new, so its coins are listed to swap from and never to swap to; a coin held in both (ETH, TAC) is not read as one, a search (which has no lines) still tells them apart,
 // and a host with one pool (the card's test harness, tests/swap-harness/, which is what /swap/ was) draws none. Serves dapp/ locally with no outside network and
 // reads the picker; nothing is quoted or sent.
 //
@@ -92,13 +92,22 @@ async function open(url, root, side) {
   await page.close();
 }
 
-// the front page, To, from tETH: the Pay pool's coins cannot be reached from it, so they are dimmed under their line, last
+// the front page, To, from tETH: the Pay pool takes nothing new, so its coins are not in the list, and with one pool left there is no line to tell two apart
 {
   const R = '#hx-swap', page = await open('/?from=tETH&to=cBTC&amt=0.01', R, 'get');
   const l = await layout(page, R);
-  ok(l.filter((x) => x.startsWith('#')).length === 2, `the To list has both lines (${l.join(' | ')})`);
-  const at = l.indexOf('# Pay anyone'), defi = l.slice(0, at), pay = l.slice(at + 1);
-  ok(defi.every((x, i) => !x.endsWith('!') || defi.slice(i).every((y) => y.endsWith('!'))) && pay.every((x) => x.endsWith('!')), 'a coin that cannot be reached goes last under its own line');
+  ok(l.length >= 3 && l.every((x) => x.startsWith('defi:')), `the To list holds the DeFi pool's coins and none of the Pay pool's (${l.join(' | ')})`);
+  ok(l.every((x, i) => !x.endsWith('!') || l.slice(i).every((y) => y.endsWith('!'))), 'a coin that cannot be reached goes last');
+  await page.close();
+}
+
+// what is still held in the Pay pool goes out to the wallet, and a link that names the pool on both sides opens on that
+for (const q of ['from=USDC&from-at=pay&to=ETH&amt=5', 'from=USDC&from-at=pay&to=ETH&to-at=pay&amt=5']) {
+  const R = '#hx-swap', page = await open(`/?${q}`, R, 'get');
+  const side = (s) => page.$eval(`${R} #${s}-coin`, (b) => b.textContent.replace(/\s+/g, ' ').trim());
+  ok(/USDC/.test(await side('pay')) && /Pay pool/.test(await page.$eval(`${R} #f-pay`, (e) => e.textContent)) && /ETH/.test(await side('get')) && /Wallet/.test(await page.$eval(`${R} #f-get`, (e) => e.textContent)), `${q}: private USDC to the wallet's ETH (${await side('pay')} to ${await side('get')})`);
+  ok(!(await page.$$(`${R} #pk-l .pk-r[data-k^="@pay:"]`)).length, 'and the Pay pool is no place to swap to');
+  ok(!page.errs.length, `no page errors${page.errs.length ? ': ' + page.errs.join(' | ') : ''}`);
   await page.close();
 }
 

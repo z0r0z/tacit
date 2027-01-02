@@ -1,6 +1,20 @@
 (function () {
   // the sheets the first paint does not wait for are asked for as print ones (index.html): each is the screen's as soon as it is here
-  document.addEventListener('load', function (e) { var l = e.target; if (l && l.tagName === 'LINK' && l.rel === 'stylesheet' && l.media === 'print') l.media = 'all'; }, true);
+  // Sign in, pressed before the page's module could answer: the button says so, and is answered when it is here (front/main.js)
+  document.addEventListener('click', function (e) {
+    var w = e.target.closest && e.target.closest('#wallet');
+    if (w && !w.onclick) { window.__walletAsk = 1; document.getElementById('wallet-label').textContent = 'Opening…'; }
+  }, true);
+  // (the front page's own, #page-css, once something is painted: the styles in the page are the part of it that the plain page shows. `whole`: it is in already, see below)
+  var whole = false;
+  document.addEventListener('load', function (e) {
+    var l = e.target, on = function () { if (l) l.media = 'all'; l = null; };
+    if (!l || l.tagName !== 'LINK' || l.rel !== 'stylesheet' || l.media !== 'print') return;
+    if (l.id !== 'page-css') return on();
+    if (whole) return;
+    try { new PerformanceObserver(function () { setTimeout(on, 0); }).observe({ type: 'paint', buffered: true }); } catch (err) { }
+    setTimeout(on, 1000);      // a tab in the background paints nothing
+  }, true);
   // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
   var rail = false;
   try { if (localStorage.getItem('tacit-sidebar') === 'icon') { rail = true; document.documentElement.dataset.rail = 'icon'; } } catch (e) {}
@@ -19,7 +33,7 @@
   var TABS = ['wallet', 'holdings', 'transfer', 'discover', 'market', 'pool', 'farms', 'etch', 'factory', 'drops', 'claim',
     'about', 'mixer', 'confidential-pool', 'otc', 'cdp', 'csend', 'cswap', 'earn', 'points'];
   var PAGES = ['sats', 'secret-sats', 'ceremony', 'tacit-v1', 'tac', 'trade', 'trade/tac', 'teth', 'cbtc', 'vault', 'pay', 'stats', 'weld/keeper', 'pay/eth', 'swap', 'assets', 'rewards', 'bridge', 'discord', 'farm', 'spx', 'pepe', 'bold', 'tac/tide',
-    'govern', 'gov', 'etch', 'nodes', 'fast', 'btc', 'help', 'build', 'shop', 'vanity', 'face', 'tasks', 'relay', 'splitter', 'recover', 'prove', 'chain', 'praxis', 'praxis/signet', 'starfish', 'starfish/docs', 'starfish/wallet', 'starfish/app', 'zombi', 'docs/btc', 'docs/chain'];
+    'govern', 'gov', 'etch', 'nodes', 'fast', 'btc', 'help', 'build', 'shop', 'vanity', 'face', 'tasks', 'relay', 'splitter', 'recover', 'prove', 'chain', 'praxis', 'praxis/signet', 'starfish', 'starfish/docs', 'starfish/wallet', 'starfish/app', 'tornado', 'zombi', 'docs/btc', 'docs/chain'];
   var CLASSIC_HASH = /^#(?:(?:tab|recv|claim|dclaim|gate|tacit-invoice|amm)=|amm-?ceremony$)/;
   var CLASSIC_QUERY = ['ceremony', 'coordinator', 'amm', 'ammceremony'];
   var VIEWS = ['lock', 'borrow', 'farm', 'leaderboard', 'bitcoin', 'private', 'device', 'buy', 'sell', 'activity', 'asset', 'airdrop'];
@@ -85,6 +99,14 @@
         }
       }
     } catch (e) { }
+    // /swap/ on its plain address has its card in the page, as a visitor with nothing remembered finds it (build/swap-first.html): shown from the first paint to whoever the card
+    // will open on that pair for, with no amount kept from before a reload. Anyone else sees the stand-in until their own card is drawn.
+    try {
+      if (swapEntry && !q) {
+        var was = JSON.parse(window.localStorage.getItem('tacit-hx-card-v1') || 'null'), typed = JSON.parse(window.sessionStorage.getItem('tacit-hx-amt-v1') || 'null');
+        if ((!was || !was.swq || was.swq === 'to=USDC') && !(typed && typed.amt)) document.documentElement.setAttribute('data-hx-first', 'swap');
+      }
+    } catch (e) { }
     // A link into the Earn card: its farms and figures arrive after the first paint, so on a phone the card is held tall enough that nothing under it is on screen
     // to be pushed down. The first touch or key lets it go.
     if (loc.pathname === '/' && /^#card=earn(:|&|$)/.test(loc.hash)) {
@@ -94,6 +116,16 @@
     }
     // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
     if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
+    // A section's view of this page (/#/tac/bridge) is named before the first paint, so the landing is never drawn under it: as chrome.js names it, which reads the address again
+    // and has the last word. What is under the header waits for the section's head (index.html, data-sec-wait). A view that is a page of its own is left to chrome.js, which goes there.
+    var VIEWS_HERE = { payments: ['send', 'request'], defi: ['swap'], chains: ['overview', 'bridge'], tac: ['', 'bridge'] };
+    var sv = loc.pathname === '/' && /^#\/(payments|defi|chains|tac)(?:\/([a-z]+))?$/.exec(loc.hash), named = sv ? sv[2] || VIEWS_HERE[sv[1]][0] : '';
+    if (named && VIEWS_HERE[sv[1]].indexOf(named) !== -1) { document.documentElement.setAttribute('data-sec', sv[1] + '/' + named); document.documentElement.setAttribute('data-sec-wait', ''); }
+    // any address but the plain one shows more than the styles in the page dress (a view of the app, the card open, a sheet): its first paint waits for the whole sheet
+    if (loc.pathname === '/' && (loc.hash.length > 1 || document.documentElement.classList.contains('hx-on')) && document.querySelector && document.write) {
+      var sheet = document.querySelector('link[rel="preload"][href^="/front/page.css"]');      // only the front page has it: the pages made from it carry the sheet whole
+      if (sheet) { whole = true; document.write('<link rel="stylesheet" href="' + sheet.getAttribute('href') + '">'); }
+    }
     // at its top the front page wears the top menu; scrolled, the side one (front/menu.js). Not on the app's own views, which are links with a hash
     if (loc.pathname === '/' && (!loc.hash || loc.hash === '#' || /^#(?:card=|(?:shield|earn)\/)/.test(loc.hash))) document.documentElement.setAttribute('data-menu', 'top');
     // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there
@@ -101,20 +133,23 @@
       var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
       else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
-      var w = e.target.closest && e.target.closest('#wallet');
-      if (w && !w.onclick) window.__walletAsk = 1;      // Sign in, pressed before the module could answer: it is answered when it is here (front/main.js)
     }, true);
-    // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
-    if (window.location.hash.length > 1) {
+    // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link (an amount handed to a Tide Pool page, #enter=, opens none)
+    if (window.location.hash.length > 1 && !/^#enter=/.test(window.location.hash)) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=ef4fdbf0';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=51b9ed93';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=50e33f2a';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=3fbf0580';
         document.head.appendChild(tac);
       }
+    }
+    // and a link to the swap card the card's code, whose links wait in the page's #warm template until something reaches for it (front/main.js swcWarm)
+    if (/^#(?:card=(?:swap|shield)|shield\/|\/defi\/swap)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search)) {
+      var warm = document.getElementById('warm');
+      if (warm && warm.content) document.head.appendChild(warm.content);
     }
   } catch (e) { }
 })();

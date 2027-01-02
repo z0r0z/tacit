@@ -2,7 +2,7 @@ import { DEPOSITS_PAUSED, v1DepositsOpen } from '/deposit-pause.js';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 
 export default function install(ctx) {
-const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
+const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, chainOwed, chainWaits, connectNow } = ctx;
 const TCD_FILL = { at: 0 };
 function idMark(a, size = 40) {
   const h = addressId(a).replace(/·/g, ''), hue = Math.round((parseInt(h.slice(0, 2), 16) / 256) * 360);
@@ -656,7 +656,7 @@ async function tacPayChainRun(run, st, way) {
   const capped = cap != null && size.units === cap && (lo - (sweepFee + sweepFee / 10n)) / E10 > cap;
   run.go({ label: `Move ${fmt(size.amount, 18, 2)} TAC from the Pay pool to the Tacit chain`, one: false, status: () => st });
   say(st, `Moving ${fmt(size.units * E10, 18, 4)} TAC from the Pay pool to the Tacit chain…`);
-  if (!await tokOutNow({ run, t: p, op: 'withdraw', amt: plain(size.amount, 18), raw: to, st, clear: () => {}, after: () => {} })) return false;
+  if (!await tokOutNow({ run, t: p, op: 'withdraw', amt: plain(size.amount, 18), raw: to, st, clear: () => {}, after: () => {}, shown: quote ? fee : undefined })) return false;
   run.check();
   const need = size.units * E10 + sweepFee;
   let held = null;
@@ -702,7 +702,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=533a9c73').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=e2ef1f20').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -726,7 +726,6 @@ function tacPoolOpen(tab = 'shield', sub = null) {
   ctx.TPOOL.open = true; ctx.TPOOL.want = [tab, ...(sub ? [sub] : [])];
   ctx.TCARD.side = 'btc';
   if (ctx.TACP.on && ctx.TACP.act) tpgAct(null);
-  if (!S.key) TACB.signIn = true;
   return tacPool().then((api) => {
     api.show(tab, sub);
     if (!ctx.TPOOL.open) return api;
@@ -746,7 +745,6 @@ function tacPoolPlace() {
 }
 async function tacKeyNow() {
   if (S.key) return;
-  TACB.signIn = true;
   openSheet('wallet');
   throw Object.assign(new Error('Open your Tacit wallet first.'), { said: true, quiet: true });
 }
@@ -786,7 +784,7 @@ function tacPubSplit() {
 const tacPubMine = () => tacPubSplit()?.mine ?? null;
 async function tacPayFromGo(as) {
   if (!S.key) return openSheet('wallet');
-  if (as === 'wallet' && !S.wallet) { await connect().catch((e) => toast(e?.message || 'The wallet did not connect.')); if (!S.wallet) return; }
+  if (as === 'wallet' && !S.wallet && !await connectNow()) return;
   if (payer() !== as) setPayer(as);
   await hxWalletBals(true).catch(() => {});
   rerender('tac');
@@ -1116,7 +1114,7 @@ async function tcoPress(go) {
   if (act === 'walletpay') return tcoWalletPay(go);
   if (act === 'movepay') return tcoMovePay(go);
   if (act === 'pool') { ctx.TCO.full = true; tcoShow(); tcardGo('btc', 'send'); return; }
-  if (act === 'connect') return connect().then(() => rerender('tac'), () => {});
+  if (act === 'connect') return connectNow().then((on) => { if (on) rerender('tac'); });
   const l = ctx.TCARD.link, units = tcoUnits(), rc = ctx.TCO.rc;
   if (act !== 'pay' || !l || !units || !rc || rc.bad || rc.pre) return;
   delete st.dataset.hint; say(st, '');
@@ -1689,12 +1687,15 @@ function tpgShieldEst(units) {
   return { arrives: sh > feeSh ? w.worthOf(sh - feeSh, r) : 0n, cap: cs.leader.shieldCap };
 }
 async function tcardName(raw, fresh = false) {
-  const r = await resolveToM(raw, null, fresh).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
+  const unread = { raw, bad: `${raw} could not be looked up just now. Try again in a moment.` };
+  let r = null;
+  try { r = await resolveToM(raw, null, fresh); } catch (e) { if (e?.code !== 'no-record') return e?.code === 'bad-record' ? { raw, bad: errText(e) } : unread; }
+  const lanes = r?.address ? tacitLanes(r.address) : null;
   if (lanes && tacitIsMine(lanes)) return { raw, to: r.address, bad: `${raw} points to your own Tacit address.` };
   const on = lanes ? await chainRecipient(lanes).then(() => true, (e) => (e?.unread ? null : false)) : false;
   if (on) return { raw, to: r.address, eth: false };
   // (an address that could not be read is not one that has none: the public address is not taken in its place)
-  if (on === null) return { raw, bad: `${raw} could not be looked up just now. Try again in a moment.` };
+  if (on === null) return unread;
   const a = await nameAddrM(raw, null, fresh).catch(() => null);
   if (!a?.address) return { raw, bad: `${raw} has no Tacit address on the Tacit chain and no Ethereum address.` };
   try { chainNotTo(a.address); } catch (e) { return { raw, bad: `${raw} points to a contract: ${errText(e)}` }; }
@@ -1800,6 +1801,7 @@ async function tcardSendSay(units, my) {
 async function tcardOutSay(units) {
   const dest = ctx.TCARD.dest, held = chainHeld(), t4 = (v) => fmt(v, 8, 4);
   const where = { wallet: 'The leader pays it out to your wallet on Ethereum, so you need no ETH.', pool: 'Into the private pool on Ethereum, to swap, farm or borrow with.', btc: 'Two steps: into the private pool here, then the bridge to your Bitcoin address.' }[dest];
+  if (dest === 'wallet' && chainWaits()) return [html`<b class="num">${fmt(chainOwed(), 18, 4)} TAC</b> from an earlier withdrawal waits on Ethereum. Withdraw sends it to ${your()}: one transaction, which pays its network fee.`, true];
   if (held === 0n) return [html`No TAC on the Tacit chain yet. <button class="link" type="button" data-tcd-tab="shield">Shield some</button>`, false];
   if (!units) return [html`${where}${held != null ? ` You hold ${t4(held)} TAC there.` : ''}`, true];
   const q = await chainQuote(dest === 'wallet' ? 'withdraw' : 'hop', units).catch(() => null), most = q?.most ?? held;
@@ -1857,7 +1859,7 @@ async function tcardPress(go) {
   const st = $('#tcd-st'), a = ($('#tcd-amt')?.value || '').trim(), units = parseUnits(a, 8), tab = ctx.TCARD.tab, opts = { clear: tcardClear, after: tcardAfter };
   ctx.TCARD.side = 'chain';
   say(st, '');
-  if (!units) return say(st, tcdErr('Enter an amount above zero, up to 8 decimals.'));
+  if (!units && !(tab === 'withdraw' && ctx.TCARD.dest === 'wallet' && chainWaits())) return say(st, tcdErr('Enter an amount above zero, up to 8 decimals.'));
   if (tab === 'shield') {
     const held = hxWalletBal('wtac'), way = tcardWay();
     if (held != null && units * E10 > held) return say(st, tcdErr(`More than the ${fmt(held, 18, 4)} TAC in ${your()}.`));

@@ -1,11 +1,12 @@
-# Through a pool: a private source for a deposit
+# Through a pool: a private source for ETH
 
-The Deposit tab on [tacit.finance/pay/eth](https://tacit.finance/pay/eth/) has a third mode, **Through a pool**: deposit ETH into the first
-generation of [Privacy Pools](https://v1.privacypools.com/) (the ETH pool, about 710 ETH from 6,500 deposits at last read), watch its review, and
-take it into a fresh Tacit receive address through a relayer. All of it happens on the page. The account is the pool app's own kind, so the same
-deposits show in the pool's own app under the recovery phrase the panel shows, and the whole account comes back from the Tacit key alone.
+The Withdraw tab on [tacit.finance/pay/eth](https://tacit.finance/pay/eth/) has a panel, **Through a pool**, for the ETH a Tacit key put into the
+first generation of [Privacy Pools](https://v1.privacypools.com/) (the ETH pool, about 710 ETH from 6,500 deposits at last read). It lists the
+account's deposits with their review, takes an approved one into a fresh Tacit receive address through a relayer, and exits one back to the address
+that made it. All of it happens on the page. The account is the pool app's own kind, so the same deposits show in the pool's own app under the
+recovery phrase the panel shows, and the whole account comes back from the Tacit key alone.
 
-The mode is off by default. Open the page once with `?pool=1` to turn it on in that browser (`?pool=0` turns it off).
+The page makes no new deposits. The panel is off by default: open the page once with `?pool=1` to turn it on in that browser (`?pool=0` turns it off).
 
 ## What it is for
 
@@ -23,7 +24,7 @@ Everything an account needs comes from the Tacit key.
 
 | Step | What |
 |---|---|
-| Pool key | `sha256("tacit-assoc-pool-key-v1" ‖ tacit key)`, a plain secp256k1 key. It makes the deposits and signs the public exit. Any wallet that imports it reaches the same account. |
+| Pool key | `sha256("tacit-assoc-pool-key-v1" ‖ tacit key)`, a plain secp256k1 key. It made the deposits and signs the public exit. Any wallet that imports it reaches the same account. |
 | Seed | The pool app's wallet-based key generation, run with the pool key: it signs the EIP-712 `DeriveSeed` message, HKDF-SHA256 over `r` (salt: the address) gives 32 bytes, shown as a 24-word phrase. |
 | Master keys | BIP-39 → BIP-32 `m/44'/60'/{0,1}'/0/0` → two scalars → Poseidon → the master nullifier and secret. |
 | Deposit `i` | nullifier and secret = `Poseidon(master, scope, i)`; child `j` of a deposit (change) = `Poseidon(master, label, j)`. |
@@ -35,8 +36,7 @@ deposit**. The exit of a deposit needs the address that made it: the pool key, o
 
 ## The flow
 
-1. **Deposit.** From the pool key (the panel shows its address to fund) or the connected wallet. The minimum and the pool's cut are read from the
-   entrypoint (0.01 ETH and 0.5% at last read).
+1. **Found again.** The account's deposits are read from the pool's events with the Tacit key, whichever address made them: the pool key or a wallet.
 2. **Reviewing, then Approved or Not approved.** The panel polls the approval service. A take-in proves membership in the list the service
    publishes, and the entrypoint accepts only the root it posted last, so a deposit approved a moment ago can wait a few minutes for the post. The
    page says so, and the deposit stays in the account.
@@ -44,7 +44,9 @@ deposit**. The exit of a deposit needs the address that made it: the pool key, o
    address that it already watches, asks the relayer for a quote, proves the withdrawal in a worker, and sends it to the relayer. The relayer's
    fee is 10 bps plus 650,000 gas at the current price, as a share of the amount; the page asks for the quote plus a fifth, within the entrypoint's
    maximum (10% at last read), and shows the amount that arrives. A very small amount is marked too small to relay at the current gas price.
-4. **Exit.** A deposit that is not approved goes back to its depositing address with a proof from the small commitment circuit. This is public.
+4. **Exit.** A deposit that is not approved goes back to its depositing address with a proof from the small commitment circuit. This is public, and the
+   depositing address pays the network fee: the panel shows the pool key's address, to send it a little ETH when it holds none.
+5. **Send it on.** What the pool key holds goes to the connected wallet with one press, less the network fee.
 
 The proofs are made on the device, in a worker, with the pool's own circuits: the withdrawal circuit (about 20 MB) on the first take-in and the
 commitment circuit (about 3 MB) on the first exit. The files are fetched from the pool's host, checked against the sha256 hashes in
@@ -81,21 +83,19 @@ the pool's circuit files (`v1.privacypools.com`). No server of Tacit's is involv
 | `tests/assoc-pool.test.mjs` | The published BIP-32, BIP-39, EIP-712, RFC 5869 and circomlib vectors, the derivation, trees, context and calldata, discovery, withdrawal planning. | Nothing. |
 | `tests/assoc-pool-net.test.mjs` | The service layer against stand-ins: lists, review status, log pages and a broken log, the entrypoint's terms, the relayer's fee and its refusals, completeness against the pool's counters. | Nothing. |
 | `tests/assoc-pool-fork.mjs` | The live contracts and the pinned circuits on an anvil fork of mainnet: deposit, approval, a withdrawal to a Tacit receive box, rediscovery from the key, the change spent, the public exit, and the session workflow. | `anvil`, network, `ASSOC_ARTIFACTS=<dir with the six circuit files>`. |
-| `tests/assoc-pool-page.mjs` | The page itself in Chromium on the same fork, with its content security policy on: the pool key, a deposit signed in the page, the withdrawal proved in the worker and relayed to the page's receive address, the account found again after a reload, the public exit, the recovery phrase. | The same, plus `PLAYWRIGHT=<path to playwright-core>`. |
+| `tests/assoc-pool-page.mjs` | The page itself in Chromium on the same fork, with its content security policy on: the pool key, a deposit signed in the page (with the page's test switch for deposits on), the withdrawal proved in the worker and relayed to the page's receive address, the account found again after a reload, the public exit, what the pool key holds sent to the wallet, the recovery phrase. | The same, plus `PLAYWRIGHT=<path to playwright-core>`. |
 
 The account was also read by the pool's own SDK: its `AccountService`, run on events made by this code, finds the same deposits, indices,
 chains of change and exits, and the same next deposit index (463 primitive checks and 236 account checks). The one difference is a deposit's
 change made with other keys: the SDK records an unspendable migration child, and this code stops at the note it still holds.
 
-## Trying it with a small amount
+## Finding an account again
 
-1. Sign in on [pay/eth](https://tacit.finance/pay/eth/?pool=1), Deposit → Through a pool, and send 0.01 to 0.02 ETH to the pool key's address
-   (or connect a wallet and deposit from it).
-2. Wait for **Approved** (from minutes to a day or more).
-3. Show the recovery phrase and restore it in the pool's own app: the deposit and its status are there.
-4. Take part of it in. The page shows the transaction, and the receive address sees the ETH.
-5. Open the page on a clean browser profile with the same key: the deposit, the change and the take-in are found again.
-6. A deposit that is not approved, or an approved one the owner wants back, is exited to the address that made it.
+1. Sign in on [pay/eth](https://tacit.finance/pay/eth/?pool=1) and open Withdraw: the deposits and their review are under **Through a pool**.
+2. Show the recovery phrase and restore it in the pool's own app: the same deposits are there.
+3. Take part of an approved one in. The page shows the transaction, and the receive address sees the ETH.
+4. Open the page on a clean browser profile with the same key: the deposit, the change and the take-in are found again.
+5. A deposit that is not approved, or an approved one the owner wants back, is exited to the address that made it.
 
 ## Scope
 

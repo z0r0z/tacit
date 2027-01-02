@@ -1,4 +1,4 @@
-// The front page's Send form takes a stealth meta-address for TAC on the Tacit chain (dapp/front/main.js hxRcptKind, hxSendFit, hxRcptChain,
+// The front page's Send form takes a stealth meta-address for TAC on the Tacit chain (dapp/front/main.js hxRcptKind, hxSendMiss, hxRcptChain,
 // hxSendChainQuote, chainPayRun). A st:eth:0x… meta-address, or an 0x address with the "one-time address" toggle on, is quoted as a withdrawal,
 // is not proved ahead to the public address, and reaches chainClient().withdrawStealth with the text as typed.
 //
@@ -34,8 +34,12 @@ const META = 'st:eth:0x02' + '11'.repeat(32) + '03' + '22'.repeat(32);
 const META_OK = 'st:eth:0x023be430d8668638a68ff14b443d0751feb962baac1ef8b19f7689b98ab7372672021e1d22fe68906d331fbf56d8d377da2c5ee96af9ff18773cdd62ba0e997282a3';
 const ADDR = '0x' + 'ab'.repeat(20);
 
-const fitSrc = (src) => cut(src, 'const hxRcptKind = ', 'async function hxSendOutQuote(');
+// how the form reads a recipient, with its own table of who each balance pays
+const missSrc = (src) => cut(src, 'const HX_PAYS = ', 'const hxToHint = ') + cut(src, 'const hxRcptKind = ', 'async function hxSendOutQuote(');
 const fitScope = (HX) => ({ HX, hxNamed: () => false, hxSendBtc: () => false, hxBtcX: () => false, hxSendOf: () => ['', 'TAC'], recipientOf: () => {}, SPXP: false });
+const COINS = [['sfeth', 'ETH'], ['ctac', 'TAC'], ['ether', 'ETH']], HOMES = { starfish: 'Starfish', pay: 'Pay pool', chain: 'Tacit chain', v1: 'V1 pool' };
+const missScope = (HX) => ({ ...fitScope(HX), payDepositsOpen: () => false, hxChainWalletRoute: () => false, isStealthMeta: isMeta, hxSendOf: (k = HX.send) => COINS.find(([x]) => x === k), hxSendList: () => COINS, hxSendHid: () => false, hxIsLp: () => false, hxSendWallet: (k) => k === 'ether', hxTo: () => HX.rcpt,
+  hxHomeOf: (k) => ({ sfeth: 'starfish', ctac: 'chain' }[k] || 'v1'), hxHeldOf: () => null, hxPlaceOf: (_, k) => (k === 'ether' ? 'wallet' : 'private'), HX_SENDKIND: { sfeth: 'eth', ctac: 'tac', ether: 'eth' }, HX_HOME: HOMES });
 
 // The form's code at the branch point (7a50cb7 dapp/front/main.js), word for word: never run, only its text is read. It is kept here because a CI checkout holds the newest commit
 // alone, with no history to read it from; where the history is there, the first test checks this copy against it.
@@ -97,8 +101,12 @@ await test('at the branch point a st:eth: text was not refused, but nothing unde
 await test('a st:eth: meta-address is not refused, and the line under the field names a one-time address', async () => {
   const HX = { rcpt: META_OK, send: 'ctac' };
   ok(isMeta(META_OK) && parseMeta(META_OK), 'the test meta-address does not read');
-  const f = run(fitSrc(page), fitScope(HX), 'hxRcptKind, hxSendFit');
-  ok(f.hxRcptKind() === '' && f.hxSendFit() === '', 'the form refuses it');
+  const f = run(missSrc(page), missScope(HX), 'hxRcptKind, hxToIs, hxSendMiss');
+  ok(f.hxRcptKind() === '' && f.hxToIs() === 'stealth' && f.hxSendMiss() === null, 'the form refuses it');
+  HX.send = 'sfeth';
+  const miss = f.hxSendMiss();
+  ok(miss?.to === 'ctac' && /stealth address\. It is paid from the Tacit chain\./.test(miss.say), `a coin that does not pay it says so and names the one that does: ${JSON.stringify(miss)}`);
+  HX.send = 'ctac';
   const shown = [];
   const ch = run(cut(page, 'function hxRcptChain(', 'const HX_RECENT'), { HX, html, isStealthMeta: isMeta, parseStealthMeta: parseMeta, viewAddr: (a) => a, addressId: () => '', tacitLanes: () => null, tacitIsMine: () => false }, 'hxRcptChain');
   ch.hxRcptChain(META_OK, false, (w, v) => shown.push([w, v.s]));
@@ -198,7 +206,7 @@ const payRun = async (HX, raw) => {
     chainSentLine: () => {}, chainAheadFlush: () => { calls.push(['plain']); throw new Error('plain path'); }, chainFailed: () => {},
     chainPqExits: () => !!HX.pqExits, chainStealthExits: () => HX.stealthExits !== false,
   }, 'chainPayRun');
-  await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw);
+  await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw, { stealth: !!HX.stealth, stealthPq: !!HX.stealthPq });      // (the switches as they stood at the press: hxChainPayGo)
   return calls;
 };
 

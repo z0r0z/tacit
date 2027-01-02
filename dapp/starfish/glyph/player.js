@@ -15,7 +15,7 @@
 // second here is drawn 30 times a second instead.
 import { createStage } from "/starfish/glyph/engine.js?cb=a031f1ae";
 import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=00c2ee42";
-import { story } from "/starfish/glyph/story.js?cb=370e55b4";
+import { story } from "/starfish/glyph/story.js?cb=1935edcf";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen

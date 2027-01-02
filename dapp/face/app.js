@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
 import { $, esc, short, word, strip, fmtUnits, parseUnits, rpc, ethCall } from '/trade/util.js?cb=d4b2bf29';
 import { SALE, FROM_BLOCK, TOTAL, FACE, LOCK_DAYS } from '/face/config.js?cb=aa6672a5';
 import { pixelText, ghost, blocks } from '/face/pixel.js?cb=2a763b38';
@@ -143,7 +143,7 @@ async function catchUp() {
   if (!W.account) { await conn.connect(); return; }
   S.busy = true; render();
   try {
-    const { makeCatchUp } = await import('/face/catchup.js?cb=8af47b36');
+    const { makeCatchUp } = await import('/face/catchup.js?cb=98d8f519');
     await makeCatchUp({ rpc, sale: SALE, wallet: conn.wallet, account: () => W.account, say }).run();
   } catch (e) {
     say(e?.userStopped ? e.message : String(e?.message || e).slice(0, 140), true);

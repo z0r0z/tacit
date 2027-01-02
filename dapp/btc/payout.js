@@ -6,9 +6,13 @@
 //   const p = makePayout({ getUx })
 //   p.tacitAddress(priv)                     -> the Ethereum address the Tacit key makes (the wallet sheet's; its key can be exported there)
 //   p.quote(units)                           -> { fee, net }   pool units (1e-8 ETH): the relay's fee of the withdrawal, and what arrives
-//   p.send({ key, units, to })               -> { txHash, fee, net }
+//   p.send({ key, units, to, from?, again?, onNote? })    -> { txHash, fee, net }
+//        onNote(id) names the note it is about to spend. A try whose end was not seen (`unsure` on its error) may still be carried out, so the next try of the same payment is given
+//        that id as `from`: that note and no other is spent, and once it is gone the error is `left` and nothing is sent, for another note would pay a second time.
+//        `again`: a retry of a record that does not name its note takes one of exactly the amount, or none.
+//   p.sendOnce({ key, units, to })           -> the same, with the note of an unfinished try kept in this browser by address and amount
 //   p.largest(key)                           -> the most one withdrawal takes (the largest private ETH amount), pool units
-//   p.want(pub, id) / p.choose(pub, id, rec) / p.drop(pub, id)    the choice kept for a swap: { to, at, state: 'waiting' | 'sending' | 'sent' | 'failed', tx?, why? }
+//   p.want(pub, id) / p.choose(pub, id, rec) / p.drop(pub, id)    the choice kept for a swap: { to, at, state: 'waiting' | 'sending' | 'sent' | 'failed' | 'left', from?, tx?, why? }
 import { keccak_256, secp, sha256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js';
 
@@ -61,21 +65,43 @@ export function makePayout({ getUx }) {
   };
   // The swap's note: one of exactly its amount (the claim makes one), withdrawn whole by the relay, which takes its fee from it; what arrives is the rest.
   // With no note of that amount (another page merged or spent it), the amount is withdrawn from the smallest note that holds it, and the rest stays private.
-  async function send({ key, units, to }) {
+  const idOf = (n) => String(n.leaf || n.cx || '').toLowerCase() || null;
+  async function send({ key, units, to, from = null, again = false, onNote = null }) {
     const chk = checkAddress(to);
     if (!chk.ok) throw new Error(chk.why);
     const ux = await getUx(), priv = Uint8Array.from(key.priv), want = BigInt(units);
     const { byAsset } = await ux.balance(priv, { bridge: false, cbtc: false });
-    const notes = ethNotes(byAsset);
-    const exact = notes.find((n) => BigInt(n.value) === want);
-    const bigger = exact ? null : notes.filter((n) => BigInt(n.value) > want).sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : 1))[0];
-    if (!exact && !bigger) {
-      const held = notes.reduce((s, n) => s + BigInt(n.value), 0n);
+    const notes = ethNotes(byAsset), held = notes.reduce((s, n) => s + BigInt(n.value), 0n);
+    const note = from ? notes.find((n) => idOf(n) === from)
+      : notes.find((n) => BigInt(n.value) === want) || (again ? null : notes.filter((n) => BigInt(n.value) > want).sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : 1))[0]);
+    if (!note) {
+      if (from || (again && held >= want)) throw Object.assign(new Error('this ETH has already left your private balance'), { left: true });
       throw Object.assign(new Error(held >= want ? 'your private ETH is in smaller amounts than this swap: send it from the tETH page' : 'the swap’s ETH is not in your private balance yet'), { retry: held < want });
     }
-    const r = exact ? await ux.unwrap({ note: exact, walletPriv: priv, recipient: chk.address }) : await ux.sendUnwrap({ note: bigger, walletPriv: priv, recipient: chk.address, amount: want });
-    if (r.status && r.status !== 'settled') throw Object.assign(new Error('the relay has not finished the withdrawal yet'), { retry: true });
+    onNote?.(idOf(note));
+    let taken = false;
+    const waitOpts = { onJob: () => { taken = true; } };
+    const unsure = (cause) => Object.assign(new Error('the relay has not confirmed this withdrawal yet, and it may still go through'), { unsure: true, cause });
+    let r;
+    try {
+      r = BigInt(note.value) === want ? await ux.unwrap({ note, walletPriv: priv, recipient: chk.address, waitOpts }) : await ux.sendUnwrap({ note, walletPriv: priv, recipient: chk.address, amount: want, waitOpts });
+    } catch (e) {
+      // it landed, and only the memo of what stays private could not be read back
+      if (e?.settleResult?.txHash) return { txHash: e.settleResult.txHash, fee: 0n, net: 0n };
+      // nothing went out when the relay never took it, or says that its job failed before it was broadcast
+      const over = (!taken && !e?.unanswered) || (/^settle failed: /.test(e?.message || '') && !e.broadcastHashes);
+      throw over ? e : unsure(e);
+    }
+    if (r.status && r.status !== 'settled') throw unsure();
     return { txHash: r.txHash || null, fee: BigInt(r.fee ?? 0n), net: BigInt(r.net ?? 0n) };
+  }
+  async function sendOnce({ key, units, to }) {
+    const pub = key.pubHex, id = `send:${String(to).toLowerCase()}:${units}`, was = want(pub, id);
+    try {
+      const r = await send({ key, units, to, from: was?.from || null, onNote: (from) => choose(pub, id, { to, state: 'sending', from }) });
+      drop(pub, id);
+      return r;
+    } catch (e) { if (!e?.unsure) drop(pub, id); throw e; }
   }
 
   // the most one withdrawal takes: the largest of the key's private ETH amounts (pool units)
@@ -89,5 +115,5 @@ export function makePayout({ getUx }) {
   const want = (pub, id) => { const r = readAll(pub)[id]; return r && Date.now() - Number(r.at || 0) < KEEP_MS ? r : null; };
   const choose = (pub, id, rec) => { const m = readAll(pub); m[id] = { at: Date.now(), ...(m[id] || {}), ...rec }; writeAll(pub, m); return m[id]; };
   const drop = (pub, id) => { const m = readAll(pub); delete m[id]; writeAll(pub, m); };
-  return { tacitAddress, quote, send, largest, want, choose, drop, checkAddress };
+  return { tacitAddress, quote, send, sendOnce, largest, want, choose, drop, checkAddress };
 }

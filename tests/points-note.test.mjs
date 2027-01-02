@@ -25,4 +25,8 @@ clock += 601e3; answer = program({ rates: { zswapeth: 1000, wrap: 1250, evmpoold
 assert.equal(note.est(10n ** 18n, 'wrap'), 1250, 'a wrap is priced at its own rate');
 assert.equal(note.est(2n * 10n ** 18n, 'evmpooldeposit'), 1000, 'a deposit into an ETH pool at its own, with the day’s weight');
 assert.equal(note.est(10n ** 18n), 1000, 'and a swap at zswapeth\'s'); assert.equal(note.est(10n ** 18n, 'cusdmint'), 0, 'an activity it does not read says nothing');
-console.log('ok - the points note reads the terms once in ten minutes, never blocks, and says what only the Precision pool earns');
+clock += 601e3; answer = program({ lastDay: day });
+assert.equal(await note.load(), 1000, 'the programme\'s last day still earns');
+clock = (day + 1) * 86400e3 + 60e3;
+assert.equal(await note.load(), 0, 'the day after it says nothing'); assert.equal(note.floor(10n ** 18n), ''); assert.equal(note.est(10n ** 18n), 0);
+console.log('ok - the points note reads the terms once in ten minutes, never blocks, and ends with its programme');

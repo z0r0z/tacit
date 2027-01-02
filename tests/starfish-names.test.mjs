@@ -104,6 +104,36 @@ test('the address a name points to is the one most endpoints give: two that agre
   await assert.rejects(T.resolveNameAddress('pay.wei'), /could not be checked on two Ethereum endpoints/);
 });
 
+// Who is about to be paid is read through the private route or not at all: a node in the open would see it asked next to the connected account (dapp/private-route.js, `namesBox`).
+test('the node of a name and the address it points to are held from open nodes, and so is a typed recipient', async () => {
+  const held = () => [...(globalThis.__tacitBoxes || [])];
+  globalThis.__tacitBoxes = new Set();
+  reset({ [`${WNS} 4f896d4f`]: '0x' + word(BigInt(OWNER)) });
+  T.configure({ readEach: async (to, data) => { reads.push([to.toLowerCase(), data.slice(2, 10), held()]); const r = records[`${to.toLowerCase()} ${data.slice(2, 10)}`]; return [r ?? null, r ?? null]; } });
+  await T.resolveNameAddress('alice.wei');
+  assert.ok(reads[0][2].includes(node('alice.wei')), 'the name is held before it is first read');
+  assert.ok(held().includes(OWNER.slice(2)), 'and the address it gives');
+  const TYPED = '0x' + 'Ab'.repeat(20);
+  assert.equal(await T.resolveRecipient(TYPED), null);
+  assert.ok(held().includes('ab'.repeat(20)));
+});
+
+test('the connected account, this page\'s own contracts and addresses that are nearly all zeros are not held: they are in the page\'s other reads', async () => {
+  const ME = '0x' + '3e'.repeat(20), LANDER = '0x' + '1a'.repeat(20), TOKEN = '0x' + '2b'.repeat(20);
+  globalThis.__tacitBoxes = new Set();
+  T.configure({ owner: () => ME, contracts: { chain: LANDER, tokens: [TOKEN] } });
+  try {
+    for (const a of [ME, LANDER, TOKEN, WNS, GNS, ENS, '0xcA11bde05977b3631167028862bE2a173976CA11', '0x' + '00'.repeat(20), '0x' + '00'.repeat(19) + '01', '0x' + 'ee'.repeat(19)]) await T.resolveRecipient(a).catch(() => null);
+    assert.deepEqual([...globalThis.__tacitBoxes], []);
+  } finally { T.configure({ owner: undefined, contracts: undefined }); }
+});
+
+test('a name that no node was let see says the private route is down, not that the name is wrong', async () => {
+  reset({});
+  T.configure({ readEach: async () => [null, null, null] });   // (what the pages' readers give when every read was held back)
+  await assert.rejects(T.resolveNameAddress('alice.wei'), (e) => { assert.equal(e.message, 'The private route is not answering, so this was not checked. Try again in a minute.'); return e.routeDown === true; });
+});
+
 test('a short address the leader does not hold is said in words, and a host that is not there is not blamed on the payee', async () => {
   T.configure({ readEach: async (to, data) => { const r = records[`${to.toLowerCase()} ${data.slice(2, 10)}`]; return [r ?? null, r ?? null]; } });
   reset({ [`${WNS} 59d1d43c`]: text(SHORT) });

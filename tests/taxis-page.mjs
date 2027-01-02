@@ -1,6 +1,7 @@
 // The /taxis/ page (dapp/taxis/) in a real browser, under its content-security policy and with no network: the site's Ethereum route module is replaced by a stand-in that
 // answers from fixtures, so the pool line can be seen in states the chain has not reached yet. Checks that the module graph loads clean (no console error, so the policy holds),
-// that nothing is requested outside the page's own origin and that the page asks for no Bitcoin data of its own; the demo rows (order, three nodes each, a link to the proof on
+// that nothing is requested outside the page's own origin and that the page asks for no Bitcoin data of its own; lock 2 of txBTC replayed from its recorded mainnet data, with its
+// coin claimed to the burner's own address and to another one; the demo rows (order, three nodes each, a link to the proof on
 // every node that happened, the ledger behind "All steps"); the pool line (shown once Ethereum is read, the way in to Starfish, out of sight when Ethereum is down); a demo under way
 // (the node that has not happened dimmed, linking nothing); the closed "tech and lab" part opening from its summary, from the page's hashes and from the compare link; the lab
 // (decoder with the vending example, step-through, tabs, commands); the data file missing; and no horizontal scroll at phone widths.
@@ -54,7 +55,11 @@ const check = async (name, fn) => { try { await fn(); console.log('ok -', name);
 
 // ---- the stand-in for /private-route.js (walletRpcFetch): it answers from window.__eth(method, params) and counts the calls
 const STUB_ROUTE = `export const ROUTE = { api: { url: 'https://api.invalid' } };
-export const esploraFetch = () => async () => { throw new TypeError('down'); };
+export const esploraFetch = () => async (url) => {
+  const a = window.__btc?.(new URL(url).pathname.replace('/chain/main', ''));
+  if (!a) throw new TypeError('down');
+  return new Response(JSON.stringify(a), { status: 200, headers: { 'content-type': 'application/json' } });
+};
 export const walletRpcFetch = () => async (url, init) => {
   window.__ethCalls = (window.__ethCalls || 0) + 1;
   if (window.__ethDown) throw new TypeError('down');
@@ -66,7 +71,7 @@ const E18 = 10n ** 18n;
 const pool = (latest, finalized = latest) => ({ latest: String(latest), finalized: String(finalized) });
 
 // a page with the stand-in in place. Every request outside the page's own origin is recorded (there should be none: the stand-in answers for the route module).
-async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article', delay = 0, init = null } = {}) {
+async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article', delay = 0, init = null, lock = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
   const page = await ctx.newPage();
   const problems = [], outside = [], asked = [];
@@ -85,11 +90,22 @@ async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown 
     window.__ethDown = ethDown;
     window.__eth = (m, p) => (m === 'eth_getBalance' ? '0x' + (p[1] === 'finalized' ? F : L).toString(16) : m === 'eth_getBlockByNumber' ? { number: '0x196e100', timestamp: '0x69458e5f' } : null);
   }, { eth, ethDown });
+  if (lock) await page.addInitScript(replayLock, lock);
   await page.goto(`${base}/taxis/${hash}`);
   await page.waitForSelector(wait, { state: 'attached', timeout: 15000 });   // attached, not visible: the step-through sits inside the closed tech and lab part
   const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();           // as shown (a chip is drawn in capitals by the stylesheet)
   const plain = async (sel) => ((await page.locator(sel).first().textContent()) || '').replace(/\s+/g, ' ').trim();   // as written in the page
   return { page, ctx, problems, outside, asked, text, plain };
+}
+// a txBTC lock's recorded answers; with `paidTo`, its coin claimed to another address than it was
+const LOCK2 = JSON.parse(readFileSync(new URL('./fixtures/taxis-lock2-mainnet.json', import.meta.url), 'utf8'));
+function replayLock({ rec, paidTo }) {
+  const claim = 'c1'.repeat(32), low = (a) => a.toLowerCase();
+  window.__eth = (m, p) => (m === 'eth_getLogs'
+    ? rec.logs.filter((l) => p[0].address.map(low).includes(low(l.address)) && BigInt(l.blockNumber) >= BigInt(p[0].fromBlock) && BigInt(l.blockNumber) <= BigInt(p[0].toBlock))
+    : rec.calls.find((c) => c.method === m && JSON.stringify(c.params) === JSON.stringify(m === 'eth_call' ? [p[0]] : p))?.result ?? null);
+  window.__btc = (path) => (!paidTo || path.endsWith('/status') ? rec.calls.find((c) => c.btc === path)?.result : path.includes('/outspend/') ? { spent: true, txid: claim, status: { confirmed: true, block_height: 982700 } }
+    : path === `/tx/${claim}` ? { vout: [{ scriptpubkey_address: paidTo, value: 99624 }, { value: 0 }] } : null);
 }
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `taxis-${name}.png`), fullPage: true }); };
 const noScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
@@ -366,6 +382,21 @@ await check('dark scheme and phone widths: the nodes stack on a phone, no horizo
     for (const t of ['decode', 'life', 'compare', 'verify']) { await p.page.click(`#t-${t}`); assert.ok(await noScroll(p.page), `${width}px ${scheme}: horizontal scroll in the ${t} tab`); }
     await shot(p.page, `${width}-${scheme}`); clean(p); await p.ctx.close();
   }
+});
+
+await check('a redeemed txBTC lock, from its recorded mainnet data: the card says it was issued to one wallet and redeemed by another only when the sats are at the burner\u2019s own address, and the curve library comes from the site only then', async () => {
+  const data = { ...REAL, txbtc: [LOCK2.cfg] }, own = 'bc1qnfzktavt635q6ggy4aackxa2rtke0mnvxukuzf', other = 'bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8';
+  for (const [paidTo, width, scheme] of [[own, 1100, 'light'], [own, 390, 'dark'], [other, 1100, 'light']]) {
+    const p = await open({ data, width, scheme, lock: { rec: LOCK2, paidTo: paidTo === own ? null : paidTo }, wait: '#txbtc-1 [data-step="claimed"][data-state="done"]', hash: '#txbtc' });
+    assert.deepEqual(await p.page.locator('#txbtc-1 .steps > li').evaluateAll((l) => l.map((x) => x.dataset.step)), ['paid', 'minted', 'moved', 'burned', 'claimed']);
+    assert.equal(await p.page.locator('#txbtc-1 .sum').count(), paidTo === own ? 1 : 0);
+    if (paidTo === own) assert.match(await p.plain('#txbtc-1 .sum'), /^Minted to one wallet, redeemed by another\./);
+    assert.equal(await p.page.locator(`#txbtc-1 [data-step="claimed"] a[href="https://mempool.space/address/${paidTo}"]`).count(), 1);
+    assert.equal(p.asked.filter((u) => /\/vendor\/tacit-deps\.min\.js(\?cb=[0-9a-f]{8})?$/.test(u)).length, 1, 'loaded once, to check the claim');
+    assert.ok(await noScroll(p.page), `${width}px: horizontal scroll`);
+    await shot(p.page, `txbtc-${paidTo === own ? 'own' : 'other'}-${width}`); clean(p); await p.ctx.close();
+  }
+  const q = await open({}); assert.equal(q.asked.filter((u) => u.includes('tacit-deps')).length, 0, 'no redeemed lock, no library'); await q.ctx.close();
 });
 
 await browser.close(); server.close();

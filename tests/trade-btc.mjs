@@ -52,6 +52,7 @@ let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
 const until = (page, fn, arg, timeout = 90000) => page.waitForFunction(fn, arg, { timeout });
+const SIGN = 'dialog.bsheet[open]';      // the sign-in, over the market's own sheet
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
 
 // A wallet in the page: an EIP-1193 provider that signs the Tacit identity message with a real key.
@@ -259,11 +260,11 @@ try {
 
   // signing in with the Ethereum wallet
   await p.click('.bsheet .bm [data-act="unlock"]');
-  await p.waitForSelector('.bsheet.top .opts');
-  const opts = (await text(p, '.bsheet.top .opts')).replace(/\s+/g, ' ');
-  ok(/Ethereum wallet/.test(opts) && /Bitcoin wallet.*once one is added to this browser/.test(opts) && !/Paste a key|Saved in this browser/.test(opts), 'the sign-in offers the Ethereum wallet, a Bitcoin wallet (none here) and no way that needs a passphrase');
-  await p.click('.bsheet.top [data-in="eth"]');
-  await until(p, () => !document.querySelector('.bsheet.top') && /Balance/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 120000);
+  await p.waitForSelector(`${SIGN} [data-in="eth"]`);
+  const ways = await p.$$eval(`${SIGN} [data-in]`, (b) => b.map((x) => x.dataset.in));
+  ok(ways[0] === 'eth' && ['passkey', 'paste'].every((w) => ways.includes(w)) && !ways.includes('btc') && !ways.includes('saved'), `the sign-in leads with the Ethereum wallet here, and offers no Bitcoin wallet or saved key where there is none (${ways.join(', ')})`);
+  await p.click(`${SIGN} [data-in="eth"]`);
+  await until(p, () => !document.querySelector('dialog.bsheet:not(.wide)') && /Balance/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 120000);
   ok(r.walletLog.signs >= 1, `the wallet signed the Tacit identity message (${r.walletLog.signs}×) and nothing else (${[...new Set(r.walletLog.requests)].join(', ')})`);
   await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000).catch(() => {});
   ok(/3,000,000/.test(await text(p, '.bsheet .bm')), 'the balance is the sats at the key\'s address (3,000,000)');
@@ -294,7 +295,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts'); await p.click('.bsheet.top [data-in="eth"]');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => document.querySelector('.bsheet .who [data-lock]'), null, 120000);
   await p.click('.bsheet .who [data-lock]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]') && !document.querySelector('.bsheet .who [data-lock]'), null, 60000);
@@ -320,9 +321,9 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector(`${SIGN} [data-in="eth"]`);
   const t0 = Date.now();
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
   const took = Date.now() - t0;
   ok(took < 6000, `signing in shows the sats in ${took} ms, not after the walk through the key's history (the explorer is held 9 s a request)`);
@@ -334,8 +335,7 @@ try {
   await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
   await p.click('#ladders [data-btc="open"]');
   await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-  await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
   const checking = await until(p, () => /Balance: checking/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 6000).then(() => true, () => false);
   const held = (await text(p, '.bsheet .bm')).replace(/\s+/g, ' ');
   ok(checking && !/Connect a wallet|Unlock/.test(held), `after signing in, while the sats are still being read, the sheet says the balance is being checked, not that no wallet is connected (${(/Balance[^|]{0,30}|Connect a wallet[^|]{0,30}/.exec(held) || [''])[0]})`);
@@ -350,8 +350,7 @@ try {
     await until(p, () => document.querySelectorAll('#ladders [data-btc]').length > 0, null, 120000);
     await p.click('#ladders [data-btc="open"]');
     await until(p, () => document.querySelector('.bsheet.wide .bm [data-act="unlock"]'), null, 180000);
-    await p.click('.bsheet .bm [data-act="unlock"]'); await p.waitForSelector('.bsheet.top .opts');
-    await p.click('.bsheet.top [data-in="eth"]');
+    await p.click('.bsheet .bm [data-act="unlock"]'); await p.click(`${SIGN} [data-in="eth"]`);
     await until(p, () => /3,000,000/.test(document.querySelector('.bsheet .bm')?.textContent || ''), null, 60000);
     await p.click('.bsheet .bm [data-act="side"][data-v="sell"]'); await p.waitForTimeout(2500);
     const hint = (await p.evaluate(() => document.querySelector('.bsheet .bm [data-k="bridged"]')?.textContent || '')).replace(/\s+/g, ' ');
@@ -379,13 +378,13 @@ try {
     const m = await import(`/trade/btc.js?cb=${t}`);
     window.__notes = []; window.__rb = m.makeBitcoin({ notify: (msg, kind) => window.__notes.push(`${kind}:${msg}`) });
     await window.__rb.session.load();
-    await window.__rb.session.open.eth(undefined, () => null);                           // the key that made the purchase is open, as it is when one stops
+    await window.__rb.session.open.eth();                           // the key that made the purchase is open, as it is when one stops
     window.__rec = window.__rb.recovery(new Error('Commit tx broadcast — 12345 sats locked at ' + 'ab'.repeat(32) + ':0 · reveal failed'));
   }, tok);
-  await p.waitForSelector('.bsheet.top');
-  const dlg = (await text(p, '.bsheet.top')).replace(/\s+/g, ' ');
+  await p.waitForSelector(SIGN);
+  const dlg = (await text(p, SIGN)).replace(/\s+/g, ' ');
   ok(/Purchase stopped · sats recoverable/.test(dlg) && /12,345 sats/.test(dlg) && /Recover 12,345 sats now/.test(dlg) && /Later/.test(dlg), `a purchase that stopped after its commit offers to recover the sats it holds (${dlg.slice(0, 120)})`);
-  await p.click('.bsheet.top .btn:not(.ghost)');
+  await p.click(`${SIGN} .btn:not(.ghost)`);
   await p.evaluate(() => window.__rec);
   const notes = await p.evaluate(() => window.__notes);
   ok(notes.some((x) => /^error:Could not recover them/.test(x)) && /classic app/.test(notes.join(' ')), `recovering a commit this browser has no record of says so and points to the classic app (${notes[0]?.slice(0, 80)})`);
@@ -394,14 +393,14 @@ try {
 
   // A link opens the page on the Bitcoin order book (?lane=btc), whatever this browser chose last; the chart's headline then leads with what the book asks now, with the TAC behind it,
   // and the last trade (days old in these fixtures) is small and dated; the ticket's venue switch says Bitcoin and the book below is Bitcoin's.
-  r = await openPage({ width: 1280, height: 900 }, { query: '?lane=btc&src=chip', hash: '', stored: { lane: 'eth', book: 'eth' }, live: true });
+  r = await openPage({ width: 1280, height: 900 }, { query: '?lane=btc', hash: '', stored: { lane: 'eth', book: 'eth' }, live: true });
   p = r.page;
   await until(p, () => /Cheapest ask/.test(document.querySelector('#btc-ticket')?.textContent || '') && document.querySelector('#ch-read')?.textContent, null, 120000);
   const dl = await p.evaluate(() => ({ lane: document.querySelector('#lane-seg [aria-pressed="true"]')?.dataset.lane, on: document.querySelector('.p-ticket').classList.contains('on-btc'), venue: [...document.querySelectorAll('#tk-venue button')].map((b) => `${b.dataset.venue}:${b.getAttribute('aria-pressed')}`).join(), book: document.querySelector('#book-seg [aria-pressed="true"]')?.dataset.book, read: document.querySelector('#ch-read').innerText.replace(/\s+/g, ' ') }));
   ok(dl.lane === 'btc' && dl.on && dl.venue === 'eth:false,btc:true' && dl.book === 'btc', `?lane=btc opens the chart, the ticket and the book on Bitcoin though the browser last chose Ethereum (${JSON.stringify({ ...dl, read: '' })})`);
   ok(/^\$?[\d.,]+ (sats )?cheapest ask now · [\d.,]+ TAC for sale/.test(dl.read) && /best bid .*TAC/.test(dl.read) && /last trade .*(day|week|month)s? ago/.test(dl.read) && !/%/.test(dl.read), `the chart's headline is the cheapest ask now with its TAC, the best bid, and the old last trade dated, with no change chip (${dl.read.slice(0, 200)})`);
   await p.waitForTimeout(400);
-  ok(r.beacons.includes('trade_view') && r.beacons.includes('trade_via_chip') && r.beacons.includes('lane_btc_link'), `the visit is counted as a view, from the chip, onto the Bitcoin lane (${r.beacons.join(',')})`);
+  ok(r.beacons.includes('trade_view') && r.beacons.includes('lane_btc_link'), `the visit is counted as a view, onto the Bitcoin lane (${r.beacons.join(',')})`);
   ok(r.beacons.every((b) => /^[a-z_]{1,32}$/.test(b)), 'and what is sent is a name and nothing else');
   await p.click('#tk-venue [data-venue="eth"]');
   const back2 = await p.evaluate(() => ({ lane: document.querySelector('#lane-seg [aria-pressed="true"]')?.dataset.lane, title: document.querySelector('#tk-title').textContent, venue: document.querySelector('#tk-venue [aria-pressed="true"]')?.dataset.venue, eth: getComputedStyle(document.querySelector('#side-seg')).display }));
@@ -445,22 +444,18 @@ try {
     }
     await r.browser.close();
   }
-  // a browser that asked not to be tracked is not counted at all; one that did not is counted from the menu's link
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu', hash: '', live: 'dnt' });
+  // a browser that asked not to be tracked is not counted at all; one that did not is counted, and nothing says where it came from
+  r = await openPage({ width: 1280, height: 900 }, { hash: '', live: 'dnt' });
   await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
   await r.page.click('#tk-venue [data-venue="btc"]');
   await r.page.waitForTimeout(1500);
   ok(r.beacons.length === 0, `a browser that sends Do Not Track is not counted, whatever it does (${r.beacons.join(',')})`);
   await r.browser.close();
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu', hash: '', live: true });
+  r = await openPage({ width: 1280, height: 900 }, { query: '?src=menu&lane=btc', hash: '', live: true });
   await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
   await r.page.waitForTimeout(1500);
-  ok(r.beacons.includes('trade_via_menu') && !r.beacons.includes('lane_btc_link'), `a link from the menu is counted as such (${r.beacons.join(',')})`);
-  await r.browser.close();
-  r = await openPage({ width: 1280, height: 900 }, { query: '?src=nonsense', hash: '', live: true });
-  await r.page.waitForSelector('#lane-seg [aria-pressed="true"]', { timeout: 60000 });
-  await r.page.waitForTimeout(1500);
-  ok(r.beacons.join() === 'trade_view', `a source that is not one of the five counts only the view (${r.beacons.join(',')})`);
+  ok(r.beacons.slice().sort().join() === 'lane_btc_link,trade_view', `an old link that says where it was pressed counts only what was opened (${r.beacons.join(',')})`);
+  ok((await r.page.evaluate(() => location.search)) === '?lane=btc', 'and its mark is taken off the address, with the rest left as it was');
   await r.browser.close();
   // Bitcoin off in this browser: the venue switch is not offered
   r = await openPage({ width: 1280, height: 900 }, { hash: '#btc=off' });

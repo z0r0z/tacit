@@ -9,8 +9,8 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=7506dcc8';
-import { jsonRpc } from '/json-rpc.js?cb=e832415e';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=5190c3fe';
+import { jsonRpc } from '/json-rpc.js?cb=56a2ec58';
 import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=699770c1';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
@@ -436,7 +436,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=03de9bc9')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true, voice: i + 1 })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;

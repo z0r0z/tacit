@@ -1,78 +1,36 @@
 
-import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, keyTag, lineageText, timelockText } from './fmt.js';
+import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, lineageText, timelockText } from './fmt.js';
 import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
 import { viaSats, DESTS, destOf, estimateText } from './via-sats.js';
-import { costBySize, waitLevels } from './ladder.js';
+import { waitLevels } from './ladder.js';
+import { fromField, toField, flip, fit, say as show, share as pct, feeLine, range, tagOf, quickSizes, quickButtons, costTable, costWait, costsHtml, cardHtml, WITHDRAW } from './parts.js';
 import { feeOf, meetsPrice, noWorse, offersLineage } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
-const pct = (fee, of) => (of > 0n ? `${(Number((fee * 1000000n) / of) / 10000).toFixed(2)}%` : '');
 // a price in hundredths of a percent, as the page says it
 const bpsText = (bps) => `${(bps / 100).toFixed(2)}%`;
 // the most fee a holder can name for a want: a percentage with up to two places, 0 to 90 (a fee over 90% is one the page does not quote)
 const percentBps = (text) => { const t = String(text).trim().replace('%', ''); if (!/^\d+(\.\d{0,2})?$/.test(t)) return null; const bps = Math.round(Number(t) * 100); return bps >= 0 && bps <= 9000 ? bps : null; };
 const SCAN = 'https://mempool.space/tx/';
-// where private TAC is turned into public TAC in an Ethereum wallet: the front page's Withdraw tab on TAC, set to take it all (the app's own link for it)
-const WITHDRAW = '/#card=shield:tac:wallet';
 const KEPT = 'tacit-fast-providers-v1';
 const big = (xs, pick) => xs.reduce((a, x) => (pick(x) > a ? pick(x) : a), 0n);
 
 const capOf = (p) => { const t = p.terms; return t.available != null && t.available < t.maxAmount ? t.available : t.maxAmount; };
 const hasRoom = (p) => capOf(p) >= p.terms.minAmount && capOf(p) > 0n;
-const feeLine = (t) => `${(t.feeBps / 100).toFixed(2)}%${t.flatFee > 0n ? ` + ${fmtTac(t.flatFee)} TAC` : ''}`;
-const range = (a, b) => `${fmtTac(a, 2)} to ${fmtTac(b, 2)} TAC`;
+// a provider where a receipt names it: its face, its name, and the end of its key when the name is not already made from it
+const named = (p, face) => `${face(p.id)}${esc(p.name || 'Provider')}${tagOf(p) ? `<small class="num">${esc(tagOf(p))}</small>` : ''}`;
+// how long it takes, before a provider has said how many confirmations it waits for: one to three, more for a larger amount
+const SPAN = `${minutesFor(1)} to ${minutesFor(3)} minutes`;
 
-export function mountFast({ root, keyS, signIn, open, discover, wants = null, sellEstimate = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
+export function mountFast({ root, keyS, signIn, open, discover, wants = null, sellEstimate = null, swapsOpen = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
   const doc = root.ownerDocument;
-  const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null, fitNote: '', waits: null, depthTimer: 0 };
-  let kept = 0;
-  try { kept = Number(doc.defaultView.localStorage.getItem(KEPT)) || 0; } catch { }
+  const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null, fitNote: '', waits: null };
+  // how many providers the last visit found (`none`: it found nobody), so the page is drawn as it will most likely be while they are read
+  let kept = 0, none = false;
+  try { const k = doc.defaultView.localStorage.getItem(KEPT); kept = Number(k) || 0; none = k === '0'; } catch { }
 
-  root.innerHTML = `
-    <p class="fx-sum" id="fx-lp" aria-live="polite"></p>
-    <div class="fx-back" id="fx-back" hidden></div>
-    <div id="fx-pre" hidden>
-      <p class="eyebrow"><span>You bridge</span><span class="who">from your Bitcoin address</span></p>
-      <div class="fx-amt"><input id="fx-pre-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="TAC to bridge"><span>TAC</span></div>
-      <p class="status" id="fx-pre-st" aria-live="polite"></p>
-      <div class="fx-out" id="fx-pre-out" hidden>
-        <p class="eyebrow"><span>You receive, private, about</span><span class="who">in your Tacit wallet</span></p>
-        <div class="fx-big"><output class="num" id="fx-pre-big" for="fx-pre-amt">0</output><span>TAC</span></div>
-      </div>
-      <div class="rows" id="fx-pre-recv" hidden></div>
-    </div>
-    <div id="fx-form" hidden>
-      <p class="eyebrow"><span>You bridge</span><span class="who num" id="fx-bal"></span></p>
-      <div class="fx-amt"><input id="fx-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="TAC to bridge"><span>TAC</span><button class="linkbtn" id="fx-max" type="button" hidden>Max</button></div>
-      <div class="fx-out" id="fx-out" hidden>
-        <p class="eyebrow"><span>You receive, private</span><span class="who">in your Tacit wallet</span></p>
-        <div class="fx-big"><output class="num" id="fx-big" for="fx-amt">0</output><span>TAC</span></div>
-        <p class="note fx-tip">Private TAC on Ethereum, in your Tacit wallet. To hold it in an Ethereum wallet, withdraw it afterwards.</p>
-      </div>
-      <div class="rows" id="fx-recv" hidden></div>
-      <div class="kv" id="fx-wait" hidden><span></span><button class="linkbtn" id="fx-unwait" type="button">Stop waiting</button></div>
-      <p class="note" id="fx-wait-note" hidden></p>
-      <div id="fx-price" hidden>
-        <label class="pv-f"><span>Most fee, %</span><input id="fx-maxfee" inputmode="decimal" placeholder="any" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Most fee in percent, or blank for any"></label>
-        <p class="note" id="fx-price-note"></p>
-      </div>
-    </div>
-    <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
-    <p class="status" id="fx-st" role="status" aria-live="polite"></p>
-    <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via" open><summary>Or end up with TAC on Ethereum, by way of sats</summary><div class="fx-dest" id="fx-via-dest" role="radiogroup" aria-label="Where the TAC should arrive"></div><ol id="fx-via-in"></ol><p class="note fx-est" id="fx-via-est" aria-live="polite"></p><p class="note">Three short steps, each on its own page. Each says what it costs before you confirm, and none of them can be taken back once it is done.</p></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
-    <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
-    <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
-    <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
-      <p class="note">You lock TAC on Bitcoin. A liquidity provider pays you the same TAC, less its fee, into your private balance on Tacit (Ethereum’s private pool). It takes minutes; the quote says how many.</p>
-      <p class="note">A private balance is not an Ethereum wallet. To hold the TAC in a wallet, withdraw it afterwards: <a href="${WITHDRAW}">Withdraw to Ethereum</a>.</p>
-      <p class="note">Use this when the regular bridge cannot take your TAC (a long history, or TAC that came out of Bitcoin’s shielded pool). The regular bridge has no provider fee but takes hours, not minutes.</p>
-      <p class="note">When no one provider can take an amount, the page splits it across several. Each part is a bridge of its own, locked from notes of its own with its own fee on Bitcoin, so it needs a note and a coin for each part.</p>
-      <p class="note">Keep this page open until it says Done: it claims your TAC at the end. If a bridge cannot finish, your lock returns to your Bitcoin address when its timelock ends (12 to 48 hours, shown before you press), and this page sends it back: open it with your wallet then.</p>
-      <p class="note">Closed the page mid-bridge, or cleared your browser? Open your wallet here: the page finds your lock from your key and, once its timelock has passed, sends your TAC back.</p>
-      <p class="note">Your Bitcoin address needs a few thousand sats for the Bitcoin fee. The quote shows how many.</p>
-    </details>
-    <div class="rows" id="fx-list" hidden></div>`;
+  // the page carries the card already (drawn by the same cardHtml, written in by the build), so it is there at the first paint; what was typed before this ran stays
+  if (!root.querySelector('#fx-pre')) root.innerHTML = cardHtml();
   const $ = (id) => doc.getElementById(id);
 
   const note = (text, bad = false) => { S.note = text; S.bad = bad; paintNote(); say(text); };
@@ -99,7 +57,16 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     est = { key, at: Date.now(), text: estimateText(e, { fmtTac }) };
     el.textContent = est.text;
   }
+  // The steps by way of sats need the BTC and ETH swap: they are shown only once it is known to be open (asked when the card first needs it, and once)
+  let viaOpen = null;
+  function askVia() {
+    if (viaOpen !== null) return;
+    viaOpen = false;
+    Promise.resolve(swapsOpen ? swapsOpen() : true).then((v) => { viaOpen = !!v; if (lineaged()) paintVia(); }, () => { viaOpen = null; });
+  }
   function paintVia() {
+    askVia();
+    $('fx-via').hidden = !viaOpen;
     const m = /^([\d,.]+) TAC of yours/.exec(S.note || '');
     $('fx-via-dest').innerHTML = DESTS.map((d) => `<button type="button" role="radio" aria-checked="${d.id === viaDest}" data-dest="${d.id}">${esc(d.label)}<small>${esc(d.hint)}</small></button>`).join('');
     paintEstimate(m ? m[1] : '');
@@ -141,7 +108,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     e.classList.toggle('held', !S.loaded && kept !== 1);
     const mine = keyS.unlocked && keyS.key && S.providers.some((p) => p.id === keyS.key.pubHex);
     if (S.loaded && !sm && mine) { e.textContent = 'You are the provider online. Bridgers see your offer; to bridge yourself, use another wallet.'; return; }
-    if (S.loaded && !sm) { e.textContent = `No provider is online right now. ${keyS.unlocked ? 'Enter an amount to wait for one, or provide below.' : 'Open your wallet to wait for one, or to provide.'}`; return; }
+    if (S.loaded && !sm) { e.textContent = `No provider is online right now. ${keyS.unlocked ? 'Enter an amount to wait for one.' : 'Open your wallet to wait for one, or to provide.'}`; return; }
     if (!sm) { e.textContent = 'Reading the providers…'; return; }
     const t = sm.best.terms, many = sm.count > 1, top = roomNow(sm), room = others().filter(hasRoom).length;
     if (!room) { e.innerHTML = `<b>${many ? `${sm.count} providers online` : esc(sm.best.name || 'Provider')}</b><span>${many ? 'all full right now' : 'full right now'}</span><span>${esc(feeLine(t))} fee when there is room</span>`; return; }
@@ -166,6 +133,12 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
   const waitable = (units) => !!wants && !!S.sess && !S.want && units != null && units >= LEAST && (S.bal == null || units <= S.bal) && !takersOf(units).length && !splittable(units);
   const plain = (units) => (units / ONE).toString() + (units % ONE ? '.' + (units % ONE).toString().padStart(DEC, '0').replace(/0+$/, '') : '');
 
+  // the round amounts under the field: what the providers take now at a fair fee and, with a key open, what the key holds
+  function paintQuick(id, most, at) {
+    const e = $(id), html = quickButtons(S.loaded ? quickSizes(others(), most) : []);
+    if (e.dataset.html !== html) { e.dataset.html = html; e.innerHTML = html; }
+    for (const b of e.children) b.setAttribute('aria-pressed', String(at != null && b.dataset.size === String(at)));
+  }
   function paintForm() {
     const signed = !!S.sess, form = $('fx-form'), go = $('fx-go'), recv = $('fx-recv'), out = $('fx-out'), wt = $('fx-wait');
     form.hidden = !signed;
@@ -181,19 +154,23 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     if (!signed) {
       // before a key: the amount can be typed, and what the cheapest provider that takes it would keep is said; the quote itself needs the key
       const raw = $('fx-pre-amt').value, units = parseTac(raw), bad = units != null ? problem(units) : (raw.trim() ? 'That is not an amount.' : '');
-      const fit = units != null && !bad ? byAmount(units) : [];
-      const best = fit.length ? fit.reduce((a, b) => (feeOf(b.terms, units) < feeOf(a.terms, units) ? b : a)) : null, fee = best ? feeOf(best.terms, units) : 0n, est = !!best && fee < units;
+      fit($('fx-pre-amt'), raw || '0'); paintQuick('fx-pre-quick', null, units);
+      const can = units != null && !bad ? byAmount(units) : [];
+      const best = can.length ? can.reduce((a, b) => (feeOf(b.terms, units) < feeOf(a.terms, units) ? b : a)) : null, fee = best ? feeOf(best.terms, units) : 0n, est = !!best && fee < units;
       $('fx-pre-out').hidden = !est; $('fx-pre-recv').hidden = !est;
       $('fx-pre-st').textContent = bad || (units != null && !best && S.loaded ? 'No one provider takes that amount right now. Signed in, the page can split it or wait for one.' : '');
+      show($('fx-pre-big'), est ? units - fee : null);
       if (est) {
-        $('fx-pre-big').textContent = fmtTac(units - fee);
-        $('fx-pre-recv').innerHTML = `<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(fee))} TAC<small>${esc(feeLine(best.terms))}, the cheapest provider that takes this amount now</small></b></div>
-          <div class="kv"><span>Provider</span><b>${face(best.id)}${esc(best.name || 'Provider')}<small class="num">${esc(keyTag(best.id))}</small></b></div>
-          <p class="note">An estimate. Signed in, the provider quotes it, with the Bitcoin fee and the time.</p>`;
+        $('fx-pre-recv').innerHTML = `<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(fee))} TAC<small>${esc(pct(fee, units))} of it</small></b></div>
+          <div class="kv"><span>Time</span><b class="num">${SPAN}<small>1 to 3 Bitcoin confirmations</small></b></div>
+          <div class="kv"><span>Provider</span><b>${named(best, face)}</b></div>
+          <p class="note">An estimate. Signed in, the provider quotes it, with Bitcoin’s fee.</p>`;
       }
       go.textContent = S.busy ? 'Working…' : est ? 'Sign in to bridge' : 'Sign in'; go.disabled = S.busy; recv.hidden = true; out.hidden = true; return;
     }
     const units = parseTac(S.amt), bad = problem(units), q = S.quote, wait = waitable(units);
+    fit($('fx-amt'), S.amt || '0'); paintQuick('fx-quick', S.bal, units);
+    show($('fx-big'), null);
     // a bridge split across providers has its own offer: a receipt of its parts, in place of a single quote's
     const sp = !q && S.split && units != null && S.split.amount === units ? S.split : null, short = !!(sp ? sp.cost && sp.cost.short : S.cost && S.cost.short);
     go.hidden = (!!S.want && !q && !sp) || lineaged();
@@ -206,11 +183,11 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     if (sp) drawSplit(sp);
     else if (q) {
       const c = S.cost, sm = summary();
-      $('fx-big').textContent = fmtTac(q.evmAmount);
+      show($('fx-big'), BigInt(q.evmAmount));
       const btc = c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(c.total.toLocaleString('en-US'))} sats${c.take ? `<small>${esc(c.take.toLocaleString('en-US'))} of it is the provider's take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}</small>` : ''}</b></div>`
         : q.takeSats ? `<div class="kv"><span>Bitcoin fee</span><b class="num">${esc(q.takeSats.toLocaleString('en-US'))} sats<small>for the provider's take, and your own transaction's fee</small></b></div>` : '';
-      recv.innerHTML = `${sm && sm.count > 1 && S.best ? `<div class="kv"><span>Provider</span><b>${face(S.best.id)}${esc(S.best.name || 'Provider')}<small class="num">${esc(keyTag(S.best.id))}</small></b></div>` : ''}<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(q.fee))} TAC<small>${esc(pct(q.fee, q.btcValue))}</small></b></div>${btc}
-        <div class="kv"><span>Time</span><b class="num">about ${minutesFor(q.minConfs)} minutes<small>${Math.max(1, Number(q.minConfs) || 1)} Bitcoin confirmation${(Number(q.minConfs) || 1) > 1 ? 's' : ''}, then a pool settle</small></b></div>${highTake(q) ? `
+      recv.innerHTML = `${sm && sm.count > 1 && S.best ? `<div class="kv"><span>Provider</span><b>${named(S.best, face)}</b></div>` : ''}<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(q.fee))} TAC<small>${esc(pct(q.fee, q.btcValue))}</small></b></div>${btc}
+        <div class="kv"><span>Time</span><b class="num">about ${minutesFor(q.minConfs)} minutes<small>${Math.max(1, Number(q.minConfs) || 1)} Bitcoin confirmation${(Number(q.minConfs) || 1) > 1 ? 's' : ''}, then the pool</small></b></div>${highTake(q) ? `
         <p class="status err" role="alert" id="fx-high-take">High Bitcoin fee: this provider asks ${esc(Number(q.takeSats).toLocaleString('en-US'))} sats for its take, well above what it costs at the current rate. Other providers may ask less.</p>` : ''}${q.aboveTerms || q.aboveWant ? `
         <p class="status err" role="alert" id="fx-above">${q.aboveTerms ? 'This quote keeps more than the fee this provider lists.' : ''}${q.aboveTerms && q.aboveWant ? ' ' : ''}${q.aboveWant && S.want && S.want.maxFeeBps != null ? `It keeps more than the ${esc(bpsText(S.want.maxFeeBps))} you set.` : ''}</p>` : ''}${S.pinNote ? `
         <p class="status" id="fx-pin">${esc(S.pinNote)}</p>` : ''}${highFee(q) ? `
@@ -243,12 +220,12 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
   // The receipt of a split bridge: each part (its provider, its size, the fee it keeps), then the fee, the Bitcoin fee of all the locks, and the time.
   function drawSplit(sp) {
     const n = sp.legs.length, c = sp.cost, sats = (v) => `${Number(v).toLocaleString('en-US')} sats`;
-    $('fx-big').textContent = fmtTac(sp.receive);
+    show($('fx-big'), sp.receive);
     $('fx-recv').innerHTML = `<div class="kv"><span>Split</span><b class="num">${n} parts<small>no one provider takes it whole</small></b></div>`
-      + sp.legs.map((l) => `<div class="kv"><span>${face(l.provider.id)}${esc(l.provider.name || 'Provider')}</span><b class="num">${esc(fmtTac(l.amount))} TAC<small>fee ${esc(fmtTac(l.quote.fee))} (${esc(pct(l.quote.fee, l.quote.btcValue))}) · ${esc(keyTag(l.provider.id))}</small></b></div>`).join('')
+      + sp.legs.map((l) => `<div class="kv"><span>${face(l.provider.id)}${esc(l.provider.name || 'Provider')}</span><b class="num">${esc(fmtTac(l.amount))} TAC<small>fee ${esc(fmtTac(l.quote.fee))} (${esc(pct(l.quote.fee, l.quote.btcValue))})${tagOf(l.provider) ? ` · ${esc(tagOf(l.provider))}` : ''}</small></b></div>`).join('')
       + `<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(sp.fee))} TAC<small>${esc(pct(sp.fee, sp.amount))}</small></b></div>`
       + (c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(sats(c.total))}<small>${n} locks, each with its own fee${c.take ? `; ${esc(sats(c.take))} of it is the providers' take` : ''}</small></b></div>` : '')
-      + `<div class="kv"><span>Time</span><b class="num">about ${minutesFor(sp.minConfs)} minutes<small>${Math.max(1, Number(sp.minConfs) || 1)} Bitcoin confirmation${(Number(sp.minConfs) || 1) > 1 ? 's' : ''} for the slowest part, then a pool settle</small></b></div>`
+      + `<div class="kv"><span>Time</span><b class="num">about ${minutesFor(sp.minConfs)} minutes<small>${Math.max(1, Number(sp.minConfs) || 1)} Bitcoin confirmation${(Number(sp.minConfs) || 1) > 1 ? 's' : ''} for the slowest part, then the pool</small></b></div>`
       + `<p class="note">Each part is a bridge of its own, with its own lock on Bitcoin and its own refund: if one stops, the others carry on.</p>`
       + (sp.high.take ? `<p class="status err" role="alert" id="fx-high-take">High Bitcoin fee: a provider asks well above what its take costs at the current rate. Other providers may ask less.</p>` : '')
       + (sp.high.fee ? `<p class="status err" role="alert" id="fx-high">High fee: a provider keeps over 5% of its part. The regular bridge may cost less.</p>` : '');
@@ -327,8 +304,8 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     if (!S.loaded) {
       const n = Math.min(kept, 6);
       e.hidden = n < 2;
-      e.innerHTML = n < 2 ? '' : `<p class="eyebrow"><span>Providers online</span><span class="who num">&nbsp;</span></p>
-      <div class="lp-grid" aria-hidden="true">${'<div class="lp-tile"><div class="lp-top"><b>&nbsp;</b><small class="num lp-key">&nbsp;</small></div><div class="kv"><span>Fee</span><b class="num">…</b></div><div class="kv"><span>Takes</span><b class="num">…</b></div></div>'.repeat(n)}</div>`;
+      e.innerHTML = n < 2 ? '' : `<div class="fx-h"><h2>Providers</h2><span class="who num">&nbsp;</span></div>
+      <div class="lp-grid" aria-hidden="true">${'<div class="lp-tile"><div class="lp-top"><b>&nbsp;</b></div><div class="kv"><span>Fee</span><b class="num">…</b></div><div class="kv"><span>Takes</span><b class="num">…</b></div></div>'.repeat(n)}</div>`;
       return;
     }
     const me = keyS.unlocked && keyS.key ? keyS.key.pubHex : null;
@@ -336,49 +313,38 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     const show = ps.length > 1 || (ps.length === 1 && ps[0].id === me);
     e.hidden = !show;
     if (!show) { e.innerHTML = ''; return; }
-    const was = e.querySelector('details'), open = was ? was.open : false, room = ps.filter(hasRoom).length;
-    e.innerHTML = `<details class="lp-fold"${open ? ' open' : ''}><summary><span>Providers</span><span class="who num">${ps.length} online · ${room} with room</span></summary>
+    const room = ps.filter(hasRoom).length;
+    e.innerHTML = `<div class="fx-h"><h2>Providers</h2><span class="who num">${ps.length} online${room < ps.length ? ` · ${room} with room` : ''}</span></div>
       <div class="lp-grid">${ps.map((p) => `<div class="lp-tile${p.id === me ? ' mine' : ''}${hasRoom(p) ? '' : ' full'}">
-        <div class="lp-top"><b>${face(p.id)}${esc(p.name || 'Provider')}</b><small class="num lp-key">${esc(keyTag(p.id))}</small>${p.id === me ? '<span class="lp-tag">You</span>' : ''}</div>
+        <div class="lp-top"><b>${face(p.id)}${esc(p.name || 'Provider')}</b>${tagOf(p) ? `<small class="num lp-key">${esc(tagOf(p))}</small>` : ''}${p.id === me ? '<span class="lp-tag">You</span>' : ''}</div>
         <div class="kv"><span>Fee</span><b class="num">${esc(feeLine(p.terms))}</b></div>
-        <div class="kv"><span>Takes</span><b class="num">${hasRoom(p) ? esc(range(p.terms.minAmount, capOf(p))) : 'full right now'}</b></div>
-      </div>`).join('')}</div></details>`;
+        <div class="kv"><span>Takes</span><b class="num">${hasRoom(p) ? esc(range(p.terms.minAmount, capOf(p))) : 'full right now'}</b></div>${p.reverse ? `
+        <div class="kv"><span>To Bitcoin</span><b class="num">${esc(feeLine(p.reverse))}</b></div>` : ''}
+      </div>`).join('')}</div>`;
   }
 
-  // The depth of the providers as a ladder (fast/ladder.js): what each size costs the way the page would bridge it now, and what is waiting for a
-  // provider and at what price. It needs no key. It is drawn only while it is open; the waiting bridges are read when it opens and then each minute.
+  // The depth of the providers as a ladder (fast/ladder.js): what each size costs the way the page would bridge it now, beside the card, and under it what is
+  // waiting for a provider and at what price (the page reads that once for this and the provider's panel: waits). It needs no key.
   function paintDepth() {
-    const d = $('fx-depth'), ps = others();
-    d.hidden = !S.loaded || !ps.length;
-    if (d.hidden || !d.open) return;
-    const L = costBySize(ps), tac = (u) => `${fmtTac(u)} TAC`, name = (p) => esc(p.provider.name || 'Provider');
-    const via = (r) => (r.parts.length === 1 ? name(r.parts[0]) : `split in ${r.parts.length}: ${r.parts.slice(0, 3).map((x) => `${name(x)} ${esc(fmtTac(x.amount))}`).join(', ')}${r.parts.length > 3 ? `, +${r.parts.length - 3}` : ''}`);
-    let html = '<p class="eyebrow"><span>What it costs, by size</span></p>';
-    if (L.rows.length) {
-      html += L.rows.map((r) => `<div class="kv"><span>${esc(tac(r.amount))}</span><b class="num">${esc(fmtTac(r.fee))} TAC<small>${esc(pct(r.fee, r.amount))} · ${via(r)}</small></b></div>`).join('');
-      html += `<p class="note">Each is the way it would be bridged now. The most that can be bridged now is ${esc(tac(L.depth))}.${L.rows.some((r) => r.parts.length > 1) ? ' A size no one provider takes is split across several, each part a bridge of its own.' : ''}</p>`;
-    } else html += '<p class="note">Every provider is full right now.</p>';
-    if (S.waits && S.waits.items) {
-      const levels = waitLevels(S.waits.items);
-      html += `<p class="eyebrow"><span>Waiting for a provider</span><span class="who num">${esc(String(S.waits.count))}</span></p>`;
-      html += levels.length ? levels.map((x) => `<div class="kv"><span>${x.maxFeeBps === null ? 'any fee' : `up to ${esc(bpsText(x.maxFeeBps))}`}</span><b class="num">${x.count} bridge${x.count === 1 ? '' : 's'}<small>${esc(tac(x.total))}</small></b></div>`).join('') : '<p class="note">No one is waiting.</p>';
-    }
-    $('fx-depth-in').innerHTML = html;
+    const d = doc.getElementById('fx-costs'), ps = others(), any = doc.getElementById('fx-any');
+    if (any) any.hidden = !ps.some((p) => p.terms.anyTac || offersLineage(p.terms));      // said while a provider online does take it
+    if (!d) return;
+    d.hidden = S.loaded ? !ps.length : none;
+    if (d.hidden) return;
+    const levels = S.loaded && S.waits ? waitLevels(S.waits.items) : [];
+    const html = `${costsHtml(S.loaded ? costTable(ps) : costWait())}${levels.length ? `<div class="fx-h"><h3>Waiting for a provider</h3><span class="who num">${esc(String(S.waits.count))}</span></div>${levels.map((x) => `<div class="kv"><span>${x.maxFeeBps === null ? 'any fee' : `up to ${esc(bpsText(x.maxFeeBps))}`}</span><b class="num">${x.count} bridge${x.count === 1 ? '' : 's'}<small>${esc(fmtTac(x.total))} TAC</small></b></div>`).join('')}` : ''}`;
+    if (d.dataset.html !== html) { d.dataset.html = html; d.innerHTML = html; }
   }
-  async function lookWaits() {
-    if (!wants || typeof wants.waiting !== 'function') return;
-    try { S.waits = await wants.waiting(); } catch { /* the boards did not answer: what was read stands */ }
-    paintDepth();
-  }
-  // (a toggle that changes nothing, which some browsers send twice for one change, is ignored: it would read the boards and start a timer again)
-  let depthOpen = false;
-  $('fx-depth').addEventListener('toggle', () => {
-    const now = $('fx-depth').open;
-    if (now === depthOpen) return;
-    depthOpen = now;
-    clearInterval(S.depthTimer);
-    if (now) { paintDepth(); lookWaits(); S.depthTimer = setInterval(lookWaits, 60000); }
-  });
+  // a size pressed, under the field or in the table, goes into the field that is on the page
+  const put = (e) => {
+    const b = e.target.closest('[data-size]');
+    if (!b) return;
+    const field = $(S.sess ? 'fx-amt' : 'fx-pre-amt');
+    field.value = plain(BigInt(b.dataset.size));
+    field.dispatchEvent(new (doc.defaultView.Event)('input', { bubbles: true }));
+  };
+  root.addEventListener('click', put);
+  doc.getElementById('fx-costs')?.addEventListener('click', put);
 
   const paint = () => { paintProvider(); paintTiles(); paintDepth(); paintForm(); paintNote(); paintList(); };
 
@@ -614,7 +580,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     if (!S.quote) return;
     if (S.cost && S.cost.short) { note(shortText(S.cost), true); return; }
     const sure = () => {
-      const who = S.best && S.best.name ? `${S.best.name} (${keyTag(S.best.id)})` : 'the provider';
+      const who = S.best && S.best.name ? `${S.best.name}${tagOf(S.best) ? ` (${tagOf(S.best)})` : ''}` : 'the provider';
       S.sure = { key: `${S.quote.id}|${S.quote.btcValue}`, at: Date.now() };
       note(`${highTake(S.quote) ? `High Bitcoin fee: ${who} asks ${Number(S.quote.takeSats).toLocaleString('en-US')} sats for its take, well above what it costs at the current rate. ` : ''}${highFee(S.quote) ? `High fee: ${who} keeps ${fmtTac(S.quote.fee)} TAC (${pct(S.quote.fee, S.quote.btcValue)}). ` : ''}${S.quote.aboveTerms ? `${who} quotes more than the fee it lists. ` : ''}This locks ${fmtTac(S.quote.btcValue)} TAC on Bitcoin until ${who} has paid you ${fmtTac(S.quote.evmAmount)} private TAC in the pool, in about ${minutesFor(S.quote.minConfs)} minutes. If it does not, the lock returns to your address after ${timelockText(S.quote.csvBlocks)}. Press again to bridge.`);
     };
@@ -723,6 +689,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
   readProviders(true).then(() => { if (keyS.unlocked && !S.sess && !S.opening) openSession(); });
   return {
     lock: (text) => reset(text),
-    destroy: () => { if (S.stop) S.stop(); clearTimeout(S.timer); clearInterval(S.watch); clearInterval(S.depthTimer); },
+    waits: (w) => { S.waits = w; paintDepth(); },      // what is waiting on the boards, as want.js waiting() gives it
+    destroy: () => { if (S.stop) S.stop(); clearTimeout(S.timer); clearInterval(S.watch); },
   };
 }

@@ -22,7 +22,9 @@ export const MISS_LIMIT = 10;
 export const NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 
 // The ETH pool and its entrypoint. `scope` is the pool's SCOPE() (the label and context salt); `entryBlock` is the
-// entrypoint's deploy block, below every event the pool has emitted.
+// entrypoint's deploy block, below every event the pool has emitted. `accounts`: an account derived from a Tacit key is no
+// older than the derivation (21 October 2026), so its events are read from block `from` on; `deposits` and `leaves` are
+// what the pool had counted (its nonce and its tree's size) at the block before, which a whole read is checked against.
 export const ETH_POOL = {
   chainId: 1,
   pool: '0xF241d57C6DebAe225c0F2e6eA1529373C9A9C9fB',
@@ -30,6 +32,7 @@ export const ETH_POOL = {
   asset: NATIVE,
   scope: 4916574638117198869413701114161172350986437430914933850166949084132905299523n,
   entryBlock: 22153713,
+  accounts: { from: 26237001, deposits: 6339n, leaves: 13732n },
 };
 
 // The pool's circuit files by the sha256 its own SDK pins for them, and the host that publishes them. A page fetches

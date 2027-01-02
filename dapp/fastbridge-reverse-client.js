@@ -240,12 +240,19 @@ export function makeReverseClient({ lp, btc, evm, store, quoteStore, seed, pins 
   }
 
   // One pass: a swap the provider has locked for is handed its lock offer once the provider has one; every swap is stepped.
+  const missed = new Map();   // swap id -> passes in a row in which its provider could not be reached
   async function pump() {
     for (const rec of await quoteStore.list()) {
       if (!rec.swapId || rec.settled) continue;
       if (await store.get(rec.swapId)) { await quoteStore.put({ ...rec, settled: true }); continue; }
       let offer;
-      try { offer = await lp.getOffer(rec.swapId); } catch { continue; }
+      try { offer = await lp.getOffer(rec.swapId); missed.delete(rec.swapId); } catch {
+        // a provider that stays out of reach past the whole wait ends the swap as one that never locked does: nothing of the user's was locked (one missed answer is not enough)
+        const n = (missed.get(rec.swapId) || 0) + 1;
+        missed.set(rec.swapId, n);
+        if (n >= 3 && now() - rec.startedAt > policy.offerWaitSecs) await quoteStore.put({ ...rec, settled: true, gaveUp: 'the provider could not be reached' });
+        continue;
+      }
       if (!offer) {
         // no lock offer after all this time: nothing was locked by the user, so there is nothing to take back
         if (now() - rec.startedAt > policy.offerWaitSecs) { await quoteStore.put({ ...rec, settled: true, gaveUp: 'the provider never locked' }); continue; }

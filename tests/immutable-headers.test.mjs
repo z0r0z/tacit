@@ -49,6 +49,15 @@ test('the real shape: hashes that match, one file safe, one with a bare importer
   } finally { rmSync(root, { recursive: true }); }
 });
 
+test('a selector that names a file\'s path does not load it, so it does not keep the file out', () => {
+  const css = '.a{color:red}';
+  const root = site({
+    'index.html': `<link rel="preload" href="/front/page.css?cb=${h(css)}" as="style"><script>document.querySelector('link[rel="preload"][href^="/front/page.css"]')</script>`,
+    'front/page.css': css,
+  });
+  try { assert.deepEqual(immutablePaths(root).paths, ['/front/page.css']); } finally { rmSync(root, { recursive: true }); }
+});
+
 test('a stale or placeholder hash keeps the file it names out and is reported', () => {
   const root = site({ 'index.html': '<script src="/a.js?cb=00000000"></script><script src="/b.js?cb=' + h(B) + '"></script>', 'a.js': A, 'b.js': B });
   try {

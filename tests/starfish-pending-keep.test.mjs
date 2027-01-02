@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const DAPP = new URL('../dapp/', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
@@ -57,7 +58,9 @@ test('a spend no leader takes is saved first, and stays saved as refused or unse
     assert.equal(rows().length, 1, `${status}: saved`);
     assert.equal(rows()[0].status, status);
     assert.equal(rows()[0].payload, payload, `${status}: with the bytes a forced send needs`);
-    assert.ok(String(rows()[0].id).startsWith('local:'));
+    // one no leader answered for goes by the name a leader would give it (the SHA-256 of its bytes), so that it can be asked about
+    if (status === 'unsent') assert.deepEqual([rows()[0].id, rows()[0].unanswered], [createHash('sha256').update(Buffer.from(payload.slice(2), 'hex')).digest('hex'), true]);
+    else assert.ok(String(rows()[0].id).startsWith('local:'));
     await T.reconcilePending(wallet);
     assert.equal(rows().length, 1, `${status}: reconcile keeps it`);
   }
@@ -84,7 +87,8 @@ test('a send cut off by a reload goes again with the same bytes while fresh, nev
     cut(over);
     await T.reconcilePending(wallet);
     assert.equal(sent.length, 0, 'not sent');
-    assert.deepEqual(rows().map((r) => r.id), ['local:cut'], 'and kept');
+    // (the old one was asked about, and the leader does not have it: said so, and its owner decides)
+    assert.deepEqual(rows().map((r) => [r.payload, r.status, r.unanswered]), [[payload, 'unsent', false]], 'and kept');
   }
   globalThis.__tacitV2.routeFetch = real;
 });

@@ -188,6 +188,8 @@ await t('a page that opens only with an Ethereum wallet gives its own offer in p
     assert.match(src, /evm\.deriveV2Root\(\{[^}]*offer: ONE_WAY/, f);
     assert.match(src, /evm\.keptV2Root\?\.\(\{ address: got\.address, root: got\.root/, f);
   }
+  const hop = readFileSync(join(ROOT, 'dapp/swap/hop.js'), 'utf8');   // (the swap page's "Swap privately", which opens the same wallet)
+  assert.ok(hop.includes(`const ONE_WAY = '${ONE_WAY}';`)); assert.match(hop, /evm\.deriveV2Root\(\{[^}]*offer: ONE_WAY/);
 });
 
 await t('an anchor, then a signature that does not match it: refused after one signature, the anchor left as it was', async () => {

@@ -57,7 +57,7 @@ assert.deepEqual(vaultSaid({ out: ['7'], buy: ['5', '9'] }, 'habit', String), [{
 { // one bought from the vault or sold to it in a single transaction is said as that; one for which far more or less than its token changed hands is not
   const e = 10n ** 18n, of = (n, d = 100n) => String((n * e) / d), say = (r) => vaultSaid(r, 'habit', String).map((x) => `${x.text}${x.tac ? ` ${x.tac}` : ''}`).join(', ');
   assert.equal(say({ out: ['7'], buy: [of(92n), '140'] }), '#7 bought 140'); assert.equal(say({ in: ['7'], sell: [of(87n), '110'] }), '#7 sold 110'); assert.equal(say({ in: ['7', '8', '9'], sell: [of(261n), '300'] }), '3 nuns sold 300');
-  assert.match(say({ out: ['7'], buy: [of(210n), '300'] }), /^#7 taken out, .* vHABIT bought 300$/); assert.match(say({ in: ['7', '8', '9'], sell: [of(50n), '60'] }), /^3 nuns put in, .* vHABIT sold 60$/); assert.match(say({ in: ['7'], out: ['8'], buy: [of(92n), '140'] }), /#7 put in, #8 taken out, /); assert.match(say({ in: ['7'], sell: [of(87n), '110'], add: [of(1n), '2'] }), /^#7 put in, .* to the pool$/);
+  assert.match(say({ out: ['7'], buy: [of(210n), '300'] }), /^#7 taken out, .* vHABIT bought 300$/); assert.match(say({ in: ['7', '8', '9'], sell: [of(50n), '60'] }), /^3 nuns deposited, .* vHABIT sold 60$/); assert.match(say({ in: ['7'], out: ['8'], buy: [of(92n), '140'] }), /#7 deposited, #8 taken out, /); assert.match(say({ in: ['7'], sell: [of(87n), '110'], add: [of(1n), '2'] }), /^#7 deposited, .* to the pool$/);
 }
 assert.deepEqual(vaultSaid({ buy: ['5', '9'], add: ['5', '9'] }, 'habit', String), [{ text: '5 vHABIT + 9 TAC to the pool' }], 'the trade inside an add is not told twice');
 console.log('shop vault activity: ok');

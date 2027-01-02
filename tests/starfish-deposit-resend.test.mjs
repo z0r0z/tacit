@@ -95,9 +95,27 @@ test('Take it back: only from reclaimAt, and never for a deposit that never mine
   assert.equal(T.standing(refused, {}).state, 'held', 'not yet read: no offer');
 });
 
-test('a spend refused when it is sent again: said as refused, tried ever less often, and back in line once a leader takes it', async () => {
+test('a send refused when it is sent again is over: said so, and never posted again by the page (its owner may have paid another way)', async () => {
+  for (const later of [() => reply(404, {}), () => reply(200, { id: 'f1', status: 'refused', error: 'the mempool is full, and a spend worth more to the leader took its place' })]) {
+    store = new Map(); posts = 0;
+    store.set('tacit-v2-pending:d00d', JSON.stringify([{ id: 'f1', kind: 'send', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued' }]));
+    let up = false;
+    leader = { receipt: later, spend: () => (up ? reply(200, { id: 'f1', status: 'queued' }) : reply(400, { error: 'the mempool is full' })) };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1, 'lost or put out by a leader that had it: sent again, and refused');
+    assert.equal(T.standing({ kind: 'send', state: 'waiting' }, rows()[0]).state, 'refused');
+    up = true;
+    for (const h of [1, 2, 24, 24 * 20]) await T.reconcilePending(wallet, { now: Date.now() + h * 3_600_000 });
+    assert.equal(posts, 1, 'not again');
+    assert.equal(rows()[0].status, 'refused');
+    await T.resendNow(wallet, 'f1');   // (its owner may still ask)
+    assert.deepEqual([posts, rows()[0].status, rows()[0].refusedAt], [2, 'queued', 0]);
+  }
+});
+
+test('a deposit refused when it is sent again: said as refused, tried ever less often, and back in line once a leader takes it', async () => {
   store = new Map(); posts = 0;
-  store.set('tacit-v2-pending:d00d', JSON.stringify([{ id: 'f1', kind: 'send', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued' }]));
+  store.set('tacit-v2-pending:d00d', JSON.stringify([{ id: 'f1', kind: 'deposit', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued' }]));
   let up = false;
   leader = { receipt: () => reply(404, {}), spend: () => (up ? reply(200, { id: 'f1', status: 'queued' }) : reply(400, { error: 'its anchor is too old' })) };
   await T.reconcilePending(wallet);
@@ -165,7 +183,8 @@ test('a reader who said "Not now" is answered: the spend is tried once, and a de
   posts = 0;
   const send = await T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postDelayMs: 1, postWindowMs: 60_000 }, false).then(() => null, (x) => x);
   assert.equal(posts, 1);
-  assert.equal(send.message, ROUTE);
+  assert.ok(send.message.startsWith(ROUTE), send.message);
+  assert.equal(send.unanswered, true);
   assert.equal(rows().length, 1, 'the proven spend is kept, to send again or post to Ethereum');
   assert.equal(rows()[0].status, 'unsent');
 });
@@ -254,7 +273,7 @@ test('a lost leader receipt still permits recovery after reported landing or a f
 test('a cut-off spend with no returned id stays saved and backs off', async () => {
   const saved = row('local:abc2', { posting: true, acceptedAt: Date.now() });
   store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]); posts = 0;
-  leader = { spend: () => reply(200, { status: 'queued' }) };
+  leader = { receipt: () => reply(404, {}), spend: () => reply(200, { status: 'queued' }) };
   await T.reconcilePending(wallet);
   await T.reconcilePending(wallet);
   assert.equal(posts, 1);
@@ -325,7 +344,7 @@ test('a recovered swap enters activity once, only after its receipt is saved', a
     assert.deepEqual(activity(), []);
     assert.deepEqual(rows()[0].act, saved.act);
     store.set('tacit-v2-pending:d00d', JSON.stringify([{ ...rows()[0], retryAt: 0 }]));
-    leader = { spend: () => reply(200, { id: 'abc9', status: 'queued' }) };
+    leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 'abc9', status: 'queued' }) };
     if (manual) await T.resendNow(wallet, saved.id);
     else await T.reconcilePending(wallet);
     assert.equal(rows()[0].act, null);
@@ -376,7 +395,7 @@ test('a failed first post can be retried on this page, but never while still pos
     leader = { spend: () => reply(200, { id: 'beef', status: 'queued' }) };
     await T.reconcilePending(wallet);
     assert.equal(posts, 1, 'the failed post waits for a manual retry');
-    await T.resendNow(wallet, saved.id);
+    await T.resendNow(wallet, rows()[0].id);   // (one that was not answered goes by the leader's name for it now)
     assert.equal(posts, 2);
     assert.deepEqual(rows().map(r => [r.id, r.payload]), [['beef', saved.payload]]);
   }

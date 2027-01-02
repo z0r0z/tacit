@@ -187,29 +187,31 @@ test('the start in two steps keeps its record before the add, and gives nothing 
   assert.match(both, /addSent = true;\s+await waitTx\(added\);/);
   assert.match(both, /catch \(e\) \{ throw xtStillPublic\(r, e\); \}\s+await waitTx\(hash\);\s+startDone\(pub, poolId\);/, 'a second step that is not sent says the shares are public, and the record goes once it has landed');
   assert.match(both, /addSent = true;\s+await waitTx\(added\);\s+addLanded = true;/, 'the add is known to have landed once its wait is over');
-  assert.match(both, /if \(!addLanded && \(!addSent \|\| e\?\.dropped \|\| \/reverted\/i\.test\(e\?\.message \|\| ''\)\)\) \{ startDone\(pub, poolId\); try \{ t\.releaseShareIndex/, 'only an add that never went in lets its index and record go: a shield that was replaced or dropped does not');
+  assert.match(both, /if \(!addLanded && \(unsent \|\| e\?\.dropped \|\| \/reverted\|nothing was deposited\/i\.test\(e\?\.message \|\| ''\)\)\) \{ startDone\(pub, poolId\); try \{ t\.releaseShareIndex/, 'only an add that never went in lets its index and record go: a shield that was replaced or dropped does not');
+  assert.ok(both.indexOf('startKeep({ pub, poolId') < both.indexOf('if (batch) {'), 'and it comes before the wallet is asked for the batch too');
   assert.match(both, /if \(!\(batch && r\.registered !== true\)\) \{\s+try \{ await rpc\('eth_call', \[\{ from: plan\.owner, to: router, data,/, 'a batch that adds the token first is not simulated before the token is in');
   assert.match(both, /simWhy\(e, 'the pool', 'start as it stands', 'No pool was started'\)/);
 });
 
 // ── xtStartBoth itself, replayed ──
 // The start from ETH and the token the wallet holds, over stand-ins for the wallet, the chain and the relay: what is kept, given back and sent at each stop.
-function both({ batch = false, registered = true, sendErrAt = null, waitErr = {}, sim = 'ok' } = {}) {
+function both({ batch = false, registered = true, sendErrAt = null, sendErr = null, batchErr = null, wallet = batch, waitErr = {}, sim = 'ok' } = {}) {
   const storage = memoryStorage(), log = [];
   const recs = cut('const STARTS_KEY', '\nasync function xtStartResume(');
   const src = `${recs}\n${cut('async function xtStartBoth(', '\nasync function xtStartSettle(')}`;
   const names = ['localStorage', 'S', 'errText', 'your', 'getUx', 'walletPriv', 'payer', 'canBatch', 'xtRegister', 'permit2Args', 'xtToken', 'rpc', 'chainNow', 'scanOwned', 'zapsKept', 'vouchers', 'lpTicker', 'kDep', 'sendBatch', 'sendTx', 'waitTx', 'runTx', 'txLink', 'html',
-    'xtFrom', 'xtSaid', 'simWhy', 'xtStartSettle', 'xtSave', 'POOL_START_FEE', 'wordAt', 'strip', 'usdtOwner'];
+    'xtFrom', 'xtSaid', 'simWhy', 'xtStartSettle', 'xtSave', 'POOL_START_FEE', 'wordAt', 'strip', 'usdtOwner', 'walletDeclined', 'cancelled'];
   const r = { addr: '0xTOKEN', sym: 'SPX', id: '0xid', registered };
   const t = { assetByTicker: { cETH: { assetId: '0xETH' } }, cfg: { router: '0xROUTER', pool: '0xPOOL' }, externalAsset: async () => ({ registered, row: {} }), addAsset() {}, poolReserves: async () => null, routePoolId: () => POOL,
     registerTokenCall: () => ({ to: '0xPOOL', data: '0xreg' }), nextShareIndex: () => 5, buildShareWrap: ({ index }) => ({ index, commit: '0xcommit' }), releaseShareIndex: (x) => log.push(['release', x.index]), lpShareId: () => 'lp',
     router: { addLiquidityPublicETHWithPermit2Calldata: () => '0xadd', shieldSharesCalldata: () => '0xshield' } };
   let sends = 0;
-  const stubs = { localStorage: storage, S: { key: { pubHex: PUB } }, errText: (e) => e?.message || '', your: () => 'your wallet', getUx: async () => t, walletPriv: () => 'P', payer: () => (batch ? 'wallet' : 'tacit'), canBatch: async () => batch,
+  const stubs = { localStorage: storage, S: { key: { pubHex: PUB } }, errText: (e) => e?.message || '', your: () => 'your wallet', getUx: async () => t, walletPriv: () => 'P', payer: () => (wallet ? 'wallet' : 'tacit'), canBatch: async () => batch,
+    walletDeclined: (e) => e?.code === 4001, cancelled: (e) => e?.code === 4001,
     xtRegister: async () => { log.push(['register']); }, permit2Args: async () => ({ permit2: { permitSingle: {}, signature: '0xs' } }), xtToken: () => ({}),
     rpc: async (m, [c]) => { log.push(['call', c.to]); if (sim === 'revert') throw Object.assign(new Error('reverted'), { revert: true }); return '0x'; }, chainNow: () => 1_800_000_000, scanOwned: async () => [], zapsKept: () => [], vouchers: async () => ({ list: () => [] }), lpTicker: () => 'x', kDep: () => 'dep',
-    sendBatch: async (calls) => { log.push(['batch', calls.length]); return '0xbatch'; },
-    sendTx: async (x) => { sends++; log.push(['send', x.data]); if (sendErrAt === sends) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 }); return '0xtx' + sends; },
+    sendBatch: async (calls) => { log.push(['batch', calls.length, !!api.startPending(r)]); if (batchErr) throw batchErr; return '0xbatch'; },
+    sendTx: async (x) => { sends++; log.push(['send', x.data]); if (sendErrAt === sends) throw sendErr || Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 }); return '0xtx' + sends; },
     waitTx: async (h) => { log.push(['wait', h]); if (waitErr[h]) throw waitErr[h]; return {}; }, runTx: (run, h) => h, txLink: (h) => h, html: (s, ...v) => s.reduce((a, x, i) => a + x + (v[i] ?? ''), ''),
     xtFrom() {}, xtSaid: (m) => Object.assign(new Error(m), { said: true }), simWhy: (e, who, what, lead) => `${lead || 'Nothing was sent'}: ${e?.revert ? 'refused' : 'unchecked'}`,
     xtStartSettle: async (x) => { log.push(['settle', x.hash]); }, xtSave() {}, POOL_START_FEE: 30, wordAt: (h) => BigInt(h || '0x0'), strip: (h) => String(h).replace(/^0x/, ''), usdtOwner: () => OWNER };
@@ -255,8 +257,25 @@ test('xtStartBoth with a wallet that batches: a token still to be added is not r
   const fresh = both({ batch: true, registered: false });
   await fresh.go();
   assert.equal(kinds(fresh), 'batch,wait,settle', 'the registration, the add and the shield go as one batch, with no call before it');
-  assert.deepEqual(fresh.log.find((x) => x[0] === 'batch'), ['batch', 3]); assert.equal(fresh.pending(), null, 'a batch lands whole: no record is needed');
+  assert.deepEqual(fresh.log.find((x) => x[0] === 'batch'), ['batch', 3, true], 'the record is there while the wallet is asked'); assert.equal(fresh.pending(), null, 'a batch lands whole: once it has, no record is needed');
   const known = both({ batch: true, registered: true });
   await known.go();
-  assert.equal(kinds(known), 'call,batch,wait,settle', 'a token in the pool is checked first, as before'); assert.deepEqual(known.log.find((x) => x[0] === 'batch'), ['batch', 2]);
+  assert.equal(kinds(known), 'call,batch,wait,settle', 'a token in the pool is checked first, as before'); assert.deepEqual(known.log.find((x) => x[0] === 'batch'), ['batch', 2, true]);
+});
+test('xtStartBoth: a wallet that fails without saying whether it sent leaves the record and the index, in both roads; a no, a batch that failed whole and a short balance leave nothing', async () => {
+  const gone = (w) => w.pending() === null && w.log.some((x) => x[0] === 'release');
+  for (const [why, o] of [['the wallet sent the calls and could not say how they went', { batch: true, batchErr: Object.assign(new Error('Your wallet sent it but cannot say how it went. Check its activity before trying again.'), { said: true }) }],
+    ['the wallet’s connection closed on the press', { batch: true, batchErr: new Error('The provider is disconnected from all chains.') }],
+    ['one transaction, and the wallet’s answer never came', { wallet: true, sendErrAt: 1, sendErr: new Error('Request expired. Please try again.') }],
+    ['this key’s own send, and no node answered for it', { sendErrAt: 1, sendErr: Object.assign(new Error('No node answered'), { said: true, pending: true, lost: true }) }]]) {
+    const w = both(o);
+    await assert.rejects(w.go()); assert.equal(w.pending()?.index, 5, `${why}: what it may have put in is found again`); assert.ok(!w.log.some((x) => x[0] === 'release'), `${why}: its index is not used for another share`);
+  }
+  for (const [why, o] of [['a no in the wallet', { batch: true, batchErr: Object.assign(new Error('User rejected the request.'), { code: 4001 }) }],
+    ['the batch failed whole', { batch: true, batchErr: new Error('The wallet’s transaction failed. Nothing was deposited.') }],
+    ['not enough ETH', { wallet: true, sendErrAt: 1, sendErr: Object.assign(new Error('insufficient funds for gas * price + value'), { lowFunds: { bal: 1n, fit: 0n } }) }],
+    ['this key’s own send was refused', { sendErrAt: 1, sendErr: new Error('This key’s address holds 0 ETH; this needs about 0.01.') }]]) {
+    const w = both(o);
+    await assert.rejects(w.go()); assert.ok(gone(w), `${why}: nothing was sent, so nothing is left to finish`);
+  }
 });

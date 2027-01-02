@@ -152,7 +152,7 @@ export function governanceApi() { return {
 }; }`;
 const btcCalls = [];
 let btcSlow = 0;      // ms a Bitcoin vote's proof takes in the stand-in
-async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null, coins = null, touch = false } = {}) {
+async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null, coins = null, touch = false, slowScript = 0, early = null, before = null } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme, hasTouch: touch, isMobile: touch });
   const page = await ctx.newPage(); await direct(ctx);
   const errs = [], csp = [], signed = [];
@@ -210,13 +210,16 @@ async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }
     await page.addInitScript((k) => sessionStorage.setItem('tacit-tab-key-v1', JSON.stringify({ ...k, at: Date.now() })), tacitKey);
     if (coins) await page.addInitScript((c) => sessionStorage.setItem('gov-test-coins', c), JSON.stringify(coins));
   }
-  await page.goto(`${BASE}/govern/${hash}`, { waitUntil: 'domcontentloaded' });
+  if (slowScript) await page.route(/\/govern\/app\.js(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, slowScript)); await route.continue().catch(() => {}); });
+  if (before) await before(page);
+  await page.goto(`${BASE}/govern/${hash}`, { waitUntil: slowScript ? 'commit' : 'domcontentloaded' });
+  if (early) await early(page);
+  await page.waitForSelector('#wallet-chip:not([hidden])');      // the page's script has come: its first two cards are on the page before it
   await page.waitForSelector('#side .eyebrow');
   return { page, errs, csp, signed };
 }
 async function connect(page) {
-  await page.click('#side-connect');
-  await page.click('.bsheet .way:has-text("Test wallet")');
+  await page.click('#side-connect');      // the one wallet here connects with nothing to choose
   await page.waitForSelector('#side-connect', { state: 'detached' });
 }
 const text = (page, sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => null);
@@ -227,7 +230,7 @@ let id;
 {
   const { page, errs, csp, signed } = await open(rich);
   ok((await page.title()) === 'tacit gov', 'the page is titled tacit gov');
-  ok(await text(page, '.brand i') === 'gov' && /tacit gov/.test(await text(page, '#h')), 'and says so in the header and the head');
+  ok(await text(page, 'header.top .brand') === 'tacit' && await page.$$eval('h1', (h) => h.map((e) => e.textContent).join('|')) === '$TAC', 'and its one heading is the section’s');
   await page.waitForSelector('.blank');
   ok(/No open proposals/.test(await text(page, '.blank')), 'an empty list says so');
   await shot(page, 'gov-empty');
@@ -469,8 +472,8 @@ let id2;
 {
   const { page } = await open(poor, '#delegate');
   await page.click('#dg-side a[data-dg="form"]');
-  await page.waitForSelector('.bsheet .way:has-text("Test wallet")', { timeout: 10e3 });
-  ok(true, 'Delegate your vote, on the delegate page with no wallet connected, opens the wallet sheet');
+  await page.waitForSelector('#side-connect', { state: 'detached', timeout: 10e3 });
+  ok(true, 'Delegate your vote, on the delegate page with no wallet connected, connects the wallet first');
   await page.context().close();
 }
 
@@ -691,7 +694,8 @@ let id2;
   ok(signed.length === before + 1 && signed.at(-1).text === voteMessage(pid, 1, 'Yes: at 20%'), 'the wallet signed for choice 1, "Yes: at 20%"');
   // (the wallet's 250 TAC and the 99 delegated to it earlier in this run)
   await page.waitForFunction(() => /349 TAC/.test(document.querySelector('.rgrp[data-side="yes"] .res.gsd')?.textContent || ''), null, { timeout: 15e3 });
-  ok(await text(page, '#note') === '' && await page.$eval('#step-eth', (e) => !!e.closest('#vote-slot') && e.getBoundingClientRect().height > 0), 'the vote’s own line is in the right column, and the earlier "Pick a choice first." is gone');
+  const said = { note: await text(page, '#note'), step: await page.$eval('#step-eth', (e) => ({ beside: !!e.closest('#vote-slot'), high: e.getBoundingClientRect().height > 0 })).catch(() => null) };
+  ok(said.note === '' && said.step?.beside && said.step.high, `the vote’s own line is in the right column, and the earlier "Pick a choice first." is gone (${JSON.stringify(said)})`);
   ok(JSON.stringify(await rowsOf()) === JSON.stringify(['Yes349 TAC · 100%', 'at 10%0 TAC · 0%', 'at 20%349 TAC · 100%', 'No0 TAC · 0%', 'Abstain0 TAC · 0%']), `and it is counted on its row and on its side (${(await rowsOf()).join(' | ')})`);
   ok(await aheadOf() === 'yes', 'Yes is now marked ahead');
   ok(await page.$eval('#feed-slot .sec.votes', (e) => /Votes\s*1/.test(e.textContent)) && await page.$('#app .sec.votes') === null && await page.$eval('#feed-slot', (e) => e.classList.contains('panel')), 'and who voted is a card of its own, under the proposal’s');
@@ -700,7 +704,7 @@ let id2;
     await page.evaluate((x) => { location.hash = x; }, h);
     await page.waitForFunction(() => !document.querySelector('#ballot'));
     ok(await page.$eval('#vote-slot', (e) => e.children.length) === 0 && await page.$eval('#feed-slot', (e) => e.children.length) === 0 && !(await page.$eval('.gov', (e) => e.classList.contains('voting') || e.classList.contains('on-proposal'))), `#${h || 'list'} keeps no ballot, votes card or wide column from the proposal`);
-    if (h === '') ok(/A vote weighs the TAC held/.test(await text(page, '#side')) && /any whole amount you pick/.test(await text(page, '#side')), 'and the list’s wallet card still explains how a vote weighs');
+    if (h === '') ok(/counts the TAC you held when the proposal opened/.test(await text(page, '#side')) && /at least an amount you pick/.test(await text(page, '#side')), 'and the list’s wallet card still explains how a vote weighs');
     await page.evaluate((x) => { location.hash = x; }, pid); await page.waitForSelector('#vote-slot #ballot');
   }
   await env.REGISTRY_KV.delete(`gov:v:mainnet:${pid}:eth-${rich.addr}`).catch(() => {});
@@ -771,7 +775,7 @@ let id2;
   r = await seed(2, ['Yes', 'No', 'Abstain'], [20, 20, 10], true);
   ok(/^Did not pass: Yes and No were level at 20 TAC\./.test(r.outcome), `level sides do not pass (${r.outcome})`);
   r = await seed(3, ['Yes', 'No'], [40, 60], false);
-  ok(/^Passed: No with 60 TAC\./.test(r.outcome) && !r.sides, `a proposal opened before the rule is counted and shown as it was (${r.outcome})`);
+  ok(/^Did not pass: No with 60 TAC\./.test(r.outcome) && !r.sides, `a proposal opened before the rule is counted as it was, and one that No won is not called passed (${r.outcome})`);
   r = await seed(4, ['Yes', 'No', 'Abstain'], [30, 10, 0], true, T(100));
   ok(/^Did not pass: the quorum was not met\./.test(r.outcome), `Yes ahead under the quorum has not passed, and says why (${r.outcome})`);
   r = await seed(5, ['Yes', 'No', 'Abstain'], [0, 0, 25], true);
@@ -1162,6 +1166,108 @@ let id2;
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off a phone’s screen there either');
   ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
+}
+
+// ── the list, and a proposal opened from it: how each one came out, a long text cut short, who voted by size, and what is there before the slower reads answer ──
+{
+  const now = Math.floor(Date.now() / 1000), T = (k) => String(BigInt(Math.round(k * 100)) * 1000000n), voter = (k) => '0x' + (0xf00000 + k).toString(16).padStart(40, '0');
+  for (const k of (await env.REGISTRY_KV.list({ prefix: 'gov:p:mainnet:' })).keys) await env.REGISTRY_KV.delete(k.name);
+  const put = async (k, title, choices, vs, o = {}) => {
+    const pid = (0xf000 + k).toString(16).padStart(64, '0'), sum = vs.reduce((a, x) => a + x, 0), top = vs.indexOf(Math.max(...vs));
+    await env.REGISTRY_KV.put(`gov:p:mainnet:${pid}`, JSON.stringify({ schema: 'tacit-governance-proposal-v1', id: pid, network: 'mainnet', title, body: '', choices, category: 'general', snapshot_height: TIP, eth_snapshot_block: HEAD - 12,
+      voting_ends_at: now - k * 86400, quorum: '0', proposer_pubkey: rich.addr, exec_target: '', exec_note: '', created_at: now - (k + 3) * 86400, cid: 'bafylist', finalized: true, result_cid: 'bafyresult',
+      tally: { totals: vs.map(T), voters: vs.filter(Boolean).length, total_weight: T(sum), public_voters: vs.filter(Boolean).length, private_voters: 0 },
+      result: { winner: top, winner_choice: choices[top], winner_weight: T(vs[top]), total_weight: T(sum), quorum: '0', quorum_met: true, passed: true, finalized_at: now - k * 86400 + 60 }, ...o }));
+    return pid;
+  };
+  const ruled = (yes, no) => ({ choice_rule: 'yes-no-abstain-1', result: { winner: 0, winner_choice: 'Yes', winner_weight: T(yes), total_weight: T(yes + no), quorum: '0', quorum_met: true, passed: yes > no, choice_rule: 'yes-no-abstain-1', yes_weight: T(yes), no_weight: T(no), abstain_weight: '0', finalized_at: now } });
+  // 14 voters, the one with the least of them this holder
+  const amounts = [900, 800, 700, 600, 500, 400, 300, 200, 100, 90, 80, 70, 60, 5], long = await put(1, 'A long one', ['Yes', 'No', 'Abstain'], [4805, 0, 0], { ...ruled(4805, 0), body: Array.from({ length: 90 }, (_, i) => `Line ${i + 1} of what is proposed.`).join('\n'), tally: { totals: [T(4805), '0', '0'], voters: 14, total_weight: T(4805), public_voters: 14, private_voters: 0 } });
+  for (const [i, w] of amounts.entries()) {
+    const who = i === 13 ? rich.addr : voter(i);
+    await env.REGISTRY_KV.put(`gov:v:mainnet:${long}:eth-${who}`, JSON.stringify({ proposal_id: long, network: 'mainnet', kind: 'public', choice: 0, weight: T(w), voter: who, voted_at: now - 86400 - i * 60 }));
+  }
+  await put(2, 'No won this one before the rule', ['Yes', 'No'], [40, 60]);
+  for (let k = 3; k <= 10; k++) await put(k, `Result ${k}`, ['Yes', 'No', 'Abstain'], [60, 30, 0], ruled(60, 30));
+
+  let hold = null, held = 0, broken = false;
+  const { page, errs, csp } = await open(rich, '', { before: (p) => p.route(/\/governance\/proposal\/[0-9a-f]{64}\?votes=1/, async (route) => {
+    if (broken) { await route.abort(); return; }
+    if (hold) { held++; await hold; }
+    await route.fallback();
+  }) });
+  await page.waitForSelector('.prop.done');
+  ok(/^No open proposals right now\. ?Start one with 100 TAC$/.test(await text(page, '.blank')), 'with nothing open the page says so, and the results are under it');
+  ok(await page.$$eval('.prop.done', (r) => r.length) === 8 && await text(page, '#all') === 'Show all 10', 'the latest eight, and a button for all ten');
+  const rowOf = (t) => page.$$eval('.prop.done', (r, x) => { const e = r.find((y) => y.textContent.includes(x)); return e && { text: e.textContent.replace(/\s+/g, ' ').trim(), mark: e.querySelector('.mk').className }; }, t);
+  const no = await rowOf('No won this one'), yes = await rowOf('Result 3');
+  ok(/Did not pass ·/.test(no.text) && /No · 60%/.test(no.text) && no.mark === 'mk no', `one that No won did not pass, though its record says "passed" (${no.text})`);
+  ok(/Passed ·/.test(yes.text) && /Yes · 66\.6%/.test(yes.text) && yes.mark === 'mk yes', `and one that Yes won did (${yes.text})`);
+  ok(/^32 votes cast, up to 4,805 TAC on one proposal$/.test(await text(page, '.tot')), `the results are summed up in a line (${await text(page, '.tot')})`);
+  await page.click('#all');
+  ok(await page.$$eval('.prop.done', (r) => r.length) === 10 && !(await page.$('#all')), 'the button shows the rest');
+  await shot(page, 'gov-results');
+
+  // opened from the list: the title, how it came out and the text are there before who voted has been read
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await page.evaluate(() => scrollTo(0, 180)); await page.waitForTimeout(100);
+  let go; hold = new Promise((r) => { go = r; });
+  await page.evaluate((h) => { location.hash = h; }, long);
+  await page.waitForFunction(() => /A long one/.test(document.querySelector('.ptitle')?.textContent || ''), null, { timeout: 5e3 });
+  const first = await page.evaluate(() => ({ out: document.querySelector('#outcome')?.textContent || '', body: /Line 1 of/.test(document.querySelector('#body')?.textContent || ''), rows: document.querySelectorAll('.vrow').length, held: document.querySelectorAll('#feed-slot .skel').length, whole: [...document.querySelectorAll('.res .track i')].map((i) => i.className).join(','), y: scrollY }));
+  ok(held === 1 && /^Passed: Yes\. Yes 4,805 TAC\. ?(Final|$)/.test(first.out) && await page.$('#lane-b') === null && first.body && first.rows === 0 && first.held > 0 && first.y === 0, `a proposal opens from what the list has, while who voted is still being read (${JSON.stringify(first)})`);
+  ok(/^w(,w)*$/.test(first.whole), 'its bars are one length until each chain’s share is known');
+  hold = null; go();
+  await page.waitForSelector('.vrow');
+  ok(await page.$$eval('.res .track', (t) => t[0].querySelector('i.e')?.style.width) === '100%' && /Ethereum 4,805 TAC · 14 votes/.test(await text(page, '#lane-e')), 'then the bars are split by chain');
+  ok(await page.$eval('#body', (e) => e.classList.contains('clip') && e.clientHeight <= 380) && await page.isVisible('#more'), 'a long text is cut short, with a button');
+  await page.click('#more');
+  ok(await page.$eval('#body', (e) => !e.classList.contains('clip') && e.clientHeight > 1000) && !(await page.$('#more')), 'that opens it');
+  let votes = await page.$$eval('.vrow', (r) => r.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+  ok(votes.length === 10 && /900/.test(votes[0]) && /800/.test(votes[1]), `the largest votes come first, ten of them (${votes.slice(0, 2).join(' | ')})`);
+  await connect(page);
+  await page.waitForSelector('.vrow.mine');
+  votes = await page.$$eval('.vrow', (r) => r.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+  ok(votes.length === 10 && /you/.test(votes[0]) && /Yes ?5/.test(votes[0]) && /900/.test(votes[1]), `with the wallet connected its own vote is at the top (${votes[0]})`);
+  await page.click('#votes-all');
+  ok(await page.$$eval('.vrow', (r) => r.length) === 14 && !(await page.$('#votes-all')), 'and a button shows all fourteen');
+  await shot(page, 'gov-long');
+  await page.goBack(); await page.waitForSelector('.prop.done');
+  ok(Math.abs(await page.evaluate(() => scrollY) - 180) < 3 && await page.$$eval('.prop.done', (r) => r.length) === 10, 'going back finds the list where it was left, with all of it still shown');
+
+  // who voted cannot be read: the proposal stays, and says so with a way to ask again
+  broken = true;
+  const other = (0xf004).toString(16).padStart(64, '0');
+  await page.evaluate((h) => { location.hash = h; }, other);
+  await page.waitForSelector('#votes-retry');
+  ok(await text(page, '.ptitle') === 'Result 4' && /Could not load who voted\./.test(await text(page, '#feed-slot')), 'when who voted cannot be read the proposal is still there, and says it');
+  broken = false;
+  await env.REGISTRY_KV.put(`gov:v:mainnet:${other}:eth-${voter(1)}`, JSON.stringify({ proposal_id: other, network: 'mainnet', kind: 'public', choice: 0, weight: T(60), voter: voter(1), voted_at: now - 86400 }));
+  await page.click('#votes-retry');
+  await page.waitForSelector('.vrow');
+  ok(true, 'and asking again brings it');
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const h of ['', long, 'new', 'delegate']) {
+    await page.evaluate((x) => { location.hash = x; }, h); await page.waitForTimeout(250);
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `nothing runs off a 320px screen (#${(h || 'list').slice(0, 8)})`);
+  }
+  ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
+}
+// a way in pressed before the page's script has come is answered when it does; until then the page has its shape
+{
+  let was = null;
+  const { page, errs } = await open(rich, '', { slowScript: 1500, early: async (p) => {
+    await p.waitForSelector('#side-connect');
+    was = await p.evaluate(() => ({ list: document.querySelectorAll('#app .skel').length, way: document.querySelector('#side-tacit')?.textContent, ready: !document.querySelector('#wallet-chip')?.hidden }));
+    await p.click('#side-connect');
+  } });
+  ok(was && !was.ready && was.list > 3 && was.way === 'Open', `the two cards are on the page before its script (${JSON.stringify(was)})`);
+  await page.waitForSelector('#side-connect', { state: 'detached', timeout: 10e3 });
+  ok(await page.evaluate(() => location.hash) === '' && !(await page.$('.bsheet')), 'a press on Connect made before then connects the one wallet here once it has come, and the address is clean again');
+  await page.waitForSelector('.prop.done');
+  ok(errs.length === 0, `no script errors (${errs.join(' | ')})`);
   await page.context().close();
 }
 

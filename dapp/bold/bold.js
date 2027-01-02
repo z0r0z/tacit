@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=3123023f';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, askYes, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=5f3132ac';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=699770c1';
 
 export const SLOT = 3;
@@ -468,15 +468,15 @@ export function mountBold(root, host) {
       r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, isInbox(r.refund) ? 'Send it back' : 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;
   }
-  // an amount handed over by the front page's Deposit card (`?enter=<amount>`): the Enter form opens with it typed. Nothing is signed or sent by it; it is
-  // read once, then taken off the address so a reload starts empty.
+  // an amount handed over by the front page's Deposit card (`#enter=<amount>`, after the #, which a browser keeps to itself; an older link has it in the query):
+  // the Enter form opens with it typed. Nothing is signed or sent by it; it is read once, then taken off the address so a reload starts empty.
   try {
-    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), a = q.get('enter') || '';
-    if (q.has('enter')) {
+    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), own = /^#enter=/.test(loc?.hash || ''), ask = own ? new URLSearchParams(loc.hash.slice(1)) : q, a = ask.get('enter') || '';
+    if (ask.has('enter')) {
       if (/^\d{1,12}(\.\d{1,8})?$/.test(a) && Number(a) > 0) { S.amt.enter = a; inEnter.value = a; }
       q.delete('enter'); q.delete('with');
       const rest = q.toString();
-      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
+      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${own ? '' : loc.hash || ''}`);
     }
   } catch { /* an address that cannot be read: the form opens empty */ }
   S.seen = seen();

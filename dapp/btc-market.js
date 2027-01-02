@@ -92,8 +92,9 @@ function createMarket(host, ctx) {
   const S = {
     book: null, bookSig: '', levelsSig: '', feeRate: 0, feeRateAt: 0,
     bids: [], stats: null, loadedOnce: false,
-    side: pref.side === 'sell' ? 'sell' : 'buy',
-    type: pref.type === 'limit' ? 'limit' : 'market',
+    // (a page that opens the market for one side says which, so its first paint is that side: prime() fills the rest in once the book is read)
+    side: (ctx.initialSide || pref.side) === 'sell' ? 'sell' : 'buy',
+    type: (ctx.initialType || pref.type) === 'limit' ? 'limit' : 'market',
     buyIn: pref.buyIn === 'token' ? 'token' : 'sats',
     slip: SLIPPAGE_CHOICES.includes(pref.slip) ? pref.slip : DEFAULT_SLIPPAGE,
     includeMaker: pref.includeMaker !== false,

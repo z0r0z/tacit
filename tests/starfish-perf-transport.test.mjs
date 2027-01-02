@@ -53,6 +53,15 @@ test('when no leader takes it: a leader that is starting beats one that refused,
   } finally { delete globalThis.dispatchEvent; }
 });
 
+test('a receipt one leader does not have is not "nowhere" while another did not answer: that one may hold the spend', async () => {
+  const no = async () => res(404, { error: 'unknown id' }), none = async () => { throw new TypeError('network'); }, busy = async () => res(503, { error: 'starting' });
+  const ask = (a, b) => make({ 'a.example': a, 'b.example': b }, [A, B])('/receipt/ab');
+  for (const [a, b] of [[no, none], [none, no], [no, busy], [busy, no]]) assert.ok((await ask(a, b)).status >= 500, 'not known yet');
+  assert.equal((await ask(no, no)).status, 404, 'both answered, and neither has it');
+  assert.equal((await (await ask(none, async () => res(200, { id: 'ab', status: 'queued' }))).json()).status, 'queued');
+  assert.equal((await make({ 'a.example': none, 'b.example': async () => res(404, { error: 'no such path' }) }, [A, B])('/fee')).status, 404, 'only a receipt is read this way');
+});
+
 test('a 200 without an id took nothing, and a leader that fails to answer is not a taker', async () => {
   const seen = events();
   try {

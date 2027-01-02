@@ -179,11 +179,8 @@ async function open(holder, hash = '', { viewport = { width: 1100, height: 800 }
   await page.waitForSelector('#gate h2');
   return { page, errs, csp, signed, ctx };
 }
-// Connect wallet opens the site's wallet picker (the browser's wallets, then WalletConnect): the test wallet is the one chosen
-async function connect(page) {
-  await page.click('#go');
-  await page.click('.bsheet .way:has-text("Test wallet")');
-}
+// Connect wallet: the one wallet here connects with nothing to choose
+const connect = (page) => page.click('#go');
 const text = (page, sel) => page.$eval(sel, (e) => e.textContent.trim()).catch(() => null);
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
 

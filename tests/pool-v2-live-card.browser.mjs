@@ -135,13 +135,11 @@ try {
   const cardText = async () => (await page.locator('#pool-v2').innerText()).replace(/\s+/g, ' ').trim();
   step(`before sign-in the card says: "${(await cardText()).slice(0, 200)}"`);
 
-  // sign in through the page's own dialog: Open wallet -> Connect a wallet -> the test wallet in the list (announced by EIP-6963) -> it signs
+  // sign in through the page's own sheet: the test wallet (announced by EIP-6963) leads it, and it signs
   await page.locator('[data-signin]').first().click({ timeout: 30e3 });
   await shot('signin-dialog');
-  await page.locator('#ws-connect').click({ timeout: 30e3 });
-  await shot('wallet-list');
-  await page.locator('.ws-provider[data-in="eth"][data-provider="6f1c0f3e-0000-4000-8000-00000000c11c"]').click({ timeout: 30e3 });
-  step('picked the test wallet in the page\'s wallet list');
+  await page.locator('dialog[open] [data-in="eth"][data-provider="6f1c0f3e-0000-4000-8000-00000000c11c"]').click({ timeout: 30e3 });
+  step('picked the test wallet in the page\'s sign-in sheet');
   await page.waitForSelector('#pool-v2 [data-pv2="unlock"]', { timeout: 90e3 });
   step('signed in with the test wallet; the card offers "Unlock pool v2"');
   await shot('signed-in');

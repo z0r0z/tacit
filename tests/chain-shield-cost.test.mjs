@@ -34,6 +34,6 @@ ok(/if \(cost\?\.block\) return \{ out: '—', go: 'Shield TAC', warn: true, lin
 ok(/\['Fees in all'/.test(main) && /tcdRow\('Fees in all'/.test(tac), 'both quotes carry an "all in" fees row when they are over 5%');
 ok(!/const dear = way === 'permit'/.test(tac), 'the gas row no longer carries a second, gas-only percentage');
 ok(/With \$\{t4\(sf\)\} TAC of gas, up to \$\{fmt\(\(fits - sf \/ 10n\) \/ E10, 8, 4\)\} TAC fits\./.test(tac), 'the card’s "does not fit" line names the amount its own button fills, and calls the gas gas');
-ok(/\{ chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine \}|, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine/.test(main) && /chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine \} = ctx/.test(tac), 'the TAC page gets the helpers from the page’s context');
+ok(/\{ chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine \}|, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine/.test(main) && /chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine\b[\w, ]* \} = ctx/.test(tac), 'the TAC page gets the helpers from the page’s context');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

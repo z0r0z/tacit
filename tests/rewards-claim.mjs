@@ -93,9 +93,7 @@ try {
       ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `before the claim: no loan box, and the vault page's quote module is not loaded (${airText.slice(0, 60)})`);
       // 2. The airdrop claimed through the page: the result shows the TAC claimed, and still no loan box and no quote module.
       const tac0 = await tacOf(LISTED);
-      const pick = r.page.waitForSelector('.bsheet .way', { timeout: 8000 }).then(() => r.page.click('.bsheet .way:has-text("Browser wallet")')).catch(() => {});
       await r.page.click('[data-claim="airdrop"]');
-      await pick;
       await until(r.page, () => !!document.querySelector('#done .done a[href^="https://etherscan.io/tx/0x"]'), null, 180000);
       const got = (await tacOf(LISTED)) - tac0;
       ok(got > 0n, `the airdrop is claimed through the page (${Number(got / 10n ** 16n) / 100} TAC)`);
@@ -103,14 +101,14 @@ try {
       ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `after the claim: no loan box, and the quote module is still not loaded (${r.seen.quoteJs})`);
       if (SHOTS) await r.page.screenshot({ path: join(SHOTS, 'rewards-claimed.png'), fullPage: true });
       ok(r.errors.length === 0 && r.blocked.length === 0, `nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
-    } else ok(/Claimed/.test(airText), `the listed account’s airdrop is already claimed on this fork (${airText.slice(0, 60)}): the second lookup checks the result`);
+    } else ok(/ TAC claimed/.test(airText), `the listed account’s airdrop is already claimed on this fork (${airText.slice(0, 60)}): the second lookup checks the result`);
   } finally { await r.browser.close(); }
 
   // 3. Looked up again, in a fresh page at phone width: the claimed result carries no loan box, and the line under the bar names what TAC is for without a Borrow link.
   r = await openPage({ viewport: { width: 390, height: 900 } });
   try {
     await r.page.goto(`http://127.0.0.1:${WEB}/rewards/?q=${LISTED}`);
-    await until(r.page, () => /Claimed/.test(document.querySelector('#c-air .st')?.textContent || ''), null, 180000);
+    await until(r.page, () => / TAC claimed/.test(document.querySelector('#c-air .st')?.textContent || ''), null, 180000);
     await sleep(3000);
     ok(!(await r.page.$('#bw')) && r.seen.quoteJs === 0, `a lookup that shows the airdrop claimed: no loan box, and the quote module is not loaded (${r.seen.quoteJs})`);
     const uses = await r.page.$$eval('.uses a', (a) => a.map((x) => `${x.firstChild.textContent}:${x.getAttribute('href')}`));

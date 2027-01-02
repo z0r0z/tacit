@@ -27,8 +27,11 @@ const assetsOf = (x, want) => {
   return (!a.btcAsset || a.btcAsset === bare(want.btcAsset)) && (!a.evmAsset || a.evmAsset === bare(want.evmAsset)) ? { btcAsset: a.btcAsset || bare(want.btcAsset), evmAsset: a.evmAsset || bare(want.evmAsset) } : null;
 };
 
-export async function discoverProviders({ providers = [], boards = [], fetchImpl = (...a) => fetch(...a), now, assets = TAC_PAIR }) {
-  const out = [];
+// A provider /fast/lp.json names may say there which pair it swaps (btcAsset, evmAsset): it is asked for that pair alone, so a page of TAC waits for none of another pair.
+const swaps = (p, want) => (!p.btcAsset && !p.evmAsset) || !!assetsOf(p, want);
+
+export async function discoverProviders({ providers: named = [], boards = [], fetchImpl = (...a) => fetch(...a), now, assets = TAC_PAIR }) {
+  const out = [], providers = named.filter((p) => swaps(p, assets));
   let reached = 0; // providers and boards that answered at all: none of them means "not reached", which is not "none online"
   await Promise.all(providers.map(async (p) => {
     try {

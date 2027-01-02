@@ -76,11 +76,15 @@ const WALLET_SCRIPT = (addr) => {
   announce();
 };
 // the gate: the Tacit wallet is opened with the Ethereum wallet, which signs once (twice, to be sure it signs the same)
-async function unlock(page) {
-  const gate = page.locator('button', { hasText: /Connect wallet|Ethereum wallet|Tacit wallet/ }).first(), form = page.locator('#f-damt');
+async function unlock(page, at = '#f-damt') {
+  const gate = page.locator('#form [data-gate]'), form = page.locator(at);
   // a page that was opened before keeps the Tacit wallet open, and shows the form at once
   await Promise.race([gate.waitFor({ state: 'visible', timeout: 60000 }), form.waitFor({ state: 'attached', timeout: 60000 })]);
-  if (!(await form.count())) await gate.click();
+  if (!(await form.count())) {
+    const known = /^Open/.test(await gate.innerText());
+    await gate.click();
+    if (!known) await page.click('dialog.bsheet [data-in="eth"]');      // (one this browser opened before is asked at once)
+  }
   await form.waitFor({ state: 'attached', timeout: 60000 });
 }
 
@@ -233,8 +237,9 @@ export function attachWithdraw(env) {
 const POOL1 = FIXED_POOLS[1][1].address;
 let GAS_PRICE = '0x0';
 // at: the time the page starts at (its clock runs on from there)
+// deposits: false opens the page as people have it, taking no new deposits; the rest of these tests are of the code behind its deposit forms, with the page's test switch on
 // route: the private route on, its forwarders answered by route.carry (sealedRoute below); tabKey: a Tacit key this tab holds already, opened with no sign-in
-async function open({ at = null, askWords = false, search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
+async function open({ deposits = true, at = null, askWords = false, search = '', flagged = null, chain = 1, names = null, keeper = null, keeperCap = null, quotes = null, notes = null, payWrap = false, fixedNotes = null, depositLogs = [], registry = null, min = '1000000000000000000', gasPrice = '0x0', route = null, stubProve = false, tabKey = null, payWith = false } = {}) {
   REGISTRY_ENTRIES = registry; GAS_PRICE = gasPrice; WAITING.clear();
   const ctx = await browser.newContext({ viewport: { width: 560, height: 1100 } });
   if (at != null) await ctx.clock.install({ time: at });
@@ -291,6 +296,7 @@ async function open({ at = null, askWords = false, search = '', flagged = null, 
   });
   if (min != null) await page.addInitScript((m) => { try { localStorage.setItem('tacit-fixed-min:1', m); } catch {} }, min);   // the tests below were written for a 1 ETH smallest note; the ones for the default pass min: null
   await page.addInitScript(WALLET_SCRIPT, ADDR);
+  if (deposits) await page.addInitScript(() => { globalThis.__TACIT_PAY_DEPOSITS__ = 'on'; });
   // the page offers a new key's 24 words once, over the form; asked already, here
   if (!askWords) await page.addInitScript(() => { const get = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return String(k).startsWith('tacit-pay-pq-asked-v1:') ? '1' : get.call(this, k); }; });
   await page.addInitScript(([c, f]) => { try { localStorage.setItem('tacit-pay-chain-v1', JSON.stringify(c)); if (f != null) localStorage.setItem('tacit-fixed-pools', f); } catch {} }, [chain, flagged]);
@@ -1503,6 +1509,91 @@ await test('Pay a Tacit address that names a post-quantum key: the page finds th
     assert.deepEqual(problems, []);
     await ctx.close();
   } finally { ANNOUNCE_LOGS = []; }
+});
+
+// ── the page as people have it: it takes no new deposits ──
+console.log('No new deposits');
+const unlockShut = (page) => unlock(page, '#f-wamt');      // (the page opens on Withdraw)
+const tabsOf = (page) => page.$$eval('#tabs [role="tab"]', (b) => b.map((x) => x.textContent.trim() + (x.getAttribute('aria-selected') === 'true' ? '*' : '')).join());
+const WAYS_IN = '#f-damt, #dep-addr, #dep-pool, #tab-deposit, #tab-receive, #f-viawallet, #req-wallet';
+await test('Send and Withdraw, open on Withdraw, whichever tab a link names; nothing to deposit with, no points promised, and the page says where new private ETH goes', async () => {
+  for (const search of ['', '#deposit', '#receive']) {
+    const { ctx, page, problems } = await open({ deposits: false, search, keeper: QUOTE, notes: [ETH] });
+    await unlockShut(page);
+    assert.equal(await tabsOf(page), 'Send,Withdraw*', search);
+    assert.equal(await page.locator(WAYS_IN).count(), 0, search);
+    assert.equal(await page.locator('#points').isVisible(), false, search);
+    const said = await page.locator('body').innerText();
+    assert.match(said, /This pool takes no new deposits\./); assert.match(said, /New private ETH goes into Starfish\./);
+    assert.equal(await page.locator('p:has-text("New private ETH goes into") a[href="/starfish/"]').count(), 1);
+    assert.doesNotMatch(said, /earns? you TAC|Deposit to start|to deposit from/i);
+    if (SHOTS && !search) await page.screenshot({ path: join(SHOTS, 'closed-withdraw.png'), fullPage: true });
+    assert.deepEqual(problems, [], search);
+    await ctx.close();
+  }
+});
+await test('with no new deposits a withdrawal is offered as before: by the relay at its fee, or from the wallet, and never to another chain', async () => {
+  const { ctx, page, problems, sent } = await open({ deposits: false, search: '?chains=all', keeper: QUOTE, notes: [ETH] });
+  await unlockShut(page);
+  assert.equal(await page.locator('[aria-label="Withdraw to"]').count(), 0, 'no move into another chain\'s pool');
+  await page.fill('#f-wto', DEAD); await page.fill('#f-wamt', '0.4');
+  assert.match(await receiptText(page, /Arrives/), /0\.4 ETH/);
+  assert.match(await page.locator('#form').innerText(), /Sent by the relay/);
+  await page.waitForFunction(() => !document.querySelector('#f-go')?.disabled, null, { timeout: 30000 });
+  await page.click('#form [data-route="wallet"]');
+  await page.waitForFunction(() => /Sent from your wallet/.test(document.querySelector('#form')?.textContent || '') && !document.querySelector('#f-go')?.disabled, null, { timeout: 30000 });
+  assert.equal(sent.length, 0);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+await test('with no new deposits a name is paid from the private balance alone: what it does not cover is said, and the wallet is not asked', async () => {
+  const names = { 'alice.wei': { ...ENTRY, box: await rec(payee.v, N1) } };
+  const { ctx, page, problems, sent } = await open({ deposits: false, search: '?fixed=1', names, keeper: QUOTE, notes: [ETH] });
+  await unlockShut(page);
+  await page.click('#tab-send'); await page.fill('#f-to', 'alice.wei'); await page.fill('#f-amt', '0.5');
+  assert.match(await receiptText(page, /They receive/), /0\.5 ETH/);
+  assert.match(await page.locator('#f-go').innerText(), /Send privately/);
+  assert.equal(await page.locator(WAYS_IN).count(), 0, 'and the wallet is not offered instead');
+  await page.fill('#f-amt', '3');
+  await page.waitForFunction(() => /More than your private balance/.test(document.querySelector('#form')?.textContent || ''), null, { timeout: 30000 });
+  assert.equal(await page.locator('#f-go').isDisabled(), true); assert.equal(await page.locator(WAYS_IN).count(), 0);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'closed-send.png'), fullPage: true });
+  assert.equal(sent.length, 0);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+await test('with no new deposits a payment request is paid from the private balance alone', async () => {
+  const r = await rec(payee.v, N1);
+  const { ctx, page, problems, sent } = await open({ deposits: false, keeper: QUOTE, notes: [ETH] });
+  await unlockShut(page);
+  await page.evaluate((h) => { location.hash = h; }, `pay=${payee.address}&n=${r.n}&ns=${r.ns}&amount=0.5&chain=ethereum`);
+  await page.waitForSelector('#req-priv', { timeout: 30000 });
+  assert.equal(await page.locator('#req-wallet').count(), 0);
+  const said = await page.locator('#req').innerText();
+  assert.match(said, /0\.5 ETH/); assert.match(said, /ask them for another address to pay/); assert.doesNotMatch(said, /From a wallet/);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'closed-request.png'), fullPage: true });
+  assert.equal(sent.length, 0);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+await test('with no new deposits ETH that reached a deposit address shows above the tabs, with the way to take it in where the relay does not', async () => {
+  const own = 'https://tacit-evm-pool-keepers.onrender.com/1/evm-pool/keeper';
+  // the same key's deposit address, read where the page still shows it
+  const a = await open({ keeper: QUOTE }); await unlock(a.page); await a.page.click('#dep-addr');
+  await a.page.waitForFunction(() => /^0x[0-9a-f]{40}$/i.test(document.querySelector('#form .addr code')?.textContent.trim() || ''), null, { timeout: 30000 });
+  const box = (await a.page.locator('#form .addr code').first().innerText()).toLowerCase(); await a.ctx.close();
+  const { ctx, page, problems, waiting, keeperCalls } = await open({ deposits: false, notes: [ETH], quotes: (url) => (url === `${own}/quote` ? { ...QUOTE, receiveMin: '2000000000000000000' } : null) });
+  await unlockShut(page);
+  assert.equal(await page.locator('#waits').isVisible(), false, 'nothing waits');
+  waiting.set(box, '0x' + (5n * 10n ** 17n).toString(16));
+  await syncAgain(page, keeperCalls, own);
+  await page.waitForFunction(() => { const w = document.querySelector('#waits'); return w && !w.hidden && /0\.5 ETH is waiting at your deposit address, below the relay’s minimum/.test(w.textContent) && w.querySelector('[data-sweep]'); }, null, { timeout: 60000 });
+  const [waitsAt, tabsAt] = await page.evaluate(() => ['#waits', '#tabs'].map((q) => document.querySelector(q).getBoundingClientRect().top));
+  assert.ok(waitsAt < tabsAt, 'above the tabs, on either of them');
+  await page.click('#tab-send'); assert.equal(await page.locator('#waits [data-sweep]').count(), 1);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'closed-waiting.png'), fullPage: true });
+  assert.deepEqual(problems, []);
+  await ctx.close();
 });
 
 await browser.close();

@@ -534,7 +534,7 @@ export function makeEvmTradeVenues({ ethCall, keccak256 } = {}) {
     throw new Error(`build: unknown venue ${quote.venue}`);
   }
 
-  async function route({ dir, amountIn, account, gasPrice = null, block = 'latest', preferPrecision = dir === 'ETH_TO_TAC', refineAbove = SPLIT_REFINE_ABOVE }) {
+  async function route({ dir, amountIn, account, gasPrice = null, block = 'latest', refineAbove = SPLIT_REFINE_ABOVE }) {
     const acct = account || undefined;
     const singles = { precision: quotePrecision({ ethCall, dir, amountIn, account: acct, block }).catch(() => null), tacitAmm: quoteTacitAmm({ ethCall, dir, amountIn, block }).catch(() => null) };
     const [r, split] = await Promise.all([
@@ -543,17 +543,14 @@ export function makeEvmTradeVenues({ ethCall, keccak256 } = {}) {
     ]);
     gasPrice = await Promise.resolve(gasPrice).catch(() => null);
     if (!r.best) return { r, single: null, split: null, pick: null };
-    const prec = (r.ranked || []).find((x) => x.venue === VENUES.PRECISION);
-    const single = preferPrecision && prec && BigInt(prec.amountOut) * 100n >= BigInt(r.best.amountOut) * 99n ? prec : r.best;
+    const single = r.best;
     if (!split) return { r, single, split, pick: 'single' };
-    // Price the extra work against the best single pool. The buy preference uses the selected pool instead.
     const clearsCost = splitWorth({ dir, split, amountIn, gasPrice });
-    const clearsPreference = !preferPrecision || split.amountOut * 100n >= BigInt(single.amountOut) * 101n;
     const splitCheck = {
-      clearsCost, clearsPreference, hasGasPrice: gasPrice != null,
+      clearsCost, hasGasPrice: gasPrice != null,
       gainOverSingleBps: Number((split.amountOut - BigInt(single.amountOut)) * 10000n / BigInt(single.amountOut)),
     };
-    return { r, single, split, splitCheck, pick: clearsCost && clearsPreference ? 'split' : 'single' };
+    return { r, single, split, splitCheck, pick: clearsCost ? 'split' : 'single' };
   }
 
   async function plan({ dir, amountIn, account, slippageBps = 50, deadline, permit, estimateGas, gasPrice, minGainBps = 30, verify = false, block = 'latest' }) {

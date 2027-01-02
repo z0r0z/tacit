@@ -15,13 +15,15 @@
 // ./vendor/tacit-deps.min.js.
 
 import { build, transformSync } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConst } from 'node:zlib';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHROME_PAGES, chromePage } from './chrome.mjs';
+import { CHROME_PAGES, bareCss, chromePage } from './chrome.mjs';
 import { livePage } from './live.mjs';
+import { firstStyles, EARLY } from './first-styles.mjs';
 
 const HERE       = dirname(fileURLToPath(import.meta.url));
 const ROOT       = resolve(HERE, '..');                     // /Users/z/tacit
@@ -175,13 +177,16 @@ function updateCacheBust(htmlBytes, appJsBytes, prebootBytes) {
 // then app.js, then the page that loads app.js) so each token covers bytes already final. Returns the drift it found; writes only
 // when asked, so --verify-only reuses the same walk.
 const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/index.html'];
+// Signing in and the wallet's sheets, the same on every page, before all of them: what opens a key, the view, then the sheets, the sessions and the header's chip.
+const LOGIN_CB_FILES = ['sheet.js', 'walletconnect.js', 'wallet-avatar.js', 'sign-wait.js', 'saved-key.js', 'btc-login.js', 'key-ways.js', 'sign-in.js',
+  'trade/sheet.js', 'trade/sign-in.js', 'trade/export-dialog.js', 'trade/key.js', 'trade/btc-session.js'];
 // The shared header's script loads the small glyph pictures' player (glyph-art.js, its worker and what starts it), which the front page's coins load too: those three after the
 // glyph modules they name, and chrome.js after them all. Its hash is what siteChrome stamps into every page, so this list is walked before the pages' own.
 const CHROME_CB_FILES = ['starfish/glyph/starfish.js', 'lander/coin-solid.js', 'glyph-art.js', 'glyph-art-worker.js', 'glyph-art-start.js', 'chrome.js'];
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
-// (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/read-worker.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/tile.js', 'front/main.js',
+// (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, TAC's page, front/tac.js, and the Portfolio's NFTs, front/gallery.js, are hashed before the front page that loads them)
+const WELD_CB_FILES = ['activity-preview.js', 'btc-borrow.js', 'btcswap-page.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'private-route.js', 'own-nfts.js', 'own-reads.js', 'front/gallery.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/read-worker.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/tile.js', 'front/main.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
@@ -193,28 +198,28 @@ const STARFISH_CB_FILES = ['starfish/token-pick.js', 'starfish/tracker-config.js
   'starfish/wallet/wc.js', 'starfish/wallet/remember.js', 'starfish/wallet/config.js', 'starfish/wallet/move-guard.js', 'starfish/wallet/points-link.js', 'starfish/wallet/box-complete.js', 'starfish/wallet/move.js', 'starfish/wallet/starfish-v2.js', 'starfish/wallet/activity.js', 'starfish/wallet/scan-cache.js', 'starfish/wallet/exodus-local.js', 'starfish/wallet/starfish-v2-wallet.js', 'starfish/wallet/page.js', 'starfish/wallet/index.html',
   'starfish/wallet/gift.js', 'starfish/wallet/gift-ui.js', 'starfish/wallet/tornado.js', 'starfish/wallet/swap.js',
   'starfish/leaders/chain.js', 'starfish/leaders/page.js', 'starfish/leaders/index.html',
-  'starfish/card.js', 'starfish/index.html'];
-const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
+  'starfish/card.js', 'starfish/index.html', 'tornado/page.js', 'tornado/index.html'];
+const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'own-reads.js', 'pay-with.js', 'pay/early.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
 // (and the front page, in the weld walk above). /tac/ itself is the front page made for its address (tacPage below).
 const TAC_CB_FILES = ['tac/sats.js', 'tac/claim.js', 'tac/pool.js'];
 // dapp/trade/ is the TAC trade page: its modules are hashed first (the venues module and the order book it imports are the shared ones the
 // front page uses, so their tokens come out the same), then app.js, then the page that loads it.
-const TRADE_CB_FILES = ['sign-wait.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/sheet.js', 'trade/util.js', 'trade/sign-in.js', 'trade/btc-session.js', 'trade/btc-way.js', 'trade/btc.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
-  'trade/poolux.js', 'trade/key.js', 'pfp.js', 'pfp-ui.js', 'trade/connect.js', 'trade/rewards-dot.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
+const TRADE_CB_FILES = ['own-reads.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/util.js', 'trade/btc.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
+  'trade/poolux.js', 'own-nfts.js', 'pfp.js', 'pfp-ui.js', 'trade/rewards-dot.js', 'trade/connect.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
   'cbtc/events.js', 'cbtc/history-base.js', 'cbtc/read.js', 'cbtc/app.js', 'cbtc/index.html',
   'evm-dutch-orders.js', 'trade/orders/curves.js', 'trade/orders/names.js', 'trade/orders/app.js', 'trade/tac/orders/index.html'];
 // dapp/vault/ is the borrow page: the same walk, leaves first (its arithmetic, its chain reads and its addresses), then app.js, then the page.
-const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js', 'vault/feed.js', 'vault/batch.js', 'vault/router.js', 'vault/engine.js', 'vault/reopen.js', 'vault/close.js', 'vault/pools.js', 'vault/quote.js', 'vault/mine.js', 'vault/app.js', 'vault/index.html'];
+const VAULT_CB_FILES = ['own-reads.js', 'vault/math.js', 'vault/deployments.js', 'vault/chain.js', 'vault/feed.js', 'vault/batch.js', 'vault/router.js', 'vault/engine.js', 'vault/reopen.js', 'vault/close.js', 'vault/pools.js', 'vault/quote.js', 'vault/mine.js', 'vault/app.js', 'vault/index.html'];
 // dapp/tasks/ is the page of jobs paid in TAC: the check of a job's transactions first, then app.js, then the page.
 const TASKS_CB_FILES = ['tasks/verify.js', 'tasks/app.js', 'tasks/index.html'];
 // dapp/discord/ is where the verification panel sends a holder: shared message/holdings helpers, then app.js, then the page.
-const GOVERN_CB_FILES = ['pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/app.js', 'govern/index.html'];
-const CHAT_CB_FILES = ['chat/message.js', 'chat/text.js', 'chat/emoji.js', 'chat/lang.js', 'chat/wns.js', 'chat/name.js', 'chat/embed.js', 'chat/tip.js', 'chat/app.js', 'chat/index.html'];
+const GOVERN_CB_FILES = ['own-nfts.js', 'own-reads.js', 'pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/parts.js', 'govern/app.js', 'govern/index.html'];
+const CHAT_CB_FILES = ['own-reads.js', 'chat/message.js', 'chat/text.js', 'chat/emoji.js', 'chat/lang.js', 'chat/wns.js', 'chat/name.js', 'chat/embed.js', 'chat/tip.js', 'chat/app.js', 'chat/index.html'];
 const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/app.js', 'discord/index.html'];
 const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
 // dapp/praxis/ is the Tacit Praxis ceremony's page: the receipts' check and share link, then app.js, then the page.
-const PRAXIS_CB_FILES = ['pfp.js', 'praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
+const PRAXIS_CB_FILES = ['own-nfts.js', 'pfp.js', 'praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
 // dapp/praxis/signet/ is the record of Praxis locks on signet and the mint over them: the claim calls, the mint's
 // own reads and its wallet, then the panel, then app.js, then the page.
 const PRAXIS_SIGNET_CB_FILES = [
@@ -223,14 +228,14 @@ const PRAXIS_SIGNET_CB_FILES = [
 ];
 // dapp/face/ is the FACE RACE sale page: its config and drawing helpers, the catch-up recorder, then app.js, then the page.
 // dapp/shop/ is where a buyer takes an address from the shop: the shelf (its events and calls), then app.js, then the page.
-const SHOP_CB_FILES = ['pfp.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-starfish.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/book-core.js', 'shop/points-rules.js', 'shop/market-core.js', 'shop/market.js', 'shop/book.js', 'shop/vault-core.js', 'shop/vault-starfish.js', 'shop/vault.js', 'shop/early.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
+const SHOP_CB_FILES = ['own-nfts.js', 'pfp.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-starfish.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/book-core.js', 'shop/points-rules.js', 'shop/market-core.js', 'shop/market.js', 'shop/book.js', 'shop/vault-core.js', 'shop/vault-starfish.js', 'shop/vault.js', 'shop/early.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
 const FACE_CB_FILES = ['face/config.js', 'face/pixel.js', 'face/catchup.js', 'face/app.js', 'face/index.html'];
 // dapp/fast/ is where TAC on Bitcoin goes to the private balance through a provider: its wiring and its page logic first, then app.js, then the page.
-const FAST_CB_FILES = ['pfp.js', 'fastbridge-price.js', 'fastbridge-reverse-client.js', 'fast/want.js', 'fast/discover.js', 'fast/sweep.js', 'fast/wire.js', 'fast/pair-keep.js', 'fast/pair-wire.js', 'fast/ui.js', 'fast/provide.js', 'fast/reverse.js', 'fast/via-estimate.js', 'fast/app.js', 'fast/index.html'];
+const FAST_CB_FILES = ['own-nfts.js', 'pfp.js', 'fastbridge-price.js', 'fastbridge-reverse-client.js', 'fast/want.js', 'fast/discover.js', 'fast/sweep.js', 'fast/wire.js', 'fast/pair-keep.js', 'fast/pair-wire.js', 'fast/ui.js', 'fast/provide.js', 'fast/reverse.js', 'fast/via-estimate.js', 'fast/app.js', 'fast/index.html'];
 // dapp/chain/: the old /chain/ address, which app.js sends on to TAC's page, and live.js and ui.js, which TAC's page reads.
 const CHAIN_CB_FILES = ['chain/ui.js', 'chain/live.js', 'chain/app.js', 'chain/index.html'];
 // dapp/prove/ starts and pauses proving on this computer: its words, then app.js (which also takes community-prove.js), then the page.
-const PROVE_CB_FILES = ['pfp.js', 'community-prove.js', 'prove/view.js', 'prove/chain.js', 'prove/invader.js', 'prove/ops.js', 'prove/review.js', 'prove/phase1.js', 'prove/saltcore.js', 'prove/saltgpu.js', 'prove/tabmine.js', 'prove/salt-worker.js', 'prove/app.js', 'prove/index.html'];   // an importer after what it imports: a file's token is of its bytes once its own imports are stamped
+const PROVE_CB_FILES = ['own-nfts.js', 'own-reads.js', 'pfp.js', 'community-prove.js', 'prove/view.js', 'prove/chain.js', 'prove/invader.js', 'prove/ops.js', 'prove/review.js', 'prove/phase1.js', 'prove/txbtc-chain.js', 'prove/txbtc.js', 'prove/saltcore.js', 'prove/saltgpu.js', 'prove/tabmine.js', 'prove/salt-worker.js', 'prove/app.js', 'prove/index.html'];   // an importer after what it imports: a file's token is of its bytes once its own imports are stamped
 // dapp/help/ asks the community help desk: its page logic first, then app.js, then the page.
 const HELP_CB_FILES = ['help/ui.js', 'help/embed.js', 'help/app.js', 'help/index.html'];
 // dapp/nodes/ is the status page for the community nodes: the page logic, the shared document rules, then app.js and the page.
@@ -247,7 +252,7 @@ const ASSETS_CB_FILES = ['assets/farms.js', 'assets/app.js', 'assets/index.html'
 // dapp/etch/ makes an asset on Bitcoin and searches the ones that exist: its search first, then app.js, then the page (it loads /trade/btc.js, hashed with the trade page's).
 const ETCH_CB_FILES = ['etch/minter.js', 'etch/eth.js', 'etch/find.js', 'etch/app.js', 'etch/index.html'];
 // dapp/rewards/ looks up the airdrop and the points of an address or name: its one script, then the page.
-const REWARDS_CB_FILES = ['rewards/farms.js', 'rewards/app.js', 'rewards/index.html'];
+const REWARDS_CB_FILES = ['own-reads.js', 'rewards/farms.js', 'rewards/app.js', 'rewards/index.html'];
 // dapp/farm/ is the TAC/ETH pool's page: its script, then the page.
 const FARM_CB_FILES = ['farm/app.js', 'farm/index.html'];
 // The large pools' modules, which the Pay page's Deposit tab loads when ?fixed=1 is on: the notes' module first, then the flow over it, then the Pay cards (each one's imports are tokened).
@@ -256,7 +261,7 @@ const LARGE_POOL_CB_FILES = ['fixed-pool-notes.js', 'fixed-pool-flow.js', 'fixed
 const BRIDGE_CB_FILES = ['bridge/track.js', 'bridge/mover.js', 'bridge/app.js', 'bridge/index.html'];
 // dapp/swap/ is the swap card the front page's Swap tab draws (its own address only forwards there): its routes first (and the aggregated route
 // over them), the private swaps (later.js reads the aggregated route), then the card.
-const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/hop.js', 'swap/link.js', 'swap/route-name.js', 'swap/tried.js', 'swap/card.js'];
+const SWAP_CB_FILES = ['own-reads.js', 'gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/pool-points.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/hop.js', 'swap/link.js', 'swap/route-name.js', 'swap/tried.js', 'swap/card.js'];
 // dapp/btc/ is the BTC and ETH page: the swap card's lane (swapped above, so its tokens are final), then app.js, then the page.
 const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html', 'providers/app.js', 'providers/index.html'];
 // tests/swap-harness/ is the swap card's test page. It names the card's modules by their tokens, which must be the ones the card's own imports carry or the page
@@ -288,7 +293,6 @@ const TAC_PAGE_SWAPS = [
   ['<meta property="og:url" content="https://tacit.finance/">', '<meta property="og:url" content="https://tacit.finance/tac/">'],
   ['<meta property="og:title" content="tacit defi">', '<meta property="og:title" content="tacit TAC">'],
 ];
-const TAC_PAGE_UNPRELOAD = /<link rel="modulepreload" href="\/(?:swap\/(?:card|route|aggregate|solvers|link|route-name)|trade\/(?:wallet|util|fmt)|points-note)\.js\?cb=[0-9a-f]{8}">\n/g;
 const TAC_PAGE_PRELOAD = /\bimport\('(\/front\/tac\.js\?cb=[0-9a-f]{8})'\)/g;
 const TAC_PAGE_LIVE_PRELOAD = /\bimport\('(\/chain\/live\.js\?cb=[0-9a-f]{8})'\)/g;
 function tacPageOf(text, code = readFileSync(MAIN_JS, 'utf8')) {
@@ -296,9 +300,6 @@ function tacPageOf(text, code = readFileSync(MAIN_JS, 'utf8')) {
     if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update TAC_PAGE_SWAPS in build/build.mjs`);
     text = text.replace(a, b);
   }
-  const card = (text.match(TAC_PAGE_UNPRELOAD) || []).length;
-  if (card !== 10) throw new Error(`index.html preloads ${card} of the swap card's 10 modules: update TAC_PAGE_UNPRELOAD in build/build.mjs`);
-  text = text.replace(TAC_PAGE_UNPRELOAD, '');
   const tacJs = [...code.matchAll(TAC_PAGE_PRELOAD)].map((m) => m[1]);
   const liveJs = [...code.matchAll(TAC_PAGE_LIVE_PRELOAD)].map((m) => m[1]);
   if (tacJs.length !== (existsSync(TAC_JS) ? 1 : 0)) throw new Error(`front/main.js imports /front/tac.js ${tacJs.length} times: update tacPageOf in build/build.mjs`);
@@ -362,7 +363,7 @@ function frontModule(write, rel, mark, ctxName) {
 }
 const frontSheets = (write) => FRONT_MODULES.flatMap(([rel, mark, ctxName]) => frontModule(write, rel, mark, ctxName));
 function tacPage(write) {
-  const want = tacPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(TAC_HTML) ? readFileSync(TAC_HTML, 'utf8') : null;
+  const want = tacPageOf(noTile(frontWhole())), got = existsSync(TAC_HTML) ? readFileSync(TAC_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(TAC_HTML, want);
   return ['tac/index.html is not /index.html made for /tac/'];
@@ -374,7 +375,16 @@ function tacPage(write) {
 const SWAP_HTML = join(DAPP_DIR, 'swap', 'index.html');
 const SWAP_TITLE = 'Swap on Tacit, in public or in private';
 const SWAP_DESC = 'The best onchain price across DEX aggregators. Turn on Swap privately and it goes through Starfish first, then out to the address you choose.';
+// It opens on the swap card, so the card's modules, which wait in the front page's #warm template until something reaches for them, are preloaded in its head.
+const WARM_LINKS = /<!-- warm:begin -->\n<template id="warm">\n((?:<link rel="modulepreload" href="[^"]+">\n)+)<\/template>\n<!-- warm:end -->\n/;
+// (its card as a visitor with nothing remembered finds it, recorded by tools/swap-first.mjs: in the first paint, where the front page has its Deposit card. Who is shown it: front-route.js)
+const SWAP_FIRST = new URL('./swap-first.html', import.meta.url), STAND_IN = /<div class="hx-sk" aria-hidden="true">(?:<i class="[a-z]"><\/i>)+<\/div>/;
 function swapPageOf(text) {
+  if (text.split(STAND_IN).length !== 2) throw new Error('index.html should have one stand-in for its card (.hx-sk): update swapPageOf in build/build.mjs');
+  text = text.replace(STAND_IN, (m) => `${m}${readFileSync(SWAP_FIRST, 'utf8').trim()}`);
+  const card = WARM_LINKS.exec(text)?.[1];
+  if (!card?.includes('"/swap/card.js?') || text.split('<!-- preload:end -->').length !== 2) throw new Error('index.html should have the swap card\'s modules in its #warm template and one <!-- preload:end -->: update swapPageOf in build/build.mjs');
+  text = text.replace(WARM_LINKS, '').replace('<!-- preload:end -->', () => `${card}<!-- preload:end -->`);
   for (const [a, b] of [
     ['<html lang="en">', '<html lang="en" data-entry="swap">'],
     ['<title>tacit defi</title>', `<title>${SWAP_TITLE}</title>`],
@@ -391,7 +401,7 @@ function swapPageOf(text) {
     .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file, not this one. -->');
 }
 function swapPage(write) {
-  const want = swapPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(SWAP_HTML) ? readFileSync(SWAP_HTML, 'utf8') : null;
+  const want = swapPageOf(noTile(frontWhole())), got = existsSync(SWAP_HTML) ? readFileSync(SWAP_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(SWAP_HTML, want);
   return ['swap/index.html is not /index.html made for /swap/'];
@@ -400,14 +410,14 @@ function swapPage(write) {
 // work as they do there), with the page's own parts (spx/hero.html in the place of the title, spx/below.html above the explainer) and its own styles and fonts (spx/spx.css) added. spx/index.html is
 // made from index.html here, differing only in the head's name for it, those additions and a mark on <html> that lets the styles lay it out as this page.
 // It is made after the tokens and pin of index.html are final, and `--verify-only` fails when it is not what this makes.
-// The head of a Tide Pool page (/spx/, /pepe/, /tac/tide/, /bold/) is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's modules and
-// sheet are not preloaded, and what the first screen is made of is: the page's sheet (`css`) and first picture (`art`, when it opens on one), named near the end of a long document
+// The head of a Tide Pool page (/spx/, /pepe/, /tac/tide/, /bold/) is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's sheet
+// is not preloaded, and what the first screen is made of is: the page's sheet (`css`) and first picture (`art`, when it opens on one), named near the end of a long document
 // otherwise, and the Tide Pool's modules (`mods`), which the page's module would only name once it runs.
 const TIDE_MODS = ['/spx/tide-open.js', '/spx/tide-lp-ui.js', '/pool-v2/root.js', '/sealed-request.js'], BOLD_MODS = ['/bold/bold.js', '/pool-v2/root.js', '/sealed-request.js'];
 const SPX_ART = /<img src="(\/spx\/aeon-\d+\.webp)"/;
 function tidePreloads(text, { page, hero, css, art = null, mods = TIDE_MODS }) {
-  const card = (text.match(TAC_PAGE_UNPRELOAD) || []).length, sheet = /<link rel="preload" href="\/swap\/card\.css\?cb=[0-9a-f]{8}" as="style">\n/;
-  if (card !== 10 || !sheet.test(text)) throw new Error(`index.html preloads ${card} of the swap card's 10 modules, or not its sheet: update tidePreloads in build/build.mjs`);
+  const sheet = /<link rel="preload" href="\/swap\/card\.css\?cb=[0-9a-f]{8}" as="style" fetchpriority="low">\n/;
+  if (!sheet.test(text)) throw new Error('index.html does not preload the swap card\'s sheet: update tidePreloads in build/build.mjs');
   const pic = art && art.exec(hero)?.[1];
   if ((art && !pic) || text.split('<!-- preload:end -->').length !== 2) throw new Error(`${page}/hero.html should open on a piece, and index.html have one <!-- preload:end -->: update tidePreloads in build/build.mjs`);
   // every module those reach by static imports, under the URL its importer writes (a module already preloaded under that URL is left where it is)
@@ -423,8 +433,11 @@ function tidePreloads(text, { page, hero, css, art = null, mods = TIDE_MODS }) {
     if (!url) throw new Error(`${path} is not named by the ${page} page: update TIDE_MODS or BOLD_MODS in build/build.mjs`);
     walk(url);
   }
-  const add = [...seen].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
-  return text.replace(TAC_PAGE_UNPRELOAD, '').replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
+  const asked = text.replace(WARM_BLOCK, '');      // what waits in the #warm template is not asked for yet
+  // (a module the page's import map sends to its versioned URL is preloaded there: a link to the bare one would load it twice)
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(text)?.[1] || '{"imports":{}}').imports;
+  const add = [...new Set([...seen].map((u) => map[u] || u))].filter((u) => !asked.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
+  return text.replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
     .replace(sheet, () => `<link rel="preload" href="/${css}?cb=${fileToken(css)}" as="style">\n${pic ? `<link rel="preload" href="${pic}" as="image" media="(min-width: 760px)" fetchpriority="high">\n` : ''}`);
 }
 const SPX_PAGE_DESC = 'SPX6900, privately: enter the Tide Pool with ETH or $SPX, earn while it sits there, and exit to either.';
@@ -463,7 +476,7 @@ function spxPageOf(text) {
     .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file (and spx/hero.html, spx/below.html, spx/spx.css), not this one. -->');
 }
 function spxPage(write) {
-  const want = spxPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(SPX_HTML) ? readFileSync(SPX_HTML, 'utf8') : null;
+  const want = spxPageOf(noTile(frontWhole())), got = existsSync(SPX_HTML) ? readFileSync(SPX_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(SPX_HTML, want);
   return ['spx/index.html is not /index.html made for /spx/'];
@@ -515,7 +528,7 @@ function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, 
 }
 function pepePage(write) {
   if (!existsSync(join(DAPP_DIR, 'pepe', 'hero.html'))) return [];
-  const want = partPageOf(noTile(readFileSync(WELD_HTML, 'utf8')), PEPE_PAGE), got = existsSync(PEPE_HTML) ? readFileSync(PEPE_HTML, 'utf8') : null;
+  const want = partPageOf(noTile(frontWhole()), PEPE_PAGE), got = existsSync(PEPE_HTML) ? readFileSync(PEPE_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(PEPE_HTML, want);
   return ['pepe/index.html is not /index.html made for /pepe/'];
@@ -529,7 +542,7 @@ const TAC_TIDE_PAGE = {
 };
 function tacTidePage(write) {
   if (!existsSync(join(DAPP_DIR, 'tac', 'tide', 'hero.html'))) return [];
-  const want = partPageOf(noTile(readFileSync(WELD_HTML, 'utf8')), TAC_TIDE_PAGE), got = existsSync(TAC_TIDE_HTML) ? readFileSync(TAC_TIDE_HTML, 'utf8') : null;
+  const want = partPageOf(noTile(frontWhole()), TAC_TIDE_PAGE), got = existsSync(TAC_TIDE_HTML) ? readFileSync(TAC_TIDE_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(TAC_TIDE_HTML, want);
   return ['tac/tide/index.html is not /index.html made for /tac/tide/'];
@@ -557,7 +570,7 @@ function boldPageOf(text) {
     .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file (and bold/hero.html, bold/below.html, bold/bold.css), not this one. -->');
 }
 function boldPage(write) {
-  const want = boldPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(BOLD_HTML) ? readFileSync(BOLD_HTML, 'utf8') : null;
+  const want = boldPageOf(noTile(frontWhole())), got = existsSync(BOLD_HTML) ? readFileSync(BOLD_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(BOLD_HTML, want);
   return ['bold/index.html is not /index.html made for /bold/'];
@@ -618,6 +631,36 @@ function siteChrome(write) {
   }
   return drift;
 }
+// The front page's stylesheet is dapp/front/page.css. The page carries the part of it that the plain address shows inline, and the sheet itself as a file that the first paint does
+// not wait for (build/first-styles.mjs). The pages made from the front page each open on another view, so theirs is inline and whole (frontWhole).
+const PAGE_CSS = join(DAPP_DIR, 'front', 'page.css');
+const FIRST_BLOCK = /<!-- first-styles:begin -->[\s\S]*?<!-- first-styles:end -->/;
+function frontStyles(write) {
+  const before = readFileSync(WELD_HTML, 'utf8');
+  if (!FIRST_BLOCK.test(before)) throw new Error('index.html has no <!-- first-styles:begin --> block');
+  const css = firstStyles(readFileSync(PAGE_CSS, 'utf8'), before.replace(FIRST_BLOCK, ''), EARLY.map((f) => readFileSync(join(DAPP_DIR, f), 'utf8')));
+  const after = before.replace(FIRST_BLOCK, () => `<!-- first-styles:begin -->\n<style>\n/* Picked from front/page.css by \`npm run build\`: edit that file, not this. */\n${css}\n</style>\n<!-- first-styles:end -->`);
+  if (after === before) return [];
+  if (write) writeFileSync(WELD_HTML, after);
+  return ['index.html does not carry the first styles of front/page.css'];
+}
+// The routing script (dapp/front-route.js) says what the first paint looks like, so the first paint waits for it: it stands in the page itself, since as a file it arrived behind
+// everything else the head asks for. It is that file without its comments, and the one inline script the page's policy lets run, by its hash (PINNED_PAGES).
+const ROUTE_BLOCK = /<!-- route:begin -->[\s\S]*?<!-- route:end -->/;
+function frontRoute(write) {
+  const before = readFileSync(WELD_HTML, 'utf8'), code = transformSync(readFileSync(join(DAPP_DIR, 'front-route.js'), 'utf8'), { charset: 'utf8', legalComments: 'none' }).code.trim();
+  if (!ROUTE_BLOCK.test(before)) throw new Error('index.html has no <!-- route:begin --> block');
+  if (/<\/script|<!--/i.test(code)) throw new Error('front-route.js says </script or <!--, which would end or change the inline script it is made into');
+  const after = before.replace(ROUTE_BLOCK, () => `<!-- route:begin -->\n<script>${code}</script>\n<!-- route:end -->`);
+  if (after === before) return [];
+  if (write) writeFileSync(WELD_HTML, after);
+  return ['index.html does not carry front-route.js'];
+}
+function frontWhole() {
+  const text = readFileSync(WELD_HTML, 'utf8'), early = /<link rel="preload" href="\/front\/page\.css\?cb=[0-9a-f]{8}" as="style" fetchpriority="low">\n/, sheet = /<!-- the page's own sheet, whole:[^\n]*-->\n<link rel="stylesheet" href="\/front\/page\.css\?cb=[0-9a-f]{8}" media="print" id="page-css">\n/;
+  for (const re of [early, sheet, FIRST_BLOCK]) if (text.split(re).length !== 2) throw new Error(`index.html should have one ${re}: update frontWhole in build/build.mjs`);
+  return text.replace(early, '').replace(sheet, '').replace(FIRST_BLOCK, () => `<style>\n${readFileSync(PAGE_CSS, 'utf8').trimEnd()}\n</style>`);
+}
 // The front page's Deposit card, drawn by its own module (dapp/front/tile.js) and written into the page, so the first paint has the card and not a stand-in for it.
 // The pages made from the front page open on something else, or never show it: their copies leave it out (noTile).
 const TILE_BLOCK = /<!-- tile:begin -->[\s\S]*?<!-- tile:end -->/;
@@ -636,6 +679,47 @@ function noTile(text) {
   if (!TILE_BLOCK.test(text) || (text.match(STORY_PRELOAD) || []).length !== 7) throw new Error('index.html should have a <!-- tile:begin --> block and preload the 7 files of the story\'s picture: update noTile in build/build.mjs');
   return text.replace(TILE_BLOCK, '').replace(STORY_PRELOAD, '');
 }
+// The fast bridge page's card and its table of costs, drawn by their own module (dapp/fast/parts.js) and written into the page in the same way.
+const { cardHtml, costsHtml, costWait } = await import('../dapp/fast/parts.js');
+function fastCard(write) {
+  const file = join(DAPP_DIR, 'fast/index.html'), before = readFileSync(file, 'utf8');
+  let after = before;
+  for (const [name, html] of [['card', cardHtml()], ['costs', costsHtml(costWait())]]) {
+    const block = new RegExp(`<!-- ${name}:begin -->[\\s\\S]*?<!-- ${name}:end -->`);
+    if (!block.test(after)) throw new Error(`fast/index.html has no <!-- ${name}:begin --> block`);
+    after = after.replace(block, () => `<!-- ${name}:begin -->${html}<!-- ${name}:end -->`);
+  }
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['fast/index.html does not hold the card fast/parts.js draws'];
+}
+// The Vote page as it opens, before its list is read: the two cards dapp/govern/parts.js draws, written into the page.
+const { listHtml, sideHtml } = await import('../dapp/govern/parts.js');
+function voteCards(write) {
+  const file = join(DAPP_DIR, 'govern/index.html'), before = readFileSync(file, 'utf8');
+  let after = before;
+  for (const [name, html] of [['list', listHtml()], ['side', sideHtml()]]) {
+    const block = new RegExp(`<!-- ${name}:begin -->[\\s\\S]*?<!-- ${name}:end -->`);
+    if (!block.test(after)) throw new Error(`govern/index.html has no <!-- ${name}:begin --> block`);
+    after = after.replace(block, () => `<!-- ${name}:begin -->${html}<!-- ${name}:end -->`);
+  }
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['govern/index.html does not hold the cards govern/parts.js draws'];
+}
+// The farm page's form, drawn by its own module (dapp/trade/farm-form.js) and written into the page with its styles (dapp/trade/farm-form.css), so the first paint has the form and not
+// an empty card. /rewards/ shows the same form when its row is opened, and loads both files then.
+const FARM_BLOCK = /<!-- farm-form:begin -->[\s\S]*?<!-- farm-form:end -->/, FARM_STYLES = /\/\* farm-form:begin [^*]*\*\/[\s\S]*?\/\* farm-form:end \*\//;
+const { farmHtml, FARM_PAGE } = await import('../dapp/trade/farm-form.js');
+function farmForm(write) {
+  const file = join(DAPP_DIR, 'farm', 'index.html'), before = readFileSync(file, 'utf8'), css = bareCss(readFileSync(join(DAPP_DIR, 'trade', 'farm-form.css'), 'utf8'));
+  for (const re of [FARM_BLOCK, FARM_STYLES]) if (!re.test(before)) throw new Error(`farm/index.html has no ${re} block`);
+  const after = before.replace(FARM_BLOCK, () => `<!-- farm-form:begin -->${farmHtml(FARM_PAGE)}<!-- farm-form:end -->`)
+    .replace(FARM_STYLES, () => `/* farm-form:begin (trade/farm-form.css, written here by the build: edit that file) */\n${css}\n/* farm-form:end */`);
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['farm/index.html does not hold the form trade/farm-form.js draws, or its styles'];
+}
 // What dapp/lander/contracts.js says is live, written into the front page (build/live.mjs); /tac/ and /spx/ are made from it afterwards.
 function liveParts(write) {
   const before = readFileSync(WELD_HTML, 'utf8'), after = livePage(before);
@@ -643,17 +727,35 @@ function liveParts(write) {
   if (write) writeFileSync(WELD_HTML, after);
   return ['index.html does not say what lander/contracts.js says is live'];
 }
+// A file under dapp/ as it is now: its text, its token and what it imports, each worked out once for as long as the file does not change. The walks below go
+// through the same few hundred modules for every page, and read each of them hundreds of times over a build without this.
+const readOnce = new Map();
+function asIs(path) {
+  const file = join(DAPP_DIR, path), s = statSync(file, { bigint: true }), at = `${s.mtimeNs}:${s.size}`, had = readOnce.get(file);
+  if (had && had.at === at) return had;
+  const bytes = readFileSync(file), made = {}, once = (k, f) => (k in made ? made[k] : (made[k] = f()));
+  const now = {
+    at,
+    get text() { return once('text', () => bytes.toString('utf8')); },
+    get token() { return once('token', () => createHash('sha256').update(bytes).digest('hex').slice(0, 8)); },
+    get statics() { return once('statics', () => [...now.text.matchAll(STATIC_IMPORT)].map((m) => m[2]).filter((u) => /^[./]/.test(u))); },
+    get imports() { return once('imports', () => [...now.statics, ...[...now.text.matchAll(DYNAMIC_IMPORT)].map((m) => m[2]).filter((u) => /^[./]/.test(u))]); },
+    get code() { return once('code', () => now.text.replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '')); },
+  };
+  readOnce.set(file, now);
+  return now;
+}
 function pageCacheBust(files, write) {
   const drift = [];
   for (const rel of files) {
     const file = join(DAPP_DIR, rel);
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8');
-    const after = before.replace(/(["'])(\/[\w./-]+\.(?:js|css))\?cb=([A-Za-z0-9_-]+)\1/g, (m, q, path, got) => {
-      const src = join(DAPP_DIR, path);
-      if (!existsSync(src)) return m;
-      const want = createHash('sha256').update(readFileSync(src)).digest('hex').slice(0, 8);
-      if (got !== want) drift.push(`${rel} ${path} ?cb=${got} but sha256(dapp${path})=${want}`);
+    const after = before.replace(/(["'])(\.{0,2}\/[\w./-]+\.(?:js|css))\?cb=([A-Za-z0-9_-]+)\1/g, (m, q, path, got) => {
+      const at = new URL(path, `https://x/${rel}`).pathname;      // (a module a server imports as well names its neighbour as `./route.js`)
+      if (!existsSync(join(DAPP_DIR, at))) return m;
+      const want = asIs(at).token;
+      if (got !== want) drift.push(`${rel} ${path} ?cb=${got} but sha256(dapp${at})=${want}`);
       return `${q}${path}?cb=${want}${q}`;
     });
     if (write && after !== before) writeFileSync(file, after);
@@ -671,13 +773,49 @@ function pageCacheBust(files, write) {
 // written into the page as `WARM_MODULES`, and the page appends the same modulepreload links when something first reaches for it.
 // A page whose script is a file (a CSP without inline script) has a `<!-- warm:begin --><!-- warm:end -->` block instead: the same links inside an inert
 // <template>, which the script clones into the head. The root of this group may be named by the page's own modules rather than by the page.
+// A fourth group, after a third bar, is another such list for a page whose script holds the third: its links are in the page's #warm template (the front page's is the swap card).
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
 // The front page's module is a file (front/main.js), so its preload-later and preload-intent blocks are written there.
-const PRELOAD_CODE = { 'index.html': 'front/main.js', 'starfish/index.html': 'starfish/tracker.js', 'starfish/leaders/index.html': 'starfish/leaders/page.js', 'starfish/wallet/index.html': 'starfish/wallet/page.js' };
-const PRELOAD_PAGES = ['chat/index.html', 'providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'trade/tac/orders/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'taxis/index.html', 'starfish/index.html', 'starfish/wallet/index.html', 'starfish/leaders/index.html'];
+const PRELOAD_CODE = { 'index.html': 'front/main.js', 'starfish/index.html': 'starfish/tracker.js', 'starfish/leaders/index.html': 'starfish/leaders/page.js', 'starfish/wallet/index.html': 'starfish/wallet/page.js', 'tornado/index.html': 'tornado/page.js' };
+const PRELOAD_PAGES = ['chat/index.html', 'sats/index.html', 'providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'trade/tac/orders/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'taxis/index.html', 'starfish/index.html', 'starfish/wallet/index.html', 'starfish/leaders/index.html', 'tornado/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;
+// ── workers ──
+// A worker has no import map: it asks for its modules one import statement at a time, each at its bare URL, and every worker of every kind asks again, two to five round trips
+// before the first answer. So the scanners are made into one file, with what they import in it, and the module that starts one names that file with its token and the scanner it
+// wants as the worker's name (worker-start.js): one request for all of them the first time, and none after (the service worker keeps versioned files). The Bitcoin pool's is a file of
+// its own: half of it is a hash the others have no use for. The sources stay what is edited and read; nothing but a worker loads a made file. They go under /btc-pool/ because an
+// isolated page refuses a worker sent without the embedder policy, and the site sends that for everything there (tools/site-isolation-rules.mjs).
+const WORKER_DIR = 'btc-pool/workers';
+const WORKERS = { 'scan-worker.js': ['confidential-memo', 'confidential-chain-memo', 'confidential-bridge', 'confidential-tree', 'stealth-scan'], 'btc-pool-scan-worker.js': ['btc-pool-scan'] };
+const WORKER_STARTERS = Object.values(WORKERS).flat().map((n) => `${n}-workers.js`);
+// Made with the root's esbuild, the version package-lock.json names, wherever the build runs: `import 'esbuild'` takes build/'s own where that is installed, another version, which writes other bytes.
+const pinnedEsbuild = () => {
+  const want = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')).packages['node_modules/esbuild'].version, got = createRequire(join(ROOT, 'package.json'))('esbuild');
+  if (got.version !== want) throw new Error(`the worker files are made with esbuild ${want}, and this is ${got.version}: run npm ci at the root`);
+  return got;
+};
+async function workerFiles(write) {
+  const pinned = pinnedEsbuild();
+  // a module named with its token and without is one module, as in a page with a map
+  const plain = { name: 'plain', setup: (b) => b.onResolve({ filter: /\.js\?cb=/ }, (a) => b.resolve(a.path.split('?')[0].replace(/^\//, `${DAPP_DIR}/`), { resolveDir: a.resolveDir, kind: a.kind, importer: a.importer })) };
+  const made = await Promise.all(Object.entries(WORKERS).map(async ([file, names]) => {
+    // only the scanner asked for runs: esbuild wraps what is required in a function, and the rest of the file is never called
+    const contents = `${names.map((n) => `if (self.name === '${n}') require('./${n}-worker.js');`).join('\n')}\nif (!self.onmessage) throw new Error(\`no worker here is named "\${self.name}"\`);`;
+    const r = await pinned.build({ stdin: { contents, resolveDir: DAPP_DIR, sourcefile: `made/${file}` }, bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', charset: 'ascii', write: false, logLevel: 'error', plugins: [plain] });
+    return [`${WORKER_DIR}/${file}`, `// Made from ${names.map((n) => `/${n}-worker.js`).join(', ')} by build/build.mjs. Do not edit.\n${r.outputFiles[0].text}`];
+  }));
+  const drift = [];
+  if (write) mkdirSync(join(DAPP_DIR, WORKER_DIR), { recursive: true });
+  for (const [rel, text] of made) {
+    const file = join(DAPP_DIR, rel);
+    if (existsSync(file) && readFileSync(file, 'utf8') === text) continue;
+    drift.push(`${rel} is not what its sources make`);
+    if (write) writeFileSync(file, text);
+  }
+  return drift;
+}
 // ── import maps ──
 // A page that carries `<!-- importmap:begin --><!-- importmap:end -->` in its head (before its preload block) gets an import map that sends every
 // first-party module it can reach, through static or dynamic imports, to `path?cb=<token>`: the token is the first eight hex digits of that
@@ -686,26 +824,27 @@ const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_B
 // file once its bytes are checked against its token, so a repeat visit asks the network for none of them. A browser without import maps
 // loads the modules as it always did. The preload links name the same tokened URLs, which a map does not rewrite (a preload of the bare URL
 // would fetch the module twice). Inline, the map is script to the page's CSP: its hash is pinned in script-src, as the other inline scripts'
-// are, and a page that already pins a hash for an inline script of its own is not supported here yet.
+// are; a page that pins a hash for an inline script of its own (PINNED_PAGES) keeps that one first, where its pattern looks for it, and the map's after it.
+// Only a module that some importer names with no token needs a line: one always named with its token is already at the URL the map would give.
 const DYNAMIC_IMPORT = /\bimport\(\s*(['"])([^'"]+)\1\s*\)/g;
 const IMPORTMAP_BLOCK = /<!-- importmap:begin -->[\s\S]*?<!-- importmap:end -->/;
-const fileToken = (path) => createHash('sha256').update(readFileSync(join(DAPP_DIR, path))).digest('hex').slice(0, 8);
+const fileToken = (path) => asIs(path).token;
 function importMapOf(page) {
   if (!IMPORTMAP_BLOCK.test(page)) return null;
   const code = page.replace(HEAD_BLOCK, '').replace(IMPORTMAP_BLOCK, '').replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '').replace(WARM_BLOCK, '');
-  const reached = new Set();
+  const reached = new Set(), bare = new Set();
+  const see = (spec, from) => { const u = new URL(spec, from); if (!u.search) bare.add(u.pathname); walk(u.pathname); };
   const walk = (path) => {
     if (reached.has(path) || !path.endsWith('.js') || !existsSync(join(DAPP_DIR, path))) return;
     reached.add(path);
     if (path.startsWith('/vendor/') || path.endsWith('.min.js')) return;            // a bundle: nothing in it to follow
-    const text = readFileSync(join(DAPP_DIR, path), 'utf8');
-    for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of text.matchAll(re)) if (/^[./]/.test(m[2])) walk(new URL(m[2], `https://x${path}`).pathname);
+    for (const u of asIs(path).imports) see(u, `https://x${path}`);
   };
   const roots = ((/<!-- preload-roots:([^>]*?)-->/.exec(page) || [])[1] || '').split(/[\s|]+/).filter(Boolean);
   for (const m of code.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"?]+)/g)) roots.push(m[1]);
   for (const r of roots) walk(r.split('?')[0]);
-  for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of code.matchAll(re)) if (/^[./]/.test(m[2])) walk(new URL(m[2], 'https://x/').pathname);
-  const entries = new Map([...reached].sort().map((path) => [path, `${path}?cb=${fileToken(path)}`]));
+  for (const re of [STATIC_IMPORT, DYNAMIC_IMPORT]) for (const m of code.matchAll(re)) if (/^[./]/.test(m[2])) see(m[2], 'https://x/');
+  const entries = new Map([...reached].filter((path) => bare.has(path)).sort().map((path) => [path, `${path}?cb=${asIs(path).token}`]));
   const text = JSON.stringify({ imports: Object.fromEntries(entries) });
   return {
     entries, text,
@@ -718,13 +857,13 @@ function importMapOf(page) {
 function preloadBlocks(page) {
   const spec = (/<!-- preload-roots:([^>]*?)-->/.exec(page) || [])[1];
   if (!spec) return null;
-  const [roots, later = '', intent = ''] = spec.split('|');
+  const [roots, later = '', intent = '', fourth = ''] = spec.split('|');
   const code = page.replace(HEAD_BLOCK, '').replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '').replace(WARM_BLOCK, '');
   // the URL a root goes by is the one the page writes, or else the one a module already reached writes
   const urlOf = (path, seen = []) => {
     const re = new RegExp(`(["'])(${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\?cb=[A-Za-z0-9_-]+)?)\\1`);
     let m = re.exec(code);
-    for (const u of seen) { if (m) break; m = re.exec(readFileSync(join(DAPP_DIR, u.split('?')[0]), 'utf8').replace(LATER_BLOCK, '').replace(INTENT_BLOCK, '')); }
+    for (const u of seen) { if (m) break; m = re.exec(asIs(u.split('?')[0]).code); }
     if (!m) throw new Error(`preload root ${path} is not imported by the page`);
     return m[2];
   };
@@ -734,9 +873,7 @@ function preloadBlocks(page) {
       const path = url.split('?')[0], file = join(DAPP_DIR, path);
       if (!existsSync(file)) throw new Error(`preload: ${url} is not in dapp/`);
       seen.add(url);
-      for (const m of readFileSync(file, 'utf8').matchAll(STATIC_IMPORT)) {
-        if (/^[./]/.test(m[2])) { const u = new URL(m[2], `https://x${path}`); walk(u.pathname + u.search); }
-      }
+      for (const spec of asIs(path).statics) { const u = new URL(spec, `https://x${path}`); walk(u.pathname + u.search); }
     };
     for (const r of list.trim().split(/\s+/).filter(Boolean)) walk(urlOf(r, seen));
     return seen;
@@ -746,6 +883,7 @@ function preloadBlocks(page) {
   const first = reach(roots, new Set()), laterSeen = reach(later, new Set(first));
   const headUrls = fin([...first]), after = fin([...laterSeen].slice(first.size));
   const warm = fin([...reach(intent, new Set(laterSeen))].slice(laterSeen.size));
+  const own = [...reach(fourth, new Set(laterSeen))].slice(laterSeen.size).map((u) => (im ? im.url(u) : u));
   const head = headUrls.map((u) => `<link rel="modulepreload" href="${u}"${u.startsWith('/vendor/tacit-deps') ? ' fetchpriority="high"' : ''}>`);
   return {
     head: `<!-- preload:begin -->\n${head.join('\n')}\n<!-- preload:end -->`,
@@ -753,8 +891,8 @@ function preloadBlocks(page) {
       ? `// preload-later:begin\nfor (const u of ${JSON.stringify(after)}) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));\n// preload-later:end`
       : `// preload-later:begin\n// preload-later:end`,
     intent: `// preload-intent:begin\nconst WARM_MODULES = ${JSON.stringify(warm)};\n// preload-intent:end`,
-    warm: `<!-- warm:begin -->\n<template id="warm">\n${warm.map((u) => `<link rel="modulepreload" href="${u}">`).join('\n')}\n</template>\n<!-- warm:end -->`,
-    wantsIntent: !!intent.trim(),
+    warm: `<!-- warm:begin -->\n<template id="warm">\n${(fourth.trim() ? own : warm).map((u) => `<link rel="modulepreload" href="${u}">`).join('\n')}\n</template>\n<!-- warm:end -->`,
+    wantsIntent: !!intent.trim(), wantsWarm: !!fourth.trim(),
   };
 }
 function pagePreloads(write) {
@@ -768,8 +906,9 @@ function pagePreloads(write) {
     const codeRel = PRELOAD_CODE[rel], codeFile = codeRel && join(DAPP_DIR, codeRel), code = codeFile ? readFileSync(codeFile, 'utf8') : before;
     if (!LATER_BLOCK.test(code) && blocks.later.includes('for (')) throw new Error(`${codeRel || rel} has no preload-later block`);   // a page with nothing after the bar needs none (the trade page runs no inline script)
     if (blocks.wantsIntent && !INTENT_BLOCK.test(code) && !WARM_BLOCK.test(code)) throw new Error(`${codeRel || rel} has no preload-intent or warm block`);
+    if (blocks.wantsWarm && !WARM_BLOCK.test(before)) throw new Error(`${rel} has no warm block for the fourth group of its preload-roots`);
     const inCode = (t) => t.replace(LATER_BLOCK, () => blocks.later).replace(INTENT_BLOCK, () => blocks.intent).replace(WARM_BLOCK, () => blocks.warm);
-    const after = codeFile ? before.replace(HEAD_BLOCK, () => blocks.head) : inCode(before.replace(HEAD_BLOCK, () => blocks.head));
+    const after = codeFile ? before.replace(HEAD_BLOCK, () => blocks.head).replace(WARM_BLOCK, (was) => (blocks.wantsWarm ? blocks.warm : was)) : inCode(before.replace(HEAD_BLOCK, () => blocks.head));
     if (after !== before) { drift.push(`${rel} modulepreload links do not match the page's imports`); if (write) writeFileSync(file, after); }
     if (codeFile && inCode(code) !== code) { drift.push(`${codeRel} preload blocks do not match the page's imports`); if (write) writeFileSync(codeFile, inCode(code)); }
   }
@@ -783,12 +922,14 @@ function pageImportMaps(write) {
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8'), im = importMapOf(before);
     if (!im) continue;
-    if (PINNED_PAGES.some((pp) => pp.file === file)) throw new Error(`${rel} pins a hash for an inline script of its own: its import map is not supported yet`);
+    const own = PINNED_PAGES.find((pp) => pp.file === file), first = before.replace(IMPORTMAP_BLOCK, (x) => ' '.repeat(x.length)).search(/<script\b[^>]*\btype="module"|\brel="modulepreload"/);
+    if (first >= 0 && first < before.indexOf('<!-- importmap:begin -->')) throw new Error(`${rel}: the import map must come before the page's first module`);
     if (!/<!-- importmap:end -->\s*<!-- preload-roots:/.test(before) && before.indexOf('<!-- importmap:begin -->') > before.indexOf('<!-- preload:begin -->')) throw new Error(`${rel}: the import map must come before the preload links`);
     let after = before.replace(IMPORTMAP_BLOCK, () => im.block);
-    // script-src keeps its other sources and takes the map's hash in place of any earlier one
+    // script-src keeps its other sources, and the page's own hash if it pins one, and takes the map's in place of any earlier one
+    const pin = own ? verifyCspDigest(after, own.script) : null;
     after = after.replace(/(<meta http-equiv="Content-Security-Policy" content="[^"]*?script-src)([^;"]*)/, (_, head, sources) =>
-      `${head}${sources.replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g, '')} '${im.digest}'`);
+      `${head}${sources.replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g, '').replace(/^\s+'self'/, (self) => (pin ? `${self} '${pin}'` : self))} '${im.digest}'`);
     if (!after.includes(`'${im.digest}'`)) throw new Error(`${rel} has no script-src to pin the import map's hash in`);
     if (after !== before) { drift.push(`${rel} import map or its CSP hash is stale`); if (write) writeFileSync(file, after); }
   }
@@ -838,6 +979,8 @@ function verifyCspDigest(htmlText, script = INLINE_MODULE) {
 const INLINE_CLASSIC = /<script>([\s\S]*?)<\/script>/;
 const HASH_ONLY = { re: /script-src '(unsafe-inline|sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src '${d}'` };
 const PINNED_PAGES = [
+  // the front page's routing script, and with it every page made from the front page, which are made after this
+  { name: 'index.html', file: WELD_HTML, script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'verify.html', file: VERIFY_HTML, re: /script-src '(unsafe-inline|sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src '${d}'` },
   { name: 'stats/index.html', file: WELD_STATS_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'weld/keeper/index.html', file: WELD_KEEPER_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
@@ -847,6 +990,8 @@ const PINNED_PAGES = [
   ...['trade/index.html', ...TRADE_ASSETS.map(([, rel]) => rel)].map((rel) => ({ name: rel, file: join(DAPP_DIR, rel), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` })),
   // the rewards page settles two things before its first paint, inline in its head (a file of its own cost a round trip that held everything else back)
   { name: 'rewards/index.html', file: join(DAPP_DIR, 'rewards', 'index.html'), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
+  // the side menu's place, said before the first paint (side-early.js), stands in the farm page's head (build/chrome.mjs, `pinned`)
+  { name: 'farm/index.html', file: join(DAPP_DIR, 'farm', 'index.html'), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'ceremony/index.html', file: CEREMONY_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'secret-sats/index.html', file: SECRET_SATS_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'tacit-v1/index.html', file: TACIT_V1_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
@@ -855,12 +1000,15 @@ const PINNED_PAGES = [
   // the gas relay's deploy page: the same shape, for an ownerless contract with no arguments
   { name: 'admin/gas-relay/index.html', file: join(DAPP_DIR, 'admin', 'gas-relay', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the small redirect pages and the chain admin page: each pins its one classic inline script the same way
-  ...['swap', 'starfish/tornado', 'trade/cbtc', 'trade/teth', 'weld/stats', 'admin/tacit-chain'].map((dir) => ({ name: `${dir}/index.html`, file: join(DAPP_DIR, ...dir.split('/'), 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY })),
+  ...['starfish/tornado', 'trade/cbtc', 'trade/teth', 'weld/stats', 'admin/tacit-chain'].map((dir) => ({ name: `${dir}/index.html`, file: join(DAPP_DIR, ...dir.split('/'), 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY })),
 ];
 function updatePinnedCsp(page) {
   const htmlText = readFileSync(page.file).toString('utf8');
   const digest = verifyCspDigest(htmlText, page.script);
   if (!digest) return { changed: false, digest: null };
+  // (the policy names one script: a browser would refuse any other)
+  const inline = page.script === INLINE_CLASSIC ? htmlText.replace(/<!--[\s\S]*?-->/g, '').split('<script>').length - 1 : 1;
+  if (inline > 1) throw new Error(`${page.name} has ${inline} inline scripts, and its policy names one of them: make them one`);
   const after = htmlText.replace(page.re, page.put(digest));
   if (after === htmlText) return { changed: false, digest };
   writeFileSync(page.file, after);
@@ -923,7 +1071,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...await workerFiles(false), ...pageCacheBust(WORKER_STARTERS, false), ...pageCacheBust(CHROME_CB_FILES, false), ...liveParts(false), ...frontTile(false), ...farmForm(false), ...fastCard(false), ...voteCards(false), ...siteChrome(false), ...frontStyles(false), ...frontRoute(false), ...frontSheets(false), ...pageCacheBust(LOGIN_CB_FILES, false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(CHAT_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...swapPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -948,11 +1096,20 @@ async function main() {
     cb = updateCacheBust(html, appJs, preboot);
     console.log(`• Cache-bust token: ?cb=${cb.token}${cb.changed ? ' (updated)' : ' (unchanged)'} · preboot ?cb=${cb.prebootToken}`);
     if (cb.changed) html = readFileSync(HTML);
+    const workerDrift = await workerFiles(true);
+    console.log(`• scan workers' files: ${workerDrift.length ? `${workerDrift.length} made again` : 'unchanged'}`);
+    pageCacheBust(WORKER_STARTERS, true);
     pageCacheBust(CHROME_CB_FILES, true);                       // chrome.js's own imports first: its hash is what siteChrome stamps into every page
     console.log(`• what is live on the front page: ${liveParts(true).length ? 'updated' : 'unchanged'}`);
     console.log(`• the Deposit card in the front page: ${frontTile(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the card in the fast bridge page: ${fastCard(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the cards in the Vote page: ${voteCards(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the form in the farm page: ${farmForm(true).length ? 'updated' : 'unchanged'}`);
     const chromeDrift = siteChrome(true);
     console.log(`• header links and footer: ${chromeDrift.length ? `${chromeDrift.length} page(s) updated` : 'unchanged'}`);
+    console.log(`• the front page's first styles: ${frontStyles(true).length ? 'updated' : 'unchanged'}`);
+    const loginDrift = pageCacheBust(LOGIN_CB_FILES, true);
+    console.log(`• sign-in and sheets cache-bust: ${loginDrift.length ? `${loginDrift.length} token(s) updated` : 'unchanged'}`);
     const satsDrift = pageCacheBust(SATS_CB_FILES, true);
     console.log(`• sats page cache-bust: ${satsDrift.length ? `${satsDrift.length} token(s) updated` : 'unchanged'}`);
     const sheetsDrift = frontSheets(true);
@@ -1039,12 +1196,13 @@ async function main() {
     console.log(`• page import maps: ${mapDrift.length ? 'updated' : 'unchanged'}`);
     const preDrift = pagePreloads(true);
     console.log(`• page preloads: ${preDrift.length ? 'updated' : 'unchanged'}`);
-    if (preDrift.length) tradeAssetPages(true);                 // the trade page's copy for each asset carries its preloads too
+    if (preDrift.length || mapDrift.length) tradeAssetPages(true);   // the trade page's copy for each asset carries its map and preloads too
     if (preDrift.length) pageCacheBust(TRADE_CB_FILES, true);   // and the preloads sit in the head the page's own tokens are read from
     if (preDrift.length) pageCacheBust(WELD_CB_FILES, true);    // the front page's preload blocks are in front/main.js, whose token the page carries
     const harnessDrift = pageCacheBust(HARNESS_CB_FILES, true);
     console.log(`• swap test page cache-bust: ${harnessDrift.length ? `${harnessDrift.length} token(s) updated` : 'unchanged'}`);
 
+    console.log(`• the front page's routing script: ${frontRoute(true).length ? 'updated' : 'unchanged'}`);
     for (const page of PINNED_PAGES) {
       if (!existsSync(page.file)) continue;
       const v = updatePinnedCsp(page);
@@ -1065,21 +1223,25 @@ async function main() {
     // with every dapp edit doesn't belong in git history. Round-trip
     // verified before writing so the artifact can never decode to bytes
     // other than the exact tacit.js the ?cb token was derived from.
-    console.log('• Compressing tacit.js (brotli q11)...');
     mkdirSync(OUT_DIR, { recursive: true });
-    brBytes = brotliCompressSync(appJs, { params: {
-      [zlibConst.BROTLI_PARAM_QUALITY]: 11,
-      // 16MB window (RFC 7932 max for standard streams — every browser's
-      // Content-Encoding: br decoder accepts it). Node defaults to 22
-      // (4MB), which leaves ratio on the table for a ~5MB input. This is
-      // NOT the non-standard LARGE_WINDOW extension.
-      [zlibConst.BROTLI_PARAM_LGWIN]: 24,
-      [zlibConst.BROTLI_PARAM_SIZE_HINT]: appJs.length,
-    } });
-    if (!brotliDecompressSync(brBytes).equals(appJs)) {
-      throw new Error('tacit.js.br round-trip mismatch — refusing to emit');
+    // The copy made last time is kept while it still unpacks to these exact bytes: q11 is most of a build's time, and tacit.js seldom changes between two.
+    try { const kept = readFileSync(BR_OUT); if (brotliDecompressSync(kept).equals(appJs)) brBytes = kept; } catch { /* none yet, or not readable */ }
+    console.log(brBytes ? '• tacit.js (brotli q11): unchanged' : '• Compressing tacit.js (brotli q11)...');
+    if (!brBytes) {
+      brBytes = brotliCompressSync(appJs, { params: {
+        [zlibConst.BROTLI_PARAM_QUALITY]: 11,
+        // 16MB window (RFC 7932 max for standard streams — every browser's
+        // Content-Encoding: br decoder accepts it). Node defaults to 22
+        // (4MB), which leaves ratio on the table for a ~5MB input. This is
+        // NOT the non-standard LARGE_WINDOW extension.
+        [zlibConst.BROTLI_PARAM_LGWIN]: 24,
+        [zlibConst.BROTLI_PARAM_SIZE_HINT]: appJs.length,
+      } });
+      if (!brotliDecompressSync(brBytes).equals(appJs)) {
+        throw new Error('tacit.js.br round-trip mismatch — refusing to emit');
+      }
+      writeFileSync(BR_OUT, brBytes);
     }
-    writeFileSync(BR_OUT, brBytes);
     console.log(`  ${BR_OUT}`);
     console.log(`  ${brBytes.length.toLocaleString()} bytes (${(100 * brBytes.length / appJs.length).toFixed(1)}% of raw) · ${sha384b64(brBytes)}`);
   }

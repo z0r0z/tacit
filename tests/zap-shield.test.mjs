@@ -91,9 +91,9 @@ function cardWith({ coin = { ticker: 'x:spx', id: '0xid', tdec: 8, scale: '1', s
   const H = { moves: { poolCoin: () => coin, zapShield: async (...a) => { log.hosted.push(a); return host.result === undefined ? true : host.result; }, ...(host.moves || {}) } };
   if (host.throws) H.moves.zapShield = async () => { throw new Error(host.throws); };
   const Rx = { ...R, quoteEthToToken: async (o) => { log.quoted.push(o); return typeof quote === 'function' ? quote(o) : quote; } };
-  const mk = new Function('H', 'S', 'R', 'within', 'chainTime', 'chainDeadline', 'say', 'requote', 'ethCall', 'esc', 'buyQuote', `${atMinSrc}\n${zapOneOfSrc}\n${zapOneSrc}\nreturn { zapOne, zapOneOf };`);
+  const mk = new Function('H', 'S', 'R', 'within', 'chainTime', 'chainDeadline', 'say', 'requote', 'ethCall', 'esc', 'buyQuote', 'wordsOf', `${atMinSrc}\n${zapOneOfSrc}\n${zapOneSrc}\nreturn { zapOne, zapOneOf };`);
   // buyQuote is the card's quoter with its fallback to the aggregator's route: here the quoter alone, which is what answers (or does not) in these cases
-  const api = mk(H, S, Rx, (p) => p, async () => {}, () => BigInt(f0.deadline), (...a) => log.said.push(a), () => { log.requotes++; }, async () => '0x', (x) => String(x), (o) => Rx.quoteEthToToken(o));
+  const api = mk(H, S, Rx, (p) => p, async () => {}, () => BigInt(f0.deadline), (...a) => log.said.push(a), () => { log.requotes++; }, async () => '0x', (x) => String(x), (o) => Rx.quoteEthToToken(o), (e) => e?.message || String(e));
   return { ...api, S, log };
 }
 const f0 = fixtures[0];
@@ -195,7 +195,7 @@ test('the press: go() tries the one transaction before it reads a balance or ask
   const go = grab(cardSrc, /^async function go\(/m);
   const at = go.indexOf("P.kind === 'zap' && H.moves?.zapShield && await zapOne(P)");
   assert.ok(at > 0, 'go() calls zapOne for the zap, if the host has zapShield');
-  assert.ok(at < go.indexOf('balanceNow(P.get, from)') && at < go.indexOf('await prepare(P, from)'), 'before the two steps begin');
+  assert.ok(at < go.indexOf('balanceNow(P.get, from)') && at < go.indexOf('await preparing(P, from)'), 'before the two steps begin');
   assert.ok(go.slice(at, at + 200).includes('S.busy = false; paintQuote(); return;'), 'and a taken press leaves the card as it was');
   assert.ok(!/S\.slip/.test(zapOneSrc), 'zapOne reads P.slip, not the card\'s slippage after the awaits');
   assert.ok(/atMin\([^\n]*, P\.r\?\.min, P\.slip\)/.test(zapOneSrc), 'the quote starts from the slippage of the press');

@@ -61,7 +61,7 @@ test('a route the chain refuses would fail; a node that does not answer says not
 // ── the card ──
 // `lanes`: { id: { says, firm (what its route names; null: no route), pays (null: it would fail; 'down': no node answered) } }; `own`: what our own route pays, `ownRuns`: whether it would
 function quoting({ lanes, own = null, ownRuns = true, hold = null, kyberRoom = true } = {}) {
-  const S = { slip: 50, pay: 'eth', get: 'dai', hold: !!hold, pick: hold, busy: false }, clock = { at: 5_000_000 }, did = { firm: [], shown: [], control: 0 }, timers = [];
+  const S = { slip: 50, pay: 'eth', get: 'dai', hold: !!hold, want: hold, pick: hold, busy: false }, clock = { at: 5_000_000 }, did = { firm: [], shown: [], control: 0 }, timers = [];
   const src = card.slice(card.indexOf('const AVOID = new Map()'), card.indexOf('// A used-up allowance.')) + card.slice(card.indexOf('const TRIES = 3'), card.indexOf('const poolNet = ')).replace(/const trialsLoad = .*\n/, '');
   const names = { S, Date: { now: () => clock.at }, lc: (x) => String(x).toLowerCase(), now: () => Math.floor(clock.at / 1000), setTimeout: (f) => { timers.push(f); }, isEth: (x) => x === 'eth', R: { ZROUTER: 'z' }, netOf: (r) => Number(r.out), askable: (v) => v.id !== 'kyber' || kyberRoom,
     SV: { solverOf: (id) => ({ id, fwd: `fwd-${id}` }), firm: async (id) => { did.firm.push(id); const l = lanes[id], out = l.firm === undefined ? l.says : l.firm; return out == null ? null : { router: id, data: '0x', out: BigInt(out) }; }, snwapCall: (c) => ({ to: 'z', lane: c.router, minOut: c.minOut, value: c.amountIn }) }, checkSnwapCall: () => '',
@@ -73,10 +73,10 @@ function quoting({ lanes, own = null, ownRuns = true, hold = null, kyberRoom = t
     const trial = made.tryRoutes(rows, sq, { live: () => live, show });
     if (own) rows.push({ k: 'own', out: BigInt(own), agg: { callData: '0x', value: amountIn } });
     for (const [id, l] of Object.entries(lanes)) if (l.says && !made.shunned(id, 'eth', 'dai')) { rows.push(made.honest({ k: id, out: BigInt(l.says), sv: { id } }, sq)); show(); trial.look(); }
-    timers.splice(0).forEach((f) => f());
+    const before = trial.busy(); timers.splice(0).forEach((f) => f());
     for (let i = 0; i < 40; i++) await null;
     await new Promise((r) => setTimeout(r, 5));
-    return { rows, trial, top: () => rows[0]?.k };
+    return { rows, trial, before, top: () => rows[0]?.k };
   };
   return { S, did, clock, quote, ...made, over: () => { live = false; } };
 }
@@ -120,6 +120,13 @@ test('the next amount starts from what the routes paid, with no run for three mi
   await c.quote(350n); assert.deepEqual(c.did.firm.splice(0), ['b', 'a'], 'over twice the amount: run again'); assert.ok(!c.did.shown.splice(0).some((x) => /a:1000/.test(x)), 'and from the honest figures');
   c.clock.at += 181_000; await c.quote(350n); assert.equal(c.did.firm.splice(0).length, 2); c.did.shown.splice(0);
   await c.quote(5000n); assert.ok(c.did.shown.some((x) => /a:1000/.test(x)), 'for an amount nothing like it, nothing is assumed');
+});
+test('a price nobody has run counts as one still to come from the start, so the card keeps it dim; with no run to be had, it is said for good', async () => {
+  const c = quoting({ lanes: { a: { says: 1000, pays: 990 } } }), q = await c.quote();
+  assert.deepEqual([q.before, q.trial.busy(), c.did.shown], [1, 0, ['a:1000', 'a:1000', 'a:990*']]);
+  const ours = await quoting({ lanes: { a: { says: 1000, pays: 990 } }, own: 995 }).quote(); assert.deepEqual([ours.before, ours.trial.busy()], [0, 0], 'our own goes first: nothing on the card waits');
+  const k = quoting({ lanes: { kyber: { says: 1000, pays: 990 } }, kyberRoom: false }), z = await k.quote();
+  assert.deepEqual([z.before, z.trial.busy(), k.did.shown, k.did.firm], [1, 0, ['kyber:1000', 'kyber:1000'], []], 'said once more, now with nothing to wait for');
 });
 test('a route picked by hand stays on the list, KyberSwap is run only while it has a request to spare, and a result that comes too late changes nothing', async () => {
   const held = quoting({ lanes: { a: { says: 1000, pays: null }, b: { says: 999, pays: 999 } }, hold: 'a' });

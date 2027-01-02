@@ -7,8 +7,9 @@ import { lockOp } from './tacit-chain-lock.js';
 export { assetField };
 const te = new TextEncoder();
 const OP_HOP = 1;
-// 200 notes a page: this many pages is four million notes, far past any chain this wallet reads
+// at 200 notes a page, the fewest a leader gives, this many pages is four million notes: far past any chain this wallet reads
 const SCAN_PAGES_MAX = 20000;
+const SCAN_PAGE = 500, SCAN_AHEAD = 6;
 const OP_MIGRATE = 3;
 const OP_POOL = 4;
 
@@ -84,8 +85,21 @@ export const proposeBodyBytes = ({ chain, id, issued, exitShares }) => voteBodyB
 // The fewest shares worth at least `tierUnits` (TAC units, 1e-8) at the rate: what a vote proof's exit must open to for its tier.
 export const needShares = (tierUnits, rate) => { const [p, s] = rateOf(rate); return ceilDiv(BigInt(tierUnits) * s, p); };
 const hx = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+// hex digit by character code; 255 for anything else
+const NIB = new Uint8Array(128).fill(255); for (let i = 0; i < 16; i++) { NIB[i.toString(16).charCodeAt(0)] = i; NIB[i.toString(16).toUpperCase().charCodeAt(0)] = i; }
+// A page of the chain's note list is 200 memos and a first scan reads all of them: cut with a pattern and parsed pair by pair, they were three seconds of a page's thread (2027-01-01). Text that is not
+// plain hex is read as it always was.
+const unhex = (h) => {
+  const s = String(h), from = s.startsWith('0x') ? 2 : 0, o = new Uint8Array((s.length - from) >> 1);
+  for (let i = 0, at = from; i < o.length; i++, at += 2) {
+    const a = NIB[s.charCodeAt(at)], b = NIB[s.charCodeAt(at + 1)];
+    if (!(a < 16 && b < 16)) return Uint8Array.from(s.replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+    o[i] = a << 4 | b;
+  }
+  return o;
+};
 const bytes = (h, n, what) => {
-  const b = h instanceof Uint8Array ? h : Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+  const b = h instanceof Uint8Array ? h : unhex(h);
   if (n != null && b.length !== n) throw new Error(`tacit-chain-wallet: ${what} is not ${n} bytes`);
   return b;
 };
@@ -148,7 +162,10 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     for (let i = 0; i < str.length; i += 64) { const h = '0x' + str.slice(i, i + 64); nfList.push(h); nfSet.add(h); }
     return true;
   };
-  async function syncNullifiers(leader) {
+  // One read of the list at a time: each goes on from where the list kept here ends.
+  let nfRun = Promise.resolve();
+  const syncNullifiers = (leader) => (nfRun = nfRun.catch(() => {}).then(() => readNullifiers(leader)));
+  async function readNullifiers(leader) {
     if (typeof leader.nullifiers !== 'function' || !nfRoute) return null;
     for (let guard = 0; guard < 1000; guard++) {
       const r = await leader.nullifiers(nfList.length, 1000);
@@ -350,19 +367,31 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
     let next = from, rounds = 0;
-    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip)
+    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip): the largest page a leader gives, six ahead. Each is given to the workers as
+    // it lands, so they have the next one before this thread is done with the one before.
     const ahead = new Map();
-    const pageAt = (at) => { let p = ahead.get(at); if (!p) { p = leader.notes(at, 200); p.catch?.(() => {}); ahead.set(at, p); } return p; };
-    for (;;) {
-      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
-      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
-      const page = await pageAt(next);
-      ahead.delete(next);
-      if (page.leaves.length === 200 && page.next === next + 200) for (let at = page.next; at < page.total && at < page.next + 600; at += 200) pageAt(at);
-      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+    const openPage = async (page) => {
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
       if (openMany && memos.length) { try { said = await openMany(memos, k.memo.secret); } catch { said = null; } }
+      return { memos, said };
+    };
+    const pageAt = (at) => {
+      let p = ahead.get(at);
+      if (!p) { const read = Promise.resolve(leader.notes(at, SCAN_PAGE)); ahead.set(at, (p = { read, opened: read.then(openPage) })); p.opened.catch(() => {}); }
+      return p;
+    };
+    for (;;) {
+      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
+      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
+      const at = pageAt(next), page = await at.read;
+      ahead.delete(next);
+      const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
+      if (got >= 200 && page.next === next + got) for (let i = page.next; i < page.total && i < page.next + got * SCAN_AHEAD; i += got) pageAt(i);
+      // (on a long read the spent list, many pages too, is read beside the notes; what is added to it meanwhile is read at the end, below. One page of notes: it is read once, at the end)
+      if (record && rounds === 1 && page.next < page.total) syncNullifiers(leader).catch(() => {});
+      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+      const { memos, said } = await at.opened;
       page.leaves.forEach((leaf, i) => {
         const opened = said && said[i] !== undefined ? said[i] : openMemo(memos[i], k.memo.secret);
         if (!opened) return;

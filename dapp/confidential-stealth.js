@@ -53,7 +53,8 @@ export function makeConfidentialStealth({ keccak256, secp, signSchnorr, curveOrd
   const stealthRefundMsg = (chainBinding, lockLeaf, oCx, oCy, fee, oOwner) =>
     k(REFUND_DOMAIN, b32(chainBinding), b32(lockLeaf), b32(oCx), b32(oCy), be(fee, 8), b32(oOwner));
 
-  const _shared = (sharedPt) => modN(bToBig(keccak256(concat([ECDH_DOMAIN, compress(sharedPt)]))));
+  const _sharedScalar = (point) => modN(bToBig(keccak256(concat([ECDH_DOMAIN, point]))));
+  const _shared = (sharedPt) => _sharedScalar(compress(sharedPt));
 
   const oneTimeAddress = ({ recipientSpendPub, ephemeralPriv }) => {
     const B = ptFrom(recipientSpendPub);
@@ -63,10 +64,10 @@ export function makeConfidentialStealth({ keccak256, secp, signSchnorr, curveOrd
     return { ephemeralPub: hx(compress(G.multiply(e))), ownerPub: hx(xOnly(O)) };
   };
 
-  const recoverOneTimeKey = ({ recipientSpendPriv, ephemeralPub }) => {
+  // `point`: the shared point of the two keys (33 bytes), where it has been worked out already.
+  const recoverOneTimeKey = ({ recipientSpendPriv, ephemeralPub, point = null }) => {
     const b = modN(BigInt(recipientSpendPriv));
-    const E = ptFrom(ephemeralPub);
-    const s = _shared(E.multiply(b));
+    const s = _sharedScalar(point || compress(ptFrom(ephemeralPub).multiply(b)));
     const oneTimePriv = modN(b + s);
     return { oneTimePriv: hx(be(oneTimePriv, 32)), ownerPub: hx(xOnly(G.multiply(oneTimePriv))) };
   };

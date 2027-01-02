@@ -61,6 +61,7 @@ let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => (document.querySelector(s)?.textContent || '').replace(/\s+/g, ' ').trim(), sel);
 const until = (page, fn, arg, timeout = 20000) => page.waitForFunction(fn, arg, { timeout });
+const SIGN = 'dialog.bsheet[open]';      // the sign-in sheet
 // SHOTS=<dir> keeps a picture at the moments worth looking at.
 const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: true }); };
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
@@ -369,7 +370,6 @@ async function openPage(viewport, { wallet = false, reject = false, hash = '', s
     if (u.pathname === '/job') return json(chain.device.fail ? { status: 'failed', error: 'the guest rejects this input' } : { status: 'done', secs: 240, publicValues: '0x' + '20'.padStart(64, '0') + '55'.repeat(96), proof: '0x' + '66'.repeat(48) });
     return r.fulfill({ status: 404, headers: cors, body: '{}' });
   });
-  await ctx.route('**/walletconnect.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const WC_PROJECT_ID = "test"; export function announceWalletConnect() { return { provider: null, disconnect: async () => {} }; } export function wcSheets() { return { onPair() {}, onAsk() {} }; } export function dialogHost() { return () => ({}); }' }));
   const page = await ctx.newPage(), errors = [], blocked = []; await direct(ctx);
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource/.test(t)) errors.push(t.slice(0, 200)); } });
@@ -562,10 +562,10 @@ try {
   await shot(p, 'quote');
   await cfg(p, { indexMs: 300, settleMs: 1500, held: 10000000 });
   await p.click('#go');
-  await p.waitForSelector('.bsheet.top .opts');
-  const ways = await text(p, '.bsheet.top');
-  ok(/Ethereum wallet/.test(ways) && /Open your Tacit wallet/.test(ways) && !/Bitcoin wallet/.test(ways), 'the key is offered from an Ethereum wallet or a passkey (no Bitcoin wallet: that is tacit.finance\'s)');
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.waitForSelector(`${SIGN} [data-in="eth"]`);
+  const ways = await p.$$eval(`${SIGN} [data-in]`, (b) => b.map((x) => x.dataset.in)), lead = await text(p, `${SIGN} [data-in="eth"]`);
+  ok(ways[0] === 'eth' && /connected here/.test(lead) && ways.includes('passkey') && !ways.includes('btc'), `the key is offered from the wallet connected here first, then the other ways in (${lead}; ${ways.join(', ')})`);
+  await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => !document.querySelector('.bsheet'), null, 15000);
   await until(p, () => document.querySelector('#steps li')?.dataset.s === 'done');      // (the key's step stays under way while the page reads what the key holds)
   await shot(p, 'steps');
@@ -670,8 +670,7 @@ try {
   await p.fill('#amt', '0.03');
   await until(p, () => document.querySelector('#go').textContent === 'Sign in to make ETH private');
   await cfg(p, { pending: [{ index: 9, asset: '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', value: 2000000, txHash: '0x' + 'ee'.repeat(32) }] });
-  await p.click('#go'); await p.waitForSelector('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
-  await p.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
+  await p.click('#go');                                  // the wallet that opened it before is asked at once
   await until(p, () => /waiting to become private/.test(document.querySelector('#status').textContent), null, 30000);
   ok(r.log.sends.length === 3 && /Press Finish above/.test(await text(p, '#status')) && (await p.$('#finish')), `a key opened for a deposit looks for deposits waiting first, and stops to say so before it makes another (${r.log.sends.length} sends; ${await text(p, '#status')})`);
   await p.click('#mode-seg [data-mode="use"]');
@@ -985,9 +984,9 @@ try {
   await p.click('#mode-seg [data-mode="use"]'); await p.click('#held-re');
   await until(p, () => document.querySelector('#finish'), null, 20000);
   await p.click('#mode-seg [data-mode="get"]');
-  await cfg(p, { pending: [] });
   const finPosts = posts.length, finSends = r.log.sends.length;
   await p.click('#finish');
+  await cfg(p, { pending: [] });                            // (after the press: the page reads its deposits again every few seconds)
   await until(p, () => /They are private now/.test(document.querySelector('#status').textContent), null, 30000);
   u = await ux(p);
   ok(posts.length === finPosts && r.log.sends.length === finSends + 1 && r.log.sends.at(-1).tx.to.toLowerCase() === POOL.toLowerCase() && lastCall(u, 'buildWrap')[3] === 8 && u.calls.filter((c) => c[0] === 'useProver').slice(-2).map((c) => c[1]).join() === 'true,false', 'Finish proves the waiting deposit with your own credit and the wallet sends its settle');
@@ -1235,8 +1234,7 @@ try {
   await p.fill('#amt', '0.07');
   await until(p, () => document.querySelector('#go').textContent === 'Sign in to make ETH private', null, 20000);
   await p.click('#go');
-  await p.waitForSelector('.bsheet.top [data-in="eth"]');
-  await p.click('.bsheet.top [data-in="eth"]');
+  await p.click(`${SIGN} [data-in="eth"]`);
   await until(p, () => /Deposit sent/.test(document.querySelector('#status').textContent), null, 30000);
   for (let i = 0; i < 6 && !/not confirmed yet/.test(await text(p, '#status')); i++) { await p.clock.fastForward('06:00'); await p.waitForTimeout(400); }
   const slow = await text(p, '#status');
@@ -1265,7 +1263,7 @@ try {
     await until(rr.page, () => document.querySelector('#wallet-dot').classList.contains('on'));
     return rr;
   };
-  const signInNow = async () => { await p.waitForSelector('.bsheet.top [data-in="eth"]'); await p.click('.bsheet.top [data-in="eth"]'); };
+  const signInNow = () => p.click(`${SIGN} [data-in="eth"]`);
   const statusHas = (re, ms = 30000) => until(p, (s) => new RegExp(s).test(document.querySelector('#status').textContent), re.source, ms);
 
   // not proving at the press: said at once, with the holder's own credit or the deposit anyway, and nothing is sent

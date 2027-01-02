@@ -9,6 +9,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { chromium } from 'playwright-core';
 import * as V from '../dapp/shop/vault-core.js';
 import { MULTICALL3, encodeBatch, decodeBatch } from '../dapp/trade/batch.js';
+import { NFT_ROUTE } from './lib/nft-route.mjs';
 
 const UP = process.env.FORK_URL || 'https://gateway.tenderly.co/public/mainnet', PORT = Number(process.env.PORT || 8571), FORK = `http://127.0.0.1:${PORT}`, only = process.argv[2] || '', E = V.E18;
 const NFT = '0xCBd7EEe922ae52f536Ac0589e0f8D768975E5649', VAULT = V.VAULTS.habit.vault, OPS = '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2', FOUNDER = '0x231287ae7dF1601020a143b9C3D2287F3DF3b9e5', FIRST = BigInt(VAULT) < BigInt(V.TAC);
@@ -60,6 +61,9 @@ async function open(a, { batch = false, width = 1280 } = {}) {
     } catch (e) { return { no: e.message, code: e.code || -32000 }; }
   });
   await ctx.addInitScript(() => { window.ethereum = { isStub: true, on() {}, removeListener() {}, request: async ({ method, params }) => { const r = await window.__wallet(method, params); if ('ok' in r) return r.ok; throw Object.assign(new Error(r.no), { code: r.code }); } }; });
+  // our API's list of what an address holds: the vault's is asked for in the open, the visitor's own by the private route
+  const listed = async (who) => JSON.stringify({ ok: true, cards: (await idsOf(who)).map((i) => ({ collection: NFT, tokenId: String(i) })) });
+  await ctx.exposeFunction('__nft', (u) => { const url = new URL(u); return url.pathname === '/nft/holdings' ? listed(url.searchParams.get('owner')) : null; });
   await ctx.route('**/*', async (route) => {
     const req = route.request(), url = new URL(req.url()), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
     try {
@@ -67,9 +71,10 @@ async function open(a, { batch = false, width = 1280 } = {}) {
         let q = null; try { q = JSON.parse(req.postData() || 'null'); } catch { /* not a node's */ }
         const r = async ({ id: i, method, params }) => { const k = {}; asking.set(k, { what: `${method} ${String(params?.[0]?.data || params?.[0] || '').slice(0, 10)}`, at: Date.now() }); try { return { jsonrpc: '2.0', id: i, result: method === 'eth_getLogs' ? [] : await rpc(method, params) }; } catch (e) { return { jsonrpc: '2.0', id: i, error: { code: e.data ? 3 : -32000, message: e.message, ...(e.data ? { data: e.data } : {}) } }; } finally { asking.delete(k); } };
         if (q && [q].flat()[0]?.method) return await route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(Array.isArray(q) ? await Promise.all(q.map(r)) : await r(q)) });
-        if (url.pathname === '/nft/holdings') return await route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify({ ok: true, cards: (await idsOf(url.searchParams.get('owner'))).map((i) => ({ collection: NFT, tokenId: String(i) })) }) });
+        if (url.pathname === '/nft/holdings') return await route.fulfill({ contentType: 'application/json', headers, body: await listed(url.searchParams.get('owner')) });
         return await route.fulfill({ status: req.method() === 'OPTIONS' ? 204 : 404, headers });
       }
+      if (url.pathname === '/private-route.js' && !url.search.endsWith('real')) return await route.fulfill({ contentType: 'text/javascript', body: NFT_ROUTE });
       const file = resolve('dapp', '.' + (url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname));
       return file.startsWith(resolve('dapp') + '/') && existsSync(file) ? await route.fulfill({ path: file }) : await route.fulfill({ status: 404, body: '' });
     } catch { /* the page closed under it */ }

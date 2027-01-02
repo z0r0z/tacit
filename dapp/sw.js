@@ -23,13 +23,14 @@
 //   activate → delete old cache versions
 //   fetch → route by URL pattern, fall back to network on any error
 
-const CACHE_VERSION = 'v3-confirmed-tx-1h-ipfs-verified-37b8649a';
+const CACHE_VERSION = 'v3-confirmed-tx-1h-ipfs-verified-7b7af77c';
 const STATIC_CACHE  = `tacit-static-${CACHE_VERSION}`;
 const IMMUTABLE_CACHE = `tacit-immutable-${CACHE_VERSION}`;
 // Versioned files (see _tokenOf). Its own name, not tied to CACHE_VERSION: an entry is right for as long as its URL exists. A new label here
 // empties it for everyone on the worker's next activation (the purge below keeps only this name).
 const TOKENED_CACHE = 'tacit-tokened-v2';
-const TOKENED_KEEP = 400;
+const TOKENED_KEEP = 900;
+const KEEP_LOADED = 'tacit-keep-loaded';
 
 self.addEventListener('install', (event) => {
   // Activate immediately on update — don't wait for all tabs to close.
@@ -37,6 +38,8 @@ self.addEventListener('install', (event) => {
   // hotfix SW takes effect on the next page load without a manual
   // reload-twice dance for the user.
   self.skipWaiting();
+  // A page itself is never answered from here, so where the browser can be told so it asks the network at once, and does not start this worker first.
+  try { Promise.resolve(event.addRoutes?.({ condition: { requestMode: 'navigate' }, source: 'network' })).catch(() => {}); } catch { /* as it was */ }
 });
 
 self.addEventListener('activate', (event) => {
@@ -54,8 +57,38 @@ self.addEventListener('activate', (event) => {
     );
     // Take control of any pages that were loaded before this SW activated.
     await self.clients.claim();
+    // Keeping what that page loaded is asked for by a message to this worker itself: work held open here would hold back the page's own requests until it was done.
+    try { self.registration.active?.postMessage(KEEP_LOADED); } catch { /* the next visit keeps them */ }
   })());
 });
+self.addEventListener('message', (event) => { if (event.data === KEEP_LOADED) event.waitUntil(_keepLoaded().catch(() => {})); });
+
+// The first page a browser opens here loads before this worker runs, so none of its files were kept, and the next visit asked for every one again. What that page
+// loaded is still in the browser's own cache: it is copied from there, and only from there ('only-if-cached' makes no request), each file checked against its token
+// like any other. The files are found by their versioned URLs, in the open pages and then in each file found.
+const TOKENED_URL = /\/[\w./-]+\.(?:js|css)\?cb=[0-9a-f]{8}/g;
+async function _keepLoaded() {
+  const cache = await caches.open(TOKENED_CACHE), had = (url) => fetch(new Request(url, { cache: 'only-if-cached', mode: 'same-origin' }));
+  const seen = new Set(), todo = [], find = (text) => { for (const [u] of text.matchAll(TOKENED_URL)) if (!seen.has(u)) { seen.add(u); todo.push(u); } };
+  for (const c of await self.clients.matchAll({ type: 'window' })) {
+    if (new URL(c.url).origin !== self.location.origin) continue;
+    try { const r = await had(c.url.split('#')[0]); if (r.ok) find(await r.text()); } catch { /* not in the browser's cache */ }
+  }
+  const one = async () => {
+    while (todo.length) {
+      const url = new URL(todo.shift(), self.location.origin), token = _tokenOf(url);
+      if (!token) continue;
+      try {
+        const kept = await cache.match(url.href), r = kept || await had(url.href);
+        if (!r.ok || r.type !== 'basic' && !kept) continue;
+        if (!kept && await _tokenHex(r.clone()) !== token) continue;
+        if (!kept) await _keepTokened(cache, new Request(url.href), r.clone());
+        if (url.pathname.endsWith('.js')) find(await r.text());
+      } catch { /* this one is fetched when a page asks for it */ }
+    }
+  };
+  await Promise.all([one(), one(), one(), one()]);
+}
 
 // Cacheable request matchers. Each predicate returns the cache name to
 // use, or null if the request should pass through unchanged.
@@ -182,7 +215,7 @@ self.addEventListener('fetch', (event) => {
   // rules below, which answer only for the same files with no token in the URL.
   const token = _tokenOf(url);
   if (token) {
-    event.respondWith(_orNetwork(req, _tokenedFirst(req, token)));
+    event.respondWith(_orNetwork(req, _tokenedFirst(req, token, (p) => event.waitUntil(p))));
     return;
   }
 
@@ -229,7 +262,8 @@ function _tokenOf(url) {
 // not stored, so the worker cannot hold the wrong bytes under a token. On a network failure with nothing kept the request fails as it would
 // with no worker.
 // A kept copy is checked the same way each time it answers: one whose bytes do not match its token is dropped and the network is asked.
-async function _tokenedFirst(req, token) {
+// The answer goes out as soon as its bytes are checked; `later` holds the worker open while the copy is written.
+async function _tokenedFirst(req, token, later = (p) => p) {
   const cache = await caches.open(TOKENED_CACHE);
   const hit = await cache.match(req);
   if (hit) {
@@ -251,19 +285,23 @@ async function _tokenedFirst(req, token) {
         try { again = await fetch(new Request(req, { cache: 'reload' })); } catch { /* the first answer stands */ }
         if (again && again.status === 200 && again.type === 'basic' && await _tokenHex(again.clone()) === token) { resp = again; right = true; }
       }
-      if (right) {
-        const forCache = resp.clone();
-        await cache.put(req, forCache);
-        // a deploy gives a changed file a new URL and the earlier one is never asked for again: one version of a path is kept (these can be
-        // megabytes), and past that the oldest entries go
-        const mine = new URL(req.url), keys = await cache.keys();
-        await Promise.all(keys.filter((k) => { const u = new URL(k.url); return u.pathname === mine.pathname && u.search !== mine.search; }).map((k) => cache.delete(k)));
-        if (keys.length > TOKENED_KEEP * 1.25) await Promise.all(keys.slice(0, keys.length - TOKENED_KEEP).map((k) => cache.delete(k)));
-      }
+      if (right) later(_keepTokened(cache, req, resp.clone()).catch(() => { /* quota: the response still goes out */ }));
     } catch { /* quota, or a body that cannot be read twice: the response still goes out */ }
   }
   return resp;
 }
+
+// A deploy gives a changed file a new URL and the earlier one is never asked for again: one version of a path is kept (these can be megabytes), and past
+// TOKENED_KEEP files the oldest go.
+async function _keepTokened(cache, req, resp) {
+  await cache.put(req, resp);
+  const mine = new URL(req.url).search;
+  await Promise.all((await cache.keys(req, { ignoreSearch: true })).filter((k) => new URL(k.url).search !== mine).map((k) => cache.delete(k)));
+  if (++_kept % 50) return;
+  const keys = await cache.keys();
+  if (keys.length > TOKENED_KEEP * 1.25) await Promise.all(keys.slice(0, keys.length - TOKENED_KEEP).map((k) => cache.delete(k)));
+}
+let _kept = 0;
 
 // The first eight hex digits of the sha-256 of a response's body: the form the build gives a token.
 async function _tokenHex(resp) {

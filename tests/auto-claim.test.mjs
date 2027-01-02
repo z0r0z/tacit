@@ -250,7 +250,7 @@ test('the wallet switch holds for this sitting even where the browser keeps noth
 });
 
 test('the wallet row: it names the state, offers the other, and presses through setAutoClaim', () => {
-  assert.match(sheets, /<div class="kv"><span>Payments sent to you<\/span><b>\$\{claimingOff\(\) \? 'Claimed when you press' : 'Claimed for you'\}<\/b><button class="link" type="button" id="w-autoclaim"[^>]*>\$\{claimingOff\(\) \? 'claim for me' : 'stop claiming for me'\}<\/button><\/div>/, 'the row');
+  assert.match(sheets, /setting\('Payments sent to you', claimingOff\(\) \? 'Claimed when you press' : 'Claimed for you', html`<button class="link" type="button" id="w-autoclaim"[^>]*>\$\{claimingOff\(\) \? 'Claim for me' : 'Stop claiming for me'\}<\/button>`\)/, 'the row');
   assert.match(sheets, /\$\('#w-autoclaim'\)\.onclick = \(\) => \{ setAutoClaim\(!claimingOff\(\)\); keep\(\$\('#sheet-wallet'\), render\.wallet\); \};/, 'its press flips the switch and redraws the sheet');
   assert.match(sheets, /if \(ACLAIM\.busy \|\| !S\.key \|\| claimingOff\(\)\) return;/, 'the claim follows the same switch');
 });

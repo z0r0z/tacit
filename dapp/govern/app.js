@@ -1,20 +1,19 @@
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { esc } from '/trade/sheet.js?cb=222af970';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=d4b2bf29';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=e6c499d7';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=a719d4d2';
-import { openBtcWallet } from '/trade/btc-session.js?cb=c4e5583f';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=46c1276a';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
+import { CHOICE_RULE, SIDES, big, day, left, listHtml, mark, outcomeWord, passedOf, pctOf, sideHtml, sideOf, sidesOf, tac, totals } from '/govern/parts.js?cb=0036151f';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { watchPfps } from '/pfp.js?cb=6b83a852';
+import { watchPfps } from '/pfp.js?cb=5b4b74f2';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=d0bff2f7';
-import '/relay-route.js?cb=e224f2d6';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=1c6d54c4';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -26,12 +25,13 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=adcd56c7';
-const CHAIN_URL = '/govern/chain.js?cb=39f090ee';
+const TACIT_URL = '/tacit.js?cb=746d06ca';
+const CHAIN_URL = '/govern/chain.js?cb=81f2f5a3';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
-  filter: 'active', list: null, loadErr: '', p: null, route: { name: 'list' }, draft: null, choice: undefined, busy: false, tip: false, note: '', bad: false,
+  list: null, all: false, vErr: '', loadErr: '', p: null, route: { name: 'list' }, draft: null, choice: undefined, busy: false, tip: false, note: '', bad: false,
+  full: false, votesAll: false, listTop: 0,                      // a long text opened, every vote shown, and where the list was left
   chainOpen: undefined,                                           // whether the API counts Tacit chain TAC toward opening a proposal
   bal: null, weight: undefined,                                   // Ethereum: TAC now, and at the open proposal's snapshot (18 decimals)
   btc: null, btcReading: false, btcErr: '',                       // Bitcoin: TAC held by the open Tacit wallet (8 decimals)
@@ -58,13 +58,12 @@ $('#wallet-chip').hidden = false;
 let TS = null;
 const keyS = makeKeySession({
   moved: (why) => { keyS.lock(); S.btc = null; S.coins = null; say(why, true); render(); }, busy: () => S.busy,
-  ways: { btc: (k) => TS.turn(() => openBtcWallet(TS.T, { k, tPriv: TS.tPriv, passkey: isPasskeyAvailable() })), btcSeen: () => !!(window.btc_providers?.length || window.XverseProviders?.BitcoinProvider || window.LeatherProvider || window.unisat) },
 });
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 const tacitOn = () => keyS.unlocked;
 const gov = (fn) => TS.withKey((T) => fn(T.governanceApi()));
 keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null; S.tierOwn = false; S.own = ''; S.tip = false; chainReset(); render(); if (tacitOn()) { readBtc(); if (S.route.name === 'detail' ? chainCap(S.p) : chainOpenList()) readChain(S.route.name === 'detail' ? S.p : null); } });
-const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to vote with the TAC it holds on Bitcoin or the Tacit chain. Your exact balance stays private.' }).catch(() => {});
+const signIn = () => signInSheet(keyS, { here: conn.here(), why: 'Sign in to vote with the TAC your Tacit wallet holds. Your exact balance stays private.' }).catch(() => {});
 
 // ── data ──
 // a vote or a proposal that carries proofs goes through the private route (dapp/private-route.js apiFetch), so the API sees a forwarder and not the voter
@@ -78,15 +77,27 @@ async function getJson(path, init, f = fetch) {
 // a quiet refresh keeps the last good data on screen when a read fails; the error shows only when nothing has loaded
 async function loadList({ quiet = false } = {}) {
   if (!quiet) { S.loadErr = ''; render(); }
-  let read = false;
-  try { const j = await getJson('/proposals'); S.list = j.proposals || []; S.chainOpen = j.chain_open === true; S.loadErr = ''; read = true; } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
+  let read = false, same = false;
+  try {
+    const j = await getJson('/proposals'), list = j.proposals || [];
+    same = quiet && !openOf(list).length && JSON.stringify(list) === JSON.stringify(S.list);
+    S.list = list; S.chainOpen = j.chain_open === true; S.loadErr = ''; read = true;
+  } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
   // the dot on $TAC is for an open vote this browser has not shown: the list read here is what is open, and listing it is showing it
   if (read) { keepOpen(S.list); if (S.route.name === 'list') markSeen(openOf(S.list).map((p) => p.id)); }
-  if (S.route.name === 'list') { render(); if (chainOpenList()) readChain(null); }
+  // (nothing is open and nothing has changed: the rows stay as they are, and a key's focus on one of them with them)
+  if (S.route.name === 'list' && !same) { render(); if (chainOpenList()) readChain(null); }
 }
 const sameTally = (a, b) => a?.status === b?.status && JSON.stringify(a?.tally) === JSON.stringify(b?.tally);
+// A proposal is drawn at once from what is already here: as it was last shown, or the list's own copy, which has all of it but who voted. Opened by its address, the list
+// (asked for before the scripts ran) is usually in hand first, and is used the same way.
+const shown = new Map();
+const copyOf = (id) => shown.get(id) || S.list?.find((x) => x.id === id) || null;
 async function loadProposal(id, { quiet = false } = {}) {
-  if (!quiet) { S.p = null; S.loadErr = ''; render(); }
+  if (!quiet) {
+    S.p = copyOf(id); S.loadErr = ''; S.vErr = ''; render();
+    if (!S.p) loadList({ quiet: true }).then(() => { if (S.route.id === id && !S.p && (S.p = copyOf(id))) { S.loadErr = ''; render(); } });
+  }
   const had = S.p?.id === id ? S.p : null;
   let moved = false;
   try {
@@ -96,10 +107,11 @@ async function loadProposal(id, { quiet = false } = {}) {
     else p = (await getJson(`/proposal/${id}?votes=1`)).proposal;
     if (S.route.id !== id) return;
     moved = !!had && !sameTally(p, had);      // a vote came in: who is counted for whom may have changed with it
-    S.p = p; S.loadErr = ''; markSeen([id]);
+    S.p = p; S.loadErr = ''; S.vErr = ''; shown.set(id, p); markSeen([id]);
   } catch (e) {
     if (S.route.id !== id) return;
-    if (!had) S.loadErr = e.status === 404 ? 'No such proposal.' : 'Could not load this proposal. Try again in a moment.';
+    if (!S.p) S.loadErr = e.status === 404 ? 'No such proposal.' : 'Could not load this proposal. Try again in a moment.';
+    else if (!S.p.votes) S.vErr = 'Could not load who voted.';
   }
   render(); readWeight(); readCarry(moved); if (chainCap(S.p)) readChain(S.p);
 }
@@ -257,9 +269,7 @@ async function readChain(p) {
 }
 
 // ── format ──
-const big = (x) => { try { return BigInt(x || '0'); } catch { return 0n; } };
 const fmtTac = (base) => fmtUnits(big(base), 8, 2);
-const pctOf = (w, sum) => (sum > 0n ? Number((w * 1000n) / sum) / 10 : 0);
 const TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * TAC_BASE);    // the balance tiers a Bitcoin vote proves (worker GOV_TIERS)
 // A proposal opened with a step (`tier_step`, 1 TAC) takes any whole multiple of it as a Bitcoin vote's threshold, where one opened before takes
 // the six tiers only. On offer there: these marks, and a box for an amount of the holder's own, up to what the coins reach (`mostFor`). The page
@@ -287,31 +297,8 @@ function ownTier(text, p, most) {
 const ownTail = (tier, more) => (tier ? ` · ≥\u00a0${fmtTac(tier)}\u00a0TAC${more ? ' on Bitcoin' : ''}` : '');      // (the amount wraps as one piece)
 const provableTac = () => (S.coins ? S.coins.provable : S.btc);       // the most one Bitcoin proof can show; the balance when the wallet cannot say
 const floorBtc = BigInt(PROPOSE_FLOOR_TAC) * TAC_BASE, floorEth = BigInt(PROPOSE_FLOOR_TAC) * 10n ** 18n;
-function left(endsAt) {
-  const s = endsAt - Math.floor(Date.now() / 1000);
-  if (s <= 0) return 'ended';
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  return d > 0 ? `${d}d ${h}h left` : h > 0 ? `${h}h ${m}m left` : `${m}m left`;
-}
-const pill = (p) => {
-  const [cls, word] = p.status === 'active' ? ['live', 'Open'] : p.status === 'ended' ? ['wait', 'To tally'] : p.result?.passed ? ['done', 'Passed'] : ['shut', 'Closed'];
-  return `<span class="pill ${cls}">${word}</span>`;
-};
-const when = (p) => (p.status === 'active' ? left(p.voting_ends_at) : `ended ${new Date(p.voting_ends_at * 1000).toLocaleDateString()}`);
-const totals = (p) => (p.tally?.totals || []).map(big);
-// The yes / no / abstain rule of a new proposal (govChoiceSide in worker/src/governance.js): every choice is on a side, "Yes" or "Yes: …",
-// "No" or "No: …", and "Abstain" once. The sides decide: it passes when the quorum is met and Yes holds more TAC than No, and Abstain counts
-// toward the quorum only. A proposal opened before the rule carries no `choice_rule` and is counted choice by choice, as it always was.
-const CHOICE_RULE = 'yes-no-abstain-1';
-const SIDES = [['yes', 'Yes'], ['no', 'No'], ['abstain', 'Abstain']];
-const sideOf = (c) => (c === 'Abstain' ? 'abstain' : c === 'Yes' || /^Yes: \S/.test(c) ? 'yes' : c === 'No' || /^No: \S/.test(c) ? 'no' : null);
-// the TAC on each side of a proposal opened under the rule (t: its totals), or null for one opened before it
-const sidesOf = (p, t) => {
-  if (p?.choice_rule !== CHOICE_RULE) return null;
-  const sd = { yes: 0n, no: 0n, abstain: 0n };
-  (p.choices || []).forEach((c, i) => { const k = sideOf(c); if (k) sd[k] += t[i] ?? 0n; });
-  return sd;
-};
+const pill = (p) => `<span class="pill ${p.status === 'active' ? 'live' : p.status === 'ended' ? 'wait' : passedOf(p) ? 'done' : 'shut'}">${p.status === 'active' ? 'Open' : outcomeWord(p)}</span>`;
+const when = (p) => (p.status === 'active' ? left(p.voting_ends_at) : `ended ${day(p.voting_ends_at)}`);
 // a ruled proposal's choices side by side, Yes then No then Abstain, each side's in the order listed: [{ k, l, idx }] (idx: indexes into
 // p.choices), or null for a proposal opened before the rule (or one whose choices are not all on a side, which is then drawn choice by choice)
 const groupsOf = (p) => {
@@ -341,7 +328,8 @@ function face(key, px = 28) {
   return src ? `<img class="inv" src="${src}"${isAddr(key) ? ` data-pfp="${k}"` : ''} width="${px}" height="${px}" alt="">` : '';
 }
 const keyLabel = (hex) => `key ${esc(String(hex || '').slice(0, 8))}…`;
-const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? weiTag(p.proposer_pubkey, addrView(p.proposer_pubkey, 4), { both: true }) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
+// (their name is asked for together with the voters', once those are read)
+const proposer = (p) => `${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? (p.votes || S.vErr ? weiTag(p.proposer_pubkey, addrView(p.proposer_pubkey, 4), { both: true }) : addrView(p.proposer_pubkey, 4)) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}`;
 // per choice, the TAC from each chain, from the proposal's vote list (a Bitcoin vote counts its proven tier)
 function lanes(p) {
   const n = p.choices.length, btc = new Array(n).fill(0n), eth = new Array(n).fill(0n), chain = new Array(n).fill(0n);
@@ -349,8 +337,9 @@ function lanes(p) {
   return { btc, eth, chain };
 }
 const ago = (t) => { const s = Math.max(0, Math.floor(Date.now() / 1000) - t); return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
-const LANES = { btc: ['b', 'Bitcoin'], eth: ['e', 'Ethereum'], chain: ['c', 'Tacit chain'] };
+const LANES = { btc: ['b', 'Bitcoin', 'c-btc'], eth: ['e', 'Ethereum', 'c-eth'], chain: ['c', 'Tacit chain', 'tk-tac'] };
 const chainTag = (lane) => `<span class="lane ${LANES[lane][0]}">${LANES[lane][1]}</span>`;
+const chainMark = (lane) => `<span class="from" title="${LANES[lane][1]}"><svg class="tk xs" aria-hidden="true"><use href="#${LANES[lane][2]}"></use></svg><i class="sr">${LANES[lane][1]}</i></span>`;
 // this holder's own votes on a proposal, per chain
 const myVotes = (p) => ({
   eth: W.account ? (p.votes || []).find((v) => v.kind === 'public' && String(v.voter || '').toLowerCase() === W.account.toLowerCase()) : null,
@@ -375,7 +364,7 @@ function render() {
   // the ballot's amount menu and box are rebuilt with everything else: the one the holder is in keeps the focus, and the box its caret
   // (and so does any other control of the page the keyboard is on: a pick, a source's tick, the "i")
   const at = document.activeElement, inGov = at && at !== document.body && gov.contains(at);
-  const sel = !inGov ? '' : at.id ? `#${CSS.escape(at.id)}` : at.dataset?.src ? `input[data-src="${CSS.escape(at.dataset.src)}"]` : at.name === 'c' ? `#ballot input[name="c"][value="${CSS.escape(at.value)}"]` : '';
+  const sel = !inGov ? '' : at.id ? `#${CSS.escape(at.id)}` : at.dataset?.src ? `input[data-src="${CSS.escape(at.dataset.src)}"]` : at.name === 'c' ? `#ballot input[name="c"][value="${CSS.escape(at.value)}"]` : at.matches?.('a[href^="#"]') ? `a[href="${CSS.escape(at.getAttribute('href'))}"]` : '';
   let caret = null; try { if (sel && typeof at.selectionStart === 'number') caret = [at.selectionStart, at.selectionEnd]; } catch { /* a control with no caret */ }
   const held = sel ? { sel, caret } : null;
   const top = slot?.scrollTop || 0;
@@ -436,28 +425,21 @@ function dgSide() {
 // the holder's own TAC on each chain, and the way in to each
 function renderSide() {
   const side = $('#side'); if (!side) return;
-  const on = !!W.account, bt = tacitOn();
-  const ethB = on ? (S.bal == null ? '…' : `${esc(fmtUnits(S.bal, 18, 2))} TAC`) : '';
-  const btcB = bt ? (S.btcReading && S.btc == null ? 'Reading…' : S.btc == null ? '—' : `${esc(fmtTac(S.btc))} TAC`) : '';
-  side.innerHTML = `<p class="eyebrow">Your TAC</p>
-    <div class="acct">
-      <div class="acct-h">${on ? face(W.account, 40) : '<span class="inv ph"></span>'}<div><span class="lane e">Ethereum</span><b class="num">${on ? ethB : 'Not connected'}</b><small>${on ? addrView(W.account, 4) : 'The TAC in your wallet'}</small></div></div>
-      ${on ? '' : '<button class="btn ghost" type="button" id="side-connect">Connect wallet</button>'}
-    </div>
-    <div class="acct">
-      <div class="acct-h">${bt ? face(keyS.key.pubHex, 40) : '<span class="inv ph"></span>'}<div><span class="lane b">Bitcoin</span><b class="num">${bt ? btcB : 'Not open'}</b><small>${bt ? `Tacit ${keyLabel(keyS.key.pubHex)} · <button class="linkbtn" type="button" id="btc-lock">lock</button>` : 'The TAC in your Tacit wallet, kept private'}</small></div></div>
-      ${bt ? (S.btcErr ? `<p class="status err">${esc(S.btcErr)} <button class="linkbtn" type="button" id="btc-retry">Retry</button></p>` : '') : '<button class="btn ghost" type="button" id="side-tacit">Open Tacit wallet</button>'}
-    </div>
-    ${bt && (CH.worth != null || CH.reading || CH.err) ? `<div class="acct">
-      <div class="acct-h">${face(keyS.key.pubHex, 40)}<div><span class="lane c">Tacit chain</span><b class="num">${CH.worth != null ? `${esc(fmtTac(CH.worth))} TAC` : CH.reading ? 'Reading…' : '—'}</b><small>${CH.err ? esc(CH.err) : CH.pq?.elsewhere ? 'Your PQ ID’s notes are on another device.' : S.chainOpen ? 'Votes, and counts toward opening a proposal' : 'Counts on proposals that take chain votes'}</small></div></div>
-    </div>` : ''}
-    <div class="side-rule"></div>
-    <div class="kv"><span>To open a proposal</span><b class="num">${PROPOSE_FLOOR_TAC} TAC</b></div>
-    ${S.dg.avail === false ? '' : `<div class="kv" id="dg-side"><span>Delegation</span><b>${dgSide()}</b></div>`}
-    ${S.route.name === 'detail' ? '' : `<p class="note">A vote weighs the TAC held when its proposal opened. Vote from one chain or both at once: each counts on its own.</p>
-    <p class="note">A Bitcoin vote proves the TAC you hold clears a tier (1, 10, 100… TAC) without showing the amount. On newer proposals it can prove any whole amount you pick: the amount you prove is public, so typing all you hold shows it. TAC on the Tacit chain votes by tier, from your notes, and nothing is spent.</p>`}`;
-  $('#side-connect', side)?.addEventListener('click', () => conn.connect());
-  $('#side-tacit', side)?.addEventListener('click', signIn);
+  const hex = tacitOn() ? keyS.key.pubHex : '';
+  side.innerHTML = sideHtml({
+    floor: PROPOSE_FLOOR_TAC, dg: S.dg.avail === false ? null : dgSide(), notes: S.route.name !== 'detail',
+    eth: W.account ? { pic: face(W.account, 36), sub: addrView(W.account, 4), value: S.bal == null ? '…' : `${esc(fmtUnits(S.bal, 18, 2))} TAC` } : null,
+    btc: !hex ? null : {
+      pic: face(hex, 36), sub: `${keyLabel(hex)} · <button class="linkbtn" type="button" id="btc-lock">lock</button>`, value: S.btcReading && S.btc == null ? 'Reading…' : S.btc == null ? '—' : `${esc(fmtTac(S.btc))} TAC`,
+      err: S.btcErr ? `<p class="status err">${esc(S.btcErr)} <button class="linkbtn" type="button" id="btc-retry">Retry</button></p>` : '',
+    },
+    chain: !hex || (CH.worth == null && !CH.reading && !CH.err) ? null : {
+      pic: face(hex, 36), value: CH.worth != null ? `${esc(fmtTac(CH.worth))} TAC` : CH.reading ? 'Reading…' : '—',
+      note: CH.err ? esc(CH.err) : CH.pq?.elsewhere ? 'Your PQ ID’s notes are on another device.' : S.chainOpen ? 'Votes, and counts toward opening a proposal' : 'Counts on proposals that take chain votes',
+    },
+  });
+  $('#side-connect', side)?.addEventListener('click', (e) => { e.preventDefault(); conn.connect(); });
+  $('#side-tacit', side)?.addEventListener('click', (e) => { e.preventDefault(); signIn(); });
   $('#btc-lock', side)?.addEventListener('click', () => { keyS.lock(); });
   $('#btc-retry', side)?.addEventListener('click', readBtc);
   // from another view these links open the delegate page; on it, a link to the page it is on takes you to the part it names
@@ -470,32 +452,7 @@ function renderSide() {
   }));
 }
 
-function listView() {
-  const chips = [['active', 'Open'], ['ended', 'To tally'], ['closed', 'Closed'], ['', 'All']]
-    .map(([k, l]) => `<button class="chip-f${S.filter === k ? ' on' : ''}" type="button" data-f="${k}" aria-pressed="${S.filter === k}">${l}</button>`).join('');
-  let body;
-  if (S.loadErr) body = `<p class="status err">${esc(S.loadErr)} <button class="linkbtn" type="button" id="retry">Retry</button></p>`;
-  else if (S.list === null) body = '<div class="skel"></div><div class="skel"></div>';
-  else {
-    const rows = S.list.filter((p) => !S.filter || p.status === S.filter).sort((a, b) => b.created_at - a.created_at);
-    body = rows.length ? rows.map((p) => {
-      const t = totals(p), sum = t.reduce((a, b) => a + b, 0n);
-      let bi = 0; t.forEach((w, i) => { if (w > t[bi]) bi = i; });
-      const sd = sidesOf(p, t), sk = sd && (sd.yes > sd.no ? 'yes' : sd.no > sd.yes ? 'no' : sd.yes > 0n ? 'level' : 'abstain');
-      const lead = sum <= 0n ? '<span class="lead mute">No votes yet</span>'
-        : !sd ? `<span class="lead">${esc(p.choices[bi])} · ${pctOf(t[bi], sum)}%</span>`
-          : `<span class="lead">${sk === 'level' ? 'Yes and No level' : sk === 'abstain' ? 'Abstain only' : `${sk === 'yes' ? 'Yes' : 'No'} · ${pctOf(sd[sk], sum)}%`}</span>`;
-      const tl = p.tally || {};
-      return `<a class="prop" href="#${p.id}">
-        <span class="prop-top">${pill(p)}<span class="mute">${esc(when(p))}</span></span>
-        <span class="prop-t">${face(p.proposer_pubkey, 36)}<b>${esc(p.title)}</b></span>
-        <span class="mini"><i style="width:${sum > 0n ? pctOf(sd ? sd[sk === 'no' ? 'no' : sk === 'abstain' ? 'abstain' : 'yes'] : t[bi], sum) : 0}%"></i></span>
-        <span class="prop-meta">${lead}<span class="mute">${esc(fmtTac(tl.total_weight))} TAC · ${tl.private_voters || 0} Bitcoin · ${tl.public_voters || 0} Ethereum${tl.chain_voters ? ` · ${tl.chain_voters} Tacit chain` : ''}</span></span></a>`;
-    }).join('') : `<div class="blank"><p>No ${S.filter === 'active' ? 'open ' : ''}proposals${S.filter ? '' : ' yet'}.</p><a class="linkbtn" href="#new">Open one</a></div>`;
-  }
-  return `<div class="bar"><div class="chips" role="group" aria-label="Show">${chips}</div><span class="bar-r">${S.dg.avail === false ? '' : '<a class="btn sm ghost" href="#delegate" id="to-delegate">Delegate</a>'}<a class="btn sm" href="#new">New proposal</a></span></div>
-    <div class="props">${body}</div>`;
-}
+const listView = () => listHtml({ list: S.list, err: S.loadErr, all: S.all, delegate: S.dg.avail !== false, floor: PROPOSE_FLOOR_TAC, face });
 
 // the ballot's two sources: what each would count, and whether it can vote
 function sources(p) {
@@ -561,7 +518,7 @@ function srcRow(s, name, p) {
   const st = S.stepsFor === p.id ? S.steps[s.key] : undefined, on = S.use[s.key] && s.ready;      // (a vote's lines are its proposal's: one being read for minutes is not shown under another the holder has opened meanwhile)
   return `<label class="src${s.ready ? '' : ' off'}${on ? ' on' : ''}${s.hot ? ' hot' : ''}" id="src-${s.key}">
     <input type="checkbox" data-src="${s.key}" aria-label="Vote with ${esc(name.replace(/^Your /, 'your '))}" ${on ? 'checked' : ''} ${s.ready ? '' : 'disabled'}>
-    <span class="src-b"><span class="tags">${chainTag(s.key)}${s.key === 'chain' ? '<i class="new">New</i>' : ''}</span><span class="src-l">${esc(name)}</span>
+    <span class="src-b"><span class="tags">${chainTag(s.key)}</span><span class="src-l">${esc(name)}</span>
       <small>${esc(s.line)}${s.mine ? ` <b>Voted ${esc(p.choices[s.mine.choice] ?? '')}${isTier(s.mine) ? ` at ${esc(fmtTac(s.mine.weight))} TAC` : ''}.</b>` : ''}</small>
       ${s.key === 'chain' && s.ready ? '<small class="fine">The amount stays private. Your choice, the tier and a code for each note used (its nullifier) are public.</small>' : ''}
       ${st ? `<small class="${st.bad ? 'err' : st.ok ? 'ok' : ''}" id="step-${s.key}">${esc(st.text)}</small>` : ''}</span>
@@ -591,21 +548,21 @@ function detailView() {
   const t = totals(p), sum = t.reduce((a, b) => a + b, 0n), L = lanes(p);
   const btcSum = L.btc.reduce((a, b) => a + b, 0n), ethSum = L.eth.reduce((a, b) => a + b, 0n), chainSum = L.chain.reduce((a, b) => a + b, 0n);
   const showChain = chainCap(p) || chainSum > 0n || (p.tally?.chain_voters || 0) > 0;
-  const quorum = big(p.quorum);
+  const quorum = big(p.quorum), over = p.status !== 'active', known = !!p.votes;      // known: who voted has been read, and with it each chain's share (until then a bar is one length)
   // a row: a choice (or a side) with its TAC, its share of all the TAC voted, and a bar split by chain
-  const laneOf = (ix) => ({ b: ix.reduce((a, i) => a + L.btc[i], 0n), e: ix.reduce((a, i) => a + L.eth[i], 0n), c: ix.reduce((a, i) => a + L.chain[i], 0n) });
-  const track = (v) => `<div class="track" title="Bitcoin ${esc(fmtTac(v.b.toString()))} TAC · Ethereum ${esc(fmtTac(v.e.toString()))} TAC${showChain ? ` · Tacit chain ${esc(fmtTac(v.c.toString()))} TAC` : ''}"><i class="b" style="width:${pctOf(v.b, sum)}%"></i><i class="e" style="width:${pctOf(v.e, sum)}%"></i>${showChain ? `<i class="c" style="width:${pctOf(v.c, sum)}%"></i>` : ''}</div>`;
+  const laneOf = (ix) => ({ all: ix.reduce((a, i) => a + (t[i] ?? 0n), 0n), b: ix.reduce((a, i) => a + L.btc[i], 0n), e: ix.reduce((a, i) => a + L.eth[i], 0n), c: ix.reduce((a, i) => a + L.chain[i], 0n) });
+  const track = (v) => (!known ? `<div class="track"><i class="w" style="width:${pctOf(v.all, sum)}%"></i></div>` : `<div class="track" title="Bitcoin ${esc(fmtTac(v.b.toString()))} TAC · Ethereum ${esc(fmtTac(v.e.toString()))} TAC${showChain ? ` · Tacit chain ${esc(fmtTac(v.c.toString()))} TAC` : ''}"><i class="b" style="width:${pctOf(v.b, sum)}%"></i><i class="e" style="width:${pctOf(v.e, sum)}%"></i>${showChain ? `<i class="c" style="width:${pctOf(v.c, sum)}%"></i>` : ''}</div>`);
   const resRow = (i, label, cls = '', attr = '', drawn = '') => {
     const win = p.result && p.result.winner === i;
-    return `<div class="res${cls}${win ? ' win' : ''}"${attr}><div class="res-h"><span>${drawn || esc(label)}${win ? ' <i class="ok">✓</i>' : ''}</span><b class="num">${esc(fmtTac(t[i].toString()))} TAC · ${pctOf(t[i], sum)}%</b></div>
+    return `<div class="res${cls}${win ? ' win' : ''}"${attr}><div class="res-h"><span>${drawn || esc(label)}${win ? ' <i class="ok">✓</i>' : ''}</span><b class="num">${esc(tac(t[i]))} TAC · ${pctOf(t[i], sum)}%</b></div>
       ${track(laneOf([i]))}</div>`;
   };
   // under the rule the rows are grouped by side: a side with several options is one block, its total on top and its options joined beneath it
   const groups = groupsOf(p), sd = groups && sidesOf(p, t);
-  const sideLine = groups ? '<p class="note" id="rule" style="margin:0 0 14px">Passes when the quorum is met and Yes holds more TAC than No. Abstain counts toward the quorum only.</p>' : '';
+  const sideLine = groups && p.status !== 'closed' ? '<p class="note" id="rule">Passes when the quorum is met and Yes holds more TAC than No. Abstain counts toward the quorum only.</p>' : '';
   const ahead = sd && !p.result && (sd.yes > sd.no ? 'yes' : sd.no > sd.yes ? 'no' : ''), aheadTag = (k) => (k === ahead ? ' <i class="pill lead-tag">Ahead</i>' : '');
   const bars = !groups ? p.choices.map((c, i) => resRow(i, c)).join('') : groups.map((g) => (g.idx.length === 1 ? resRow(g.idx[0], p.choices[g.idx[0]], ' gsd', ` data-side="${g.k}"`, sideName(p.choices[g.idx[0]]) + aheadTag(g.k))
-    : `<div class="rgrp" data-side="${g.k}"><div class="res gsd"><div class="res-h"><span><span class="gside">${g.l}</span>${aheadTag(g.k)}</span><b class="num">${esc(fmtTac(sd[g.k].toString()))} TAC · ${pctOf(sd[g.k], sum)}%</b></div>
+    : `<div class="rgrp" data-side="${g.k}"><div class="res gsd"><div class="res-h"><span><span class="gside">${g.l}</span>${aheadTag(g.k)}</span><b class="num">${esc(tac(sd[g.k]))} TAC · ${pctOf(sd[g.k], sum)}%</b></div>
       ${track(laneOf(g.idx))}</div>${g.idx.map((i) => resRow(i, wordsOf(p.choices[i], g.l), ' sub')).join('')}</div>`)).join('');
   let act = '';
   if (p.status === 'active') {
@@ -633,32 +590,44 @@ function detailView() {
     act = `<div class="ballot mv"><p class="eyebrow">Result</p><p class="note" style="margin:0">Voting has closed. Anyone can record the final tally.</p>
       <button class="btn ghost" type="button" id="fin" ${S.busy ? 'disabled' : ''}>Record the result</button><p class="status" id="note" aria-live="polite"></p></div>`;
   } else {
-    const r = p.result || {}, ruled = r.choice_rule === CHOICE_RULE;
-    const outcome = !ruled ? (r.passed ? `Passed: <b>${esc(r.winner_choice)}</b> with ${esc(fmtTac(r.winner_weight))} TAC.` : 'Did not pass.')
-      : r.passed ? `Passed: <b>${esc(r.winner_choice)}</b>. Yes ${esc(fmtTac(r.yes_weight))} TAC, No ${esc(fmtTac(r.no_weight))} TAC.`
-        : `Did not pass: ${big(r.yes_weight) > big(r.no_weight) ? 'the quorum was not met' : big(r.yes_weight) + big(r.no_weight) === 0n ? 'no TAC voted Yes or No' : big(r.yes_weight) === big(r.no_weight) ? `Yes and No were level at ${esc(fmtTac(r.yes_weight))} TAC` : `No ${esc(fmtTac(r.no_weight))} TAC, Yes ${esc(fmtTac(r.yes_weight))} TAC`}.`;
-    act = `<div class="ballot"><p class="note" id="outcome" style="margin:0">${outcome} Final tally${p.result_cid ? `, <a href="https://ipfs.filebase.io/ipfs/${esc(p.result_cid)}" target="_blank" rel="noopener">pinned to IPFS</a>` : ''}.</p></div>`;
+    const r = p.result || {}, ruled = r.choice_rule === CHOICE_RULE, yes = big(r.yes_weight), no = big(r.no_weight), passed = passedOf(p);
+    const outcome = !ruled ? (r.passed ? `${passed ? 'Passed' : 'Did not pass'}: <b>${esc(r.winner_choice)}</b> with ${esc(tac(r.winner_weight))} TAC.` : `Did not pass${r.quorum_met === false ? ': the quorum was not met' : ''}.`)
+      : passed ? `Passed: <b>${esc(r.winner_choice)}</b>. Yes ${esc(tac(yes))} TAC${no > 0n ? `, No ${esc(tac(no))} TAC` : ''}.`
+        : `Did not pass: ${yes > no ? 'the quorum was not met' : yes + no === 0n ? 'no TAC voted Yes or No' : yes === no ? `Yes and No were level at ${esc(tac(yes))} TAC` : `No ${esc(tac(no))} TAC${yes > 0n ? `, Yes ${esc(tac(yes))} TAC` : ''}`}.`;
+    act = `<div class="out ${passed ? 'yes' : 'no'}">${mark(passed ? 'yes' : 'no')}<p id="outcome">${outcome}${p.result_cid ? ` <a href="https://ipfs.filebase.io/ipfs/${esc(p.result_cid)}" target="_blank" rel="noopener">Final tally, on IPFS</a>` : ''}</p></div>`;
   }
-  const votes = (p.votes || []).slice(0, 50);
-  const feed = votes.length ? `<div class="sec votes"><p class="eyebrow">Votes <span class="who">${p.votes.length}</span></p><div class="feed">${votes.map((v) => {
-    const btc = isBtc(v), ch = isChain(v);
-    return `<div class="vrow">${(ch ? noteFace(v.voter) : face(v.voter, 32)) || '<span class="inv"></span>'}<span class="vwho">${chainTag(ch ? 'chain' : btc ? 'btc' : 'eth')} ${ch ? noteLabel(v.voter) : btc ? keyLabel(v.voter) : isAddr(v.voter) ? weiTag(v.voter, addrView(v.voter, 4)) : '—'}</span>
-      <span class="vch">${esc(p.choices[v.choice] ?? '')}</span><b class="num">${btc || ch ? '≥ ' : ''}${esc(fmtTac(v.weight))}</b><span class="mute vt">${esc(ago(v.voted_at || 0))}${big(v.delegated_weight) > 0n ? ` · includes ${esc(fmtTac(v.delegated_weight))} TAC delegated by ${(v.delegators || []).filter((d) => d.counted).length}` : ''}</span></div>`;
-  }).join('')}</div></div>` : '';
+  const meta = `<div class="meta">
+      <div class="kv"><span>Proposed by</span><b class="who-f">${proposer(p)}</b></div>
+      <div class="kv"><span>Snapshot</span><b>${p.snapshot_height ? `<a href="https://mempool.space/block/${p.snapshot_height}" target="_blank" rel="noopener">Bitcoin ${p.snapshot_height}</a>` : '—'}${Number.isInteger(p.eth_snapshot_block) ? ` · <a href="https://etherscan.io/block/${p.eth_snapshot_block}" target="_blank" rel="noopener">Ethereum ${p.eth_snapshot_block}</a>` : ''}</b></div>
+      ${quorum > 0n ? `<div class="kv"><span>Quorum</span><b class="num">${esc(tac(sum))} of ${esc(tac(quorum))} TAC${sum >= quorum ? ' · met' : ''}</b></div>` : ''}
+    </div>`;
+  // a long text is cut short with a button that opens it (wire), so the results and the ballot are not a page of calldata away
+  const words = p.body ? `<div class="body${S.full ? '' : ' clip'}" id="body">${esc(p.body)}</div>${S.full ? '' : '<button class="btn ghost" type="button" id="more" hidden>Read all</button>'}` : '';
+  const voters = (n) => `${n || 0} vote${n === 1 ? '' : 's'}`, side = (k, cls, name, v, n) => (n || v > 0n ? `<span id="lane-${k}"><i class="dot ${cls}"></i>${name} ${known ? esc(tac(v)) : '…'} TAC · ${voters(n)}</span>` : '');
+  const results = `<div class="sec"><div class="res-legend"><h3 class="sec-h">Results</h3>${side('b', 'b', 'Bitcoin', btcSum, p.tally?.private_voters)}${side('e', 'e', 'Ethereum', ethSum, p.tally?.public_voters)}${showChain ? side('c', 'c', 'Tacit chain', chainSum, p.tally?.chain_voters) : ''}</div>
+      ${sideLine}${bars}</div>`;
+  const pinned = p.cid ? `<p class="note"><a href="https://ipfs.filebase.io/ipfs/${esc(p.cid)}" target="_blank" rel="noopener">The proposal on IPFS</a></p>` : '';
+  // one that is over leads with how it came out; an open one with what is asked
   return `${back}<div class="prop-top">${pill(p)}<span class="mute">${esc(when(p))}</span></div>
     <h2 class="ptitle">${esc(p.title)}</h2>
-    <div class="meta">
-      <div class="kv"><span>Proposed by</span><b>${proposer(p)}</b></div>
-      <div class="kv"><span>Snapshot</span><b>${p.snapshot_height ? `<a href="https://mempool.space/block/${p.snapshot_height}" target="_blank" rel="noopener">Bitcoin ${p.snapshot_height}</a>` : '—'}${Number.isInteger(p.eth_snapshot_block) ? ` · <a href="https://etherscan.io/block/${p.eth_snapshot_block}" target="_blank" rel="noopener">Ethereum ${p.eth_snapshot_block}</a>` : ''}</b></div>
-      ${quorum > 0n ? `<div class="kv"><span>Quorum</span><b class="num">${esc(fmtTac(sum.toString()))} / ${esc(fmtTac(quorum.toString()))} TAC${sum >= quorum ? ' · met' : ''}</b></div>` : ''}
-    </div>
-    ${p.body ? `<div class="body">${esc(p.body)}</div>` : ''}
-    <div class="sec"><div class="res-legend"><p class="eyebrow" style="margin:0">Results</p>
-      <span id="lane-b"><i class="dot b"></i>Bitcoin ${esc(fmtTac(btcSum.toString()))} TAC · ${p.tally?.private_voters || 0}</span><span id="lane-e"><i class="dot e"></i>Ethereum ${esc(fmtTac(ethSum.toString()))} TAC · ${p.tally?.public_voters || 0}</span>${showChain ? `<span id="lane-c"><i class="dot c"></i>Tacit chain ${esc(fmtTac(chainSum.toString()))} TAC · ${p.tally?.chain_voters || 0}</span>` : ''}</div>
-      ${sideLine}${bars}</div>
-    ${act}
-    ${feed}
-    ${p.cid ? `<p class="note"><a href="https://ipfs.filebase.io/ipfs/${esc(p.cid)}" target="_blank" rel="noopener">The proposal on IPFS</a></p>` : ''}`;
+    ${!over ? `${meta}${words}${results}${act}` : p.status === 'ended' ? `${results}${act}${meta}${words}` : `${act}${results}${meta}${words}`}
+    ${feedOf(p)}
+    ${pinned}`;
+}
+// who voted, the holder's own votes first and then the largest: the first few, and a button for all of them
+const FEED = 10;
+function feedOf(p) {
+  const n = p.votes ? p.votes.length : p.tally?.voters || 0;
+  if (!n) return '';
+  const head = `<div class="sec votes"><h3 class="sec-h">Votes <i>${n}</i></h3>`;
+  if (!p.votes) return `${head}${S.vErr ? `<p class="status err">${esc(S.vErr)} <button class="linkbtn" type="button" id="votes-retry">Retry</button></p>` : `<div class="props rows">${'<div class="skel row"></div>'.repeat(Math.min(n, 4))}</div>`}</div>`;
+  const mine = new Set(Object.values(myVotes(p)).filter(Boolean)), by = (v) => big(v.weight);
+  const all = [...p.votes].sort((a, b) => mine.has(b) - mine.has(a) || (by(b) > by(a) ? 1 : by(b) < by(a) ? -1 : (b.voted_at || 0) - (a.voted_at || 0)));
+  return `${head}<div class="feed">${(S.votesAll ? all : all.slice(0, FEED)).map((v) => {
+    const btc = isBtc(v), ch = isChain(v), lent = big(v.delegated_weight) > 0n;
+    return `<div class="vrow${mine.has(v) ? ' mine' : ''}">${(ch ? noteFace(v.voter) : face(v.voter, 32)) || '<span class="inv"></span>'}<span class="vwho">${chainMark(ch ? 'chain' : btc ? 'btc' : 'eth')} ${ch ? noteLabel(v.voter) : btc ? keyLabel(v.voter) : isAddr(v.voter) ? weiTag(v.voter, addrView(v.voter, 4)) : '—'}${mine.has(v) ? '<i class="you">you</i>' : ''}</span>
+      <span class="vch">${esc(p.choices[v.choice] ?? '')}</span><b class="num">${btc || ch ? '≥ ' : ''}${esc(tac(v.weight))}</b><span class="mute vt">${esc(ago(v.voted_at || 0))}</span>${lent ? `<span class="mute vd">includes ${esc(tac(v.delegated_weight))} TAC delegated by ${(v.delegators || []).filter((d) => d.counted).length}</span>` : ''}</div>`;
+  }).join('')}</div>${!S.votesAll && all.length > FEED ? `<button class="btn ghost" type="button" id="votes-all">Show all ${all.length} votes</button>` : ''}</div>`;
 }
 
 // What the connected wallet counts toward the floor, in TAC units (8 dp): what it holds, and what is handed to it with the right to open proposals.
@@ -692,7 +661,7 @@ function topUpNote(short) {
   return `<p class="note" id="f-topup" style="margin:6px 0 0">${lead} ${rest}</p>`;
 }
 
-const DURATIONS = [['86400', '1d'], ['259200', '3d'], ['604800', '7d'], ['1209600', '14d'], ['2592000', '30d']];
+const DURATIONS = [['86400', '1 day'], ['259200', '3 days'], ['604800', '7 days'], ['1209600', '14 days'], ['2592000', '30 days']];
 function newView() {
   const d = S.draft || (S.draft = { title: '', body: '', category: 'general', dur: '604800', quorum: '', yes: [''], no: [''] });
   const short = ethShort(), topUp = !!short && S.chainOpen === true && tacitOn() && CH.worth != null && CH.worth >= short;
@@ -704,7 +673,7 @@ function newView() {
   const label = S.busy ? (from === 'btc' ? 'Proving your TAC…' : 'Waiting for your wallet…') : !on ? (from === 'eth' ? 'Connect wallet' : 'Open Tacit wallet') : known && !enough ? (from === 'btc' && S.btc >= floorBtc ? `Your largest ${S.coins.maxCoins} coins hold under ${PROPOSE_FLOOR_TAC} TAC` : `Needs ${PROPOSE_FLOOR_TAC} TAC to open`) : 'Sign and open';
   const fromRow = `<div class="seg two-way" role="radiogroup" aria-label="Open from">${[['eth', 'Ethereum wallet'], ['btc', 'Tacit wallet (Bitcoin)']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${from === k}" class="${from === k ? 'on' : ''}" data-from="${k}">${l}</button>`).join('')}</div>`;
   return `<p class="eyebrow"><a href="#">← All proposals</a></p><h2 class="ptitle">New proposal</h2>
-    <p class="lede">Put a question to TAC holders. They vote with the TAC they hold, on Bitcoin, Ethereum or the Tacit chain, for as long as you choose.</p>
+    <p class="lede">Put a question to TAC holders. They answer with the TAC they hold, from Bitcoin, Ethereum or the Tacit chain.</p>
     <form class="form" id="newform" data-from="${from}">
       <label class="f"><span class="lbl">Title <i class="cnt" id="f-cnt">${d.title.length}/140</i></span><input class="fld" id="f-title" maxlength="140" value="${esc(d.title)}" placeholder="A short question holders can answer" required></label>
       <label class="f"><span class="lbl">Details</span><textarea class="fld" id="f-body" rows="7" maxlength="12000" placeholder="What you propose, why, and any links">${esc(d.body)}</textarea></label>
@@ -777,14 +746,14 @@ function delegateView() {
   const current = me
     ? `<div class="kv"><span>Delegate</span><b class="who-f">${face(me.to, 22)}${nameFor(me.to) ? `${esc(nameFor(me.to))} · ${addrView(me.to, 5)}` : weiTag(me.to, addrView(me.to, 4), { both: true })}</b></div>
        <div class="kv"><span>Rights</span><b>${rightsWord(me.rights)}</b></div>
-       <div class="kv"><span>Since</span><b>${esc(new Date(me.at * 1000).toLocaleDateString())}</b></div>
+       <div class="kv"><span>Since</span><b>${esc(day(me.at))}</b></div>
        <button class="btn ghost" type="button" id="dg-off" ${S.busy ? 'disabled' : ''} style="margin-top:10px">${S.busy ? 'Waiting…' : 'Take it back'}</button>`
     : '<p class="note" style="margin:0">You have not delegated. Your TAC votes only when you do.</p>';
   const list = yours?.count
     ? `<div class="feed">${yours.delegators.map((x) => `<div class="vrow">${face(x.address, 32)}<span class="vwho">${weiTag(x.address, addrView(x.address, 4))}</span><span class="vch">${rightsWord(x.rights)}</span><b class="num">${esc(fmtTac(x.weight))}</b></div>`).join('')}</div>${yours.truncated ? '<p class="note">More holders than this list shows.</p>' : ''}`
     : '<p class="note" style="margin:0">Nobody has delegated to this wallet.</p>';
   return `${back}<h2 class="ptitle">Delegate your vote</h2>
-    <p class="lede">Let someone you trust vote with the TAC in your Ethereum wallet. It counts on proposals that open after you sign; on ones already open, vote from this wallet. You can vote yourself on any proposal, and that vote replaces theirs for your TAC. Take it back whenever you like.</p>
+    <p class="lede">Let someone you trust vote with the TAC in your Ethereum wallet, on proposals that open after you sign. When you vote yourself, your vote replaces theirs. Take it back whenever you like.</p>
     ${on ? `<div class="sec"><p class="eyebrow">Your delegate</p>${current}</div>
     <form class="form sec" id="dgform">
       <label class="f"><span class="lbl">${me ? 'Change to' : 'Delegate to'}</span><input class="fld" id="dg-to" inputmode="text" autocomplete="off" spellcheck="false" placeholder="0x… or name.wei" value="${esc(d.to)}"><small id="dg-res" class="mute${d.res?.state === 'err' ? ' err' : ''}" aria-live="polite"${resLine(d.res) ? '' : ' hidden'}>${resLine(d.res)}</small></label>
@@ -792,9 +761,9 @@ function delegateView() {
       <button class="btn" type="submit" id="dg-go" ${S.busy ? 'disabled' : ''}>${goLabel()}</button>
       <p class="status" id="note" aria-live="polite"></p>
     </form>
-    <div class="sec" id="dg-yours"><p class="eyebrow">Delegated to you <span class="who">${yours ? yours.count : 0}${yours?.count ? ` · ${esc(fmtTac(yours.weight))} TAC` : ''}</span></p>${list}</div>`
+    <div class="sec" id="dg-yours"><p class="eyebrow">Delegated to you <span class="who">${yours?.count ? `${yours.count} · ${esc(fmtTac(yours.weight))} TAC` : ''}</span></p>${list}</div>`
     : `<div class="sec"><button class="btn" type="button" id="dg-connect">Connect wallet</button></div>`}
-    <p class="note">This covers the TAC in your Ethereum wallet. TAC on Bitcoin, or shielded, votes from its own key and is not delegated. Your wallet asks you to sign a message that names the delegate and what they can do. Delegations are public: anyone can see who a wallet delegates to.</p>`;
+    <p class="note">Your wallet signs a message; nothing is sent. Delegations are public. TAC on Bitcoin, or shielded, votes from its own key and is not delegated.</p>`;
 }
 
 // ── actions ──
@@ -818,7 +787,14 @@ async function setDelegate(to, rights, name = '') {
   }
 }
 function wire(root) {
-  root.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { S.filter = b.dataset.f; render(); }; });
+  $('#all', root)?.addEventListener('click', () => { S.all = true; render(); });
+  $('#votes-all', root)?.addEventListener('click', () => { S.votesAll = true; render(); });
+  $('#votes-retry', root)?.addEventListener('click', () => { S.vErr = ''; render(); loadProposal(S.route.id, { quiet: true }); });
+  const words = $('#body', root), more = $('#more', root);
+  if (words && more) {      // (one only a little longer than the cut is shown whole)
+    if (words.scrollHeight > words.clientHeight + 140) more.hidden = false; else words.classList.remove('clip');
+    more.onclick = () => { S.full = true; words.classList.remove('clip'); more.remove(); };
+  }
   $('#retry', root)?.addEventListener('click', () => (S.route.name === 'detail' ? loadProposal(S.route.id) : loadList()));
   const ballot = $('#ballot', root);
   if (ballot) {
@@ -1064,14 +1040,18 @@ function plain(e, lane = '') {
 
 // ── routing ──
 function route() {
-  const h = location.hash.replace(/^#/, '');
+  const h = location.hash.replace(/^#/, ''), ask = h === 'connect' || h === 'tacit' ? h : '';      // a way in pressed before this script came (parts.js sideHtml)
+  if (ask) history.replaceState(null, '', location.pathname + location.search);
+  if (S.route.name === 'list') S.listTop = scrollY;
+  S.full = false; S.votesAll = false; S.vErr = '';
   S.choice = undefined; S.weight = undefined; S.dg.on = null; S.note = ''; S.steps = {}; S.tierOwn = false; S.own = ''; S.tip = false;
   if (/^[0-9a-f]{64}$/.test(h)) { S.route = { name: 'detail', id: h }; loadProposal(h); }
   else if (h === 'new') { S.route = { name: 'new' }; render(); probeChainOpen(); }
   else if (h === 'delegate') { S.route = { name: 'delegate' }; render(); readDelegation(); }
   else { S.route = { name: 'list' }; loadList(); }
   if (S.bal == null) readBalance();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, S.route.name === 'list' ? S.listTop : 0);
+  if (ask) (ask === 'tacit' ? signIn() : conn.connect());
 }
 addEventListener('hashchange', route);
 // open proposals keep their tallies fresh while the page is in view (not while a wallet is asked to sign)

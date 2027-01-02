@@ -91,6 +91,7 @@ const wallet = {
   shortAddress: () => 'cafe',
   exodusCommitCalls: () => JSON.stringify([{ to: CORE, data: '0x47885781' + COMMITMENT }]),
   exodusBindCall: (to) => new Uint8Array(Buffer.from('aabbccdd' + BINDKEY + NK + word(BigInt(hex(to))), 'hex')),
+  notes: () => real.notes(),
   exodusNullifiers: () => real.exodusNullifiers(),
   exodusExitCalls: (state, witnesses, bound, to) => real.exodusExitCalls(state, witnesses, bound, to),
 };
@@ -118,6 +119,16 @@ test('a leader that answers with the state and the witnesses is used, and no blo
   sentOk();
   assert.equal(logCalls.length, 0, 'no block record was read');
   assert.ok(asked.filter((u) => u.includes('nullifier=')).length > 0);
+  assert.ok(JSON.parse(real.notes()).some((n) => n.spent != null && BigInt(n.value) > 0n), 'one of the notes asked about was spent: "no witness" is the right answer for it');
+});
+
+test('a leader that calls a note spent which the wallet\'s own scan shows unspent is not believed: the chain\'s records decide, and the note is paid', async () => {
+  const mine = JSON.parse(real.notes()).filter((n) => BigInt(n.value) > 0n), nfs = real.exodusNullifiers();
+  const at = mine.findIndex((n) => n.spent == null), nf = Buffer.from(nfs.slice(at * 32, at * 32 + 32)).toString('hex');
+  reset(); leader = (u) => (u.endsWith(nf) ? reply(200, { nullifier: { witness: null } }) : honest(u));
+  await T.exodusPayout(wallet);
+  sentOk();
+  assert.deepEqual(logCalls, [[1, 2, 3, 4]]);
 });
 
 test('"read from Ethereum myself" asks no leader at all, though one would answer', async () => {
@@ -273,7 +284,7 @@ test('an exit with the leader gone also works for the other two fixture wallets 
     store = new Map([['tacit-v2-exodus-payout:cafe', to]]); chain.boundTo = to;
     T.configure({ owner: () => to });
     try {
-      await T.exodusPayout({ ...wallet, exodusNullifiers: () => w.exodusNullifiers(), exodusExitCalls: (s, ws, b, t) => w.exodusExitCalls(s, ws, b, t) }, { fromEthereum: true });
+      await T.exodusPayout({ ...wallet, notes: () => w.notes(), exodusNullifiers: () => w.exodusNullifiers(), exodusExitCalls: (s, ws, b, t) => w.exodusExitCalls(s, ws, b, t) }, { fromEthereum: true });
       assert.deepEqual(chain.sent.slice(0, fx.owners[o].exitCalls.length).map((t) => t.data), fx.owners[o].exitCalls, `owner ${o}`);
     } finally { T.configure({ owner: () => TO }); }
   }
@@ -282,7 +293,7 @@ test('an exit with the leader gone also works for the other two fixture wallets 
 // ── the wallet's own notes, with no leader's feed ──
 const newWallet = (o) => new Wallet(new Uint8Array(32).fill(o + 1), BigInt(fx.chainId), unhex(fx.lander), z20, z20, z20, z20, z20, new Uint8Array(32));
 const scanTo = (w, n) => fx.blocks.slice(0, n).forEach((b) => w.scan(unhex(b.leaves), unhex(b.memos), unhex(b.nullifiers), unhex(b.deposits), unhex(b.publicValues).slice(96, 128)));
-const around = (w) => ({ ...wallet, height: () => w.height(), scan: (...a) => w.scan(...a), exodusNullifiers: () => w.exodusNullifiers(), exodusExitCalls: (s, ws, b, t) => w.exodusExitCalls(s, ws, b, t) });
+const around = (w) => ({ ...wallet, height: () => w.height(), scan: (...a) => w.scan(...a), notes: () => w.notes(), exodusNullifiers: () => w.exodusNullifiers(), exodusExitCalls: (s, ws, b, t) => w.exodusExitCalls(s, ws, b, t) });
 
 test('a wallet that was never scanned (a new device, no leader to ask) finds its notes in Ethereum\'s block records, and the exit pays them', async () => {
   reset(); leader = gone;

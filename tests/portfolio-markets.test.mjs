@@ -39,7 +39,7 @@ const P_USD = addr(0x101), P_ODD = addr(0x102), P_ETH = addr(0x103), P_HOOK = ad
 const SIDES = { [P_USD]: [ADDR.usdc, ADDR.tacd], [P_ODD]: [addr(0x77), ADDR.tacd], [P_ETH]: [ZERO, ADDR.tace], [P_HOOK]: [ZERO, ADDR.tace, addr(0x99)], [P_BAD]: null };
 const POOL = { [P_USD]: { r0: 100n * 10n ** 6n, r1: 300n * E18, supply: 10n * E18 }, [P_ETH]: { r0: 6n * E18, r1: E18 / 20n, supply: 60n * E18 }, [ADDR.precisionPool]: { r0: 10n * E18, r1: 40000n * E18, supply: 100n * E18 } };
 
-function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, listed = { [ADDR.tacd]: [P_USD, P_ODD], [ADDR.tace]: [P_ETH, P_HOOK, P_BAD] }, hold = false, floor = 0, heads = [] } = {}) {
+function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, listed = { [ADDR.tacd]: [P_USD, P_ODD], [ADDR.tace]: [P_ETH, P_HOOK, P_BAD] }, hold = false, floor = 0, heads = [], nfts = null } = {}) {
   const log = { reads: 0, slices: [], gates: [], blocks: [] }, clock = { t: 1_800_000_000_000 }, chain = { head: 1000 };
   const shares = { [P_USD]: { [ME]: E18 }, [P_ETH]: { [ME]: 20n * E18, [ALSO]: 10n * E18 }, [ADDR.precisionPool]: { [ALSO]: 5n * E18 } };
   // `heads`: the block each read of the shares is answered at, in turn (a node that is behind answers at an older one)
@@ -68,11 +68,11 @@ function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, l
     return out;
   };
   const scope = {
-    Date: { now: () => clock.t }, ADDR, SEL, ZERO, multicall, RPCS: ['a'], notLight: () => ['b'], seenFloor: () => floor, sleep: () => Promise.resolve(), S: { wallet: who.wallet, acct: who.acct }, dashed: 0,
+    Date: { now: () => clock.t }, ADDR, SEL, ZERO, multicall, RPCS: ['a'], notLight: () => ['b'], seenFloor: () => floor, sleep: (ms) => (ms >= 5e3 ? new Promise(() => {}) : Promise.resolve()), S: { wallet: who.wallet, acct: who.acct }, dashed: 0, PFP: { on: !!nfts }, nftReady: async () => nfts,
     addrWord: word, word: (v) => hex(v), wordAt: (h, i) => BigInt('0x' + String(h).replace(/^0x/, '').slice(i * 64, i * 64 + 64)), strip: (h) => String(h).replace(/^0x/, ''),
   };
   scope.dashSoon = () => { scope.dashed++; };
-  const fns = run(readFromSrc + '\n' + stateSrc + '\n' + loadSrc, scope, 'MKT, marketPools, loadMarkets, mktWho');
+  const fns = run(readFromSrc + '\n' + stateSrc + '\n' + loadSrc, scope, 'MKT, marketPools, loadMarkets, mktWho, nftHere');
   return { ...fns, scope, log, clock, shares };
 }
 const tick = () => new Promise((r) => setImmediate(r));
@@ -175,6 +175,41 @@ test('a read for a wallet that has been switched away from is dropped', async ()
   await p;
   assert.equal(w.MKT.who, null);
   assert.equal(w.MKT.failed, null);
+});
+
+// (front/gallery.js's side of it, as little as it takes: two calls of its own, and what it was given back)
+const gallery = () => { const g = { given: [], asked: [], ask: (holders) => { g.asked.push(holders.join()); return { calls: [{ to: addr(0xe1), data: SEL.balanceOf + word(ME) }, { to: addr(0xe2), data: 'deadbeef' }], take: (out) => g.given.push(out) }; } }; return g; };
+test('with the Portfolio open its NFTs are counted in the same read, and are given their own answers and no others', async () => {
+  const g = gallery(), w = world({ nfts: g });
+  await w.loadMarkets();
+  assert.equal(w.log.reads, 4, 'count, list, sides, then the shares and the NFTs together');
+  assert.deepEqual(g.asked, [[ME, ALSO].join()]);
+  assert.deepEqual(g.given, [['0x' + hex(0), '0x' + hex(0)]]);
+  assert.equal(w.MKT.held.length, 3); assert.equal(w.MKT.nfts, [ME, ALSO].join());
+  const off = world(); await off.loadMarkets(); assert.equal(off.MKT.nfts, null, 'and elsewhere they are not asked about');
+});
+
+test('a gallery that comes later than the read waits for it is counted in another one, made when it is there, and in no more than that', async () => {
+  const g = gallery(), w = world({ nfts: g }), here = [];
+  Object.assign(w.scope, { sleep: async () => {}, nftReady: () => new Promise((r) => here.push(r)), NFTG: { bad: true }, painted: 0, paintPfPage: () => { w.scope.painted++; } });
+  await w.loadMarkets();
+  assert.equal(w.MKT.held.length, 3, 'the markets did not wait for it'); assert.equal(w.MKT.nfts, null); assert.deepEqual(g.asked, []);
+  w.scope.nftReady = async () => g; w.nftHere();
+  await until(() => g.given.length === 1);
+  await until(() => w.MKT.nfts === [ME, ALSO].join()); assert.equal(w.scope.NFTG.bad, false); assert.equal(w.scope.painted, 1);
+  const reads = w.log.reads; w.nftHere(); await tick(); assert.equal(w.log.reads, reads, 'one that came in time, or has been counted, is not read for again');
+  w.MKT.nfts = null; w.scope.PFP.on = false; w.nftHere(); await tick(); assert.equal(w.log.reads, reads, 'nor once the page has been left');
+  w.scope.PFP.on = true; w.scope.S.wallet = null; w.scope.S.acct = null; w.nftHere(); await tick(); assert.equal(w.log.reads, reads, 'nor is anything without a wallet');
+});
+
+test('a market that does not answer does not lose the NFTs, a gallery that cannot be had does not lose the markets, and a wallet switched away from gets neither', async () => {
+  const g = gallery(), w = world({ nfts: g, broken: SEL.reserve0 });
+  await assert.rejects(w.loadMarkets()); assert.equal(g.given.length, 1); assert.equal(w.MKT.nfts, null, 'and both are asked about again');
+  const none = world({ nfts: {} }); none.scope.nftReady = async () => { throw new Error('offline'); };
+  await none.loadMarkets(); assert.equal(none.MKT.held.length, 3); assert.equal(none.MKT.nfts, null);
+  const h = gallery(), gone = world({ nfts: h, hold: true }), p = gone.loadMarkets();
+  await until(() => gone.log.gates.length >= 1); gone.scope.S.wallet = addr(0xb0); gone.scope.S.acct = null; gone.log.gates[0](); await p;
+  assert.deepEqual(h.given, []);
 });
 
 test('with no wallet nothing is read', async () => {

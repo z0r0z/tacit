@@ -4,14 +4,13 @@
 // API with no wallet and holds no key it was not given. Making cBTC (lock, bond, mint, borrow) is a flow of several steps with Bitcoin and Ethereum
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=e5459ce5';
-import { makeConnect } from '/trade/connect.js?cb=c8d6b436';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=a719d4d2';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=822f6117';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=46c1276a';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=4a125d50';
-import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=8b8534e2';
+import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=1a651a6e';
+import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=5345a990';
 import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=d4b2bf29';
 
 const SCAN = 'https://etherscan.io/', MEMPOOL = 'https://mempool.space/';
@@ -86,7 +85,7 @@ function renderBacking() {
 }
 
 // ── the history: the locked bitcoin, and the cUSD lent, over time ──
-const chart = mountChart($('#chart'), (h) => paintRead(h));
+const chart = mountChart($('#chart'), (h) => { S.read = h; paintRead(); });
 const RANGE_WORDS = { 1: 'past day', 7: 'past week', 30: 'past month', 90: 'past 3 months', 0: 'all time' };
 const KINDS = { locked: 'BTC locked', out: 'cUSD out' };
 const histOf = () => D.hist?.[S.chart] || null;
@@ -103,8 +102,8 @@ function renderControls() {
   $('#chart-name').innerHTML = S.chart === 'locked' ? 'BTC locked' : tn('cUSD lent');
   $('#chart-pair').innerHTML = mark(S.chart === 'locked' ? 'btc' : 'cusd', 'tk sm');
 }
-function paintRead(h = null) {
-  const el = $('#ch-read'), V = S.view;
+function paintRead() {
+  const el = $('#ch-read'), V = S.view, h = S.read || null;
   let out = '';
   if (V?.bars.length) {
     const { bars, unit, range } = V, b = h?.b || bars.at(-1), first = bars[0].close, f = fmtOf(unit), chg = first > 0.05 * bars.at(-1).close ? b.close / first - 1 : null,   // a move from next to nothing is not a figure worth showing
@@ -159,11 +158,10 @@ function renderRoute() {
 }
 
 // ── the key: sign in for the locks, the cBTC, the loans and the farm positions it holds ──
-const key = makeKeySession({ moved: () => lockKey(), ways: { btc: btcWay(), btcSeen } });
+const key = makeKeySession({ moved: () => lockKey() });
 const connect = makeConnect({ describe: 'Track cBTC', rows: () => (key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${esc(key.key.address ? short(key.key.address, 6) : key.key.label || short(key.key.pubHex, 6))} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''), onChange: () => {} });
 const { wallet, W } = connect;
-function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list); }
-const signIn = () => signInSheet(key, { pick: pickProvider, first: btcSeen() ? 'btc' : 'eth', why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
+const signIn = () => signInSheet(key, { here: connect.here(), first: 'btc', why: 'Sign in to see your locks, cBTC and loans.' });
 let mineSeq = 0, histP = null, mineP = null, mineFor = null;
 const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(async ({ makeBtcHistoryProvider, routedHistoryOptions }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o), ...(await routedHistoryOptions('bc')) })).catch((e) => { histP = null; throw e; }));
 function loadMine(force = false) {

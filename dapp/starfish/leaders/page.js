@@ -2,14 +2,14 @@
 // Everything a chain or a reader typed reaches the page as text (textContent), and a link is built only from a checked address, a transaction hash or an https URL.
 import {
   CFG, getReader, readState, readLogs, cached, landingGas, readAddress, ownNode, setOwnNode, localNode,
-} from '/starfish/leaders/chain.js?cb=fe5edbb6';
+} from '/starfish/leaders/chain.js?cb=2c14c765';
 import {
   landingRecord, landingRate, recentLandings, dailyByLeader, slotClock, nextEpochChange, odds, seatsForAmount, fmtUnits, joinCalls, ageWords, countdown, latestEndpoints, safeUrl,
   isAddress, short, EPOCH_SLOTS, BLOCK_S, EXIT_DELAY_S,
 } from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 // preload-later:begin
-for (const u of ["/private-route.js?cb=7506dcc8","/evm-pool-relays.js","/json-rpc.js?cb=e832415e","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=5190c3fe","/evm-pool-relays.js?cb=8f2af592","/json-rpc.js?cb=56a2ec58","/eth-nodes.js?cb=42749e42","/wallet-prompts.js?cb=8e3022e0","/deposit-pause.js?cb=b97aff72","/rpc-pace.js?cb=6394c88d","/sealed-request.js?cb=0d895f8f","/vendor/tacit-deps.min.js?cb=97254d69","/route-nostr.js?cb=1f088c3e","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/nostr-board.js?cb=da974721"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const $ = (id) => document.getElementById(id);
@@ -60,7 +60,8 @@ function renderLive() {
   const pct = (left, len) => Math.max(0, Math.min(100, 100 * (1 - left / len))) + '%';
   const ms = $('m-slot'), me = $('m-epoch');
   if (ms) ms.style.width = pct(clk.slotLeft, st.slotBlocks); if (me) me.style.width = pct(clk.epochLeft, st.slotBlocks * EPOCH_SLOTS);
-  if (S.updated) { const age = t - S.updated; const e = $('status-text'); if (e && S.ok) e.textContent = `Live, block ${fmt(st.head)}. Updated ${age < 5 ? 'just now' : ageWords(age) + ' ago'}.`; }
+  // the block and its age count on beside the live region's own words, so a screen reader hears a change of state and not each second
+  if (S.updated && S.ok && !S.logsErr) { const age = t - S.updated; set('status-age', ` Block ${fmt(st.head)}, updated ${age < 5 ? 'just now' : ageWords(age) + ' ago'}.`); }
   document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = ageWords(t - Number(e.dataset.since)) + ' ago'; });
 }
 
@@ -251,7 +252,8 @@ function renderJoin() {
   const amount = BigInt(n) * st.SEAT;
   const c = joinCalls({ seats: CFG.seats, token: st.stakeToken, seat: amount, url: url && url.length <= 200 ? url : '' });
   set('j-appr-amt', `${n} × ${fmtUnits(st.SEAT, st.decimals)} = ${fmtUnits(amount, st.decimals)} ${st.symbol} (${amount} base units)`);
-  const fill = (id, blocks) => { const h = $(id); h.textContent = ''; for (const [t, x] of blocks) copyBlock(h, t, x); };
+  // (drawn again only when what it says changed: the press on Copy and a selection made by hand stay)
+  const fill = (id, blocks) => { const h = $(id), key = JSON.stringify(blocks); if (h.dataset.key === key) return; h.dataset.key = key; h.textContent = ''; for (const [t, x] of blocks) copyBlock(h, t, x); };
   fill('cp-approve', [[`Calldata, to ${short(st.stakeToken)}`, c.approve], ['cast', c.cast.approve]]);
   fill('cp-join', [[`Calldata, to ${short(CFG.seats)}`, c.join], [n > 1 ? `cast, ${n} times` : 'cast', n > 1 ? `for i in $(seq 1 ${n}); do ${c.cast.join}; done` : c.cast.join]]);
   fill('cp-announce', c.announce ? [[`Calldata, to ${short(CFG.seats)}`, c.announce], ['cast', c.cast.announce]] : [['cast', 'Enter your endpoint above to build this call.']]);
@@ -302,18 +304,21 @@ function renderNode() {
 }
 
 // ---- the loop
-const setStatus = (ok, text) => { const s = $('status'); s.classList.toggle('ok', ok); s.classList.toggle('bad', !ok); set('status-text', text); };
+const setStatus = (ok, text) => { const s = $('status'); s.classList.toggle('ok', ok); s.classList.toggle('bad', !ok); if ($('status-text').textContent !== text) set('status-text', text); if (!ok) set('status-age', ''); };
+const LOGS_OLD = 'Landings could not be read just now. Showing saved data.';
+let stateBusy = false;
 async function pollState() {
+  if (stateBusy) return; stateBusy = true;
   try {
     const r = await getReader();
     S.st = await readState(r); S.updated = nowS(); S.ok = true; S.err = '';
-    setStatus(true, `Live, block ${fmt(S.st.head)}.`);
+    if (S.logsErr) setStatus(false, LOGS_OLD); else setStatus(true, 'Live.');
     renderState();
   } catch (e) {
     S.ok = false;
     if (!S.st) unread();
     setStatus(false, S.st ? 'The node is not answering. Showing the last reading.' : 'The node is not answering. Showing saved data if any.');
-  }
+  } finally { stateBusy = false; }
 }
 // nothing could be read and nothing is saved: say so in the empty boxes instead of leaving them loading
 function unread() {
@@ -331,13 +336,15 @@ async function pollLogs(headNow) {
   try {
     const r = await getReader();
     const head = headNow || S.st?.head || Number(BigInt(await r('eth_blockNumber', [])));
-    S.logs = await readLogs(r, head, (v) => { S.logs = v; S.logsReady = true; if (S.st) renderState(); else renderRecord(); });
-    S.logsReady = true;
+    // the part without the newest blocks is drawn while there is nothing better: after the first whole picture it would take the newest landings away for a moment each minute
+    S.logs = await readLogs(r, head, (v) => { if (S.logsWhole) return; S.logs = v; S.logsReady = true; if (S.st) renderState(); else renderRecord(); });
+    S.logsReady = true; S.logsWhole = true;
+    if (S.logsErr) { S.logsErr = false; if (S.ok) setStatus(true, 'Live.'); }
     if (S.st) renderState(); else renderRecord();
     const last = recentLandings(S.logs.landings, 10).map((l) => l.tx);
     const g = await landingGas(r, last); last.forEach((tx, i) => { if (g[i] != null) S.gas.set(tx, g[i]); });
     renderRecord();
-  } catch { if (!S.logsReady) unreadLogs(); setStatus(false, 'Landings could not be read just now. Showing saved data.'); }
+  } catch { if (!S.logsReady) unreadLogs(); S.logsErr = true; setStatus(false, LOGS_OLD); }
   logsBusy = false;
 }
 
@@ -371,6 +378,8 @@ function wire() {
   // the logs are read beside the state, from the head one cheap call gives, so neither waits on the other
   pollLogs();
   pollState().then(() => { if (new URLSearchParams(location.search).get('address') && isAddress($('check-in').value)) check($('check-in').value); });
-  setInterval(pollState, 15000);
-  setInterval(() => pollLogs(), 60000);
+  const shown = (f) => () => { if (!document.hidden) f(); };
+  setInterval(shown(pollState), 15000);
+  setInterval(shown(() => pollLogs()), 60000);
+  document.addEventListener('visibilitychange', shown(() => { if (nowS() - (S.updated || 0) > 15) { pollState(); pollLogs(); } }));
 })();

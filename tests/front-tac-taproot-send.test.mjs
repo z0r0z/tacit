@@ -51,7 +51,7 @@ function world({ notes = [], held = 0n, reserved = [], tethNotes = [], tethHeld 
     actBtc() {}, fmt: String, BTC_TOKENS: {}, btcRouteM: async () => null, location: { origin: 'https://x' },
   };
   const fns = run(tapSrc + sendSrc, scope, 'bridgedTaproot, tacTaproot, hxTacSendTok, hxXbSendTok, btcSendNow');
-  const sendNow = (token, v, r, unit = 'TAC') => fns.btcSendNow({ r, raw: 'x', v, token, dec: 8, unit, pub, field: null, status: null });
+  const sendNow = async (token, v, r, unit = 'TAC') => (await fns.btcSendNow({ r, raw: 'x', v, token, dec: 8, unit, pub, field: null, status: null })).txid;
   return { ...fns, sendNow, calls, scope };
 }
 

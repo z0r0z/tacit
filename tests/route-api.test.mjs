@@ -22,9 +22,12 @@ const check = async (name, fn) => { await fn(); await quiet(); n++; console.log(
 const sealedUrl = pathToFileURL(new URL('../dapp/sealed-request.js', import.meta.url).pathname).href;
 const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8').replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
+// (the page's own connection, which comes and goes: what private-route.js hears of it)
+const ups = []; globalThis.addEventListener ??= (type, f) => { if (type === 'online') ups.push(f); };
+const line = (up) => { Object.defineProperty(globalThis, 'navigator', { value: { onLine: up }, configurable: true, writable: true }); if (up) for (const f of ups) f(); };
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, nftFetch, ownFetch, NFT_DOWN, swapLpFetch, SWAP_LP_BASE, SWAP_LP_DOWN, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -320,10 +323,73 @@ await check('Tide checks fee waivers privately for the four pool slots only', as
   } finally { callerIp = previousIp; forwarderUp = true; }
 });
 
+await check('a wallet\'s NFTs and their pictures go through the route together, and never straight when it fails', async () => {
+  reset(); clock += 61_000;
+  const g = (o = {}) => nftFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o }), who = `owner=0x${'ab'.repeat(20)}`, url = `https://api.test/nft/holdings?${who}&all=1`;
+  const read = g(), all = await Promise.all([read(url), read('https://api.test/nft/art?c=0x01&id=7'), read('https://api.test/nft/art?c=0x01&id=8')]);
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+  assert.deepEqual(worker.map((w) => w.path).sort(), ['/nft/art?c=0x01&id=7', '/nft/art?c=0x01&id=8', `/nft/holdings?${who}&all=1`]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0, 'the API sees no address of the person\'s, and is not asked straight');
+  // nothing else of this service, and no other method or host, is asked through it or around it
+  for (const [u, i] of [['https://api.test/nft/rarity?group=zombi'], ['https://api.test/nft/holdings/x'], ['https://other.test/nft/holdings'], [url, { method: 'POST', body: '{}' }]]) await assert.rejects(g()(u, i), (e) => e.message === NFT_DOWN && e.routeDown);
+  reset(); forwarderUp = false;
+  try { await assert.rejects(g()(url), (e) => e.message === NFT_DOWN); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length, 0, 'the road is down: the read fails and is not sent in the open');
+  // a gateway that does not carry the path yet is the same
+  const saved = ['holdings', 'art'].map((k) => API_CARRIED.splice(API_CARRIED.findIndex(([, re]) => re.test(`/nft/${k}`)), 1)[0]);
+  try { await assert.rejects(g()(url), (e) => e.message === NFT_DOWN); assert.equal(direct.length + worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+});
+
+await check('the picture a wallet chose, read for it and saved by it, goes through the route alone, and nobody is asked to send it in the open', async () => {
+  reset(); clock += 61_000;
+  let asked = 0; const g = () => nftFetch({ now: () => clock, ask: () => { asked++; return true; } }), me = '0x' + 'ab'.repeat(20), face = `https://api.test/profile/pfps?owners=${me}`, set = 'https://api.test/profile/pfp', body = JSON.stringify({ owner: me, collection: null, tokenId: null, at: 1, token: 'f'.repeat(64) });
+  const save = (o = {}) => g()(set, { method: 'POST', headers: { 'content-type': 'application/json' }, body, ...o });
+  assert.equal((await g()(face)).status, 200); assert.equal((await save()).status, 200);
+  assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), [['GET', `/profile/pfps?owners=${me}`, null], ['POST', '/profile/pfp', body]]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'the API sees no address of the person\'s');
+  // (the other way round, neither is carried)
+  for (const [u, i] of [[set], [face, { method: 'POST', body }], ['https://api.test/profile/pfps/x'], ['https://api.test/profile/other']]) await assert.rejects(g()(u, i), (e) => e.message === NFT_DOWN && e.routeDown);
+  reset(); forwarderUp = false;
+  try { await assert.rejects(g()(face), (e) => e.routeDown); await assert.rejects(save({ signal: AbortSignal.timeout(20000) }), (e) => e.message === NFT_DOWN && e.routeDown); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length + asked, 0, 'the road is down: both fail, nothing is sent in the open and nobody is asked to');
+  clock += 61_000;
+});
+
+await check('what our services say of a wallet (points, claims, its part in a campaign, its delegation, its chat access) goes through the route alone, and is never sent in the open', async () => {
+  reset(); clock += 61_000;
+  let asked = 0; const g = (o = {}) => ownFetch({ now: () => clock, ask: () => { asked++; return true; }, ...o }), api = 'https://api.test', me = '0x' + 'ab'.repeat(20);
+  const own = [`/points/${me}`, `/points/${me}/days`, `/claim/${me}?chain=0`, `/s2/points/${me}`, `/s2/points/${me}/days`, `/s2/claim/${me}`, `/s1/lp?address=${me}`, `/s2/lp?address=${me}`, `/s2/mine?address=${me}`, `/s1/tethbtc?address=${me}`,
+    `/s1/tethbtc/pool?address=${me}`, `/governance/delegation?address=${me}&proposal=${'1'.repeat(64)}`, `/chat/eligible?account=${me}`];
+  const all = await Promise.all(own.map((p) => g()(api + p)));
+  assert.ok(all.every((r) => r.status === 200)); assert.deepEqual(worker.map((w) => w.path).sort(), [...own].sort());
+  worker.length = 0; const body = JSON.stringify({ account: me, key: 'k', nonce: 1, expires: 2, auth: '0x00' });
+  assert.equal((await g()(`${api}/chat/eligible`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, 200);
+  assert.deepEqual(worker.map((w) => [w.method, w.path, w.body]), [['POST', '/chat/eligible', body]]);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113') && direct.length === 0, 'the API sees no address of the person\'s, and is not asked straight');
+  // what names nobody, what writes, and any other host, is not this road's
+  for (const [p, i] of [['/leaderboard'], ['/s2/recent'], ['/claim/0xabc'], ['/s3/lp'], ['/s2/lp/farms'], ['/chat/posts'], ['/chat/post', { method: 'POST', body }], ['/governance/delegate', { method: 'POST', body }], ['/governance/proposals'], [own[0], { method: 'POST', body }]])
+    await assert.rejects(g()(api + p, i), (e) => e.message === NFT_DOWN && e.routeDown, p);
+  await assert.rejects(g()('https://tacit-points-s2.onrender.com/lp?address=' + me), (e) => e.routeDown);
+  reset(); forwarderUp = false;
+  try { for (const [p, i] of [[own[2]], [own[7]], ['/chat/eligible', { method: 'POST', body }]]) await assert.rejects(g()(api + p, { signal: AbortSignal.timeout(20000), ...i }), (e) => e.message === NFT_DOWN && e.routeDown); } finally { forwarderUp = true; }
+  assert.equal(direct.length + worker.length + asked, 0, 'the road is down: they fail, nothing is sent in the open and nobody is asked to');
+  clock += 61_000;
+});
+
+await check('a wallet\'s own reads are counted with the explorer reads, so a page that makes many does not use up what its writes need', async () => {
+  reset(); const before = callerIp; callerIp = '203.0.113.41'; clock += 61_000;
+  const me = '0x' + 'cd'.repeat(20), read = () => ownFetch({ now: () => clock })(`https://api.test/claim/${me}`);
+  try {
+    for (let i = 0; i < 5; i++) assert.ok((await Promise.all(Array.from({ length: 16 }, read))).every((r) => r.status === 200));
+    assert.equal(worker.length, 80);
+    assert.equal((await f()('https://api.test/confidential/submit', { method: 'POST', body: '{}' })).status, 200);
+  } finally { callerIp = before; clock += 61_000; }
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
-  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS'), ...list('SWAP_LP_PATHS'), ...list('NFT_PATHS'), ...list('OWN_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
   assert.deepEqual(page, gate);
@@ -510,6 +576,13 @@ await check('the swap provider behind the API is asked through the road alone: i
     for (const [path, init] of [['/info'], ['/quote', post({})], [`/swaps/${lock}/sign`, post({})]]) await assert.rejects(swapLpFetch({ now: () => clock })(base + path, init), (e) => e.message === SWAP_LP_DOWN && e.routeDown);
     assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(seen.length, 0);
   } finally { fwd = saved; forwarderUp = true; callerIp = previousIp; srv2.close(); lp.close(); clock += 61_000; }
+});
+
+// (the last check: for ten seconds after the connection is back, no road is left alone)
+await check('a connection that was down is not held against the road: what is read as it comes back goes by it again', async () => {
+  reset(); const g = f(), read = async () => (await g('https://api.test/confidential/status?job=1')).json();
+  line(false); forwarderUp = false; await read(); assert.equal(direct.length, 1);
+  forwarderUp = true; line(true); assert.deepEqual(await read(), { ok: true }); assert.equal(direct.length, 1, 'and not straight to the API'); assert.equal(worker.length, 1);
 });
 
 srv.close(); globalThis.fetch = realFetch;

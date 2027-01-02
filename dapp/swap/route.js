@@ -117,10 +117,12 @@ export async function readToken({ ethCall, keccak256, address }) {
     { to: address, data: '0x' + SEL.domain }, { to: address, data: '0x' + SEL.nonces + addr(ZERO) },
   ]);
   if (!dec) return null;
-  const nm = decString(name) || '', t = { sym: (decString(sym) || '???').slice(0, 12), name: nm.slice(0, 40), addr: address, dec: Number(wordAt(dec, 0)), icon: null, permit: null, custom: true };
+  // (without the characters that draw nothing or turn the text around: a symbol is shown beside the address the reader is told to check)
+  const seen = (s) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '');
+  const nm = decString(name) || '', t = { sym: seen(decString(sym) || '').slice(0, 12) || '???', name: seen(nm).slice(0, 40), addr: address, dec: Number(wordAt(dec, 0)), icon: null, permit: null, custom: true };
   if (t.dec > 36) return null;
-  // (a permit is signed over the token's whole name, and a longer one is cut here: it is approved instead)
-  if (ds && nonce && nm && nm.length <= 40) t.permit = ['1', '2'].find((v) => same(domainSeparator({ keccak256, name: nm, version: v, token: address }), '0x' + strip(ds).slice(0, 64))) || null;
+  // (a permit is signed over the token's whole name as it stands, and one cut or cleaned here would not match: it is approved instead)
+  if (ds && nonce && nm && nm === t.name) t.permit = ['1', '2'].find((v) => same(domainSeparator({ keccak256, name: nm, version: v, token: address }), '0x' + strip(ds).slice(0, 64))) || null;
   return t;
 }
 const DOMAIN_TYPE = 'EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)';

@@ -1,349 +1,162 @@
 #!/usr/bin/env node
-// The Precision pool's farm on dapp/trade/tac/, in a real browser under the page's own CSP, against an anvil fork of mainnet: the farm's
-// figures and the farming program's stream, a deposit of ETH alone (zapped into the pool and staked in one transaction), of TAC alone
-// (by permit), of both at the pool's ratio, what a deposit would earn before it is made, a claim, and a withdrawal of all of it as ETH.
-//
-//   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/trade-farm.mjs
+// The farm form on both pages that carry it (/farm/ and /trade/tac/), in a real browser, against the live contracts on a local mainnet fork: ETH and TAC together, ETH alone,
+// a withdrawal of half and then of the rest, and the way out of the old staking farm. Every chain read and send goes to the fork, and the points service is stubbed.
+//   PLAYWRIGHT=/path/to/playwright-core node tests/trade-farm.mjs        (PAGES=/farm/ for one page, FORK_RPC for another mainnet node; needs anvil and cast)
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
-const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
-const FORK = process.env.FORK || 'https://mainnet.gateway.tenderly.co', SHOTS = process.env.SHOTS || null;
-const PORT = 21000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
-if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-
-const anvil = spawn('anvil', ['--port', String(PORT), '--fork-url', FORK, '--chain-id', '1', '--silent', '--no-rate-limit'], { stdio: 'ignore' });
-let server;
-const done = () => { anvil.kill('SIGKILL'); server?.close(); };
-process.on('exit', () => anvil.kill('SIGKILL'));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-for (let i = 0; ; i++) { try { await (await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId"}' })).json(); break; } catch { if (i > 120) throw new Error('anvil did not start'); await sleep(500); } }
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-server = http.createServer((req, res) => {
-  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  let f = join(DAPP, p);
-  // As the host does: a directory is served at its address with the slash; without it, or with no file at all, the front page answers and its head script sends the visitor on.
-  if (existsSync(f) && statSync(f).isDirectory()) f = p.endsWith('/') ? join(f, 'index.html') : join(DAPP, 'index.html');
-  if (!existsSync(f) && !extname(p)) f = join(DAPP, 'index.html');            // as the host does: an address with no file of its own is the front page, which sends it on
+const DAPP = new URL('../dapp/', import.meta.url).pathname, WEB = 25000 + Math.floor(Math.random() * 1000), ANVIL = 8800 + Math.floor(Math.random() * 90);
+const FORK = process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com';
+const POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E', FARM = '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  let f = join(DAPP, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
-  res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
-  res.end(readFileSync(f));
+  res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' }); res.end(readFileSync(f));
 }).listen(WEB);
-
-const asset = JSON.parse(readFileSync(join(FX, 'tac-asset-2026-10-12.json'), 'utf8')), sales = JSON.parse(readFileSync(join(FX, 'tac-sales-2026-10-12.json'), 'utf8'));
-const soon = Math.floor(Date.now() / 1000) + 7 * 86400;
-sales.sales = sales.sales.map((x) => ({ ...x, expiry: soon, expired: false, seller_pubkey: '02' + 'ab'.repeat(32) }));
-const bids = JSON.parse(readFileSync(join(FX, 'tac-bids-2026-10-12.json'), 'utf8'));              // the 14 standing bids the API listed, their expiry moved forward
-bids.intents = bids.intents.map((x) => ({ ...x, expiry: soon }));
-const apiBody = (url) => (/preauth-sales/.test(url) ? sales : /bid-intents/.test(url) ? bids : asset);
-const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'tacit-node-gw.onrender.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
-
+const anvil = spawn('anvil', ['--fork-url', FORK, '--port', String(ANVIL), '--silent'], { stdio: 'ignore' });
+process.on('exit', () => anvil.kill('SIGKILL'));
+const rpc = (method, params = []) => fetch(`http://127.0.0.1:${ANVIL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then((r) => r.json());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
-const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
-const until = (page, fn, arg, timeout = 90000) => page.waitForFunction(fn, arg, { timeout });
+const word = (v) => BigInt(v).toString(16).padStart(64, '0'), pad = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+const call = async (to, data) => (await rpc('eth_call', [{ to, data }, 'latest'])).result;
+const num = (v) => (Number(v) / 1e18).toFixed(4);
+// a send is mined by hand when the forked node leaves it waiting
+const sendMined = async (tx) => {
+  const r = await rpc('eth_sendTransaction', [{ ...tx, gas: '0x3d0900' }]);
+  if (r.error) return r;
+  for (let i = 0; i < 40; i++) { if ((await rpc('eth_getTransactionReceipt', [r.result])).result) break; await sleep(500); if (i % 4 === 3) await rpc('evm_mine'); }
+  return r;
+};
 
-const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
-const rpcA = async (method, params = []) => { const j = await (await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (j.error) throw Object.assign(new Error(j.error.message), { code: j.error.code }); return j.result; };
-const TACADDR = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', ROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4', MC3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-const tacBal = async (a) => BigInt(await rpcA('eth_call', [{ to: TACADDR, data: '0x70a08231' + a.slice(2).toLowerCase().padStart(64, '0') }, 'latest']));
-const ethBal = async (a) => BigInt(await rpcA('eth_getBalance', [a, 'latest']));
+async function runPage(browser, path) {
+  console.log(`\n${path}`);
+  const who = '0x' + randomBytes(20).toString('hex');
+  const shares = async () => BigInt(await call(POOL, '0x70a08231' + pad(who))), staked = async () => BigInt(await call(FARM, '0x98807d84' + pad(who)));
+  const tac = async () => BigInt(await call(TAC, '0x70a08231' + pad(who))), eth = async () => BigInt((await rpc('eth_getBalance', [who, 'latest'])).result);
+  await rpc('anvil_setBalance', [who, '0x' + (20n * 10n ** 18n).toString(16)]);
+  const slot = execFileSync('cast', ['keccak', '0x' + who.slice(2) + '0000000000000000' + '87a211a2'], { encoding: 'utf8' }).trim();       // the token's balance slot (Solady)
+  await rpc('anvil_setStorageAt', [TAC, slot, '0x' + word(60000n * 10n ** 18n)]);
+  await rpc('anvil_impersonateAccount', [who]);
+  // an old stake, as a wallet of season one still has it
+  const t = Number(BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).result.timestamp));
+  const z = await sendMined({ from: who, to: FARM, value: '0x' + (3n * 10n ** 17n).toString(16), data: '0x8703a0d8' + word(0) + word(0) + word(t + 3600) });
+  const old0 = await staked();
+  ok(!z.error && old0 > 0n && (await tac()) - 60000n * 10n ** 18n < 10n ** 15n && (await tac()) >= 60000n * 10n ** 18n, `set up: a wallet with ${num(await tac())} TAC and ${num(old0)} shares still in the old farm`);
 
-// A wallet in the page: window.ethereum answers as an EIP-1193 provider, signs TAC's permit with a real key and sends through the fork.
-async function stubWallet(ctx, { account, key, refuseSends = false, noPermit = false }) {
-  const log = { sends: [], signs: 0, signAttempts: 0, connects: 0 };
-  await ctx.exposeFunction('__wallet', async (method, params) => {
-    if (method === 'eth_requestAccounts') { log.connects++; return [account]; }
-    if (method === 'eth_accounts') return [account];
-    if (method === 'eth_chainId') { if (log.onChainId) { const f = log.onChainId; log.onChainId = null; await f(); } return '0x1'; }
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), sent = [];
+  let inflight = 0, lastAt = Date.now();
+  const end = Math.floor(Date.now() / 1000) + 80 * 86400, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  await ctx.route(/^https:\/\//, async (route) => {
+    const q = route.request(), u = new URL(q.url());
+    if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    let b = null; try { b = JSON.parse(q.postData() || 'null'); } catch {}
+    if (b && (Array.isArray(b) ? b[0]?.method : b.method)) {
+      const one = async (x) => ({ ...(await rpc(x.method, x.params)), id: x.id });
+      inflight++;
+      try { const body = JSON.stringify(Array.isArray(b) ? await Promise.all(b.map(one)) : await one(b)); await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body }); } catch {} finally { inflight--; lastAt = Date.now(); }
+      return;
+    }
+    if (u.hostname === 'tacit-points-s2.onrender.com') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(u.searchParams.get('address') ? { mine: null } : { enabled: true, endSec: end, terms: { dailyWei: '1000000000000000000000', maxAprBps: 20000 } }) }).catch(() => {});
+    return route.fulfill({ status: 503, body: '{}', headers: cors }).catch(() => {});
+  });
+  await ctx.exposeFunction('__forkWallet', async (method, params) => {
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [who];
+    if (method === 'eth_chainId') return '0x1';
     if (method === 'wallet_switchEthereumChain') return null;
-    if (method === 'eth_signTypedData_v4') {
-      log.signAttempts++;
-      if (noPermit) throw Object.assign(new Error('The method eth_signTypedData_v4 is not supported by this account.'), { code: -32601 });
-      log.signs++; return cast('wallet', 'sign', '--private-key', key, '--data', params[1]);
-    }
-    if (method === 'eth_sendTransaction') {
-      if (refuseSends) throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
-      log.sends.push(params[0]);
-      const h = await rpcA('eth_sendTransaction', [{ ...params[0], gas: '0x3d0900' }]);
-      // A forked anvil can leave a send pending with automine on; a block mined by hand takes it in.
-      (async () => { for (let i = 0; i < 40; i++) { await sleep(3000); if (await rpcA('eth_getTransactionReceipt', [h]).catch(() => null)) return; await rpcA('evm_mine', []).catch(() => {}); } })();
-      return h;
-    }
-    throw new Error(`the stub wallet does not do ${method}`);
+    if (method === 'eth_sendTransaction') { const r = await sendMined({ ...params[0], from: who }); if (r.error) return { __error: r.error }; sent.push(params[0]); return r.result; }
+    return { __error: { code: -32601, message: `no ${method}` } };
   });
-  await ctx.addInitScript(() => { window.__h = {}; window.ethereum = { isStub: true, request: ({ method, params }) => window.__wallet(method, params), on(ev, fn) { window.__h[ev] = fn; }, removeListener() {} }; });
-  return log;
-}
-async function fundedWallet(eth, tac, extra = {}) {
-  const j = JSON.parse(cast('wallet', 'new', '--json'))[0], who = j.address;
-  await rpcA('anvil_setBalance', [who, '0x' + eth.toString(16)]);
-  if (tac) {
-    const slot = cast('keccak', '0x' + who.slice(2).toLowerCase() + '0000000000000000' + '87a211a2');     // Solady's balance slot
-    await rpcA('anvil_setStorageAt', [TACADDR, slot, '0x' + tac.toString(16).padStart(64, '0')]);
-  }
-  await rpcA('anvil_impersonateAccount', [who]);
-  return { account: who, key: j.private_key, ...extra };
-}
-
-async function openPage(viewport, wallet = null, hash = '', path = '/trade/') {
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
-  const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
-  for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
-    try {
-      const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() });
-      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await r.text() });
-    } catch (e) { await route.fulfill({ status: 502, headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: e.message }) }).catch(() => {}); }
+  await ctx.addInitScript(() => {
+    const provider = { isStub: true, on() {}, removeListener() {}, async request({ method, params }) { const r = await window.__forkWallet(method, params); if (r && r.__error) throw Object.assign(new Error(r.__error.message), { code: r.__error.code }); return r; } };
+    const announce = () => dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: { uuid: 'fork-wallet', name: 'Fork wallet', rdns: 'test.fork', icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' }, provider }) }));
+    addEventListener('eip6963:requestProvider', announce); announce();
   });
-  await ctx.route(/^https:\/\/api\.tacit\.finance\/farm\/program/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(program) }));
-  await ctx.route(/^https:\/\/api\.tacit\.finance\/assets\//, (route) => {
-    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(apiBody(route.request().url())) });
-  });
-  const page = await ctx.newPage(), errors = [], blocked = [];
+  const page = await ctx.newPage(), errors = [], refused = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
-  await page.goto(`http://127.0.0.1:${WEB}${path}${hash}`);
-  return { browser, page, errors, blocked, walletLog };
+  page.on('console', (m) => { if (m.type() === 'error' && /Content Security Policy|Refused to/i.test(m.text())) refused.push(m.text().slice(0, 160)); });
+  const until = (f, arg, ms = 240000) => page.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
+  const txt = async (s) => (await page.textContent(s).catch(() => '') || '').replace(/\s+/g, ' ').trim();
+  const sels = () => sent.map((x) => x.data.slice(0, 10)).join(', ');
+  const done = (re) => until((r) => new RegExp(r).test(document.querySelector('#fm-status')?.textContent || '') || !!document.querySelector('#fm-status .err'), re);
+  const posDone = (re) => until((r) => new RegExp(r).test(document.querySelector('#fm-pos-status')?.textContent || '') || !!document.querySelector('#fm-pos-status .err'), re);
+
+  await page.goto(`http://127.0.0.1:${WEB}${path}`, { waitUntil: 'load' });
+  await page.evaluate(() => document.querySelector('#fm-go')?.scrollIntoView({ block: 'center' }));
+  await page.click('#wallet-chip');
+  await page.waitForFunction(() => document.querySelector('#wallet-dot')?.classList.contains('on') || !!document.querySelector('.bsheet .picker .way'), null, { timeout: 30000 });
+  const row = page.locator('.bsheet .picker .way', { hasText: 'Fork wallet' });
+  if (await row.count()) await row.first().click();
+  ok(await until(() => document.querySelector('#wallet-dot')?.classList.contains('on') && !document.querySelector('.bsheet'), null, 30000), 'the wallet connects');
+  await page.evaluate(() => document.querySelector('#fm-go')?.scrollIntoView({ block: 'center' }));
+  ok(await until(() => /Still staked/.test(document.querySelector('#fm-pos')?.textContent || '') && /Balance/.test(document.querySelector('#fm-tmax')?.textContent || '')), `what is left in the old farm is shown, and both balances (${(await txt('#fm-pos')).slice(0, 110)})`);
+
+  // the page's first reads go out to the fork's upstream, and a block mined meanwhile waits behind them: start once they are in
+  for (const from = Date.now(); (inflight > 0 || Date.now() - lastAt < 3000) && Date.now() - from < 200000;) await sleep(250);
+  // what the page says, for a check that fails
+  const why = async (s) => { const e = await txt(s); return e ? ` [the page says: ${e.slice(0, 200)}]` : ''; };
+
+  // ETH and TAC together
+  await page.fill('#fm-amt', '0.5');
+  ok(await until(() => /Goes in\s*[\d.]+ ETH \+/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled), `both sides are quoted: ${(await txt('#fm-rcpt')).slice(0, 110)}`);
+  const e0 = await eth(), t0 = await tac();
+  await page.click('#fm-go'); await done('Added\\.');
+  const s1 = await shares(), e1 = await eth(), t1 = await tac();
+  ok(/^Added\. The shares are in your wallet/.test(await txt('#fm-status')) && s1 > 0n && sels() === '0x095ea7b3, 0xcc0025e4', `ETH and TAC go in: ${num(s1)} shares in the wallet, after an approval and the add (${sels()})${await why('#fm-status')}`);
+  ok(e0 - e1 <= 5n * 10n ** 17n + 10n ** 15n && e0 - e1 > 48n * 10n ** 16n && t0 - t1 > 0n, `it cost ${num(e0 - e1)} ETH with the fees, and ${num(t0 - t1)} TAC`);
+  ok((await staked()) === old0, 'the old stake was not touched');
+
+  // ETH alone
+  sent.length = 0;
+  await until(() => !document.querySelector('#fm-go').hasAttribute('aria-busy') && !document.querySelector('#fm-amt').disabled);
+  await page.click('#fm-mode [data-fm="eth"]'); await page.fill('#fm-amt', '0.25');
+  ok(await until(() => /about half bought into TAC/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled), 'ETH alone is quoted');
+  await page.click('#fm-go'); await done('Added\\.');
+  const s2 = await shares();
+  ok(/^Added\. The shares are in your wallet/.test(await txt('#fm-status')) && s2 > s1 && (await staked()) === old0 && sels() === '0x8703a0d8, 0x2e1a7d4d', `ETH alone goes in: ${num(s2 - s1)} more shares in the wallet, the old stake left as it was (${sels()})${await why('#fm-status')}`);
+
+  // half out, then the rest
+  sent.length = 0;
+  await until(() => /Your liquidity/.test(document.querySelector('#fm-pos')?.textContent || ''));
+  await page.evaluate(() => document.querySelector('#fm-wd summary')?.scrollIntoView({ block: 'center' }));
+  await page.click('#fm-wd summary'); await page.click('#fm-pct [data-pct="50"]');
+  ok(await until(() => /Withdraw 50%/.test(document.querySelector('#fm-exit')?.textContent || '') && !document.querySelector('#fm-exit').disabled), `half is quoted: ${await txt('#fm-out-rcpt')}`);
+  const e2 = await eth(), t2 = await tac();
+  await page.click('#fm-exit'); await posDone('Withdrawn\\.');
+  const s3 = await shares(), e3 = await eth(), t3 = await tac();
+  ok(/^Withdrawn\./.test(await txt('#fm-pos-status')) && s3 === s2 - s2 / 2n && e3 > e2 && t3 > t2 && sels() === '0xe39b0eb5', `half comes out: ${num(e3 - e2)} ETH and ${num(t3 - t2)} TAC back, ${num(s3)} shares left`);
+  sent.length = 0;
+  await page.click('#fm-pct [data-pct="100"]');
+  await until(() => /Withdraw all/.test(document.querySelector('#fm-exit')?.textContent || '') && !document.querySelector('#fm-exit').disabled);
+  await page.click('#fm-exit'); await posDone('Withdrawn\\.');
+  for (let i = 0; i < 40 && (await shares()) > 0n; i++) await sleep(250);
+  const e4 = await eth(), t4 = await tac();
+  ok((await shares()) === 0n && e4 > e3 && t4 > t3, `the rest comes out: ${num(e4 - e3)} ETH and ${num(t4 - t3)} TAC, no shares left`);
+
+  // the old farm
+  sent.length = 0;
+  await until(() => !!document.querySelector('#fm-oldexit') && !document.querySelector('#fm-oldexit').disabled);
+  await page.click('#fm-oldexit'); await posDone('Withdrawn\\.');
+  for (let i = 0; i < 40 && (await staked()) > 0n; i++) await sleep(250);
+  const e5 = await eth(), t5 = await tac();
+  ok((await staked()) === 0n && e5 > e4 && t5 > t4 && sels() === '0xbccbe38a', `the old stake comes out as ${num(e5 - e4)} ETH and ${num(t5 - t4)} TAC`);
+  ok(!errors.length && !refused.length, `no page errors, nothing refused${errors.length || refused.length ? ': ' + [...errors, ...refused].slice(0, 3).join(' | ') : ''}`);
+  await ctx.close();
 }
 
-const program = JSON.parse(readFileSync(join(FX, 'farm-program-2026-10-14.json'), 'utf8'));
-const FARM = '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', POOLADDR = '0x0155358241411dB868BA714aE7c83A27087e3D6E', E18 = 10n ** 18n;
-const staked = async (a) => BigInt(await rpcA('eth_call', [{ to: FARM, data: '0x98807d84' + a.slice(2).toLowerCase().padStart(64, '0') }, 'latest']));
-let r;
 try {
-  const me = await fundedWallet(50n * E18, 30000n * E18);
-  r = await openPage({ width: 1280, height: 900 }, me, '', '/trade/tac/');
-  const p = r.page;
-  await until(p, () => /Staked\s*\$/.test(document.querySelector('#fm-stats')?.textContent || '') && /Private farms/.test(document.querySelector('#fm-prog')?.textContent || ''), null, 240000);
-  const stats = (await text(p, '#fm-stats')).replace(/\s+/g, ' ');
-  ok(/APR now\s*[\d,]+%/.test(stats) && /Rewards\s*[\d,]+ TAC a day/.test(stats) && /Staked\s*\$[\d,]+/.test(stats) && /Stream ends\s*\d+ \w{3} \d{4}/.test(stats), `the farm says its APR, its stream in TAC a day, what is staked and when the stream ends (${stats})`);
-  const pf = await p.$$eval('#fm-prog .fm-pf', (a) => a.map((x) => `${x.getAttribute('href')} ${x.textContent.replace(/\s+/g, ' ').trim()}`));
-  ok(/1,108 TAC a day more/.test(await text(p, '#fm-prog')) && pf.length === 3 && /^\/#card=earn:ether:p0 tETH \/ TAC\s*554 TAC a day\s*[\d,]+%/.test(pf[0]) && pf.every((x) => /%/.test(x)), `and the program's private farms, each with its stream, its APR and the way to it (${pf.join(' | ')})`);
-  const box = await p.$eval('#farm', (e) => { const b = e.getBoundingClientRect(), t = document.querySelector('.p-ticket').getBoundingClientRect(); return { right: b.left > t.left - 5, below: b.top >= t.bottom }; });
-  ok(box.right && box.below, `on a wide screen it sits under the ticket (${JSON.stringify(box)})`);
-  ok(/Connect wallet/.test(await text(p, '#fm-go')), 'with no wallet its button connects one');
-  // The page's first reads (the tape, the boards' paged views) go out to the fork's upstream; a block mined meanwhile waits behind them.
-  await until(p, () => !!document.querySelector('#chart .line') && !!document.querySelector('#ladders .ob, #ladders .note'), null, 240000);
-  await sleep(5000);
-
-  // a quote before any wallet: what a deposit of ETH alone earns
-  await p.fill('#fm-amt', '0.5');
-  await until(p, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
-  const q = (await text(p, '#fm-rcpt')).replace(/\s+/g, ' ');
-  ok(/Earns about\s*[\d.,]+ TAC a day/.test(q) && /APR\s*[\d,]+%/.test(q) && /[\d.]+% of the farm/.test(q), `0.5 ETH is quoted: TAC a day, APR, share (${q.slice(0, 160)})`);
-
-  await p.click('#fm-go');
-  await until(p, () => /Farm with ETH/.test(document.querySelector('#fm-go')?.textContent || '') && /Balance/.test(document.querySelector('#fm-emax')?.textContent || ''), null, 120000);
-  ok(true, 'connecting from the farm connects the page\'s wallet and shows the balance');
-  await until(p, () => !document.querySelector('#fm-go').disabled, null, 120000);
-  // A new amount is typed: the button waits for its quote, so it can never send the amount before it.
-  await p.fill('#fm-amt', '0.4');
-  ok(await p.$eval('#fm-go', (b) => b.disabled), 'typing a new amount holds the button until that amount is quoted');
-  await p.fill('#fm-amt', '1.2.3');
-  await until(p, () => /Could not read that amount/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 30000);
-  ok(await p.$eval('#fm-go', (b) => b.disabled) && (await p.$eval('#fm-amt', (i) => i.hasAttribute('aria-invalid'))), 'an amount that cannot be read is said and marked, and nothing can be sent');
-  // A deposit whose swap costs 30% or more is accepted by typing its figure, not by ticking a box.
-  await p.fill('#fm-amt', '30');
-  await until(p, () => /Swap price impact/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !!document.querySelector('#fm-ack'), null, 120000);
-  const big = await p.evaluate(() => { const a = document.querySelector('#fm-ack'); return { typed: a.type !== 'checkbox', n: (a.getAttribute('aria-label') || '').replace(/\D/g, ''), off: document.querySelector('#fm-go').disabled }; });
-  ok(big.typed && Number(big.n) >= 30 && big.off, `a deposit that loses ${big.n}% to the swap asks for the figure to be typed, and waits for it`);
-  if (SHOTS) await p.locator('#farm').screenshot({ path: join(SHOTS, 'farm-bigloss.png') });
-  await p.fill('#fm-ack', String(Number(big.n) + 1));
-  ok(await p.$eval('#fm-go', (b) => b.disabled), 'a wrong figure does not accept it');
-  await p.fill('#fm-ack', big.n);
-  ok(!(await p.$eval('#fm-go', (b) => b.disabled)), 'the figure typed accepts it');
-  // More than the wallet holds is said so, even where the amount is too large for the pool to quote.
-  await p.fill('#fm-amt', '999999999');
-  await until(p, () => /Not enough ETH/.test(document.querySelector('#fm-rcpt')?.textContent || '') || /refuse/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
-  ok(/Not enough ETH/.test(await text(p, '#fm-rcpt')) && (await p.$eval('#fm-go', (b) => b.disabled)), 'an amount far past the balance says the wallet does not hold it');
-  await p.fill('#fm-amt', '0.4');
-  await until(p, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled && !document.querySelector('#fm-amt').hasAttribute('aria-invalid'), null, 120000);
-  await p.click('#fm-go');
-  await until(p, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '') || document.querySelector('#fm-status .err'), null, 240000);
-  const s1 = await staked(me.account);
-  ok(/Farming\./.test(await text(p, '#fm-status')) && s1 > 0n && r.walletLog.sends.length === 1 && r.walletLog.signs === 0, `ETH alone is zapped and staked in one transaction (${s1} shares, ${r.walletLog.sends.length} sent)`);
-  await until(p, () => /Your stake/.test(document.querySelector('#fm-pos')?.textContent || '') && /Add more/.test(document.querySelector('#fm-add-h')?.textContent || ''), null, 120000);
-  if (SHOTS) await p.locator('#farm').screenshot({ path: join(SHOTS, 'farm-staked.png') });
-  ok(/Earning\s*[\d.,]+ TAC a day/.test((await text(p, '#fm-pos')).replace(/\s+/g, ' ')), 'the stake shows, with what it earns a day');
-
-  // TAC alone, by permit
-  await p.click('[data-fm="tac"]');
-  await p.fill('#fm-tacamt', '2000');
-  if (SHOTS) await p.locator('#farm').screenshot({ path: join(SHOTS, 'farm-quote.png') });
-  await until(p, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-  await p.click('#fm-go');
-  await until(p, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '') || document.querySelector('#fm-status .err'), null, 240000);
-  const s2 = await staked(me.account);
-  ok(s2 > s1 && r.walletLog.signs === 1 && r.walletLog.sends.length === 2, `TAC alone goes in by a signed permit, no approval (${s2 - s1} more shares; ${await text(p, '#fm-status')})`.slice(0, 200));
-
-  // both, at the pool's ratio
-  await p.click('[data-fm="pair"]');
-  // Max with both: the largest pair the two balances cover, neither side past its balance, so the button is ready
-  await p.click('#fm-emax');
-  await until(p, () => /Deposit/.test(document.querySelector('#fm-rcpt')?.textContent || '') && Number(document.querySelector('#fm-tacamt').value) > 0, null, 120000);
-  const tacHeld = Number((await tacBal(me.account)) / 10n ** 16n) / 100, maxTac = Number(await p.inputValue('#fm-tacamt'));
-  ok(maxTac <= tacHeld && maxTac > tacHeld * 0.98 && !/Not enough/.test(await text(p, '#fm-rcpt')) && !(await p.$eval('#fm-go', (b) => b.disabled)), `Max with ETH + TAC fills both within the balances and can be pressed (${maxTac} of ${tacHeld} TAC, ${await p.inputValue('#fm-amt')} ETH)`);
-  await p.fill('#fm-amt', '0.1');
-  await until(p, () => Number(document.querySelector('#fm-tacamt').value) > 0 && Number(document.querySelector('#fm-tacamt').value) < 5000 && /Deposit/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-  ok(Number(await p.inputValue('#fm-tacamt')) > 100, `ETH + TAC fills the TAC at the pool's ratio (${await p.inputValue('#fm-tacamt')} TAC for 0.1 ETH)`);
-  await p.click('#fm-go');
-  await until(p, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '') || document.querySelector('#fm-status .err'), null, 240000);
-  const s3 = await staked(me.account);
-  ok(s3 > s2, `both go in together (${s3 - s2} more shares; ${(await text(p, '#fm-status')).slice(0, 80)})`);
-
-  // a day later: claim, then withdraw all as ETH
-  await rpcA('evm_increaseTime', [86400]); await rpcA('evm_mine', []);
-  await p.evaluate(() => document.querySelector('[data-fm="eth"]').click());
-  const t0 = await tacBal(me.account);
-  await until(p, () => !!document.querySelector('#fm-claim'), null, 60000);
-  await p.click('#fm-claim');
-  await until(p, () => /Claimed/.test(document.querySelector('#fm-pos-status')?.textContent || '') || document.querySelector('#fm-pos-status .err'), null, 240000);
-  const got = (await tacBal(me.account)) - t0;
-  ok(got > E18 && /Claimed [\d.,]+ TAC/.test(await text(p, '#fm-pos-status')), `a day's rewards are claimed (${Number(got / 10n ** 16n) / 100} TAC)`);
-  await until(p, () => !!document.querySelector('#fm-exit') && !document.querySelector('#fm-claim')?.hasAttribute('aria-busy'), null, 60000);   // the claim has ended and the stake is drawn again
-  ok(!(await p.$eval('#fm-wd', (d) => d.open)) && !(await p.$eval('#fm-out-rcpt', (d) => d.textContent)), 'the withdrawal stays closed and unread until it is opened');
-  await p.click('#fm-wd > summary');
-  await p.click('[data-as="eth"]');
-  await until(p, () => document.querySelector('[data-as="eth"]')?.getAttribute('aria-pressed') === 'true', null, 30000);
-  await until(p, () => /Withdraw all/.test(document.querySelector('#fm-exit')?.textContent || '') && /You get about\s*[\d.]+ ETH/.test(document.querySelector('#fm-out-rcpt')?.textContent || ''), null, 120000);
-  {
-    // a custom amount, typed in ETH: more than the stake is refused; a share of the stake's worth takes that share of the stake
-    const tickAck = async () => { if (await p.$('#fm-out-ack')) { if (await p.$eval('#fm-out-ack', (i) => i.type === 'checkbox')) await p.check('#fm-out-ack'); else await p.fill('#fm-out-ack', await p.$eval('#fm-out-ack', (i) => (i.getAttribute('aria-label') || '').replace(/\D/g, ''))); } };
-    const s0 = await staked(me.account);
-    await p.click('[data-pct="custom"]');
-    await p.fill('#fm-wamt', '100000');
-    await until(p, () => /more than your stake/.test(document.querySelector('#fm-out-rcpt')?.textContent || ''), null, 30000);
-    ok(await p.$eval('#fm-exit', (b) => b.disabled), 'a custom amount above the stake cannot be withdrawn');
-    const worthEth = parseFloat(((await text(p, '#fm-pos')).match(/Your stake is worth about ([\d.,]+) ETH/) || [])[1]?.replace(/,/g, ''));
-    const want = (worthEth * 0.25).toFixed(4);
-    await p.fill('#fm-wamt', want);
-    await until(p, () => /Withdraw \d[\d.]* ETH/.test(document.querySelector('#fm-exit')?.textContent || '') && /You get about\s*[\d.]+ ETH/.test(document.querySelector('#fm-out-rcpt')?.textContent || ''), null, 120000);
-    await tickAck();
-    await p.click('#fm-exit');
-    await until(p, () => /Withdrawn/.test(document.querySelector('#fm-pos-status')?.textContent || '') || document.querySelector('#fm-pos-status .err'), null, 240000);
-    const s1 = await staked(me.account), cutShare = Number(s0 - s1) / Number(s0);
-    ok(s1 > 0n && Math.abs(cutShare - Number(want) / worthEth) < 0.02, `a custom ${want} ETH of a ${worthEth} ETH stake took ${(cutShare * 100).toFixed(1)}% of it`);
-    await sleep(1500);
-    await p.click('[data-pct="100"]');
-    await until(p, () => /Withdraw all/.test(document.querySelector('#fm-exit')?.textContent || '') && /You get about\s*[\d.]+ ETH/.test(document.querySelector('#fm-out-rcpt')?.textContent || ''), null, 120000);
-  }
-  if (await p.$('#fm-out-ack')) {
-    ok(await p.$eval('#fm-exit', (b) => b.disabled), 'a withdrawal as one asset with a large swap waits for its box to be ticked (or its figure typed)');
-    if (await p.$eval('#fm-out-ack', (i) => i.type === 'checkbox')) await p.check('#fm-out-ack');
-    else await p.fill('#fm-out-ack', await p.$eval('#fm-out-ack', (i) => (i.getAttribute('aria-label') || '').replace(/\D/g, '')));
-  }
-  const e0 = await ethBal(me.account);
-  await p.click('#fm-exit');
-  await until(p, () => /Withdrawn/.test(document.querySelector('#fm-pos-status')?.textContent || '') || document.querySelector('#fm-pos-status .err'), null, 240000);
-  ok((await staked(me.account)) === 0n && (await ethBal(me.account)) > e0, `withdrawing all as ETH leaves nothing staked and pays ETH (${(await text(p, '#fm-pos-status')).slice(0, 60)})`);
-  await until(p, () => document.querySelector('#fm-pos').hidden && /Farm TAC\/ETH/.test(document.querySelector('#fm-add-h').textContent), null, 120000);
-  ok(true, 'and the stake leaves the panel');
-  ok(r.errors.length === 0 && r.blocked.length === 0, `no page errors or blocked requests (${[...r.errors, ...r.blocked].slice(0, 3).join(' | ')})`);
-  await r.browser.close();
-
-
-  // the tabs and the button: an amount stays only where it means the same, the button says why it waits, a deposit says what the network takes
-  {
-    const tw = await fundedWallet(3n * E18, 20000n * E18);
-    const t1 = await openPage({ width: 1280, height: 900 }, tw, '', '/trade/tac/'), tp = t1.page;
-    await until(tp, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-    await tp.click('#fm-go');
-    await until(tp, () => /Balance/.test(document.querySelector('#fm-emax')?.textContent || ''), null, 120000);
-    ok(/^Enter an amount$/.test(await text(tp, '#fm-go')) && (await tp.$eval('#fm-go', (b) => b.disabled)), 'with a wallet and nothing typed the button asks for an amount');
-    await tp.fill('#fm-amt', '0.3');
-    await until(tp, () => /Network fee/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-    const fee = (await text(tp, '#fm-rcpt')).replace(/\s+/g, ' ');
-    ok(/Network fee(≈ \$\d+\.\d\d|under \$0\.01)/.test(fee) && /gas at [\d.]+ gwei/.test(await tp.$eval('#fm-rcpt .kv b[title*="gas at"]', (b) => b.title)), `a deposit says what the network takes, at the gas price now (${(fee.match(/Network fee[^%]*?\$[\d.]+|Network fee under \$0\.01/) || [''])[0]})`);
-    // ETH typed, then the TAC tab: those 0.3 ETH are not a TAC deposit, and do not come back as one under ETH + TAC
-    await tp.click('[data-fm="tac"]');
-    ok((await tp.inputValue('#fm-amt')) === '' && (await tp.inputValue('#fm-tacamt')) === '' && (await tp.$eval('#fm-rcpt', (e) => e.hidden)), 'another tab does not carry the amount typed in this one');
-    await tp.fill('#fm-tacamt', '1000');
-    await tp.click('[data-fm="pair"]');
-    await until(tp, () => Number(document.querySelector('#fm-amt').value) > 0 && /Deposit/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
-    ok((await tp.inputValue('#fm-tacamt')) === '1000' && Number(await tp.inputValue('#fm-amt')) < 0.2, `ETH + TAC takes the TAC typed and fills the ETH to match it (${await tp.inputValue('#fm-amt')} ETH for 1000 TAC)`);
-    await tp.click('[data-fm="eth"]');
-    ok((await tp.inputValue('#fm-tacamt')) === '' && Number(await tp.inputValue('#fm-amt')) > 0, 'and back on ETH the ETH stays and the TAC does not');
-    // Enter sends what is quoted
-    await until(tp, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-    await tp.press('#fm-amt', 'Enter');
-    await until(tp, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '') || document.querySelector('#fm-status .err'), null, 240000);
-    ok(/Farming\./.test(await text(tp, '#fm-status')) && (await staked(tw.account)) > 0n, 'Enter in the amount sends the deposit that is quoted');
-    await until(tp, () => /Your stake/.test(document.querySelector('#fm-pos')?.textContent || ''), null, 120000);
-    const pos = (await text(tp, '#fm-pos')).replace(/\s+/g, ' ');
-    ok(/Worth\s*(about \$[\d,.]+ · )?[\d.]+% of the farm/.test(pos), `the stake says what it is worth and its share of the farm (${pos.slice(0, 150)})`);
-    await tp.fill('#fm-amt', '0.1');
-    ok((await text(tp, '#fm-status')) === '', 'a new amount clears what was said of the last deposit');
-    ok(t1.errors.length === 0 && t1.blocked.length === 0, `no page errors or blocked requests there (${[...t1.errors, ...t1.blocked].slice(0, 3).join(' | ')})`);
-    await t1.browser.close();
-  }
-  // an amount that leaves no ETH for the network fee waits and says so: the wallet is not left to refuse it
-  {
-    const tiny = await fundedWallet(5n * 10n ** 16n, 0n);
-    const t2 = await openPage({ width: 1280, height: 900 }, tiny, '', '/trade/tac/'), tq = t2.page;
-    await until(tq, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-    await tq.click('#fm-go');
-    await until(tq, () => /Balance/.test(document.querySelector('#fm-emax')?.textContent || ''), null, 120000);
-    await tq.fill('#fm-amt', '0.0499');
-    await until(tq, () => /Leave ETH for the network fee/.test(document.querySelector('#fm-go')?.textContent || ''), null, 60000);
-    ok(await tq.$eval('#fm-go', (b) => b.disabled), 'an amount that leaves no ETH for the network fee says so and cannot be sent');
-    await tq.fill('#fm-amt', '0.04');
-    await until(tq, () => /Farm with ETH/.test(document.querySelector('#fm-go')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-    ok(true, 'and an amount that leaves enough can');
-    await t2.browser.close();
-  }
-  // LP shares held in the wallet are staked by a permit
-  {
-    const lpw = await fundedWallet(1n * E18, 0n);
-    await rpcA('anvil_setStorageAt', [POOLADDR, cast('keccak', '0x' + lpw.account.slice(2).toLowerCase() + '0000000000000000' + '87a211a2'), '0x' + (10n ** 17n).toString(16).padStart(64, '0')]);   // the pool's shares are Solady's too
-    const t3 = await openPage({ width: 1280, height: 900 }, lpw, '', '/trade/tac/'), tl = t3.page;
-    await until(tl, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-    await tl.click('#fm-go');
-    await until(tl, () => /LP shares not staked/.test(document.querySelector('#fm-pos')?.textContent || '') && !!document.querySelector('#fm-stake'), null, 120000);
-    await tl.click('#fm-stake');
-    await until(tl, () => /Staked\./.test(document.querySelector('#fm-pos-status')?.textContent || '') || document.querySelector('#fm-pos-status .err'), null, 240000);
-    ok(/Staked\./.test(await text(tl, '#fm-pos-status')) && (await staked(lpw.account)) > 0n && t3.walletLog.signs === 1, `shares in the wallet are staked by a signed permit (${(await text(tl, '#fm-pos-status')).slice(0, 40)})`);
-    await t3.browser.close();
-  }
-  // a wallet that cannot sign a permit (a smart-contract account) approves the TAC and farms it
-  {
-    const sw = await fundedWallet(1n * E18, 5000n * E18, { noPermit: true });
-    const t4 = await openPage({ width: 1280, height: 900 }, sw, '', '/trade/tac/'), ts = t4.page;
-    await until(ts, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-    await ts.click('#fm-go');
-    await until(ts, () => /Balance/.test(document.querySelector('#fm-tmax')?.textContent || '') || /Balance/.test(document.querySelector('#fm-emax')?.textContent || ''), null, 120000);
-    await ts.click('[data-fm="tac"]');
-    await ts.fill('#fm-tacamt', '500');
-    await until(ts, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled, null, 120000);
-    await ts.click('#fm-go');
-    await until(ts, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '') || document.querySelector('#fm-status .err'), null, 240000);
-    ok(/Farming\./.test(await text(ts, '#fm-status')) && t4.walletLog.signAttempts === 1 && t4.walletLog.signs === 0 && t4.walletLog.sends.length === 2 && (await staked(sw.account)) > 0n, `TAC goes in by an approval and a deposit when the wallet cannot sign a permit (${t4.walletLog.sends.length} sent, ${t4.walletLog.signAttempts} permit asked; ${(await text(ts, '#fm-status')).slice(0, 50)})`);
-    await t4.browser.close();
-  }
-
-  // a wallet with ETH and no TAC: ETH + TAC takes both, so the form says so and offers ETH alone
-  const bare = await fundedWallet(1n * E18, 0n);
-  const nb = await openPage({ width: 1280, height: 900 }, bare, '', '/trade/tac/');
-  await until(nb.page, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-  await nb.page.click('#fm-go');
-  await until(nb.page, () => /Balance/.test(document.querySelector('#fm-emax')?.textContent || ''), null, 120000);
-  await nb.page.click('[data-fm="pair"]');
-  ok(/hold no TAC/.test(await text(nb.page, '#fm-how')), 'ETH + TAC with no TAC held says so');
-  await nb.page.click('#fm-how [data-fm="eth"]');
-  ok(await nb.page.$eval('[data-fm="eth"]', (b) => b.getAttribute('aria-pressed') === 'true') && !/hold no TAC/.test(await text(nb.page, '#fm-how')), 'and offers ETH alone, which opens that form');
-  await nb.browser.close();
-
-  // a phone: the farm follows the quotes, inside the width
-  const ph = await openPage({ width: 390, height: 844 }, null, '', '/trade/tac/');
-  await until(ph.page, () => /TAC a day/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 240000);
-  ok(await ph.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.querySelector('#farm').getBoundingClientRect().right <= innerWidth + 1), 'at a phone width the farm fits with no sideways scroll');
-  await ph.browser.close();
-} catch (e) { fails++; console.log('FAIL   ' + String(e.message || e).split('\n').slice(0, 4).join(' / ')); if (r) { console.log('     errors:', r.errors.slice(0, 3), 'blocked:', r.blocked.slice(0, 3)); console.log('     farm:', await r.page.evaluate(() => ['#fm-status', '#fm-rcpt', '#fm-go', '#fm-pos-status', '#fm-out-rcpt', '#fm-exit', '#fm-as'].map((s) => `${s}=${document.querySelector(s)?.disabled ? '[disabled]' : ''}${document.querySelector(s)?.textContent.replace(/\s+/g, ' ').slice(0, 200)}`).join(' | ')).catch(() => '')); } }
-done();
-console.log(`\n${fails ? `${fails} FAILED, ${n} ok` : `${n} trade-farm checks passed`}`);
+  for (let i = 0; i < 60; i++) { try { if ((await rpc('eth_blockNumber')).result) break; } catch {} await sleep(500); }
+  const browser = await chromium.launch();
+  for (const p of (process.env.PAGES || '/farm/ /trade/tac/').split(' ')) await runPage(browser, p).catch((e) => ok(false, `${p} stopped: ${String(e.message || e).split('\n')[0]}`));
+  await browser.close();
+} finally { anvil.kill('SIGKILL'); server.close(); }
+console.log(`\n${n} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

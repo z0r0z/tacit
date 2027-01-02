@@ -77,11 +77,11 @@ await test('a pasted key is held by the tab like any other until the idle time, 
   tabKeyWrite({ mode: 'key', priv: PRIV, pubHex: '02' + 'b'.repeat(64) });
   minutes(10);
   assert.equal(tabKeyRead()?.mode, 'key', 'a reload within the half hour reads it back');
-  for (const f of ['front/sheets.js', 'pay/index.html', 'pay/eth/index.html']) {
-    const src = readFileSync(new URL('../dapp/' + f, import.meta.url), 'utf8');
-    const line = src.split('\n').find((l) => /k\.mode === 'key' \? '/.test(l)) || '';
-    assert.doesNotMatch(line, /closing the tab forgets/, f);
-    assert.match(line, /30 minutes without use/, f);
+  const src = (f) => readFileSync(new URL('../dapp/' + f, import.meta.url), 'utf8');
+  for (const [f, about] of [['front/sheets.js', /k\.mode === 'key' \? '.*/], ['pay/index.html', /<p class="note">\$\{kept \? [\s\S]*?<\/p>/], ['pay/eth/index.html', /<p class="note">\$\{kept \? [\s\S]*?<\/p>/], ['sign-in.js', /How long does it stay open\?.*/]]) {
+    const said = src(f).match(about)?.[0] || '';
+    assert.doesNotMatch(said, /closing the tab forgets/, f);
+    assert.match(said, /30 minutes/, f);
   }
 });
 

@@ -7,8 +7,7 @@ import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=a0fb3f9b';
 import { bodyType } from '../rpc-body.js';
-import { guardProvider, declinedWords } from '../wallet-prompts.js';
-import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
+import { makeConnect } from '/trade/connect.js?cb=58b56794';
 import { ETH_NODES } from '/eth-nodes.js';
 import { ensureWeiNames, weiName } from '/wei-names.js?cb=d0bff2f7';
 
@@ -73,24 +72,16 @@ const ERRORS = Object.fromEntries([
 const why = (e) => (e?.revert && ERRORS[String(e.data || '').slice(0, 10)]) || walletWords(e);
 
 // ── wallet ──
-// The browser's own wallet (an extension, or a wallet app's built-in browser) or, where there is none or the person asks for it, a wallet
-// app paired through WalletConnect: a QR code on a computer, the app's own button on a phone. Its code loads only when it is used.
-const WC = announceWalletConnect({
-  projectId: WC_PROJECT_ID, chains: [1], rpcMap: { 1: ETH_NODES[0] },
-  metadata: { name: 'tacit pq', description: 'A post-quantum backup for your Ethereum account (ERC-8543).', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
-  ...wcSheets(overlayHost()),
+// The site's own wallet chip and connect sheet: a browser wallet, a wallet app's built-in browser, or a wallet app paired through WalletConnect.
+const walletWords = (e) => String(e?.message || e).slice(0, 240);
+const conn = makeConnect({
+  name: 'tacit pq', describe: 'A post-quantum backup for your Ethereum account (ERC-8543).', rpc, rewards: false, busy: () => S.busy,
+  say: (html, bad) => { OUT.make.className = `status ${bad ? 'err' : ''}`.trim(); OUT.make.innerHTML = html; },
+  onChange: () => { if (lc(conn.W.account) !== lc(S.account)) useAccount(conn.W.account).catch((e) => say(OUT.make, walletWords(e), 'err')); },
 });
-const injected = () => window.ethereum || null;
-let chosen = null;
-// (WalletConnect's requests go to a phone, so the guard that paces an extension's prompts is not put on them)
-const provider = () => (chosen === WC.provider ? WC.provider : guardProvider(chosen || injected()));
-const walletWords = (e) => (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message || '') ? declinedWords(e) : String(e?.message || e).slice(0, 240));
-async function ensureChain() {
-  if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) === 1) return;
-  await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-  if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) !== 1) throw new Error('Switch your wallet to Ethereum, then try again.');
-}
-const send = (data) => provider().request({ method: 'eth_sendTransaction', params: [{ from: S.account, to: REGISTRY, data, chainId: '0x1' }] });
+$('#wallet-chip').hidden = false;
+const { wallet } = conn;
+const send = (data) => wallet.sendTx({ from: S.account, to: REGISTRY, data });
 const failed = async (hash) => { const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null); return !!rc && rc.status !== '0x1'; };
 
 // A sent registration: its transaction and commitment, both public. Kept a day at most, and dropped once the entry is on chain.
@@ -112,28 +103,6 @@ function clearPhrase() { if (S.E) S.E.fill(0); S.E = null; S.words = null; S.ask
 function forget() { clearPhrase(); if (S.rot?.old) S.rot.old.fill(0); S.rot = null; }
 const rotating = () => S.phase.startsWith('rot-');
 
-// how: 'wc' pairs a wallet app; otherwise the browser's wallet, or WalletConnect where the browser has none.
-async function connect(how) {
-  const p = how === 'wc' || !injected() ? WC.provider : injected();
-  listen(p);
-  chosen = p;
-  const accts = await provider().request({ method: 'eth_requestAccounts' });
-  if (!accts?.[0]) throw new Error('The wallet shared no account.');
-  await ensureChain();
-  await useAccount(accts[0]);
-}
-const heard = new WeakSet();
-function listen(p) {
-  if (!p?.on || heard.has(p)) return;
-  heard.add(p);
-  p.on('accountsChanged', (a) => {
-    if (chosen && chosen !== p) return;
-    chosen = a?.[0] ? p : null;
-    useAccount(a?.[0] || null).catch(() => {});
-  });
-}
-// (closing the pairing sheet is not an error)
-const go = (how) => connect(how).catch((e) => { const w = /cancelled/i.test(e?.message || '') ? '' : walletWords(e); say(OUT.make, w, w ? 'err' : ''); });
 async function useAccount(a) {
   if (lc(a) !== lc(S.account)) { forget(); S.phase = 'idle'; S.tx = null; say(OUT.make, ''); }
   S.account = a ? C.checksum(a) : null;
@@ -206,7 +175,7 @@ async function register() {
   if (S.busy || !confirmed()) return;
   S.busy = true; paint();
   try {
-    await ensureChain();
+    await wallet.ensureMainnet();
     const account = S.account;
     const [entry, kind, latest, pending] = await Promise.all([readEntry(account), readKind(account),
       rpc('eth_getTransactionCount', [account, 'latest']), rpc('eth_getTransactionCount', [account, 'pending'])]);
@@ -221,7 +190,7 @@ async function register() {
       // (from the chain's clock, which the registry checks it against, not this device's)
       const deadline = (await chainNow()) + DEADLINE_SECONDS;
       const td = C.typedData({ account, alg: d.alg, commitment: d.commitment, rotationHash: d.rotationHash, deadline });
-      const signature = await provider().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(td)] });
+      const signature = await wallet.signTyped(td, account);
       data = C.encRegisterFor({ account, alg: d.alg, commitment: d.commitment, rotationHash: d.rotationHash, deadline, signature });
     }
     await rpc('eth_call', [{ from: account, to: REGISTRY, data }, 'latest']);
@@ -322,7 +291,7 @@ async function rotSeal() {
   if (S.busy || !r) return;
   S.busy = true; paint();
   try {
-    await ensureChain();
+    await wallet.ensureMainnet();
     const data = C.encSeal(r.seal);
     await rpc('eth_call', [{ from: S.account, to: REGISTRY, data }, 'latest']);
     say(OUT.make, 'Confirm the transaction in your wallet…');
@@ -345,7 +314,7 @@ async function rotFinish() {
   if (S.busy || !r) return;
   S.busy = true; paint();
   try {
-    await ensureChain();
+    await wallet.ensureMainnet();
     const data = C.encRotate(r);
     // If this reverts, nothing is sent and the secret stays private.
     await rpc('eth_call', [{ from: who, to: REGISTRY, data }, 'latest']);
@@ -427,7 +396,7 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=266dc085');
+const arcade = () => import('/pq/invaders.js?cb=d20e5706');
 const playQDay = () => arcade().then((m) => m.play(S.account, () => (S.account ? weiName(S.account) : ''))).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
@@ -451,10 +420,6 @@ const dodgeSoon = () => { if (!dodging) { dodging = true; requestAnimationFrame(
 function paint() {
   dodgeSoon();
   document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
-  const chip = $('#wallet-chip');
-  chip.hidden = false;
-  $('#wallet-label').textContent = S.account ? short(S.account, 4) : 'Connect';
-  $('#wallet-dot').className = S.account ? 'dot on' : 'dot';
   mount($('#p-make'), ...makePanel());
 }
 // Where the person is in the three steps (0 connect, 1 write down, 2 register), and what each is before the first is taken.
@@ -474,12 +439,10 @@ function askPanel(id, label, onclick) {
   return [h('div', { class: 'asks' }, inputs), h('button', { id, class: 'btn', type: 'button', onclick, disabled: true, 'aria-busy': S.busy ? 'true' : null }, label)];
 }
 function makePanel() {
-  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? h('span', {}, scan(`address/${S.account}`, short(S.account)),
-    chosen === WC.provider ? [' · ', h('button', { class: 'linkbtn inl', type: 'button', onclick: () => WC.disconnect() }, 'disconnect')] : null) : null);
+  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? h('span', {}, scan(`address/${S.account}`, short(S.account))) : null);
   if (!S.account) {
     return [flow(),
-      h('button', { class: 'btn', type: 'button', onclick: () => go() }, 'Connect wallet'),
-      injected() ? h('button', { class: 'linkbtn', type: 'button', onclick: () => go('wc') }, 'Use a wallet app on your phone') : null,
+      h('button', { class: 'btn', type: 'button', onclick: conn.connect }, 'Connect wallet'),
       OUT.make];
   }
   if (!S.entry) return [head, h('p', { class: 'note' }, 'Reading…'), OUT.make];
@@ -592,11 +555,6 @@ function boot() {
   $('#p-look-status').append(OUT.look);
   $('#look').addEventListener('submit', (ev) => { ev.preventDefault(); look(); });
   $('#check').addEventListener('submit', (ev) => { ev.preventDefault(); checkPhrase(); });
-  $('#wallet-chip').addEventListener('click', () => { if (S.account) $('#p-make').scrollIntoView({ behavior: 'smooth', block: 'start' }); else go(); });
-  const p = injected();
-  listen(p);
-  // A wallet that already trusts this site gives the account without a prompt.
-  p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0] && !chosen) { chosen = p; useAccount(a[0]).catch(() => {}); } }).catch(() => {});
   window.addEventListener('pagehide', forget);
   addEventListener('scroll', dodgeSoon, { passive: true });
   addEventListener('resize', dodgeSoon);

@@ -1,8 +1,8 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=c4e5583f';
-import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=0ab4f3fe';
-import { count } from '/metrics.js?cb=48a20c0d';
-import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=aa4b8e9b';
+import { overlay, esc } from '/trade/sheet.js?cb=222af970';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=569081b4';
+import { btcWallets, btcPayer, payWithBtc } from '/btc-login.js?cb=42f90f98';
+import { count } from '/metrics.js?cb=fed7ffe2';
 
 const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=ddc90e20';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -19,26 +19,16 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
   const changed = () => { try { onChange(); } catch { } };
   session.onChange(() => { if (!session.unlocked) meState = null; changed(); });
 
-  function signIn() {
-    const here = wallet(), btcFirst = prefer === 'btc' && session.btcSeen() && !session.known() && !here;
-    return signInSheet(session, {
-      pick: pickWalletSheet, first: btcFirst ? 'btc' : 'eth', here,
-      why: `Sign in to ${purpose}. One signature or a passkey; nothing to back up. It stays open in your tacit.finance tabs until you close them, lock it, or leave the site idle for 30 minutes.`,
-    });
-  }
-  function pickFor(k) {
-    const here = wallet();
-    return here?.uuid && (!k?.address || String(k.address).toLowerCase() === here.address.toLowerCase()) ? async () => here.uuid : pickWalletSheet;
-  }
+  const signIn = () => signInSheet(session, { first: prefer === 'btc' ? 'btc' : 'eth', here: wallet(), why: `Sign in to ${purpose}.` });
   function openWithPage() {
     const here = wallet();
     if (!here) throw new Error('Connect an Ethereum wallet on this page first.');
-    return session.open.eth({ address: here.address }, pickFor({ address: here.address }));
+    return session.open.eth({ address: here.address }, here.wc ? { wc: true } : { uuid: here.uuid });
   }
   let signing = null;
   function unlock() {
     return (signing ||= (async () => {
-      await session.load();
+      await session.ready();
       if (session.unlocked) return;
       await signIn();
       await refreshMe();
@@ -49,44 +39,24 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     return new Promise((resolve) => {
       let answered = false;
       const done = (v) => { if (!answered) { answered = true; resolve(v); } };
-      const o = overlay({ title, top: true, onClose: () => done(false) });
+      const o = overlay({ title, onClose: () => done(false) });
       o.body.innerHTML = `<p style="white-space:pre-line;margin:0 0 16px">${esc(body)}</p><div class="bsheet-actions">${hideCancel ? '' : `<button class="btn ghost" type="button" data-no>${esc(cancelLabel)}</button>`}<button class="btn" type="button" data-yes>${esc(confirmLabel)}</button></div>`;
       o.body.querySelector('[data-yes]').onclick = () => { done(true); o.close(); };
       o.body.querySelector('[data-no]')?.addEventListener('click', () => { done(false); o.close(); });
     });
   }
   const fund = (opts) => { fundDialog(opts).catch(() => {}); };
-  // Before a Bitcoin wallet outside Tacit is asked to send: its address is read for coins that may carry a Tacit note (trade/ext-notes.js). The wallet
-  // picks its own coins and does not know Tacit, so with such a coin there it is not asked at all, and a read that cannot be made in full asks nothing either.
-  async function noteSafe(x) {
-    const from = x?.state?.address;
-    let r;
-    try { r = await notesAt(from); } catch (e) {
-      throw Object.assign(new Error('The coins of your Bitcoin wallet could not be checked for TAC just now, so nothing was sent. Try again in a moment.'), { scanFailed: true, cause: e });
-    }
-    if (r.carriers.length) throw Object.assign(new Error('Your Bitcoin wallet holds TAC on some of its coins. Sending from it now could spend them as plain sats and lose the TAC, so nothing was sent.'), { carriers: r.carriers.length, from });
-  }
-  async function connectExt() {
-    await session.load();
-    return session.turn(async () => {
-      const x = session.T.extWallet;
-      if (!x.state) {
-        const st = await x.connectDefault();
-        if (!/^(bc1|[13])/i.test(String(st?.address || ''))) { x.state = null; throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); }
-      }
-      return x;
-    });
-  }
+  const payFrom = () => session.key?.btc || session.key?.ext || null;            // the Bitcoin wallet the key was opened with
+  const payIn = (sats, to = session.address) => payWithBtc({ to, sats, btc: payFrom(), pick: pickWalletSheet });
   async function fundDialog(opts) {
     const addr = session.address, lack = Number(opts?.sats) || 0, need = Number(opts?.need) || 0, fiat = typeof opts?.fiat === 'function' ? opts.fiat : () => '';
-    const o = overlay({ title: 'Add sats', top: true });
+    const o = overlay({ title: 'Add sats' });
     if (!addr) { o.body.innerHTML = '<p style="margin:0">Open your Tacit wallet first. The address belongs to the wallet you open.</p>'; return; }
     const send = lack > 0 ? Math.max(Math.ceil((lack + 1000) / 500) * 500, 5000) : 0;
-    const connected = session.key?.mode === 'btc' && !!session.T?.extWallet?.state;
     const money = (n) => { const f = fiat(n); return `${n.toLocaleString('en-US')} sats${f ? ` (${f})` : ''}`; };
     const uri = `bitcoin:${addr}${send ? `?amount=${(send / 1e8).toFixed(8)}` : ''}`;
     o.body.innerHTML = `<p style="margin:0 0 12px">${send ? `Send about ${esc(money(send))}` : 'Send sats'} to your Tacit wallet’s Bitcoin address, from any Bitcoin wallet or exchange.${send && send > lack && lack > 0 ? ` That is the ${esc(lack.toLocaleString('en-US'))} sats this needs, with a little over in case the fee rises.` : ''}</p>
-      ${send && (connected || session.btcSeen()) ? `<button class="btn" type="button" data-send>Send ${esc(money(send))} from ${connected && session.T.extWallet.state.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet'}</button>` : ''}
+      ${send && btcWallets().length ? `<button class="btn" type="button" data-send>Send ${esc(money(send))} from ${esc(btcPayer(payFrom())?.name || 'your Bitcoin wallet')}</button>` : ''}
       <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:14px 0 4px"><span data-qr style="flex:none;line-height:0"></span><p class="addr" style="margin:0;flex:1 1 160px;min-width:min(160px,100%)"><code>${esc(addr)}</code></p></div>
       <div class="bsheet-actions"><button class="btn ghost" type="button" data-copy>Copy address</button><a class="btn ghost" href="${esc(uri)}" data-open>Open in a wallet app</a></div>
       <p class="note" data-st role="status" style="margin:12px 0 0">Waiting for the sats to arrive…</p>`;
@@ -99,13 +69,11 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     if (b) b.onclick = async () => {
       b.disabled = true; say('Confirm it in your wallet…');
       try {
-        const x = connected ? session.T.extWallet : await connectExt();
-        await noteSafe(x);
-        await x.sendSats(addr, send);
+        await payIn(send, addr);
         say('Sent. Waiting for Bitcoin to show it…'); reads = 0;
       } catch (e) {
         const m = e?.message || String(e);
-        say(e?.carriers || e?.scanFailed ? m : /reject|cancel|denied|declin/i.test(m) ? 'Nothing was sent.' : `Could not send: ${m}`);
+        say(e?.code === 4001 ? 'Nothing was sent.' : e?.said || e?.carriers || e?.scanFailed ? m : `Could not send: ${m}`);
         b.disabled = false;
       }
     };
@@ -184,7 +152,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
   let opening = null;
   function openHere() {
     return (opening ||= (async () => {
-      await session.load();
+      await session.ready();
       if (!session.unlocked) await openWithPage();
       await refreshMe();
     })().finally(() => { opening = null; }));
@@ -256,6 +224,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await refreshMe();
       const ctx = await buildCtx();
       if (main !== mine) return;
+      if (prime?.side) { ctx.initialSide = prime.side; ctx.initialType = prime.type; }
       box.replaceChildren();
       ctl = market.mountBtcMarket(box, ctx);
       meTimer = setInterval(() => { if (!document.hidden && session.unlocked) refreshMe().then(() => ctl?.refresh?.({ soft: true })).catch(() => {}); }, 45e3);
@@ -291,15 +260,13 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     openHere, refresh: refreshMe, fund, signIn: unlock,
     // A Bitcoin wallet in this browser (the one the key was opened with, or one connected now) pays `sats` to the Tacit wallet's own address, in one prompt
     // of its own: its coin choice is the wallet's, so a coin that carries an inscription or a rune is never spent by this page. -> { txid, wallet }
-    canSendIn: () => !!(session.key?.mode === 'btc' || session.btcSeen()),
+    canSendIn: () => btcWallets().length > 0,
     async sendIn(sats) {
-      const addr = session.address, n = Number(sats);
-      if (!addr) throw new Error('Open your Tacit wallet first.');
+      const n = Number(sats);
+      if (!session.address) throw new Error('Open your Tacit wallet first.');
       if (!Number.isSafeInteger(n) || n <= DUST) throw new Error('There is nothing to send.');
-      const x = session.key?.mode === 'btc' && session.T?.extWallet?.state ? session.T.extWallet : await connectExt();
-      await noteSafe(x);
-      const txid = await x.sendSats(addr, n);
-      return { txid: String(txid || '').toLowerCase(), wallet: x.state?.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet' };
+      const { txid, name } = await payIn(n);
+      return { txid, wallet: name };
     },
     get me() { return meState; },
     lock(o) { session.lock(o); meState = null; ctl?.refresh?.({ soft: true }); changed(); },

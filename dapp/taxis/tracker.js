@@ -26,11 +26,11 @@ export function fmtEth(wei, dp = 4, mode = 'floor') {
   return `${group((q / base).toString())}.${(q % base).toString().padStart(dp, '0')}`;
 }
 
-const route = () => import('/private-route.js?cb=7506dcc8');
+const route = () => import('/private-route.js?cb=5190c3fe');
 
 // the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the reader)
 export async function makeRpc(urls = RPC_URLS) {
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([route(), import('/json-rpc.js?cb=e832415e')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([route(), import('/json-rpc.js?cb=56a2ec58')]);
   return jsonRpc(urls, walletRpcFetch(1));
 }
 

@@ -20,7 +20,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, decodeWord, decodeBool, doneData, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=47d18e85';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=9ec80362';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -29,10 +29,10 @@ const STARFISH_TTL = 24 * 3600;                          // how long such an ord
 const GONE = 'That one is gone: sold, taken off sale, or no longer in the seller\'s wallet.';
 export const ENDED = ['arrived', 'returned', 'closed', 'expired'];   // the states a Starfish order stays in
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=a719d4d2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=7506dcc8'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=46c1276a'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+  loadRoute = () => import('/private-route.js?cb=5190c3fe'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000),
-  loadStarfish = () => import('/shop/cards-starfish.js?cb=df3ff0e0').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
+  loadStarfish = () => import('/shop/cards-starfish.js?cb=cf9d7fa6').then((m) => m.makeStarfishPay({ conn })), loadAsk = () => import('/ask.js?cb=34b00aa3'), storage = (() => { try { return globalThis.localStorage; } catch { return null; } })() }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
@@ -90,8 +90,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     await session.ready?.();
     if (!session.unlocked) {
       say('Open your Tacit wallet in the sheet: the tETH that pays is in it.', false, 0);
-      const pick = (list) => { const mine = conn.wallet.available?.().find((w) => w.provider === conn.W.prov)?.info?.uuid; return mine && list.some((y) => y.uuid === mine) ? mine : keyMod.pickWalletSheet(list); };
-      try { await keyMod.signInSheet(session, { pick }); } catch (e) { if (e === keyMod.Cancelled || e?.code === 4001) throw Object.assign(new Error('The Tacit wallet was not opened. Nothing was paid.'), { quiet: true }); throw e; }
+      try { await keyMod.signInSheet(session, { here: conn.here?.() || null, why: 'Sign in to pay with the tETH in your Tacit wallet.' }); } catch (e) { if (e?.unlockCancelled || e?.code === 4001) throw Object.assign(new Error('The Tacit wallet was not opened. Nothing was paid.'), { quiet: true }); throw e; }
     }
     if (!session.unlocked) throw Object.assign(new Error('The Tacit wallet was not opened. Nothing was paid.'), { quiet: true });
     return session;

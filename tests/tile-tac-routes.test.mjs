@@ -47,7 +47,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
   const code = cut('const hxChainTacHeld = ', 'function hxSendChainAuto()');
   const mk = (o = {}) => {
     const env = { HX: { tab: 'send', sendPick: false, amt: '', ask: false, send: o.send ?? 'wtac' }, S: { key: { pubHex: 'k' } }, P: { scan: {} }, CH: { pub: 'k', bal: o.chain ?? 0n },
-      spendable: (k) => o.spend?.[k] ?? 0n, chainOn: () => true, chainHeld: () => (o.chain ?? 0n), hxHeldOf: () => null, hxWalletTac: () => o.wallet ?? 0n };
+      spendable: (k) => o.spend?.[k] ?? 0n, chainOn: () => true, chainHeld: () => (o.chain ?? 0n), hxHeldOf: (k) => (o.held?.[k] != null ? [o.held[k], 8, ''] : null), hxSendSf: (k = env.HX.send) => /^sf/.test(k), hxSfBest: () => o.sf ?? null, hxWalletTac: () => o.wallet ?? 0n };
     const names = Object.keys(env), fn = new Function(...names, `${code}; return hxSendAuto;`)(...names.map((n) => env[n]));
     return { fn, env };
   };
@@ -65,6 +65,12 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
   r = mk({ chain: U(500), spend: { eth: U(0.01), tac: U(10) }, send: 'eth' }); ok(r.fn() === false && r.env.HX.send === 'eth', 'but a current source with funds, ETH, is left alone');
   r = mk({ chain: U(500), spend: { cusd: U(5) }, send: 'eth' }); r.fn(); ok(r.env.HX.send === 'cusd', 'cUSD still comes before chain TAC, as before');
   r = mk({ chain: U(500), spend: { tac: U(10) }, send: 'tac' }); r.env.HX.amt = '150'; ok(r.fn() === false && r.env.HX.send === 'tac', 'once an amount is typed the source is not re-chosen');
+  // what is held in Starfish comes before all of them
+  r = mk({ sf: 'sftac', held: { sftac: U(5) }, chain: U(500), spend: { eth: U(1), tac: U(10) }, send: 'eth' }); ok(r.fn() === true && r.env.HX.send === 'sftac', 'a coin held in Starfish is the one Send opens on');
+  r = mk({ sf: 'sfeth', held: { sfeth: U(2), sftac: U(5) }, send: 'sftac' }); ok(r.fn() === false && r.env.HX.send === 'sftac', 'and one of its coins that is held already is left alone');
+  r = mk({ sf: 'sfeth', held: { sfeth: U(2) }, send: 'eth' }); r.env.S.key = null; r.env.P.scan = null; ok(r.fn() === true && r.env.HX.send === 'sfeth', 'a wallet whose Starfish balance reads needs no Tacit key for it');
+  r = mk({ sf: 'sfeth', held: { sfeth: U(2), wtac: U(26) }, wallet: T(26), send: 'wtac' }); r.env.HX.rcpt = 'tacit1x'; ok(r.fn() === false && r.env.HX.send === 'wtac', 'with someone to pay typed, a coin that is held stays');
+  r = mk({ held: { ether: 1n }, send: 'sfeth' }); ok(r.fn() === true && r.env.HX.send === 'ether', 'with ETH in the wallet and nothing private, it is the ETH');
 }
 
 // ---------- chainPayShieldSize ----------
@@ -95,7 +101,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
   ok(mk({ lane: false })() === false && mk({ kind: 'eth' })() === false && mk({ me: true })() === false, 'an address with no chain lane, a 0x address, or your own: not through the chain');
   ok(mk({ read: false })() === false, 'until the wallet’s ETH is read it does not choose');
   ok(mk({ send: 'wusdc' })() === false, 'and only for TAC');
-  ok(/if \(!r && hxChainWalletRoute\(k\)\) return \{ k: 'chainpay'/.test(src), 'the Send tab names the way: chainpay');
+  ok(/if \(!out && hxChainWalletRoute\(k\)\) return \{ k: 'chainpay'/.test(src), 'the Send tab names the way: chainpay');
   ok(/hxSendWay\(\)\?\.k === 'chainpay' \? hxSendWalletChainQuote\(units\) : hxSendWalletQuote\(units\)/.test(src), 'its quote is the chain’s');
   ok(/if \(w === 'chainpay'\) return S\.key && u \? hxChainWalletPayGo\(u, HX\.rcpt\) : undefined;/.test(src), 'its press runs the shield then the payment');
   const go = cut('async function hxChainWalletPayGo(', 'async function hxChainPayGo(');

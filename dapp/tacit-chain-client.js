@@ -219,7 +219,11 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     notes: (from, limit) => api('GET', `/notes?from=${from}&limit=${limit}`),
     nullifiers: (from, limit) => api('GET', `/nullifiers?from=${from}&limit=${limit}`),
     spent: async (nf) => (await api('GET', `/spent/${nf}`)).spent,
-    address: async (h) => (await api('GET', `/address/${h}`)).address,
+    address: async (h) => {
+      const r = await api('GET', `/address/${h}`);
+      if (!r.ok && r.status !== 404) throw new Error(`the leader did not say which address that is (${r.status})`);      // (not the same as having none)
+      return r.address;
+    },
     // (signed both ways: the dated signature orders the key's records, and the undated one is what clients from before it check; dated after the
     // key's record now, so one made in the same second, or on a device whose clock is behind, still comes after it)
     publish: async (a) => {
@@ -249,15 +253,16 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   // A payer asks for the key's record first (it is signed by the key the Tacit address carries), and the address's chain lane is the fallback.
   async function recipientOf(lanes) {
-    await ready();
+    const off = (cause) => Object.assign(new Error('The Tacit chain did not answer about that address. Try again in a moment.'), { unread: true, cause });
+    await ready().catch((e) => { throw off(e); });
     const keys = [lanes?.evm?.ownerPub, lanes?.btc?.spendPub].filter(Boolean).map(hx);
     let unread = false;
     for (const k of [...new Set(keys)]) {
       const a = await keyRecord(k).catch(() => { unread = true; return null; });
       if (a) { try { return w.decodeAddress(a); } catch { } }
     }
-    if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
-    if (unread) throw Object.assign(new Error('The Tacit chain did not answer about that address. Try again in a moment.'), { unread: true });
+    if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader).catch((e) => { throw unread || !/no leader knows/.test(e?.message) ? off(e) : e; });
+    if (unread) throw off();
     throw new Error('tacit chain: this Tacit address has not opened the Tacit chain yet');
   }
   let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;

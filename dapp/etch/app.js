@@ -7,7 +7,7 @@ import { day } from '/trade/fmt.js?cb=5c0001b1';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=59b7a437';
 
-const BTC_MODULE = '/trade/btc.js?cb=4e1e79c1', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
+const BTC_MODULE = '/trade/btc.js?cb=0702b549', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=de572451', SIGN_MODULE = '/trade/sign-in.js?cb=569081b4', UTIL_MODULE = '/trade/util.js?cb=d4b2bf29';
 const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.
@@ -60,14 +60,10 @@ function paintMark(node, ticker, id, url) {
 const markHtml = (a) => `<span class="tk letter" style="--c:${colour(a.id)}">${esc(letters(a.ticker))}${a.logo ? `<img src="${esc(a.logo)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 
 // ── the key and tacit.js, loaded when the form is first touched ──
-function lane() {
-  return (laneP ||= (async () => {
-    const m = await import(BTC_MODULE);
-    bitcoin = m.makeBitcoin({ notify, purpose: 'etch an asset on Bitcoin', prefer: 'btc', onChange: () => { paint(); needQuote(); readSilent(); } });
-    T = await bitcoin.session.load();
-    return bitcoin;
-  })().catch((e) => { laneP = null; throw e; }));
-}
+let makeP = null;
+const door = () => (makeP ||= import(BTC_MODULE).then((m) => (bitcoin = m.makeBitcoin({ notify, purpose: 'etch an asset on Bitcoin', prefer: 'btc', onChange: () => { paint(); needQuote(); readSilent(); } })))
+  .catch((e) => { makeP = null; throw e; }));
+const lane = () => (laneP ||= door().then(async () => { T = await bitcoin.session.load(); return bitcoin; }).catch((e) => { laneP = null; throw e; }));
 function warm() {
   if (warmed) return;
   warmed = true;
@@ -186,9 +182,11 @@ async function act() {
   if (S.chain === 'eth') return actEth();
   S.working = true; paint();
   try {
-    const b = await lane();
-    if (typeof T.etchAsset !== 'function') throw new Error('Your browser has an older wallet than this page needs. Reload in a minute.');
+    const b = await door();
+    lane().catch(() => {});                                                 // asked for beside the sign-in, which does not wait for it
     if (!b.session.unlocked) { say(''); await b.signIn(); return; }
+    await lane();
+    if (typeof T.etchAsset !== 'function') throw new Error('Your browser has an older wallet than this page needs. Reload in a minute.');
     const r = read();
     if (!r.tickerOk || !r.supplyOk || !r.linkOk) return;
     const job = snapshot(r);
@@ -356,20 +354,9 @@ function ethFoot(r) {
   const soft = !S.busy && on && short && r.tickerOk && r.supplyOk ? `Needs about ${fmtUnits(cost, 18, 5)} ETH${ethFiat(cost)} for the network fee. Your wallet holds ${fmtUnits(S.eth.bal, 18, 5)}.` : '';
   if (soft !== S.soft) { if (soft || S.soft) put(soft); S.soft = soft; }
 }
-async function pickEth(list) {
-  const { overlay } = await import(SHEET_MODULE);
-  return new Promise((resolve) => {
-    const o = overlay({ title: 'Choose a wallet', top: true, onClose: () => resolve(null) });
-    o.body.innerHTML = `<div class="picker">${list.map((w, i) => `<button class="way" type="button" data-i="${i}"><span class="way-t">${esc(w.info?.name || 'Wallet')}</span></button>`).join('')}</div>`;
-    o.body.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { resolve(Number(b.dataset.i)); o.close(); }; });
-  });
-}
 async function connectEth(lane) {
-  const list = lane.wallet.available();
-  if (!list.length) throw new Error('No Ethereum wallet was found in this browser. Open this page in your wallet app’s browser, or on a computer with a wallet extension.');
-  let w = list[0];
-  if (list.length > 1) { const i = await pickEth(list); if (i == null) return false; w = list[i]; }
-  await lane.wallet.connect(w);
+  const { connectSheet } = await import(SIGN_MODULE);
+  if (!await connectSheet(lane.wallet)) return false;
   await ethRead();
   return true;
 }
@@ -591,6 +578,7 @@ $('#fchain').addEventListener('click', (e) => { const b = e.target.closest('[dat
 const chips = () => { ui.dec.innerHTML = `<span>Decimals</span>${DECIMALS_OF[S.chain].map((d) => `<button type="button" data-d="${d}" aria-pressed="false">${d}</button>`).join('')}`; };
 chips();
 $('#form').addEventListener('submit', (e) => { e.preventDefault(); act(); });
+window.walletPressed?.(act);
 $('#form').addEventListener('input', () => { warm(); if (!S.busy && !S.soft) say(''); paint(); needQuote(); });
 $('#more').addEventListener('toggle', warm);
 ui.dec.addEventListener('click', (e) => {

@@ -31,14 +31,14 @@ const ok = (c, m, extra = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}${ext
 
 // (2026-12-24: swapping, the pools, bridging, borrowing and paying are the front page's card, so the header has five sections and no panel under any; the bridge
 // is the menu's first entry, at every width; nothing lists borrowing, which is off for now)
-const HEADER = 'Home:/ Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/';
-const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/ More:/#/menu', FIRST = 'Bridge:/#/chains';
+const HEADER = 'Home:/ Portfolio:/#portfolio $TAC:/trade/tac/ Rewards:/rewards/ Starfish:/starfish/';
+const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/ Rewards:/rewards/ Starfish:/starfish/ More:/#/menu', FIRST = 'Bridge:/#/chains';
 const SIDE = 'Home Portfolio $TAC Rewards NFT shop Prove More Starfish';
 // (2026-11-28: the menu is in three named groups on main, Yours, Make and Help build, and every way between the chains is the Bridge section's)
 const MENU = 'Assets:/assets/ Tacit chain:/tac/ Pay pool:/pay/ TAC orders:/trade/tac/orders/ Etch:/etch/ Shop:/shop/ FACE:/face/ Taxis:/taxis/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/ Govern:/govern/ Crowd:/crowd/ Q-Day:/pq/#qday';
 const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
 // page → the section or menu entry marked as the page you are on (none for a page neither lists)
-const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': null, '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
+const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': '$TAC', '/fast/?in=tac': '$TAC', '/govern/': '$TAC', '/vault/': null, '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
 const VIEWS = { desktop: { width: 1280, height: 800 }, tablet: { width: 959, height: 800 }, 'phone 390': { width: 390, height: 800 }, 'phone 360': { width: 360, height: 800 }, 'phone 320': { width: 320, height: 700 } };
 
 const browser = await chromium.launch();

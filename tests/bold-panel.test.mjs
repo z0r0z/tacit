@@ -63,5 +63,15 @@ await check('a balance that arrives after another wallet took over is never draw
 await check('a lock takes the last figures off the panel at once', async () => {
   who = null; m.look(); assert.doesNotMatch(text(), /300 BOLD/); await tick(); assert.doesNotMatch(text(), /300 BOLD/);
 });
+await check('an amount handed over in the address opens Enter with it typed, after the # or (an older link) in the query, and is taken off the address; one that is no amount is not typed', async () => {
+  for (const [from, amount, left] of [['#enter=12.5', '12.5', ''], ['?enter=12.5', '12.5', ''], ['?a=1#enter=7', '7', '?a=1'], ['#enter=-3', '', ''], ['#portfolio', '', '#portfolio']]) {
+    history.replaceState(null, '', '/bold/' + from);
+    const box = document.createElement('div'); document.body.append(box);
+    B.mountBold(box, host); await tick();
+    assert.equal(box.querySelector('input[aria-label="BOLD to deposit"]').value, amount, `${from}: the amount`);
+    assert.equal(location.pathname + location.search + location.hash, '/bold/' + left, `${from}: what is left of the address`);
+    box.remove();
+  }
+});
 console.log(`${n} passed`);
 process.exit(0);

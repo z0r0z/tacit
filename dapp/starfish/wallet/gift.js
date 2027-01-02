@@ -143,7 +143,8 @@ export async function giftAt(env, index, pinned) {
 
 /// Pays `amount` (value units) of `asset` privately to a new one-time wallet and returns its link (and PIN). The record is written before anything is
 /// sent and says 'sending'; it says 'sent' once the node has taken the spend. `hooks.onStage` is the wallet's: 'fee', 'proof', 'accepted', 'landed'.
-/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again. A try the wallet's own lock
+/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again. One no leader answered for is
+/// marked 'unsure': it may still land, and until the wallet knows, its lock takes no other spend. A try the wallet's own lock
 /// turns away leaves the number's earlier record as it was. A number whose wallet already holds or awaits money is refused: one link never pays for two gifts.
 export async function makeGift(env, { asset, amount, pinned = false }, hooks = {}) {
   const w = env.wallet();
@@ -153,11 +154,12 @@ export async function makeGift(env, { asset, amount, pinned = false }, hooks = {
   const short = await w.shortAddress();
   await w.balances();   // a scan first: the index and the notes the send will spend are the latest this wallet can know
   const index = giftIndexOf(await w.notes());
-  const gift = await giftAt(env, index, pinned);
   // A number is one link, so two payments to it are one gift that the first claimer takes whole. The wallet's lock on a second send is this browser's
   // alone: the number's own wallet is read first, since another device or tab may have paid it with the payment still waiting for its block.
-  const there = await giftContents(gift.adapter);
-  if (Object.keys(there.have).length || Object.keys(there.coming).length) throw said('A gift you made is still landing (perhaps on another device or tab). Make the next one once its block is in. Nothing was sent.');
+  // (the number's other wallet, with a PIN or without one, is read too: both are opened by the same secret. What cannot be read is not taken for empty)
+  const [gift, other] = await Promise.all([giftAt(env, index, pinned), giftAt(env, index, !pinned)]);
+  const both = await Promise.all([gift, other].map((one) => giftContents(one.adapter, { sure: true })));
+  if (both.some((there) => Object.keys(there.have).length || Object.keys(there.coming).length)) throw said('A gift you made is still landing (perhaps on another device or tab). Make the next one once its block is in. Nothing was sent.');
   // (an earlier record under this number is put back if the wallet's own lock turns this try away, which it does before it reports any stage)
   const before = readGifts(short).find((r) => r.i === index) || null;
   const rec = { i: index, asset: Number(asset), amount: String(value), pinned: !!pinned, at: Date.now(), state: 'sending' };
@@ -178,7 +180,7 @@ export async function makeGift(env, { asset, amount, pinned = false }, hooks = {
     if (!accepted) { accepted = true; putGift(short, { ...rec, state: 'sent' }); }
     return { ...gift, record: { ...rec, state: 'sent' }, sent };
   } catch (e) {
-    if (!accepted) putGift(short, !started && before ? before : { ...rec, state: 'failed' });
+    if (!accepted) putGift(short, !started && before ? before : { ...rec, state: e?.unanswered ? 'unsure' : 'failed' });
     throw e;
   }
 }
@@ -194,14 +196,16 @@ export async function openGift(env, link, pin = '') {
 /// What the one-time wallet holds and what is on its way to it, by asset, in value units:
 ///   { have: {asset: worth of its notes}, send: {asset: the most one spend can move}, partial: {asset: it needs more than one spend}, coming: {asset: arriving, in the wallet's own balance terms} }.
 /// `have` is the notes' worth at the pool's rate (what the sender's payment was worth, give or take rounding), not the wallet's balance: `balances()` is what an EXIT would pay, 10 bps less.
-export async function giftContents(adapter) {
+/// `sure`: throws when what is on its way could not be read, instead of leaving it out.
+export async function giftContents(adapter, { sure = false } = {}) {
   const have = {}, send = {}, partial = {}, coming = {};
   for (const [asset, units] of Object.entries(await adapter.balances())) {
     if (BigInt(units) <= 0n) continue;
     const s = await adapter.sendable(Number(asset));
     if (BigInt(s.gross) > 0n) { have[asset] = BigInt(s.gross); send[asset] = BigInt(s.send); partial[asset] = !!s.partial; }
   }
-  for (const x of await adapter.pendingIncoming().catch(() => [])) if (BigInt(x.value) > 0n) coming[x.asset] = (coming[x.asset] || 0n) + BigInt(x.value);
+  const unread = (e) => { if (sure) throw said('Starfish could not be asked just now whether an earlier gift is still on its way, so nothing was sent. Try again in a minute.', { cause: e }); return []; };
+  for (const x of await adapter.pendingIncoming({ sure }).catch(unread)) if (BigInt(x.value) > 0n) coming[x.asset] = (coming[x.asset] || 0n) + BigInt(x.value);
   return { have, send, partial, coming };
 }
 

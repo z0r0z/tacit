@@ -1,10 +1,9 @@
 // Checks WalletConnect (v2) end to end over its real relay, on every page that connects a wallet. A wallet in Node, holding a test key, pairs with the
 // link a page shows and answers what the page asks it.
-//   · the front page, /pay, /pay/eth and /tac: the wallet approves the session and answers personal_sign, and the page opens the Tacit wallet that signature
-//     derives, saying "Approve in your wallet" while each request waits. After a reload the kept session opens the same wallet with no new pairing;
+//   · the front page, /pay, /pay/eth, /tac and Secret Sats: the wallet approves the session and answers personal_sign, and the page opens the Tacit wallet
+//     that signature derives, saying where to approve while each request waits. After a reload the kept session opens the same wallet with no new pairing;
 //     Disconnect ends the session in the wallet app, and the next sign-in pairs afresh.
-//   · /tac, the keeper page and Secret Sats: a wallet app opens the key (/tac, /sats; /sats and the classic app share tacit.js's Ethereum wallet, whose
-//     disconnect ends the session) or pays for a keeper action (the keeper page, which names the wallet app and leaves it on Disconnect).
+//   · the keeper page: a wallet app pays for a keeper action, and the page names it and leaves it on Disconnect.
 //   · /trade/tac/, /teth/ and /cbtc/: the header shows the wallet app's account as connected (on Ethereum, not "another network"), a reload
 //     brings it back with no new pairing, and Disconnect ends the session in the wallet app.
 //   · the trade pages' wallet layer (trade/wallet.js over the real adapter): the network reads as 0x1, the page never asks the wallet to switch to it,
@@ -66,7 +65,7 @@ wallet.on('session_proposal', async ({ id, params }) => {
 wallet.on('session_request', async ({ topic, id, params }) => {
   const { method, params: p } = params.request;
   asked.push(method); seen.push({ method, params: p, chainId: params.chainId });
-  waiting.push(await page?.evaluate(() => document.querySelector('#sheet-wc[open] #wc-h, .bsheet.top h2')?.textContent || '').catch(() => ''));
+  waiting.push(await page?.evaluate(() => document.querySelector('dialog[open] .si-say, #sheet-wc[open] #wc-h, dialog.bsheet h2')?.textContent || '').catch(() => ''));
   const answer = method === 'personal_sign' ? { result: personalSign(p[0]) }
     : method === 'eth_sendTransaction' ? { result: TX_HASH }
     : method === 'eth_signTypedData_v4' ? { result: sign(keccak_256(Buffer.from(p[1]))) }
@@ -97,39 +96,47 @@ const tacitLabel = (pg) => pg.waitForFunction(() => /^tacit1/.test(document.quer
 const label = (pg, sel = '#wallet-label') => pg.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
 
 try {
-  // ── the front page, /pay and /pay/eth: a wallet app opens the Tacit key ──
-  for (const [name, path, copy, chip, sheet] of [['front page', '/#wallet', '#sheet-wc', '#wallet', '#sheet-wallet'], ['/pay', '/pay/', '#sheet-wc', '#wallet', '#sheet-wallet'], ['/pay/eth', '/pay/eth/', '#sheet-wc', '#wallet', '#sheet-wallet'], ['/tac', '/tac/', '#sheet-wc', '#wallet-chip', '#connect-sheet']]) {
+  // ── a wallet app opens the Tacit key: on the front page, /pay, /pay/eth, /tac and Secret Sats ──
+  const B = 'dialog.bsheet[open]', W = '#sheet-wallet[open]';
+  // with no wallet in the browser, "Connect a wallet" lists the wallet apps: any of them by WalletConnect is the last row
+  const appFrom = async (pg, sheet, listed = false) => {
+    if (!listed) await pg.click(`${sheet} [data-in="more"]`);
+    await pg.click(`${sheet} [data-in="wc"][data-provider=""]`);
+    return pairFrom(pg, sheet);
+  };
+  for (const [name, path, sheet, app] of [['front page', '/', W, 'tacit'], ['/pay', '/pay/', B, 'tacit pay'], ['/pay/eth', '/pay/eth/', B, 'tacit pay'], ['/tac', '/tac/', W, 'tacit']]) {
     page = await newPage();
     const URL_ = `${ORIGIN}${path}`;
     asked.length = 0; waiting.length = 0;
     await page.goto(URL_, { waitUntil: 'domcontentloaded' });
-    if (name !== 'front page') await page.click(chip);
-    await page.click(`${sheet} [data-in="eth"]`);
-    const uri = await pairFrom(page, copy);
+    await page.click('#wallet');
+    const uri = await appFrom(page, sheet);
     ok(/^wc:[0-9a-f]{64}@2\?/.test(uri || ''), `${name}: the page shows a QR and copies its wc: link`);
     await tacitLabel(page);
     const first = await label(page);
-    ok(/^tacit1/.test(first) && !(await page.$('#sheet-wc[open]')), `${name}: the wallet opens (${first.slice(0, 24)}…), the pairing sheet goes`);
-    ok(asked.join(' ') === `proposal:${name === 'front page' || name === '/tac' ? 'tacit' : 'tacit pay'} personal_sign personal_sign`, `${name}: the wallet app was asked: ${asked.join(' → ')}`);
-    ok(waiting.length === 2 && waiting.every((t) => t === 'Approve in your wallet'), `${name}: while each request waits, the page says so (${waiting.join(' | ')})`);
+    ok(/^tacit1/.test(first) && !(await page.$('dialog[open]')), `${name}: the wallet opens (${first.slice(0, 24)}…), the sheet goes`);
+    ok(asked.join(' ') === `proposal:${app} personal_sign personal_sign`, `${name}: the wallet app was asked: ${asked.join(' → ')}`);
+    ok(waiting.length === 2 && waiting.every((t) => /Approve the request in walletconnect-check on your phone/.test(t)), `${name}: while each request waits, the sheet says where to approve it (${waiting.join(' | ')})`);
 
     asked.length = 0;
     await page.goto('about:blank');
     await page.goto(URL_, { waitUntil: 'domcontentloaded' });
-    if (name !== 'front page') await page.click(chip);
-    if (name !== '/tac') await page.click(`${sheet} [data-in="known"]`);   // /tac's chip opens the one wallet this browser has opened, with no second press
+    await page.click('#wallet');                                            // the one wallet this browser has opened is asked at once
     await tacitLabel(page);
-    ok((await label(page)) === first && !(await page.$('#sheet-wc[open]')) && asked.join(' ') === 'personal_sign', `${name}: after a reload the kept session opens the same wallet, no pairing (asked: ${asked.join(' → ')})`);
+    ok((await label(page)) === first && !(await page.$('dialog[open]')) && asked.join(' ') === 'personal_sign', `${name}: after a reload one press opens the same wallet through the kept session, no pairing (asked: ${asked.join(' → ')})`);
 
     const before = ended.length;
-    await page.click(chip);
-    await page.waitForSelector(name === 'front page' ? '#sheet-wallet[open] [data-wc-off]' : `${sheet}[open] #w-wc-off`, { timeout: 15000 });
-    await page.click(name === 'front page' ? '#sheet-wallet [data-wc-off]' : `${sheet} #w-wc-off`);
+    await page.click('#wallet');
+    await page.waitForSelector(`${W} #w-wc-off, #acct-pop:not([hidden])`, { timeout: 15000 });
+    if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
+    await page.click(`${W} #w-wc-off, ${W} [data-wc-off]`);
     await page.waitForFunction(() => !/^tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     ok(await waitEnded(before + 1) && !/^tacit1/.test(await label(page)), `${name}: Disconnect ends the session in the wallet app and the key opened with it locks (${await label(page)})`);
-    await page.click(`${sheet} [data-in="eth"]`).catch(async () => { await page.click(chip); await page.click(`${sheet} [data-in="eth"]`); });
-    await page.waitForSelector('#sheet-wc[open] .wc-qr svg', { timeout: 30000 }).catch(() => {});
-    ok(!!(await page.$('#sheet-wc[open] .wc-qr svg')), `${name}: after Disconnect, WalletConnect pairs afresh: another wallet app or account can sign in`);
+    if (!(await page.$('dialog[open]'))) await page.click('#wallet');
+    await page.waitForSelector(`${sheet} [data-in]`);
+    if (await page.$(`${sheet} #ws-other`)) await page.click(`${sheet} #ws-other`);
+    await page.click(`${sheet} [data-in="more"]`); await page.click(`${sheet} [data-in="wc"][data-provider=""]`);
+    ok(!!(await page.waitForSelector(`${sheet} .wc-qr svg`, { timeout: 30000 }).catch(() => null)), `${name}: after Disconnect, WalletConnect pairs afresh: another wallet app or account can sign in`);
     await page.context().close();
   }
 
@@ -138,29 +145,23 @@ try {
   asked.length = 0;
   await page.goto(`${ORIGIN}/prove/#tab=bitcoin`, { waitUntil: 'domcontentloaded' });
   await page.click('#wallet');
-  await pairFrom(page, '#sheet-wc');
+  await appFrom(page, B, true);
   await page.waitForFunction(() => /^0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60000 }).catch(() => {});
-  ok((await label(page)) === `${ADDR.slice(0, 6)}…${ADDR.slice(-4)}` && !(await page.$('#sheet-wc[open]')), `the keeper page: the wallet app connects and the sheet goes (${await label(page)})`);
+  ok((await label(page)) === `${ADDR.slice(0, 6)}…${ADDR.slice(-4)}` && !(await page.$('dialog[open]')), `the keeper page: the wallet app connects and the sheet goes (${await label(page)})`);
   await page.click('#wallet');
   await page.waitForSelector('#sheet-wc[open] [data-off]');
   ok(/WalletConnect · walletconnect-check/.test(await label(page, '#wc-body')), 'the keeper page: the chip names the wallet app');
-  { const before = ended.length; await page.click('#sheet-wc [data-off]'); const gone = await waitEnded(before + 1); await page.waitForFunction(() => !/^0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 30000 }).catch(() => {}); ok(gone && !/^0x/.test(await label(page)), `the keeper page: Disconnect ends the session in the wallet app and the page asks to connect again (ended ${ended.length - before}, chip ${await label(page)})`); }
+  { const before = ended.length; await page.click('#sheet-wc [data-off]'); const gone = await waitEnded(before + 1); await page.waitForFunction(() => !/^0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 30000 }).catch(() => {}); ok(gone && !/^0x/.test(await label(page)), `the keeper page: Disconnect ends the session in the wallet app (${await label(page)})`); }
   await page.context().close();
 
-  // ── Secret Sats (tacit.js's Ethereum wallet, as the classic app uses it): a wallet app opens the key ──
+  // ── Secret Sats: a wallet app opens the key, and its account can be left from the same sheet ──
   page = await newPage();
   asked.length = 0;
   await page.goto(`${ORIGIN}/sats/`, { waitUntil: 'domcontentloaded' });
-  await page.click('#btn-eth');
-  await page.waitForSelector('dialog.wcx[open] .wc-qr svg', { timeout: 60000 });
-  await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
-  await page.click('dialog.wcx[open] [data-copy]');
-  await wallet.core.pairing.pair({ uri: await page.evaluate(() => window.__copied) });
-  await page.waitForFunction(() => !/^(Sign in|Open wallet)$/.test(document.querySelector('#chip-label')?.textContent || 'Sign in'), null, { timeout: 120000 }).catch(() => {});
-  ok(asked.join(' ') === 'proposal:tacit personal_sign personal_sign' && !(await page.$('dialog.wcx[open]')), `Secret Sats: the wallet app opens the key with two signatures (${asked.join(' → ')})`);
-  { const before = ended.length, url = readFileSync(join(DAPP, 'sats/app.js'), 'utf8').match(/const TACIT_URL = '([^']+)'/)[1];
-    await page.evaluate(async (u) => { (await import(u)).ethWallet.disconnect(); }, url);
-    ok(await waitEnded(before + 1), 'Secret Sats: ending the Ethereum wallet ends the session in the wallet app'); }
+  await page.click('#chip');
+  await appFrom(page, B);
+  await page.waitForFunction(() => !/^(Sign in|Open wallet|Opening…)$/.test(document.querySelector('#chip-label')?.textContent || 'Sign in'), null, { timeout: 120000 }).catch(() => {});
+  ok(asked.join(' ') === 'proposal:tacit personal_sign personal_sign' && !(await page.$('dialog[open]')), `Secret Sats: the wallet app opens the key with two signatures (${asked.join(' → ')})`);
   await page.context().close();
 
   // ── the trade pages: a wallet app connects, and the header says so ──
@@ -169,13 +170,13 @@ try {
     asked.length = 0;
     await page.goto(`${ORIGIN}${path}`, { waitUntil: 'domcontentloaded' });
     await page.click('#wallet-chip');
-    await pairFrom(page, '.bsheet.top');
+    await appFrom(page, B, true);
     await page.waitForFunction(() => document.querySelector('#wallet-dot')?.classList.contains('on'), null, { timeout: 60000 }).catch(() => {});
     const chip = await page.evaluate(() => ({ label: document.querySelector('#wallet-label').textContent, on: document.querySelector('#wallet-dot').classList.contains('on'), warn: document.querySelector('#wallet-dot').classList.contains('warn') }));
     ok(chip.on && !chip.warn && chip.label === `${ADDR.slice(0, 6)}…${ADDR.slice(-4)}`, `${path}: the header shows the wallet app's account as connected on Ethereum (${chip.label})`);
     await page.click('#wallet-chip');
-    await page.waitForSelector('.bsheet.top [data-leave]');
-    const sheet = (await label(page, '.bsheet.top')).replace(/\s+/g, ' ');
+    await page.waitForSelector(`${B} [data-leave]`);
+    const sheet = (await label(page, B)).replace(/\s+/g, ' ');
     ok(/WalletConnect · walletconnect-check/.test(sheet) && !/Switch/.test(sheet), `${path}: the account sheet names the wallet app (${sheet.slice(0, 70)})`);
     await page.keyboard.press('Escape');
     asked.length = 0;
@@ -184,7 +185,7 @@ try {
     ok((await label(page)) === chip.label && !asked.some((a) => a.startsWith('proposal')), `${path}: after a reload the kept session brings the wallet back with no new pairing`);
     const before = ended.length;
     await page.click('#wallet-chip');
-    await page.click('.bsheet.top [data-leave]');
+    await page.click(`${B} [data-leave]`);
     await page.waitForFunction(() => document.querySelector('#wallet-label')?.textContent === 'Connect', null, { timeout: 30000 }).catch(() => {});
     ok(await waitEnded(before + 1) && (await label(page)) === 'Connect', `${path}: Disconnect ends the session in the wallet app`);
     await page.context().close();

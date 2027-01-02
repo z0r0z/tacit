@@ -25,7 +25,10 @@ export const SNAPSHOT = Object.freeze({
     'https://gateway.pinata.cloud/ipfs/',
     'https://trustless-gateway.link/ipfs/', // raw blocks only (?format=raw), which is all a snapshot is; last, its 5xx answers carry no CORS header
   ]),
+  mirror: 'https://api.tacit.finance/pool/snapshot/block/', // tacit-api's own copy of the newest snapshot's blocks
 });
+// Where a page asks: the mirror second, for when the first does not answer. Not in `gateways`, which tacit-api's own job reads too.
+export const PAGE_GATEWAYS = Object.freeze([SNAPSHOT.gateways[0], SNAPSHOT.mirror, ...SNAPSHOT.gateways.slice(1)]);
 
 // Storage slots of the three trees (ConfidentialPool, `forge inspect … storageLayout`): [count, root].
 export const TREE_SLOTS = Object.freeze({ note: [3, 4], lock: [84, 85], cdp: [128, 129] });
@@ -255,13 +258,18 @@ async function readBody(r) {
   return out;
 }
 
+// The pieces of a snapshot, many at a time, are spread over the first two gateways: each goes first to the one with less on its hands (`busy`, shared by the pieces), a failure counting as four
+// requests. All at one, filebase refused some of them (more than about eight at once), and each refused piece began again elsewhere.
+const leastBusy = (gateways, busy) => gateways.slice(0, 2).sort((a, b) => (busy.get(a) || 0) - (busy.get(b) || 0) || (b === fastest) - (a === fastest))[0];
+const count = (busy, g, n) => busy?.set(g, (busy.get(g) || 0) + n);
+
 // A block (a raw-block CID: its bytes must hash to the CID) from the gateways, raced: the first gateway is asked at once, the next only when NOTHING has arrived for `hedgeMs` (from any
 // snapshot request: the link is dead or the gateway does not answer) or when one has failed, which starts the next at once; the first answer whose bytes hash to the CID wins and the others
 // are cancelled. One at a time, a gateway that was slow (20 s before it gives up) held every piece behind it: on 2026-12-01 a first read of the pool's snapshot took 6 s to 35 s, and the
 // gateways differ by 100x (filebase 0.04-0.15 s a piece, orbitor 0.7-1.8 s, pinata 4-7 s, trustless-gateway.link answering 5xx). The pause is for a link that carries nothing, never for one
 // that is slow: pieces on a 2 Mbps link take seconds because they share it, and a second download beside each only shares the same link (38 s with one gateway at a time, 52 s with a second
 // asked after a fixed 1.2 s, 38 s with this). A gateway that served other bytes is never asked again; a second pass follows a pass in which every one failed.
-export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200 }) {
+export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200, busy = null }) {
   const want = cidSha(cid);
   if (!want) throw new Error(`pool-snapshot: ${cid} is not a raw-block CID`);
   let last = null;
@@ -278,7 +286,8 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
   };
   for (let pass = 0; pass < 2; pass++) {
     if (pass) { if (liars.size === gateways.length) break; await new Promise((r) => setTimeout(r, retryMs)); }
-    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === fastest) - (a === fastest));
+    const first = busy && !pass ? leastBusy(gateways, busy) : fastest;
+    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === first) - (a === first));
     if (!order.length) break;
     const ctls = [];
     const got = await new Promise((resolve) => {
@@ -287,9 +296,11 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
         if (over || started >= order.length) return;
         const i = started++, g = order[i], c = new AbortController(), t = setTimeout(() => c.abort(), timeoutMs);
         ctls[i] = c;
+        count(busy, g, 1);
         ask(g, c.signal).catch((e) => { last = e; return null; }).then((bytes) => {
           clearTimeout(t);
           settled++;
+          count(busy, g, bytes || over ? -1 : 3);
           if (over) return;
           if (bytes) { over = true; clearTimeout(hedge); fastest = g; for (const x of ctls) x.abort(); resolve(bytes); }
           else if (settled === order.length) resolve(null);
@@ -306,41 +317,48 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
   throw last || new Error('pool-snapshot: no gateway');
 }
 
-// Run fn over items, at most n at a time, results in order.
-async function pooled(items, n, fn) {
+// Run fn over items, at most n at a time, results in order. Each of the first n that is back within `quickMs` starts one more beside it, up to 2n: on a link that
+// carries them that fast the round trips are the wait, and on a slow one more at once would only share it.
+async function pooled(items, n, fn, quickMs = 1500) {
   const out = new Array(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
-  }));
+  let next = 0, extra = Math.min(n, Math.max(0, items.length - n));
+  const lane = async () => {
+    const more = [];
+    for (let first = true; next < items.length; first = false) {
+      const i = next++, t0 = Date.now();
+      out[i] = await fn(items[i]);
+      if (first && extra > 0 && Date.now() - t0 < quickMs) { extra--; more.push(lane()); }
+    }
+    await Promise.all(more);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
   return out;
 }
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
-// `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold.
-export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect, onPiece = null }) {
+// `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold, and `onManifest(m)` of the manifest before any piece is asked for.
+export async function loadSnapshot(cid, { fetchImpl, sha256, gateways = PAGE_GATEWAYS, expect, onPiece = null, onManifest = null }) {
   const m = JSON.parse(new TextDecoder().decode(await fetchBlock(cid, { fetchImpl, sha256, gateways })));
   if (!m || m.v !== SNAPSHOT.version || Number(m.chainId) !== Number(expect.chainId) || lc(m.pool) !== lc(expect.pool)) throw new Error('pool-snapshot: a manifest for another pool');
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
   if (!expect.addresses.every((a) => has.has(lc(a))) || !expect.topics.every((t) => topics.has(lc(t)))) throw new Error('pool-snapshot: a manifest that leaves out logs the page reads');
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
-  const pieces = await pooled(m.pieces, 4, async (p) => {
-    const got = unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })));
+  if (onManifest) try { onManifest(m); } catch { /* a listener's failure is not the snapshot's */ }
+  // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
+  // Asked for beside the logs, two at a time.
+  const from = { fetchImpl, sha256, gateways, busy: new Map() };
+  const inputs = m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length
+    ? pooled(m.txInputs.pieces, 2, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, from)))).then((got) => new Map(got.flat()), () => null)
+    : null;
+  const pieces = await pooled(m.pieces, 6, async (p) => {
+    const got = unpackPiece(await gunzip(await fetchBlock(p.cid, from)));
     if (onPiece) try { onPiece(got); } catch { /* a listener's failure is not the snapshot's */ }
     return got;
   });
   const logs = pieces.flat();
   for (let i = 1; i < logs.length; i++) if (byChainOrder(logs[i - 1], logs[i]) >= 0) throw new Error('pool-snapshot: logs out of chain order');
   if (logs.length && blockOf(logs[logs.length - 1]) > m.to) throw new Error('pool-snapshot: a log past the manifest\'s block');
-  // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
-  let txInputs = null;
-  if (m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length) {
-    try {
-      const got = await pooled(m.txInputs.pieces, 4, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways }))));
-      txInputs = new Map(got.flat());
-    } catch { txInputs = null; }
-  }
-  return { manifest: m, logs, txInputs };
+  return { manifest: m, logs, txInputs: inputs ? await inputs : null };
 }
 
 // The logs of `logs` an eth_getLogs with `params` ({ address, topics }) would return.

@@ -11,16 +11,16 @@
 import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 
-export const CHUNK = 12;
+export const CHUNK = 64;          // what the module takes at a time (scan-fast.js)
 export const MIN_LEAVES = 24;
 export const CHUNK_MS = 60e3;
 export const IDLE_MS = 8e3;
 const KEYS = ['v', 'vInt', 'A', 'N', 'n', 'a'];
 
 export function makeBtcScanWorkers({
-  url = new URL('./btc-pool-scan-worker.js', import.meta.url),
+  url = new URL('./btc-pool/workers/btc-pool-scan-worker.js?cb=848b7414', import.meta.url),   // btc-pool-scan-worker.js, with all it imports (build/build.mjs)
   count = () => workerCount(4),
-  make = (u) => startWorker(u),
+  make = (u) => startWorker(u, 'btc-pool-scan'),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minLeaves = MIN_LEAVES, chunkMs = CHUNK_MS, idleMs = IDLE_MS,
 } = {}) {

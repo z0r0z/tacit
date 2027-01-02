@@ -224,6 +224,26 @@ test('making a gift writes its record before it sends, marks it sent once the no
   await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 0n }), /Enter an amount/);
 });
 
+test('a number whose link may already pay someone is not used again: what is on its way to either of its wallets is looked at, and a look that failed is not an empty one', async () => {
+  memoryStorage();
+  const w = world(); const s = sender(w), env = envFor(w);
+  const at = async (pinned) => (await giftAt(env, 0, pinned)).adapter;
+  // another device made this number with a PIN, and it waits for its block: the gift without one has the same secret in its link
+  const other = await at(true), none = other.pendingIncoming;
+  other.pendingIncoming = async () => [{ asset: 1, value: '5' }];
+  await assert.rejects(() => makeGift(env, { asset: 1, amount: 9n }), /still landing[\s\S]*Nothing was sent/);
+  // the leader did not say what is waiting: that is asked about for certain, and nothing is sent on a guess
+  const asked = [];
+  other.pendingIncoming = async (o) => { asked.push(o); throw new Error('node down'); };
+  await assert.rejects(() => makeGift(env, { asset: 1, amount: 9n }), /nothing was sent\. Try again in a minute/);
+  assert.deepEqual(asked, [{ sure: true }]);
+  assert.equal(s.sent.length, 0);
+  assert.deepEqual(readGifts(await s.shortAddress()), [], 'and no record of a gift is left');
+  other.pendingIncoming = none;
+  assert.equal((await makeGift(env, { asset: 1, amount: 9n })).index, 0);
+  assert.equal(s.sent.length, 1);
+});
+
 test('a wallet that stops after the node took the spend still has its record as sent', async () => {
   memoryStorage();
   const w = world(); const s = sender(w);

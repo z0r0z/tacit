@@ -68,9 +68,12 @@ const rpc = (plan, o = {}) => { const x = nodes(plan); return hedgedRpc(HOSTS, '
   ok('a revert ends the call at once and is marked as one (no other node is asked)');
 }
 {
-  await assert.rejects(rpc({ 'https://a': { throws: 'one' }, 'https://b': { error: { message: 'two' } }, 'https://c': { throws: 'three' } }), (e) => e.message === 'three' && e.log.asked.length === 3);
+  await assert.rejects(rpc({ 'https://a': { throws: 'one' }, 'https://b': { throws: 'two' }, 'https://c': { throws: 'three' } }), (e) => e.message === 'three' && e.log.asked.length === 3);
   await assert.rejects(hedgedRpc([], 'eth_call', []), /no RPC answered/);
   ok('when every node fails the last failure is the answer, and with no nodes there is one at once');
+  await assert.rejects(rpc({ 'https://a': { error: { message: 'nonce too low' } }, 'https://b': { error: { message: 'rate limit exceeded' } }, 'https://c': { throws: 'Failed to fetch' } }), (e) => e.message === 'nonce too low' && e.rpc === true && e.log.asked.length === 3);
+  await assert.rejects(rpc({ 'https://a': { error: { message: 'one' } }, 'https://b': { throws: 'lost' }, 'https://c': { error: { message: 'three' } } }), (e) => e.message === 'three');
+  ok('but what a node said of the call itself stands over a later one that was busy or out of reach');
 }
 {
   // one hedge, not a cascade: nodes that are all slow are not each sent the same heavy read

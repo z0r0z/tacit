@@ -45,6 +45,10 @@ ok(dashWorth([row('tac', null, { dec: 18, priv: 30n * E18, pub: null })]).priv =
 ok(dashWorth([row('tac', null, { dec: 18, priv: null, pub: null })]).all === 0, 'neither part read counts for nothing');
 ok(share([row('lpx0x' + 'ab'.repeat(20), E18, { dec: 18, kind: 'eth' }), row('pubeth', E18, { dec: 18, kind: 'eth' })]) === 0.5, 'a share of a token\'s private pool counts as private');
 
+// the pay pools' tokens are private whether they are dollars or carry a price of their own
+ok(share([row('devtok-xa0b86991c6', 2_000_000_000n, { dec: 6, kind: 'usd' }), row('pubeth', E18, { dec: 18, kind: 'eth' })]) === 0.5, 'USDC in the pay pool is counted, and private');
+ok(share([row('devtok-x7f39c581f5', E18, { dec: 18, usdPer: 2000 }), row('pubeth', E18, { dec: 18, kind: 'eth' })]) === 0.5, 'so is wstETH there, at its own price');
+
 // whatever the Portfolio files under On Bitcoin is not private, but for the shielded pool
 for (const key of ['btc', 'btc-3cba71e1114af183', 'tethbtc', 'tacbridged', 'usdtbtc', 'xbtc-0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c']) {
   const it = row(key, 100_000_000n, { kind: 'eth', meta: 'on Bitcoin' });

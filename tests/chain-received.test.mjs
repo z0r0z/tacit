@@ -38,7 +38,7 @@ const key = (n) => '0x' + (BigInt(n) << 192n).toString(16).padStart(64, '0');   
   const names = Object.keys(env), fn = new Function(...names, `${auto}; return hxSendChainAuto;`)(...names.map((n) => env[n]));
   ok(fn() === true && env.HX.send === 'ctac', 'a name with a chain lane, chain TAC held, source not picked: the Send tab moves to the chain balance');
   env.HX.send = 'tac'; env.HX.sendPick = true; ok(fn() === false && env.HX.send === 'tac', 'a source the person picked stays');
-  ok(/HX\.rcRes = \{ raw, r \};\n\s+if \(my === hxRcSeq && hxSendChainAuto\(\)\) \{ paintHx\(\);/.test(src), 'the switch is tried the moment a name has been read');
+  ok(/HX\.rcRes = \{ raw, r, k \};\n\s+if \(my === hxRcSeq && hxSendChainAuto\(\)\) \{ paintHx\(\);/.test(src), 'the switch is tried the moment a name has been read');
   ok(/!hxRcptKind\(\) && !!hxRcptLane\(\) && !!S\.address/.test(src), 'a wallet with no ETH paying a name goes through the chain as it does an address');
 }
 

@@ -1,6 +1,7 @@
-// The pages that wait for a receipt with a loop of their own (the splitter, the Pay page's payments, the association pool, the split deposit and its name update, the fast bridge's settle
+// The pages that wait for a receipt with a loop of their own (the Pay page's payments, the association pool, the split deposit and its name update, the fast bridge's settle
 // from the wallet, the prove page, the rewards page's turn into TAC) read the first hash for ever when the wallet's speed-up sent another transaction at the same nonce: the payment
 // "was not found", the deposit "timed out", and the Pay page offered to pay again. Each now follows the speed-up (dapp/activity.js waitMined / lookReplaced) and says a cancel never ran.
+// The splitter sends and waits through the wallet the app pages share (dapp/trade/wallet.js), with words and times of its own.
 // The real source of each is cut out of its file and run here over a fake chain (tests/fake-eth-chain.mjs), with the page's own poll shortened where it is a fixed number of seconds.
 //   node --test tests/own-loop-pages.test.mjs
 import { test } from 'node:test';
@@ -32,47 +33,39 @@ const speedUp = (c, ms = 60, by = fast) => {
   const t = setInterval(() => { if (c.calls.includes('eth_getTransactionByHash')) { clearInterval(t); clearTimeout(give); later(ms / 6, () => { c.mempool.delete(orig.hash); c.mine(by, 990); }); } }, 2), give = setTimeout(() => clearInterval(t), 4000);   // (a wait that never looks, the plain one, is left alone)
 };
 
-// ── the splitter ──
-const splitterSrc = scale(cut(src('splitter/app.js'), 'async function waitMined(hash, ms) {', '\n// ── wallet ──', 'the splitter\'s wait'), [['4000', '5']]);
-const splitter = (rpc, act = ACT) => new Function('rpc', 'ACT', `${splitterSrc.replace(IMPORT, 'import(ACT)')}\nreturn waitReceipt;`)(rpc, act);
+// ── the splitter, on the real shared wallet ──
+const { makeWallet } = await import('../dapp/trade/wallet.js');
+const splitterSrc = cut(src('splitter/app.js'), 'async function sendTx(tx) {', '\nconst walletWords', 'the splitter\'s wallet');
+const splitterOn = (wallet, { S = { account: me }, conn = { connect: async () => false }, wait = '20 * 60e3' } = {}) =>
+  new Function('wallet', 'S', 'conn', `${scale(splitterSrc, [['every: 4000', 'every: 5, probeMs: 10'], ['20 * 60e3', wait]])}\nreturn { sendTx, waitReceipt };`)(wallet, S, conn);
+const splitter = (rpc, wait) => splitterOn(makeWallet({ rpc }), { wait }).waitReceipt;
 test('splitter: a speed-up is the transaction that was waited for (a deploy gets the receipt of the one that landed)', async () => {
   const c = pending(); speedUp(c);
-  const rc = await splitter(c.read)(orig.hash, 2000);
+  const rc = await splitter(c.read)(orig.hash);
   assert.equal(rc.transactionHash, fast.hash);
 });
-test('splitter: a cancel says it never ran; a revert and the time running out say what they said', async () => {
+test('splitter: a cancel says it never ran; a revert and the time running out say so', async () => {
   let c = pending(); speedUp(c, 60, cancel);
-  await assert.rejects(splitter(c.read)(orig.hash, 2000), /replaced in your wallet, by a cancel or another transaction, before it was mined/);
+  await assert.rejects(splitter(c.read)(orig.hash), /replaced in your wallet, by a cancel or another transaction, before it was mined/);
   c = pending(); speedUp(c, 60, { ...fast, status: '0x0' });
-  await assert.rejects(splitter(c.read)(orig.hash, 2000), /The transaction failed \(0x01010101…\)\. Nothing was lost but its network fee/);
+  await assert.rejects(splitter(c.read)(orig.hash), /The transaction failed \(0x01010101…\)\. Nothing was lost but its network fee/);
   c = pending();
-  await assert.rejects(splitter(c.read)(orig.hash, 120), /Not confirmed after 20 minutes\. It can still land: check the transaction on Etherscan\./);
+  await assert.rejects(splitter(c.read, '120')(orig.hash), /Sent, not confirmed yet\. Check it on Etherscan before sending anything again\./);
 });
-test('splitter: where activity.js cannot load it is the plain wait it was', async () => {
-  const c = pending(); later(40, () => c.mine(orig, 999));
-  assert.equal((await splitter(c.read, NOWHERE)(orig.hash, 2000)).transactionHash, orig.hash);
-  const c2 = pending(); later(40, () => { c2.mempool.delete(orig.hash); c2.mine(fast, 990); });
-  await assert.rejects(splitter(c2.read, NOWHERE)(orig.hash, 150), /Not confirmed after 20 minutes/, 'and then a speed-up is not followed, as before');
-});
-// The splitter's sends: the chain is read again after a switch, and each transaction names Ethereum.
-const splitterWalletSrc = cut(src('splitter/app.js'), 'async function ensureChain() {', '\nconst walletWords', 'the splitter\'s wallet');
-const splitterWallet = (wallet) => {
-  const S = { account: null };
-  return new Function('provider', 'S', 'paint', 'ACT', 'lc', `${splitterWalletSrc.replace(IMPORT, 'import(ACT)')}\nreturn { ensureChain, sendTx };`)(() => wallet, S, () => {}, NOWHERE, (a) => String(a || '').toLowerCase());
-};
+// Its sends: the chain is read again after a switch, and each transaction names Ethereum.
 const fakeWallet = (chainId, { switches = true } = {}) => {
   const w = { chainId, sent: [], asked: [] };
   w.request = async ({ method, params }) => {
     w.asked.push(method);
     if (method === 'eth_chainId') return '0x' + w.chainId.toString(16);
-    if (method === 'eth_requestAccounts') return [me];
     if (method === 'wallet_switchEthereumChain') { if (switches) w.chainId = parseInt(params[0].chainId, 16); return null; }
     if (method === 'eth_sendTransaction') { w.sent.push(params[0]); return orig.hash; }
     throw new Error(`unexpected ${method}`);
   };
   return w;
 };
-test('splitter: a wallet on Ethereum, or one that switches to it, sends as before, and the transaction names chain 1', async () => {
+const splitterWallet = (prov, c = chain()) => { const w = makeWallet({ rpc: c.read }); Object.assign(w.state, { prov, account: me, chain: '0x1' }); return splitterOn(w); };
+test('splitter: a wallet on Ethereum, or one that switches to it, sends, and the transaction names chain 1', async () => {
   const on = fakeWallet(1), a = splitterWallet(on);
   assert.equal(await a.sendTx({ to: pool, data: '0xabcd' }), orig.hash);
   assert.deepEqual(on.sent, [{ from: me, to: pool, data: '0xabcd', chainId: '0x1' }]);
@@ -83,8 +76,13 @@ test('splitter: a wallet on Ethereum, or one that switches to it, sends as befor
 });
 test('splitter: a wallet still on another chain after the switch is not sent anything', async () => {
   const stuck = fakeWallet(8453, { switches: false }), a = splitterWallet(stuck);
-  await assert.rejects(a.sendTx({ to: pool, data: '0xabcd' }), /Switch your wallet to Ethereum, then try again\./);
+  await assert.rejects(a.sendTx({ to: pool, data: '0xabcd' }), /Switch your wallet to Ethereum mainnet\./);
   assert.deepEqual(stuck.sent, []);
+});
+test('splitter: with no wallet connected it asks for one, and sends nothing without it', async () => {
+  const sent = [], asked = [], a = splitterOn({ sendTx: async (t) => { sent.push(t); return orig.hash; } }, { S: { account: null }, conn: { connect: async () => { asked.push(1); return false; } } });
+  await assert.rejects(a.sendTx({ to: pool, data: '0xabcd' }), /Connect a wallet to send this, or use the Safe batch below\./);
+  assert.equal(asked.length, 1); assert.deepEqual(sent, []);
 });
 
 // ── the Pay page: the status of a payment's transaction ──
@@ -212,7 +210,6 @@ test('prove page: a send a speed-up landed is confirmed, and no longer the walle
 
 // ── the rewards page: a turn into TAC sent before, looked at before another goes out ──
 const farmsSrc = cut(src('rewards/farms.js'), "    if (earlier) {\n      // (what the wallet's trace says first", '    for (const [i, n] of mine.entries()) {', 'the earlier turn\'s check');
-const { makeWallet } = await import('../dapp/trade/wallet.js');
 const { makeJournal } = await import(REAL);
 async function earlierTurn({ c, trace = true, age = 60e3, seen }) {
   mem.clear();
@@ -295,10 +292,9 @@ test('pay and splitter: a speed-up of a transaction no node ever held is followe
   const receiptOf = payPage({ on: c.read, apart: c.read });
   assert.equal(await receiptOf(chainOf, hashP), null, 'the first look takes the guess and finds the speed-up'); await sleep(15);
   assert.equal(await receiptOf(chainOf, hashP), 'ok', 'the Pay page: paid');
-  const h2 = '0x' + '6c'.repeat(32), sp2 = { hash: '0x' + '6d'.repeat(32), from: me, nonce: 0, ...call };
-  c = chain(); await A.sendGuess({ read: c.read, request: async () => h2, from: me, to: pool, value: 5n, data: call.input }); await sleep(10);
-  c.mine(sp2, 990);
-  const rc = await splitter(c.read)(h2, 3000);
-  assert.equal(rc.transactionHash, sp2.hash, 'the splitter: the wait, with no node having held the first');
+  c = chain(); const s = splitterWallet(fakeWallet(1), c);
+  assert.equal(await s.sendTx({ to: pool, value: 5, data: call.input }), orig.hash); await sleep(30);
+  c.mine(speed, 990);
+  assert.equal((await s.waitReceipt(orig.hash)).transactionHash, speed.hash, 'the splitter: the wait, with no node having held the first');
   void first;
 });

@@ -10,7 +10,7 @@ const E8 = 10n ** 8n;
 // enough of a page for a panel: any element asked for exists, and holds what is written to it
 function page() {
   const els = new Map();
-  const make = () => ({ innerHTML: '', textContent: '', value: '', hidden: false, disabled: false, checked: true, open: true, className: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+  const make = () => ({ innerHTML: '', textContent: '', value: '', hidden: false, disabled: false, checked: true, open: true, className: '', dataset: {}, style: {}, children: [], classList: { add() {}, remove() {}, toggle() {} },
     lastElementChild: { textContent: '' }, on: {}, addEventListener(t, f) { this.on[t] = f; }, insertAdjacentHTML() {}, querySelector() { return make(); }, querySelectorAll() { return []; }, setAttribute() {}, removeAttribute() {}, append() {}, closest() { return null; } });
   const doc = { title: '', hidden: false, visibilityState: 'visible', defaultView: { location: { hash: '#ready' }, addEventListener() {}, navigator: {} }, addEventListener() {}, getElementById: (id) => { if (!els.has(id)) els.set(id, make()); return els.get(id); }, createElement: make };
   return { doc, root: make(), $: doc.getElementById };
@@ -29,8 +29,8 @@ function bench(mount, extra, session) {
   let n = 0;
   root.ownerDocument = doc;
   const open = async () => { const who = keyS.key.pubHex, i = ++n; log.push(`open ${who}`); return session(who, i === 1 ? first.p : Promise.resolve(), log); };
-  mount({ root, keyS, open, refreshMs: 1e6, ...extra });
-  return { $, root, keyS, first, log };
+  const panel = mount({ root, keyS, open, refreshMs: 1e6, ...extra });
+  return { $, root, keyS, first, log, panel };
 }
 const bound = (who, wait) => ({ bound: async () => { await wait; return []; }, balance: async () => (who === 'aa' ? 11n : 22n) * E8 });
 const reverse = (who, wait) => ({ run: () => () => {}, available: async () => { await wait; return (who === 'aa' ? 11n : 22n) * E8; } });
@@ -47,9 +47,9 @@ for (const [how, change] of [['another key is opened', (k) => k.open('bb')], ['t
     assert.equal(b.log.filter((x) => x.startsWith('start')).join(), `start ${who}`, 'only the session in use is started, once');
   });
   test(`Send TAC to Bitcoin: ${how} while the first is read`, async () => {
-    const b = bench(mountReverse, { providers: async () => PROVIDERS }, reverse); b.root.open = true; b.root.on.toggle?.();
+    const b = bench(mountReverse, { providers: async () => PROVIDERS }, reverse); b.panel.show(true);      // (the card turned to that side)
     await tick(); change(b.keyS); b.first.go(); await tick(40);
-    assert.equal(b.log.length, 2); assert.match(b.$('rv-bal').textContent, b.keyS.key.pubHex === 'bb' ? /: 22/ : /: 11/);
+    assert.equal(b.log.length, 2); assert.match(b.$('rv-bal').textContent, b.keyS.key.pubHex === 'bb' ? /^22 TAC/ : /^11 TAC/);
   });
   test(`Ready for Ethereum: ${how} while the first is read`, async () => {
     const b = bench(mountBound, {}, bound); b.root.open = true;

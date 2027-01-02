@@ -2,8 +2,8 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=6cf496d9';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ea13b67f';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=dc58f42a';
 import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=225aac47';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
@@ -49,7 +49,6 @@ const errText = (e) => {
   if (e?.code === -32002 || /already (pending|processing)|request of type .* pending/i.test(m)) return 'Your wallet already has a request open. Answer it there, then try again.';
   if (/chain.*not approved|does not support 'wallet_switchEthereumChain'/i.test(m)) return 'Your wallet app did not allow Ethereum. Disconnect, then connect again.';
   if (/insufficient funds/i.test(m)) return 'Not enough ETH in that wallet for the network fee.';
-  if (/no Ethereum wallet detected/i.test(m)) return 'No Ethereum wallet found in this browser. Open this page in your wallet’s own browser, or install MetaMask, Rabby or Rainbow.';
   if (/does not match the canonical chain/i.test(m)) return 'The relay’s newest block is not the block the explorer has at that height (a reorg, or an explorer running behind). Tacit’s header relay returns it to Bitcoin’s main chain on its next run. Nothing was sent.';
   if (/^esplora /.test(m)) return 'Could not read Bitcoin’s blocks from the explorer. Try again in a moment.';
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
@@ -62,7 +61,7 @@ let repaintPlan = null;
 async function busy(btn, fn) {
   if (btn.getAttribute('aria-busy') === 'true') return;
   btn.setAttribute('aria-busy', 'true');
-  try { await fn(); } catch (e) { toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
+  try { await fn(); } catch (e) { if (!e?.closed) toast(errText(e), true); if (e?.hash) onItsWay(btn, e.hash); } finally { btn.removeAttribute('aria-busy'); if (btn.id === 'btn-advance') repaintPlan?.(); if (btn.id === 'btn-board') paintBoard(); }
 }
 // A send refused because the wallet's last one is still on its way: that one's link goes on the card's status line, under the button.
 function onItsWay(btn, hash) {
@@ -98,8 +97,10 @@ async function ensureMainnet() {
   if (!(await onMainnet())) throw new Error('Switch your wallet to Ethereum, then try again.');
 }
 async function connect({ change = false } = {}) {
-  const { provider, address } = await evm[change ? 'changeAccount' : 'connect']({});
-  S.provider = provider; S.address = '0x' + address;
+  if (change && S.provider?.isWalletConnect) { await evm.disconnect(); change = false; }   // another account of a wallet app is another pairing
+  const got = change ? await evm.changeAccount() : await (await import('/trade/sign-in.js?cb=569081b4')).connectEvmSheet(evm);
+  if (!got) throw Object.assign(new Error('No wallet was connected.'), { code: 4001, closed: true });
+  S.provider = got.provider; S.address = '0x' + got.address;
   paintWallet();
   return S.address;
 }
@@ -165,6 +166,7 @@ function paintWallet() {
   if (S.address) label.textContent = short(S.address);
   else label.innerHTML = '<span class="wide">Connect wallet</span><span class="narrow">Connect</span>';
   $('#wallet').title = S.address ? `Connected: ${S.address}` : 'Connect an Ethereum wallet to pay the network fee';
+  dispatchEvent(new CustomEvent('tacit:prove-account', { detail: S.address }));   // connected, changed or gone: txbtc.js
   if (S.address) dispatchEvent(new CustomEvent('tacit:prove-wallet', { detail: S.address }));    // app.js fills an empty "Pays to" with it
 }
 
@@ -668,12 +670,14 @@ evm.onElsewhere(restoreWallet);                                  // a wallet con
 const inView = () => !document.hidden && [...document.querySelectorAll('.tab.ops')].some((t) => !t.hidden);
 const readAll = () => { refresh().catch(() => {}); refreshProof().catch(() => {}); refreshBoard().catch(() => {}); };
 let started = false;
+// The wallet as another section of the page uses it (prove/txbtc.js): the same connection, the same one-send-at-a-time rule.
+export const wallet = { S, connect, send, waitReceipt, landed, txLink, busy };
 // The Pay relays card (prove/pay-relays.js): the registry's relays, and an owner's controls for the wallet connected here. Started when the Relay tab opens.
 let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=7506dcc8')])
+  Promise.all([import('/prove/pay-relays.js?cb=da6630ae'), import('/private-route.js?cb=5190c3fe')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }
@@ -682,7 +686,7 @@ export function startOps() {
   if (started) return;
   started = true;
   refreshProof().catch(() => {});
-  refresh().catch(readFailed);
+  refresh().catch(() => readFailed());                               // nobody pressed anything: the card says it, no alert
   refreshBoard().catch(() => {});
   setInterval(() => { if (inView()) readAll(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (inView() && Date.now() - lastRead > 60000) readAll(); });

@@ -2,12 +2,12 @@
 // `buy`, paid to the address the buyer names; the relay runs it once the exit has landed, and returns the money to that same address if it cannot run in time.
 // So no Ethereum account sends anything, and nothing ties the buy to the buyer's Starfish wallet. The amount, what is bought and the address it goes to are public.
 // (the wallet is opened as the shop's card buys open it: cards-starfish.js. The relay's side: server/starfish-swap.mjs)
-import { makeStarfishPay } from '/shop/cards-starfish.js?cb=df3ff0e0';
-import { relayFetch } from '/starfish/wallet/move.js?cb=bbfcf1a8';
-import { swapAsk } from '/starfish/wallet/swap.js?cb=850a2fe7';
-import { apiFetch } from '/private-route.js?cb=7506dcc8';
-import { starCalls, planStar } from '/shop/vault-core.js?cb=19adf66c';
-import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
+import { makeStarfishPay } from '/shop/cards-starfish.js?cb=cf9d7fa6';
+import { relayFetch } from '/starfish/wallet/move.js?cb=71b69616';
+import { swapAsk } from '/starfish/wallet/swap.js?cb=6b539b31';
+import { apiFetch } from '/private-route.js?cb=5190c3fe';
+import { starCalls, planStar } from '/shop/vault-core.js?cb=56ac08d2';
+import { readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
 
 export const UNIT = 10n ** 10n;                          // wei of a coin to one unit in Starfish
 export const ASSET = Object.freeze({ eth: 1, tac: 2 });

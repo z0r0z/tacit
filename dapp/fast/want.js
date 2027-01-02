@@ -54,7 +54,7 @@ export function makeWants({ boards = [], providers = [], storage = globalThis.lo
   // what each provider takes now: its least, and its most or what it says it can take now
   async function online() {
     const out = new Map(), t = now();
-    await Promise.all(providers.map(async (p) => {
+    await Promise.all(providers.filter((p) => !p.btcAsset || String(p.btcAsset).replace(/^0x/, '').toLowerCase() === asset).map(async (p) => {      // (one named for another pair takes none of this)
       try {
         const r = await fetchImpl(String(p.base).replace(/\/$/, '') + '/info', { signal: AbortSignal.timeout(8000) });
         const i = r.ok ? await r.json() : null, id = String(i?.claimPub || '').toLowerCase();

@@ -236,7 +236,7 @@ try {
 
   // ── the way to the addresses
   await page.click('#br-addrs');
-  ok(await page.waitForFunction(() => !!document.querySelector('#sheet-wallet[open] #w-keys details[open]'), null, { timeout: 15000 }).then(() => true, () => false), 'sheet: the link opens the wallet sheet with its addresses open');
+  ok(await page.waitForFunction(() => !!document.querySelector('#sheet-wallet[open] #w-keys[open]'), null, { timeout: 15000 }).then(() => true, () => false), 'sheet: the link opens the wallet sheet with its addresses open');
   const keys = await text('#w-keys');
   ok(/Holds your TAC on Bitcoin, and pays Bitcoin fees in sats/.test(keys) && /A bridge from Bitcoin needs none/.test(keys), `wallet: each address says what it is for (${keys.slice(0, 160)})`);
   ok(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);

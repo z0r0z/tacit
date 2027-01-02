@@ -28,12 +28,12 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=274657ce');
+const sealedModule = () => import('/sealed-request.js?cb=0d895f8f');
 // Nostr, behind the forwarders, when the page names relays and this browser has a WebSocket. Its code and the signing it needs are four files, one behind the other, and it is
 // asked only when no forwarder answers: so no request waits for it. It is fetched a few seconds after the route is first used, to be at hand if the site cannot be reached by the
 // time it is needed, or at once when it is needed sooner.
 let nostrCode = null;
-const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=9e86a4e2').catch((e) => { nostrCode = null; throw e; }));
+const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=1f088c3e').catch((e) => { nostrCode = null; throw e; }));
 function nostrCarrier() {
   if (!ROUTE.nostr?.length || typeof WebSocket !== 'function') return null;
   const relays = ROUTE.nostr;
@@ -108,6 +108,19 @@ Object.defineProperty(keeperFetch, 'sealed', { get: enabled });
 // may go direct: a chain read is public data, and a page that stopped reading the chain whenever the route did would be of no use. A route that fails is left alone for
 // a minute, so the page does not wait on it for every read. A refusal of a particular call (403: not a carried method, too wide a range) falls back for that call only, except a read that names the person's own (below).
 const RPC_PAUSE_MS = 60_000, RPC_WAIT_MS = 6000;
+// That minute, for one reader. It is not taken where the person's own connection was down or has only just come back: that says nothing of the route, and what they read next would go to a node in the open.
+// A connection that comes back ends every rest there is. `start(true)`: the route itself answered that it cannot.
+const LINE_SETTLES_MS = 10_000;
+let lineUps = 0, lineUpAt = -Infinity;
+globalThis.addEventListener?.('online', () => { lineUps++; lineUpAt = Date.now(); });
+function roadRest(now) {
+  let until = 0, ups = 0;
+  return {
+    get until() { return ups === lineUps ? until : 0; },
+    get on() { return now() < this.until; },
+    start(said = false) { if (!said && (globalThis.navigator?.onLine === false || Date.now() - lineUpAt < LINE_SETTLES_MS)) return; until = now() + RPC_PAUSE_MS; ups = lineUps; },
+  };
+}
 const isLocal = (u) => { try { const h = new URL(u).hostname; return h === 'localhost' || h === '[::1]' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h); } catch { return true; } };
 
 // A chain read that names something of the person's own: a fixed-pool note's commitment or nullifier hash, or a transaction they made. A node that answered it would learn which note or
@@ -140,14 +153,14 @@ export const namesBox = (body) => {
 };
 
 export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
-  let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
+  const rest = roadRest(now);   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
     // a read that names the person's own (see `namesNote`) is not given to a node when the road fails: it fails, and nothing is sent in the open
     const hold = post && !local && (namesBox(init.body) || !!sensitive?.(init.body));
     const direct = () => (hold ? Promise.reject(ownDown()) : fetchImpl(url, init));
     if (!keeperBase || !enabled() || !ready() || !post || local) return direct();
-    if (now() < rpcSkipUntil) return direct();
+    if (rest.on) return direct();
     try {
       let timer;
       const r = await Promise.race([
@@ -155,10 +168,10 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a chain read')), RPC_WAIT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (r.status === 200) return r;
-      if (r.status >= 500 || r.status === 429) rpcSkipUntil = now() + RPC_PAUSE_MS;
+      if (r.status >= 500 || r.status === 429) rest.start(true);
     } catch (e) {
       if (init.signal?.aborted) throw e;
-      rpcSkipUntil = now() + RPC_PAUSE_MS;
+      rest.start();
     }
     return direct();
   };
@@ -252,18 +265,20 @@ export const API_DIRECT_NO = 'No direct request was sent. The private request ma
 const NOT_CARRIED = 'this request is not carried on the private route';
 const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
 // The sealed fetch for a service the page reaches through its own gateway (ROUTE[name]: its url, id and key), made when first asked for and kept; a route that is built again after
-// setRouteEndpoints changes the forwarders is made anew.
+// setRouteEndpoints changes the forwarders is made anew. `nostr: false`: one that goes by the forwarders alone.
 const routedMade = {};
-const routedSealed = (name) => (routedMade[name] ||= sealedModule()
-  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
-  .catch((e) => { delete routedMade[name]; throw e; }));
+const routedSealed = (name, nostr = true, key = nostr ? name : `${name} near`) => (routedMade[key] ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostr ? nostrCarrier() : null }))
+  .catch((e) => { delete routedMade[key]; throw e; }));
 // fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
 // `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.
 // `readWait`: how long a read is waited on before it counts as the road not answering. `restOnSlow: false`: a read slower than that fails without leaving the road alone for a minute (a slow explorer
 // behind the road is not a road that failed), so one slow read does not switch off every other.
+// `nostr: false`: a read no page needs, which fails when no forwarder answers and opens no socket to the public relays.
 // The fetch it returns has `carries(url, init)`: whether that request is one of the carried ones, for a caller that sends nothing the road does not carry (dapp/pool-v2/relay.js).
-function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true } = {}) {
-  let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
+function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true, nostr = true } = {}) {
+  const rest = roadRest(now);
+  let agreed = false, declinedUntil = 0, asking = null;
   const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
     agreed = !!answer;
     if (!agreed) declinedUntil = now() + RPC_PAUSE_MS;
@@ -297,10 +312,10 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     const named = hit[2] === 'named';
     const read = method === 'GET' || hit[2] === 'read' || named;
     const wait = hit[3] || readWait;
-    if (!read || now() >= skipUntil) {
+    if (!read || !rest.on) {
       try {
         let timer;
-        const go = routedSealed(name).then((f) => f(u, init));
+        const go = routedSealed(name, nostr).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
           ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), wait); })]).finally(() => clearTimeout(timer))
@@ -309,13 +324,13 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
         return r;
       } catch (e) {
         if (init.signal?.aborted) throw e;
-        if (!(e?.slow && !restOnSlow)) skipUntil = now() + RPC_PAUSE_MS;
+        if (!(e?.slow && !restOnSlow)) rest.start();
       }
     }
     if (read && !named) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
     if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) {
       // Keep a refusal quiet while failed writes continue, as before consent was shared.
-      declinedUntil = Math.max(declinedUntil, skipUntil);
+      declinedUntil = Math.max(declinedUntil, rest.until);
       throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true });
     }
     init.signal?.throwIfAborted();
@@ -369,3 +384,22 @@ export function swapLpFetch(opts = {}) {
   const f = routedFetch('api', SWAP_LP_PATHS, { ...opts, fetchImpl: refuse, ask: () => false });
   return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
 }
+
+// A wallet's NFTs, their pictures and the one it has chosen as its own (dapp/own-nfts.js, dapp/pfp.js), through the same gateway. Each of them names the wallet, the list and the choice by its
+// address and the pictures by who holds them, so none ever goes straight: when the road fails they fail, nobody is asked to send them in the open, and the page says so. The same list is in
+// server/sealed-api.mjs.
+const NFT_PATHS = [['GET', /^\/nft\/holdings$/], ['GET', /^\/nft\/art$/], ['GET', /^\/profile\/pfps$/], ['POST', /^\/profile\/pfp$/]];
+export const NFT_DOWN = 'The private route is not answering. Try again in a minute.';
+function strictFetch(paths, opts) {
+  const refuse = () => Promise.reject(Object.assign(new Error(NFT_DOWN), { routeDown: true }));
+  const f = routedFetch('api', paths, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, fetchImpl: refuse, ask: () => false });      // (a picture made for the first time can take its collection's server many seconds)
+  return (url, init) => (f.carries(url, init) ? f(url, init).catch((e) => (init?.signal?.aborted ? Promise.reject(e) : refuse())) : refuse());
+}
+export const nftFetch = (opts = {}) => strictFetch(NFT_PATHS, opts);
+
+// What our services say of one wallet (dapp/own-reads.js): its points, their days and its claim in either season, its part in a season's campaign, who it votes through, and whether it may post in the
+// chat. Each names the wallet, so none ever goes straight, as with its NFTs. The same list is in server/sealed-api.mjs.
+const OWN_PATHS = [
+  ['GET', /^\/(?:s2\/)?(?:points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/], ['GET', /^\/s[12]\/(?:lp|mine|tethbtc(?:\/pool)?)$/],
+  ['GET', /^\/governance\/delegation$/], ['GET', /^\/chat\/eligible$/], ['POST', /^\/chat\/eligible$/, 'read']];
+export const ownFetch = (opts = {}) => strictFetch(OWN_PATHS, opts);
