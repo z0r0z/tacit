@@ -58,7 +58,9 @@ const seed = hmacSha256(key, new TextEncoder().encode('tacit-fastbridge-lp-seed'
 // The reverse side reads its notes with the wallet module, which reads Bitcoin from the public explorers unless told it is a headless host: and the explorers throttle this
 // host's shared address (every read of the reverse address failed "rate limited" on Render). Such a host sets these before the module loads (the module's own setting for it,
 // as the hosted watchtower does) and reads through the Tacit API's chain proxy first. Only when the reverse side is on: nothing else here reads through the module.
-if (C.reverse && C.reverse.enabled === true) { globalThis.__TACIT_WORKER_BASE__ = process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance'; globalThis.__TACIT_CHAIN_VIA_WORKER__ = true; }
+const STUCK = !PAIR && !TETH && (process.env.FB_LP_STUCK || C.stuck?.mode || 'off').trim().toLowerCase() !== 'off';   // (lib/stuck-live.mjs: it reads and signs through the module too)
+if (STUCK || (C.reverse && C.reverse.enabled === true)) { globalThis.__TACIT_WORKER_BASE__ = process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance'; globalThis.__TACIT_CHAIN_VIA_WORKER__ = true; }
+if (STUCK) await import('./lib/page-imports.mjs');   // (what the module reads of the key's own coins goes by its private route)
 // The live pool: a note that came out of the Bitcoin shielded pool is told from the pool service, as a page tells it. Without this the validator
 // asks a replay's (empty) exit set, and every such note, which the fast bridge exists to move, reads as not valid.
 const tacit = await loadTacit(network, { livePool: true });
@@ -96,7 +98,8 @@ const agreeNodes = String(process.env.FB_LP_AGREE_RPCS || '').split(',').map((s)
 if (!agreeNodes.length) agreeNodes.push(...(Array.isArray(C.agreeRpcs) && C.agreeRpcs.length ? C.agreeRpcs : AGREE_NODES));
 if (agreeNodes.length < 2) { console.error('agreeRpcs (FB_LP_AGREE_RPCS) must name two Ethereum nodes or more'); process.exit(1); }
 if (traceNodes.length < 2) log({ level: 'warn', msg: 'traceRpcs names one node: a claim read from a trace is taken only once two nodes trace it alike' });
-const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: key, seed, asset: C.evmAsset, poolAddress: C.poolAddress, policy: { minClaimSecs: C.policy.minClaimSecs }, selfSettle, ownAccount: { address: acct.address }, selfRetryMs: 60000, log, trace: makeTxTracer({ nodes: traceNodes, pool: C.poolAddress }), quorum: makeNodeQuorum({ nodes: agreeNodes }), onUnread: (o) => alert(o) });
+const evmFor = (asset, seed) => makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: key, seed, asset, poolAddress: C.poolAddress, policy: { minClaimSecs: C.policy.minClaimSecs }, selfSettle, ownAccount: { address: acct.address }, selfRetryMs: 60000, log, trace: makeTxTracer({ nodes: traceNodes, pool: C.poolAddress }), quorum: makeNodeQuorum({ nodes: agreeNodes }), onUnread: (o) => alert(o) });
+const evm = evmFor(C.evmAsset, seed);
 // What the provider's Bitcoin transactions pay. A pair provider's are each on a swap's clock (its lock a user waits on, its take, its refund), so they go out for
 // the next block (`btcFeeTarget`, the explorers' estimate for that many blocks: '1') and never under `btcMinFeeRate` sat/vB (2), as the page's locks do
 // (dapp/fast/pair-wire.js); the fee comes out of the provider's spread, and a lock that still misses a block is bumped from its change (fastbridge-bl.js
@@ -289,6 +292,18 @@ else if (ropts) {
   setInterval(async () => { if (rbusy) return; rbusy = true; try { await reverse.tick(); } catch (e) { log({ level: 'error', msg: 'reverse tick failed', error: String((e && e.message) || e).slice(0, 200) }); } finally { rbusy = false; } }, (C.tickSecs ?? 15) * 1000);
   handle = routed(service.handle, reverse.handle);
   log({ level: 'info', msg: 'the reverse side is on: the TAC and the sats at this Bitcoin address are what it sells and what it pays fees from', reverseAddress: rbtc.address, maxOpen: ropts.maxOpen, maxTac: String(ropts.maxLocked), csvBlocks: ropts.csvBlocks, feeBps: ropts.quote.feeBps });
+}
+// TAC on Bitcoin the regular bridge cannot carry, sold at a floor and bought back as TAC it can (lib/stuck.mjs), off unless the config's `stuck` or FB_LP_STUCK says so
+if (STUCK) {
+  const { startStuck } = await import('./lib/stuck-live.mjs');
+  // its way home through ETH: the swap page's client, with that page's own seed, so a swap begun here can also be finished there with the same key
+  const { openEthRoute, ETH_ASSET } = await import('./lib/stuck-eth.mjs'), { pairFeed } = await import('./lib/pair.mjs');
+  const openSwap = (o) => {
+    const s = hmacSha256(key, new TextEncoder().encode('tacit-fastbridge-user-pair-seed'));
+    return openEthRoute({ ...o, C, ux, key, btc, seed: s, evm: evmFor(ETH_ASSET, s), data, feed: pairFeed({ call: (to, d) => ux.rpc('eth_call', [{ to, data: d }, 'latest']), fetchImpl: (u, x) => fetch(u, x), log, C }) });
+  };
+  const stuck = startStuck({ C, dry: DRY, tacit, key, prims, btc, swaps: swapStore, data, network, reverseOn: !!rside, openSwap, log, alert });
+  if (stuck) handle = stuck.wrap(handle);
 }
 // a tETH provider's takes go back to its pool ether by themselves (lib/teth-recycle.mjs)
 if (TETH && !DRY) {
