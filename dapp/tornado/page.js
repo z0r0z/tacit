@@ -1,10 +1,10 @@
 // /tornado/: Tornado Cash notes into Starfish, in four steps. The move itself is /starfish/wallet/tornado.js, the same one the /starfish/ card draws; this page gives each of
 // its parts a step, opens the Starfish wallet and shows what it holds. Chain reads go through the private route, and the Starfish node only through it.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=ea8c5718';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=c627dc22';
 import { keep, forget, recall, saw, stillConnected } from '/starfish/wallet/remember.js?cb=e111c505';
-import { V2_CONTRACTS, formatValue } from '/starfish/wallet/starfish-v2.js?cb=4a94ffc5';
-import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=986e54b9';
-import { askYes } from '/starfish/wallet/move.js?cb=413f164e';
+import { V2_CONTRACTS, formatValue } from '/starfish/wallet/starfish-v2.js?cb=edd504be';
+import { mountTornado, ETH } from '/starfish/wallet/tornado.js?cb=33b99302';
+import { askYes } from '/starfish/wallet/move.js?cb=f4bc4a4d';
 
 const $ = (id) => document.getElementById(id);
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -54,7 +54,7 @@ function say(text, { bad = false, pair = false, out = false } = {}) {
 let lib = null;
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=38695a66'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=beaebab6'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const rpc = jr.jsonRpc(URLS, walletRpcFetch(1)), logsRoute = walletRpcFetch(1);   // log reads have a route of their own: a heavy one that fails rests only log reads
     const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));

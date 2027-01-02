@@ -28,12 +28,12 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=274657ce');
+const sealedModule = () => import('/sealed-request.js?cb=0d895f8f');
 // Nostr, behind the forwarders, when the page names relays and this browser has a WebSocket. Its code and the signing it needs are four files, one behind the other, and it is
 // asked only when no forwarder answers: so no request waits for it. It is fetched a few seconds after the route is first used, to be at hand if the site cannot be reached by the
 // time it is needed, or at once when it is needed sooner.
 let nostrCode = null;
-const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=9e86a4e2').catch((e) => { nostrCode = null; throw e; }));
+const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=1f088c3e').catch((e) => { nostrCode = null; throw e; }));
 function nostrCarrier() {
   if (!ROUTE.nostr?.length || typeof WebSocket !== 'function') return null;
   const relays = ROUTE.nostr;

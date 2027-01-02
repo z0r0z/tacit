@@ -2,14 +2,14 @@
 // Everything a chain or a reader typed reaches the page as text (textContent), and a link is built only from a checked address, a transaction hash or an https URL.
 import {
   CFG, getReader, readState, readLogs, cached, landingGas, readAddress, ownNode, setOwnNode, localNode,
-} from '/starfish/leaders/chain.js?cb=7bcc0fc8';
+} from '/starfish/leaders/chain.js?cb=3f058e15';
 import {
   landingRecord, landingRate, recentLandings, dailyByLeader, slotClock, nextEpochChange, odds, seatsForAmount, fmtUnits, joinCalls, ageWords, countdown, latestEndpoints, safeUrl,
   isAddress, short, EPOCH_SLOTS, BLOCK_S, EXIT_DELAY_S,
 } from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 // preload-later:begin
-for (const u of ["/private-route.js?cb=ea8c5718","/evm-pool-relays.js?cb=8f2af592","/json-rpc.js?cb=e832415e","/eth-nodes.js?cb=42749e42","/wallet-prompts.js?cb=8e3022e0","/deposit-pause.js?cb=dd2e862c","/rpc-pace.js?cb=6394c88d","/sealed-request.js?cb=274657ce","/vendor/tacit-deps.min.js?cb=97254d69","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/nostr-board.js?cb=da974721"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=c627dc22","/evm-pool-relays.js?cb=8f2af592","/json-rpc.js?cb=e832415e","/eth-nodes.js?cb=42749e42","/wallet-prompts.js?cb=8e3022e0","/deposit-pause.js?cb=dd2e862c","/rpc-pace.js?cb=6394c88d","/sealed-request.js?cb=0d895f8f","/vendor/tacit-deps.min.js?cb=97254d69","/route-nostr.js?cb=1f088c3e","/bulletproofs.js?cb=6164a4bb","/bulletproofs-plus.js?cb=ad6af29c","/nostr-board.js?cb=da974721"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const $ = (id) => document.getElementById(id);

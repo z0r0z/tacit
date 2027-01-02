@@ -63,7 +63,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false, 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=08e40d1d'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=6cf496d9'), import('/json-rpc.js?cb=e832415e'), import('/starfish/wallet/starfish-v2-wallet.js?cb=beaebab6'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -114,7 +114,7 @@ function warmWasm() {
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
 // The wallet's own code (about 250 kB) is fetched, not run, at the first sign that the card is about to be used, so that a press of Connect finds it here.
-const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=08e40d1d', '/starfish/wallet/wc.js?cb=ce260420'];
+const WALLET_CODE = ['/vendor/tacit-deps.min.js', '/evm-wallet.js?cb=6cf496d9', '/starfish/wallet/starfish-v2-wallet.js?cb=beaebab6', '/starfish/wallet/wc.js?cb=ce260420'];
 let fetched = false;
 function warmCode() {
   if (fetched || lib) return;
@@ -590,8 +590,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=413f164e'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=986e54b9').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=f4bc4a4d'), import('/starfish/wallet/box-complete.js?cb=58f2353e')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=33b99302').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -1762,7 +1762,7 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=986e54b9')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=33b99302')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go(), landed: () => balances() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;

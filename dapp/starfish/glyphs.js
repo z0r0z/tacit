@@ -11,7 +11,7 @@
 import { ageText } from '/starfish/tracker-core.js?cb=aae28498';
 import { CHAPTERS, STILLS } from '/starfish/glyph/chapters.js?cb=b73306a4';
 
-const WORKER = '/starfish/glyph/worker.js?cb=b24bb6ec', PLAYER = '/starfish/glyph/player.js?cb=cd255ceb';
+const WORKER = '/starfish/glyph/worker.js?cb=01b2c5e7', PLAYER = '/starfish/glyph/player.js?cb=1bba459d';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DAY = matchMedia('(prefers-color-scheme: light)');   // the starfish at the top stands on the page itself, so it is drawn in the page's own light or dark; the story's band is dark in both
 const tracker = document.getElementById('sf-tracker');
