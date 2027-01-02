@@ -743,10 +743,11 @@ function pageCacheBust(files, write) {
     const file = join(DAPP_DIR, rel);
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8');
-    const after = before.replace(/(["'])(\/[\w./-]+\.(?:js|css))\?cb=([A-Za-z0-9_-]+)\1/g, (m, q, path, got) => {
-      if (!existsSync(join(DAPP_DIR, path))) return m;
-      const want = asIs(path).token;
-      if (got !== want) drift.push(`${rel} ${path} ?cb=${got} but sha256(dapp${path})=${want}`);
+    const after = before.replace(/(["'])(\.{0,2}\/[\w./-]+\.(?:js|css))\?cb=([A-Za-z0-9_-]+)\1/g, (m, q, path, got) => {
+      const at = new URL(path, `https://x/${rel}`).pathname;      // (a module a server imports as well names its neighbour as `./route.js`)
+      if (!existsSync(join(DAPP_DIR, at))) return m;
+      const want = asIs(at).token;
+      if (got !== want) drift.push(`${rel} ${path} ?cb=${got} but sha256(dapp${at})=${want}`);
       return `${q}${path}?cb=${want}${q}`;
     });
     if (write && after !== before) writeFileSync(file, after);
