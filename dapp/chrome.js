@@ -305,7 +305,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   };
   // the More page's line for each page of the menu: short, for a tile
   const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
-    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
+    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works',
     '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
     '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/chat/': 'One public room', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
