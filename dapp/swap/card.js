@@ -2018,7 +2018,7 @@ function paintHop() {
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', on);
-    el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}">${STARFISH_MARK}<span class="tg-t"><b>Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
+    el.innerHTML = `<button type="button" class="tgl" id="hop-on" role="switch" aria-checked="${on}" aria-labelledby="hop-name" aria-describedby="hop-line">${STARFISH_MARK}<span class="tg-t"><b id="hop-name">Swap privately</b><small id="hop-line"></small></span><span class="pill" aria-hidden="true"></span></button>`
       + (on ? `<div class="hop-high" id="hop-high" role="status" hidden><p></p><button type="button" id="hop-off">Swap publicly instead</button></div>` : '')
       + (on ? `<details class="hop-fee" id="hop-fee" hidden><summary></summary><span></span></details><ol class="st" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit your ${esc(pay)} into your private balance</span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait for a Starfish block, usually 20 to 60 minutes</span></li><li><i class="mk" aria-hidden="true">3</i><span>Send it on as ${esc(get)} to the address above. When it’s sent, the relay takes the best of six aggregators and our onchain quoter.</span></li></ol>`
         + `<label class="hop-auto"><input type="checkbox" id="hop-auto"${HOP.auto ? ' checked' : ''}> Send it on as soon as it lands, while this page is open. Waiting longer is harder to link.</label>` : '');

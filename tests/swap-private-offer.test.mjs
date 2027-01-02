@@ -24,6 +24,8 @@ const held = () => { let free; way.offer = new Promise((ok) => { free = () => { 
 
 test('an amount the pools do not carry: the most that goes through is named, and the button fills it in', async () => {
   assert.ok(await until(() => $('#hop-on')?.getAttribute('aria-checked') === 'true'), 'the link opens the private way');
+  // (to a screen reader the switch is called by its name, and the figures that change under it are what it says besides)
+  assert.equal($(`#${$('#hop-on').getAttribute('aria-labelledby')}`).textContent, 'Swap privately'); assert.equal($('#hop-on').getAttribute('aria-describedby'), $('#hop-line').id);
   const free = held(); type('#amt', '5');
   assert.ok(await says(/too thin to hold a private swap of this much to a fair price\.$/), line()); assert.equal(go().textContent.trim(), 'Try another amount or coin'); assert.equal(go().disabled, true);
   free(); assert.ok(await says(/fair price\. Up to 0\.42 ETH goes through\.$/), line());
