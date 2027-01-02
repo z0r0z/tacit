@@ -103,7 +103,7 @@ function load() {
   }).catch((e) => { lib = null; throw e; }));
 }
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=532e1610').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=569081b4').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 // The wallet's wasm is 2 MB: fetched while the wallet asks for its signature (or while a kept wallet reopens), not after.

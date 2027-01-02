@@ -106,7 +106,7 @@ const REFUSED = {
   contract: `This device keeps this Starfish wallet open, but this account is a smart-contract wallet, so it could not open it again ${LET_GO}`,
   changed: `This device keeps this Starfish wallet open, but this account has given a different signature before, so it may not open it again ${LET_GO}`,
 };
-const pick = (list) => import('/trade/sign-in.js?cb=532e1610').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=569081b4').then((m) => m.pickWalletSheet(list));
 
 async function connect({ wc = false } = {}) {
   if (S.root || S.opening) return;
