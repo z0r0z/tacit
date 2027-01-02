@@ -1042,6 +1042,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   // What the walks of a key have worked out, kept for the next walk of it (the walk runs again for every new wrap in the pool): derived from the key, so dropped with it, by forget above.
   const _wrapMemos = new Map();
   const _walking = new Map();
+  // The WebAssembly the scan's workers use, for the one search that is made here (the walk over the key's own deposits): null where it does not run, and the walk is then all script.
+  let _fast = null;
+  const _fastScan = () => (_fast ||= import('./scan-fast.js').then((m) => m.scanFast(), () => null));
   async function _walkWrapsOf(id, events) {
     const assets = [...new Map(_poolAssets.map((a) => [lc(a.assetId), a])).values()];
     const ids = new Map();
@@ -1056,7 +1059,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     const wk = lc(id.pubHex), kept = _wrapWalks.get(wk);
     let w = kept && kept.key === key ? kept.w : null;
     if (!w) {
-      const run = _walking.get(wk + key) || (() => { const R = recovery(), memo = _wrapMemos.get(wk) || _wrapMemos.set(wk, R.newWrapMemo()).get(wk), r = R.walkWrapsSliced({ priv: id.priv, events, assets, memo, minIndex: (assetId) => _wrapIndexHint(id.pubHex, assetId) }); _walking.set(wk + key, r); r.then(() => _walking.delete(wk + key), () => _walking.delete(wk + key)); return r; })();
+      const run = _walking.get(wk + key) || (() => { const R = recovery(), memo = _wrapMemos.get(wk) || _wrapMemos.set(wk, R.newWrapMemo()).get(wk), r = _fastScan().then((fast) => R.walkWrapsSliced({ priv: id.priv, events, assets, memo, fast, minIndex: (assetId) => _wrapIndexHint(id.pubHex, assetId) })); _walking.set(wk + key, r); r.then(() => _walking.delete(wk + key), () => _walking.delete(wk + key)); return r; })();
       const forgets = _forgets;
       w = await run;
       const byAsset = new Map(w.scanned.map((sc) => [lc(sc.assetId), { ids: ids.get(lc(sc.assetId)) || new Set(), through: sc.scannedThrough, used: new Set(w.found.filter((n) => lc(n.asset) === lc(sc.assetId)).map((n) => n.index)) }]));
@@ -1271,6 +1274,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function balance(scanPriv, opts) {
     const o = opts || {};
     treeWorkers.warm?.().catch(() => {});          // the workers that make the tree's levels start while the history is read
+    _fastScan();
     const who = _ahead.who = { key: _scanKeyHex(identity(scanPriv).priv) };      // (its memos are tried as the history lands: _tryAhead)
     _tryAhead();
     let events;
