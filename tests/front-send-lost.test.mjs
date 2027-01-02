@@ -22,18 +22,19 @@ const code = [cut('function fmt(v, dec = 18, max = 4) {', '\n}\n'), cut('async f
 // ---- one node: what it took, by nonce, and a line that can lose answers ----
 const KEY = '11'.repeat(32), address = '0x' + bytesToHex(keccak_256(secp.getPublicKey(hexToBytes(KEY), false).slice(1))).slice(-40);
 const rows = new Map();                                                // what Activity knows of each transaction
-let balance, pool, mined, line, refusal, count;
+let balance, pool, mined, line, refusal, count, spent, landed, broken, base;      // base: the block's fee; spent: the first number no block has used yet; landed: the hashes with a receipt; broken: a read that fails
 const hashOf = (raw) => '0x' + bytesToHex(keccak_256(hexToBytes(raw.slice(2))));
 const rlp = (b, i = 0) => { const p = b[i]; if (p < 0x80) return [b.slice(i, i + 1), i + 1]; if (p < 0xb8) return [b.slice(i + 1, i + 1 + p - 0x80), i + 1 + p - 0x80]; if (p < 0xc0) { const n = p - 0xb7, l = Number('0x' + bytesToHex(b.slice(i + 1, i + 1 + n))); return [b.slice(i + 1 + n, i + 1 + n + l), i + 1 + n + l]; }
   const n = p >= 0xf8 ? p - 0xf7 : 0, l = n ? Number('0x' + bytesToHex(b.slice(i + 1, i + 1 + n))) : p - 0xc0, end = i + 1 + n + l, out = []; let at = i + 1 + n; while (at < end) { const [v, to] = rlp(b, at); out.push(v); at = to; } return [out, end]; };
 const int = (b) => (b.length ? BigInt('0x' + bytesToHex(b)) : 0n);
 const read = (raw) => { const f = rlp(hexToBytes(raw.slice(4)))[0]; return { nonce: Number(int(f[1])), to: '0x' + bytesToHex(f[5]), value: int(f[6]), raw, hash: hashOf(raw) }; };
-const reset = (o = {}) => { balance = 10n ** 19n; pool = []; mined = 0; line = 'ok'; refusal = null; count = null; rows.clear(); if (o.balance != null) balance = o.balance; };
+const reset = (o = {}) => { balance = 10n ** 19n; pool = []; mined = 0; line = 'ok'; refusal = null; count = null; spent = 7; landed = new Set(); broken = ''; base = '0x3b9aca00'; rows.clear(); if (o.balance != null) balance = o.balance; };
 const answer = (method, params) => {
   switch (method) {
     case 'eth_getBalance': return '0x' + balance.toString(16);
-    case 'eth_getTransactionCount': return '0x' + (count ?? 7 + pool.length).toString(16);
-    case 'eth_getBlockByNumber': return { number: '0x10', baseFeePerGas: '0x3b9aca00' };
+    case 'eth_getTransactionCount': return '0x' + (params[1] === 'latest' ? spent : count ?? 7 + pool.length).toString(16);
+    case 'eth_getTransactionReceipt': return landed.has(params[0]) ? { status: '0x1', transactionHash: params[0] } : null;
+    case 'eth_getBlockByNumber': return { number: '0x10', baseFeePerGas: base };
     case 'eth_maxPriorityFeePerGas': return '0x5f5e100';
     case 'eth_estimateGas': return '0x5208';
     case 'eth_getTransactionByHash': return pool.some((t) => t.hash === params[0]) ? { hash: params[0] } : null;
@@ -56,14 +57,17 @@ globalThis.fetch = async (url, init) => {
     return reply({ result: t.hash });
   }
   if (method === 'eth_getTransactionByHash' && line === 'dead') throw new TypeError('Failed to fetch');
+  if (method === broken || (/second/.test(url) && method === 'eth_sendRawTransaction')) throw new TypeError('Failed to fetch');      // (the second node takes no transaction from a browser)
   return reply({ result: answer(method, params) });
 };
 
 const toasts = [], kept = new Map();
 const env = { hedgedRpc, RPC_HEALTH: nodeHealth(), RPCS: ['https://one.example'], ETH_LOG_NODES: [], OWN_ROAD: [], WALLET_NODE: { id: 'wallet', usable: () => false, send() {} }, rpcsOf: () => ['https://one.example'], S: { acct: { address, priv: KEY } }, SCAN: 'https://etherscan.io',
   DEVICE_CHAINS: [{ chainId: 8453, explorer: 'https://basescan.org' }], strip: (h) => String(h).replace(/^0x/, ''), chainFull: () => 'Base', evmTx: makeEvmTx({ secp, keccak256: keccak_256 }), bytesToHex, hexToBytes, keccak_256, protectSend: () => { throw new Error('unused'); },
-  sleep: () => Promise.resolve(), okStatus: (s) => s === 'settled' || s === 'confirmed', actGet: (id) => rows.get(id), toast: (t) => toasts.push(t),
-  localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); } } };
+  sleep: () => Promise.resolve(), soon: (f) => f(), okStatus: (s) => s === 'settled' || s === 'confirmed', actGet: (id) => rows.get(id), toast: (t) => toasts.push(t),
+  Date: class extends Date { static now() { return Date.now() + ahead; } },
+  localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); }, key: (i) => [...kept.keys()][i] ?? null, get length() { return kept.size; } } };
+let ahead = 0;                                                         // how far the page's clock has run on
 const page = () => new Function(...Object.keys(env), `${code}\nreturn { send: sendFromTacit, nodeRefused };`)(...Object.values(env));
 let { send, nodeRefused } = page();
 const TO = '0x' + 'ab'.repeat(20), ETH = 10n ** 18n;
@@ -116,6 +120,60 @@ const all = () => [...kept.values()].flatMap((v) => JSON.parse(v));
   globalThis.fetch = real;
   ok(!!b.hash && b.hash === pool[0].hash && pool[0].nonce === 7 && pool.length === 1, 'refused later, it is signed again with the same nonce: the two can never both go in');
   ok(a.e.sent.nonce === '7', '(the first one had that nonce)');
+}
+// ── its number has been used: by it, or by another ──
+const lose = async () => { reset(); line = 'dead'; kept.clear(); ahead = 0; ({ send } = page()); const a = await go(); line = 'ok'; return a.e; };
+{
+  const a = await lose();
+  spent = 8; count = 8; landed.add(a.hash);
+  const b = await go();
+  ok(b.hash === a.hash && pool.length === 0 && !all().length, 'it has landed since: the same thing asked for again is that one, and nothing is sent');
+}
+{
+  const a = await lose();
+  spent = 8; count = 8;                                                // used, and the nodes show nothing by its hash: one may be a few blocks behind
+  const b = await go(), c = await go();
+  ok(b.e?.lost && b.e.hash === a.hash && /its place is taken/.test(b.e.message) && c.e?.lost && pool.length === 0 && all().length === 1, 'its number is used and no node shows by what: nothing is sent, and it stays kept');
+  ahead = 61e3;
+  const d = await go();
+  ok(!!d.hash && d.hash !== a.hash && pool.length === 1 && pool[0].nonce === 8 && !all().length, 'when that still holds a minute later it went to another for good: the payment goes out anew');
+}
+{
+  const a = await lose();
+  refusal = 'replacement transaction underpriced';
+  const b = await go();
+  ok(b.e?.lost && /is still on its way, and this one waits for it/.test(b.e.message) && pool.length === 0 && all().length === 1, 'another transaction holds its number and has not landed: that one is not pushed out, and nothing new is sent');
+  refusal = null; spent = 8; count = 8; landed.add('0x' + 'cd'.repeat(32));
+  await go(); ahead = 61e3; const c = await go();
+  ok(!!c.hash && pool[0]?.nonce === 8, 'and once that one has landed the payment goes out anew');
+}
+{
+  const a = await lose();
+  refusal = 'max fee per gas less than block base fee'; broken = 'eth_getBalance';
+  const b = await go();
+  ok(!!b.e && !b.e.lost && all().length === 1 && all()[0].hash === a.hash, 'a read that fails before it is signed again leaves the kept one kept');
+  broken = ''; base = '0x77359400';
+  const real = globalThis.fetch; let n = 0;                            // refused as it stands, and the new signing loses its answer too
+  globalThis.fetch = async (u, init) => { if (JSON.parse(init.body).method === 'eth_sendRawTransaction' && ++n > 1) { refusal = null; line = 'dead'; } return real(u, init); };
+  const c = await go();
+  globalThis.fetch = real;
+  ok(c.e?.lost && c.e.hash !== a.hash && c.e.sent.nonce === '7' && all()[0].was?.[0] === a.hash, 'signed again with the same number and lost again: both signings are remembered');
+  line = 'ok'; spent = 8; count = 8; landed.add(a.hash);
+  const d = await go();
+  ok(d.hash === a.hash && pool.length === 0, 'and when it is the first signing that landed, that is the payment');
+}
+{
+  reset(); kept.clear(); ahead = 0; env.RPCS = ['https://one.example', 'https://second.example']; ({ send } = page());
+  refusal = 'insufficient funds for gas * price + value';
+  const a = await go();
+  ok(!!a.e && !a.e.lost && /insufficient funds/.test(a.e.message) && !all().length, 'a refusal is a refusal though the node asked last is out of reach');
+  env.RPCS = ['https://one.example'];
+}
+{
+  const a = await lose();
+  ahead = 86401e3; page();
+  ok(!!a.hash && kept.size === 0, 'a kept one does not stay in the browser past its day');
+  ahead = 0;
 }
 {
   reset({ balance: ETH }); ({ send } = page()); kept.clear();
