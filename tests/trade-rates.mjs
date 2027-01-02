@@ -2,7 +2,8 @@
 // dapp/trade/rates.js: what a coin was worth at a past moment, from Chainlink's rounds. Against a made-up feed with the two real ones' rhythm (a round an hour, and more when
 // the price moves): what is asked for, what is kept, what a second visit asks, and that a rate is never wrong by more than the line between two rounds.
 import assert from 'node:assert';
-import { roundOf, roundsToAsk, backTo, thin, rateAt, makeRates } from '../dapp/trade/rates.js';
+import { readFileSync } from 'node:fs';
+import { roundOf, roundsToAsk, backTo, thin, rateAt, makeRates, historyRead, historyOf } from '../dapp/trade/rates.js';
 
 let n = 0;
 const ok = (s) => { console.log('  ok -', s); n++; };
@@ -57,6 +58,108 @@ const makeStore = () => { const m = new Map(); return { m, getItem: (k) => m.get
   assert.equal(backTo([[900, NOW - 10 * DAY, 1], [1000, NOW, 1]], NOW - 10 * DAY), 100, 'a kept round that old says how far back it is');
   const far = backTo([[900, NOW - 10 * DAY, 1], [1000, NOW, 1]], NOW - 20 * DAY); assert.ok(far >= 200 && far <= 240, `else the pace of the kept ones (${far})`);
   ok('a rate lies on the line between the rounds on either side of it');
+}
+
+// ── the whole history in one read ──
+// The bytes `historyRead` sends, instruction by instruction (the stack is named from its bottom to its top). tUNTIL is when to stop, i how many rounds back.
+const OPS = { ADD: 1, SUB: 3, DIV: 4, LT: 0x10, GT: 0x11, ISZERO: 0x15, OR: 0x17, SHL: 0x1b, TIMESTAMP: 0x42, POP: 0x50, MLOAD: 0x51, MSTORE: 0x52, JUMP: 0x56, JUMPI: 0x57, GAS: 0x5a, PUSH0: 0x5f, RETURN: 0xf3, STATICCALL: 0xfa };
+for (let i = 1; i <= 16; i++) { OPS[`DUP${i}`] = 0x7f + i; OPS[`SWAP${i}`] = 0x8f + i; }
+const listing = (feed, span, step) => `
+  ${feed}                                          // feed
+  0xfeaf968c 0xe0 SHL PUSH0 MSTORE                 // latestRoundData()
+  0xa0 PUSH0 0x04 PUSH0 DUP5 GAS STATICCALL POP    // its answer at 0x00: number, price, start, time, number
+  0x9a6fc8f5 0xe0 SHL 0xa0 MSTORE                  // getRoundData(
+  ${span} TIMESTAMP SUB                            // feed until
+  PUSH0 MLOAD PUSH0 0x0100                         // feed until newest i out
+round:
+  0x60 MLOAD                                       // feed until newest i out time
+  PUSH0 MLOAD 0x8c SHL DUP2 0x64 SHL OR 0x20 MLOAD OR DUP3 MSTORE      // number << 140 | time << 100 | price, one word
+  SWAP1 0x20 ADD SWAP1                             // feed until newest i out+32 time
+  DUP5 GT @done JUMPI                              // old enough
+  SWAP1 0x12 DUP2 DIV DUP1 ISZERO ADD              // feed until newest out i gap           (i / 18, and at least 1)
+  DUP1 ${step} LT @wide JUMPI @next JUMP
+wide:
+  POP ${step}                                      // (and at most step)
+next:
+  ADD SWAP1                                        // feed until newest i+gap out
+  DUP2 DUP4 SUB 0xa4 MSTORE                        // newest - i)
+  0xa0 PUSH0 0x24 0xa0 DUP9 GAS STATICCALL @round JUMPI                // a round that is not there ends it
+done:
+  0x0100 SWAP1 SUB 0x0100 RETURN`;
+function assemble(src) {
+  const out = [], at = {}, later = [];
+  for (const t of src.replace(/\/\/[^\n]*/g, '').split(/\s+/).filter(Boolean)) {
+    if (t.endsWith(':')) { at[t.slice(0, -1)] = out.length; out.push(0x5b); } else if (t[0] === '@') { out.push(0x60, 0); later.push([out.length - 1, t.slice(1)]); } else if (t.startsWith('0x')) { const b = t.slice(2).match(/../g); out.push(0x5f + b.length, ...b.map((x) => parseInt(x, 16))); } else { assert.ok(t in OPS, t); out.push(OPS[t]); }
+  }
+  for (const [i, l] of later) out[i] = at[l];
+  return '0x' + out.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// Enough of the machine to run it: `view(data)` answers a call to the feed with hex, or null when it reverts.
+function runs(code, { view, time }) {
+  const c = Buffer.from(code.slice(2), 'hex'), st = [], mem = Buffer.alloc(1 << 16), W = 1n << 256n, M = W - 1n; let pc = 0, calls = 0;
+  const pop = () => { assert.ok(st.length, 'stack'); return st.pop(); }, push = (v) => st.push(((v % W) + W) % W), n = () => Number(pop());
+  for (let steps = 0; steps < 2e5; steps++) {
+    const op = c[pc++];
+    if (op >= 0x5f && op <= 0x7f) { const k = op - 0x5f; push(k ? BigInt('0x' + c.subarray(pc, pc + k).toString('hex')) : 0n); pc += k; }
+    else if (op >= 0x80 && op <= 0x8f) push(st.at(-(op - 0x7f))); else if (op >= 0x90 && op <= 0x9f) { const j = st.length - 1 - (op - 0x8f); [st[j], st[st.length - 1]] = [st.at(-1), st[j]]; }
+    else if (op === 1) push(pop() + pop()); else if (op === 3) push(pop() - pop()); else if (op === 4) { const a = pop(), b = pop(); push(b ? a / b : 0n); }
+    else if (op === 0x10) push(pop() < pop() ? 1n : 0n); else if (op === 0x11) push(pop() > pop() ? 1n : 0n); else if (op === 0x15) push(pop() === 0n ? 1n : 0n); else if (op === 0x17) push(pop() | pop());
+    else if (op === 0x1b) { const k = pop(); push((pop() << k) & M); } else if (op === 0x42) push(BigInt(time)); else if (op === 0x50) pop(); else if (op === 0x5a) push(10n ** 7n); else if (op === 0x5b) { /* a place to jump to */ }
+    else if (op === 0x51) push(BigInt('0x' + mem.subarray(...((o) => [o, o + 32])(n())).toString('hex'))); else if (op === 0x52) { const o = n(); mem.write(pop().toString(16).padStart(64, '0'), o, 'hex'); }
+    else if (op === 0x56 || op === 0x57) { const to = n(); if (op === 0x56 || pop()) { assert.equal(c[to], 0x5b, 'a jump lands on a place to jump to'); pc = to; } }
+    else if (op === 0xfa) { pop(); assert.equal('0x' + pop().toString(16).padStart(40, '0'), FEED.toLowerCase()); const a = n(), al = n(), r = n(), rl = n(), got = view('0x' + mem.subarray(a, a + al).toString('hex')); calls++; if (got) Buffer.from(got.slice(2), 'hex').copy(mem, r, 0, rl); push(got ? 1n : 0n); }
+    else if (op === 0xf3) { const o = n(), l = n(); return { out: '0x' + mem.subarray(o, o + l).toString('hex'), calls }; } else assert.fail(`no such instruction 0x${op?.toString(16)} at ${pc - 1}`);
+  }
+  assert.fail('it does not end');
+}
+const viewOf = (feed, phase = 7) => (data) => {
+  if (data === '0xfeaf968c') return feed.latest();
+  const asked = BigInt('0x' + data.slice(10)), id = Number(asked & ((1n << 64n) - 1n));
+  return data.startsWith('0x9a6fc8f5') && Number(asked >> 64n) === phase && id >= 1 && id <= feed.rounds ? roundHex(phase, id, feed.px(id), feed.at(id)) : null;
+};
+const nodeOf = (feed, o = {}) => { const log = []; return { log, run: async (data) => { log.push(data); return o.answer ? o.answer(data) : runs(data, { view: viewOf(feed), time: o.time ?? NOW }).out; } }; };
+{
+  const pad = (v, n) => '0x' + v.toString(16).padStart(n * 2, '0');
+  for (const [days, step] of [[43, 20], [200, 69], [1, 20]]) assert.equal(historyRead(FEED, days, step), assemble(listing(FEED.toLowerCase(), pad(days * DAY, 4), pad(step, 2))), `${days} days`);
+  const feed = makeFeed(), { out, calls } = runs(historyRead(FEED, 43), { view: viewOf(feed), time: NOW }), got = historyOf(out), ids = got.pts.map((p) => p[0]), gaps = ids.slice(1).map((r, i) => r - ids[i]).reverse();
+  assert.equal(got.phase, '7'); assert.equal(ids.at(-1), 4000, 'from the newest'); assert.ok(calls === ids.length && calls < 260, `${calls} rounds`);
+  for (const [id, t, p] of got.pts) assert.ok(t === feed.at(id) && Math.abs(p - feed.px(id)) < 1e-7, `round ${id} as the feed has it`);
+  assert.ok(got.pts[0][1] < NOW - 43 * DAY && got.pts[1][1] >= NOW - 43 * DAY, 'back to the first one older than asked, and no further');
+  assert.ok(gaps.slice(0, 30).every((g) => g === 1) && gaps.every((g, i) => i === 0 || g >= gaps[i - 1]) && gaps.at(-1) === 20, 'every one of the last hours, then further apart, up to twenty rounds');
+  assert.ok(out.length / 2 < 24576 && !/^0xef/i.test(out), 'small enough to come back as a call\'s answer');
+  const young = makeFeed({ rounds: 50 }), all = historyOf(runs(historyRead(FEED, 43), { view: viewOf(young), time: NOW }).out); assert.ok(all.pts.length > 30 && all.pts[0][0] <= 3, 'a feed younger than that is read to its first round');
+  assert.equal(historyOf(runs(historyRead(FEED, 43), { view: () => null, time: NOW }).out), null, 'no feed there: no history');
+  const w = out.slice(2).match(/.{64}/g);
+  for (const bad of [null, '', '0x', '0x' + w[0], '0x' + w.join('').slice(1), '0x' + [w[1], w[0]].join(''), '0x' + [w[0], w[0]].join(''), '0x' + [w[0], w[1].replace(/^0{9}0007/, '0000000000006')].join(''), '0x' + '0'.repeat(128), feed.latest()]) assert.equal(historyOf(bad), null, String(bad).slice(0, 30));
+  const head = readFileSync(new URL('../dapp/trade/index.html', import.meta.url), 'utf8');
+  assert.ok(head.includes(`["eth_call", [{"data":"${historyRead(FEED, 43)}"},"latest"]],`), 'the page\'s head sends this read (write it again there when it changes)');
+  ok(`one call of ${historyRead(FEED, 43).length / 2 - 1} bytes brings six weeks back (${calls} rounds), each as the feed has it, and nothing else is taken for a history`);
+}
+{
+  const feed = makeFeed(), store = makeStore(), since = Math.round(Date.now() / 1000) - 43 * DAY, lag = Math.round(Date.now() / 1000) - NOW;      // (the feed's own clock stands still: what is asked for is counted in days)
+  const node = nodeOf(feed), a = makeRates({ feed: FEED, key: 'k', batch: feed.batch, run: node.run, store });
+  await a.load(since);
+  assert.equal(node.log.length, 1); assert.equal(node.log[0], historyRead(FEED, 43), 'the very call the head sends'); assert.equal(feed.log.length, 0, 'and not one round asked for by itself');
+  assert.ok(a.reaches(since - lag), 'read before anything else was known'); assert.ok(Math.abs(a.at(NOW) - feed.px(4000)) < 1e-7); assert.equal(a.add(feed.latest()), true); assert.ok(a.reaches(since - lag));
+  let worst = 0; for (let t = NOW - 43 * DAY; t < NOW; t += 3600 * 5) worst = Math.max(worst, Math.abs(a.at(t) / feed.truth(t) - 1)); assert.ok(worst < 0.03, `${(worst * 100).toFixed(2)}%`);
+  // back a day and a half later: the chart can be drawn at once from what is kept, and the days since are then read, not drawn as a straight line
+  const on = makeFeed({ rounds: 4080 }), old = JSON.parse(store.m.get('k')); old.pts = old.pts.map(([r, t, p]) => [r, t - 80 * 1640, p]); store.setItem('k', JSON.stringify(old));
+  const again = nodeOf(on), b = makeRates({ feed: FEED, key: 'k', batch: on.batch, run: again.run, store }); b.add(on.latest());
+  assert.ok(b.reaches(since - lag + 2 * DAY), 'drawn at once'); const mid = NOW - 60 * 1640, off = Math.abs(b.at(mid) / on.truth(mid) - 1); await b.load(since); assert.equal(again.log.length, 1); assert.equal(on.log.length, 0);
+  assert.ok(Math.abs(b.at(mid) / on.truth(mid) - 1) < 0.004 && off > 0.004, `the hours in between are the feed's own (off by ${(off * 100).toFixed(2)}% before)`);
+  ok('with that read a first visit asks once, before it knows a thing of the feed, and a later one fills in the days since');
+}
+{
+  // no node runs such a call, or one answers something else: round by round, as ever, and the call is not tried again
+  const since = Math.round(Date.now() / 1000) - 43 * DAY, t0 = NOW - 43 * DAY;
+  for (const [how, answer] of [['refused', () => { throw new Error('invalid request'); }], ['empty', () => '0x'], ['another question\'s answer', () => roundHex(7, 1, 1500, NOW)]]) {
+    const feed = makeFeed(), node = nodeOf(feed, { answer }), r = makeRates({ feed: FEED, key: 'k', batch: feed.batch, run: node.run, store: null });
+    await r.load(since); assert.equal(r.size(), 0, how); r.add(feed.latest()); await r.load(t0); assert.ok(r.reaches(t0), how); assert.equal(node.log.length, 1, how); assert.ok(feed.log.length >= 1);
+  }
+  // one that needs more of the past than the read under way is not answered with less
+  const feed = makeFeed({ rounds: 9000 }), node = nodeOf(feed), r = makeRates({ feed: FEED, key: 'k', batch: feed.batch, run: node.run, store: null }), far = since - 60 * DAY;
+  const first = r.load(since), same = r.load(since + 3600), more = r.load(far); assert.equal(first, same); assert.notEqual(first, more); await first; assert.equal(node.log.length, 1); await more; assert.equal(node.log.length, 2); assert.ok(r.reaches(t0 - 60 * DAY));
+  ok('a node that will not run it costs one try; a longer history asked for meanwhile is read as well');
 }
 
 // ── a first visit, a second one, and one after a week away ──

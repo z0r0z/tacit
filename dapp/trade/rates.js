@@ -13,6 +13,24 @@ export function roundOf(hex) {
   return { phase: String(w(0) >> 64n), pt: [Number(w(0) & LOW), Number(t), Number(px) / 1e8] };
 }
 
+// The whole history in one small read, which needs to know nothing first: a call with no address runs the bytes it is sent, and these ask the feed for its newest round and then
+// back, every one of the last hours and then further and further apart (up to `step` rounds), until one is older than `days`. They only read, and each round comes back as one
+// word: its number, its time, its price. tests/trade-rates.mjs has them written out instruction by instruction, checks these are those bytes, and runs them.
+const wide = (v, bytes) => v.toString(16).padStart(bytes * 2, '0');
+export const historyRead = (feed, days, step = STEP) => `0x73${feed.replace(/^0x/, '').toLowerCase()}63feaf968c60e01b5f5260a05f60045f845afa50639a6fc8f560e01b60a05263${wide(days * 86400, 4)}42035f515f6101005b6060515f51608c1b8160641b1760205117825290602001908411608d5790601281048015018061${wide(step, 2)}106072576077565b5061${wide(step, 2)}5b019081830360a45260a05f602460a0885afa6041575b6101009003610100f3`;
+// The rounds of such an answer, oldest first, or null when it is not one: a node that runs no call of this kind, an empty answer, rounds out of order.
+export function historyOf(hex) {
+  const h = String(hex || '').replace(/^0x/, '');
+  if (h.length < 128 || !/^(?:0{9}[0-9a-f]{55})+$/i.test(h)) return null;
+  const words = h.match(/.{64}/g), phase = parseInt(words[0].slice(9, 13), 16), pts = [];
+  for (const w of words) {
+    const p = [parseInt(w.slice(13, 29), 16), parseInt(w.slice(29, 39), 16), parseInt(w.slice(39), 16) / 1e8], next = pts[0];
+    if (parseInt(w.slice(9, 13), 16) !== phase || !(p[0] > 0 && p[1] > 0 && p[2] > 0) || (next && !(p[0] < next[0] && p[1] <= next[1]))) return null;
+    pts.unshift(p);
+  }
+  return { phase: String(phase), pts };
+}
+
 // How far apart the rounds asked for are, `i` rounds back from the newest: every one of the last hours, then further and further apart, up to `step`.
 const gapAt = (i, step) => Math.min(step, Math.max(1, Math.round(i / NEAR)));
 const nearest = (rounds, id) => { let lo = 0, hi = rounds.length; while (lo < hi) { const m = (lo + hi) >> 1; if (rounds[m] < id) lo = m + 1; else hi = m; } return Math.min(Math.abs((rounds[lo] ?? Infinity) - id), Math.abs((rounds[lo - 1] ?? -Infinity) - id)); };
@@ -49,10 +67,10 @@ export function rateAt(pts, t) {
   return b > a ? p + ((q - p) * (t - a)) / (b - a) : q;
 }
 
-// One feed's history. `add(hex)` takes each latestRoundData the page reads anyway; `load(since)` fills in the rounds behind it, in one read of the chain (two or three the first
-// time, when the feed wrote more often than reckoned); `at(t)` is the rate then; `reaches(since)` says the history goes back that far without a hole of more than two days at its end.
-export function makeRates({ feed, key, batch, store = null, perHour = 2.6 }) {
-  let phase = null, pts = [], loading = null;
+// One feed's history. `load(since)` reads it, with `run` in the one read above, and round by round with `batch` where no node takes that; `add(hex)` takes each latestRoundData the
+// page reads anyway; `at(t)` is the rate then; `reaches(since)` says the history goes back that far without a hole of more than two days at its end.
+export function makeRates({ feed, key, batch, run = null, store = null, perHour = 2.6 }) {
+  let phase = null, pts = [], loading = null, loadingFrom = 0;
   try {
     const v = JSON.parse(store?.getItem(key) || 'null');
     if (v?.v === 1 && v.feed === feed && Array.isArray(v.pts)) { phase = String(v.phase); pts = v.pts.filter((p) => Array.isArray(p) && p.length === 3 && p.every((x) => Number.isFinite(x)) && p[1] > 0 && p[2] > 0).sort((a, b) => a[1] - b[1]); }
@@ -60,12 +78,29 @@ export function makeRates({ feed, key, batch, store = null, perHour = 2.6 }) {
   const merge = (more) => { const by = new Map(pts.map((p) => [p[1], p])); for (const p of more) by.set(p[1], p); pts = [...by.values()].sort((a, b) => a[1] - b[1]); };
   const keep = () => { try { store?.setItem(key, JSON.stringify({ v: 1, feed, phase, pts: thin(pts) })); } catch { } };
   let hole = Infinity;
+  // (a feed that moved to a new aggregator counts its rounds from one again: the old ones keep their times and prices and lose their numbers)
+  const turn = (to) => { if (phase !== to) { pts = pts.map((p) => [0, p[1], p[2]]); phase = to; } };
+  async function fill(since) {
+    const days = Math.max(1, Math.round((Date.now() / 1000 - since) / 86400));
+    const all = run ? historyOf(await run(historyRead(feed, days, Math.max(STEP, Math.ceil((days * 24 * perHour) / 180)))).catch(() => null)) : null;
+    if (all) { turn(all.phase); merge(all.pts); hole = 0; keep(); return; }
+    run = null;
+    // (two or three passes the first time, when the feed wrote more often than reckoned)
+    for (let pass = 0; pass < 3 && phase != null && pts.length; pass++) {
+      const end = pts[pts.length - 1], ask = roundsToAsk(end[0], backTo(pts, since, perHour), pts);
+      if (!ask.length) break;
+      const got = (await batch(ask.map((id) => ({ to: feed, data: ROUND + hex64((BigInt(phase) << 64n) | BigInt(id)) })))).map((x, i) => { const r = roundOf(x); return r && r.phase === phase && r.pt[0] === ask[i] && r.pt[1] <= end[1] ? r.pt : null; }).filter(Boolean);
+      if (!got.length) break;
+      merge(got); hole = 0;
+      if (pts[0][1] <= since || ask[ask.length - 1] <= 1) break;
+    }
+    if (pts.length > 1) keep();
+  }
   return {
     add(hex) {
       const r = roundOf(hex);
       if (!r) return false;
-      // (a feed that moved to a new aggregator counts its rounds from one again: the old ones keep their times and prices and lose their numbers)
-      if (phase !== r.phase) { pts = pts.map((p) => [0, p[1], p[2]]); phase = r.phase; }
+      turn(r.phase);
       const last = pts[pts.length - 1];
       if (last && r.pt[1] < last[1]) return true;
       if (last && hole === Infinity) hole = r.pt[1] - last[1];
@@ -75,18 +110,12 @@ export function makeRates({ feed, key, batch, store = null, perHour = 2.6 }) {
     at: (t) => rateAt(pts, t),
     reaches: (since) => pts.length > 1 && pts[0][1] <= since + 43200 && hole < 2 * 86400,
     size: () => pts.length,
+    // Two that ask at once share one read, unless the second needs more of the past than the first is reading: it is read after it.
     load(since) {
-      return (loading ||= (async () => {
-        for (let pass = 0; pass < 3 && phase != null && pts.length; pass++) {
-          const end = pts[pts.length - 1], ask = roundsToAsk(end[0], backTo(pts, since, perHour), pts);
-          if (!ask.length) break;
-          const got = (await batch(ask.map((id) => ({ to: feed, data: ROUND + hex64((BigInt(phase) << 64n) | BigInt(id)) })))).map((x, i) => { const r = roundOf(x); return r && r.phase === phase && r.pt[0] === ask[i] && r.pt[1] <= end[1] ? r.pt : null; }).filter(Boolean);
-          if (!got.length) break;
-          merge(got); hole = 0;
-          if (pts[0][1] <= since || ask[ask.length - 1] <= 1) break;
-        }
-        if (pts.length > 1) keep();
-      })().finally(() => { loading = null; }));
+      if (loading && loadingFrom <= since + 43200) return loading;
+      const mine = (loading || Promise.resolve()).catch(() => {}).then(() => fill(since)).finally(() => { if (loading === mine) loading = null; });
+      loadingFrom = since;
+      return (loading = mine);
     },
   };
 }

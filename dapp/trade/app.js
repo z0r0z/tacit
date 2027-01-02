@@ -8,7 +8,7 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
-import { makeRates } from '/trade/rates.js?cb=809e0f14';
+import { makeRates } from '/trade/rates.js?cb=0f78bc21';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
 import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
@@ -52,7 +52,8 @@ const batch = async (calls) => _internal.decAggregate3(await ethCall(MULTICALL3,
 const venues = makeEvmTradeVenues({ ethCall, keccak256: keccak_256 });
 const api = (path) => fetch(`${API}${path}`, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 // The dollar price of ETH and of BTC over time (trade/rates.js): a past price on this page is in the dollars of its own day. `over` says the wait for it is done, read or not.
-const RATES = { eth: makeRates({ feed: CHAINLINK.ethUsd, key: 'tacit-trade-ethusd-v1', batch, store: localStore }), btc: makeRates({ feed: CHAINLINK.btcUsd, key: 'tacit-trade-btcusd-v1', batch, store: localStore, perHour: 1.7 }) };
+const runRead = (data) => rpc('eth_call', [{ data }, 'latest']);      // (a call with no address: the bytes sent are what runs)
+const RATES = { eth: makeRates({ feed: CHAINLINK.ethUsd, key: 'tacit-trade-ethusd-v1', batch, run: runRead, store: localStore }), btc: makeRates({ feed: CHAINLINK.btcUsd, key: 'tacit-trade-btcusd-v1', batch, run: runRead, store: localStore, perHour: 1.7 }) };
 const rateOver = { eth: false, btc: false };
 const ethUsdAt = (t) => RATES.eth.at(t) ?? D.ethUsd, btcUsdAt = (t) => RATES.btc.at(t) ?? D.btcUsd;
 
@@ -249,7 +250,8 @@ const ethAt = (t) => { const f = D.tape.fine; return f.length && t >= f[0].t ? c
 // TAC's dollar price `secs` ago: the pool's price then at what an ETH was worth then.
 const usdAgo = (secs) => { const t = now() - secs, e = ethAt(t), r = ethUsdAt(t); return e && r ? r / e : null; };
 // How far back each market's prices go, and whether their dollar history is here (or the wait for it is over): until then nothing is drawn in dollars that would move when it lands.
-const ratesFrom = (lane) => { const t = lane === 'btc' ? Number(D.btc?.trades?.at(-1)?.ts) : D.tape.coarse[0]?.t; return Math.min(now() - 43 * 86400, lane === 'btc' ? Math.min(t || Infinity, D.btc?.firstTrade || Infinity) : t || Infinity); };
+const RATE_DAYS = 43;      // (the tape on chain holds six weeks; the page's head asks for just this history)
+const ratesFrom = (lane) => { const t = lane === 'btc' ? Number(D.btc?.trades?.at(-1)?.ts) : D.tape.coarse[0]?.t; return Math.min(now() - RATE_DAYS * 86400, lane === 'btc' ? Math.min(t || Infinity, D.btc?.firstTrade || Infinity) : t || Infinity); };
 const ratesReady = (lane) => rateOver[lane] || RATES[lane].reaches(ratesFrom(lane));
 const rateAsked = { eth: 0, btc: 0 };
 function wantRates(lane) {
@@ -1812,6 +1814,9 @@ function paintSoon() { if (!paintFrame) paintFrame = requestAnimationFrame(() =>
 metric('trade_view', { once: true });
 if (FROM_LINK.lane === 'btc') metric('lane_btc_link', { once: true });
 renderQuote(null); renderVenues(null); renderControls(); renderAbout(); renderLanes();
+// What an ETH was worth over the last weeks comes with the first reads (the page's head has sent for it), on every visit: a first one draws its chart once, in the dollars of each day,
+// and a later one fills in the days since. Without it `wantRates` asks again when the chart needs it.
+RATES.eth.load(now() - RATE_DAYS * 86400).then(paintSoon, () => {});
 const loads = [loadChain().then(paintSoon), loadTapes().then(paintSoon), loadBitcoin().then(paintSoon), loadBoards().then(paintSoon)];
 loads[0].then(() => loadRange().catch(() => {}).then(() => { renderBook(); renderWhy(); }), () => { D.rangeDone = true; });
 Promise.allSettled(loads).then((rs) => {
