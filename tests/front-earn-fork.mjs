@@ -21,7 +21,7 @@ const server = http.createServer((req, res) => {
 }).listen(WEB);
 const anvil = spawn('anvil', ['--fork-url', FORK, '--port', String(ANVIL), '--silent'], { stdio: 'ignore' });
 const rpc = (method, params = []) => fetch(`http://127.0.0.1:${ANVIL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then((r) => r.json());
-let n = 0, fails = 0;
+let n = 0, fails = 0, inflight = 0, lastAt = Date.now();
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const call = async (to, data) => (await rpc('eth_call', [{ to, data }, 'latest'])).result;
 try {
@@ -36,7 +36,7 @@ try {
     await ctx.route(`https://${h}/**`, async (route) => {
       const body = JSON.parse(route.request().postData() || '{}');
       const one = async (b) => { const r = await rpc(b.method, b.params); return { ...r, id: b.id }; };
-      const out = Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body);
+      inflight++; let out; try { out = Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body); } finally { inflight--; lastAt = Date.now(); }
       route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(out) });
     });
   }
@@ -44,7 +44,9 @@ try {
   await ctx.route('https://tacit-points-s2.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(new URL(route.request().url()).searchParams.get('address') ? { mine: null } : { enabled: true, endSec: end, terms: { dailyWei: String(250n * 10n ** 18n), capWeiPerUsdDay: String(5n * 10n ** 18n) }, pools: [] }) }));
   await ctx.route(/tacit-points\.onrender\.com|api\.tacit\.finance|ipfs\.filebase\.io/, (route) => route.fulfill({ status: 503, body: '{}', headers: { 'access-control-allow-origin': '*' } }));
   const sent = [];
-  await ctx.exposeFunction('__walletAsk', async (method, params) => {
+  // (the page's first reads go out to the fork's upstream, and a block mined meanwhile waits behind them)
+  const quiet = async () => { for (const from = Date.now(); (inflight > 0 || Date.now() - lastAt < 3000) && Date.now() - from < 200000;) await new Promise((r) => setTimeout(r, 250)); };
+  await ctx.exposeFunction('__forkWallet', async (method, params) => {
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [USER];
     if (method === 'eth_chainId') return '0x1';
     if (method === 'wallet_switchEthereumChain') return null;
@@ -52,7 +54,7 @@ try {
     return { __error: { code: -32601, message: `no ${method}` } };
   });
   await ctx.addInitScript(() => {
-    const provider = { isStub: true, on() {}, removeListener() {}, async request({ method, params }) { const r = await window.__walletAsk(method, params); if (r && r.__error) throw Object.assign(new Error(r.__error.message), { code: r.__error.code }); return r; } };
+    const provider = { isStub: true, on() {}, removeListener() {}, async request({ method, params }) { const r = await window.__forkWallet(method, params); if (r && r.__error) throw Object.assign(new Error(r.__error.message), { code: r.__error.code }); return r; } };
     const announce = () => dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: { uuid: 'fork-wallet', name: 'Fork wallet', rdns: 'test.fork', icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' }, provider }) }));
     addEventListener('eip6963:requestProvider', announce); announce();
   });
@@ -71,8 +73,9 @@ try {
   await page.getByRole('button', { name: 'Fork wallet' }).click({ timeout: 15000 });
   await page.getByText('Choose a wallet').waitFor({ state: 'hidden', timeout: 15000 });
   ok(await page.waitForFunction(() => /Precision pool[\s\S]*\d+(\.\d+)?%/.test(document.querySelector('#hx [data-hxr]')?.innerText || ''), null, { timeout: 30000 }).then(() => true, () => false), 'the farm row shows its APR (season 2 points rate), not 0.0%');
+  await quiet();
   await page.click('#hx-go');
-  ok(await page.waitForFunction(() => /The shares are in your wallet|not in your wallet yet|were not found|would fail/.test(document.querySelector('#hx')?.innerText || ''), null, { timeout: 90000 }).then(() => true, () => false), 'it finishes');
+  ok(await page.waitForFunction(() => /The shares are in your wallet|not in your wallet yet|were not found|would fail/.test(document.querySelector('#hx')?.innerText || ''), null, { timeout: 240000 }).then(() => true, () => false), 'it finishes');
   const sh = await sharesOf(), st = await stakedOf(), ethAfter = BigInt((await rpc('eth_getBalance', [USER, 'latest'])).result);
   ok(sent.length === 2 && sent[0].data.startsWith('0x8703a0d8') && sent[1].data.startsWith('0x2e1a7d4d'), `two live transactions: zapETH then unstake (${sent.map((x) => x.data.slice(0, 10)).join(', ')})`);
   ok(sh > 0n && st === 0n, `the shares are in the wallet (${Number(sh) / 1e18}) and none is left staked (${st})`);
