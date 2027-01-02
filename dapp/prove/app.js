@@ -10,7 +10,7 @@ import { watchPfps } from '/pfp.js?cb=1d7737bb';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
 import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=20e55627';
-import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
+import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=724eb40c';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points-s2.onrender.com', POINTS_S1 = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';

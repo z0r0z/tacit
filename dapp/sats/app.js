@@ -7,7 +7,7 @@ import { copySecret, COPIED } from '/sign-in.js?cb=b63dbf7e';
 import { bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const SECRET_URL = '/sats/secret.js?cb=6ab52708';
-const ETH_URL = '/sats/eth.js?cb=2ceacfb5';
+const ETH_URL = '/sats/eth.js?cb=194dd7bf';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
 const RECORD = 'tacit-sats-id-v2';                          // how this page last opened a key (tacit-wallet-known.js): public data only
