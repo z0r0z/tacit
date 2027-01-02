@@ -284,5 +284,24 @@ await check('gas too high for a small note is said before the press; the larger 
   assert.deepEqual(M.readRecs('acct'), []);
   root.remove();
 });
+await check('laid out in steps (/tornado/): each part is drawn in its own place, a whole move runs, and the page is told where it stands', async () => {
+  world();
+  const root = document.createElement('div'), places = {}, seen = [];
+  for (const k of ['notes', 'move', 'state']) { places[k] = document.createElement('div'); root.append(places[k]); }
+  const mark = document.createElement('h2'); root.prepend(mark); document.body.append(root);
+  const m = M.mountTornado(root, { places, wallet: () => T.w, address: () => '0x' + '99'.repeat(20), provider: () => null, connect: () => {}, landed: () => {}, painted: (x) => seen.push(x.facts()) });
+  paste(root, note('1', 'a') + note('0.1', 'b'));
+  assert.equal(places.notes.querySelectorAll('.sft-note').length, 2);
+  await until(() => /You get, private/.test(text(places.move)) && !go(places.move).disabled, 'the costs in their step');
+  assert.match(go(places.move).textContent, /Move 1\.1 ETH/);
+  assert.equal(places.notes.querySelector('.sfm-go'), null);
+  assert.equal(seen.at(-1).notes, 2); assert.equal(seen.at(-1).total, 11n * E / 10n);
+  go(places.move).click();
+  await until(() => T.completed.length === 2 && !m.state.busy, 'two completions');
+  await until(() => /Moved\./.test(text(places.state)), 'the end in its step');
+  assert.ok(seen.some((f) => f.moving) && seen.at(-1).done && !seen.at(-1).moving && !seen.at(-1).stuck && !seen.at(-1).notes);
+  assert.equal(mark.parentNode, root);   // what the page drew itself is left alone
+  root.remove();
+});
 console.log(`${n} checks passed`);
 process.exit(0);
