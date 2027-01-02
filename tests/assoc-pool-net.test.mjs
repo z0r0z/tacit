@@ -11,6 +11,7 @@ const ok = (s) => { console.log('  ok -', s); n++; };
 const w32 = (x) => BigInt(x).toString(16).padStart(64, '0');
 const pad = (a) => '0x' + a.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const DEPOSITOR = '0x1111111111111111111111111111111111111111';
+const FIRST = ETH_POOL.accounts.from;   // the first block an account derived from a Tacit key can have an event in
 const hexBlock = (b) => '0x' + b.toString(16);
 const depositLog = (i, { block = 100 + i, logIndex = 1, depositor = DEPOSITOR, broken = false } = {}) => ({
   address: ETH_POOL.pool, topics: [TOPIC.deposited, pad(depositor)], data: broken ? '' : '0x' + [1000 + i, 2000 + i, 5, 3000 + i].map(w32).join(''),
@@ -32,7 +33,7 @@ const logNode = (rows, { head = 30_000_000, maxRange = Infinity, extra = async (
     const f = params[0], from = Number(BigInt(f.fromBlock)), to = Number(BigInt(f.toBlock));
     asked.push({ ...f, from, to });
     if (to - from + 1 > maxRange) throw Object.assign(new Error('query exceeds max block range 100000'), { rpc: { code: -32005 } });
-    return rows.filter((l) => l.address.toLowerCase() === f.address.toLowerCase() && f.topics.every((t, i) => t == null || l.topics[i] === t)
+    return rows.filter((l) => l.address.toLowerCase() === f.address.toLowerCase() && f.topics.every((t, i) => t == null || [].concat(t).includes(l.topics[i]))
       && Number(BigInt(l.blockNumber)) >= from && Number(BigInt(l.blockNumber)) <= to);
   };
   return { rpc, asked };
@@ -71,28 +72,56 @@ const noFetch = async (url) => { throw new Error('no web request expected: ' + u
 
 // ── events: through the RPC, ranges, the depositor filter, an empty answer, a log without data ──
 {
-  const all = Array.from({ length: 7 }, (_, i) => depositLog(i, { block: ETH_POOL.entryBlock + 10 + i * 150_000 }));
-  const { rpc, asked } = logNode(all, { head: ETH_POOL.entryBlock + 5_000_000 });
+  const all = Array.from({ length: 7 }, (_, i) => depositLog(i, { block: FIRST + 10 + i * 150_000 }));
+  const { rpc, asked } = logNode(all, { head: FIRST + 5_000_000 });
   const net = makeAssocNet({ rpc, fetchImpl: noFetch });
   const raw = await net.logs({ topic0: TOPIC.deposited });
   assert.equal(raw.length, 7);
-  assert.equal(asked[0].from, ETH_POOL.entryBlock);
-  assert.equal(asked[asked.length - 1].to, ETH_POOL.entryBlock + 5_000_000);
-  for (let i = 1; i < asked.length; i++) assert.equal(asked[i].from, asked[i - 1].to + 1);
+  const walked = [...asked].sort((a, b) => a.from - b.from);
+  assert.equal(walked[0].from, FIRST);
+  assert.equal(walked[walked.length - 1].to, FIRST + 5_000_000);
+  for (let i = 1; i < walked.length; i++) assert.equal(walked[i].from, walked[i - 1].to + 1);
   assert.equal(asked[0].address, ETH_POOL.pool);
   assert.deepEqual(asked[0].topics, [TOPIC.deposited]);
-  ok('logs are read with eth_getLogs over the page\'s RPC, in contiguous ranges from the entrypoint\'s deploy block to the head');
+  ok('logs are read with eth_getLogs over the page\'s RPC, in contiguous ranges from the first block an account can be in to the head');
+
+  // a long range is walked in parts side by side, never more than six reads at once; one that fails stops the rest
+  let out = 0, most = 0, reads = 0;
+  const busyNode = (fail) => makeAssocNet({ fetchImpl: noFetch, rpc: async (m, p) => {
+    if (m === 'eth_blockNumber') return hexBlock(FIRST + 600_000);
+    reads++; most = Math.max(most, ++out); await new Promise((r) => setTimeout(r, 1)); out--;
+    if (fail && Number(BigInt(p[0].fromBlock)) === FIRST) throw new Error('execution aborted');
+    return [];
+  } });
+  assert.deepEqual(await busyNode(false).logs({ topic0: TOPIC.deposited }), []);
+  assert.equal(reads, 121); assert.equal(most, 6);
+  reads = 0;
+  await assert.rejects(() => busyNode(true).logs({ topic0: TOPIC.deposited }), /execution aborted/);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(reads <= 12, `${reads} reads after a failure`);
+  ok('a long range is read six parts at a time, and a failure ends them all');
+
+  // a node that stalls once is asked again, and the read goes on from there
+  let stalls = 0;
+  const stalling = makeAssocNet({ fetchImpl: noFetch, rpc: async (m, p) => {
+    if (m === 'eth_blockNumber') return hexBlock(FIRST + 9_000);
+    if (Number(BigInt(p[0].fromBlock)) === FIRST + 5_000 && !stalls++) throw Object.assign(new Error('signal timed out'), { all: [new Error('signal timed out'), new Error('http 503')] });
+    return all.filter((l) => Number(BigInt(l.blockNumber)) >= Number(BigInt(p[0].fromBlock)) && Number(BigInt(l.blockNumber)) <= Number(BigInt(p[0].toBlock)));
+  } });
+  assert.equal((await stalling.deposits({ depositor: DEPOSITOR })).length, 1);
+  assert.equal(stalls, 2);
+  ok('a read that stalls is made again');
 
   asked.length = 0;
   const mine = await net.deposits({ depositor: DEPOSITOR });
   assert.equal(mine.length, 7);
   assert.deepEqual(asked[0].topics, [TOPIC.deposited, pad(DEPOSITOR)]);
-  assert.deepEqual(mine[0], { depositor: DEPOSITOR, commitment: 1000n, label: 2000n, value: 5n, precommitment: 3000n, block: ETH_POOL.entryBlock + 10, logIndex: 1, tx: '0x' + w32(9000) });
+  assert.deepEqual(mine[0], { depositor: DEPOSITOR, commitment: 1000n, label: 2000n, value: 5n, precommitment: 3000n, block: FIRST + 10, logIndex: 1, tx: '0x' + w32(9000) });
   const none = await net.deposits({ depositor: '0x2222222222222222222222222222222222222222' });
   assert.deepEqual(none, []);
   ok('a depositor filter is a topic of the query and decodes each deposit; an account with none gets an empty list');
 
-  const narrow = logNode(all, { head: ETH_POOL.entryBlock + 5_000_000, maxRange: 100_000 });
+  const narrow = logNode(all, { head: FIRST + 5_000_000, maxRange: 100_000 });
   const got = await makeAssocNet({ rpc: narrow.rpc, fetchImpl: noFetch }).deposits({});
   assert.equal(got.length, 7);
   assert.ok(narrow.asked.filter((q) => q.to - q.from + 1 <= 100_000).length >= 50);
@@ -101,13 +130,13 @@ const noFetch = async (url) => { throw new Error('no web request expected: ' + u
   // every range fits the keeper's /rpc (5000 blocks), so the reader never sends a depositor query to a public node; a
   // second read of the same query starts where the settled part of the first ended
   assert.ok(LOG_STEP <= 5000);
-  const kept = logNode(all, { head: ETH_POOL.entryBlock + 20_000 });
+  const kept = logNode(all, { head: FIRST + 20_000 });
   const keptNet = makeAssocNet({ rpc: kept.rpc, fetchImpl: noFetch });
   assert.equal((await keptNet.deposits({ depositor: DEPOSITOR })).length, 1);
   assert.ok(kept.asked.every((q) => q.to - q.from + 1 <= 5000));
   kept.asked.length = 0;
   assert.equal((await keptNet.deposits({ depositor: DEPOSITOR })).length, 1);
-  assert.deepEqual(kept.asked.map((q) => [q.from, q.to]), [[ETH_POOL.entryBlock + 20_000 - 63, ETH_POOL.entryBlock + 20_000]]);
+  assert.deepEqual(kept.asked.map((q) => [q.from, q.to]), [[FIRST + 20_000 - 63, FIRST + 20_000]]);
   ok('each log range fits the keeper\'s limit, and a repeated read asks only for the blocks near the head');
 
   // one log without its data: repaired from its receipt
@@ -203,18 +232,19 @@ const noFetch = async (url) => { throw new Error('no web request expected: ' + u
 
 // ── completeness against the pool's counters ──
 {
-  const evs = Array.from({ length: 5 }, (_, i) => depositLog(i, { block: ETH_POOL.entryBlock + 100 + i }));
-  const wds = [0, 1, 2].map((i) => withdrawLog(i, { block: ETH_POOL.entryBlock + 200 + i }));
+  const evs = Array.from({ length: 5 }, (_, i) => depositLog(i, { block: FIRST + 100 + i }));
+  const wds = [0, 1, 2].map((i) => withdrawLog(i, { block: FIRST + 200 + i }));
   const counters = (nonce, size) => async (method, params) => {
     const data = params[0].data;
-    if (data.startsWith(SEL.nonce)) return '0x' + w32(nonce);
-    if (data.startsWith(SEL.currentTreeSize)) return '0x' + w32(size);
+    if (data.startsWith(SEL.nonce)) return '0x' + w32(ETH_POOL.accounts.deposits + BigInt(nonce));          // (since the first block read: the pool counts from its own beginning)
+    if (data.startsWith(SEL.currentTreeSize)) return '0x' + w32(ETH_POOL.accounts.leaves + BigInt(size));
     return '0x' + w32(1);
   };
-  const mk = (nonce, size) => makeAssocNet({ rpc: logNode([...evs, ...wds], { head: ETH_POOL.entryBlock + 1000, extra: counters(nonce, size) }).rpc, fetchImpl: noFetch });
+  const mk = (nonce, size) => makeAssocNet({ rpc: logNode([...evs, ...wds], { head: FIRST + 1000, extra: counters(nonce, size) }).rpc, fetchImpl: noFetch });
   const whole = mk(5, 8);
   const d = await whole.allDeposits();
   assert.equal(d.complete, true);
+  assert.equal(d.expected, 5n);
   assert.equal(d.events.length, 5);
   const wd = await whole.allWithdrawals();
   assert.equal(wd.complete, true);                                          // 5 deposits + 3 withdrawals = 8 leaves
@@ -223,17 +253,20 @@ const noFetch = async (url) => { throw new Error('no web request expected: ' + u
   assert.equal((await short.allDeposits()).complete, false);
   assert.equal((await short.allWithdrawals()).complete, true);
   assert.equal((await mk(5, 9).allWithdrawals()).complete, false);
-  assert.equal((await whole.allWithdrawals({ from: ETH_POOL.entryBlock + 10 })).complete, null);          // a partial range cannot be counted
+  assert.equal((await whole.allWithdrawals({ from: FIRST + 10 })).complete, null);          // a partial range cannot be counted
   ok('the deposit and withdrawal lists are checked against the pool\'s nonce and tree size, and a partial range says it cannot be checked');
 
-  const node = logNode([...evs, ...wds], { head: ETH_POOL.entryBlock + 1000 });
+  const node = logNode([...evs, ...wds], { head: FIRST + 1000 });
   const hist = await makeAssocNet({ rpc: node.rpc, fetchImpl: noFetch }).historyOf(DEPOSITOR);
   assert.equal(hist.deposits.length, 5);
   assert.equal(hist.withdrawals.length, 3);
   assert.deepEqual(hist.ragequits, []);
-  const wq = node.asked.find((q) => q.topics[0] === TOPIC.withdrawn);
-  assert.equal(wq.from, ETH_POOL.entryBlock + 100);
-  assert.deepEqual(node.asked.find((q) => q.topics[0] === TOPIC.ragequit).topics, [TOPIC.ragequit, pad(DEPOSITOR)]);
+  const wq = node.asked.find((q) => q.topics[0] === TOPIC.withdrawn), oq = node.asked.filter((q) => q !== wq);
+  assert.equal(wq.from, FIRST + 100);
+  assert.deepEqual(oq.map((q) => q.topics), [[[TOPIC.deposited, TOPIC.ragequit], pad(DEPOSITOR)]]);   // (one query for both of what carries the account's address)
+  const exit = { address: ETH_POOL.pool, topics: [TOPIC.ragequit, pad(DEPOSITOR)], data: '0x' + [1000, 2000, 5].map(w32).join(''), blockNumber: hexBlock(FIRST + 300), logIndex: '0x3', transactionHash: '0x' + w32(9700) };
+  const left = await makeAssocNet({ rpc: logNode([...evs, ...wds, exit], { head: FIRST + 1000 }).rpc, fetchImpl: noFetch }).historyOf(DEPOSITOR);
+  assert.deepEqual([left.deposits.length, left.ragequits.length, left.ragequits[0].label, left.ragequits[0].ragequitter], [5, 1, 2000n, DEPOSITOR]);
   ok('an account\'s history is its deposits, the withdrawals since the first of them, and its exits, all read from the node');
 }
 
