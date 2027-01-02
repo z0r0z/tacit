@@ -2,6 +2,7 @@
 // then, not at today's. A round never changes once it is written, so the ones read are kept in this browser and a later visit asks only for the new ones.
 const ROUND = '0x9a6fc8f5';                              // getRoundData(uint80)
 const LOW = (1n << 64n) - 1n, NEAR = 18, STEP = 20, MAX_KEPT = 1200;
+const FINE = 6, GAP = 3 * 3600;                          // the one read asks for more of them than round by round does; a stretch with no round in it longer than this is filled in
 const hex64 = (v) => BigInt(v).toString(16).padStart(64, '0');
 
 // An answer of latestRoundData or getRoundData as { phase, pt: [round, time, price] }, or null when it is not a round with a price.
@@ -14,10 +15,10 @@ export function roundOf(hex) {
 }
 
 // The whole history in one small read, which needs to know nothing first: a call with no address runs the bytes it is sent, and these ask the feed for its newest round and then
-// back, every one of the last hours and then further and further apart (up to `step` rounds), until one is older than `days`. They only read, and each round comes back as one
+// back, every one of the last hours and then further and further apart (up to `step` rounds, a few hours), until one is older than `days`. They only read, and each round comes back as one
 // word: its number, its time, its price. tests/trade-rates.mjs has them written out instruction by instruction, checks these are those bytes, and runs them.
 const wide = (v, bytes) => v.toString(16).padStart(bytes * 2, '0');
-export const historyRead = (feed, days, step = STEP) => `0x73${feed.replace(/^0x/, '').toLowerCase()}63feaf968c60e01b5f5260a05f60045f845afa50639a6fc8f560e01b60a05263${wide(days * 86400, 4)}42035f515f6101005b6060515f51608c1b8160641b1760205117825290602001908411608d5790601281048015018061${wide(step, 2)}106072576077565b5061${wide(step, 2)}5b019081830360a45260a05f602460a0885afa6041575b6101009003610100f3`;
+export const historyRead = (feed, days, step = FINE) => `0x73${feed.replace(/^0x/, '').toLowerCase()}63feaf968c60e01b5f5260a05f60045f845afa50639a6fc8f560e01b60a05263${wide(days * 86400, 4)}42035f515f6101005b6060515f51608c1b8160641b1760205117825290602001908411608d5790601281048015018061${wide(step, 2)}106072576077565b5061${wide(step, 2)}5b019081830360a45260a05f602460a0885afa6041575b6101009003610100f3`;
 // The rounds of such an answer, oldest first, or null when it is not one: a node that runs no call of this kind, an empty answer, rounds out of order.
 export function historyOf(hex) {
   const h = String(hex || '').replace(/^0x/, '');
@@ -68,7 +69,8 @@ export function rateAt(pts, t) {
 }
 
 // One feed's history. `load(since)` reads it, with `run` in the one read above, and round by round with `batch` where no node takes that; `add(hex)` takes each latestRoundData the
-// page reads anyway; `at(t)` is the rate then; `reaches(since)` says the history goes back that far without a hole of more than two days at its end.
+// page reads anyway; `at(t)` is the rate then; `reaches(since)` says the history goes back that far without a hole of more than two days at its end, and `whole()` that it has no
+// hole of even a few hours (a browser that was last here yesterday has one until it has loaded: a rate in it is a guess, and a change over the day made with it is wrong).
 export function makeRates({ feed, key, batch, run = null, store = null, perHour = 2.6 }) {
   let phase = null, pts = [], loading = null, loadingFrom = 0;
   try {
@@ -82,7 +84,7 @@ export function makeRates({ feed, key, batch, run = null, store = null, perHour 
   const turn = (to) => { if (phase !== to) { pts = pts.map((p) => [0, p[1], p[2]]); phase = to; } };
   async function fill(since) {
     const days = Math.max(1, Math.round((Date.now() / 1000 - since) / 86400));
-    const all = run ? historyOf(await run(historyRead(feed, days, Math.max(STEP, Math.ceil((days * 24 * perHour) / 180)))).catch(() => null)) : null;
+    const all = run ? historyOf(await run(historyRead(feed, days, Math.max(FINE, Math.ceil((days * 24 * perHour) / 450)))).catch(() => null)) : null;
     if (all) { turn(all.phase); merge(all.pts); hole = 0; keep(); return; }
     run = null;
     // (two or three passes the first time, when the feed wrote more often than reckoned)
@@ -103,12 +105,13 @@ export function makeRates({ feed, key, batch, run = null, store = null, perHour 
       turn(r.phase);
       const last = pts[pts.length - 1];
       if (last && r.pt[1] < last[1]) return true;
-      if (last && hole === Infinity) hole = r.pt[1] - last[1];
+      if (last) hole = Math.max(hole === Infinity ? 0 : hole, r.pt[1] - last[1]);
       merge([r.pt]);
       return true;
     },
     at: (t) => rateAt(pts, t),
     reaches: (since) => pts.length > 1 && pts[0][1] <= since + 43200 && hole < 2 * 86400,
+    whole: () => hole < GAP,
     size: () => pts.length,
     // Two that ask at once share one read, unless the second needs more of the past than the first is reading: it is read after it.
     load(since) {

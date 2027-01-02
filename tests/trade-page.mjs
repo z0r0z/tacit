@@ -98,6 +98,15 @@ async function fundedWallet(eth, tac) {
   return { account: who, key: j.private_key };
 }
 
+// What a coin was worth over the last weeks is read by a call with no address (trade/rates.js, historyRead). It touches some hundreds of slots, which a cold fork would fetch one at a
+// time for minutes, so the chain the fork is of answers that one itself; everything else is the fork's.
+const HISTORY = /"params":\[\{"data":"0x73/;
+async function nodeSays(body) {
+  const ask = (url) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, ...(url === ANVIL ? {} : { signal: AbortSignal.timeout(20000) }) }).then((r) => r.text());
+  if (HISTORY.test(body || '')) for (const url of [FORK, 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org']) { const t = await ask(url).catch(() => ''); if (/"result":"0x0{9}/.test(t)) return t; }
+  return ask(ANVIL);
+}
+
 async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { hedge = '0', hangFirst = false } = {}) {
   const browser = await chromium.launch(LAUNCH);
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
@@ -108,8 +117,7 @@ async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { 
     if (hangFirst && h === RPC_HOSTS[0]) return new Promise(() => {});                 // a node that never answers
     try { const j = JSON.parse(route.request().postData() || '{}'); seen.rpc.push({ method: j.method, to: String(j.params?.[0]?.to || '').toLowerCase(), data: String(j.params?.[0]?.data || '') }); } catch { /* not JSON */ }
     try {
-      const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() });
-      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await r.text() });
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await nodeSays(route.request().postData()) });
     } catch (e) { await route.fulfill({ status: 502, headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: e.message }) }).catch(() => {}); }
   });
   await ctx.route(/^https:\/\/api\.tacit\.finance\/assets\//, (route) => {
@@ -169,6 +177,16 @@ try {
   const ethPerTac = Number((sub.match(/1 TAC = ([\d.]+) ETH/) || [])[1]), minTac = (eth) => Math.floor((eth / ethPerTac) * 0.8);
   ok(/^\$\d+\.\d{2,}/.test(head), `the head shows TAC's price in dollars (${head})`);
   ok(/1 TAC = [\d.]+ ETH/.test(sub) && /24h volume \$[\d.,]+[kM]?/.test(sub), `and in ETH and the day's volume in dollars, each figure with its name (${sub.slice(0, 120)})`);
+  // the dollars of each day: one small read for each coin and not a round asked for by itself; and a browser that was last here thirty hours ago is given the same changes as a new one
+  const hist = () => r.seen.rpc.filter((x) => x.method === 'eth_call' && !x.to && x.data.startsWith('0x73')), rounds = () => r.seen.rpc.filter((x) => x.to && /9a6fc8f5/.test(x.data)).length;
+  await until(p, () => !!localStorage.getItem('tacit-trade-btcusd-v1'), null, 60000).catch(() => {});
+  ok(hist().length === 2 && new Set(hist().map((x) => x.data.slice(4, 44))).size === 2 && /^735f4ec3/.test(hist()[0].data.slice(2)) && rounds() === 0, `what an ETH was worth over six weeks is one read, sent from the head, and a Bitcoin's follows (${hist().length} reads, ${rounds()} round by round)`);
+  const changes = (q) => q.$$eval('#px-sub .chg', (c) => c.map((x) => x.textContent.replace(/\s+/g, ' ').trim())), fresh = await changes(p), num = (c) => Number(c.replace(/^\S+ /, '').replace('−', '-').replace(/[%+]/g, ''));
+  const cut = await p.evaluate(() => { const k = 'tacit-trade-ethusd-v1', v = JSON.parse(localStorage.getItem(k)), end = v.pts.at(-1)[1] - 30 * 3600, n = v.pts.length; v.pts = v.pts.filter((x) => x[1] < end); localStorage.setItem(k, JSON.stringify(v)); return [n, v.pts.length]; });
+  const back = await p.context().newPage(); await back.goto(p.url().split('#')[0]);
+  await until(back, () => document.querySelectorAll('#px-sub .chg').length === 4 && !/…/.test(document.querySelector('#px-sub .chgs').textContent) && !!document.querySelector('#chart .line'), null, 120000);
+  const again = await changes(back); await back.close();
+  ok(fresh.length === 4 && cut[1] > 20 && cut[1] < cut[0] && again.every((c, i) => Math.abs(num(c) - num(fresh[i])) <= 0.6), `one who was last here thirty hours ago is shown the day's own changes, not a guess (${again.join(', ')}; a new visitor ${fresh.join(', ')})`);
   const lanes = await p.$$eval('#lanes .lane', (ls) => ls.map((l) => l.textContent.replace(/\s+/g, ' ').trim()));
   ok(lanes.length === 4 && /Precision pool.*\$\d+\.\d+.*ETH.*the reference/.test(lanes[0]) && /Tacit pool.*\$\d+\.\d+.*ETH.*vs Precision/.test(lanes[1]) && /Bitcoin · last trade.*\$0\.\d+.*150 sats/.test(lanes[2]) && /Bitcoin · cheapest ask.*\$0\.\d+.*157 sats/.test(lanes[3]), `four prices, each in dollars with ETH or sats and its gap against Precision (${lanes.map((l) => l.slice(0, 60)).join(' | ')})`);
   ok(/^On Bitcoin, the last trade was (level with|\d+% (above|below)) Ethereum’s price(, (and|but) the cheapest ask is (level with|\d+% (above|below)) it)?\.$/.test((await text(p, '#gapnote')).trim()), `Bitcoin's last trade and its cheapest ask are each set against Ethereum's price in words (${(await text(p, '#gapnote')).slice(0, 160)})`);
@@ -807,7 +825,7 @@ try {
   // dark
   if (SHOTS) {
     const d = await chromium.launch(LAUNCH), dctx = await d.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' }), dp = await dctx.newPage();
-    for (const h of RPC_HOSTS) await dctx.route(`https://${h}/**`, async (route) => { const x = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() }); await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await x.text() }); });
+    for (const h of RPC_HOSTS) await dctx.route(`https://${h}/**`, async (route) => { await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await nodeSays(route.request().postData()) }); });
     await dctx.route(/^https:\/\/api\.tacit\.finance\/assets\//, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(apiBody(route.request().url())) }));
     await dp.goto(`http://127.0.0.1:${WEB}/trade/`);
     await until(dp, () => !!document.querySelector('#chart .line') && document.querySelectorAll('#ladders .ob-row').length > 0, null, 240000);   // the earlier checks have filled some of the orders

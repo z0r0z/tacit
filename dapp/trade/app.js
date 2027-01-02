@@ -8,7 +8,7 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=4080839b';
-import { makeRates } from '/trade/rates.js?cb=0f78bc21';
+import { makeRates } from '/trade/rates.js?cb=d8266b86';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=a942ae2e';
 import { mountDepth } from '/trade/depth.js?cb=64b71cc6';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
@@ -252,7 +252,8 @@ const usdAgo = (secs) => { const t = now() - secs, e = ethAt(t), r = ethUsdAt(t)
 // How far back each market's prices go, and whether their dollar history is here (or the wait for it is over): until then nothing is drawn in dollars that would move when it lands.
 const RATE_DAYS = 43;      // (the tape on chain holds six weeks; the page's head asks for just this history)
 const ratesFrom = (lane) => { const t = lane === 'btc' ? Number(D.btc?.trades?.at(-1)?.ts) : D.tape.coarse[0]?.t; return Math.min(now() - RATE_DAYS * 86400, lane === 'btc' ? Math.min(t || Infinity, D.btc?.firstTrade || Infinity) : t || Infinity); };
-const ratesReady = (lane) => rateOver[lane] || RATES[lane].reaches(ratesFrom(lane));
+const ratesHere = (lane) => RATES[lane].reaches(ratesFrom(lane)) && RATES[lane].whole();
+const ratesReady = (lane) => rateOver[lane] || ratesHere(lane);
 const rateAsked = { eth: 0, btc: 0 };
 function wantRates(lane) {
   if (!(lane === 'eth' ? D.ethUsd : D.btcUsd) || Date.now() - rateAsked[lane] < 50e3) return;
@@ -463,7 +464,7 @@ function renderChart() {
     return;
   }
   const need = unit === 'usd' ? (lane === 'cmp' ? ['eth', 'btc'] : [lane]) : [];
-  need.forEach((l) => { if (!RATES[l].reaches(ratesFrom(l))) wantRates(l); });
+  need.forEach((l) => { if (!ratesHere(l)) wantRates(l); });
   if (!need.every(ratesReady)) {
     chart.update({ series: [], tags: [], period: tf, label: 'TAC price', empty: 'Reading the price history…' });
     $('#legend').innerHTML = ''; S.view = null; paintRead(); renderControls();
@@ -1815,7 +1816,7 @@ metric('trade_view', { once: true });
 if (FROM_LINK.lane === 'btc') metric('lane_btc_link', { once: true });
 renderQuote(null); renderVenues(null); renderControls(); renderAbout(); renderLanes();
 // What an ETH was worth over the last weeks comes with the first reads (the page's head has sent for it), on every visit: a first one draws its chart once, in the dollars of each day,
-// and a later one fills in the days since. Without it `wantRates` asks again when the chart needs it.
+// and a later one fills in the time since. Without it `wantRates` asks again when the chart needs it. Bitcoin's follows once the page is up, so its chart opens at a press.
 RATES.eth.load(now() - RATE_DAYS * 86400).then(paintSoon, () => {});
 const loads = [loadChain().then(paintSoon), loadTapes().then(paintSoon), loadBitcoin().then(paintSoon), loadBoards().then(paintSoon)];
 loads[0].then(() => loadRange().catch(() => {}).then(() => { renderBook(); renderWhy(); }), () => { D.rangeDone = true; });
@@ -1826,6 +1827,7 @@ Promise.allSettled(loads).then((rs) => {
   if (params.get('btc') === 'on' || params.get('btc') === 'off') { try { localStorage.setItem('tacit-trade-btc', params.get('btc') === 'on' ? '1' : '0'); } catch { } renderBook(); }
   if (params.get('side') === 'sell') $('#side-seg [data-side="sell"]').click();
   S.ready = true; retrySoon();
+  if (!ratesHere('btc')) wantRates('btc');
   openBitcoinHash(params.get('btc'));
   if (W.account) ensureTrades();
   if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); } else keepInHash();

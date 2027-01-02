@@ -120,12 +120,12 @@ const viewOf = (feed, phase = 7) => (data) => {
 const nodeOf = (feed, o = {}) => { const log = []; return { log, run: async (data) => { log.push(data); return o.answer ? o.answer(data) : runs(data, { view: viewOf(feed), time: o.time ?? NOW }).out; } }; };
 {
   const pad = (v, n) => '0x' + v.toString(16).padStart(n * 2, '0');
-  for (const [days, step] of [[43, 20], [200, 69], [1, 20]]) assert.equal(historyRead(FEED, days, step), assemble(listing(FEED.toLowerCase(), pad(days * DAY, 4), pad(step, 2))), `${days} days`);
+  for (const [days, step] of [[43, 6], [200, 27], [1, 20]]) assert.equal(historyRead(FEED, days, step), assemble(listing(FEED.toLowerCase(), pad(days * DAY, 4), pad(step, 2))), `${days} days`);
   const feed = makeFeed(), { out, calls } = runs(historyRead(FEED, 43), { view: viewOf(feed), time: NOW }), got = historyOf(out), ids = got.pts.map((p) => p[0]), gaps = ids.slice(1).map((r, i) => r - ids[i]).reverse();
-  assert.equal(got.phase, '7'); assert.equal(ids.at(-1), 4000, 'from the newest'); assert.ok(calls === ids.length && calls < 260, `${calls} rounds`);
+  assert.equal(got.phase, '7'); assert.equal(ids.at(-1), 4000, 'from the newest'); assert.ok(calls === ids.length && calls < 480, `${calls} rounds`);
   for (const [id, t, p] of got.pts) assert.ok(t === feed.at(id) && Math.abs(p - feed.px(id)) < 1e-7, `round ${id} as the feed has it`);
   assert.ok(got.pts[0][1] < NOW - 43 * DAY && got.pts[1][1] >= NOW - 43 * DAY, 'back to the first one older than asked, and no further');
-  assert.ok(gaps.slice(0, 30).every((g) => g === 1) && gaps.every((g, i) => i === 0 || g >= gaps[i - 1]) && gaps.at(-1) === 20, 'every one of the last hours, then further apart, up to twenty rounds');
+  assert.ok(gaps.slice(0, 30).every((g) => g === 1) && gaps.every((g, i) => i === 0 || g >= gaps[i - 1]) && gaps.at(-1) === 6, 'every one of the last hours, then further apart, up to six rounds');
   assert.ok(out.length / 2 < 24576 && !/^0xef/i.test(out), 'small enough to come back as a call\'s answer');
   const young = makeFeed({ rounds: 50 }), all = historyOf(runs(historyRead(FEED, 43), { view: viewOf(young), time: NOW }).out); assert.ok(all.pts.length > 30 && all.pts[0][0] <= 3, 'a feed younger than that is read to its first round');
   assert.equal(historyOf(runs(historyRead(FEED, 43), { view: () => null, time: NOW }).out), null, 'no feed there: no history');
@@ -145,9 +145,14 @@ const nodeOf = (feed, o = {}) => { const log = []; return { log, run: async (dat
   // back a day and a half later: the chart can be drawn at once from what is kept, and the days since are then read, not drawn as a straight line
   const on = makeFeed({ rounds: 4080 }), old = JSON.parse(store.m.get('k')); old.pts = old.pts.map(([r, t, p]) => [r, t - 80 * 1640, p]); store.setItem('k', JSON.stringify(old));
   const again = nodeOf(on), b = makeRates({ feed: FEED, key: 'k', batch: on.batch, run: again.run, store }); b.add(on.latest());
-  assert.ok(b.reaches(since - lag + 2 * DAY), 'drawn at once'); const mid = NOW - 60 * 1640, off = Math.abs(b.at(mid) / on.truth(mid) - 1); await b.load(since); assert.equal(again.log.length, 1); assert.equal(on.log.length, 0);
+  assert.ok(b.reaches(since - lag + 2 * DAY) && !b.whole(), 'far enough back, and with a hole in it, which the page waits for'); const mid = NOW - 60 * 1640, off = Math.abs(b.at(mid) / on.truth(mid) - 1); await b.load(since); assert.ok(b.whole()); assert.equal(again.log.length, 1); assert.equal(on.log.length, 0);
   assert.ok(Math.abs(b.at(mid) / on.truth(mid) - 1) < 0.004 && off > 0.004, `the hours in between are the feed's own (off by ${(off * 100).toFixed(2)}% before)`);
-  ok('with that read a first visit asks once, before it knows a thing of the feed, and a later one fills in the days since');
+  // a tab left alone for the night: the rounds read while it is looked at leave no hole, the night does, and is read when it is looked at again
+  const tab = makeRates({ feed: FEED, key: 'k', batch: feed.batch, run: nodeOf(feed).run, store: null }), at = (n, t) => roundHex(7, n, feed.px(n), t);
+  await tab.load(since); for (let i = 1; i <= 5; i++) tab.add(at(4000 + i, NOW + i * 3000)); assert.ok(tab.whole(), 'a round every so often is no hole');
+  tab.add(at(4030, NOW + 15000 + 10 * 3600)); assert.ok(!tab.whole() && tab.reaches(since - lag), 'ten hours with none is one'); tab.add(at(4031, NOW + 15000 + 11 * 3600)); assert.ok(!tab.whole(), 'and stays one when the next round comes');
+  await tab.load(since); assert.ok(tab.whole());
+  ok('with that read a first visit asks once, before it knows a thing of the feed, and a later one fills in the time since');
 }
 {
   // no node runs such a call, or one answers something else: round by round, as ever, and the call is not tried again
