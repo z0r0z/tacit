@@ -497,7 +497,8 @@ try {
     ok(await noBorrow(), 'with no wallet the ticket offers no borrowing');
     await q.click('#go');
     await until(q, () => /Balance [\d.,]+ ETH/.test(document.querySelector('#in-bal')?.textContent || ''), null, 60000);
-    ok(w.walletLog.connects === 1 && /Balance 10 ETH/.test(await text(q, '#in-bal')) && /Enter an amount/.test(await text(q, '#go')), `connecting shows the balance and asks for an amount (${await text(q, '#in-bal')})`);
+    // (the stand-in wallet knows this site already, so the page's quiet question is answered and the wallet is asked nothing)
+    ok(w.walletLog.connects === 0 && /Balance 10 ETH/.test(await text(q, '#in-bal')) && /Enter an amount/.test(await text(q, '#go')), `one press connects a wallet that knows this site, with nothing to approve, shows the balance and asks for an amount (${w.walletLog.connects} requests, ${await text(q, '#in-bal')}, ${await text(q, '#go')})`);
     ok((await q.$$eval('#chips button', (b) => b.map((x) => x.textContent))).join() === '25%,50%,75%', 'with a wallet that holds ETH the quick amounts are shares of it');
     await q.click('#chips button:nth-child(2)');
     ok((await q.inputValue('#amt')) === '5' && (await q.getAttribute('#chips button:nth-child(2)', 'aria-pressed')) === 'true', `and 50% fills half of it (${await q.inputValue('#amt')} of 10 ETH)`);
