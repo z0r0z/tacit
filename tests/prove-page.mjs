@@ -174,6 +174,31 @@ try {
   {
     const local = { v: null };
     const { page, ctx, errors, paidReads, named } = await open(browser, local);
+    const pay = await page.evaluate(async () => {
+      const { drawPay, readClaims } = await import('/prove/txbtc.js');
+      const unit = 10n ** 18n, minutes = { make: 107, prove: 56, check: 48 };
+      const show = (states, house = 'ready', seatCount = states.length, rounds = [], claims = null) => {
+        const holders = [{ house: true, state: house }, ...states.map((state) => ({ state }))];
+        const terms = { holders, seatCount, drawn: 5, deposit: 25n * unit, fee: 10n * unit, stake: 1000n * unit };
+        return drawPay({ terms, rounds, claims }, minutes);
+      };
+      const excluded = ['not armed', 'busy', 'next epoch', 'benched', 'out', 'no maker'];
+      const seed = '0x' + 'ab'.repeat(32), members = [{ slot: 0 }, { slot: 1 }];
+      const rounds = [{ paidEach: 0n }, { seed, paidEach: 15n * unit, members }];
+      const word = (n) => '0x' + (n * unit).toString(16).padStart(64, '0');
+      let calls;
+      const claims = await readClaims(async (c) => { calls = c; return [word(0n), word(12n)]; }, rounds);
+      const unknown = await Promise.all([null, [], ['0x', word(0n)], [word(16n), word(0n)]].map((answer) =>
+        readClaims(async () => { if (!answer) throw Error('offline'); return answer; }, rounds)));
+      return { mixed: show([...excluded, 'ready']), full: show(Array(8).fill('ready')),
+        gaps: [show(excluded), show(['ready'], 'not armed'), show(['ready'], 'ready', 301)],
+        calls, unknown, history: show([], 'ready', 0, rounds, claims).rows, missing: show([], 'ready', 0, rounds).rows };
+    });
+    check(pay.mixed.each === '15 TAC' && pay.mixed.sub.includes('if 2') && pay.full.each === '5 TAC', 'only ready makers count, up to the draw cap');
+    check(pay.gaps.every((g) => g.each === '—' && !g.rows.includes('Estimated work')), 'no current split without both sides or with a partial sample');
+    check(pay.calls.length === 2 && pay.calls.every((c, i) => c.data === '0x814fb3fe' + 'ab'.repeat(32) + String(i).padStart(64, '0')), 'claim reads address the credited seed and slots');
+    check(pay.history.includes('15 TAC credited') && pay.history.includes('Slot 0 claimed 0 TAC') && pay.history.includes('Slot 1 claimed 12 TAC'), 'partial claims are distinct from credit');
+    check(pay.unknown.every((x) => x === null) && pay.missing.includes('Claims unavailable'), 'missing or malformed claims stay unknown');
     await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
     check(await page.locator('#setup').isVisible(), 'not set up: the setup line is shown');
     check(!(await page.locator('#setup .wsl').isVisible()), 'on a Mac, the line alone');
