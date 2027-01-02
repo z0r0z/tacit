@@ -84,7 +84,7 @@ test('with workers, the same notes, in the same order, with the same count and t
   const r = await walk(make(fake({ made, calls })));
   assert.strictEqual(json(r), json(base));
   assert.ok(made.length === 3, 'three workers were made');
-  assert.ok(calls.length === Math.ceil(49 / 6), `the 49 nullifiers went in chunks of six (${calls.length} messages)`);
+  assert.ok(calls.length === Math.ceil(49 / 12), `the 49 nullifiers went in chunks of twelve (${calls.length} messages)`);
   assert.ok(calls.every((c) => c.setup.owners[0].asset.assetId === ASSET && c.setup.p instanceof Uint8Array), 'each message carries what the worker needs');
 });
 
@@ -109,6 +109,68 @@ test('whatever the workers do, the notes are the same', async () => {
   assert.ok(made.some((w) => w.ended), 'the worker that failed was ended, and the others are kept for the next slice');
   await same('a worker that never answers', fake({ hangAt: 1, opts: { chunkMs: 400 } }));
   await same('a worker whose answer is malformed', fake({ shortAt: 0 }));
+});
+
+// Workers in hand: each message waits to be answered by the test, so what is with whom can be seen.
+function held({ count = 2, withIt = 3, ...o } = {}) {
+  const made = [], now = () => new Promise((r) => setTimeout(r, 0));
+  const run = makeBridgeWorkers({ available: () => true, count: () => count, withIt, chunkMs: 20e3, idleMs: 30, ...o, make: () => {
+    const w = { msgs: [], ended: false, terminate() { this.ended = true; }, postMessage(m) { this.msgs.push(m); } };
+    made.push(w);
+    return w;
+  } });
+  const say = async (w, k = 0, tried = null) => { const [m] = w.msgs.splice(k, 1); w.onmessage({ data: tried === null ? { id: m.id, found: [m.nulls[0].n], tried: m.nulls.length } : { id: m.id, found: null, tried } }); await now(); };
+  return { run, made, say, now, job: { p: priv, owners: [], values: [], roundValues: true, maxExp: 1 }, chunks: (name, n) => Array.from({ length: n }, (_, i) => [{ n: `${name}${i}`, want: new Set() }]) };
+}
+
+test('a worker has its next chunks with it, of the next walk too, and each walk gets its own answers in its own order', async () => {
+  const { run, made, say, now, job, chunks } = held();
+  const a = run(job, chunks('a', 5)), b = run(job, chunks('b', 4));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(made.length, 2);
+  assert.deepStrictEqual(made.map((w) => w.msgs.length), [3, 3], 'three with each, and the rest in line');
+  assert.deepStrictEqual(made.flatMap((w) => w.msgs.map((m) => m.nulls[0].n)).sort(), ['a0', 'a1', 'a2', 'a3', 'a4', 'b0'], 'the first walk first, and the next behind it without a wait');
+  await say(made[0], 2);      // out of order
+  assert.deepStrictEqual(made.map((w) => w.msgs.length), [3, 3], 'the one that answered was given the next');
+  while (made.some((w) => w.msgs.length)) await say(made.find((w) => w.msgs.length), 0);
+  await now();
+  assert.deepStrictEqual((await a).map((r) => r.found[0]), ['a0', 'a1', 'a2', 'a3', 'a4']);
+  assert.deepStrictEqual((await b).map((r) => r.found[0]), ['b0', 'b1', 'b2', 'b3']);
+});
+
+test('a worker that fails owes nothing more: what was with it is the page\'s, the rest goes to the other, and it is not replaced until the line is empty', async () => {
+  const { run, made, say, job, chunks } = held();
+  const a = run(job, chunks('a', 9));
+  await new Promise((r) => setTimeout(r, 30));
+  made[0].onerror();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(made[0].ended);
+  while (made[1].msgs.length) await say(made[1], 0);
+  const r = await a;
+  assert.strictEqual(made.length, 2, 'none was made in its place');
+  assert.strictEqual(r.filter((x) => x === null).length, 3);
+  assert.strictEqual(r.filter(Boolean).length, 6);
+  // an answer that is none ends its worker, once the others with it are in
+  const b = run(job, chunks('b', 4));
+  await new Promise((r2) => setTimeout(r2, 20));
+  assert.strictEqual(made.length, 3, 'the next walk has its full number again');
+  const live = made.filter((w) => !w.ended), first = live.find((w) => w.msgs.length > 1) || live[0];
+  await say(first, 0, 'not a number');
+  assert.strictEqual(first.ended, first.msgs.length === 0);
+  while (live.some((w) => w.msgs.length)) await say(live.find((w) => w.msgs.length), 0);
+  assert.ok(first.ended);
+  assert.strictEqual((await b).filter((x) => x === null).length, 1);
+  await new Promise((r2) => setTimeout(r2, 80));
+  assert.ok(made.every((w) => w.ended), 'the rest are ended once it has been quiet');
+});
+
+test('with every worker failed, what waits is the page\'s at once', async () => {
+  const { run, made, job, chunks } = held({ count: 1 });
+  const a = run(job, chunks('a', 20));
+  await new Promise((r) => setTimeout(r, 30));
+  made[0].onerror();
+  assert.deepStrictEqual(await a, new Array(20).fill(null));
+  assert.strictEqual(made.length, 1);
 });
 
 test('two readers asking for the same walk at once run it once', async () => {

@@ -18,7 +18,8 @@ const word32 = (v) => {
 const dv32 = (b) => b[0] * 0x10000000000 + b[1] * 0x100000000 + b[2] * 0x1000000 + b[3] * 0x10000 + b[4] * 0x100 + b[5];
 
 // How many nullifiers of the bridge-mint walk go to a worker at a time, and the fewest it is worth starting workers for.
-const BRIDGE_CHUNK = 6, BRIDGE_MIN = 12;
+const BRIDGE_CHUNK = 12;
+export const BRIDGE_MIN = 12;
 // The fewest amounts of one index of the walk over deposits that are worked out together in WebAssembly.
 const FAST_MIN = 16;
 
@@ -284,7 +285,7 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return { found, skipped };
   }
 
-  async function walkBridgeMints({ priv, tx, unexplained, assets, values = [], roundValues = true, destIndexes = 8, maxNullifiers = 16, maxExp = 18 }) {
+  async function walkBridgeMints({ priv, tx, unexplained, assets, values = [], roundValues = true, destIndexes = 8, maxNullifiers = 16, maxExp = 18, most = null }) {
     const p = privBytes(priv);
     const groups = [];
     for (const [txHash, leaves] of unexplained) {
@@ -315,7 +316,7 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     for (let i = 0; i < nulls.length; i += BRIDGE_CHUNK) chunks.push(nulls.slice(i, i + BRIDGE_CHUNK));
     let said = [];
     if (bridgeWorkers && nulls.length >= BRIDGE_MIN) {
-      try { said = (await bridgeWorkers({ p, owners, values, roundValues, maxExp }, chunks)) || []; } catch { said = []; }
+      try { said = (await bridgeWorkers({ p, owners, values, roundValues, maxExp, most }, chunks)) || []; } catch { said = []; }
     }
     let pts = null;
     const found = [];
@@ -323,7 +324,7 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     for (let i = 0; i < chunks.length; i++) {
       let r = said[i];
       if (!r || !Array.isArray(r.found) || !Number.isFinite(r.tried)) {
-        pts ||= await valuePoints({ H, values, roundValues, maxExp, breathe });
+        pts ||= await valuePoints({ H, values, roundValues, maxExp, most, breathe });
         r = await walkNullifiers({ G, keccak256, deriveBlinding: deriveBridgeMintBlinding, p, owners, pts, nulls: chunks[i], breathe });
       }
       found.push(...r.found);

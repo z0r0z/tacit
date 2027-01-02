@@ -1,5 +1,5 @@
 // Module worker: the bridge-mint walk's per-nullifier search (confidential-bridge-walk.js walkNullifiers), off the page's thread.
-//   { id, setupKey, setup: { p, owners, values, roundValues, maxExp }, nulls: [{ n, want: [leaf, …] }] } → { id, found, tried }
+//   { id, setupKey, setup: { p, owners, values, roundValues, maxExp, most }, nulls: [{ n, want: [leaf, …] }] } → { id, found, tried }
 // It runs the same function the page runs, so it can only find what the page would. The value grid (about 1,900 points) is made once per setupKey
 // and kept for the next chunk; the page ends this worker a few seconds after its last job, and the key goes with it.
 
@@ -18,7 +18,7 @@ self.onmessage = async ({ data }) => {
   const { id, setupKey, setup, nulls } = data || {};
   try {
     if (!kept || kept.key !== setupKey) {
-      const pts = await valuePoints({ H, values: setup.values.map(BigInt), roundValues: setup.roundValues, maxExp: setup.maxExp });
+      const pts = await valuePoints({ H, values: setup.values.map(BigInt), roundValues: setup.roundValues, maxExp: setup.maxExp, most: setup.most == null ? null : BigInt(setup.most) });
       kept = { key: setupKey, pts, grid: gridBytes(pts) };
     }
     const r = await walkNullifiers({

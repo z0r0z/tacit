@@ -252,6 +252,35 @@ each('a module that misses a note of the walk, or names one that is not there, l
   assert.strictEqual(plain(await walk(extra)), plain(walked), 'a match that is not one does not count');
 });
 
+each('the last search of a call answers for all of them: a module that goes wrong in the middle, or cannot do the last, has every one done in script', async (load) => {
+  const real = await load();
+  for (const wrongFrom of [1, 4, nulls.length - 1]) {
+    let n = 0;
+    const fast = makeScanFast({ ...real, walk: (o, w) => { const k = real.walk(o, w); return n++ >= wrongFrom ? 0 : k; } });
+    assert.strictEqual(plain(await walk(fast)), plain(walked), `wrong from search ${wrongFrom}`);
+    assert.strictEqual(fast.off, true);
+  }
+  // the last of them has the blinding's own point in its grid, which the module leaves to the script: what it said of the others is then not proved, and they are done again
+  const ours = [...pts.slice(0, 5), [9n, G.multiply(deriveBlinding(null, nulls.at(-1).n))]], fast = makeScanFast(await load());
+  let asked = 0;
+  assert.strictEqual(plain(await walk({ walk: (job) => { asked++; return fast.walk(job); } }, { pts: ours })), plain(await walk(null, { pts: ours })));
+  assert.strictEqual(asked, nulls.length, 'each was asked of the module once');
+  // a transaction with no leaf to look for, before one with some
+  const bare = [{ n: word(), want: new Set() }, ...nulls];
+  assert.strictEqual(plain(await walk(fast, { nulls: bare })), plain(await walk(null, { nulls: bare })));
+  assert.strictEqual(fast.off, false);
+});
+
+test('no round amount above all there is of the asset is tried, and an amount that was given always is', async () => {
+  const H = bppH(), all = await valuePoints({ H, maxExp: 4 }), some = await valuePoints({ H, maxExp: 4, most: 21000n, values: [99999n] });
+  assert.deepStrictEqual(some.map(([v]) => v).slice(1), all.map(([v]) => v).filter((v) => v <= 21000n));
+  assert.strictEqual(some[0][0], 99999n);
+  const at = new Map(all.map(([v, P]) => [v, P]));
+  for (const [v, P] of some.slice(1)) assert.ok(P.equals(at.get(v)));
+  assert.strictEqual((await valuePoints({ H, maxExp: 15, most: 2_100_000_000_000_000n })).length, 1281);
+  assert.strictEqual((await valuePoints({ H, maxExp: 15 })).length, 1449);
+});
+
 // ── the walk over one's own deposits ──
 const worthOf = (ps) => Uint8Array.from(ps.flatMap(([v]) => [...b32(v).subarray(24)]));
 const b0x = (x) => '0x' + hex(b32(x));
