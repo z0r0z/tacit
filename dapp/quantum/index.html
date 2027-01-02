@@ -752,7 +752,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="sub">Tacit seals private payments with two locks: the curve Bitcoin and Ethereum run on, and ML-KEM-768, NIST's post-quantum standard. With a PQ ID, what's recorded today stays private for good. Next, Tacit Starfish moves every proof to quantum-safe math, and your coins move with it, privately.</p>
       <dl class="marks" aria-label="At a glance">
         <div><dt>2 locks</dt><dd>today's curve + ML-KEM</dd></div>
-        <div><dt><i class="live" aria-hidden="true"></i>Live</dt><dd>pay pool &amp; tacit chain, on mainnet</dd></div>
+        <div><dt><i class="live" aria-hidden="true"></i>Live</dt><dd>on the tacit chain, on mainnet</dd></div>
         <div><dt>FIPS 203</dt><dd>NIST's post-quantum standard</dd></div>
         <div><dt><a href="#starfish">V2</a></dt><dd><a href="#starfish">Tacit Starfish preview ↓</a></dd></div>
       </dl>
@@ -865,20 +865,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="live">
       <div class="sec"><h2 id="live">Live on <em>mainnet</em></h2><small>Shipped before the call</small></div>
       <div class="two">
-        <article class="panel place">
-          <header>
-            <span class="logos"><svg aria-hidden="true"><use href="#tk-eth"/></svg><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
-            <h3>Pay pool<small>Ethereum · ETH and TAC</small></h3>
-          </header>
-          <p>Switch on quantum-safe payments and you get a <b>PQ ID</b>: 24 words that hold all your private keys. Lose your device, keep the words, and everything comes back.</p>
-          <dl class="spec">
-            <dt>Each payment to a PQ ID</dt><dd>carries a hidden note, sealed with both locks</dd>
-            <dt>Your address</dt><dd>points payers to your quantum-safe key</dd>
-            <dt>Your change</dt><dd>sealed the same way, so it looks like any payment</dd>
-          </dl>
-          <a class="act solid" href="/pay/eth/"><span>Turn on post-quantum notes</span><i class="r" aria-hidden="true">→</i></a>
-        </article>
-        <article class="panel place">
+        <article class="panel place wide">
           <header>
             <span class="logos"><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
             <h3>Tacit chain<small>Private TAC in blocks, proven on Ethereum</small></h3>
@@ -915,7 +902,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <ol>
           <li><b>Create your PQ ID</b><span>Your quantum-safe key. On the <a href="/tac/">TAC page</a>, open Private TAC, then Receive; your device's passkey makes it.</span></li>
           <li><b>Write down 24 words</b><span>They bring your PQ ID back on any device if the passkey is ever lost. Keep them private.</span></li>
-          <li><b>Use it in the pay pool</b><span>In the <a href="/pay/eth/">pay pool</a>, under Post-quantum notes, the same 24 words seal your new payments too.</span></li>
+          <li><b>Pay and get paid</b><span>Every payment you make or receive on the tacit chain is sealed with both locks, your change included.</span></li>
         </ol>
       </div>
       <p class="zk"><b>The proofs give nothing away.</b> Tacit proves each payment is valid without revealing it, with proofs (Groth16) that hide by pure randomness, so even a quantum computer finds nothing in them to decode. <b>Unforgeable comes next.</b> V2 moves every proof to hashing alone (STARKs), which neither classical nor quantum computers can fake. <a href="#starfish">Tacit Starfish ↓</a></p>
@@ -987,7 +974,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <ul class="hv">
           <li><b>Many assets, one crowd</b><span>TAC, ETH, BTC and dollars in one private pool. Every payment hides among all of them, whatever it moves.</span></li>
           <li><b>Rooted in TAC</b><span>TAC pays for blocks and earns their fees, across every asset the chain holds.</span></li>
-          <li><b>One upgrade covers all</b><span>Pay pool, bridge and tacit chain all move onto V2's hash-based proofs (STARKs). Today's proofs rest on elliptic curves, and hashing does not, so no quantum computer forges them. Praxis brings Bitcoin in, upgraded the same way.</span></li>
+          <li><b>One upgrade covers all</b><span>Pool, bridge and tacit chain all move onto V2's hash-based proofs (STARKs). Today's proofs rest on elliptic curves, and hashing does not, so no quantum computer forges them. Praxis brings Bitcoin in, upgraded the same way.</span></li>
           <li><b>Nothing pins the cryptography</b><span>TAC lives on Bitcoin as an indexed metaprotocol: open indexers read the chain, and no contract fixes which cryptography a note uses. Sealing moves to post-quantum keys in a wallet release, with no migration, no fork, and no change to the rules themselves.</span></li>
           <li><b>No key to steal</b><span>No owner, no upgrade key, no admin. Nothing anyone else holds can move your coins.</span></li>
           <li><b>Open doors</b><span>Today's coins move in with their privacy intact, and Project Zombi keeps a door open for Bitcoin and Ethereum holders too.</span></li>
@@ -1130,7 +1117,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="close-s">Turn on your PQ ID. It takes a passkey and 24 words.</p>
       <div class="row">
         <a class="act solid" href="/tac/"><span>Turn on PQ ID</span><i class="r" aria-hidden="true">→</i></a>
-        <a class="act" href="/pay/eth/"><span>Pay pool</span><i class="r" aria-hidden="true">→</i></a>
         <a class="act" href="/zombi/"><span>Project Zombi</span><i class="r" aria-hidden="true">→</i></a>
       </div>
     </section>
