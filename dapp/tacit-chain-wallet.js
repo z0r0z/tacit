@@ -9,7 +9,10 @@ const te = new TextEncoder();
 const OP_HOP = 1;
 // at 200 notes a page, the fewest a leader gives, this many pages is four million notes: far past any chain this wallet reads
 const SCAN_PAGES_MAX = 20000;
-const SCAN_PAGE = 500, SCAN_AHEAD = 6;
+const SCAN_PAGE = 500, SCAN_AHEAD = 6;      // notes asked for in one page, and the pages asked for side by side
+const SCAN_HELD = 12;                       // pages read and not yet opened, at the most
+const SPENT_PAGE = 1000, SPENT_AHEAD = 8;
+const AGAIN_MS = 500;
 const OP_MIGRATE = 3;
 const OP_POOL = 4;
 
@@ -146,10 +149,15 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
 
   const treeLeaves = [];
   let built = null;
+  // Both lists only grow, or start over: how often each was cut and how long it is tells whether it is the one that was kept last.
+  let leafCuts = 0, nfCuts = 0;
+  const cutLeaves = (n = 0) => { treeLeaves.length = n; built = null; leafCuts++; };
+  const cutNullifiers = () => { nfList.length = 0; nfSet.clear(); nfCuts++; };
+  const listsAt = () => ({ leaves: `${leafCuts}:${treeLeaves.length}`, spent: `${nfCuts}:${nfList.length}` });
   const leavesKept = () => treeLeaves.map((x) => x.toString(16).padStart(64, '0')).join('');
   const leavesKeep = (str) => {
     if (typeof str !== 'string' || str.length % 64 !== 0 || !/^[0-9a-f]*$/.test(str)) return false;
-    treeLeaves.length = 0; built = null;
+    cutLeaves();
     for (let i = 0; i < str.length; i += 64) treeLeaves.push(BigInt('0x' + str.slice(i, i + 64)));
     return true;
   };
@@ -158,7 +166,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
   const nullifiersKept = () => nfList.map((h) => h.slice(2)).join('');
   const nullifiersKeep = (str) => {
     if (typeof str !== 'string' || str.length % 64 !== 0 || !/^[0-9a-f]*$/.test(str)) return false;
-    nfList.length = 0; nfSet.clear();
+    cutNullifiers();
     for (let i = 0; i < str.length; i += 64) { const h = '0x' + str.slice(i, i + 64); nfList.push(h); nfSet.add(h); }
     return true;
   };
@@ -167,18 +175,35 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
   const syncNullifiers = (leader) => (nfRun = nfRun.catch(() => {}).then(() => readNullifiers(leader)));
   async function readNullifiers(leader) {
     if (typeof leader.nullifiers !== 'function' || !nfRoute) return null;
-    for (let guard = 0; guard < 1000; guard++) {
-      const r = await leader.nullifiers(nfList.length, 1000);
+    const pageAt = async (at) => {
+      const r = await leader.nullifiers(at, SPENT_PAGE);
       if (!r || r.ok === false) { if (r && r.status === 404) nfRoute = false; return null; }
       const total = Number(r.total), list = Array.isArray(r.nullifiers) ? r.nullifiers : null;
-      if (!Number.isInteger(total) || total < 0 || !list) return null;
-      if (total < nfList.length) { nfList.length = 0; nfSet.clear(); continue; }
+      return Number.isInteger(total) && total >= 0 && list ? { total, list } : null;
+    };
+    const take = (list) => {
       for (const h of list) {
         const x = String(h).toLowerCase();
-        if (!/^0x[0-9a-f]{64}$/.test(x)) return null;
+        if (!/^0x[0-9a-f]{64}$/.test(x)) return false;
         nfList.push(x); nfSet.add(x);
       }
-      if (nfList.length >= total || !list.length) return nfSet;
+      return true;
+    };
+    for (let guard = 0; guard < 1000; guard++) {
+      const p = await pageAt(nfList.length);
+      if (!p) return null;
+      if (p.total < nfList.length) { cutNullifiers(); continue; }
+      if (!take(p.list)) return null;
+      if (nfList.length >= p.total || !p.list.length) return nfSet;
+      // The pages after the first side by side, and taken in their order. One that is shorter than the first, or could not be read, ends the row: the next round asks from where the list stands.
+      const size = p.list.length, from = nfList.length;
+      if (size < 200) continue;
+      const row = await Promise.all(Array.from({ length: Math.min(SPENT_AHEAD, Math.ceil((p.total - from) / size)) }, (_, i) => pageAt(from + i * size).catch(() => null)));
+      for (const [i, q] of row.entries()) {
+        if (!q || q.total < nfList.length || nfList.length !== from + i * size) break;
+        if (!take(q.list)) return null;
+      }
+      if (row.at(-1) && nfList.length >= row.at(-1).total) return nfSet;
     }
     return null;
   }
@@ -194,14 +219,14 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         for (const l of page.leaves) treeLeaves.push(BigInt(l));
         built = null;
       }
-      if (treeLeaves.length > total) { treeLeaves.length = total; built = null; }
+      if (treeLeaves.length > total) cutLeaves(total);
     };
     const tree = () => (built && built.n === treeLeaves.length ? built.tree : (built = { n: treeLeaves.length, tree: Z.tree(treeLeaves) }).tree);
-    if (treeLeaves.length > total) { treeLeaves.length = 0; built = null; }
+    if (treeLeaves.length > total) cutLeaves();
     await grow();
     let t = treeLeaves.length === total ? tree() : null;
     if (!t || t.root !== want) {
-      treeLeaves.length = 0; built = null;
+      cutLeaves();
       await grow();
       t = treeLeaves.length === total ? tree() : null;
       if (!t || t.root !== want) throw new Error('tacit-chain-wallet: the notes the leader serves do not make the root it reports');
@@ -226,7 +251,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         const t = Z.tree(treeLeaves.slice(0, count));
         if (t.root === want) return t;
       }
-      treeLeaves.length = 0; built = null;
+      cutLeaves();
     }
     throw new Error('tacit-chain-wallet: the notes the leader serves do not make the chain’s root at the snapshot');
   }
@@ -363,13 +388,39 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     };
   }
 
-  async function scan(k, leader, { from = 0, known = [], keep = true, onPage = null } = {}) {
+  async function scan(k, leader, o = {}) {
+    const run = { over: false };      // (a read that stopped, for an error too, asks for no more pages)
+    try { return await scanPages(k, leader, run, o); } finally { run.over = true; }
+  }
+  async function scanPages(k, leader, run, { from = 0, known = [], keep = true, onPage = null }) {
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
     let next = from, rounds = 0;
-    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip): the largest page a leader gives, six ahead. Each is given to the workers as
-    // it lands, so they have the next one before this thread is done with the one before.
+    // The list is long and each page is a round trip: after the first, SCAN_AHEAD pages are on their way at a time, the next one asked for as one lands. (Not as one is opened: the first waits for
+    // its workers to start, and nothing was asked for meanwhile.) No more than SCAN_HELD wait to be opened. Each is given to the workers as it lands, so they have the next one before this
+    // thread is done with the one before.
     const ahead = new Map();
+    let reading = 0, size = 0, asked = 0, total = 0, tail = null;
+    // one page of thirty that fails does not fail them all: it is asked for once more
+    const askPage = async (at) => {
+      for (let last = false; ; last = true) {
+        try {
+          const page = await leader.notes(at, SCAN_PAGE);
+          if (page?.ok !== false) return page;
+          if (last || run.over) throw new Error(`tacit-chain-wallet: the chain's notes could not be read just now (${page.status})`);
+        } catch (e) { if (last || run.over) throw e; }
+        await new Promise((ok) => setTimeout(ok, AGAIN_MS));
+      }
+    };
+    const landed = (page) => {
+      if (Number.isSafeInteger(page?.total)) total = page.total;
+      // The spent list is read to its end once the last page of notes is in (so no note is told of whose spend came before it), while the pages in hand are still being opened.
+      if (record && page?.next >= page?.total) tail ||= syncNullifiers(leader).catch(() => null);
+      askAhead();
+    };
+    const askAhead = () => {
+      while (!run.over && size && reading < SCAN_AHEAD && asked < total && asked < next + size * SCAN_HELD) { const at = asked; asked += size; pageAt(at); }
+    };
     const openPage = async (page) => {
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
@@ -378,7 +429,12 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     };
     const pageAt = (at) => {
       let p = ahead.get(at);
-      if (!p) { const read = Promise.resolve(leader.notes(at, SCAN_PAGE)); ahead.set(at, (p = { read, opened: read.then(openPage) })); p.opened.catch(() => {}); }
+      if (!p) {
+        reading++;
+        const read = askPage(at).then((page) => { reading--; landed(page); return page; }, (e) => { reading--; run.over = true; throw e; });
+        ahead.set(at, (p = { read, opened: read.then(openPage) }));
+        p.opened.catch(() => {});
+      }
       return p;
     };
     for (;;) {
@@ -387,8 +443,9 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
       const at = pageAt(next), page = await at.read;
       ahead.delete(next);
       const got = page.leaves.length;      // (a leader may give fewer than it is asked for: the pages ahead are then asked for where its own will begin)
-      if (got >= 200 && page.next === next + got) for (let i = page.next; i < page.total && i < page.next + got * SCAN_AHEAD; i += got) pageAt(i);
-      // (on a long read the spent list, many pages too, is read beside the notes; what is added to it meanwhile is read at the end, below. One page of notes: it is read once, at the end)
+      if (got >= 200 && page.next === next + got && got !== size) { size = got; asked = page.next; }
+      askAhead();
+      // (on a long read the spent list, many pages too, is read beside the notes; what is added to it meanwhile is read once the last page is in, `landed`. One page of notes: it is read once, after it)
       if (record && rounds === 1 && page.next < page.total) syncNullifiers(leader).catch(() => {});
       if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const { memos, said } = await at.opened;
@@ -409,7 +466,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     const spent = [];
     // A leader's spends are read as its whole list: a note's own nullifier is never asked about on its own, which would tell the leader every note
     // a wallet holds. A list that could not be read leaves the scan to be tried again. (A caller's own leader with no `state` answers `spent` itself.)
-    const spentSet = record ? await syncNullifiers(leader).catch(() => null) : null;
+    const spentSet = record ? (await tail) || (await syncNullifiers(leader).catch(() => null)) : null;
     if (record && !spentSet) throw new Error('tacit-chain-wallet: the chain\'s spent list could not be read just now');
     for (const n of mine) {
       const own = Z.ownedKeys(k.zk, n.s);
@@ -420,7 +477,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     return { notes, spent, next };
   }
 
-  return { keys, address, encodeAddress, decodeAddress, chainAddressHash, resolve, publish, spend, scan, makeNote, leavesKept, leavesKeep, nullifiersKept, nullifiersKeep, syncNullifiers, nullifierPrefix, snapshotTree, voteSpend, Z };
+  return { keys, address, encodeAddress, decodeAddress, chainAddressHash, resolve, publish, spend, scan, makeNote, leavesKept, leavesKeep, nullifiersKept, nullifiersKeep, listsAt, syncNullifiers, nullifierPrefix, snapshotTree, voteSpend, Z };
 }
 
 export { sha256, lockOp };

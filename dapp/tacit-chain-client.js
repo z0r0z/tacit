@@ -200,6 +200,11 @@ export async function chainStatus({ cfg, rpcCall, fetchImpl = (...a) => globalTh
   return { height: Number(height), lastLanded: Number(lastLanded), pool, shares, leader };
 }
 
+/// What a chain's contract answers for its own name and for TAC's asset, by the contract's address. Both are constants in its code (no proxy), so a page need not ask; any other contract is asked.
+export const KNOWN_CHAINS = {
+  '0x00000000000a9147ffd8d41d152d730ca5f84e6c': { chain: '9f37b5d63a21e8f8d4fb57cfee82681877fd344b61a5bedf6c5f19d1fb396f9d', asset: '18449ee50d1514fd1f8124bacf8e4ac738d73a44ea66508422a3fca21b276a11' },
+};
+
 // opens the chain's memos in workers when the page has them (the wallet opens them itself otherwise); one set of workers for the page
 const sharedMemoWorkers = makeChainMemoWorkers();
 
@@ -278,13 +283,17 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   const notesKey = (K) => `tacit-chain-notes-v1:${cfg.blocks.toLowerCase()}:${K.lane}`;
   const leavesKey = () => `tacit-chain-leaves-v1:${cfg.blocks.toLowerCase()}`;
   const nullifiersKey = () => `tacit-chain-nullifiers-v1:${cfg.blocks.toLowerCase()}`;
+  // (the two lists are a megabyte and a half: written when they changed, not on every look)
+  let leavesAt = -1, spentAt = -1;
+  const keepLeaves = () => { const at = w.listsAt().leaves; if (at !== leavesAt) try { storage?.setItem(leavesKey(), w.leavesKept()); leavesAt = at; } catch {} };
+  const keepSpent = () => { const at = w.listsAt().spent; if (at !== spentAt) try { storage?.setItem(nullifiersKey(), w.nullifiersKept()); spentAt = at; } catch {} };
   const save = () => {
     // (spent notes are kept too, for the notes a governance vote counts as they stood at a proposal's snapshot; `hist`: the notes were read from the
     // first one on, so none that was spent has been missed)
     const rec = (n) => ({ ...n, value: String(n.value), leaf: String(n.leaf) });
     for (const K of sets()) { try { storage?.setItem(notesKey(K), JSON.stringify({ next: K.st.next, hist: !!K.st.hist, notes: K.st.notes.map(rec), spent: (K.st.spent || []).map(rec) })); } catch {} }
-    try { storage?.setItem(leavesKey(), w.leavesKept()); } catch {}
-    try { storage?.setItem(nullifiersKey(), w.nullifiersKept()); } catch {}
+    keepLeaves();
+    keepSpent();
   };
   const loadSet = (K) => {
     try {
@@ -296,12 +305,15 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     for (const K of sets()) loadSet(K);
     try { w.leavesKeep(storage?.getItem(leavesKey()) || ''); } catch {}
     try { w.nullifiersKeep(storage?.getItem(nullifiersKey()) || ''); } catch {}
+    ({ leaves: leavesAt, spent: spentAt } = w.listsAt());
   };
   const proverP = () => (prover ||= Promise.resolve(system()).then((s) => ({ prove: (input, o) => s.prove(input, o) })));
 
   async function ready() {
     if (w) return;
-    const [chain, asset] = await Promise.all([call('CHAIN()'), call('TAC_ASSET()')]);
+    const known = KNOWN_CHAINS[cfg.blocks.toLowerCase()];
+    const [chain, asset] = known ? [known.chain, known.asset] : await Promise.all([call('CHAIN()'), call('TAC_ASSET()')]);
+    if (w) return;      // (another call was asking too)
     chainHex = '0x' + chain;
     w = makeChainWallet({ poseidon, prover: { prove: async (i, o) => (await proverP()).prove(i, o) }, chain: '0x' + chain, asset: BigInt('0x' + asset), openMany: memoWorkers });
     const before = keyset(w.keys(chainSeed(priv)));
@@ -324,16 +336,29 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   const partKeep = (K, next, found) => {
     try {
       storage?.setItem(partKey(K), JSON.stringify({ start: K.st.next, next, found: found.map((n) => ({ index: n.index, value: String(n.value), s: hx(n.s), leaf: String(n.leaf) })) }));
-      storage?.setItem(leavesKey(), w.leavesKept());
     } catch { }
+    keepLeaves();
   };
   async function scan() {
     await ready();
-    for (const K of sets()) {
-      const part = partRead(K), had = K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) }));
+    // What a share is worth is asked for as the last page comes in: the page wants the balance's worth next, and need not wait again for it.
+    const page = async (from, limit) => { const r = await leader.notes(from, limit); if (r?.next >= r?.total) rateNear().catch(() => {}); return r; };
+    // Two sets of keys that start at the same note are looked for side by side, and each page is asked for once: the second to want it takes what the first asked for.
+    const asked = new Map();
+    const shared = (from, limit) => {
+      const k = `${from}:${limit}`;
+      let p = asked.get(k);
+      if (p) { asked.delete(k); return p; }
+      const gone = () => { if (asked.get(k) === p) asked.delete(k); };      // (one that failed is asked for again, by either)
+      asked.set(k, (p = page(from, limit)));
+      p.then((r) => { if (r?.ok === false) gone(); }, gone);
+      return p;
+    };
+    const look = async ({ K, part, start }, notes) => {
+      const had = K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) }));
       const have = new Set(had.map((n) => n.index));
       const known = part ? [...had, ...part.found.filter((n) => !have.has(n.index)).map((n) => ({ ...n, s: hexBytes(n.s) }))] : had;
-      const r = await w.scan(K.k, leader, { from: part ? part.next : K.st.next, known, onPage: ({ next, mine, pages }) => { if (pages % 4 === 0) partKeep(K, next, mine); } });
+      const r = await w.scan(K.k, { ...leader, notes }, { from: start, known, onPage: ({ next, mine, pages }) => { if (pages % 4 === 0) partKeep(K, next, mine); } });
       const from = K.st.next, stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
       K.st.next = Math.max(K.st.next, r.next);
       K.st.notes = r.notes.map(stored);
@@ -342,7 +367,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       for (const n of r.spent) gone.set(leafKey(n.leaf), stored(n));
       K.st.spent = [...gone.values()];
       if (from === 0) K.st.hist = true;
-    }
+    };
+    const todo = sets().map((K) => { const part = partRead(K); return { K, part, start: part ? part.next : K.st.next }; });
+    if (todo.length > 1 && todo.every((t) => t.start === todo[0].start)) {
+      const bad = (await Promise.allSettled(todo.map((t) => look(t, shared)))).find((x) => x.status === 'rejected');
+      if (bad) throw bad.reason;
+    } else for (const t of todo) await look(t, page);
     save();
     for (const K of sets()) try { storage?.removeItem?.(partKey(K)); } catch { }
     return balance();
@@ -367,6 +397,15 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function rate() {
     const [pool, shares] = await Promise.all([call('pool()'), call('shares()')]);
     return { pool: big(pool), shares: big(shares) };
+  }
+  // The same for what is only shown: one asked for in the last few seconds will do (it moves by the block). A payment reads its own.
+  let near = null;
+  function rateNear() {
+    if (!near || Date.now() - near.at > 5e3) {
+      const n = near = { at: Date.now(), p: rate() };
+      n.p.catch(() => { if (near === n) near = null; });
+    }
+    return near.p;
   }
   // The leader asked for incoming payments, kept for a minute (or to the end of its slot) so the poll does not ask for its fee each time.
   let lastBase = null;
@@ -396,7 +435,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const got = [];
     for (const K of sets()) got.push(...(await w.scan(K.k, { notes: async () => page, spent: async () => false }, { from: 0, known: [], keep: false })).notes.filter((x) => !skip.has(leafKey(x.leaf))));
     if (!got.length) return [];
-    const at = await rate();
+    const at = await rateNear();
     return got.map((x) => ({ key: leafKey(x.leaf), units: worthOf(BigInt(x.value), at) }));
   }
   // (a note under the keys from before the PQ ID names them, k, and is spent under them)
@@ -812,7 +851,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     resolve: async (hash) => { await ready(); return w.resolve(hash, leader); },
     recipientOf,
     resubmit: (e, o = {}) => submit({ submission: e.submission, nullifiers: e.nullifiers }, e.extra || {}, { kind: e.kind, units: e.units, base: e.lead || cfg.leader, ...o }),
-    worth: async () => worthOf(balance(), await rate()),
+    worth: async () => worthOf(balance(), await rateNear()),
     settling: () => settling() > 0n || held().length > 0,
     async incoming() {
       return (await listIncoming()).reduce((t, x) => t + x.units, 0n);
@@ -825,7 +864,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     pqExits: async () => { const s = await leader.state().catch(() => null); return s?.pqExits === true; },
     async noteList() {
       await ready();
-      const r = await rate();
+      const r = await rateNear();
       return allNotes().map((n) => ({ key: leafKey(n.leaf), units: worthOf(BigInt(n.value), r) }));
     },
     has: (key) => allNotes().some((x) => leafKey(x.leaf) === key),

@@ -2228,11 +2228,21 @@ function chainScan(force = false) {
   // On /spx/ the panel waits for V1's balance. A browser's first read of each is a long download (V1's history 9 MB, the Tacit chain's notes 15 MB), and side by side they halve each other's
   // share of the link: V1's goes first there, for a minute at most. A read that was asked for by an action (`force`) never waits.
   if (!force && hxSpxPage() && !P.scan && !mine.at && !mine.waited) return mine.later ||= Promise.race([scanPrivate().catch(() => {}), sleep(60e3)]).then(() => { mine.waited = true; return CH === mine ? chainScan() : null; });
-  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null; return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
-    .then(([b, inc]) => { mine.bal = b; mine.err = null; chainIncoming(mine, inc); chainClient().then((c) => chainRecvLook(mine, c, { notes: true, pending: c.incomingLast?.() })); return b; }, (e) => { mine.err = e; return null; })
+  // (what is on its way is asked for beside the balance's worth and told after it: the balance does not wait for it)
+  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => {
+    mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null;
+    const coming = c.incoming ? c.incoming().catch(() => null) : Promise.resolve(null);
+    return c.worth().then((b) => { mine.bal = b; mine.err = null; coming.then((inc) => chainCame(mine, c, inc)); return b; });
+  })).catch((e) => { mine.err = e; return null; })
     .finally(() => { mine.scanP = null; mine.at = Date.now(); if (CH === mine) { try { if (hxSendChainAuto() || hxSendAuto()) { const f = document.activeElement?.id; paintHx(); if (f) document.getElementById(f)?.focus(); } hxBalPaint(); dashSoon();
       if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } } catch { } } });
   return p;
+}
+function chainCame(mine, c, inc) {
+  const was = mine.incoming ?? 0n;
+  chainIncoming(mine, inc);
+  chainRecvLook(mine, c, { notes: true, pending: c.incomingLast?.() });
+  if (CH === mine && (mine.incoming ?? 0n) !== was) { hxBalPaint(); dashSoon(); }
 }
 function chainIncoming(mine, inc) {
   if (inc == null) return;
