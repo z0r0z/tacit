@@ -585,12 +585,14 @@ function coin(t, cls = '', later = false) {
 }
 const TINT = { USDC: '#2775CA', USDT: '#26A17B', DAI: '#F5AC37', wstETH: '#00A3FF', WETH: '#627EEA' };
 function letter(t, cls) { return `<span class="tk letter ${cls}" style="--c:${(!t.custom && TINT[t.sym]) || '#8F8979'}" aria-hidden="true">${t.custom ? '?' : esc((t.sym || '?').replace(/^w(?=[A-Z])/, '').slice(0, 1).toUpperCase())}</span>`; }
-function amtFmt(v, dec) {
-  const n = Number(v) / 10 ** dec;
-  const dp = n >= 1000 ? 2 : n >= 1 ? 4 : n >= 0.01 ? 6 : 8;
-  return fmtUnits(v, dec, Math.min(dp, dec));
-}
+const placesOf = (v, dec) => { const n = Number(v) / 10 ** dec; return Math.min(n >= 1000 ? 2 : n >= 1 ? 4 : n >= 0.01 ? 6 : 8, dec); };   // (the decimals an amount is written with)
+function amtFmt(v, dec) { return fmtUnits(v, dec, placesOf(v, dec)); }
 const tidy = (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+// Amounts one under the other (the routes of a swap): as many decimals in each as in the longest, so that their points line up. A zero is put back only where the amount was read that far.
+function amtCol(vs, dec) {
+  const figs = vs.map((v) => tidy(amtFmt(v, dec))), len = (t) => (t.split('.')[1] || '').length, most = Math.max(0, ...figs.map(len));
+  return figs.map((t, i) => { const add = Math.min(most, placesOf(vs[i], dec)) - len(t); return add > 0 ? `${t}${t.includes('.') ? '' : '.'}${'0'.repeat(add)}` : t; });
+}
 function balFmt(v, dec) {
   const n = Number(v) / 10 ** dec;
   return n > 0 && n < 1 ? tidy(fmtUnits(v, dec, Math.min(Math.max(4, Math.ceil(-Math.log10(n)) + 3), 8, dec))) : amtFmt(v, dec);
@@ -1195,8 +1197,8 @@ function quotePaint() {
     const top = list.find((x) => x.best) || list.reduce((a, b) => (b.out > a.out ? b : a));
     let shown = list;
     if (list.length > 4 && S.routesAll !== `${S.pay}>${S.get}`) { shown = list.slice(0, 3); if (r && !shown.includes(r)) shown = [...shown.slice(0, 2), r]; }
-    const more = list.length - shown.length;
-    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(tidy(amtFmt(x.out, get.dec)))}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.sv && !sure(x) && x.out > top.out ? `<small title="Not run against the chain yet, so the marked route goes first">${x.note === 'checking…' ? '&nbsp;' : 'untested'}</small>` : x.out < top.out ? `<small>${lessOf(x.out, top.out)}</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
+    const more = list.length - shown.length, figs = amtCol(shown.map((x) => x.out), get.dec);
+    rows.innerHTML = `<div class="rows-h"><span>Route</span><span>${q.more > 0 ? '<i class="more-q" aria-label="more quotes coming"></i>' : ''}${esc(get.sym)} out</span></div>${shown.map((x, i) => `<button type="button" role="radio" aria-checked="${x.k === r?.k}" data-route="${esc(x.k)}"><span class="rt"><b>${venueMark(x.name)}${esc(x.name)}</b>${noteOf(x, q) ? `<small>${noteOf(x, q)}</small>` : ''}</span><span class="ra"><span>${esc(figs[i])}</span>${x === top && list.length > 1 ? '<em>best</em>' : x.sv && !sure(x) && x.out > top.out ? `<small title="Not run against the chain yet, so the marked route goes first">${x.note === 'checking…' ? '&nbsp;' : 'untested'}</small>` : x.out < top.out ? `<small>${lessOf(x.out, top.out)}</small>` : x.out > top.out ? `<small title="The marked route is preferred when it pays within 1% of the best">${(Number(x.out - top.out) * 100 / Number(top.out)).toFixed(2)}% more</small>` : ''}</span><span class="rd" aria-hidden="true"></span></button>`).join('')}${more ? `<button type="button" class="more" data-routes-all>${more} more quote${more > 1 ? 's' : ''}</button>` : ''}`;
   }
   const lines = first ? (kind === 'private' || kind === 'pout' ? ['Price', 'Price impact', 'Relay fee'] : ['Price', 'At least', 'Price impact', 'Network fee']).map((k) => [k, '…']) : [];
   if (r) {
