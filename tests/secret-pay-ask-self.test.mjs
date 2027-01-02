@@ -17,12 +17,13 @@ const to = secret.poolWalletFor(new Uint8Array(32).fill(8), 'mainnet').addressSt
 const RELAY = secret.poolWalletFor(new Uint8Array(32).fill(9), 'mainnet').addressString;
 const notes = [{ asset: '0x' + ASSET, value: '100000000', nf: '0x01', txid: 'aa'.repeat(32), leafIndex: 0 }];
 
-let log;
+let log, n = 0n;                                                          // (n: each case is a payment of its own; the same one asked for again is tests/pool-send-once.test.mjs)
+const refused = (error, status = 400) => Object.assign(new Error(error), { status, body: { error } });
 function stub({ fee = 1000n, quote = true, submit = true, status = () => null, payee = RELAY } = {}) {
-  log = { quotes: 0, submits: 0, statuses: 0, proofs: 0, posts: 0, asks: [] };
+  n++; log = { quotes: 0, submits: 0, statuses: 0, proofs: 0, posts: 0, asks: [] };
   client.relayInfo = async () => (fee == null ? null : { address: RELAY, fees: { ['0x' + ASSET]: fee.toString() } });
   client.quote = async () => { log.quotes++; if (!quote) throw new Error('quote table full'); return { fee: fee.toString(), address: payee, bind: { txid: 'bb'.repeat(32), vout: 0 }, quoteId: 'q1' }; };
-  client.submit = async () => { log.submits++; if (submit !== true) throw new Error(submit); return { id: 's1' }; };
+  client.submit = async () => { log.submits++; if (submit !== true) throw submit; return { id: 's1' }; };
   client.relayStatus = async () => status(++log.statuses);
   client.walletNotes = async () => notes;
   client.anchorAndPaths = async (inputs) => ({ hAnchor: 900000, root: '0x00', notes: inputs, tip: 900010 });
@@ -33,14 +34,13 @@ function stub({ fee = 1000n, quote = true, submit = true, status = () => null, p
   pool.prove = async () => { log.proofs++; return { payload: new Uint8Array(4), payloadHex: '00000000' }; };
 }
 const tacit = { DUST: 546, p2wpkhScript: () => new Uint8Array(22), wallet: { pub: new Uint8Array(33), xonly() { log.posts++; throw new Error('SELF_POST'); } } };
-const pay = (opts = {}) => secret.payPrivately(tacit, { poolWallet: pw, to, amount: 5000n, asset: ASSET, ...opts });
+const pay = (opts = {}) => secret.payPrivately(tacit, { poolWallet: pw, to, amount: 5000n + n, asset: ASSET, ...opts });
 const asker = (answer) => async (why, d) => { log.asks.push([why, d?.timedOut ?? null]); return typeof answer === 'function' ? answer(why, d) : answer; };
 const posted = (p) => assert.rejects(p, /SELF_POST/);
 const declined = (p, msg) => assert.rejects(p, (e) => e.relayDeclined === true && e.said === true && e.message === msg);
 const NO_RELAY = 'The relay can’t take this one right now. Nothing was sent.';
-const SLOW = 'The relay hasn’t posted it yet and may still. Nothing else was sent; check your balance before paying again.';
-// Still queued when it timed out: its notes are set aside for half an hour.
-const SLOW_HELD = 'The relay hasn’t posted it yet and may still. Nothing else was sent; the TAC it would spend is set aside for half an hour, so it is not paid twice.';
+// Still queued when it timed out, or handed over and never answered: its notes are set aside for half an hour.
+const SLOW_HELD = 'The relay hasn’t posted it yet and may still. Nothing else was sent, and its TAC is set aside for half an hour. Pressing again checks on this same payment: it can only go out once.';
 
 // (a) The relay cannot quote: no fee listed, or the quote fails.
 stub({ fee: null }); await posted(pay());
@@ -84,10 +84,12 @@ assert.deepEqual(log.asks, [['relay-slow', true]], 'asked once: the rebuild goes
 assert.equal(log.posts, 1); assert.equal(log.proofs, 2, 'rebuilt and proved again without the bind');
 
 // The relay reports it dropped, or the hand-off fails: asked, not timed out.
-stub({ status: () => ({ state: 'dropped', reason: 'carrier not confirmed' }) }); await declined(pay({ askSelf: asker(false) }), SLOW);
+stub({ status: () => ({ state: 'dropped', reason: 'carrier not confirmed' }) }); await declined(pay({ askSelf: asker(false) }), NO_RELAY);
 assert.deepEqual(log.asks, [['relay-slow', false]]);
-stub({ submit: 'HTTP 502' }); await declined(pay({ askSelf: asker(false) }), SLOW);
-assert.deepEqual(log.asks, [['relay-slow', false]]); assert.equal(log.posts, 0);
+stub({ submit: refused('relayer busy', 503) }); await declined(pay({ askSelf: asker(false) }), NO_RELAY);
+assert.deepEqual(log.asks, [['relay-slow', false]]); assert.equal(log.posts, 0); assert.equal(log.submits, 1);
+stub({ submit: Object.assign(new Error('HTTP 502'), { status: 502 }) }); await declined(pay({ askSelf: asker(false) }), SLOW_HELD);
+assert.deepEqual(log.asks, [['relay-slow', false]]); assert.equal(log.posts, 0); assert.equal(log.submits, 3, 'an answer that is no refusal is asked for again, and then it may have it');
 stub({ status: () => ({ state: 'dropped' }) }); await posted(pay());
 assert.equal(log.posts, 1, 'no askSelf: posted from the Bitcoin address, as before');
 
@@ -96,7 +98,7 @@ for (const status of [() => ({ state: 'rejected', reason: 'nullifier already spe
   stub({ status }); await assert.rejects(pay({ askSelf: asker(true) }), /already being spent/);
   assert.deepEqual(log.asks, []); assert.equal(log.posts, 0);
 }
-stub({ submit: 'conflict: nullifier held by another payload' }); await assert.rejects(pay({ askSelf: asker(true) }), /already being spent/);
+stub({ submit: refused('conflict: nullifier held by another payload') }); await assert.rejects(pay({ askSelf: asker(true) }), /already being spent/);
 assert.deepEqual(log.asks, []);
 
 // The relay posts it while the question is open: the question ends and the payment counts as relayed.

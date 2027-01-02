@@ -53,7 +53,7 @@ const tacit = {
   signP2wpkhInput: () => [new Uint8Array(64), new Uint8Array(33)], signTaprootScriptPathInput: () => [new Uint8Array(64)],
   txid: (tx) => (tx.inputs[0].txid === 'cd'.repeat(32) ? 'c0'.repeat(32) : 'e1'.repeat(32)),   // the commit spends sats, the reveal spends the commit
   serializeTx: () => new Uint8Array(10), broadcast: async () => {},
-  broadcastWithRetry: async () => { if (refuseReveal) throw new Error('bad-txns'); sent = true; },
+  broadcastWithRetry: async () => { if (refuseReveal) throw new Error('API 400: bad-txns'); sent = true; },
 };
 const REVEAL = 'e1'.repeat(32);
 const note = { assetId: ASSET, txid: TXID, vout: 0, amount: AMOUNT.toString(), blinding: blindHex };
@@ -75,7 +75,7 @@ const listed = { asset: '0x' + ASSET, value: String(7n * 10n ** 8n), nf: '0x01',
 
 // ── shieldNote ──
 mem.clear(); sent = false;
-assert.deepEqual(pendingView([listed], ASSET, pw), { live: [listed], settling: 0n, leaving: 0n, paying: 0n, shields: [], refused: [] }, 'nothing is joining before a shield');
+assert.deepEqual(pendingView([listed], ASSET, pw), { live: [listed], held: 0n, settling: 0n, leaving: 0n, paying: 0n, shields: [], refused: [] }, 'nothing is joining before a shield');
 const r = await shieldNote(tacit, { note, poolWallet: pw });
 assert.ok(sent, 'the shield went out');
 assert.equal(r.revealTxid, REVEAL);

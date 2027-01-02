@@ -30,7 +30,7 @@ const FEE = 1000n, COMMIT_COIN = 'cd';
 let W;
 const world = (...values) => {
   mem.clear();
-  W = { n: 0, height: 900, fee: FEE, feed: [], nfs: new Set(), built: new Map(), quotes: new Map(), held: new Map(), loads: new Map(), txs: new Map(), spentBy: new Map(), mempool: [], lots: new Set(),
+  W = { n: 0, height: 900, fee: FEE, feed: [], nfs: new Set(), built: new Map(), quotes: new Map(), held: new Map(), loads: new Map(), carriers: new Map(), txs: new Map(), spentBy: new Map(), mempool: [], lots: new Set(),
     lose: { submit: [], tx: [], look: false, status: false }, asks: [], answer: false, submits: 0, proofs: 0, opened: new Map(), returned: new Set(), full: false,
     coins: Array.from({ length: 12 }, (_, i) => ({ txid: sha(`${COMMIT_COIN}${i}`), vout: 0, value: 100000 })) };
   for (const v of values) enter([note(me.addressString, v, ++W.n)], sha(`in${W.n}`));
@@ -105,7 +105,7 @@ client.relayStatus = async (id) => {
   if (!p) throw says(404, 'unknown payload');
   return { id, state: p.state, reason: p.reason || null, carrier: p.txid || null };
 };
-const relayPosts = () => { for (const [id, p] of W.loads) if (p.state === 'held') { Object.assign(p, { state: 'broadcast', txid: sha(id) }); W.mempool.push({ txid: p.txid, built: p.built }); } };
+const relayPosts = () => { for (const [id, p] of W.loads) if (p.state === 'held') { Object.assign(p, { state: 'broadcast', txid: sha(id) }); W.mempool.push({ txid: p.txid, built: p.built }); W.carriers.set(p.txid, [{ value: 546, scriptpubkey: strip(p.built.exit?.scriptPubKey || '') }]); } };
 const relayDrops = () => { for (const [id, p] of W.loads) if (p.state === 'held') { p.state = 'dropped'; for (const [nf, x] of W.held) if (x === id) W.held.delete(nf); } };
 
 // ---- Bitcoin, and the wallet's own address on it ----
@@ -133,7 +133,7 @@ globalThis.fetch = async (url) => {
   const [, id, vout] = /\/tx\/([0-9a-f]{64})(?:\/outspend\/(\d+))?$/.exec(String(url)) || [];
   const answer = (o, status = 200) => ({ ok: status === 200, status, json: async () => o });
   if (vout != null) return answer({ spent: W.spentBy.has(`${id}:${vout}`), ...(W.spentBy.has(`${id}:${vout}`) ? { txid: W.spentBy.get(`${id}:${vout}`) } : {}) });
-  if (W.txs.has(id)) return answer({ txid: id, vout: [] });
+  if (W.txs.has(id) || W.carriers.has(id)) return answer({ txid: id, vout: W.carriers.get(id) || [] });
   return W.lots.has(`${id}:0`) ? answer({ txid: id, vout: [{ value: 546, scriptpubkey: '0014' + '11'.repeat(20) }] }) : answer(null, 404);
 };
 const lotNote = { amount: 7000n, blinding: 987654321n }, lotC = pool.commitXY(lotNote.amount, '0x' + lotNote.blinding.toString(16).padStart(64, '0'));
@@ -428,6 +428,37 @@ test('TAC taken out to a sale key: a lost answer is asked for again, and the rel
   assert.deepEqual(await secret.relayWordOn(told[0].id), { txid: r.revealTxid });
   assert.equal(await secret.relayWordOn('p?').then((w) => w.ended), 'dropped');
   W.lose.status = true; assert.equal(await secret.relayWordOn(told[0].id), null, 'no answer is not a word');
+});
+
+test('taken out to the same key again it is the same take-out, and comes out once', async () => {
+  const key = secret.saleKey(me, 0), out = (amount = 5000n, k = key) => secret.exitToSaleKey(tacit, { poolWallet: me, amount, asset: ASSET, key: k, told: (x) => W.told = x });
+  const after = async (p, ms = 3) => { await new Promise((ok) => realTimer(ok, ms)); relayPosts(); return p; };
+  const taken = () => 80000n - holds(me) - holds(relay);
+  for (const lose of [['lost'], ['never', 'never', 'never'], []]) {     // its answer is lost; it never arrives; it is slow
+    world(20000n, 20000n, 20000n, 20000n);
+    W.lose.submit = [...lose];
+    await assert.rejects(out(), (e) => e.relayDeclined && /may still/.test(e.message));
+    assert.equal(secret.isKept(me, 'salekey', ASSET, 0, 5000n), true);
+    if (lose[0] === 'lost') { await assert.rejects(out(), /may still/); relayPosts(); settle(); }   // (the relay holds its notes, and has posted it by the third press)
+    const r = await after(out());
+    assert.equal(r.resent, lose[0] === 'never' ? undefined : true); assert.equal(r.amount, 5000n); assert.equal(r.fee, FEE); assert.equal(r.exitVout, 0);
+    assert.equal(W.opened.get(r.revealTxid).value, 5000n); settle();
+    assert.equal(taken(), 5000n); assert.equal(secret.isKept(me, 'salekey', ASSET, 0, 5000n), false);
+  }
+  // the relay lets it go: the key is free again, and what is asked for next is another take-out
+  world(20000n, 20000n);
+  await assert.rejects(out(), /may still/); relayDrops();
+  assert.equal((await after(out())).resent, undefined);
+  // one of the same amount to another key, from the same notes, is not taken for it
+  world(20000n);
+  W.lose.submit = ['never', 'never', 'never'];
+  await assert.rejects(out(), /may still/); later();
+  const other = await after(out(5000n, secret.saleKey(me, 1))); settle();
+  const [a, b] = [...W.built.values()].map((x) => x.outputs.map((o) => o.leaf));
+  assert.deepEqual(a, b, 'the two have every leaf in common');
+  W.lose.look = true; await assert.rejects(out(), /Could not check on this payment from before, so nothing was sent/); W.lose.look = false;
+  const r = await after(out()); settle();
+  assert.equal(r.resent, undefined); assert.notEqual(r.revealTxid, other.revealTxid); assert.equal(20000n - holds(me) - holds(relay), 10000n);
 });
 
 test('the pool’s own notes follow that rule', () => {

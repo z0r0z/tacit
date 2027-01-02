@@ -1023,7 +1023,16 @@ const going = (el, words, until = 'it says Sent') => {
   el._going = `${stage}|${until}`;
   say(el, html`<span class="spin" aria-hidden="true"></span>${stage}<span data-tick aria-hidden="true">${n}</span> <span class="mute">Keep this page open until ${until}.</span>`);
 };
-const sayErr = (el, e) => say(el, html`<span class="err">${errText(e)}</span>${/^[0-9a-f]{64}$/.test(e?.commitTxid || '') ? html` <button class="link" type="button" data-recover="${e.commitTxid}" data-pay>Return them to my Bitcoin address</button>` : ''}`);
+const sayErr = (el, e) => say(el, html`<span class="err">${errText(e)}</span>${e?.unsure ? html` ${btcTx(e.txid)}` : ''}${/^[0-9a-f]{64}$/.test(e?.commitTxid || '') ? html` <button class="link" type="button" data-recover="${e.commitTxid}" data-pay>Return them to my Bitcoin address</button>` : ''}`);
+// A payment nobody answered for is kept by what makes it (tacit.js, sats/secret.js), and the same one pressed again is that one: what it may have taken off the balance does not hold that press back.
+// `unanswered`: the last such payment from the Bitcoin address, as it was asked for.
+let unanswered = null;
+const sendOnce = async (key, go) => {
+  try { const r = await go(); if (!r?.again) unanswered = null; return r; }
+  catch (e) { if (e?.unsure) unanswered = key; throw e; }
+};
+const lastPress = (r, what = 'payment') => (r?.resent ? ` This is the ${what} from your last press: it went out once.` : '');
+const openNote = (what = 'payment') => html`<p class="note">Your last press of this ${what} is still open. Pressing again finishes that same one: it can only go out once.</p>`;
 $('#status').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-recover]');
   if (!b || !S.key) return;
@@ -1165,10 +1174,10 @@ function setKey(k, { quiet = false } = {}) {
 function forget() {
   S.key = null;
   Object.assign(BTC, { pub: null, at: 0, loading: null, next: null, err: null, sp: null, held: [], addr: null, share: null, got: 0, part: false, sats: 0n, silent: 0n, pending: 0n, silentList: [], coins: [], skip: null, via: 'direct', speed: 'fast' });
-  Object.assign(TAC, { pub: null, at: 0, loading: null, next: null, err: null, pool: null, top2: 0n, settling: 0n, leaving: 0n, paying: 0n, notes: null, vals: [], pw: null, early: null, fee: null, relay: false, share: null });
+  Object.assign(TAC, { pub: null, at: 0, loading: null, next: null, err: null, pool: null, top2: 0n, settling: 0n, leaving: 0n, paying: 0n, held: 0n, notes: null, vals: [], pw: null, early: null, fee: null, relay: false, share: null });
   Object.assign(LOTS, { at: 0, pub: null, res: undefined, armed: null, fee: null });
   actReset(null);
-  FOUND.res = null;
+  FOUND.res = null; unanswered = null;
   say($('#status'), '');
   dropTacitKey();
 }
@@ -1365,6 +1374,8 @@ const poolJobs = (pub) => (readJson(POOL_PAY + pub) || []).filter((j) => j?.id);
 const putPoolJobs = (pub, list) => writeJson(POOL_PAY + pub, list.length ? list : null);
 const patchPoolJob = (pub, id, patch) => putPoolJobs(pub, poolJobs(pub).map((j) => (j.id === id ? { ...j, ...patch } : j)));
 const dropPoolJob = (pub, id) => putPoolJobs(pub, poolJobs(pub).filter((j) => j.id !== id));
+// A payment whose last press ended without an answer (`open`): the same one pressed again is that one. It keeps its key, so there is one listing of it, and they are paid once.
+const poolOpen = (r, v) => poolJobs(S.key?.pubHex).find((j) => (j.open ?? j.state === 'posting') && j.state !== 'gone' && lc(j.to) === lc(r.to) && j.sats === String(v));
 const poolSig = () => (S.key ? poolJobs(S.key.pubHex).map((j) => `${j.id}:${j.state}:${j.err || ''}`).join(',') : '');
 const POOLQ = { v: null, fast: null, at: 0, q: null, n: 0 };
 const poolFast = () => BTC.speed !== 'std';
@@ -1398,6 +1409,7 @@ async function poolCheck(r, v, current, rc, go) {
     if (BTC.pub === S.key?.pubHex && BTC.addr && lc(r.to) === lc(BTC.addr)) throw new Error('That is this wallet’s own Bitcoin address.');
     if (v < POOL_MIN) throw new Error(`Through the pool, pay ${fmt(POOL_MIN, 8, 8)} BTC or more: its own costs come to about 4,000 sats a payment.`);
   } catch (e) { return draw('', errText(e)); }
+  if (poolOpen(r, v)) { draw(html`<div class="kv"><span>They get</span><b class="num">${fmt(v, 8, 8)} BTC</b></div>${openNote()}`); go.disabled = S.sending > 0; return; }
   if (TAC.pub !== S.key?.pubHex) {
     if (TAC.err && !TAC.loading) return draw('', html`Could not read your shielded TAC: ${tacErr(TAC.err)} <button class="link" type="button" data-tac-re>Try again</button>`);
     loadTac().catch(() => {});
@@ -1426,44 +1438,60 @@ async function poolCheck(r, v, current, rc, go) {
   go.disabled = !!err || S.sending > 0;
 }
 async function poolSend(r, v, raw, status, anchor = null) {
-  const X = await getSecret(), pub = S.key.pubHex, pw = TAC.pw, fee = TAC.fee;
-  const shown = POOLQ.v === v && POOLQ.fast === poolFast() ? POOLQ.q : null;
+  const X = await getSecret(), pub = S.key.pubHex, was = poolOpen(r, v);
+  if (TAC.pub !== pub) await loadTac();
+  const pw = TAC.pw, fee = TAC.fee;
+  if (!pw) throw new Error('Could not read your shielded TAC. Nothing was sent. Try again in a moment.');
+  // it is out, and `said` is what the page says of it
+  const out = (id, txid, said) => {
+    const rq = HREQ.v, req = rq && rq.mode === 'btc' && lc(String(raw).trim()) === lc(rq.to) && (!rq.amount || rq.amount === v) ? rq.src : null;
+    patchPoolJob(pub, id, { open: false, ...(req ? { req } : {}) });
+    markPaid('btc', raw, v, txid);
+    say(status, html`<span class="ok">${said}</span> ${btcTx(txid)}`);
+    loadTac(true).catch(() => {});
+    poolTick().catch(() => {});
+    return true;
+  };
+  // (found out since, while this page was open: its line below says where it is)
+  if (was?.txid) return out(was.id, was.txid, `${fmt(v, 8, 8)} BTC: this is the payment from your last press. It went out once; where it is shows in the list above.`);
   const script = X.payoutScriptFor(r.to);
-  const q = await X.saleQuote(v, { fast: poolFast() });
-  if (!q) throw new Error('Could not read the TAC price. Nothing was sent. Try again in a moment.');
-  if (shown && q.units > shown.units + shown.units / 200n) {
-    Object.assign(POOLQ, { v, fast: poolFast(), at: Date.now(), q });
-    throw Object.assign(new Error(`The TAC price moved: this now takes ${fmt(q.units, 8, 2)} TAC. Nothing was sent. Check it and press again.`), { said: true });
+  let q = was ? { units: BigInt(was.units) } : null, info = null;
+  if (!was) {
+    const shown = POOLQ.v === v && POOLQ.fast === poolFast() ? POOLQ.q : null;
+    q = await X.saleQuote(v, { fast: poolFast() });
+    if (!q) throw new Error('Could not read the TAC price. Nothing was sent. Try again in a moment.');
+    if (shown && q.units > shown.units + shown.units / 200n) {
+      Object.assign(POOLQ, { v, fast: poolFast(), at: Date.now(), q });
+      throw Object.assign(new Error(`The TAC price moved: this now takes ${fmt(q.units, 8, 2)} TAC. Nothing was sent. Check it and press again.`), { said: true });
+    }
+    info = await X.poolClientFor('mainnet').relayInfo().catch(() => null);
+    if (!info?.address || info.fees?.['0x' + X.TAC_ASSET_MAINNET] == null) throw new Error('The relay can’t take this one right now. Nothing was sent. Try again in a few minutes.');
   }
-  const info = await X.poolClientFor('mainnet').relayInfo().catch(() => null);
-  if (!info?.address || info.fees?.['0x' + X.TAC_ASSET_MAINNET] == null) throw new Error('The relay can’t take this one right now. Nothing was sent. Try again in a few minutes.');
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  let held = false, res;
+  const id = was?.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let key = was ? X.saleKey(pw, was.counter) : null, res;
   sayTurn(status, 'Getting ready…');
   try {
     res = await withKey(async (t) => {
-      going(status, 'Finding a new key for this payment…');
-      const sk = await X.saleKeys(t, pw, TAC.notes || [], X.TAC_ASSET_MAINNET, { addresses: [info.address] });
-      // a counter one of this browser's jobs holds is not reused: a second tab pressed in the seconds before the first tab's hold is written derives the same free key
-      if (poolJobs(pub).some((j) => j.counter === sk.free && j.state !== 'gone')) throw new Error('Another payment is still being taken out of the pool from this wallet. Nothing was sent. Wait a few minutes, then try again.');
-      const key = X.saleKey(pw, sk.free);
-      putPoolJobs(pub, [...poolJobs(pub), { id, to: r.to, script: bytesToHex(script), sats: v.toString(), units: q.units.toString(), counter: key.counter, state: 'posting', at: Date.now() }]);
-      if (!poolJobs(pub).some((j) => j.id === id)) throw new Error('This browser could not save the payment, so nothing was sent. Free some space or allow this site’s data, then try again.');
-      held = true;
-      return X.exitToSaleKey(t, { poolWallet: pw, amount: q.units, asset: X.TAC_ASSET_MAINNET, key, anchor, maxFee: fee, say: (m) => going(status, m) });
+      if (!was) {
+        going(status, 'Finding a new key for this payment…');
+        const sk = await X.saleKeys(t, pw, TAC.notes || [], X.TAC_ASSET_MAINNET, { addresses: [info.address] });
+        // a counter one of this browser's jobs holds is not reused: a second tab pressed in the seconds before the first tab's hold is written derives the same free key
+        if (poolJobs(pub).some((j) => j.counter === sk.free && j.state !== 'gone')) throw new Error('Another payment is still being taken out of the pool from this wallet. Nothing was sent. Wait a few minutes, then try again.');
+        key = X.saleKey(pw, sk.free);
+        putPoolJobs(pub, [...poolJobs(pub), { id, to: r.to, script: bytesToHex(script), sats: v.toString(), units: q.units.toString(), counter: key.counter, state: 'posting', at: Date.now(), open: true }]);
+        if (!poolJobs(pub).some((j) => j.id === id)) throw new Error('This browser could not save the payment, so nothing was sent. Free some space or allow this site’s data, then try again.');
+      }
+      return X.exitToSaleKey(t, { poolWallet: pw, amount: q.units, asset: X.TAC_ASSET_MAINNET, key, anchor, maxFee: fee ?? 0n, say: (m) => going(status, m), told: (x) => patchPoolJob(pub, id, { relay: x.id, vout: x.vout, at: Date.now() }) });
     }, pub);
   } catch (e) {
-    if (held && !(e?.relayDeclined && /may still/.test(e.message || ''))) dropPoolJob(pub, id);
+    if (e?.relayDeclined && /may still/.test(e.message || '')) throw Object.assign(new Error('The relay hasn’t posted it yet and may still. It goes on by itself while this page is open, and is in the list above. Pressing again checks on this same payment: it can only go out once.'), { said: true, relayDeclined: true });
+    // it is let go when no try of it can still go out (one a few minutes old may be in another tab's hands, still being proved)
+    if (key && !X.isKept?.(pw, 'salekey', X.TAC_ASSET_MAINNET, key.counter, q.units) && !(was && Date.now() - was.at < 10 * 60e3)) dropPoolJob(pub, id);
     throw e;
   }
-  if (res.wait) { dropPoolJob(pub, id); waitView(res, 'f-go', X); return false; }
-  const rq = HREQ.v, req = rq && rq.mode === 'btc' && lc(String(raw).trim()) === lc(rq.to) && (!rq.amount || rq.amount === v) ? rq.src : null;
-  patchPoolJob(pub, id, { state: 'out', txid: res.revealTxid || null, vout: res.exitVout, ...(req ? { req } : {}) });
-  markPaid('btc', raw, v, res.revealTxid);
-  say(status, html`<span class="ok">${fmt(v, 8, 8)} BTC is on its way. The relay took ${fmt(q.units, 8, 2)} TAC out to a new key; in about half an hour the pool counts it and it is listed for them. This page moves it on while it is open.</span> ${btcTx(res.revealTxid)}`);
-  loadTac(true).catch(() => {});
-  poolTick().catch(() => {});
-  return true;
+  if (res.wait) { if (!was) dropPoolJob(pub, id); waitView(res, 'f-go', X); return false; }
+  patchPoolJob(pub, id, { state: 'out', txid: res.revealTxid || null, vout: res.exitVout });
+  return out(id, res.revealTxid, `${fmt(v, 8, 8)} BTC is on its way. The relay took ${fmt(q.units, 8, 2)} TAC out to a new key; in about half an hour the pool counts it and it is listed for them. This page moves it on while it is open.${lastPress(res)}`);
 }
 let POOL_TICK = null;
 function poolTick() {
@@ -1489,9 +1517,10 @@ function poolTick() {
       let failed = false;
       try {
         if (!j.txid) {
-          const n = await atKey(j.counter);
+          const n = await atKey(j.counter), w = !n && j.relay ? await X.relayWordOn?.(j.relay) : null;   // (w: posted, let go, or null while the relay has it still or cannot be asked)
           if (n) patchPoolJob(pub, id, { state: 'out', txid: n.txid, vout: n.vout, err: null });
-          else if (Date.now() - j.at > 26 * 3600e3) { patchPoolJob(pub, id, { state: 'gone', why: 'The relay did not post it, so nothing left the pool.' }); unmarkPaid(j.req); }
+          else if (w?.txid) patchPoolJob(pub, id, { state: 'out', txid: w.txid, err: null });
+          else if (w?.ended || Date.now() - j.at > 26 * 3600e3) { patchPoolJob(pub, id, { state: 'gone', why: 'The relay did not post it, so nothing left the pool.' }); unmarkPaid(j.req); }
           continue;
         }
         if (j.state === 'out') {
@@ -1589,7 +1618,7 @@ function btcSend(f) {
       if (max) max.hidden = pooled;
       if (pooled) return poolCheck(r, v, () => my === seq && to.isConnected, rc, go);
       const how = { sp: 'Silent payment · a fresh address only they can find', addr: 'Plain payment · public on chain' }[r.kind];
-      const avail = btcAvail(BTC.pub === S.key?.pubHex ? BTC : null);
+      const again = unanswered === `btc|${r.to}|${v}`, avail = again ? null : btcAvail(BTC.pub === S.key?.pubHex ? BTC : null);
       const draw = (est, room = null) => {
         mount(rc, html`<div class="kv"><span>${r.name || 'To'}</span><b>${r.shown}</b></div>${idRow(r)}<div class="kv"><span>How</span><b>${how}</b></div>
           ${r.kind === 'addr' ? html`<p class="note"><button class="link" type="button" id="f-via" data-via="pool">Pay it through the shielded pool instead</button></p>` : ''}
@@ -1598,7 +1627,8 @@ function btcSend(f) {
           ${est && !room ? html`<div class="kv"><span>Total from your balance</span><b class="num">≈ ${fmt(v + BigInt(est.fee), 8, 8)} BTC</b></div>` : ''}
           ${avail != null && v > avail ? html`<p class="note err" role="alert">More than you hold.</p>` : v && v <= SATS_DUST ? html`<p class="note err" role="alert">Send more than 546 sats.</p>`
             : !room ? '' : room.max > SATS_DUST ? html`<p class="note err" role="alert">With the Bitcoin fee of about ${room.fee.toLocaleString('en-US')} sats, the most you can send is ${fmt(room.max, 8, 8)} BTC. <button class="link" type="button" id="f-sendmax" data-send-max>Send that</button></p>`
-            : html`<p class="note err" role="alert">Not enough BTC for this and its Bitcoin fee.</p>`}`);
+            : html`<p class="note err" role="alert">Not enough BTC for this and its Bitcoin fee.</p>`}
+          ${again ? openNote() : r.kind === 'addr' && poolOpen(r, v) ? html`<p class="note"><span class="warn">This same payment is still being taken out of the pool, below. Sending it from here pays them a second time.</span></p>` : ''}`);
         $('[data-send-max]', rc)?.addEventListener('click', () => fill(room.max));
       };
       draw(null);
@@ -1642,12 +1672,12 @@ function btcSend(f) {
       say(status, 'Checking which of your outputs are cBTC locks…');
       await (await getUx()).syncCbtcLockReservations(hexToBytes(priv));
       sayTurn(status, 'Sending…');
-      const sent = await withKey(async (t) => {
+      const sent = await sendOnce(`btc|${r.to}|${v}`, () => withKey(async (t) => {
         going(status, 'Sending…');
         const rate = Math.round((await t.getFeeRate()) * 10) / 10;
         if (rate > agreed) return { again: rate };
         return t.buildAndBroadcastSatsSend({ recipientAddr: r.to, amountSats: Number(v), maxFee: est?.fee ?? null });
-      }, pub);
+      }, pub));
       if (sent.again) { const e2 = await btcFee(r, v).catch(() => null); return askHigh(r, v, sent.again, e2?.rate === sent.again ? e2.fee : null); }
       const txid = sent.txid, paidFee = Number(sent.fee) || 0;
       markPaid('btc', raw, v, txid);
@@ -1655,7 +1685,7 @@ function btcSend(f) {
       actJust({ mode: 'btc', kind: 'sent', v, tx: txid, fee: paidFee || null, to: r.kind === 'addr' ? r.to : null });
       amt.value = '';
       toast(`Sent ${fmt(v, 8, 8)} BTC`);
-      say($('#status'), html`<span class="ok">Sent ${fmt(v, 8, 8)} BTC${paidFee ? `, with a Bitcoin fee of ${paidFee.toLocaleString('en-US')} sats` : ''}.</span> ${btcTx(txid)}`);
+      say($('#status'), html`<span class="ok">Sent ${fmt(v, 8, 8)} BTC${paidFee ? `, with a Bitcoin fee of ${paidFee.toLocaleString('en-US')} sats` : ''}.${lastPress(sent)}</span> ${btcTx(txid)}`);
       BTC.share = r.kind === 'sp' ? { url: `${location.origin}/pay/#sp=${txid}`, what: (await hintTo(r.to, txid)) ? 'Their Tacit wallet finds it on its own. For another silent-payment wallet, send them this link.' : 'Send them this link: their wallet finds the payment from it.' } : null;
       loadBtc(true).catch(() => {});
     } catch (e) { pooled ? tacFail(status, e) : sayErr(status, e); }
@@ -1792,7 +1822,7 @@ function btcReceive(f) {
 }
 
 const TAC_ROUTE = 'tacit-pay-tac-route-v1';
-const TAC = { pub: null, at: 0, loading: null, err: null, pool: null, top2: 0n, settling: 0n, leaving: 0n, paying: 0n, notes: null, vals: [], pw: null, early: null, fee: null, relay: false, carrierVb: null, share: null, route: readJson(TAC_ROUTE) === 'self' ? 'self' : 'relay' };
+const TAC = { pub: null, at: 0, loading: null, err: null, pool: null, top2: 0n, settling: 0n, leaving: 0n, paying: 0n, held: 0n, notes: null, vals: [], pw: null, early: null, fee: null, relay: false, carrierVb: null, share: null, route: readJson(TAC_ROUTE) === 'self' ? 'self' : 'relay' };
 const poolWallet = () => (TAC.pw && TAC.pub === S.key?.pubHex ? TAC.pw : TAC.early?.pub === S.key?.pubHex ? TAC.early.pw : null);
 const SP_HINTS = 'https://tacit-btc-pool-relay-mainnet.onrender.com', HINT_AT = 'tacit-sp-hints-v1:';
 const getHints = lazy(() => import('/sp-hints.js?cb=956f3dbb'));
@@ -1883,7 +1913,8 @@ async function hintsLook(t, pub, r) {
   hintsKeep(pub, r);
 }
 const hintsKeep = (pub, r) => { if (S.key?.pubHex === pub) writeJson(r.k, { after: r.after, retry: r.keep.filter((x) => !x.done) }); };
-const getSecret = lazy(() => import('/sats/secret.js?cb=b8b72151'));
+let SECRET = null;   // the pool's module, once it has loaded
+const getSecret = lazy(() => import('/sats/secret.js?cb=b82e954c').then((m) => (SECRET = m)));
 function loadTac(force = false) {
   if (!S.key) return Promise.resolve();
   if (TAC.loading) return force ? (TAC.next ||= TAC.loading.finally(() => { TAC.next = null; }).then(() => loadTac(true))) : TAC.loading;
@@ -1899,7 +1930,7 @@ function loadTac(force = false) {
     if (S.key?.pubHex !== pub) return;
     const f = info?.fees?.['0x' + X.TAC_ASSET_MAINNET];
     const v = X.pendingView(notes, X.TAC_ASSET_MAINNET, pw), vals = v.live.map((n) => BigInt(n.value)).filter((x) => x > 0n).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-    Object.assign(TAC, { pub, at: Date.now(), pw, notes, vals, pool: vals.reduce((t, x) => t + x, 0n), top2: (vals[0] || 0n) + (vals[1] || 0n), settling: v.settling, leaving: v.leaving, paying: v.paying || 0n, relay: !!info, fee: f == null ? null : BigInt(f), carrierVb: Number(info?.carrierVb) > 0 ? Number(info.carrierVb) : TAC.carrierVb, err: null });
+    Object.assign(TAC, { pub, at: Date.now(), pw, notes, vals, pool: vals.reduce((t, x) => t + x, 0n), top2: (vals[0] || 0n) + (vals[1] || 0n), settling: v.settling, leaving: v.leaving, paying: v.paying || 0n, held: v.held || 0n, relay: !!info, fee: f == null ? null : BigInt(f), carrierVb: Number(info?.carrierVb) > 0 ? Number(info.carrierVb) : TAC.carrierVb, err: null });
     recoverExits(pw, notes, pub).catch(() => {});
   })().catch((e) => { if (S.key?.pubHex === pub) TAC.err = e; }).finally(() => { if (TAC.loading === p) TAC.loading = null; if (S.key?.pubHex === pub) render(); });
   return p;
@@ -1930,7 +1961,7 @@ function tacBal() {
   const ok = TAC.pub === S.key.pubHex, pub = tacOnBtc();
   return html`<svg class="tk md" aria-hidden="true"><use href="#tk-tac"/></svg>
     <div>${!ok && TAC.err ? '' : html`<div class="v num">${ok ? fmt(TAC.pool, 8, 4) : html`<span class="sk" style="--w:8ch"></span>`}</div>`}
-      <div class="u">${!ok && TAC.err ? html`<span class="err">${/^The TAC service/.test(tacErr(TAC.err)) ? '' : 'Could not read your TAC: '}${tacErr(TAC.err)}</span>` : html`TAC, shielded${ok && TAC.err ? ' · could not refresh' : ''}${ok && TAC.settling ? ` · ${fmt(TAC.settling, 8, 4)} settling` : ''}${ok && TAC.leaving ? ` · ${fmt(TAC.leaving, 8, 4)} on its way to your Bitcoin address` : ''}${ok && TAC.paying ? ` · ${fmt(TAC.paying, 8, 4)} leaving the pool for a payment` : ''}${pub ? ` · ${fmt(pub.balance, 8, 4)} more at your Bitcoin address` : ''}${ok && TAC.vals.length > 4 ? html` · ${TAC.vals.length} notes · <button class="link" type="button" id="bal-comb">Combine notes</button>` : ''}`}</div></div>
+      <div class="u">${!ok && TAC.err ? html`<span class="err">${/^The TAC service/.test(tacErr(TAC.err)) ? '' : 'Could not read your TAC: '}${tacErr(TAC.err)}</span>` : html`TAC, shielded${ok && TAC.err ? ' · could not refresh' : ''}${ok && TAC.settling ? ` · ${fmt(TAC.settling, 8, 4)} settling` : ''}${ok && TAC.leaving ? ` · ${fmt(TAC.leaving, 8, 4)} on its way to your Bitcoin address` : ''}${ok && TAC.paying ? ` · ${fmt(TAC.paying, 8, 4)} leaving the pool for a payment` : ''}${ok && TAC.held ? ` · ${fmt(TAC.held, 8, 4)} set aside for a payment still open` : ''}${pub ? ` · ${fmt(pub.balance, 8, 4)} more at your Bitcoin address` : ''}${ok && TAC.vals.length > 4 ? html` · ${TAC.vals.length} notes · <button class="link" type="button" id="bal-comb">Combine notes</button>` : ''}`}</div></div>
     <div class="side">${ok || TAC.err ? html`<button class="link" type="button" id="bal-re">${ok ? 'refresh' : 'retry'}</button>` : 'loading…'}</div>`;
 }
 async function checkPool(pool, msg) {
@@ -2015,6 +2046,7 @@ const askSelfPost = (pub) => async (why, { timedOut = false, signal } = {}) => {
   });
 };
 function tacFail(status, e) {
+  if (e?.relayDeclined || e?.unsure) loadTac(true).catch(() => {});                 // (what it may have taken is set aside: the balance says so)
   if (e?.relayDeclined) return say(status, e.message);
   if (e?.feeMoved == null) return sayErr(status, e);
   TAC.fee = e.feeMoved; TAC.relay = true; render();
@@ -2036,14 +2068,14 @@ function combine(btn, then, anchor = takeAnchor()) {
   if (fee == null && TAC.route !== 'self') return toast('Could not read the relay’s fee. Refresh the balance and try again.', true);
   return busyBtn(btn, async () => {
     try {
-      if (fee == null) { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
       const X = await getSecret();
+      if (fee == null && !X.isKept?.(pw, 'combine', X.TAC_ASSET_MAINNET)) { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
       sayTurn(status, 'Getting ready…');
       const res = await withKey((t) => { going(status, 'Getting ready…'); return X.combineNotes(t, { poolWallet: pw, asset: X.TAC_ASSET_MAINNET, anchor, noRelay: fee == null, maxFee: fee, say: (m) => going(status, m), askSelf: askSelfPost(pub) }); }, pub);
       if (res.wait) return waitView(res, null, X, (b, tip) => combine(b, then, tip));
       actJust({ mode: 'tac', kind: 'tself', v: res.value, tx: res.revealTxid, ...(res.relayed ? { relayed: true, relayFee: String(res.fee ?? fee) } : {}) });
       await loadTac(true).catch(() => {});
-      say($('#status'), html`<span class="ok">Combining: the new note counts after three Bitcoin confirmations, about 30 minutes.${then ? ` ${then}` : ''}</span> ${btcTx(res.revealTxid)}`);
+      say($('#status'), html`<span class="ok">Combining: the new note counts after three Bitcoin confirmations, about 30 minutes.${res.resent ? ' These are the two notes of your last press: they were combined once.' : ''}${then ? ` ${then}` : ''}</span> ${btcTx(res.revealTxid)}`);
     } catch (e) { tacFail(status, e); }
   });
 }
@@ -2091,11 +2123,12 @@ function tacSend(f) {
       route = r;
       noteFor(r);
       setMax(r.kind === 'stealth' ? (tacOnBtc()?.balance || 0n) : most);
-      const pub = tacOnBtc(), seen = btcHeld(), avail = r.kind === 'pool' ? null : seen ? (pub ? pub.balance : 0n) : null;
+      const X = r.kind === 'pool' && v && TAC.pw ? await getSecret() : null, again = X ? !!X.isKept?.(TAC.pw, 'pay', X.TAC_ASSET_MAINNET, r.to, v) : unanswered === `tac|${r.stealthAddress}|${v}`;
+      const pub = tacOnBtc(), seen = btcHeld(), avail = r.kind === 'pool' || again ? null : seen ? (pub ? pub.balance : 0n) : null;
       const out = shieldable().reduce((n, u) => n + BigInt(u.amount), 0n), need = v + (fee || 0n);
-      const two = r.kind === 'pool' && !!v && !!TAC.pw && need <= TAC.pool && need > TAC.top2, comb = two ? combineOffer(await getSecret(), 'f-comb', need) : null;
+      const two = !!X && !again && need <= TAC.pool && need > TAC.top2, comb = two ? combineOffer(X, 'f-comb', need) : null;
       if (my !== seq || !to.isConnected) return;
-      const stop = r.kind !== 'pool' || !v ? null
+      const stop = r.kind !== 'pool' || !v || again ? null
         : !TAC.pw ? (TAC.err ? html`Could not read your shielded balance. Refresh to try again.` : html`Your shielded balance is still being read.`)
         : v + (fee || 0n) > TAC.pool ? (fee && v <= TAC.pool ? html`More than you hold with the relay’s fee of ${fmt(fee, 8, 8)} TAC. <button class="link" type="button" id="f-route2" data-troute="self">Post it from my Bitcoin address</button> instead.`
           : out && v + (fee || 0n) <= TAC.pool + out ? html`Your ${fmt(out, 8, 4)} TAC is at your Bitcoin address. Shield it into the pool first. <button class="link" type="button" data-to-move>Shield it</button>`
@@ -2109,7 +2142,7 @@ function tacSend(f) {
       mount(rc, html`<div class="kv"><span>${r.name || 'To'}</span><b>${r.shown}</b></div>${idRow(r)}<div class="kv"><span>How</span><b>${how}</b></div>
         ${r.kind === 'pool' && viaRelay && v ? (fee != null ? html`<div class="kv"><span>Relay fee, at most</span><b class="num">${fmt(fee, 8, 8)} TAC</b></div>` : html`<div class="kv"><span>Relay fee</span><b>shown before it is sent</b></div>`) : ''}
         ${r.kind === 'stealth' ? html`<p class="note">This address is from before pool payments, so the TAC goes from your Bitcoin address, not the pool${seen && !pub ? ', which holds none' : ''}.</p>` : ''}
-        ${comb || (stop ? html`<p class="note err" role="alert">${stop}</p>` : avail != null && v > avail ? html`<p class="note err" role="alert">More than you hold.</p>` : '')}`);
+        ${comb || (stop ? html`<p class="note err" role="alert">${stop}</p>` : avail != null && v > avail ? html`<p class="note err" role="alert">More than you hold.</p>` : again ? openNote() : '')}`);
       wireRoute(rc);
       wireComb(rc, 'f-comb', 'Then pay again.');
       $('[data-to-move]', rc)?.addEventListener('click', () => $('#tabs [data-tab="move"]')?.click());
@@ -2130,8 +2163,8 @@ function tacSend(f) {
       refusePaid('tac', raw);
       await pinned(r, raw, tacRoute, check);
       if (r.kind === 'pool') {
-        if (!viaRelay) { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
         const X = await getSecret();
+        if (!viaRelay && !X.isKept?.(pw, 'pay', X.TAC_ASSET_MAINNET, r.to, v)) { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
         sayTurn(status, 'Getting ready…');
         const res = await withKey((t) => { going(status, 'Getting ready…'); return X.payPrivately(t, { poolWallet: pw, to: r.to, amount: v, asset: X.TAC_ASSET_MAINNET, anchor, noRelay: !viaRelay, maxFee: viaRelay ? fee ?? 0n : null, say: (m) => going(status, m), askSelf: askSelfPost(pub) }); }, pub);
         if (res.wait) return waitView(res, 'f-go', X);
@@ -2142,25 +2175,26 @@ function tacSend(f) {
         toast(res.relayed ? `Sent ${fmt(v, 8, 8)} TAC privately` : `Sent ${fmt(v, 8, 8)} TAC`);
         await loadTac(true).catch(() => {});
         return say($('#status'), res.relayed
-          ? html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC privately through the relay.</span> ${btcTx(res.revealTxid)}`
-          : html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC, posted from your Bitcoin address, which shows as the sender.</span> ${btcTx(res.revealTxid)}`);
+          ? html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC privately through the relay.${lastPress(res)}</span> ${btcTx(res.revealTxid)}`
+          : html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC, posted from your Bitcoin address, which shows as the sender.${lastPress(res)}</span> ${btcTx(res.revealTxid)}`);
       }
-      { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
+      const key = `tac|${r.stealthAddress}|${v}`;
+      if (unanswered !== key) { const short = await carrierShort(); if (short) return say(status, html`<span class="err">${short}</span>`); }
       sayTurn(status, 'Building the transfer…');
       const stage = { 'commit-start': 'Sending the fee transaction…', 'reveal-start': 'Sending the transfer…' };
-      const id = await withKey(async (t) => {
+      const sent = await sendOnce(key, () => withKey(async (t) => {
         going(status, 'Building the transfer…');
-        const x = (await t.buildAndBroadcastCXfer({ assetIdHex: TAC_ID, amount: v, stealthAddress: r.stealthAddress, once: true, onProgress: (p) => { if (stage[p]) going(status, stage[p]); } })).revealTxid;
+        const x = await t.buildAndBroadcastCXfer({ assetIdHex: TAC_ID, amount: v, stealthAddress: r.stealthAddress, once: true, onProgress: (p) => { if (stage[p]) going(status, stage[p]); } });
         try { t.invalidateHoldingsCache?.(); } catch {}
         return x;
-      }, pub);
+      }, pub)), id = sent.revealTxid;
       markPaid('tac', raw, v, id);
       actJust({ mode: 'tac', kind: 'tstealth', v, tx: id });
       TAC.share = { url: `${location.origin}/pay/#st=${id}`, what: 'Send them this link so their wallet finds it at once.' };
       amt.value = '';
       toast(`Sent ${fmt(v, 8, 8)} TAC`);
       await loadTac(true).catch(() => {});
-      say($('#status'), html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC, shielded.</span> ${btcTx(id)}`);
+      say($('#status'), html`<span class="ok">Sent ${fmt(v, 8, 8)} TAC, shielded.${lastPress(sent)}</span> ${btcTx(id)}`);
     } catch (e) { tacFail(status, e); }
   };
   go.onclick = () => { const anchor = takeAnchor(); busyBtn(go, () => send(anchor)).finally(() => { if (go.isConnected) check(); }); };
@@ -2216,12 +2250,14 @@ function loadLots(force = false) {
     Object.assign(LOTS, { at: Date.now(), pub, fee, res: r && { ...r, budget, sats } });
   })().catch(() => { if (S.key?.pubHex === pub) Object.assign(LOTS, { at: Date.now(), pub, res: null }); }).finally(() => {
     LOTS.busy = null;
-    if (!$('#f-lots [data-buy][aria-busy="true"]')) redrawLots();
+    if (!$('#f-lots [aria-busy="true"]')) redrawLots();
   });
   return LOTS.busy;
 }
 const tacOf = (s) => BigInt(s.asset_opening.amount);
+const buyOpen = () => !!poolWallet() && !!SECRET?.isKept?.(poolWallet(), 'buy', TAC_ID);   // a purchase Bitcoin did not answer for: it is asked about before another is offered
 function lotsView() {
+  if (buyOpen()) return html`<p class="note">Bitcoin did not answer for your last purchase, so it may or may not have gone out. <button class="link" type="button" data-buy-check data-pay ${S.sending ? 'disabled' : ''}>Check on it</button></p>`;
   const r = LOTS.pub === S.key?.pubHex ? LOTS.res : undefined;
   if (r === undefined) return html`<p class="note"><span class="spin" aria-hidden="true"></span>Reading the market…</p>`;
   if (!r) return html`<p class="note err">Could not read the market. <button class="link" type="button" data-lots-re>Try again</button></p>`;
@@ -2235,6 +2271,28 @@ function lotsView() {
 function wireLots(root) {
   $$('[data-lots-re]', root).forEach((b) => b.onclick = () => { LOTS.res = undefined; mount(root, lotsView()); loadLots(true); });
   $$('[data-buy]', root).forEach((b) => b.onclick = () => buyLot(b, root));
+  $$('[data-buy-check]', root).forEach((b) => b.onclick = () => buyRun(b, (X, t, pw, say) => X.keptBuy(t, { poolWallet: pw, asset: TAC_ID, say })));
+}
+// A purchase, or the look at one left open, under the button `btn`. What was bought is said as it was paid for: it may be the lot of the last press.
+function buyRun(btn, go) {
+  const status = $('#status');
+  return busyBtn(btn, async () => {
+    const pub = S.key.pubHex, pw = poolWallet();
+    try {
+      const X = await getSecret();
+      sayTurn(status, 'Getting ready…');
+      const r = await withKey((t) => go(X, t, pw, (m) => going(status, m, 'it finishes')), pub);
+      if (!r) say($('#status'), 'The purchase from your last press did not go out, and nothing was bought. Pick a lot to buy it.');
+      else {
+        const v = BigInt(r.poolNote.value), sats = Number(r.sats);
+        actJust({ mode: 'tac', kind: 'tbuy', v, sats: String(sats), tx: r.revealTxid });
+        say($('#status'), html`<span class="ok">Bought ${fmt(v, 8, 2)} TAC straight into the pool for ${sats.toLocaleString('en-US')} sats.${lastPress(r, 'purchase')} It counts after three confirmations, about 30 minutes.</span> ${btcTx(r.revealTxid)}`);
+        loadTac(true).catch(() => {});
+      }
+    } catch (err) { sayErr(status, err); }
+    LOTS.res = undefined; redrawLots();
+    loadBtc(true).catch(() => {}).then(() => loadLots(true));
+  });
 }
 function buyLot(btn, root) {
   const id = btn.dataset.buy, sale = LOTS.res?.lots.find((s) => s.sale_id === id), status = $('#status');
@@ -2260,25 +2318,13 @@ function buyLot(btn, root) {
   }
   if (Date.now() - (LOTS.armedAt || 0) < 1000) return;                            // a double click is not the second look
   LOTS.armed = null;
-  busyBtn(btn, async () => {
-    const pub = S.key.pubHex, pw = poolWallet();
-    try {
-      const X = await getSecret();
-      sayTurn(status, 'Getting ready…');
-      const r = await withKey(async (t) => {
-        going(status, 'Checking the listing…', 'it finishes');
-        const fresh = await t.fetchPreauthSale({ assetIdHex: TAC_ID, saleIdHex: id }).catch(() => null);
-        if (!fresh || fresh.expired) throw new Error('That listing is gone. Pick another.');
-        const lot = fresh.asset_outpoint;
-        if (await X.saleSettlement(t, { note: { txid: lot.txid, vout: lot.vout }, payoutScript: hexToBytes(fresh.seller_payout_script), sats: BigInt(fresh.min_price_sats) })) throw new Error('That lot was just bought. Pick another.');
-        return X.buyAndShield(t, { status: { asset_id: TAC_ID }, sale: fresh, poolWallet: pw, feeTier: 'priority', say: (m) => going(status, m, 'it finishes') });
-      }, pub);
-      actJust({ mode: 'tac', kind: 'tbuy', v: tacOf(sale), sats: String(price), tx: r.revealTxid });
-      say($('#status'), html`<span class="ok">Bought ${fmt(tacOf(sale), 8, 2)} TAC straight into the pool for ${price.toLocaleString('en-US')} sats. It counts after three confirmations, about 30 minutes.</span> ${btcTx(r.revealTxid)}`);
-      loadTac(true).catch(() => {});
-    } catch (err) { sayErr(status, err); }
-    LOTS.res = undefined; redrawLots();
-    loadBtc(true).catch(() => {}).then(() => loadLots(true));
+  buyRun(btn, async (X, t, pw, say) => {
+    say('Checking the listing…');
+    const fresh = await t.fetchPreauthSale({ assetIdHex: TAC_ID, saleIdHex: id }).catch(() => null);
+    if (!fresh || fresh.expired) throw new Error('That listing is gone. Pick another.');
+    const lot = fresh.asset_outpoint;
+    if (await X.saleSettlement(t, { note: { txid: lot.txid, vout: lot.vout }, payoutScript: hexToBytes(fresh.seller_payout_script), sats: BigInt(fresh.min_price_sats) })) throw new Error('That lot was just bought. Pick another.');
+    return X.buyAndShield(t, { status: { asset_id: TAC_ID }, sale: fresh, poolWallet: pw, feeTier: 'priority', say });
   });
 }
 function tacMove(f) {
@@ -2297,7 +2343,7 @@ function tacMove(f) {
       <div class="lbl"><span>Amount</span>${ok && TAC.top2 > 0n ? html`<button type="button" id="f-xmax" class="num" aria-label="Fill in the most: ${fmt(TAC.top2, 8, 4)} TAC">${fmt(TAC.top2, 8, 4)} TAC</button>` : ''}</div>
       <div class="amt"><input id="f-xamt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to withdraw"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
       <div class="kv" id="f-xfee" hidden><span>Bitcoin fee</span><b class="num"></b></div>
-      <button class="btn ghost" type="button" id="f-exit" ${ok && TAC.pw && TAC.pool > 0n ? '' : 'disabled'}>Withdraw</button>
+      <button class="btn ghost" type="button" id="f-exit" ${ok && TAC.pw && (TAC.pool > 0n || TAC.held > 0n) ? '' : 'disabled'}>Withdraw</button>
       <p class="note">Your Bitcoin address shows as where it goes; the amount and which notes paid it do not.</p></div>`);
   wireLots($('#f-lots', f));
   loadLots();
@@ -2311,28 +2357,28 @@ function tacMove(f) {
   $('#f-shield')?.addEventListener('click', (e) => busyBtn(e.currentTarget, async () => {
     const status = $('#status'), u = notes[0], pub = S.key.pubHex, pw = poolWallet();
     try {
-      const short = await carrierShort();
+      const X = await getSecret(), short = X.isKept?.(pw, 'shield', X.TAC_ASSET_MAINNET) ? null : await carrierShort();
       if (short) return say(status, html`<span class="err">${short}</span>`);
-      const X = await getSecret(), bl = typeof u.blinding === 'bigint' ? u.blinding : BigInt(/^0x/i.test(String(u.blinding)) ? u.blinding : '0x' + String(u.blinding));
+      const bl = typeof u.blinding === 'bigint' ? u.blinding : BigInt(/^0x/i.test(String(u.blinding)) ? u.blinding : '0x' + String(u.blinding));
       const note = { assetId: X.TAC_ASSET_MAINNET, txid: u.utxo.txid, vout: u.utxo.vout, amount: BigInt(u.amount).toString(), blinding: bl.toString(16).padStart(64, '0') };
       sayTurn(status, 'Getting ready…');
       const r = await withKey((t) => { going(status, 'Getting ready…', 'it finishes'); return X.shieldNote(t, { note, poolWallet: pw, say: (m) => going(status, m, 'it finishes') }); }, pub);
-      SHIELDED.add(`${u.utxo.txid}:${u.utxo.vout}`);
+      SHIELDED.add(r.at || `${u.utxo.txid}:${u.utxo.vout}`);
       actJust({ mode: 'tac', kind: 'tshield', v: BigInt(r.poolNote.value), tx: r.revealTxid });
       await withKey(async (t) => { try { t.invalidateHoldingsCache?.(); } catch {} });
       await loadTac(true).catch(() => {});
-      say($('#status'), html`<span class="ok">Shielded ${fmt(r.poolNote.value, 8, 8)} TAC. It joins the pool after three confirmations.</span> ${btcTx(r.revealTxid)}`);
+      say($('#status'), html`<span class="ok">Shielded ${fmt(r.poolNote.value, 8, 8)} TAC.${lastPress(r, 'shield')} It joins the pool after three confirmations.</span> ${btcTx(r.revealTxid)}`);
     } catch (err) { sayErr(status, err); }
   }));
   const exit = async (anchor = null) => {
     const status = $('#status'), v = parseUnits($('#f-xamt')?.value, 8), pub = S.key.pubHex, pw = TAC.pw;
     if (!v) return say(status, html`<span class="err">Enter an amount.</span>`);
-    if (v > TAC.pool) return say(status, html`<span class="err">More than you hold.</span>`);
-    if (v > TAC.top2) return say(status, html`<span class="err">One payment can use two of your notes at a time: up to ${fmt(TAC.top2, 8, 4)} TAC now.</span>`);
     try {
-      const short = await carrierShort();
+      const X = await getSecret(), again = X.isKept?.(pw, 'exit', X.TAC_ASSET_MAINNET, v);
+      if (!again && v > TAC.pool) return say(status, html`<span class="err">More than you hold.</span>`);
+      if (!again && v > TAC.top2) return say(status, html`<span class="err">One payment can use two of your notes at a time: up to ${fmt(TAC.top2, 8, 4)} TAC now.</span>`);
+      const short = again ? null : await carrierShort();
       if (short) return say(status, html`<span class="err">${short}</span>`);
-      const X = await getSecret();
       sayTurn(status, 'Getting ready…');
       const r = await withKey((t) => { going(status, 'Getting ready…', 'it finishes'); return X.exitToWallet(t, { poolWallet: pw, amount: v, asset: X.TAC_ASSET_MAINNET, anchor, say: (m) => going(status, m, 'it finishes') }); }, pub);
       if (r.wait) return waitView(r, 'f-exit', X);
@@ -2340,13 +2386,13 @@ function tacMove(f) {
       const xa = $('#f-xamt'); if (xa) xa.value = '';
       await withKey(async (t) => { try { t.invalidateHoldingsCache?.(); } catch {} });
       await loadTac(true).catch(() => {});
-      say($('#status'), html`<span class="ok">Withdrew ${fmt(v, 8, 8)} TAC to your Bitcoin address.</span> It shows there after three confirmations. ${btcTx(r.revealTxid)}`);
-    } catch (err) { sayErr(status, err); }
+      say($('#status'), html`<span class="ok">Withdrew ${fmt(v, 8, 8)} TAC to your Bitcoin address.${lastPress(r, 'withdrawal')}</span> It shows there after three confirmations. ${btcTx(r.revealTxid)}`);
+    } catch (err) { tacFail(status, err); }
   };
   $('#f-exit').onclick = async (e) => {
     const anchor = takeAnchor(), v = parseUnits($('#f-xamt')?.value, 8), status = $('#status'), b = e.currentTarget;
     if (v && v <= TAC.pool && v > TAC.top2 && !S.sending) {
-      const X = await getSecret().catch(() => null), c = X && combineOffer(X, 'x-comb', v);
+      const X = await getSecret().catch(() => null), c = X && !X.isKept?.(TAC.pw, 'exit', X.TAC_ASSET_MAINNET, v) && combineOffer(X, 'x-comb', v);
       if (c) { say(status, c); return wireComb(status, 'x-comb', 'Then withdraw again.'); }
     }
     busyBtn(b, () => exit(anchor));
@@ -2923,7 +2969,7 @@ function paintBal() {
   });
 }
 const formReads = () => (S.mode === 'tac'
-  ? [S.key.tacit, TAC.pub === S.key.pubHex, TAC.pool, TAC.top2, TAC.vals.join(','), TAC.settling, TAC.paying, TAC.route, TAC.relay, TAC.fee, poolWallet()?.addressString, TAC.share?.url, TAC.err != null, BTC.pub === S.key.pubHex, BTC.got, BTC.err != null, tacOnBtc()?.balance, shieldable().map((u) => `${u.utxo?.txid}:${u.utxo?.vout}:${u.amount}`)]
+  ? [S.key.tacit, TAC.pub === S.key.pubHex, TAC.pool, TAC.top2, TAC.vals.join(','), TAC.settling, TAC.paying, TAC.held, TAC.route, TAC.relay, TAC.fee, poolWallet()?.addressString, TAC.share?.url, TAC.err != null, BTC.pub === S.key.pubHex, BTC.got, BTC.err != null, tacOnBtc()?.balance, shieldable().map((u) => `${u.utxo?.txid}:${u.utxo?.vout}:${u.amount}`)]
   : [S.key.tacit, BTC.pub === S.key.pubHex, BTC.sats, BTC.silent, BTC.silentList.map((x) => x.k + (ANN.fresh.has(x.k) ? '*' : '') + x.at).join(','), BTC.addr, BTC.sp, BTC.got, BTC.pending, BTC.held.length, BTC.share?.url, BTC.via, BTC.speed, BTC.err != null, TAC.pub === S.key.pubHex, TAC.pool, TAC.top2, TAC.fee, TAC.relay, TAC.err != null, poolSig()]).join('|');
 function render() {
   paintModes(); paintFound(); paintReq(); paintActivity();

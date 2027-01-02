@@ -285,26 +285,28 @@ assert.deepEqual(log.builds.map((x) => x.exit.exitVout), [0, 2]);
 assert.equal(log.proofs, 2); assert.equal(log.submits, 2);
 assert.deepEqual(log.opened[0].slice(0, 2), ['cc'.repeat(32), 2]);
 
+// (from here on each case is a take-out of its own: nothing is set aside or left open by the one before)
+const anew = (o) => { stub(o); store.clear(); };
 // The quote ran out while proving: asked once more, with the same notes.
-stub({ submit: [new Error('quote expired')] });
+anew({ submit: [new Error('quote expired')] });
 r = await out();
 assert.equal(log.quotes.length, 2); assert.equal(log.proofs, 2); assert.equal(r.revealTxid, 'cc'.repeat(32));
 assert.equal(log.builds[1].inputs, log.builds[0].inputs, 'the same notes');
 
 // The relay never posts it: ends after its sixty polls, and never from the wallet.
-stub({ status: () => ({ state: 'queued' }) });
+anew({ status: () => ({ state: 'queued' }) });
 await declined(out(), SLOW);
 assert.equal(log.statuses, 60); assert.equal(log.posts, 0); assert.equal(log.opened.length, 0);
 
 // The relay drops it because the notes are spent elsewhere, or for another reason.
-stub({ status: () => ({ state: 'rejected', reason: 'nullifier already spent' }) });
+anew({ status: () => ({ state: 'rejected', reason: 'nullifier already spent' }) });
 await assert.rejects(out(), /already being spent by another payment/);
-stub({ status: () => ({ state: 'dropped', reason: 'anchor expired' }) });
+anew({ status: () => ({ state: 'dropped', reason: 'anchor expired' }) });
 await assert.rejects(out(), /could not post it \(anchor expired\)\. Nothing was sent\./);
 assert.equal(log.posts, 0);
 
 // Confirmed with no carrier reported: done, and saleKeys finds the note from the chain.
-stub({ status: () => ({ state: 'confirmed' }) });
+anew({ status: () => ({ state: 'confirmed' }) });
 r = await out();
 assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
 
@@ -321,8 +323,9 @@ assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
     ['the quote running out twice', { submit: [new Error('quote expired'), Object.assign(new Error('quote expired'), { status: 410 })] }, false],
     ['the relay dropping it', { status: () => ({ state: 'dropped', reason: 'anchor expired' }) }, false],
     ['its notes spent by another payment', { status: () => ({ state: 'rejected', reason: 'nullifier already spent' }) }, false],
-    ['no answer to the submit', { submit: [new TypeError('fetch failed')] }, true],
-    ['a server error on the submit', { submit: [Object.assign(new Error('internal error'), { status: 500 })] }, true],
+    ['no answer to the submit, asked three times', { submit: Array(3).fill(new TypeError('fetch failed')) }, true],
+    ['a server error on the submit, three times', { submit: Array(3).fill(Object.assign(new Error('internal error'), { status: 500 })) }, true],
+    ['no answer, and the relay then says it has the quote', { submit: [new TypeError('fetch failed'), Object.assign(new Error('quote already used'), { status: 400 })] }, true],
     ['no post within sixty polls', { status: () => ({ state: 'queued' }) }, true],
   ]) {
     stub(opts); store.clear();
