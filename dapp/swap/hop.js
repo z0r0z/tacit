@@ -53,7 +53,7 @@ export function makeHops(env) {
       const rpc = jr.jsonRpc(URLS, walletRpcFetch(1)), logsRoute = walletRpcFetch(1);
       // (what names the address a hop pays, or its swap: kept to the private route, and not read at all when that is down)
       const own = jr.jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true }));
-      const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 })));
+      const each = URLS.map((u, i) => jr.jsonRpc([u], walletRpcFetch(1, { voice: i + 1 }), { timeoutMs: 12_000 }));
       const read = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
       // the page's own wallet sends; the Starfish wallet's signatures are asked through this one, of the same provider
       const evm = ew.makeEvmWallet({ secp: d.secp, sha256: d.sha256, hmac: d.hmac, keccak256: d.keccak_256, bytesToHex: d.bytesToHex, hexToBytes: d.hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
@@ -174,37 +174,34 @@ export function makeHops(env) {
       if (got.floor <= 0n && h.rpc && !(await h.rpc('eth_blockNumber', []).then(() => true, () => false))) throw passing(new Error('The price could not be read just now. Try again in a minute.'));
     }
     if (got.floor <= 0n) throw new Error(desk ? `There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.` : `Uniswap has no price for ${out.symbol} to hold a private swap to. Swap to it publicly, or receive another coin.`);
-    if (got.thin) throw Object.assign(new Error(desk ? `The ${out.symbol} pools are too thin for this much. Try less.` : `Uniswap’s ${out.symbol} pools are too thin to hold a private swap of this much to a fair price.`), { pools: { spend, quoted: BigInt(got.quoted ?? 0), tenth: BigInt(got.tenth ?? 0) } });
+    if (got.thin) throw Object.assign(new Error(desk ? `The ${out.symbol} pools are too thin for this much. Try less.` : `Uniswap’s ${out.symbol} pools are too thin to hold a private swap of this much to a fair price.`), { pools: { spend, ...got } });
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
     // `about`: what it should bring at the price of now, with the same room kept; `floor`: the least the swap is held to
     return { lands, sendFee, depositFee: units - lands, bounty: run, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
   }
 
-  // For an amount `quote` refused for its size (`e`: what it threw), a round one near it that does go through: the least that is worth its fees, or the most the pools carry. It is priced before it is named,
-  // so a press of it is not refused again. Null when there is none to name.
+  // For an amount `quote` refused for its size (`e`: what it threw), a round one near it that does go through: the least that is worth its fees, or about the most the pools carry. It is priced in full
+  // before it is named, so a press of it is not refused again. Null when there is none to name. `was`: the one named when the same amount was refused before, which is looked at first.
   const two = (u, up = false) => { const p = 10n ** BigInt(Math.max(0, String(u).length - 2)); return ((up ? u + p - 1n : u) / p) * p; };   // (two figures of it)
-  const tryIt = (from, u, out) => quote(from, u, out, { recent: true }).then(() => ({ u, ok: true }), (x) => ({ u, pools: x?.pools }));
-  async function fits(from, units, out, e) {
+  async function fits(from, units, out, e, was = null) {
+    const refused = (u) => quote(from, u, out, { recent: true }).then(() => null, (x) => x);
+    if (was && !(await refused(was))) return was;
     if (e.worth) {
       let low = units, high = units * 2n;
       while (!e.worth(high)) { low = high; high *= 2n; if (high > 10n ** 18n) return null; }
       while (high - low > high / 1000n + 1n) { const mid = (low + high) / 2n; if (e.worth(mid)) high = mid; else low = mid; }
-      const r = await tryIt(from, two(high + high / 10n, true), out);   // (a tenth over: what the run costs moves with gas)
-      return r.ok ? r.u : null;
+      const u = two(high + high / 10n, true);   // (a tenth over: what the run costs moves with gas)
+      return (await refused(u)) ? null : u;
     }
-    // `low`: the most seen to go through; `high`: the least seen to be too much, and how far its price fell. A pool of two coins that pays `rate` of what it pays for a tenth holds
-    // spend * (rate - 0.1) / (1 - rate) of the coin paid in, and carries a fiftieth of that within the limit; where pools fall otherwise, the sizes asked beside it close in on it.
-    let low = 0n, high = { u: units, pools: e.pools };
-    const guess = () => { const { spend, quoted, tenth } = high.pools, rate = tenth > 0n ? quoted * 100_000n / tenth : 0n;   // (in millionths)
-      return rate > 100_000n && rate < 1_000_000n ? spend * (rate - 100_000n) / (1_000_000n - rate) / 50n / UNIT + high.u - spend / UNIT : 0n; };
-    for (let i = 0; i < 3 && high.pools && low * 3n < high.u * 2n; i++) {
-      const sizes = low ? [guess(), BigInt(Math.floor(Math.sqrt(Number(low) * Number(high.u))))] : [guess(), high.u / 2n, high.u / 5n, high.u / 15n], was = high.u + low;
-      const seen = await Promise.all([...new Set(sizes.map((u) => two(u)))].filter((u) => u > low && u < high.u).map((u) => tryIt(from, u, out)));
-      for (const r of seen) if (r.ok && r.u > low) low = r.u;
-      for (const r of seen) if (r.pools && r.u > low && r.u < high.u) high = r;
-      if (high.u + low === was) break;   // (nothing learned: the nodes are not answering, or no size between is taken)
+    const { wm } = await load(), cost = units * UNIT - e.pools.spend;   // (what the fees take of any amount)
+    for (let i = 0, at = units, pools = e.pools; i < 3 && pools; i++) {
+      const u = two((await wm.anyOutMost(from, out.token, pools.spend, pools) + cost) / UNIT);
+      if (u * UNIT <= cost || u >= at) return null;
+      const no = await refused(u);
+      if (!no) return u;
+      at = u; pools = no.pools;   // (every route was looked at for it, and it says which ones count here)
     }
-    return low || null;
+    return null;
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.

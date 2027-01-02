@@ -1962,7 +1962,7 @@ function hopPrice(now_ = false) {
         if (q.err && HOP.q?.err === q.err) q.fits = HOP.q.fits;   // (refused again a minute on, in the same words: what was offered stays while it is looked at again)
         HOP.q = q; paintQuote();
         // refused for its size: an amount that does go through is looked for, and offered
-        if (q.why?.worth || q.why?.pools) hopLoad().then((h) => h.fits(from, units, out, q.why)).then((u) => { if (HOP.q === q && q.fits !== u) { q.fits = u; paintQuote(); } }, () => {});
+        if (q.why?.worth || q.why?.pools) hopLoad().then((h) => h.fits(from, units, out, q.why, q.fits)).then((u) => { if (HOP.q === q && q.fits !== u) { q.fits = u; paintQuote(); } }, () => {});
       });
   };
   if (now_) due(); else HOP.timer = setTimeout(due, 250);

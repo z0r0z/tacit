@@ -1,5 +1,6 @@
 // What a private swap to another token is held to (starfish-v2-wallet.js `anyOutCheck`): priced on Uniswap v3 as before, and where that carries too little, on the token's other markets too: its pools against
-// USDC and its Uniswap v2 pair, the last only for a token that arrives whole. The real module over a stand-in market, three nodes to ask; nothing is read from a real one.
+// USDC and its Uniswap v2 pair, the last only for a token that arrives whole. And, for an amount they do not carry, the most of it that they do (`anyOutMost`).
+// The real module over a stand-in market, three nodes to ask; nothing is read from a real one.
 //   node --test tests/starfish-any-token-floor.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   const r = await next(s, c);
   return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
 }`));
-const { configureV2Wallet, anyOutCheck } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const { configureV2Wallet, anyOutCheck, anyOutMost } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
 const WETH = 'c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', USDC = 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', DAI = '6b175474e89094c44da98b954eedeac495271d0f', WST = '7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0', TAC = 'a1313eb9f3a445606d9583bcac3ebeb56a858279';
 const QUOTER = '0x61ffe014ba17989e743c5f6cb21bf9697530b21e', V2 = '0x7a250d5630b4cf539739df2c5dacb4c659f2488d', DETECTOR = '0xbc708b192552e19a088b4c4b8772aeea83bcf760';
@@ -88,4 +89,28 @@ test('a token that is thin everywhere is said to be, with what a tenth of the am
 test('TAC is still priced from its own pool, and WETH from the way to it', async () => {
   assert.equal((await check({ tac: 1000n * E18 }, E18, 1, '0x' + TAC)).quoted, 1000n * E18);
   const r = await check({ v3: { [`${WST}>${WETH}:100`]: [90_000n * E18, 108_000n * E18] } }, E18, 4, '0x' + WETH); assert.ok(r.floor > E18 && !r.thin); assert.equal(r.m.of(V2), 0);
+});
+test('a token seen to need its other markets is looked at in all of them at once from then on; one that only lost a read is not', async () => {
+  const other = '0x' + '34'.repeat(20), v3 = { [`${WETH}>${'34'.repeat(20)}:3000`]: deep };
+  let m = market({ v3, fails: (_n, _to, _d, nth) => nth <= 8 }); await anyOutCheck(ETH, other, E18); assert.equal(m.asked.length, 8 + 20);
+  m = market({ v3 }); await anyOutCheck(ETH, other, E18); assert.equal(m.asked.length, 8, 'its own pool carries it');
+  const usd = { [`${WETH}>${USDC}:500`]: [50_000n * E18, 150_000_000_000_000n], [`${USDC}>${'34'.repeat(20)}:3000`]: [20_000_000_000_000n, 20_000_000n * E18] };
+  m = market({ v3: usd }); await anyOutCheck(ETH, other, E18); assert.equal(m.asked.length, 8 + 20);
+  m = market({ v3: usd }); const r = await anyOutCheck(ETH, other, E18); assert.ok(r.floor > 0n && !r.thin); assert.equal(m.asked.length, 20, 'one look, not two');
+});
+test('the most of an amount that the pools carry is found near its limit and inside it, in two rounds of few quotes', async () => {
+  // (a pool of two coins holding R of the one paid in carries R / 44 within the 2%; one whose depth ends at a price carries a fiftieth more than that depth)
+  const R = (n) => ({ [`${WETH}>${TOK}:3000`]: [n * E18, 3000n * n * E18] }), usd = { [`${WETH}>${USDC}:500`]: [50_000n * E18, 150_000_000_000_000n], [`${USDC}>${TOK}:3000`]: [120_000_000_000n, 120_000n * E18] };
+  for (const [what, o, wei, limit] of [['a little too much', { v3: R(40n) }, E18, 40 / 44], ['far too much', { v3: R(40n) }, 30n * E18, 40 / 44], ['on v2', { v2: [40n * E18, 120_000n * E18] }, 5n * E18, 40 / 44], ['through USDC', { v3: usd }, 7n * E18, 40 / 44],
+    ['two pools, one cheaper and small', { v3: { ...R(400n), [`${WETH}>${TOK}:100`]: [4n * E18, 12_200n * E18] } }, 20n * E18, 400 / 44]]) {
+    const r = await check(o, wei); assert.equal(r.thin, true, what); assert.ok(r.ways.length >= 1 && r.ways.length <= 3, what);
+    const m = market(o), most = await anyOutMost(ETH, '0x' + TOK, wei, r), got = Number(most) / 1e18;
+    assert.ok(got > limit * 0.6 && got < limit, `${what}: ${got} of ${limit}`); assert.ok(m.asked.length <= 40, `${what}: ${m.asked.length} quotes`);
+    assert.equal((await anyOutCheck(ETH, '0x' + TOK, most)).thin, false, `${what}: and it is taken`);
+  }
+});
+test('where not a hundredth of it is carried, or the nodes stop answering, no amount is named', async () => {
+  const o = { v3: { [`${WETH}>${TOK}:3000`]: [E18 / 10n, 300n * E18] } }, r = await check(o, 30n * E18); assert.equal(r.thin, true);
+  market(o); assert.equal(await anyOutMost(ETH, '0x' + TOK, 30n * E18, r), 0n);
+  const p = { v3: { [`${WETH}>${TOK}:3000`]: [40n * E18, 120_000n * E18] } }, q = await check(p, 5n * E18); market({ ...p, fails: () => true }); assert.equal(await anyOutMost(ETH, '0x' + TOK, 5n * E18, q), 0n);
 });

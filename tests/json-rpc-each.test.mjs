@@ -35,6 +35,17 @@ test('one read alone is a plain request; reads asked one after another are not h
   assert.deepEqual(await read(TO, '0x1'), ['a:0x1']); assert.deepEqual(await read(TO, '0x2'), ['a:0x2']);
   assert.deepEqual(a.asked, [['0x1'], ['0x2']]);
 });
+test('what is asked twice in one breath goes once, and both who asked are answered', async () => {
+  const a = node('a', echo('a')), b = node('b', echo('b')), read = readEach([a, b]);
+  const [x, y, z] = await Promise.all([read(TO, '0x1'), read(TO, '0x2'), Promise.resolve().then(() => read(TO, '0x1'))]);
+  assert.deepEqual([x, y, z], [['a:0x1', 'b:0x1'], ['a:0x2', 'b:0x2'], ['a:0x1', 'b:0x1']]); assert.notEqual(x, z, 'each has a list of its own');
+  assert.deepEqual(a.asked, [['0x1', '0x2', 'eth_blockNumber']]);
+});
+test('a node that answers some of them and is then busy is not asked for the rest one by one', async () => {
+  const asked = [], tired = Object.assign(async () => { asked.push('one'); return '0x'; }, { batch: async (calls) => { asked.push(calls.length); return calls.map((c, i) => (i === 0 ? 't:0x1' : new Error('rate limited'))); } });
+  const read = readEach([tired, node('b', echo('b'))]);
+  assert.deepEqual(await Promise.all([read(TO, '0x1'), read(TO, '0x2')]), [['t:0x1', 'b:0x1'], [null, 'b:0x2']]); assert.deepEqual(asked, [3]);
+});
 test('more than a node takes at once goes as several requests', async () => {
   const a = node('a', echo('a')), read = readEach([a], { most: 3 });
   const got = await Promise.all(['0x1', '0x2', '0x3', '0x4', '0x5', '0x6', '0x7'].map((d) => read(TO, d)));
@@ -54,6 +65,15 @@ test('a node that hangs is waited for a little once two have answered, whatever 
   assert.deepEqual(await Promise.all([read(TO, '0x1'), read(TO, '0xno')]), [['a:0x1', null, 'c:0x1'], [null, null, null]]);
   assert.deepEqual(await read(TO, '0xno'), [null, null, null]);   // (one alone, refused by both: they answered)
   assert.ok(Date.now() - t < 2000);
+});
+test('a node that was not in by then costs the wait once, and is waited for again when it is quick', async () => {
+  let hold = true; const asked = [], free = [], slug = Object.assign(async (_m, p) => { asked.push(p[0].data); if (hold) await new Promise((ok) => free.push(ok)); return `s:${p[0].data}`; }, {});
+  const read = readEach([node('a', echo('a')), slug, node('c', echo('c'))], { slow: 300 }), timed = async (d) => { const t = Date.now(), got = await read(TO, d); return [got[1], Date.now() - t]; };
+  let [got, ms] = await timed('0x1'); assert.equal(got, null); assert.ok(ms >= 290, `${ms} ms`);
+  [got, ms] = await timed('0x2'); assert.equal(got, null); assert.ok(ms < 250, `${ms} ms`);
+  hold = false; await timed('0x3'); await new Promise((ok) => setTimeout(ok, 20));   // (quick, and seen to be)
+  let slower; hold = true; setTimeout(() => { hold = false; free.at(-1)(); }, 120); slower = await timed('0x4'); assert.equal(slower[0], 's:0x4', 'waited for again');
+  assert.deepEqual(asked, ['0x1', '0x2', '0x3', '0x4'], 'and it is asked every time');
 });
 test('with fewer than two answers in, the rest are waited for', async () => {
   let free; const slow = Object.assign((_m, p) => new Promise((ok) => { free = () => ok(`s:${p[0].data}`); }), {});

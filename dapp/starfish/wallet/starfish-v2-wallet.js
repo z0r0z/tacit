@@ -3716,8 +3716,8 @@ async function v2Quote(token, eth) {
   return whole ? out : 0n;
 }
 /// What `wei` of the withdrawn coin buys of `token` on Uniswap v3: the best of the routes through each fee tier. `wide`: the routes through USDC and the token's Uniswap v2 pair too.
-/// → bigint (the token's base units)
-async function anyOutQuote(asset, token, wei, wide = false) {
+/// `among`: only these of them, by name; `seen`, a Map, is told what each one pays. → bigint (the token's base units)
+async function anyOutQuote(asset, token, wei, wide = false, { among = null, seen = null } = {}) {
   if (Number(asset) !== 2 && sameAddr(token, ANY_TAC)) {
     // buying TAC: the coin in ETH first (ETH is that already), then what the pool gives for it
     const eth = Number(asset) === 1 ? BigInt(wei) : await anyOutQuote(asset, WETH_TOKEN, wei);
@@ -3732,26 +3732,54 @@ async function anyOutQuote(asset, token, wei, wide = false) {
   for (const f of ANY_FEES) paths.push(uniPath(...head, f, token));
   if (head.length > 1 && sameAddr(token, WETH_TOKEN)) paths.push(uniPath(...head));   // (the way to WETH itself: what a buy of TAC is first turned into)
   if (Number(asset) === 3) for (const f of [100n, 500n]) paths.push(uniPath(DAI_TOKEN, f, token), uniPath(DAI_TOKEN, 100n, USDC_TOKEN, f, token));
-  const others = [];
   if (wide && !sameAddr(token, WETH_TOKEN)) {
     if (!sameAddr(token, USDC_TOKEN)) for (const f of ANY_FEES) paths.push(uniPath(...(Number(asset) === 3 ? [DAI_TOKEN, 100n, USDC_TOKEN] : [...head, 500n, USDC_TOKEN]), f, token));
-    others.push((head.length > 1 ? ethOutQuote({ path: uniPath(...head) }, wei) : Promise.resolve(BigInt(wei))).then((eth) => v2Quote(token, eth)));
+    paths.push('v2');
   }
-  const got = await Promise.allSettled([...[...new Set(paths)].map((path) => ethOutQuote({ path }, wei)), ...others]);
-  return got.reduce((best, r) => (r.status === 'fulfilled' && r.value > best ? r.value : best), 0n);
+  const v2 = async () => v2Quote(token, head.length > 1 ? await ethOutQuote({ path: uniPath(...head) }, wei) : BigInt(wei));
+  const ways = [...new Set(paths)].filter((p) => !among || among.includes(p));
+  const got = await Promise.allSettled(ways.map((path) => (path === 'v2' ? v2() : ethOutQuote({ path }, wei))));
+  return got.reduce((best, r, i) => { const pays = r.status === 'fulfilled' ? r.value : 0n; seen?.set(ways[i], pays); return pays > best ? pays : best; }, 0n);
 }
-/// → { quoted, tenth, floor, thin }: `tenth` is what a tenth of it buys, `thin` when the full amount gets a rate more than 2% under that.
+// Tokens that one pool of Uniswap v3 was seen not to carry: looked at in all their markets from the first look on.
+const ANY_WIDE = new Set();
+/// → { quoted, tenth, floor, thin, ways }: `tenth` is what a tenth of it buys, `thin` when the full amount gets a rate more than 2% under that (and then `ways`, for `anyOutMost`: the routes that
+/// paid most, for the amount and for the tenth).
 export async function anyOutCheck(asset, token, wei) {
-  const dx = BigInt(wei);
+  const dx = BigInt(wei), pair = `${Number(asset)}>${String(token).toLowerCase()}`;
   if (!ANY_TO_WETH[Number(asset)] || !/^0x[0-9a-f]{40}$/i.test(String(token))) throw new Error('That swap cannot be made here. Nothing was sent.');
   if (dx <= 0n) return { quoted: 0n, tenth: 0n, floor: 0n, thin: false };
-  const look = (wide) => Promise.all([anyOutQuote(asset, token, dx, wide), dx / 10n > 0n ? anyOutQuote(asset, token, dx / 10n, wide) : 0n]);
-  const says = ([quoted, tenth]) => ({ quoted, tenth, floor: quoted * (10000n - ANY_SLIP_BPS) / 10000n, thin: tenth > 0n && quoted * (dx / 10n) * 100n < tenth * dx * 98n });
-  const first = await look(false), said = says(first);
+  const seen = [new Map(), new Map()];
+  const look = (wide) => Promise.all([anyOutQuote(asset, token, dx, wide, { seen: seen[0] }), dx / 10n > 0n ? anyOutQuote(asset, token, dx / 10n, wide, { seen: seen[1] }) : 0n]);
+  const says = ([quoted, tenth]) => ({ quoted, tenth, floor: quoted * (10000n - ANY_SLIP_BPS) / 10000n, thin: thinAt(dx, quoted, tenth) });
+  const first = await look(ANY_WIDE.has(pair)), said = says(first), near = [...seen[0].keys()];
   if (said.floor > 0n && !said.thin) return said;
   // No one pool of Uniswap v3 carries it: its other markets are looked at, and the first ones once more, for a read that failed can only make a price look worse than it is.
-  const more = await look(true);
-  return says(first.map((x, i) => (more[i] > x ? more[i] : x)));
+  const more = await look(true), last = says(first.map((x, i) => (more[i] > x ? more[i] : x)));
+  const top = (m, n) => [...m].filter(([, pays]) => pays > 0n).sort((a, b) => (a[1] > b[1] ? -1 : 1)).slice(0, n).map(([way]) => way);
+  const ways = [...new Set([...top(seen[0], 1), ...top(seen[1], 2)])];
+  if (ways.some((way) => !near.includes(way))) ANY_WIDE.add(pair);
+  return last.thin ? { ...last, ways } : last;
+}
+const thinAt = (dx, pays, tenth) => tenth > 0n && pays * (dx / 10n) * 100n < tenth * dx * 98n;
+// Sizes each a cube root of ten under the last, in millionths: the third one down from any of them is its tenth, so eight quotes of a route say of six sizes whether it carries them.
+const ANY_STEPS = Object.freeze([1_000_000n, 464_159n, 215_443n, 100_000n, 46_416n, 21_544n, 10_000n, 4_642n, 2_154n, 1_000n]);
+/// For `wei` that `anyOutCheck` found too thin, as `was` says: about the most of it that the same routes carry, held a little inside the 2%, as the pools are looked at once more when the swap is sent.
+/// → bigint, 0n where they do not carry a hundredth of it. (A look at every route may still know better, so the amount is put to `anyOutCheck` before it is used.)
+export async function anyOutMost(asset, token, wei, was) {
+  const dx = BigInt(wei), pays = new Map([[dx, was.quoted], [dx / 10n, was.tenth]]), size = ANY_STEPS.map((s) => dx * s / ANY_STEPS[0]), most = 0.017;
+  const ask = (xs) => Promise.all([...new Set(xs)].filter((x) => x > 0n && !pays.has(x)).map(async (x) => { pays.set(x, await anyOutQuote(asset, token, x, true, { among: was.ways })); }));
+  // what the size costs: how far the rate of `x` is under the rate of its tenth, as a part of one
+  const costs = (x, tenth) => { const a = pays.get(x) ?? 0n, b = pays.get(tenth) ?? 0n; return a > 0n && b > 0n && x > 0n ? 1 - Number(a * tenth * 1_000_000n / (b * x)) / 1e6 : 1; };
+  await ask(size.slice(1));
+  const k = size.findIndex((x, i) => i > 0 && i + 3 < size.length && costs(x, size[i + 3]) <= most);
+  if (k < 0) return 0n;
+  // the limit is between this size and the one above it: where the cost would reach it, if it grew evenly between them, and half way there
+  const low = Math.max(costs(size[k], size[k + 3]), 1e-4), high = costs(size[k - 1], size[k + 2]), step = Number(size[k - 1]) / Number(size[k]);
+  const part = high > low ? Math.min(Math.max(Math.log(most / low) / Math.log(high / low), 0), 1) : 0;
+  const between = [0.97 * step ** part, step ** (part / 2)].filter((m) => m > 1.05).map((m) => size[k] * BigInt(Math.round(m * 1e6)) / 1_000_000n);
+  await ask(between.flatMap((x) => [x, x / 10n]));
+  return between.find((x) => costs(x, x / 10n) <= most) ?? size[k];
 }
 async function exitToAny(wallet, asset, amount, out, to, options = {}) {
   asset = Number(asset);
