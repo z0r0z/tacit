@@ -746,9 +746,10 @@ const PUBLIC_HEX = new Set([
   'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513',
   'e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd',
   'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
-  // txBTC's first lock: its NFT contract, its mint, and the event topics txbtc.js filters by
+  // txBTC's locks: their NFT contract, their mints, and the event topics txbtc.js filters by
   'e09d4a69928b3cf70dc8809a062215b1864e90a4',
   '208b460bc2dccaaaa69d7f3510ce136069a5debe1e413445168e3eda43c1af60',
+  '87c71d0c0fe4b62743b2da867dae9defc176dbcb3139116d6a52b6b9c1f4b4fc',
   '2022440f50631d636ef51e9ece9d4188f8acca12f949b0a5f038d1a40450bd65',
   'c54e58b354929a6a4a12e153f2a98c4c92566087d94655f6ad67b9fdfdf500ff',
   'ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
