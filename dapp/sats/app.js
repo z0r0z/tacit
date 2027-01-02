@@ -104,7 +104,7 @@ async function busy(btns, fn, out = null, { pays = false } = {}) {
   try { return await fn(); }
   catch (e) {
     const m = errMsg(e);
-    if (out) { out.replaceChildren(); const s = document.createElement('span'); s.className = isCancel(e) ? '' : 'err'; s.textContent = m; out.append(s); }
+    if (out) { out.replaceChildren(); const s = document.createElement('span'); s.className = isCancel(e) ? '' : 'err'; s.textContent = m; out.append(s); if (e?.unsure) out.append(' ', txLink(e.txid)); }
     else log(m, isCancel(e) ? '' : 'error');
     if (!isCancel(e) && !e?.user) console.warn('[sats]', e);
   }
@@ -614,6 +614,16 @@ function parseUnits(s, decimals) {
   return BigInt((m[1] || '0') + (m[2] || '').padEnd(decimals, '0'));
 }
 
+// A send Bitcoin did not answer for, as it was asked: the wallet keeps it, and pressing again is that same one, so the balance it may have left behind does not hold it back.
+let unanswered = null;
+async function sendOnce(key, amt, go) {
+  let r;
+  try { r = await go(); } catch (e) { if (e?.unsure) { unanswered = key; track(e.txid, `Sent ${amt}, unanswered`); } throw e; }
+  unanswered = null;
+  return r;
+}
+const lastPress = (r) => (r.resent ? ' (the payment from your last press: it went out once)' : '');
+
 async function sendToken(a) {
   const out = $('send-out');
   const raw = $('to').value.trim().toLowerCase().replace(/\s/g, '');
@@ -625,8 +635,9 @@ async function sendToken(a) {
   if (r.kind === 'error') throw fail(r.message.charAt(0).toUpperCase() + r.message.slice(1) + '.');
   const amount = parseUnits($('amt').value, a.decimals);
   if (amount <= 0n) throw fail('Enter an amount above zero.');
-  if (amount > a.balance) throw fail(`You hold ${fmtUnits(a.balance, a.decimals)} ${a.ticker}.`);
-  if (satsTotal !== null && satsTotal < TOKEN_SEND_SATS) throw fail(`A token send needs about ${fmtSats(TOKEN_SEND_SATS)} for fees. Add sats first.`);
+  const key = [a.id, raw, amount].join(' '), again = unanswered === key;
+  if (!again && amount > a.balance) throw fail(`You hold ${fmtUnits(a.balance, a.decimals)} ${a.ticker}.`);
+  if (!again && satsTotal !== null && satsTotal < TOKEN_SEND_SATS) throw fail(`A token send needs about ${fmtSats(TOKEN_SEND_SATS)} for fees. Add sats first.`);
   if (!isBackedUp()) { await ensureKey(); openBackup(); throw fail('Back up your key first (above), then send.'); }
   const amt = `${fmtUnits(amount, a.decimals)} ${a.ticker}`;
   if (T.NET.name === 'mainnet' && !confirm(`Send ${amt} to ${short(raw, 12)}?`)) return;
@@ -634,12 +645,12 @@ async function sendToken(a) {
   await ensureKey();
   out.textContent = 'Building the transfer…';
   const stage = { 'commit-start': 'Sending the fee transaction…', 'reveal-start': 'Sending the transfer…' };
-  const res = await T.buildAndBroadcastCXfer({
-    assetIdHex: a.id, amount,
+  const res = await sendOnce(key, amt, () => T.buildAndBroadcastCXfer({
+    assetIdHex: a.id, amount, once: true,
     ...(r.kind === 'stealth' ? { stealthAddress: r.stealthAddress } : { recipientPubHex: r.pubHex }),
     onProgress: (s) => { if (stage[s]) out.textContent = stage[s]; },
-  });
-  out.replaceChildren(`Sent ${amt}${r.kind === 'stealth' ? ', recipient hidden' : ''} · `, txLink(res.revealTxid));
+  }));
+  out.replaceChildren(`Sent ${amt}${r.kind === 'stealth' ? ', recipient hidden' : ''}${lastPress(res)} · `, txLink(res.revealTxid));
   track(res.revealTxid, `${r.kind === 'stealth' ? 'Shielded payment' : 'Sent'} ${amt}`);
   if (r.kind === 'stealth') showShare(res.revealTxid, 'st');
   $('amt').value = '';
@@ -678,18 +689,19 @@ async function send() {
   const silent = checkRecipient(to);
   const amt = parseSats($('amt').value);
   if (amt < DUST) throw fail(`Amount must be at least ${DUST} sats.`);
-  if (satsTotal !== null && amt > satsTotal) throw fail(`You have ${fmtSats(satsTotal)}. Lower the amount or add sats first.`);
+  const key = ['sats', to, amt].join(' ');
+  if (unanswered !== key && satsTotal !== null && amt > satsTotal) throw fail(`You have ${fmtSats(satsTotal)}. Lower the amount or add sats first.`);
   if (T.NET.name === 'mainnet' && !confirm(`Send ${fmtSats(amt)} of real bitcoin to ${short(to, 12)}?`)) return;
   show('share', false);
   await ensureKey();
   out.textContent = 'Sending…';
   let r;
-  try { r = await T.buildAndBroadcastSatsSend({ recipientAddr: to, amountSats: amt }); }
+  try { r = await sendOnce(key, fmtSats(amt), () => T.buildAndBroadcastSatsSend({ recipientAddr: to, amountSats: amt })); }
   catch (e) {
     if (/insufficient sats|no plain-sats/i.test(e?.message || '')) throw fail(`Not enough sats for ${fmtSats(amt)} plus the network fee.`);
     throw e;
   }
-  out.replaceChildren(`Sent ${fmtSats(r.recipientValue)} · fee ${fmtSats(r.fee)} · `, txLink(r.txid));
+  out.replaceChildren(`Sent ${fmtSats(r.recipientValue)}${lastPress(r)} · fee ${fmtSats(r.fee)} · `, txLink(r.txid));
   track(r.txid, `${silent ? 'Silent payment' : 'Sent'} ${fmtSats(r.recipientValue)}`);
   if (silent) showShare(r.txid, 'sp');
   $('amt').value = '';

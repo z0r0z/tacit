@@ -2150,7 +2150,7 @@ function tacSend(f) {
       const stage = { 'commit-start': 'Sending the fee transaction…', 'reveal-start': 'Sending the transfer…' };
       const id = await withKey(async (t) => {
         going(status, 'Building the transfer…');
-        const x = (await t.buildAndBroadcastCXfer({ assetIdHex: TAC_ID, amount: v, stealthAddress: r.stealthAddress, onProgress: (p) => { if (stage[p]) going(status, stage[p]); } })).revealTxid;
+        const x = (await t.buildAndBroadcastCXfer({ assetIdHex: TAC_ID, amount: v, stealthAddress: r.stealthAddress, once: true, onProgress: (p) => { if (stage[p]) going(status, stage[p]); } })).revealTxid;
         try { t.invalidateHoldingsCache?.(); } catch {}
         return x;
       }, pub);

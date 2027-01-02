@@ -92,11 +92,11 @@ export function decodeClaim(input) {
 
 // Sender: pay a fresh throwaway pool wallet, and hand back the link that opens it.
 // `keep` is handed the secret before anything is paid, so the caller can store it first.
-// `askSelf` is payPrivately's: asked before the payment is posted from the sender's own Bitcoin address. `maxFee` is payPrivately's too.
-export async function createClaim(tacit, { S, pool, poolWallet, amount, asset, pin = '', network = 'mainnet', maxFee = null, say = () => {}, keep = () => {}, askSelf = null }) {
+// `askSelf` is payPrivately's: asked before the payment is posted from the sender's own Bitcoin address. `maxFee` is payPrivately's too. `secret32`: the secret of a link whose payment was left
+// unanswered: that link is paid, once, and not another beside it.
+export async function createClaim(tacit, { S, pool, poolWallet, amount, asset, pin = '', network = 'mainnet', maxFee = null, say = () => {}, keep = () => {}, askSelf = null, secret32 = genClaimSecret() }) {
   if (!pinAcceptable(pin)) throw new Error(`Use a PIN of at least ${PIN_MIN_LENGTH} digits, or none.`);
   const version = CLAIM_VERSION;
-  const secret32 = genClaimSecret();
   const to = await claimPoolWallet(pool, secret32, { pin, network, version });
   keep({ secret32, pinned: !!pin, network, version });
   const r = await S.payPrivately(tacit, { poolWallet, to: to.addressString, amount, asset, maxFee, say, askSelf });

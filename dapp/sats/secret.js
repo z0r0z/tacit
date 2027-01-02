@@ -154,7 +154,119 @@ async function onChainNote(tacit, assetId, txid, vout, amount, blinding) {
   return { Cx: xy.cx, Cy: xy.cy, value: tx.vout[vout].value, spk: String(tx.vout[vout].scriptpubkey || '').toLowerCase() };
 }
 
-export async function broadcastCarrier(tacit, { payload, inputs = [], outputs, feeTier = null }) {
+// ---- what nobody answered for ----
+// A payment handed to the relay, or posted from the Bitcoin address, can go out though the answer to it is lost on the way back. So every try at one is kept, under what was asked for, until the
+// payment is known to be out: the notes it spends, the leaves it makes, the relay's id of it or its signed transactions. The same payment asked for again is then that one: found, waited for, sent
+// again, or made anew from the same notes, of which the pool counts one spend only (dapp/tacit.js keeps what a Bitcoin address sends the same way).
+const KEPT_KEY = 'tacit-pool-unanswered-v1', KEPT_MS = 30 * 86400e3, keptMem = new Map();   // (the map: a browser that keeps nothing)
+const keptAll = () => { try { return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(KEPT_KEY)) || {}).filter(([, x]) => Date.now() - x?.at < KEPT_MS && x.tries?.length)); } catch { return {}; } };
+const kept = {
+  tries: (name) => (keptMem.get(name) || keptAll()[name])?.tries || [],
+  put(name, tries) {
+    const all = keptAll(), x = tries?.length ? { at: Date.now(), tries } : null;
+    if (x) all[name] = x; else delete all[name];
+    try { localStorage.setItem(KEPT_KEY, JSON.stringify(all)); keptMem.delete(name); } catch { if (x) keptMem.set(name, x); else keptMem.delete(name); }
+  },
+  drop(name) { kept.put(name, null); },
+};
+// The name is a hash of what was asked for, so the record does not say who is paid: ('pay', asset, to, amount), ('exit', asset, amount), ('combine', asset), ('buy', asset), ('shield', asset), ('putback', outpoint).
+const keptName = (poolWallet, ...what) => bytesToHex(sha256(te.encode(['tacit-pool-kept', poolWallet.network, poolWallet.addressString, ...what.map(strip0x)].join('|')))).slice(0, 32);
+// Whether this was asked for before and is still open: asked for again it is that one, whatever the balance says of the notes set aside for it.
+export function isKept(poolWallet, kind, ...what) {
+  try { return kept.tries(keptName(poolWallet, kind, ...(kind === 'pay' ? [what[0], poolRecipient(what[1], poolWallet.network), what[2]] : what))).length > 0; } catch { return false; }
+}
+// One more try under `keep` ({ name, what }). `set` adds what is learnt of it; `drop` lets it go, once it was refused.
+let tryNo = 0;
+function keepTry({ name }, t) {
+  const k = `${Date.now()}-${++tryNo}`, edit = (f) => kept.put(name, f(kept.tries(name)));
+  edit((l) => [...l, { ...t, k }]);
+  return { set: (more) => edit((l) => l.map((x) => (x.k === k ? { ...x, ...more } : x))), drop: () => edit((l) => l.filter((x) => x.k !== k)) };
+}
+// What a try at a spend of the pool's notes is known by, its change, and what it came to when it is found out (`back`).
+const spendTry = (notes, built, change, back) => ({ nfs: notes.map((n) => nfKey(n.nf)), leaves: (built.outputs || []).map((o) => strip0x(o.leaf)), change: String(change), back });
+
+const waitMs = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const refusedOutright = (e) => /^API 4(?!08|29)\d\d\b|ancestor-chain limit|nothing was sent/i.test(String(e?.message || ''));   // (as in dapp/tacit.js: an explorer's own refusal, and not a lost answer)
+const unsure = (what, txid, cause) => Object.assign(new Error(`Bitcoin did not answer, so this ${what} may or may not have gone out. It is kept here: pressing again finishes this same ${what}, which can only go out once.`), { said: true, unsure: true, txid, cause });
+const unfinished = (commitTxid, sats, cause) => Object.assign(new Error(`Bitcoin refused the transaction that finishes this, so it did not go through. The ${Number(sats).toLocaleString('en-US')} sats set aside for it wait in its first transaction, and can be returned to your Bitcoin address (also from the classic app’s Holdings).`), { said: true, commitTxid, stranded: Number(sats), cause });
+// Whether the explorers have a transaction: true, false (they answered that they do not), or null (nobody could be asked).
+const txSeen = (tacit, id) => Promise.race([esplora(tacit, `/tx/${id}`).then((t) => t?.txid === id, () => null), new Promise((r) => { setTimeout(r, 8000, null)?.unref?.(); })]);
+const spentAt = (tacit, at) => esplora(tacit, `/tx/${at.replace(':', '/outspend/')}`).then((x) => x?.spent ?? null, () => null);
+// Whether the same bytes may pass in a minute though they were refused now: an explorer that does not list the first transaction yet says its coins are missing, and so does one where another payment
+// has taken a coin they spend beside it (`ins`), which is for good.
+const mayPass = async (tacit, e, ins) => /missing inputs|missingorspent/i.test(String(e?.message || '')) && !(await Promise.all(ins.map((at) => spentAt(tacit, at)))).includes(true);
+// Broadcasts a transaction: true once it is out, also when only the answer was lost; false while nobody can speak for it. Throws what refused it.
+async function sendOut(tacit, hex, id, send) {
+  try { await send(hex); return true; }
+  catch (e) {
+    if (refusedOutright(e)) throw e;
+    for (const ms of [0, 2500, 5000]) { if (ms) await waitMs(ms); if (await txSeen(tacit, id)) return true; }
+    return false;
+  }
+}
+// The transactions of the kept try `t`, found or sent again: true once they are out, false when they cannot go out any more. Throws while nobody can say which, and when the sats of its first one wait.
+async function sendAgain(tacit, keep, t) {
+  if (await txSeen(tacit, t.txid)) return true;
+  if (!t.txs) return false;
+  try { for (const hex of t.txs) await tacit.broadcastWithRetry(hex); return true; }
+  catch (e) {
+    const seen = await txSeen(tacit, t.txid);
+    if (seen) return true;
+    if (seen === null || !refusedOutright(e)) throw unsure(keep.what, t.txid, e);
+    const waits = await txSeen(tacit, t.commitTxid) && await spentAt(tacit, `${t.commitTxid}:0`) === false;
+    if (!(waits && await mayPass(tacit, e, t.ins))) kept.put(keep.name, kept.tries(keep.name).map((x) => (x.k === t.k ? { ...x, txs: null } : x)));   // (refused for good: not sent again, and what it makes still looked for)
+    if (waits) throw unfinished(t.commitTxid, t.sats, e);
+    return false;
+  }
+}
+// A kept try that is out, as the call that made it would have told it.
+function cameTo(tacit, keep, t, txid) {
+  kept.drop(keep.name);
+  const own = !!txid && txid === t.txid;
+  if (own) forgetCommit(tacit, t.commitTxid);
+  return { ...t.back, revealTxid: txid, ...(own ? { commitTxid: t.commitTxid } : {}), resent: true };
+}
+// What became of the tries at a spend of the pool's notes. { out }: one of them is on Bitcoin, or counted by the pool. { t, notes }: the relay has one still. { notes }: none is out, and these are the
+// notes the next try has to spend, so that the pool counts one of them at most. null: nothing is kept, or other payments have spent the notes of them all. Throws while nobody can say.
+async function keptLook(tacit, keep, { poolWallet, asset, say }) {
+  const tries = kept.tries(keep.name);
+  if (!tries.length) return null;
+  const { what } = keep, client = poolClientFor(poolWallet.network), notNow = (m) => Object.assign(new Error(m), { said: true });
+  say(`Checking on this ${what} from before…`);
+  const mine = new Map((await poolNotes(poolWallet, asset)).filter((n) => n.nf).map((n) => [nfKey(n.nf), n])), notesOf = (t) => t.nfs.map((nf) => mine.get(nf));
+  if (tries.some((t) => notesOf(t).some((n) => !n))) throw notNow(`Could not check on this ${what} from before, so nothing was sent. Try again in a moment.`);
+  const found = (t, txid) => { pendingMark(notesOf(t), txid, BigInt(t.change), asset, BigInt(t.left || 0), ownerTag(poolWallet)); return { out: cameTo(tacit, keep, t, txid) }; };
+  const open = tries.filter((t) => !notesOf(t).some((n) => n.spent));
+  if (open.length < tries.length) {
+    // The pool has counted a spend of these notes. It was one of these tries when the pool's list holds every leaf of it (a note of nothing can be the same in two payments from the same notes).
+    const at = new Map((await client.allNotes()).map((n) => [strip0x(n.leaf), strip0x(n.txid)])), t = tries.find((x) => x.leaves.length && x.leaves.every((l) => at.has(l)));
+    if (t) return { out: cameTo(tacit, keep, t, at.get(t.leaves[0])) };
+    if (!open.length) { kept.drop(keep.name); return null; }
+  }
+  for (const t of open) if (t.txid && await txSeen(tacit, t.txid)) return found(t, t.txid);
+  for (const t of open) {
+    if (!t.id) continue;
+    const w = await relayWord(client, t.id);
+    if (!w) return { t, notes: notesOf(t) };
+    if (!w.ended) return found(t, w.txid);
+  }
+  for (const t of open) if (t.txid && await sendAgain(tacit, keep, t)) return found(t, t.txid);
+  const marks = pendingRead().spent;
+  if (open.some((t) => t.nfs.some((nf) => marks[nf]?.txid))) throw notNow(`Another payment has taken the notes of this ${what} since, and Bitcoin has not settled it yet. Nothing was sent: try again in about half an hour.`);
+  return { notes: notesOf(open[0]) };
+}
+// The same for what spends Bitcoin coins alone (a shield, a lot bought): its transactions say it. What it came to once it is out, else null.
+async function keptCarrier(tacit, keep, say) {
+  const t = kept.tries(keep.name).at(-1);
+  if (!t) return null;
+  say(`Checking on this ${keep.what} from before…`);
+  if (await sendAgain(tacit, keep, t)) return cameTo(tacit, keep, t, t.txid);
+  kept.drop(keep.name);
+  return null;
+}
+
+// `keep` ({ name, what, t }): what to keep of this beside its two transactions until Bitcoin has answered for it.
+export async function broadcastCarrier(tacit, { payload, inputs = [], outputs, feeTier = null, keep }) {
   const w = tacit.wallet;
   const envelopeScript = tacit.encodeEnvelopeScript(w.xonly(), payload);
   const { Q_xonly, parity } = tacit.tweakedOutputKey(tacit.TAP_NUMS, tacit.tapLeafHash(envelopeScript));
@@ -201,15 +313,17 @@ export async function broadcastCarrier(tacit, { payload, inputs = [], outputs, f
   revealTx.inputs[0].witness = tacit.signTaprootScriptPathInput(revealTx, prevouts, envelopeScript, cb);
   const revealTxid = tacit.txid(revealTx);
 
-  const kept = typeof tacit.recordPreauthTakePending === 'function';
-  if (kept) tacit.recordPreauthTakePending(commitTxid, { envelope_script_hex: bytesToHex(envelopeScript), control_block_hex: bytesToHex(cb), commit_value: commitValue, reveal_txid: revealTxid, ticker: 'sats' });
-  try { await tacit.broadcast(bytesToHex(tacit.serializeTx(commitTx))); }
-  catch (e) { if (kept) forgetCommit(tacit, commitTxid); throw e; }
-  try { await tacit.broadcastWithRetry(bytesToHex(tacit.serializeTx(revealTx))); }
-  catch (e) {
-    throw Object.assign(new Error(`Bitcoin refused the transaction that finishes this, so it did not go through. The ${commitValue.toLocaleString('en-US')} sats set aside for it wait in its first transaction, and can be returned to your Bitcoin address (also from the classic app’s Holdings).`), { said: true, commitTxid, stranded: commitValue, cause: e });
-  }
-  if (kept) forgetCommit(tacit, commitTxid);
+  const txs = [commitTx, revealTx].map((tx) => bytesToHex(tacit.serializeTx(tx)));
+  tacit.recordPreauthTakePending?.(commitTxid, { envelope_script_hex: bytesToHex(envelopeScript), control_block_hex: bytesToHex(cb), commit_value: commitValue, reveal_txid: revealTxid, ticker: 'sats' });
+  const t = keepTry(keep, { ...keep.t, txs, txid: revealTxid, commitTxid, sats: commitValue, ins: inputs.map((i) => `${i.txid}:${i.vout}`) });
+  let out;
+  try { out = await sendOut(tacit, txs[0], commitTxid, (h) => tacit.broadcast(h)); }
+  catch (e) { forgetCommit(tacit, commitTxid); t.drop(); throw e; }
+  if (!out) throw unsure(keep.what, revealTxid);
+  try { out = await sendOut(tacit, txs[1], revealTxid, (h) => tacit.broadcastWithRetry(h)); }
+  catch (e) { if (!(await mayPass(tacit, e, inputs.map((i) => `${i.txid}:${i.vout}`)))) t.drop(); throw unfinished(commitTxid, commitValue, e); }
+  if (!out) throw unsure(keep.what, revealTxid);
+  forgetCommit(tacit, commitTxid); kept.drop(keep.name);
   return { commitTxid, revealTxid, revealFee, commitFee };
 }
 function forgetCommit(tacit, commitTxid) {
@@ -227,7 +341,23 @@ export async function requireUnspent(tacit, note) {
   if (sp?.spent) throw Object.assign(new Error('That note was spent already, so nothing was sent. The list is read again: pick the note to shield.'), { said: true, spent: true });
 }
 
+// What is kept of a shield, or of a lot bought into the pool. One at a time of each kind (`keep`): while Bitcoin has not answered for one, the next press finds out about it before another is made.
+const shieldTry = (sh, more) => ({ back: { poolNote: poolNoteRecord(sh.note), total: String(sh.total), ...more } });
+const shieldKeep = (poolWallet, asset) => ({ name: keptName(poolWallet, 'shield', asset), what: 'shield' }), buyKeep = (poolWallet, asset) => ({ name: keptName(poolWallet, 'buy', asset), what: 'purchase' });
+async function shieldBack(tacit, keep, poolWallet, asset, say) {
+  const was = await keptCarrier(tacit, keep, say);
+  if (!was) return null;
+  const { total, poolNote, ...r } = was;
+  markShield(poolWallet, r.revealTxid, asset, BigInt(total));
+  return { ...r, poolNote: { ...poolNote, txid: r.revealTxid } };
+}
+// What the open one came to, or null when none is open (or it can no longer go out).
+export const keptShield = (tacit, { poolWallet, asset, say = () => {} }) => shieldBack(tacit, shieldKeep(poolWallet, asset), poolWallet, asset, say);
+export const keptBuy = (tacit, { poolWallet, asset, say = () => {} }) => shieldBack(tacit, buyKeep(poolWallet, asset), poolWallet, asset, say);
+
 export async function shieldNote(tacit, { note, poolWallet, say = () => {} }) {
+  const was = await keptShield(tacit, { poolWallet, asset: note.assetId, say });
+  if (was) return was;
   const amount = BigInt(note.amount), blinding = BigInt('0x' + note.blinding);
   const c = await onChainNote(tacit, note.assetId, note.txid, note.vout, amount, blinding);
   await requireUnspent(tacit, note);                            // (before a proof is made for it)
@@ -245,15 +375,17 @@ export async function shieldNote(tacit, { note, poolWallet, say = () => {} }) {
     payload,
     inputs: [{ txid: note.txid, vout: note.vout, value: c.value, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
     outputs: [{ value: tacit.DUST, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
+    keep: { ...shieldKeep(poolWallet, note.assetId), t: shieldTry(sh, { at: `${note.txid}:${note.vout}` }) },
   });
   markShield(poolWallet, r.revealTxid, note.assetId, sh.total);
-  return { ...r, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
+  return { ...r, poolNote: poolNoteRecord(sh.note, r.revealTxid), at: `${note.txid}:${note.vout}` };
 }
 
 export async function buyAndShield(tacit, { status, sale, poolWallet, say = () => {}, feeTier = null } = {}) {
   status = status || await fetchFaucet();
+  const assetId = status.asset_id, was = await keptBuy(tacit, { poolWallet, asset: assetId, say });
+  if (was) return was;
   sale = sale || await pickSale(tacit, status);
-  const assetId = status.asset_id;
   const lot = sale.asset_outpoint;
   const amount = BigInt(sale.asset_opening.amount), blinding = BigInt('0x' + sale.asset_opening.blinding);
   const c = await onChainNote(tacit, assetId, lot.txid, lot.vout, amount, blinding);
@@ -278,14 +410,15 @@ export async function buyAndShield(tacit, { status, sale, poolWallet, say = () =
       { value: tacit.DUST, script: tacit.p2wpkhScript(tacit.wallet.pub) },
       { value: Number(sale.min_price_sats), script: hexToBytes(sale.seller_payout_script) },
     ],
+    keep: { ...buyKeep(poolWallet, assetId), t: shieldTry(sh, { sats: Number(sale.min_price_sats) }) },
   });
   markShield(poolWallet, r.revealTxid, assetId, sh.total);
-  return { ...r, sale, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
+  return { ...r, sale, sats: Number(sale.min_price_sats), poolNote: poolNoteRecord(sh.note, r.revealTxid) };
 }
 
 function poolNoteRecord(note, txid) {
   const { value, npk, rho, ...fields } = note;
-  return { ...fields, txid, value: value.toString() };
+  return { ...fields, ...(txid ? { txid } : {}), value: value.toString() };
 }
 
 const mb = (n) => (n / 1e6).toFixed(1);
@@ -482,23 +615,109 @@ export function pendingView(notes, asset, poolWallet = null) {
   return { live, settling, leaving, paying, shields, refused };
 }
 const spentElsewhere = (m) => /nullifier|conflict|replayed|already spent|double/i.test(String(m || ''));
+// The relay's word on a payment it was handed: { txid } once it has posted it (null: confirmed, and not named), { ended } when it has let it go, null while it has it still or cannot be asked.
+async function relayWord(client, id) {
+  const st = await client.relayStatus(id).catch((e) => (e?.status === 404 && /unknown payload/i.test(e.message) ? { state: 'dropped' } : null));
+  if (st?.carrier || st?.state === 'confirmed') return { txid: st.carrier || null };
+  return st && (['dropped', 'rejected'].includes(st.state) || spentElsewhere(st.state)) ? { ended: st.reason || st.state } : null;
+}
+export const relayWordOn = (id, network = 'mainnet') => relayWord(poolClientFor(network), id);
 const relayDeclined = (msg) => Object.assign(new Error(msg), { said: true, relayDeclined: true });
 
+const sumOf = (notes) => notes.reduce((t, x) => t + BigInt(x.value), 0n);
+// `fixed`: the notes to spend, whatever is set aside. A single one that no longer covers what is asked (the relay's fee has gone up) takes one more note beside it.
 async function prepare(poolWallet, asset, need, anchor, fixed = null) {
-  const { inputs, total } = fixed
-    ? { inputs: fixed, total: fixed.reduce((t, x) => t + BigInt(x.value), 0n) }
-    : pool.selectInputs(pendingView(await poolNotes(poolWallet, asset)).live, need, { asset: '0x' + String(asset).replace(/^0x/, '') });
+  const live = async () => pendingView(await poolNotes(poolWallet, asset)).live;
+  let inputs = fixed;
+  if (fixed && sumOf(fixed) < need) {
+    const more = fixed.length > 1 ? null : (await live()).filter((n) => nfKey(n.nf) !== nfKey(fixed[0].nf) && BigInt(n.value) + sumOf(fixed) >= need).sort((x, y) => (BigInt(x.value) < BigInt(y.value) ? -1 : 1))[0];
+    if (!more) throw Object.assign(new Error('The notes of this payment no longer cover it with the relay’s fee, so nothing was sent.'), { said: true });
+    inputs = [...fixed, more];
+  }
+  inputs ||= pool.selectInputs(await live(), need, { asset: '0x' + strip0x(asset) }).inputs;
   const a = await poolClientFor(poolWallet.network).anchorAndPaths(inputs, anchor != null ? { anchor } : {});
-  return { ...a, total };
+  return { ...a, total: sumOf(inputs) };
+}
+// Notes that an unanswered payment may have spent, kept out of the balance and of other payments for a while.
+const setAside = (poolWallet, asset, notes) => pendingMark(notes, null, 0n, asset, 0n, ownerTag(poolWallet), { hold: MAY_STILL_MS });
+
+// Hands a spend to the relay: its id there, or null when the relay has it, or may have it, and the answer that named it was lost. A lost answer is asked for again with the same spend: a quote is taken
+// once, so what the relay then says of it says whether it has the first. Throws what refused it, when nothing was taken.
+async function handOver(client, body, say) {
+  for (let i = 0, lost = false; ; i++) {
+    try { return (await client.submit(body))?.id || null; }
+    catch (e) {
+      const m = String(e?.message || ''), st = e?.status, unsent = /nothing was sent/i.test(m);       // (the private route's own words: it never left)
+      if (/quote expired/i.test(m)) throw e;                                                            // (said of a quote it has not taken, so it has nothing of this)
+      if (lost && /quote already used|nullifier held/i.test(m)) return null;
+      const silent = lost && (st === 429 || st === 503 || /unknown quote/i.test(m));                    // (a relay that is busy, or has started again, says nothing of the one before)
+      const open = !unsent && (!st || st === 408 || (st >= 500 && !(st === 503 && e.body?.error)));    // (busy, behind, full: said before it took anything)
+      if (!unsent && !silent && !open) throw e;
+      lost ||= open;
+      if (i === 2) { if (lost) return null; throw e; }
+      say('The relay did not answer. Asking it again…');
+      await waitMs(1500 * (i + 1));
+    }
+  }
 }
 
-export async function payPrivately(tacit, { poolWallet, to, amount, asset, anchor = null, noRelay = false, maxFee = null, say = () => {}, inputs = null, askSelf = null, deductFee = false, requoted = false }) {
+// The same payment asked for again while the last press of it is unanswered is that payment (keptLook): `keep` is what the calls made for one press share, and `resent` says it was found out.
+export async function payPrivately(tacit, { poolWallet, to, amount, asset, anchor = null, noRelay = false, maxFee = null, say = () => {}, inputs = null, askSelf = null, deductFee = false, requoted = false, keep = null }) {
   to = poolRecipient(to, poolWallet.network);
   pool.decodeAddress(to, poolWallet.network);
-  const client = poolClientFor(poolWallet.network);
+  const client = poolClientFor(poolWallet.network), owner = ownerTag(poolWallet);
+  // (a claim link's sweep gives all there is to one address: its notes are not set aside, so that the link still shows them)
+  keep ||= { name: keptName(poolWallet, 'pay', asset, to, amount), what: 'payment', sweep: deductFee && !inputs, open: undefined };
+  const open = keep.open === undefined ? await keptLook(tacit, keep, { poolWallet, asset, say }) : keep.open;
+  keep = { ...keep, open: null };
+  if (open?.out) return { ...open.out, amount: BigInt(open.out.amount), ...(open.out.fee != null ? { fee: BigInt(open.out.fee) } : {}) };
+  if (open) inputs = open.notes;
+
+  const relayed = (x, carrier) => {
+    pendingMark(x.notes, carrier, x.change, asset, 0n, owner);
+    kept.drop(keep.name);
+    return { revealTxid: carrier, relayed: true, anchor: x.h, amount: x.pay, fee: x.fee };
+  };
+  // `x` was handed to the relay: waited for under its `id`; past that, or when the relay will not post it (`reason`), whether to post it from the Bitcoin address is asked. Either way it is one payment:
+  // both spend the same notes.
+  const handed = async (x, id, reason = null) => {
+    let waited = false;
+    for (let i = 0; i < 60 && id && !reason; i++) {
+      const w = await relayWord(client, id);
+      if (w && !w.ended) return relayed(x, w.txid);
+      if (w) { reason = w.ended; break; }
+      say('Waiting for the relay’s batch…');
+      await new Promise((r) => setTimeout(r, 5000));
+      waited = i === 59;
+    }
+    if (spentElsewhere(reason)) throw new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.');
+    const self = () => payPrivately(tacit, { poolWallet, to, amount, asset, anchor: x.h, noRelay: true, say, inputs: x.notes, deductFee, keep });
+    if (!askSelf) {
+      say('The relay could not post it in time, so this wallet is posting it from its Bitcoin address…');
+      return self();
+    }
+    const ctl = new AbortController();
+    const watch = id && !reason ? (async () => {
+      while (!ctl.signal.aborted) {
+        await new Promise((r) => setTimeout(r, 5000));
+        const w = ctl.signal.aborted ? null : await relayWord(client, id);
+        if (w && !w.ended) return { carrier: w.txid, landed: true };
+      }
+      return {};
+    })() : null;
+    const asked = (async () => ({ ok: !!(await askSelf('relay-slow', { timedOut: waited, signal: ctl.signal })) }))();
+    const got = await (watch ? Promise.race([asked, watch]) : asked).finally(() => ctl.abort());
+    if (got.landed) return relayed(x, got.carrier);
+    if (got.ok) { say('Posting it from your Bitcoin address…'); return self(); }
+    if (reason) throw relayDeclined('The relay can’t take this one right now. Nothing was sent.');
+    if (!keep.sweep) setAside(poolWallet, asset, x.notes);
+    throw relayDeclined(`The relay hasn’t posted it yet and may still. Nothing else was sent${keep.sweep ? '' : ', and its TAC is set aside for half an hour'}. Pressing again checks on this same payment: it can only go out once.`);
+  };
+  if (open?.t) return { ...(await handed({ notes: open.notes, pay: BigInt(open.t.back.amount), fee: BigInt(open.t.back.fee), change: BigInt(open.t.change), h: null }, open.t.id)), resent: true };
+
   const info = noRelay ? null : await client.relayInfo().catch(() => null);
-  const fee = info?.fees?.['0x' + String(asset).replace(/^0x/, '').toLowerCase()];
-  const askQuote = () => client.quote({ asset: '0x' + String(asset).replace(/^0x/, '') });
+  const fee = info?.fees?.['0x' + strip0x(asset)];
+  const askQuote = () => client.quote({ asset: '0x' + strip0x(asset) });
   const q = fee != null ? await askQuote().catch(() => new Promise((r) => setTimeout(r, 1500)).then(askQuote).catch(() => null)) : null;
   const cap = maxFee ?? (fee != null ? (BigInt(fee) * 5n) / 4n : null);
   if (q && cap != null && BigInt(q.fee) > BigInt(cap)) throw Object.assign(new Error('The relay’s fee changed.'), { feeMoved: BigInt(q.fee) });
@@ -512,58 +731,32 @@ export async function payPrivately(tacit, { poolWallet, to, amount, asset, ancho
   if (!q && !noRelay && askSelf && !(await askSelf('no-relay'))) throw relayDeclined('The relay can’t take this one right now. Nothing was sent.');
   const outputs = [{ address: to, value: pay }];
   if (q) outputs.push({ address: q.address, value: BigInt(q.fee) });
-  const built = pool.buildSpendBody({ asset: '0x' + String(asset).replace(/^0x/, ''), hAnchor: a.hAnchor, root: a.root, inputs: a.notes, outputs, wallet: poolWallet, bind: q ? q.bind : null });
+  const built = pool.buildSpendBody({ asset: '0x' + strip0x(asset), hAnchor: a.hAnchor, root: a.root, inputs: a.notes, outputs, wallet: poolWallet, bind: q ? q.bind : null });
   const { payload, payloadHex } = await proveHere(built, say);
   if (q) {
     say('Handing it to the relay…');
-    const relayed = (carrier) => { pendingMark(a.notes, carrier, a.total - pay - BigInt(q.fee), asset, 0n, ownerTag(poolWallet)); return { revealTxid: carrier, relayed: true, anchor: a.hAnchor, amount: pay, fee: BigInt(q.fee) }; };
-    const landed = (stt) => stt?.carrier || (stt?.state === 'confirmed' ? stt.carrier || null : undefined);
-    let reason = null, sub = null, timedOut = false;
-    try {
-      try { sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId }); }
-      catch (e) {
-        if (requoted || !/quote expired/i.test(e?.message || '')) throw e;
+    const x = { notes: a.notes, pay, fee: BigInt(q.fee), change: a.total - pay - BigInt(q.fee), h: a.hAnchor };
+    const t = keepTry(keep, spendTry(a.notes, built, x.change, { relayed: true, amount: String(pay), fee: String(x.fee) }));
+    let id;
+    try { id = await handOver(client, { payload: payloadHex, quoteId: q.quoteId }, say); }
+    catch (e) {
+      t.drop();
+      if (!requoted && /quote expired/i.test(e?.message || '')) {
         say('The relay’s quote ran out while the proof was made; asking for a new one…');
-        return payPrivately(tacit, { poolWallet, to, amount, asset, anchor: a.hAnchor, noRelay, maxFee, say, inputs: a.notes, askSelf, deductFee, requoted: true });
+        return payPrivately(tacit, { poolWallet, to, amount, asset, anchor: a.hAnchor, noRelay, maxFee, say, inputs: a.notes, askSelf, deductFee, requoted: true, keep });
       }
-      for (let i = 0; i < 60 && !reason; i++) {
-        const stt = await client.relayStatus(sub.id).catch(() => null);
-        if (landed(stt) !== undefined) return relayed(landed(stt));
-        if (stt && (['dropped', 'rejected'].includes(stt.state) || spentElsewhere(stt.state))) { reason = stt.reason || stt.state; break; }
-        say('Waiting for the relay’s batch…');
-        await new Promise((r) => setTimeout(r, 5000));
-      }
-      if (!reason) { reason = 'it did not post in time'; timedOut = true; }
-    } catch (e) { reason = e?.message || String(e); }
-    if (spentElsewhere(reason)) throw new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.');
-    if (!askSelf) {
-      say('The relay could not post it in time, so this wallet is posting it from its Bitcoin address…');
-      return payPrivately(tacit, { poolWallet, to, amount, asset, anchor: a.hAnchor, noRelay: true, say, inputs: a.notes, deductFee });
+      // (notes the relay holds for an earlier try of this payment: that try is what it has)
+      return handed(x, null, /nullifier held/i.test(e?.message || '') && kept.tries(keep.name).length ? null : e?.message || String(e));
     }
-    const ctl = new AbortController();
-    const watch = timedOut ? (async () => {
-      while (!ctl.signal.aborted) {
-        await new Promise((r) => setTimeout(r, 5000));
-        const stt = ctl.signal.aborted ? null : await client.relayStatus(sub.id).catch(() => null);
-        if (landed(stt) !== undefined) return { carrier: landed(stt), landed: true };
-      }
-      return {};
-    })() : null;
-    const asked = (async () => ({ ok: !!(await askSelf('relay-slow', { timedOut, signal: ctl.signal })) }))();
-    const got = await (watch ? Promise.race([asked, watch]) : asked).finally(() => ctl.abort());
-    if (got.landed) return relayed(got.carrier);
-    if (!got.ok) {
-      if (!timedOut) throw relayDeclined('The relay hasn’t posted it yet and may still. Nothing else was sent; check your balance before paying again.');
-      pendingMark(a.notes, null, 0n, asset, 0n, ownerTag(poolWallet), { hold: MAY_STILL_MS });
-      throw relayDeclined('The relay hasn’t posted it yet and may still. Nothing else was sent; the TAC it would spend is set aside for half an hour, so it is not paid twice.');
-    }
-    say('Posting it from your Bitcoin address…');
-    return payPrivately(tacit, { poolWallet, to, amount, asset, anchor: a.hAnchor, noRelay: true, say, inputs: a.notes, deductFee });
+    if (id) t.set({ id });
+    return handed(x, id);
   }
   say('sending…');
   const own = tacit.p2wpkhScript(tacit.wallet.pub);
-  const r = await broadcastCarrier(tacit, { payload, outputs: [{ value: tacit.DUST, script: own }] });
-  pendingMark(a.notes, r.revealTxid, a.total - pay, asset, 0n, ownerTag(poolWallet));
+  const r = await broadcastCarrier(tacit, {
+    payload, outputs: [{ value: tacit.DUST, script: own }], keep: { ...keep, t: spendTry(a.notes, built, a.total - pay, { relayed: false, amount: String(pay) }) },
+  }).catch((e) => { if (e?.unsure && !keep.sweep) setAside(poolWallet, asset, a.notes); throw e; });
+  pendingMark(a.notes, r.revealTxid, a.total - pay, asset, 0n, owner);
   return { ...r, relayed: false, anchor: a.hAnchor, amount: pay };
 }
 
@@ -581,12 +774,19 @@ export function combinePlan(values, need, fee = 0n) {
 export async function combineNotes(tacit, { poolWallet, asset, anchor = null, noRelay = false, maxFee = null, say = () => {}, askSelf = null }) {
   if (!noRelay && maxFee == null) throw new Error('combineNotes: a relayed join needs maxFee');
   const desc = (a, b) => (BigInt(a.value) < BigInt(b.value) ? 1 : BigInt(a.value) > BigInt(b.value) ? -1 : 0);
-  const two = pendingView(await poolNotes(poolWallet, asset)).live.filter((n) => BigInt(n.value) > 0n).sort(desc).slice(0, 2);
+  const keep = { name: keptName(poolWallet, 'combine', asset), what: 'payment' };
+  keep.open = await keptLook(tacit, keep, { poolWallet, asset, say });       // (a join the last press left unanswered comes before the next two notes)
+  if (keep.open?.out) {
+    const r = keep.open.out, value = BigInt(r.amount);
+    pendingMark([], r.revealTxid, value, asset, 0n, ownerTag(poolWallet));
+    return { ...r, amount: value, value };
+  }
+  const two = keep.open?.notes || pendingView(await poolNotes(poolWallet, asset)).live.filter((n) => BigInt(n.value) > 0n).sort(desc).slice(0, 2);
   if (two.length < 2) throw Object.assign(new Error('Your shielded balance is one note: there is nothing to combine.'), { said: true });
   const total = BigInt(two[0].value) + BigInt(two[1].value);
   if (!noRelay && total <= BigInt(maxFee)) throw Object.assign(new Error('Your two largest notes hold less than the relay’s fee.'), { said: true });
   let r;
-  try { r = await payPrivately(tacit, { poolWallet, to: poolWallet.addressString, amount: total, deductFee: true, asset, anchor, noRelay, maxFee, say, inputs: two, askSelf }); }
+  try { r = await payPrivately(tacit, { poolWallet, to: poolWallet.addressString, amount: total, deductFee: true, asset, anchor, noRelay, maxFee, say, inputs: two, askSelf, keep }); }
   catch (e) { if (e?.feeOver != null) throw Object.assign(new Error('Your two largest notes hold less than the relay’s fee.'), { said: true }); throw e; }
   if (r.wait) return r;
   const value = r.amount;
@@ -595,8 +795,11 @@ export async function combineNotes(tacit, { poolWallet, asset, anchor = null, no
 }
 
 export async function exitToWallet(tacit, { poolWallet, amount, asset, anchor = null, say = () => {} }) {
+  const keep = { name: keptName(poolWallet, 'exit', asset, amount), what: 'withdrawal' }, open = await keptLook(tacit, keep, { poolWallet, asset, say });
+  const opened = (txid, x) => tacit.recordOpening?.(txid, x.vout, strip0x(asset), BigInt(x.value), BigInt(x.blinding));
+  if (open?.out) { if (open.out.revealTxid) opened(open.out.revealTxid, open.out.exit); return open.out; }
   say('finding your notes…');
-  const a = await prepare(poolWallet, asset, amount, anchor);
+  const a = await prepare(poolWallet, asset, amount, anchor, open?.notes);
   if (a.wait) return { wait: a.wait, tip: a.tip };
   const self = { address: poolWallet.internalAddress, network: poolWallet.network };
   const change = a.total - amount;
@@ -609,10 +812,13 @@ export async function exitToWallet(tacit, { poolWallet, amount, asset, anchor = 
   });
   const { payload } = await proveHere(built, say);
   say('sending…');
-  const r = await broadcastCarrier(tacit, { payload, outputs: [{ value: Math.max(tacit.DUST, DUST_SATS), script: own }] });
+  const exit = { vout: 0, value: amount.toString(), blinding: built.exit.blinding, cx: built.exit.cx, cy: built.exit.cy };
+  const r = await broadcastCarrier(tacit, {
+    payload, outputs: [{ value: Math.max(tacit.DUST, DUST_SATS), script: own }], keep: { ...keep, t: { ...spendTry(a.notes, built, change, { exit }), left: String(amount) } },
+  }).catch((e) => { if (e?.unsure) { setAside(poolWallet, asset, a.notes); opened(e.txid, exit); } throw e; });
   pendingMark(a.notes, r.revealTxid, change, asset, amount, ownerTag(poolWallet));
-  tacit.recordOpening?.(r.revealTxid, 0, String(asset).replace(/^0x/, '').toLowerCase(), amount, BigInt(built.exit.blinding));
-  return { ...r, exit: { vout: 0, value: amount.toString(), blinding: built.exit.blinding, cx: built.exit.cx, cy: built.exit.cy }, anchor: a.hAnchor };
+  opened(r.revealTxid, exit);
+  return { ...r, exit, anchor: a.hAnchor };
 }
 
 export async function recoverExitOpenings(tacit, { poolWallet, asset, utxos, notes }) {
@@ -1042,7 +1248,8 @@ export async function poolHistory(tacit, poolWallet, notes, { relayFund = null }
   return rows.sort((a, b) => (b.height ?? Infinity) - (a.height ?? Infinity));
 }
 
-export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor = null, maxFee = null, say = () => {}, inputs = null, requoted = false }) {
+// `told({ id, vout })`: what the relay has it under, once it does, and the output it pays (relayWordOn says what became of it).
+export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor = null, maxFee = null, say = () => {}, inputs = null, requoted = false, told = () => {} }) {
   const assetHex = strip0x(asset), client = poolClientFor(poolWallet.network);
   const NOT_NOW = 'The relay can’t take this one right now. Nothing was sent. Try again in a few minutes.';
   const info = await client.relayInfo().catch(() => null);
@@ -1068,46 +1275,45 @@ export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anc
     asset: '0x' + assetHex, hAnchor: a.hAnchor, root: a.root, inputs: a.notes, wallet: poolWallet, bind: q.bind, outputs,
     exit: { exitVout, scriptPubKey: '0x' + key.scriptPubKey, value: amount },
   });
-  // a submit with no answer, or a server error, may be one the relay took: its notes are set aside as when it has not posted yet, and the error says so
-  const unsure = (e) => {
-    if (e?.status >= 400 && e?.status < 500) return gaveBack(e);
-    if (e?.status === 503 && e?.body?.error) return gaveBack(e);               // the relay's own refusal (busy, behind, carrier full), said before it took anything
-    pendingMark(a.notes, null, 0n, assetHex, 0n, ownerTag(poolWallet), { hold: MAY_STILL_MS });
-    return relayDeclined('The relay did not answer, and it may still take this payment. Nothing else was sent; check your balance before paying again.');
-  };
   const prove = (b) => proveHere(b, say).catch((e) => { throw gaveBack(e); });
   let built = build(q.exitVout);
   let { payloadHex } = await prove(built);
   say('Handing it to the relay…');
-  let sub;
-  try { sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId }); }
+  const hand = () => handOver(client, { payload: payloadHex, quoteId: q.quoteId }, say);
+  let id;
+  try { id = await hand(); }
   catch (e) {
     if (!requoted && /quote expired/i.test(e?.message || '')) {
       say('The relay’s quote ran out while the proof was made; asking for a new one…');
-      return exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor: a.hAnchor, maxFee, say, inputs: a.notes, requoted: true });
+      return exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor: a.hAnchor, maxFee, say, inputs: a.notes, requoted: true, told });
     }
-    if (e?.status !== 409 || !Number.isInteger(e?.body?.exitVout)) throw unsure(e);
+    if (e?.status !== 409 || !Number.isInteger(e?.body?.exitVout)) throw gaveBack(e);
     built = build(e.body.exitVout);
     ({ payloadHex } = await prove(built));
-    try { sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId }); } catch (e2) { throw unsure(e2); }
+    try { id = await hand(); } catch (e2) { throw gaveBack(e2); }
   }
   const exitVout = built.exit.exitVout;
+  // no answer, asked again: it may be one the relay took, so its notes are set aside as when it has not posted yet
+  if (!id) {
+    setAside(poolWallet, assetHex, a.notes);
+    throw relayDeclined('The relay did not answer, and it may still take this payment. Nothing else was sent; check your balance before paying again.');
+  }
+  told({ id, vout: exitVout });
   for (let i = 0; i < 60; i++) {
-    const st = await client.relayStatus(sub.id).catch(() => null);
-    const carrier = st?.carrier || (st?.state === 'confirmed' ? null : undefined);
-    if (carrier !== undefined) {
+    const w = await relayWord(client, id), carrier = w?.txid;
+    if (w && !w.ended) {
       pendingMark(a.notes, carrier, a.total - amount - fee, assetHex, amount, ownerTag(poolWallet), { pay: true });
       if (carrier) tacit.recordOpening?.(carrier, exitVout, assetHex, amount, BigInt(built.exit.blinding));
       return { revealTxid: carrier, exitVout, amount, fee };
     }
-    if (st && (['dropped', 'rejected'].includes(st.state) || spentElsewhere(st.state))) {
-      if (spentElsewhere(st.reason || st.state)) throw gaveBack(new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.'));
-      throw gaveBack(new Error(`The relay could not post it (${st.reason || st.state}). Nothing was sent.`));
+    if (w) {
+      if (spentElsewhere(w.ended)) throw gaveBack(new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.'));
+      throw gaveBack(new Error(`The relay could not post it (${w.ended}). Nothing was sent.`));
     }
     say('Waiting for the relay’s batch…');
     await new Promise((r) => setTimeout(r, 5000));
   }
-  pendingMark(a.notes, null, 0n, assetHex, 0n, ownerTag(poolWallet), { hold: MAY_STILL_MS });
+  setAside(poolWallet, assetHex, a.notes);
   throw relayDeclined('The relay hasn’t posted it yet and may still. Nothing else was sent; once it posts, the TAC shows here, ready to list.');
 }
 
@@ -1131,6 +1337,8 @@ export async function listFromSaleKey(tacit, { key, note, sats, expiry, payoutSc
 // note on chain is refused before anything is proved or sent, so no commit is left waiting on a reveal Bitcoin would refuse.
 export async function shieldFromSaleKey(tacit, { key, note, asset, poolWallet, say = () => {} }) {
   const assetHex = strip0x(asset), amount = BigInt(note.value), blinding = BigInt(note.blinding);
+  const keep = { name: keptName(poolWallet, 'putback', `${note.txid}:${note.vout}`), what: 'shield' }, was = await shieldBack(tacit, keep, poolWallet, assetHex, say);
+  if (was) return was;
   const salePub = hexToBytes(key.pub);
   const c = await onChainNote(tacit, assetHex, note.txid, note.vout, amount, blinding);
   if (c.spk !== bytesToHex(tacit.p2wpkhScript(salePub))) throw Object.assign(new Error('That TAC is not at this sale key, so nothing was sent.'), { said: true });
@@ -1153,6 +1361,7 @@ export async function shieldFromSaleKey(tacit, { key, note, asset, poolWallet, s
     payload,
     inputs: [{ txid: note.txid, vout: note.vout, value: c.value, script: tacit.p2wpkhScript(salePub), sign }],
     outputs: [{ value: tacit.DUST, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
+    keep: { ...keep, t: shieldTry(sh) },
   });
   markShield(poolWallet, r.revealTxid, assetHex, sh.total);   // (as for any shield: the TAC is at no sale key now and not yet in the pool's list)
   return { ...r, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
@@ -1713,6 +1922,7 @@ export function mountMainnet(root, ctx) {
   let shielded = { loading: false, notes: null };
   let relay = { checked: false, live: false };
   let lastShield = null, lastPay = null, lastExit = null;
+  const lastPress = ({ again }, what) => (again ? ` This is the ${what} from your last press: it went out once.` : '');
   const pending = {};
 
   const fmt = (units) => {
@@ -1761,6 +1971,7 @@ export function mountMainnet(root, ctx) {
     try { await fn(); }
     catch (e) {
       errs[id] = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e);
+      if (e?.unsure) ctx.track?.(e.txid, `${{ shield: 'Shield', pay: 'Private payment', exit: 'Exit' }[id] || 'Payment'}, unanswered`);
       if (!/^Cancelled/.test(errs[id])) console.warn('[sats] mainnet pool', id, e);
     } finally { running = null; render(); }
   }
@@ -1786,6 +1997,18 @@ export function mountMainnet(root, ctx) {
   async function doShield() {
     await ctx.ensureKey?.();
     const pw = poolWallet(); if (!pw) throw new Error('Unlock the wallet first.');
+    shieldStatus.textContent = '';
+    const say = (m) => { shieldStatus.textContent = m; };
+    const r = await keptShield(tacit, { poolWallet: pw, asset: asset(), say }) || await shieldNote(tacit, { note: await biggestNote(), poolWallet: pw, say });
+    lastShield = { txid: r.revealTxid, value: r.poolNote.value, again: r.resent };
+    ctx.track?.(r.revealTxid, `Shielded ${fmt(r.poolNote.value)} ${sel.ticker}`);
+    log('Shielded.');
+    ctx.refresh?.();
+    try { tacit.invalidateHoldingsCache?.(); } catch {}
+    await loadPublic();
+    await loadShielded();
+  }
+  async function biggestNote() {
     if (!pub.utxos.length) await loadPublic();
     if (!pub.utxos.length) throw new Error(`No ${sel.ticker} to shield yet.`);
     const val = (u) => (typeof u.amount === 'bigint' ? u.amount : BigInt(u.amount));
@@ -1793,19 +2016,10 @@ export function mountMainnet(root, ctx) {
     const shieldable = pub.utxos.filter((u) => !u.stealthTweakedSk);
     if (!shieldable.length) throw new Error(`Your ${sel.ticker} here was paid to a one-time address and needs moving in the classic app first.`);
     const biggest = [...shieldable].sort((a, b) => (val(b) > val(a) ? 1 : val(b) < val(a) ? -1 : 0))[0];
-    const note = {
+    return {
       assetId: asset(), txid: biggest.utxo.txid, vout: biggest.utxo.vout,
       amount: val(biggest).toString(), blinding: blindingHex(biggest.blinding),
     };
-    shieldStatus.textContent = '';
-    const r = await shieldNote(tacit, { note, poolWallet: pw, say: (m) => { shieldStatus.textContent = m; } });
-    lastShield = { txid: r.revealTxid, value: r.poolNote.value };
-    ctx.track?.(r.revealTxid, `Shielded ${fmt(r.poolNote.value)} ${sel.ticker}`);
-    log('Shielded.');
-    ctx.refresh?.();
-    try { tacit.invalidateHoldingsCache?.(); } catch {}
-    await loadPublic();
-    await loadShielded();
   }
 
   async function doPay(anchor = null) {
@@ -1824,7 +2038,7 @@ export function mountMainnet(root, ctx) {
         throw new Error(`The relay’s fee is ${fmt(e.feeMoved)} ${sel.ticker}. Nothing was sent. Press again to pay with it.`);
       });
     if (r.wait) { pending.pay = { ...r }; return; }
-    lastPay = { txid: r.revealTxid, to: to.slice(0, 16) + '…', value: value.toString(), relayed: r.relayed };
+    lastPay = { txid: r.revealTxid, to: to.slice(0, 16) + '…', value: value.toString(), relayed: r.relayed, again: r.resent };
     toField.value = ''; payAmtField.value = '';
     ctx.track?.(r.revealTxid, `Paid ${fmt(value)} private ${sel.ticker}`);
     log(`Paid ${fmt(value)} ${sel.ticker} privately.`);
@@ -1839,7 +2053,7 @@ export function mountMainnet(root, ctx) {
     exitStatus.textContent = '';
     const r = await exitToWallet(tacit, { poolWallet: pw, amount: value, asset: asset(), anchor, say: (m) => { exitStatus.textContent = m; } });
     if (r.wait) { pending.exit = { ...r }; return; }
-    lastExit = { txid: r.revealTxid, value: value.toString() };
+    lastExit = { txid: r.revealTxid, value: value.toString(), again: r.resent };
     exitAmtField.value = '';
     ctx.track?.(r.revealTxid, `Exited ${fmt(value)} ${sel.ticker}`);
     log(`Exited ${fmt(value)} ${sel.ticker} to your wallet.`);
@@ -1899,13 +2113,13 @@ export function mountMainnet(root, ctx) {
 
     items.push(el('p', { class: 'eyebrow sub-h' }, 'Shield'));
     items.push(el('p', { class: 'note' }, `Move ${sel.ticker} you hold into the pool, where amounts and owners are hidden. Self-funded: this wallet pays the Bitcoin fee.`));
-    if (lastShield) items.push(el('div', {}, `${fmt(lastShield.value)} ${sel.ticker} shielded in `, txLink(lastShield.txid), '.'));
+    if (lastShield) items.push(el('div', {}, `${fmt(lastShield.value)} ${sel.ticker} shielded in `, txLink(lastShield.txid), '.', lastPress(lastShield, 'shield')));
     if (who?.unlocked && !pub.loading && !pub.utxos.length) items.push(el('div', { class: 'small muted' }, `No ${sel.ticker} in this wallet yet. Get some on `, el('a', { href: '/' }, 'tacit.finance'), ', then come back to shield it.'));
     items.push(el('div', { class: 'row' }, button(`Shield my ${sel.ticker}`, () => run('shield', doShield), who?.unlocked && !pub.loading && !pub.utxos.length), running === 'shield' ? shieldStatus : null));
     items.push(errLine('shield'));
 
     items.push(el('p', { class: 'eyebrow sub-h' }, 'Pay privately'));
-    if (lastPay) items.push(el('div', {}, `Paid ${fmt(lastPay.value)} ${sel.ticker} to ${lastPay.to} in `, txLink(lastPay.txid), lastPay.relayed ? ' (relayed).' : ' (self-funded).'));
+    if (lastPay) items.push(el('div', {}, `Paid ${fmt(lastPay.value)} ${sel.ticker} to ${lastPay.to} in `, txLink(lastPay.txid), lastPay.relayed ? ' (relayed).' : ' (self-funded).', lastPress(lastPay, 'payment')));
     if (pending.pay) items.push(waitBoxFor('pay', pending.pay, doPay));
     else items.push(
       el('div', { class: 'field' }, el('label', { for: 'mn-pay-to' }, 'To: a Tacit address (tacit1…) or pool address (bp1…)'), toField),
@@ -1922,7 +2136,7 @@ export function mountMainnet(root, ctx) {
 
     items.push(el('p', { class: 'eyebrow sub-h' }, 'Exit'));
     items.push(el('p', { class: 'note' }, `Leave the pool as an ordinary ${sel.ticker} note in your wallet. Self-funded: this wallet pays the Bitcoin fee.`));
-    if (lastExit) items.push(el('div', {}, `${fmt(lastExit.value)} ${sel.ticker} left the pool to your wallet in `, txLink(lastExit.txid), '.'));
+    if (lastExit) items.push(el('div', {}, `${fmt(lastExit.value)} ${sel.ticker} left the pool to your wallet in `, txLink(lastExit.txid), '.', lastPress(lastExit, 'withdrawal')));
     if (pending.exit) items.push(waitBoxFor('exit', pending.exit, doExit));
     else items.push(
       el('div', { class: 'field' }, el('label', { for: 'mn-exit-amt' }, `Amount (${sel.ticker})`), exitAmtField),
