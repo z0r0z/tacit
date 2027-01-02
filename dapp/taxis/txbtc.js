@@ -70,12 +70,26 @@ async function readFixed(rpc, cfg) {
 async function readHistory(rpc, f, wrapper, head, h) {
   const at = [f.nft, f.vault, f.gate, ...(wrapper ? [wrapper] : [])];
   if (h.at !== at.join()) Object.assign(h, { at: at.join(), next: f.mintBlock, logs: new Map() });
+  const rewind = Math.max(f.mintBlock, head - 20);
+  h.next = Math.min(h.next, rewind);
   while (h.next <= head) {
     const to = Math.min(head, h.next + STEP);
     const logs = await rpc('eth_getLogs', [{ address: at, fromBlock: `0x${h.next.toString(16)}`, toBlock: `0x${to.toString(16)}` }]);
     if (!Array.isArray(logs)) throw new Error('no logs');
+    // Replace only a successfully read range. An empty answer can remove an orphan.
+    for (const l of logs) {
+      const block = Number(l.blockNumber);
+      if (!Number.isSafeInteger(block) || block < h.next || block > to || l.removed ||
+          !l.transactionHash || l.logIndex == null || typeof l.address !== 'string' || !Array.isArray(l.topics)) {
+        throw new Error('invalid history log');
+      }
+    }
+    for (const [key, log] of h.logs) {
+      const block = Number(log.blockNumber);
+      if (block > head || (block >= h.next && block <= to)) h.logs.delete(key);
+    }
     for (const l of logs) h.logs.set(`${l.transactionHash}:${l.logIndex}`, l);
-    if (to >= head) { h.next = Math.max(f.mintBlock, head - 20); break; }   // the last blocks are read again: they can still change
+    if (to >= head) { h.next = rewind; break; }   // the last blocks are read again: they can still change
     h.next = to + 1;
   }
 }
@@ -119,6 +133,12 @@ export async function readLock({ rpc, btc, cfg, memo, keys }) {
   s.burn = ref(from(f.gate).find((l) => l.topics[0] === TOPIC.released && l.topics[1] === f.seed));
   s.wrap = ref(wrapper && s.deposit && from(wrapper).find((l) => l.topics[0] === TOPIC.transfer && ZERO.test(l.topics[1]) && Number(BigInt(l.blockNumber)) >= s.deposit.block));
 
+  // A successful history refresh can remove or replace the burn.
+  const ownerFor = s.burn && s.burner ? s.burn.tx + ':' + s.burner : null;
+  if (memo.ownerFor !== ownerFor) {
+    memo.ownerFor = ownerFor;
+    delete memo.own;
+  }
   if (btc) {
     try { memo.paid ||= await btc(`/tx/${f.txid}/status`).then((x) => (x?.confirmed ? x.block_height : null)); } catch { /* shown without the block */ }
     try {
@@ -132,7 +152,7 @@ export async function readLock({ rpc, btc, cfg, memo, keys }) {
         memo.claim = { tx: memo.out.tx, to: pays.length === 1 ? pays[0].scriptpubkey_address : null, sats: pays.reduce((n, o) => n + o.value, 0), data: outs.filter((o) => /^6a/.test(o.scriptpubkey)).map((o) => o.scriptpubkey).join() };
       } catch { /* shown without where it went */ }
     }
-    if (memo.claim?.to && s.burn && s.burner && keys && memo.own === undefined) {
+    if (memo.claim?.to && ownerFor && keys && memo.own === undefined) {
       try { memo.own = btcAddressOf(await rpc('eth_getTransactionByHash', [s.burn.tx]), s.burner, await keys()); } catch { /* read again next time */ }
     }
   }
@@ -164,7 +184,7 @@ export function lockView(s) {
         : !s.complete ? unread('vault', 'In the vault') : step('vault', 'In the vault', 'pending', 'Not deposited yet.'),
     s.escrowed && s.supply > 0n ? step('erc20', 'Wrapped as ERC-20', 'done', `${fmtBtc(s.supply)} txBTC of this class is in ERC-20 form.`, ethRef(s.wrap))
       : s.wrap ? step('erc20', 'Wrapped as ERC-20', 'done', 'It was held as ERC-20.', ethRef(s.wrap))
-        : !s.complete && !s.escrowed ? unread('erc20', 'Wrapped as ERC-20') : step('erc20', 'Wrapped as ERC-20', 'pending', 'Not wrapped yet.')]),
+        : !s.complete ? unread('erc20', 'Wrapped as ERC-20') : step('erc20', 'Wrapped as ERC-20', 'pending', 'Not wrapped yet.')]),
     s.burned ? step('burned', 'Burned to redeem', 'done', 'Burned by its holder. The lock now opens only to the key named in the burn.', [...ethRef(s.burn), ...party('ethAddress', s.burner, 'by ')])
       : step('burned', 'Burned to redeem', 'pending', 'Not burned.'),
     !s.out ? step('claimed', 'Bitcoin claimed', 'unread', 'Bitcoin could not be read just now.')

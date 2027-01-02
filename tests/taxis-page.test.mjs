@@ -988,7 +988,7 @@ function replay(as = null) {
     if (path === `/tx/${claim}` && !txFails) return { vout: [{ scriptpubkey_address: paidTo, value: 99624 }, { scriptpubkey: `6a4c4d${Buffer.from(note).toString('hex')}`, value: 0 }] };
     throw new Error(`no answer: ${path}`);
   };
-  return { asked, read: async () => tx.readLock({ rpc, btc, cfg: L2.cfg, memo: {}, keys }) };
+  return { asked, rpc, btc, read: async () => tx.readLock({ rpc, btc, cfg: L2.cfg, memo: {}, keys }) };
 }
 
 test('txbtc: the key that signed the burn has one bc1q address, worked out from the signature; anything else gives none', async () => {
@@ -1029,4 +1029,94 @@ test('txbtc: a claim is never said to be the burner\u2019s without the check: an
   assert.equal(waiting.sum, null); assert.equal(waiting.steps.at(-1).state, 'active');
   const unread = tx.lockView(await replay({ txFails: true }).read());
   assert.equal(unread.sum, null); assert.equal(unread.steps.at(-1).note, 'The lock\u2019s coin is spent.');
+});
+
+test('txbtc: unavailable history cannot rule out an earlier wrap while escrowed', () => {
+  const missing = { escrowed: true, complete: false };
+  assert.equal(states(missing), 'done done done unread pending pending');
+  assert.equal(states({ ...missing, supply: 1n }), 'done done done done pending pending');
+  assert.equal(states({ ...missing, wrap: { tx: 'x', block: 11 } }), 'done done done done pending pending');
+});
+
+function lockHistoryFixture() {
+  const cfg = DATA.txbtc[0];
+  const fixed = { ...LOCK, nft: cfg.nft, gate: 'gate', vault: 'vault', seed: '0x01', classId: '02' };
+  const memo = { fixed };
+  const deposit = (blockNumber, transactionHash) => ({
+    address: fixed.vault, topics: [tx.TOPIC.deposited, '0x' + BigInt(cfg.id).toString(16).padStart(64, '0')],
+    blockNumber, transactionHash, logIndex: '0x0',
+  });
+  const read = (head, logs) => tx.readLock({ cfg, memo, rpc: async (method) => {
+    if (method === 'eth_call') return '0x' + '0'.repeat(64);
+    if (method === 'eth_blockNumber') return '0x' + head.toString(16);
+    if (method === 'eth_getLogs' && logs) return logs;
+    throw new Error('history unavailable');
+  } });
+  return { read, deposit };
+}
+
+test('txbtc: successful rereads replace recent logs, failed reads keep them for retry', async () => {
+  const { read, deposit } = lockHistoryFixture();
+  assert.equal((await read(40, [deposit('0x14', 'old')])).deposit.tx, 'old');
+  const invalid = await read(41, [deposit('0x30', 'outside')]);
+  assert.equal(invalid.complete, false);
+  assert.equal(invalid.deposit.tx, 'old');
+  const failed = await read(41, null);
+  assert.equal(failed.complete, false);
+  assert.equal(failed.deposit.tx, 'old');
+  assert.equal((await read(41, [deposit('0x15', 'new')])).deposit.tx, 'new');
+  assert.equal((await read(42, [])).deposit, null);
+  await read(43, [deposit('0x2b', 'tip')]);
+  assert.equal((await read(42, [])).deposit, null, 'discard orphan above a shorter head');
+  await read(43, [deposit('0x16', 'stable')]);
+  assert.equal((await read(44, [])).deposit.tx, 'stable', 'keep earlier history');
+});
+
+test('txbtc: a head drop beyond the overlap rereads the new tip immediately', async () => {
+  const { read, deposit } = lockHistoryFixture();
+  assert.equal((await read(100, [deposit('0x5f', 'orphan')])).deposit.tx, 'orphan');
+  // The previous cursor is at 80. Block 40 starts the new head's 20-block overlap.
+  const shorter = await read(60, [deposit('0x28', 'replacement')]);
+  assert.equal(shorter.complete, true);
+  assert.equal(shorter.deposit.tx, 'replacement');
+  assert.equal((await read(60, [])).deposit, null);
+});
+
+test('txbtc: a removed log invalidates the whole read until a clean retry', async () => {
+  const { read, deposit } = lockHistoryFixture();
+  assert.equal((await read(40, [deposit('0x20', 'known')])).deposit.tx, 'known');
+  const fresh = deposit('0x21', 'fresh');
+  const failed = await read(41, [fresh, { ...deposit('0x22', 'gone'), removed: true }]);
+  assert.equal(failed.complete, false);
+  assert.equal(failed.deposit.tx, 'known');
+  const retry = await read(41, [fresh]);
+  assert.equal(retry.complete, true);
+  assert.equal(retry.deposit.tx, 'fresh');
+});
+
+test('txbtc: a refreshed burn cannot reuse the previous payout attribution', async () => {
+  const source = replay(), memo = {};
+  const read = (mode) => tx.readLock({ cfg: L2.cfg, memo, btc: source.btc, keys, rpc: async (method, params) => {
+    if (method === 'eth_blockNumber') return L2.logs.find((l) => l.transactionHash === BURN.hash).blockNumber;
+    const result = await source.rpc(method, params);
+    if (method !== 'eth_getLogs') return result;
+    return result.flatMap((log) => {
+      if (log.transactionHash !== BURN.hash) return [log];
+      if (mode === 'missing') return [];
+      if (mode === 'holder' && log.topics[0] === tx.TOPIC.transfer) {
+        return [{ ...log, topics: [log.topics[0], '0x' + ISSUED_TO.slice(2).padStart(64, '0'), ...log.topics.slice(2)] }];
+      }
+      if (mode === 'replace') return [{ ...log, transactionHash: '0x' + 'ab'.repeat(32) }];
+      return [log];
+    });
+  } });
+  assert.equal((await read()).claim.own, true);
+  assert.equal((await read('replace')).claim.own, false);
+  assert.equal((await read()).claim.own, true);
+  assert.equal((await read('holder')).claim.own, false);
+  assert.equal((await read()).claim.own, true);
+  const missing = await read('missing');
+  assert.equal(missing.burn, null);
+  assert.equal(missing.claim.own, false);
+  assert.equal(tx.lockView(missing).sum, null);
 });
