@@ -28,7 +28,7 @@
 //!                                posted each
 //!   GET  /deposits               the deposits whose `Deposited` events are mined and that no block has taken in, each by its record and
 //!                                refund address (the landing contract keeps them so)
-//!   GET  /pending-notes          the new notes of the payments waiting (not deposits), one list sorted by leaf, as a block lists them
+//!   GET  /pending-notes          { leaves: [], memos: [] }: nothing that waits is listed, a note is public once its block lands
 //!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why). Landed and refused receipts outlive a
 //!                                restart (TACIT_NODE_RECEIPTS); while the node is starting (below) an id it does not know yet is answered
 //!                                503 `starting`, since it may be one the restore admits again
@@ -1392,13 +1392,8 @@ impl<R: Relation> Leader<R> {
             ("GET", "/deposits") => Ok(json!({ "total": self.deposits.len(),
                 "next": Some(page_from.saturating_add(page_limit(DEPOSITS_PAGE) as u64)).filter(|n| *n < self.deposits.len() as u64),
                 "deposits": self.deposits.iter().skip(page_from as usize).take(page_limit(DEPOSITS_PAGE)).map(|((r, refund), t)| json!({ "record": hx(r), "refund": hx(refund), "reclaimAt": t })).collect::<Vec<_>>() })),
-            ("GET", "/pending-notes") => {
-                // the new notes of the payments held (deposits are their depositor's own), sorted by leaf as a block lists them, so it says no
-                // more of which spend made which than the block will
-                let mut out: Vec<&([u8; 32], Vec<u8>)> = self.pending.iter().filter(|e| e.deposit.is_none()).flat_map(|e| e.outputs.iter()).collect();
-                out.sort_by(|a, b| a.0.cmp(&b.0));
-                Ok(json!({ "leaves": out.iter().map(|(l, _)| hx(l)).collect::<Vec<_>>(), "memos": out.iter().map(|(_, m)| hx(m)).collect::<Vec<_>>() }))
-            }
+            // (nothing that waits is listed: a note is public once its block lands)
+            ("GET", "/pending-notes") => Ok(json!({ "leaves": [], "memos": [] })),
             ("GET", p) if p.starts_with("/receipt/") => self.receipts.get(&p[9..]).cloned().ok_or((404, "no such submission".to_string())),
             ("GET", "/mempool") => {
                 let safe_until = q("safeUntil").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
@@ -1406,13 +1401,14 @@ impl<R: Relation> Leader<R> {
                 // does not pay for itself is the leader's to weigh (the leader's gate)
                 let max = q("max").and_then(|v| v.parse::<usize>().ok()).unwrap_or(45);
                 let mut w: Vec<u128> = self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).map(|e| self.worth(e)).collect();
+                let ready = w.len();
                 w.sort_unstable_by(|a, b| b.cmp(a));
                 let ready_worth = w.iter().take(max).fold(0u128, |a, b| a.saturating_add(*b)).to_string();
                 // the ids of the spends held go to the leader alone: a receipt is read by its id, and holds which keys and which new notes one
                 // spend carried, so a list of ids to anyone would hand out the very grouping a block's sorted lists keep back
                 let mut r = json!({
                     "pending": self.pending.len(),
-                    "ready": self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).count(),
+                    "ready": ready,
                     "readyWorth": ready_worth,
                 });
                 if admin {
@@ -1478,13 +1474,13 @@ impl<R: Relation> Leader<R> {
         }
     }
 
-    /// `route`, with what waits written down after anything that can change it.
     /// The spends waiting, as POST /spend takes them: { spends: [ { payload, announce? } ] } (what TACIT_NODE_MEMPOOL keeps, in one form).
     pub fn waiting_spends(&self) -> Value {
         let rows: Vec<Value> = self.pending.iter().map(|e| match saved_form(e) { Value::String(p) => json!({ "payload": p }), other => other }).collect();
         json!({ "spends": rows })
     }
 
+    /// `route`, with what waits written down after anything that can change it.
     pub fn handle(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
         let r = self.route(method, url, body, now, admin, ip);
         if method == "POST" {
@@ -1556,7 +1552,10 @@ pub fn serve<R: Relation>(addr: &str, leader: Leader<R>) -> Result<(), String> {
 /// Serves the leader on `listener`: the requests are answered one at a time, in the order they were read whole.
 pub fn serve_on<R: Relation>(listener: TcpListener, mut leader: Leader<R>, settings: Settings) {
     for (req, reply) in http::start(listener, settings.limits) {
-        let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+        let Ok(body) = (if req.body.is_empty() { Ok(Value::Null) } else { serde_json::from_slice::<Value>(&req.body) }) else {
+            let _ = reply.send((400, json!({ "error": "the body is not JSON" }).to_string().into_bytes()));
+            continue;
+        };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let admin = settings.token.as_deref().is_some_and(|t| holds_token(req.header("Authorization"), t));
         // GET /spends: the spends waiting, to another leader that holds the peer token (and to the leader's own); to no one else

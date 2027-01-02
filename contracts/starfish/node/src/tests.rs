@@ -583,13 +583,12 @@ fn the_api_serves_what_a_wallet_scans_and_the_leader_needs() {
     let d = deposit(TAC_ASSET, 51, 77, 51);
     let f = l.handle("POST", "/forced", &json!({ "payload": hx(&d.payload) }), T1, false, CLIENT).unwrap();
     assert_eq!(f["header"]["deposit"]["body"], json!(hx(&d.s.body)));
-    // waiting payments' new notes, sorted
+    // what waits is not listed, however much of it there is
     submit(&mut l, &m).unwrap();
     submit(&mut l, &send(TAC_ASSET, r1, 2, 52, 1_000_000, 52)).unwrap();
-    let pn = get(&mut l, "/pending-notes");
-    let mut want = vec![hx(&leaf(50)), hx(&leaf(52))];
-    want.sort();
-    assert_eq!(pn["leaves"], json!(want));
+    assert_eq!(get(&mut l, "/pending-notes"), json!({ "leaves": [], "memos": [] }));
+    let mempool = get(&mut l, "/mempool?safeUntil=0");
+    assert_eq!((&mempool["pending"], &mempool["ready"]), (&json!(2), &json!(2)));
     // the leader's own routes are refused to the public
     for path in ["/build", "/landed", "/queued", "/deposited", "/undeposited", "/drop", "/fee", "/restore", "/reset"] {
         assert_eq!(l.handle("POST", path, &json!({}), T1, false, CLIENT).unwrap_err().0, 403, "{path}");
@@ -1184,6 +1183,14 @@ fn the_leaders_routes_need_its_token_and_none_set_means_no_one() {
     assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-eN\r\n").as_bytes(), 5 * SECOND)), 403);
     assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-en\r\n").as_bytes(), 5 * SECOND)), 200);
     assert!(holds_token(Some("Bearer t"), "t") && !holds_token(Some("Bearer t "), "t") && !holds_token(Some("t"), "t") && !holds_token(None, "t"));
+}
+
+#[test]
+fn a_body_that_is_not_json_is_refused_as_that() {
+    let addr = served(Some("tok"), Limits::default());
+    let r = exchange(addr, b"POST /spend HTTP/1.1\r\nHost: n\r\nContent-Length: 3\r\nConnection: close\r\n\r\n{{{", 5 * SECOND);
+    assert_eq!(status(&r), 400);
+    assert!(r.contains("the body is not JSON") && r.contains("X-Content-Type-Options: nosniff\r\n"), "{r}");
 }
 
 #[test]
