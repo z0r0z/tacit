@@ -11101,7 +11101,7 @@ async function _recordSettledTradeVolume(env, network, assetIdHex, lastTrade) {
   // the latest fill can be a dust outlier (real on-chain settlement, just
   // sharply off-mark), so `last_trade` follows mark_price's outlier
   // semantics: gate the write on the same `[median × 0.2,
-  // median × 5]` band the chart filter + mark-price selector use, and
+  // median × 5]` band of the recent fills the mark-price selector uses, and
   // route off-band fills to a separate `last_outlier_trade` key for
   // forensic / audit purposes.
   //
@@ -11122,36 +11122,16 @@ async function _recordSettledTradeVolume(env, network, assetIdHex, lastTrade) {
       } catch { /* malformed asset doc — skip the gate */ }
     }
     if (dec != null && dec >= 0 && dec <= 8) {
-      const _u = (p, amtStr) => {
-        const pn = Number(p);
-        if (!Number.isFinite(pn) || pn <= 0) return null;
-        let a; try { a = BigInt(amtStr || '0'); } catch { return null; }
-        if (a <= 0n) return null;
-        const num = BigInt(Math.floor(pn)) * (10n ** BigInt(dec)) * 100000000n;
-        return Number(num / a) / 1e8;
-      };
+      const _u = _unitSatsFn(dec);
       const newUnit = _u(priceSats, lastTrade.amount);
       if (Number.isFinite(newUnit) && newUnit > 0) {
-        // Read the existing ring to compute the in-band median. The ring
-        // already contains every prior settled fill (outliers + in-band).
-        // For the band reference we use the median of all units > 0; the
-        // single new fill's influence on that median is negligible
-        // (ring is ~200 entries deep on busy markets, far more than 1).
+        // The ring holds every fill settled before this one, outliers too. The reference is the market as it trades now
+        // (_recentMedianUnit, the mark's own): the median of the whole ring stays at the price an asset had before it
+        // repriced, and called seven of nine real TAC fills outliers.
         const ringJsonPrev = await env.REGISTRY_KV.get(tradesRingKey(network, assetIdHex));
         let ringPrev = [];
         try { ringPrev = ringJsonPrev ? (JSON.parse(ringJsonPrev) || []) : []; } catch { ringPrev = []; }
-        const units = [];
-        for (const r of ringPrev) {
-          const uu = _u(r?.price_sats, r?.amount);
-          if (Number.isFinite(uu) && uu > 0) units.push(uu);
-        }
-        if (units.length >= 5) {
-          units.sort((a, b) => a - b);
-          const median = units[Math.floor(units.length / 2)];
-          if (median > 0 && (newUnit < median * 0.2 || newUnit > median * 5)) {
-            _isOutlierFill = true;
-          }
-        }
+        _isOutlierFill = _isOutlierUnit(newUnit, _recentMedianUnit(ringPrev, _u, Math.floor(Date.now() / 1000)));
       }
     }
   } catch { /* asset doc / ring read failed — fall through to legacy
@@ -11163,7 +11143,9 @@ async function _recordSettledTradeVolume(env, network, assetIdHex, lastTrade) {
     const targetKey = _isOutlierFill
       ? `${lastTradeKey(network, assetIdHex)}:outlier`
       : lastTradeKey(network, assetIdHex);
-    await env.REGISTRY_KV.put(targetKey, JSON.stringify(lastTrade));
+    // A fill recorded late (the scan, the sweep) does not take the place of a newer one.
+    const held = await env.REGISTRY_KV.get(targetKey, 'json');
+    if (!(Number(held?.ts) > Number(lastTrade.ts))) await env.REGISTRY_KV.put(targetKey, JSON.stringify(lastTrade));
   } catch { /* non-fatal */ }
   // Daily bucket sum (today, UTC) — keyed by yyyymmdd of the trade's
   // own ts so a backfilled historical reveal lands in the right slot.
@@ -17358,15 +17340,13 @@ function _computeWindowedPriceDeltas(ring, unitFn, markUnit, fallbackLatestU, no
 const MARK_REF_DAYS = 7;
 const MARK_REF_MIN = 5;
 const MARK_REF_FALLBACK = 20;
-function _computeMarkPriceFromTrades({ lastTrade, ring, unitFn, nowSec }) {
-  const trades = Array.isArray(ring) ? ring : [];
-  const now = Number(nowSec || Math.floor(Date.now() / 1000));
+function _recentMedianUnit(ring, unitFn, nowSec) {
   const fills = [];
-  for (const t of trades) {
-    const u = unitFn(t.price_sats, t.amount);
+  for (const t of Array.isArray(ring) ? ring : []) {
+    const u = unitFn(t?.price_sats, t?.amount);
     if (Number.isFinite(u) && u > 0) fills.push({ u, ts: Number(t?.ts) || 0 });
   }
-  let ref = fills.filter(f => f.ts >= now - MARK_REF_DAYS * 86400);
+  let ref = fills.filter(f => f.ts >= nowSec - MARK_REF_DAYS * 86400);
   if (ref.length < MARK_REF_MIN) ref = fills.slice().sort((a, b) => b.ts - a.ts).slice(0, MARK_REF_FALLBACK);
   const units = ref.map(f => f.u).sort((a, b) => a - b);
   let median = null;
@@ -17374,7 +17354,39 @@ function _computeMarkPriceFromTrades({ lastTrade, ring, unitFn, nowSec }) {
     const mid = units.length >> 1;
     median = (units.length % 2) ? units[mid] : (units[mid - 1] + units[mid]) / 2;
   }
-  const sample = units.length;
+  return { median, sample: units.length };
+}
+// A fill more than 5x off the recent median, when there are enough recent fills to say.
+function _isOutlierUnit(u, { median, sample }) {
+  return median != null && median > 0 && sample >= MARK_REF_MIN && (u > median * 5 || u < median * 0.2);
+}
+// Sats per whole unit of an asset with `dec` decimals, to 1e-8 of a sat (null for what is no price).
+function _unitSatsFn(dec) {
+  return (priceSats, amountStr) => {
+    const p = Number(priceSats);
+    if (!Number.isFinite(p) || p <= 0) return null;
+    let a; try { a = BigInt(amountStr || '0'); } catch { return null; }
+    if (a <= 0n) return null;
+    return Number((BigInt(Math.floor(p)) * (10n ** BigInt(dec)) * 100000000n) / a) / 1e8;
+  };
+}
+// The last trade as the reads give it: the newest fill of the ring that is no outlier, or the stored pointer when that is newer. The pointer alone can lag
+// the ring: a fill it was judged wrongly for, or an older one recorded late, leaves it behind until the next trade.
+function _newestTrade({ pointer, ring, unitFn, nowSec }) {
+  const ref = _recentMedianUnit(ring, unitFn, nowSec);
+  let best = pointer || null;
+  for (const t of Array.isArray(ring) ? ring : []) {
+    if (!Number.isInteger(t?.price_sats)) continue;
+    const u = unitFn(t.price_sats, t.amount);
+    if (!(u > 0) || _isOutlierUnit(u, ref)) continue;
+    if (!best || (Number(t.ts) || 0) > (Number(best.ts) || 0)) best = t;
+  }
+  return best;
+}
+function _computeMarkPriceFromTrades({ lastTrade, ring, unitFn, nowSec }) {
+  const trades = Array.isArray(ring) ? ring : [];
+  const now = Number(nowSec || Math.floor(Date.now() / 1000));
+  const { median, sample } = _recentMedianUnit(trades, unitFn, now);
   const dayCutoff = now - 86400;
   const trades24h = trades.reduce((n, t) => {
     const ts = Number(t?.ts) || 0;
@@ -17498,17 +17510,11 @@ async function hydrateAssetSummary(env, network, v, includeMints) {
   // collapses on a single dust ask. Clients still get floor by walking
   // listings themselves.
   if (Number.isInteger(v.decimals)) {
-    const _dec = v.decimals;
-    const _u = (priceSats, amountStr) => {
-      const p = Number(priceSats);
-      if (!Number.isFinite(p) || p <= 0) return null;
-      let a; try { a = BigInt(amountStr || '0'); } catch { return null; }
-      if (a <= 0n) return null;
-      const num = BigInt(Math.floor(p)) * (10n ** BigInt(_dec)) * 100000000n;
-      return Number(num / a) / 1e8;
-    };
+    const _u = _unitSatsFn(v.decimals);
+    const newest = _newestTrade({ pointer: lastTrade, ring, unitFn: _u, nowSec: _nowSec });
+    if (newest) v.last_trade = newest;
     v.mark_price = _computeMarkPriceFromTrades({
-      lastTrade,
+      lastTrade: newest,
       ring,
       unitFn: _u,
       nowSec: _nowSec,
@@ -19306,17 +19312,11 @@ async function handleAssetGet(assetIdHex, env, network, cors) {
   // list responses agree. Decimals comes from the asset record above; if a
   // legacy asset is missing decimals we skip rather than guess.
   if (Number.isInteger(v.decimals)) {
-    const _dec = v.decimals;
-    const _u = (priceSats, amountStr) => {
-      const p = Number(priceSats);
-      if (!Number.isFinite(p) || p <= 0) return null;
-      let a; try { a = BigInt(amountStr || '0'); } catch { return null; }
-      if (a <= 0n) return null;
-      const num = BigInt(Math.floor(p)) * (10n ** BigInt(_dec)) * 100000000n;
-      return Number(num / a) / 1e8;
-    };
+    const _u = _unitSatsFn(v.decimals);
+    const newest = _newestTrade({ pointer: lastTrade, ring: trades, unitFn: _u, nowSec });
+    if (newest) v.last_trade = newest;
     v.mark_price = _computeMarkPriceFromTrades({
-      lastTrade,
+      lastTrade: newest,
       ring: trades,
       unitFn: _u,
       nowSec,
@@ -30513,7 +30513,7 @@ export {
   // window selection preferring 24h. Both the bulk /assets hydrator
   // and the single-asset GET handler call this helper, so drift here
   // silently breaks the chip on both surfaces.
-  _computeWindowedPriceDeltas, _computeMarkPriceFromTrades,
+  _computeWindowedPriceDeltas, _computeMarkPriceFromTrades, _newestTrade, _unitSatsFn,
   // Chain-side trade-volume derivation + write helper. Exported so
   // tests can pin (a) derivation from a synthetic reveal + commit pair,
   // (b) helper writes match the hint-path aggregates byte-for-byte.
