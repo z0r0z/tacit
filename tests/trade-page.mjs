@@ -145,7 +145,7 @@ const lines = (page) => page.$$eval('#chart polyline', (b) => b.length);
 // otherwise times out, over and over, until the node has finished; an earlier quote used to warm them by accident).
 let BASE_BOARDS = null;      // (read until every board has answered: on a cold fork one that has not shows nothing, and the count of what the boards hold already would be short)
 for (let i = 0; i < 8 && !(BASE_BOARDS?.answered >= 8); i++) { BASE_BOARDS = await readBook({ ethCall: (to, data, block = 'latest') => rpcA('eth_call', [{ to, data }, block]), base: TACADDR, now: Math.floor(Date.now() / 1000) }).catch(() => null); if (!(BASE_BOARDS?.answered >= 8)) await sleep(15000); }
-const DUSTLESS = (rows) => (rows || []).filter((o) => o.base >= 10n ** 16n).length, BASE = { asks: DUSTLESS(BASE_BOARDS?.asks), bids: DUSTLESS(BASE_BOARDS?.bids) };      // what the real boards hold already: the fork is of the chain as it is today
+const DUSTLESS = (rows) => (rows || []).filter((o) => o.base >= 10n ** 18n).length, BASE = { asks: DUSTLESS(BASE_BOARDS?.asks), bids: DUSTLESS(BASE_BOARDS?.bids) };      // what the real boards hold already, less the crumbs under 1 TAC the page leaves out: the fork is of the chain as it is today
 let r;
 try {
   r = await openPage({ width: 1280, height: 900 });
@@ -546,7 +546,7 @@ try {
     await until(q, () => document.querySelector('[data-fm="pair"]')?.getAttribute('aria-pressed') === 'true' && Number(document.querySelector('#fm-tacamt').value) > 0 && Number(document.querySelector('#fm-amt').value) > 0 && /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || ''), null, 120000);
     await q.waitForTimeout(1200);
     const fi = await q.evaluate(() => { const r = document.querySelector('#farm').getBoundingClientRect(); return { tac: Number(document.querySelector('#fm-tacamt').value), eth: document.querySelector('#fm-amt').value, inView: r.top < innerHeight && r.bottom > 0 }; });
-    ok(Math.abs(fi.tac - Number(got / 10n ** 16n) / 100) < 0.01 && fi.eth === '' && fi.inView, `Farm it opens the farm on TAC with the TAC just bought typed in and quoted (${fi.tac} of ${Number(got / 10n ** 16n) / 100} TAC)`);
+    ok(fi.tac > 0 && fi.tac <= Number(got / 10n ** 16n) / 100 && Number(fi.eth) > 0 && BigInt(Math.round(Number(fi.eth) * 1e6)) * 10n ** 12n < (await ethBal(me.account)) && fi.inView, `Earn with it opens the farm with the TAC just bought beside the ETH the wallet has for it, quoted (${fi.tac} of ${Number(got / 10n ** 16n) / 100} TAC with ${fi.eth} ETH)`);
     await until(q, () => !!document.querySelector('#chart path.tpt.up'), null, 30000).catch(() => {});
     ok(!!(await q.$('#chart path.tpt.up')) && /your purchases and sales/.test(await text(q, '#legend')), `the purchase is flagged on the chart at its price, and the key under it says what the flags are (${(await text(q, '#legend')).trim()})`);
 
@@ -725,8 +725,8 @@ try {
     ok((await tacBal(MC3)) === mc0 && await q.$eval('#pin', (e) => e.hidden), 'the filled order has left the book, the pin is gone, and Multicall3 holds nothing');
 
     // a sale into the bid: the permit is signed, then one transaction
-    const bidKey = await q.$eval('#ladders .ob-bids .ob-row[data-fill]', (b) => b.dataset.fill);
-    ok(bidKey === `v2:${idV2 + 1n}`, `the bid is the Swapboard v2 one (${bidKey})`);
+    const bidKey = `v2:${idV2 + 1n}`, bidKeys = await q.$$eval('#ladders .ob-bids .ob-row[data-fill]', (b) => b.map((x) => x.dataset.fill));      // (a real bid may stand above it)
+    ok(bidKeys.includes(bidKey), `the bid placed here is on the ladder (${bidKeys.join(' ')})`);
     await q.click(`[data-fill="${bidKey}"]`);
     await until(q, () => !document.querySelector('#out').classList.contains('ph') && !document.querySelector('.p-ticket').classList.contains('stale') && /sell TAC/i.test(document.querySelector('#go')?.textContent || ''), null, 240000);
     ok((await q.inputValue('#amt')) === '1000' && /Filling Swapboard v2 order/.test(await text(q, '#pin')) && /^0\.015/.test((await text(q, '#out')).trim()), `Fill on a bid sets the ticket to sell 1,000 TAC for ${await text(q, '#out')} ETH`);
@@ -834,10 +834,11 @@ try {
   ok((await m.$eval('#chart', (e) => e.getBoundingClientRect().width)) > 300, 'the chart takes the phone\'s width');
   // a phone: the header's sections are in the bar at the foot (four of them and More), the two it has no room for first in the menu
   ok(await m.$$eval('.sn > a', (a) => a.every((x) => getComputedStyle(x).display === 'none')) && (await m.$$eval('nav.bn a', (a) => a.length)) === 5 && (await m.$$eval('.sm-p a.pr', (a) => a.length)) === 1, 'and the header\'s sections are in the bar at the foot and its menu there');
-  const hd = await m.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { top: r('.top').height, brand: r('.brand').top, chip: r('#wallet-chip').top, menu: r('.sn summary').width }; });
-  ok(hd.top < 90 && Math.abs(hd.brand - hd.chip) < 30 && hd.menu > 30, `the brand, the menu and the wallet chip share one row on a phone (${JSON.stringify(hd)})`);
-  const subh = await m.$eval('#px-sub', (e) => e.getBoundingClientRect().height);
-  ok(subh >= parseFloat(await m.$eval('#px-sub', (e) => getComputedStyle(e).minHeight)) - 1 && (await m.$$eval('#px-sub .st', (a) => a.every((x) => x.getBoundingClientRect().height < 26))), `the headline's figures are one line each, in a block that holds its height (${subh}px)`);
+  const hd = await m.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { top: r('.top').height, brand: r('.brand').top, chip: r('#wallet-chip').top, menu: r('.sn summary').width, more: r('nav.bn a[href="/#/menu"]').width }; });
+  ok(hd.top < 90 && Math.abs(hd.brand - hd.chip) < 30 && hd.menu === 0 && hd.more > 44, `the brand and the wallet chip share one row on a phone, and the menu is the bar's More (${JSON.stringify(hd)})`);
+  const fig = await m.evaluate(() => { const r = (e) => e.getBoundingClientRect(), moves = r(document.querySelector('#px-sub > .chgs')), st = [...document.querySelectorAll('#px-sub .stats > .st')].map(r);
+    return { moves: Math.round(moves.height), n: st.length, tall: Math.round(Math.max(...st.map((x) => x.height))), rows: new Set(st.map((x) => Math.round(x.top))).size, inside: [...st, moves].every((x) => x.left >= 0 && x.right <= innerWidth) }; });
+  ok(fig.moves < 30 && fig.n === 4 && fig.rows === 2 && fig.tall < 40 && fig.inside, `the moves are one row beside the price, and the four figures two rows of two, each a name over its number (${JSON.stringify(fig)})`);
   const hs = await m.$eval('#hints-sum', (e) => ({ h: e.getBoundingClientRect().height, t: e.textContent.replace(/\s+/g, ' ').trim() }));
   ok(hs.h < 32 && /Ethereum \$\d+\.\d+/.test(hs.t) && /Bitcoin \$0\.\d+/.test(hs.t), `the prices under the headline are one line on a phone, the chains' names kept for a screen reader (${Math.round(hs.h)}px: ${hs.t})`);
   const shift = await m.evaluate(() => new Promise((done) => { let v = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) v += e.value; }).observe({ type: 'layout-shift', buffered: true }); setTimeout(() => done(v), 100); }));
